@@ -25,8 +25,10 @@ async fn a_machine_whose_vmm_the_kernel_killed_says_which_kill_it_was() {
         let mut vmm = stand_in_vmm();
         let pid = i32::try_from(vmm.id()).unwrap();
         h.fake.set_vmm(id, pid);
-        // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-        unsafe { libc::kill(pid, signal) };
+        let _ = kill_process(
+            Pid::from_raw(pid).unwrap(),
+            Signal::from_named_raw(signal).unwrap(),
+        );
         let deadline = Instant::now() + ACTION_DEADLINE;
         let status = loop {
             h.server.reap_killed();
@@ -93,8 +95,7 @@ async fn a_vmm_the_runner_is_stopping_is_not_a_kill_to_report() {
     h.fake.set_vmm("m1", pid);
     *locked(&h.fake.stop_delay) = Duration::from_millis(500);
     h.server.put("m1", spec(false)).unwrap();
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     for _ in 0..5 {
         h.server.reap_killed();
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -149,8 +150,7 @@ async fn a_restarts_stop_is_not_a_kill_to_report() {
     let mut next = spec(true);
     next.revision = "r2".into();
     h.server.put("m1", next).unwrap();
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     for _ in 0..10 {
         h.server.reap_killed();
         assert_ne!(
@@ -177,9 +177,7 @@ async fn a_kill_a_runtime_call_still_holds_is_not_reported_before_it_returns() {
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
     let held = h.machine("m1", |e| e.calls.clone());
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    let killed = unsafe { libc::kill(pid, libc::SIGKILL) };
-    assert_eq!(killed, 0, "the VMM was not signalled");
+    kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL).expect("the VMM was not signalled");
     // UNIT_BOUNDARY_DESCRIPTION: a signal is delivered a moment after the call, so the death is waited for before the ticks: the ticks then prove what holds the kill, not whether it had landed.
     wait_ended_without_reaping(pid);
     for _ in 0..5 {
@@ -237,9 +235,7 @@ async fn the_kill_goes_when_the_owner_asks_the_machine_down() {
 // TEST_SCENARIO: a SIGKILL is the kernel's OOM killer's only when the runner's cgroup counted an OOM kill since the last reap, so an operator's `kill -9` on a VMM restarts the machine with no memory reason; a SIGKILL the cgroup did count is the kernel's, and says so.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sigkill_the_cgroup_did_not_count_is_not_a_memory_kill() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
+    let cgroup = crate::testdir::TempDir::new("cgroup");
     let counted = |kills: u64| {
         fs::write(
             cgroup.join("memory.events"),
@@ -249,7 +245,7 @@ async fn a_sigkill_the_cgroup_did_not_count_is_not_a_memory_kill() {
     };
     counted(0);
     let h = Harness::with("cgroup-kill", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     h.server.put("m1", spec(true)).unwrap();
     h.settle("m1").await;
@@ -261,8 +257,7 @@ async fn a_sigkill_the_cgroup_did_not_count_is_not_a_memory_kill() {
     let mut vmm = stand_in_vmm();
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     for _ in 0..10 {
         h.server.reap_killed();
         std::thread::sleep(Duration::from_millis(10));
@@ -299,13 +294,11 @@ fn grouping_gauge(h: &Harness) -> String {
 // TEST_SCENARIO: a node's kubelet can turn OOM-kill grouping on or off under a running runner, so the runner reads memory.oom.group at every sampler tick rather than once at start, and both directions of the change reach its gauge without a restart. The cgroup holds the setting and no pressure figures, as one whose working set cannot be read does, so the grouping must be sampled on its own: a pressure read that fails must not take the grouping with it.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_gauge_follows_the_grouping_at_every_sampler_tick() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-oom-group-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
+    let cgroup = crate::testdir::TempDir::new("oom-group");
     let grouping = |value: &str| fs::write(cgroup.join("memory.oom.group"), value).unwrap();
     grouping("0\n");
     let h = Harness::with("oom-group", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     // UNIT_BOUNDARY_DESCRIPTION: waits for the sampler to carry a write into the gauge, which takes one SAMPLE_EVERY; only a missing sample reaches the deadline.
     let until_grouping = |want: &str| {
@@ -327,15 +320,12 @@ async fn the_gauge_follows_the_grouping_at_every_sampler_tick() {
     until_grouping("1");
     grouping("0\n");
     until_grouping("0");
-    let _ = fs::remove_dir_all(&cgroup);
 }
 
 // TEST_SCENARIO: the gauge is the sample, not the file: a runner that read the cgroup again on every scrape would say a machine's memory ends alone as soon as the file says so, and one that reports only what its sampler read waits for the next tick. A cgroup the sample could not read is unknown, never a pass.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_gauge_reports_the_sample_rather_than_reading_the_file_again() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-oom-group-read-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
+    let cgroup = crate::testdir::TempDir::new("oom-group-read");
     let h = Harness::new("oom-group-read");
     assert_eq!(
         grouping_gauge(&h),
@@ -360,7 +350,6 @@ async fn the_gauge_reports_the_sample_rather_than_reading_the_file_again() {
     );
     h.server.sample_oom_group(&cgroup);
     assert_eq!(grouping_gauge(&h), "NaN");
-    let _ = fs::remove_dir_all(&cgroup);
 }
 
 // TEST_SCENARIO: a VMM that dies while its machine's start call is still running is the case the runtime's own sweep hides: the reaper cannot report a kill the start might itself be causing, and the sweep in the same tick reads the status and drops it, so the machine would restart under a boot failure and the kill would go unrecorded. The status is collected once, before either decides, and kept until the start returns: the kill is then named as the boot after it.
@@ -377,8 +366,7 @@ async fn a_kill_during_a_boot_outlives_the_sweep_that_would_have_erased_it() {
     let mut vmm = stand_in_vmm();
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGKILL) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
     // TEST_SCENARIO: the sweep's own read, which erases the status on every host: the runtime reaps the child and keeps only the signal, so the reaper's ticks find no status left to read.
     // UNIT_BOUNDARY_DESCRIPTION: a signal is delivered a moment after the call, so the reap repeats until the kernel has run the child.
     let deadline = Instant::now() + ACTION_DEADLINE;
@@ -417,12 +405,10 @@ async fn a_kill_during_a_boot_outlives_the_sweep_that_would_have_erased_it() {
 // TEST_SCENARIO: the kernel counts the kill of a booting VMM, and the boot's own recovery — stopping the machine and booting it whole — takes longer than the window a credit is held for. The victim and its signal are known, so the credit must wait for the action that names it rather than age out while that action still runs.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slow_boot_keeps_the_kill_it_was_restarted_for() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-slow-boot-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
+    let cgroup = crate::testdir::TempDir::new("cgroup-slow-boot");
     counted(&cgroup, 0);
     let h = Harness::with("slow-boot-kill", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     let (held, release) = h.fake.hold_start();
     h.fake.kill_on_start(libc::SIGKILL);
@@ -456,9 +442,7 @@ async fn a_slow_boot_keeps_the_kill_it_was_restarted_for() {
 // TEST_SCENARIO: the cgroup counts an OOM kill, and an operator `kill -9`s another machine in the same second. One count is one victim: the machine the kernel took names memory, the operator's does not, and the kill counter shows the one. A count the reaper never matched to a victim — a kill of something outside its machines — does not label the next SIGKILL it does see.
 #[tokio::test(flavor = "multi_thread")]
 async fn one_counted_oom_names_one_machine_not_every_sigkill_beside_it() {
-    let cgroup = std::env::temp_dir().join(format!("vmr-cgroup-two-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&cgroup);
-    fs::create_dir_all(&cgroup).unwrap();
+    let cgroup = crate::testdir::TempDir::new("cgroup-two");
     let counted = |kills: u64| {
         fs::write(
             cgroup.join("memory.events"),
@@ -468,7 +452,7 @@ async fn one_counted_oom_names_one_machine_not_every_sigkill_beside_it() {
     };
     counted(0);
     let h = Harness::with("cgroup-one-of-two", |config| {
-        config.cgroup_dir = Some(cgroup.clone())
+        config.cgroup_dir = Some(cgroup.path().to_path_buf())
     });
     for id in ["m1", "m2"] {
         h.server.put(id, spec(true)).unwrap();
@@ -486,11 +470,8 @@ async fn one_counted_oom_names_one_machine_not_every_sigkill_beside_it() {
     h.fake.set_vmm("m1", one);
     h.fake.set_vmm("m2", two);
     counted(1);
-    // SAFETY: kill(2) takes no pointers, and both pids are this test's own children.
-    unsafe {
-        libc::kill(one, libc::SIGKILL);
-        libc::kill(two, libc::SIGKILL);
-    }
+    let _ = kill_process(Pid::from_raw(one).unwrap(), Signal::KILL);
+    let _ = kill_process(Pid::from_raw(two).unwrap(), Signal::KILL);
     let deadline = Instant::now() + ACTION_DEADLINE;
     while h.server.status("m1").reason.is_empty() && h.server.status("m2").reason.is_empty() {
         assert!(Instant::now() < deadline, "neither kill was reported");
@@ -554,8 +535,7 @@ async fn a_kill_the_runtime_reaped_itself_is_still_named() {
     let mut vmm = stand_in_vmm();
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm("m1", pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, libc::SIGSYS) };
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::SYS);
     let ended = vmm.wait().expect("the VMM is waited on");
     // TEST_SCENARIO: what the runtime's sweep keeps instead of the status word it read.
     h.fake.keep_signal(pid, ended.signal().unwrap());
@@ -563,32 +543,4 @@ async fn a_kill_the_runtime_reaped_itself_is_still_named() {
     h.server.reap_killed();
     let status = h.server.status("m1");
     assert_eq!(status.reason, REASON_SECCOMP_KILLED, "{status:?}");
-}
-
-// TEST_SCENARIO: a machine the kernel killed that wakes onto a boot copying a migration's seed reports the copy, not the kill: the copy is what is running now, the controller holds it past its idle cap and exempts it from its not-ready bound, and a kill from before it explains neither. The kill is still what the status said before that boot, and it says so again if the copy ends before the guest answers.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_boot_copying_a_disk_reads_over_the_kill_before_it() {
-    let h = Harness::new("copying-after-kill");
-    h.server.put("m1", spec(true)).unwrap();
-    h.settle("m1").await;
-    locked(&h.fake.states).insert("m1".into(), State::Running);
-    let status = kill_vmm(&h, "m1", libc::SIGKILL);
-    assert_eq!(status.reason, REASON_OOM_KILLED, "{status:?}");
-
-    // TEST_SCENARIO: the machine is stopped in the runtime while the kill's reason still stands, and its next start copies a migration's seed.
-    locked(&h.fake.states).insert("m1".into(), State::Stopped);
-    h.server.probe("m1");
-    let seed = upload(&h, "m1", b"a home");
-    h.server.put("m1", expecting(true, &seed)).unwrap();
-    let copying = h.settle("m1").await;
-    assert!(!copying.ready);
-    assert_eq!(copying.reason, REASON_COPYING_DISK, "{copying:?}");
-    assert!(
-        !copying.message.contains("free memory"),
-        "the copy's message carries the kill's: {copying:?}"
-    );
-
-    let _guest = guest(h.base);
-    let up = h.until("m1", "ready", |s| s.ready).await;
-    assert_eq!(up.reason, "", "{up:?}");
 }

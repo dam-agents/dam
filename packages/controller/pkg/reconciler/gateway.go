@@ -71,13 +71,7 @@ func BuildGatewayStatefulSet(agentName, owner string, hibernated bool, machineGa
 		EnableServiceLinks:            &falseVal,
 		Containers:                    containers,
 		Volumes:                       volumes,
-		// UNIT_BOUNDARY_DESCRIPTION: every gateway pod of the install counts toward the spread, since each agent's StatefulSet holds one pod and a spread over its own pods would spread nothing. It only prefers a node with fewer gateways: a wake never waits for a node that keeps the spread even, and a node that cannot start pods takes fewer of them.
-		TopologySpreadConstraints: []corev1.TopologySpreadConstraint{{
-			MaxSkew:           1,
-			TopologyKey:       corev1.LabelHostname,
-			WhenUnsatisfiable: corev1.ScheduleAnyway,
-			LabelSelector:     &metav1.LabelSelector{MatchLabels: map[string]string{LabelRole: RoleGateway}},
-		}},
+		TopologySpreadConstraints:     gatewaySpread(),
 	}
 
 	return &appsv1.StatefulSet{
@@ -155,15 +149,15 @@ func (r *AgentReconciler) refreshGatewayCredentials(ctx context.Context, ssName 
 	if err != nil || pod == nil || pod.DeletionTimestamp != nil {
 		return 0, err
 	}
-	return r.nudgeCredentialSync(ctx, pod, gatewayCredentialsRev(secrets), now)
+	return r.nudgeCredentialSync(ctx, pod, gatewayCredentialsRev(secrets), now, true)
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the kubelet refreshes a Secret volume from its own copy of the Secret, which a watch keeps current, so the sync one annotation change causes can come before that copy has the new version, and the old value then stays until the periodic sync. So a gateway pod is synced twice for each revision: once when the revision changes, and once more a few seconds later, by a second annotation, when the kubelet's copy has caught up. A pod that carries no revision yet mounted its Secrets when it started, so it takes both at once and needs no second sync. The first change also records when it was made, so the second waits the same time after a controller restart, and the returned delay is when to come back for it. A revision both changes have seen writes nothing, so the pod updates this causes do not loop the reconcile.
-func (r *AgentReconciler) nudgeCredentialSync(ctx context.Context, pod *corev1.Pod, rev string, now time.Time) (time.Duration, error) {
+// UNIT_BOUNDARY_DESCRIPTION: the kubelet refreshes a Secret volume from its own copy of the Secret, which a watch keeps current, so the sync one annotation change causes can come before that copy has the new version, and the old value then stays until the periodic sync. So a gateway pod is synced twice for each revision: once when the revision changes, and once more a few seconds later, by a second annotation, when the kubelet's copy has caught up. A pod that carries no revision yet mounted its Secrets when it started, so it takes both at once and needs no second sync, unless the caller says its Secret may have changed since the pod mounted it (`mountedCurrent` false), when it is synced like a changed revision. The first change also records when it was made, so the second waits the same time after a controller restart, and the returned delay is when to come back for it. A revision both changes have seen writes nothing, so the pod updates this causes do not loop the reconcile.
+func (r *AgentReconciler) nudgeCredentialSync(ctx context.Context, pod *corev1.Pod, rev string, now time.Time, mountedCurrent bool) (time.Duration, error) {
 	var annotations map[string]string
 	var recheck time.Duration
 	switch {
-	case pod.Annotations[annGatewayCredentialsRev] == "":
+	case pod.Annotations[annGatewayCredentialsRev] == "" && mountedCurrent:
 		annotations = map[string]string{annGatewayCredentialsRev: rev, annGatewayCredentialsResync: rev}
 	case pod.Annotations[annGatewayCredentialsRev] != rev:
 		annotations = map[string]string{annGatewayCredentialsRev: rev, annGatewayCredentialsTouched: now.UTC().Format(time.RFC3339Nano)}
@@ -208,4 +202,14 @@ func sameServicePorts(have, want []corev1.ServicePort) bool {
 		}
 	}
 	return true
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: every gateway pod of the install, an agent's own or an owner's, counts toward the spread, since each gateway holds one pod and a spread over its own pods would spread nothing. It only prefers a node with fewer gateways: a wake never waits for a node that keeps the spread even, and a node that cannot start pods takes fewer of them.
+func gatewaySpread() []corev1.TopologySpreadConstraint {
+	return []corev1.TopologySpreadConstraint{{
+		MaxSkew:           1,
+		TopologyKey:       corev1.LabelHostname,
+		WhenUnsatisfiable: corev1.ScheduleAnyway,
+		LabelSelector:     &metav1.LabelSelector{MatchLabels: map[string]string{LabelRole: RoleGateway}},
+	}}
 }

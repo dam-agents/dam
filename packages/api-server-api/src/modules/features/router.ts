@@ -1,19 +1,18 @@
 import { t } from "../../trpc.js";
-import {
-  browserOnlyProcedure,
-  readBoundAgentProcedure,
-} from "../../auth-procedures.js";
+import { onAgents, onAccount } from "../../access-procedures.js";
 import { featureSetFlagInputSchema } from "./schemas.js";
 
 export const featuresRouter = t.router({
-  flags: readBoundAgentProcedure.query(({ ctx }) => ctx.features.flags()),
+  flags: onAgents({ permission: "platform:read" }).query(({ ctx }) =>
+    ctx.features.flags(),
+  ),
 
-  install: readBoundAgentProcedure.query(({ ctx }) => ({
+  install: onAgents({ permission: "platform:read" }).query(({ ctx }) => ({
     features: ctx.featureModes,
     telemetryBackend: ctx.telemetryBackend,
   })),
 
-  setFlag: browserOnlyProcedure
+  setFlag: onAccount({ permission: "preferences:manage" })
     .input(featureSetFlagInputSchema)
     .mutation(async ({ ctx, input }) => {
       const flags = await ctx.features.setFlag(input.feature, input.enabled);

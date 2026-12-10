@@ -5,7 +5,6 @@ export interface RunnerUsage {
   storage: {
     usedBytes: number;
     usableBytes: number;
-    seedBytes: number;
   };
   memory: { limitMiB: number; committedMiB: number };
   cpu?: {
@@ -29,7 +28,7 @@ export interface RunnerUsage {
 // UNIT_BOUNDARY_DESCRIPTION: the same threshold the runner refuses a new disk at and the controller starts reclaiming memory at, so the api-server's refusal is the runner's, said before an Agent is written rather than after its machine is refused.
 export const STORAGE_FULL_PERCENT = 90;
 export const POOL_WARNING_PERCENT = 75;
-// UNIT_BOUNDARY_DESCRIPTION: the runner's emergency level past STORAGE_FULL_PERCENT: from it the runner starts no machine, and running guests' writes are failing.
+// UNIT_BOUNDARY_DESCRIPTION: the runner's emergency level past STORAGE_FULL_PERCENT: from it the runner starts a machine only while no other is up, and running guests' writes are failing.
 export const STORAGE_NEARLY_FULL_PERCENT = 95;
 
 // UNIT_BOUNDARY_DESCRIPTION: the one definition of how full a pool is. The create refusal, the resource alerts and the usage the web app shows all read their thresholds here, so they cannot disagree about when a pool is critical.
@@ -86,7 +85,7 @@ export function vmUsageView(
     storage: {
       usedBytes: storage.usedBytes,
       usableBytes: storage.usableBytes,
-      seedBytes: storage.seedBytes,
+      seedBytes: 0,
       level: levelOf(storage.usedBytes, storage.usableBytes),
     },
     ...(cpu && (cpu.limitMilli > 0 || cpu.pressurePercent !== undefined)
@@ -126,7 +125,7 @@ export function storagePercent(usage: RunnerUsage): number | null {
   return usableBytes > 0 ? Math.floor((usedBytes * 100) / usableBytes) : null;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the one storage-full message, said the same way by the create refusal, the Slack alert and a refused wake, and matching the runner's own refusal: what is refused at the current level, that a sleeping VM agent can still be opened to clean up until storage is nearly full, and the ways to free space. Without figures, as on a refused wake, it says only that starts stop once storage is nearly full, which holds whatever the level.
+// UNIT_BOUNDARY_DESCRIPTION: the one storage-full message, said the same way by the create refusal, the Slack alert and a refused wake, and matching the runner's own refusal: what is refused at the current level, that a sleeping VM agent can still be opened to clean up until storage is nearly full and, from then on, only while none is running, and the ways to free space. Without figures, as on a refused wake, it says only what holds once storage is nearly full, which holds whatever the level.
 export function storageFullMessage(figures?: {
   usedBytes: number;
   usableBytes: number;
@@ -144,9 +143,9 @@ export function storageFullMessage(figures?: {
       : null,
     `${used}, so new VM agents can't be created and their disks can't grow.`,
     percent === null
-      ? "Once storage is nearly full, sleeping VM agents can't be started until space is freed."
+      ? "Once storage is nearly full, sleeping VM agents can't be started until space is freed, but while none is running or starting you can start one and ask it to clear its caches."
       : percent >= STORAGE_NEARLY_FULL_PERCENT
-        ? "Sleeping VM agents can't be started until space is freed."
+        ? "Sleeping VM agents can't be started until space is freed, but while none is running or starting you can start one and ask it to clear its caches."
         : "Sleeping VM agents can still be started until storage is nearly full, so you can open one and ask it to clear its caches.",
     "To free space, delete a VM agent you no longer need, open an agent and ask it to clear its caches, or request more storage.",
   ]

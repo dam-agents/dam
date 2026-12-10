@@ -1,5 +1,5 @@
 [tools]
-"npm:@earendil-works/pi-coding-agent" = "1.6.0"
+"npm:@earendil-works/pi-coding-agent" = "1.8.0"
 "npm:pi-acp" = "0.0.35"
 # Offline pi installs no settings package, so pi-platform loads this one.
 # aube refuses it by default for its few weekly downloads; 1.0.2 was reviewed.
@@ -9,8 +9,8 @@
 
 [oci.env]
 PLATFORM_HARNESS = "pi"
-# No startup calls to pi.dev (model catalog, version check, install telemetry)
-# for the gateway to hold for approval.
+# No startup calls to pi.dev (model catalog, version check) for the gateway to
+# hold for approval.
 PI_OFFLINE = "1"
 PI_ACP_PI_COMMAND = "/usr/local/bin/pi-platform"
 # Pi refuses to connect an MCP server whose header names an unset variable, so

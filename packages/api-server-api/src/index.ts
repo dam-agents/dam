@@ -1,5 +1,5 @@
 export type { AppRouter } from "./router.js";
-export type { ApiContext, UserIdentity } from "./context.js";
+export type { ApiContext } from "./context.js";
 
 export { hasOversizedArray, OVERSIZED_ARRAY_MESSAGE } from "./input-bounds.js";
 
@@ -134,6 +134,7 @@ export type {
   ProviderCatalogView,
   ProviderListingSpec,
   ProviderListingStatus,
+  ListingFailure,
 } from "./modules/model-catalog/index.js";
 
 export type {
@@ -221,13 +222,9 @@ export {
   TerminationCode,
 } from "./modules/agents/types.js";
 export { listedAgents, toAgentView } from "./modules/agents/view.js";
-export { editorEmailOf } from "./modules/agents/editor-email.js";
 export { agentPageUrl, SANDBOX_SECTIONS } from "./modules/agents/agent-page.js";
-export {
-  AGENT_PERMISSIONS,
-  type AgentPermission,
-  type AgentTarget,
-} from "./modules/agents/permissions.js";
+export * from "./modules/access/index.js";
+export type { ProcedureAccess } from "./access-procedures.js";
 export {
   budgetCpuSchema,
   budgetSizeSchema,
@@ -480,6 +477,40 @@ export {
   type ArtifactWhoamiResponseMessage,
 } from "./modules/artifact-library/prompt.js";
 export {
+  PAGE_DATA_PIECE_MAX_BYTES,
+  PAGE_DATA_TOTAL_MAX_BYTES,
+  PAGE_DATA_MAX_PIECES,
+  PAGE_DATA_NAME_MAX_LENGTH,
+  PAGE_DATA_WRITE_MAX_PIECES,
+  PAGE_DATA_NAME_RULE,
+  isPageDataName,
+  pageDataNameSchema,
+  pageDataPrefixSchema,
+  ARTIFACT_DATA_TYPE,
+  artifactDataMessageSchema,
+  pageDataReadInputSchema,
+  pageDataListInputSchema,
+  type ArtifactDataMessage,
+  type PageDataPiece,
+  type PageDataReadResult,
+  type PageDataListResult,
+  ARTIFACT_SNAPSHOT_MISS_TYPE,
+  ARTIFACT_SNAPSHOT_EXPLORE_TYPE,
+  ARTIFACT_SNAPSHOT_EXPLORED_TYPE,
+  ARTIFACT_SNAPSHOT_PROGRESS_TYPE,
+  SNAPSHOT_EXPLORE_LIMIT_MS,
+  artifactSnapshotProgressMessageSchema,
+  snapshotMissSchema,
+  artifactSnapshotMissMessageSchema,
+  type SnapshotMiss,
+  type ArtifactPageState,
+  ARTIFACT_STORAGE_TYPE,
+  ARTIFACT_STORAGE_NAME_PREFIX,
+  PAGE_STORAGE_MAX_BYTES,
+  artifactStorageMessageSchema,
+  pageStorageKey,
+} from "./modules/artifact-library/page-data.js";
+export {
   ARTIFACT_ICON_RULE,
   artifactIconDataUrl,
   artifactIconSvg,
@@ -553,6 +584,7 @@ export type {
   SessionPin,
   SessionPinKey,
   SessionPinList,
+  SessionPinOrderInput,
   SessionPinsService,
 } from "./modules/session-pins/types.js";
 export { SESSION_PINS_MAX } from "./modules/session-pins/schemas.js";
@@ -761,6 +793,8 @@ export type {
   SecretRequestTicket,
   SecretRequestView,
   SecretRequestsService,
+  SlackChannelChoice,
+  SlackChannelChoices,
 } from "./modules/connections/types.js";
 export { credentialExpiresSoon } from "./modules/connections/credential-expiry.js";
 export {
@@ -776,6 +810,7 @@ export {
 export {
   CONNECTION_ENV_NAME_HINT,
   CONNECTION_ENV_NAME_RE,
+  SLACK_CHANNEL_ID_RE,
   connectionCreateInputSchema,
   connectionDiscoverMcpInputSchema,
   connectionHeaderNameSchema,
@@ -808,6 +843,8 @@ export type {
   AttentionListCursor,
   AttentionService,
   AttentionSessionPage,
+  AttentionTreeAgent,
+  AttentionTreeCounts,
   DefaultModelNotice,
   DismissedEntry,
   OutageAlertAffectedBy,
@@ -839,34 +876,6 @@ export {
 } from "./modules/security-checks/schemas.js";
 export type { SessionCategory, SessionView } from "./modules/sessions/types.js";
 export type { SessionDirectoryService } from "./modules/session-directory/types.js";
-
-export {
-  OP_INPUT,
-  OP_OUTPUT,
-  OP_RESIZE,
-  OP_EXIT,
-  OP_SESSION,
-  encodeDataFrame,
-  encodeResize,
-  encodeExit,
-  decodeFrame,
-} from "./modules/terminal/protocol.js";
-
-export {
-  AGENT_NOT_READY_REASON,
-  DEFAULT_RECONNECT_POLICY,
-  RECONNECT_BACKOFF_MS,
-  RECONNECT_GIVE_UP_MS,
-  nextReconnectDelay,
-  planReconnect,
-  terminalDropRetries,
-} from "./modules/terminal/reconnect.js";
-export type {
-  ReconnectClock,
-  ReconnectPolicy,
-  ReconnectStep,
-  TerminalDrop,
-} from "./modules/terminal/reconnect.js";
 
 export type {
   LocalSkill,
@@ -921,6 +930,7 @@ export type {
   SpendLimitPayload,
   McpToolCallPayload,
   SlackPostPayload,
+  WebSearchPayload,
   AcpPermissionOption,
   AcpPermissionOptionKind,
   HeldPromptEnd,
@@ -930,6 +940,18 @@ export type {
   ApprovalActionOutcome,
 } from "./modules/approvals/types.js";
 export { describeApprovalPayload } from "./modules/approvals/format.js";
+export {
+  SENSITIVE_DATA_KINDS,
+  flaggedQueryLine,
+  flaggedQueryNote,
+  sensitiveKindName,
+  sensitiveKindsPhrase,
+} from "./modules/approvals/sensitive-data.js";
+export type {
+  FlaggedQuery,
+  SensitiveDataKind,
+  SensitiveSpan,
+} from "./modules/approvals/sensitive-data.js";
 export type {
   SlackMessageCall,
   TemplateToolCall,
@@ -1184,21 +1206,15 @@ export type {
   StartupItemsEventPayload,
 } from "agent-runtime-api";
 
-export {
-  AGENT_SCOPES,
-  ALL_SCOPES,
-  SATELLITE_SCOPES,
-  API_KEY_PREFIX,
-  CREDENTIAL_SCOPES,
-} from "./modules/api-keys/types.js";
+export { API_KEY_PREFIX } from "./modules/api-keys/types.js";
 export type {
   ApiKeyCreateInput,
   ApiKeyCreateResult,
+  ApiKeyRevokedReason,
   ApiKeyView,
   ApiKeysService,
-  Scope,
 } from "./modules/api-keys/types.js";
-export { scopeSchema } from "./modules/api-keys/schemas.js";
+export { apiKeyCreateInputSchema } from "./modules/api-keys/schemas.js";
 export {
   contentHashSchema,
   type KbPublishCompleteReport,

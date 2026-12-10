@@ -6,8 +6,9 @@ import {
 import { describe, expect, it } from "vitest";
 
 import {
+  canSendArtifactChatPrompt,
   canStartArtifactSession,
-  canUseArtifactBridge,
+  canUseArtifactAgentApi,
 } from "../../modules/artifacts/lib/artifact-bridge.js";
 import { readArtifactPrompt } from "../../modules/artifacts/lib/artifact-prompt.js";
 
@@ -36,13 +37,23 @@ const artifact: LibraryArtifact = {
 
 describe("artifact callback eligibility", () => {
   it("allows the latest private interactive HTML in its agent's chat", () => {
-    expect(canUseArtifactBridge(artifact, "agent", 2)).toBe(true);
+    expect(canSendArtifactChatPrompt(artifact, "agent", 2)).toBe(true);
   });
 
   it("keeps the owner's callbacks after the page is shared with named people", () => {
     expect(
-      canUseArtifactBridge(
+      canSendArtifactChatPrompt(
         { ...artifact, visibility: "restricted" },
+        "agent",
+        2,
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps the owner's callbacks after the page is made public", () => {
+    expect(
+      canSendArtifactChatPrompt(
+        { ...artifact, visibility: "public" },
         "agent",
         2,
       ),
@@ -52,19 +63,48 @@ describe("artifact callback eligibility", () => {
   it.each<Partial<LibraryArtifact>>([
     { interactive: false },
     { kind: "jsx" },
-    { visibility: "public" },
     { agentId: null },
     { agentId: "another-agent" },
   ])("refuses an ineligible artifact: %j", (patch) => {
-    expect(canUseArtifactBridge({ ...artifact, ...patch }, "agent", 2)).toBe(
-      false,
-    );
+    expect(
+      canSendArtifactChatPrompt({ ...artifact, ...patch }, "agent", 2),
+    ).toBe(false);
   });
 
   it("does not send from historical versions or missing contexts", () => {
-    expect(canUseArtifactBridge(artifact, "agent", 1)).toBe(false);
-    expect(canUseArtifactBridge(artifact, null, 2)).toBe(false);
-    expect(canUseArtifactBridge(null, "agent", 2)).toBe(false);
+    expect(canSendArtifactChatPrompt(artifact, "agent", 1)).toBe(false);
+    expect(canSendArtifactChatPrompt(artifact, null, 2)).toBe(false);
+    expect(canSendArtifactChatPrompt(null, "agent", 2)).toBe(false);
+  });
+});
+
+describe("calling the publishing agent's API", () => {
+  it("allows the latest interactive HTML of any visibility with no chat open", () => {
+    expect(canUseArtifactAgentApi(artifact, 2)).toBe(true);
+    expect(
+      canUseArtifactAgentApi({ ...artifact, visibility: "restricted" }, 2),
+    ).toBe(true);
+    expect(
+      canUseArtifactAgentApi({ ...artifact, visibility: "public" }, 2),
+    ).toBe(true);
+  });
+
+  it("still keeps send-prompt-to-chat off with no chat open", () => {
+    expect(canUseArtifactAgentApi(artifact, 2)).toBe(true);
+    expect(canSendArtifactChatPrompt(artifact, null, 2)).toBe(false);
+  });
+
+  it.each<Partial<LibraryArtifact>>([
+    { interactive: false },
+    { kind: "jsx" },
+    { agentId: null },
+  ])("refuses an ineligible artifact: %j", (patch) => {
+    expect(canUseArtifactAgentApi({ ...artifact, ...patch }, 2)).toBe(false);
+  });
+
+  it("refuses historical versions and a missing artifact", () => {
+    expect(canUseArtifactAgentApi(artifact, 1)).toBe(false);
+    expect(canUseArtifactAgentApi(null, 2)).toBe(false);
   });
 });
 
@@ -74,12 +114,14 @@ describe("starting a session from an artifact outside a chat", () => {
     expect(
       canStartArtifactSession({ ...artifact, visibility: "restricted" }, 2),
     ).toBe(true);
+    expect(
+      canStartArtifactSession({ ...artifact, visibility: "public" }, 2),
+    ).toBe(true);
   });
 
   it.each<Partial<LibraryArtifact>>([
     { interactive: false },
     { kind: "jsx" },
-    { visibility: "public" },
     { agentId: null },
   ])("refuses an ineligible artifact: %j", (patch) => {
     expect(canStartArtifactSession({ ...artifact, ...patch }, 2)).toBe(false);

@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import type { AgentView } from "../../../types.js";
 import { useAutoWakeOnSidebarOpen } from "../hooks/use-auto-wake-on-sidebar-open.js";
 import { useOrderDrag } from "../hooks/use-order-drag.js";
-import { isSharedAgent } from "../lib/agent-editors.js";
+import { editorsOf, isSharedAgent } from "../lib/agent-editors.js";
 import type { OrderDrop } from "../lib/sidebar-order.js";
 import { AgentAvatar } from "./avatar/agent-avatar.js";
 import { OrderDropIndicator } from "./order-drop-indicator.js";
@@ -106,7 +106,7 @@ export function SidebarAgentRow({
             </span>
             {isSharedAgent(agent) && (
               <SharedAgentIcon
-                editors={agent.access.editors}
+                editors={editorsOf(agent.access)}
                 onOpen={onOpenPeople}
               />
             )}

@@ -7,6 +7,10 @@ import { SidebarAgents } from "../../../agents/components/sidebar-agents.js";
 import { SidebarSharedAgents } from "../../../agents/components/sidebar-shared-agents.js";
 import { GettingStartedNavItem } from "../../../getting-started/components/getting-started-nav-item.js";
 import { useActivitySessions } from "../../../home/hooks/use-activity-sessions.js";
+import { NavTree } from "../../../nav-tree/components/nav-tree.js";
+import { NavTreeShared } from "../../../nav-tree/components/nav-tree-shared.js";
+import { useNavTreeEnabled } from "../../../nav-tree/hooks/use-nav-tree-enabled.js";
+import { useTreeHasAlerts } from "../../../nav-tree/hooks/use-tree-has-alerts.js";
 import { SidebarSessions } from "../../../sessions/components/sidebar-sessions.js";
 import { useSidebarDestinations } from "../../hooks/use-sidebar-destinations.js";
 import { useSidebarExpanded } from "../../hooks/use-sidebar-expanded.js";
@@ -61,7 +65,7 @@ export function Sidebar() {
 
 function CollapsedRail() {
   const { primary, secondary } = useSidebarDestinations();
-  const hasUnread = useActivitySessions().items.some((item) => item.unread);
+  const navTree = useNavTreeEnabled();
 
   return (
     <>
@@ -75,28 +79,7 @@ function CollapsedRail() {
         ))}
       </div>
       <div className="mt-4 flex flex-col gap-px">
-        <SidebarFlyout label="Agents" icon={Bot}>
-          {(close) => (
-            <>
-              <SidebarAgents
-                stickyHeaderClassName="bg-popover"
-                onNavigate={close}
-              />
-              <SidebarSharedAgents
-                stickyHeaderClassName="bg-popover"
-                onNavigate={close}
-              />
-            </>
-          )}
-        </SidebarFlyout>
-        <SidebarFlyout label="Sessions" icon={Activity} badge={hasUnread}>
-          {(close) => (
-            <SidebarSessions
-              stickyHeaderClassName="bg-popover"
-              onNavigate={close}
-            />
-          )}
-        </SidebarFlyout>
+        {navTree ? <TreeFlyout /> : <ListFlyouts />}
       </div>
       <div className="flex-1" />
       <div className="mb-2 flex flex-col gap-px">
@@ -109,6 +92,53 @@ function CollapsedRail() {
           />
         ))}
       </div>
+    </>
+  );
+}
+
+function TreeFlyout() {
+  const hasAlerts = useTreeHasAlerts();
+  return (
+    <SidebarFlyout label="Agents" icon={Bot} badge={hasAlerts}>
+      {(close) => (
+        <>
+          <NavTree stickyHeaderClassName="bg-popover" onNavigate={close} />
+          <NavTreeShared
+            stickyHeaderClassName="bg-popover"
+            onNavigate={close}
+          />
+        </>
+      )}
+    </SidebarFlyout>
+  );
+}
+
+function ListFlyouts() {
+  const hasUnread = useActivitySessions().items.some((item) => item.unread);
+  return (
+    <>
+      <SidebarFlyout label="Agents" icon={Bot}>
+        {(close) => (
+          <>
+            <SidebarAgents
+              stickyHeaderClassName="bg-popover"
+              onNavigate={close}
+            />
+            <SidebarSharedAgents
+              stickyHeaderClassName="bg-popover"
+              onNavigate={close}
+            />
+          </>
+        )}
+      </SidebarFlyout>
+      <SidebarFlyout label="Sessions" icon={Activity} badge={hasUnread}>
+        {(close) => (
+          <SidebarSessions
+            stickyHeaderClassName="bg-popover"
+            onNavigate={close}
+          />
+        )}
+      </SidebarFlyout>
     </>
   );
 }

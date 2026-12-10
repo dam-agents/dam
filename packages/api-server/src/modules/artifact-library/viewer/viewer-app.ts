@@ -3,7 +3,13 @@ import { bodyLimit } from "hono/body-limit";
 import { match } from "ts-pattern";
 
 import { artifactApiRequestInputSchema } from "agent-runtime-api";
-import { artifactIconDataUrl, type ArtifactKind } from "api-server-api";
+import {
+  artifactIconDataUrl,
+  pageDataNameSchema,
+  pageDataPrefixSchema,
+  type ArtifactKind,
+} from "api-server-api";
+import { z } from "zod";
 import type {
   ShareSession,
   ShareSessionCookie,
@@ -22,6 +28,8 @@ import type {
   RelayTokenService,
   RenderTokenService,
 } from "../services/grant-token-service.js";
+import type { PageDataReader } from "../services/page-data-service.js";
+import type { PageAgentState } from "../domain/page-data.js";
 import type { ShareAuthService } from "../services/share-auth-service.js";
 import type {
   SharedResolution,
@@ -62,7 +70,26 @@ export interface ShareViewerAppDeps {
   contentBaseUrl: string;
   shareBaseUrl: string;
   bridge: ShareBridgeService;
+  pageData: PageDataReader;
+  agentState: (agentId: string) => Promise<PageAgentState>;
   agentFavicon: AgentFavicon;
+}
+
+const pageDataReadSchema = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("get"), name: pageDataNameSchema }),
+  z.object({ op: z.literal("list"), prefix: pageDataPrefixSchema.default("") }),
+]);
+
+function isInteractivePage(artifact: ArtifactRow): boolean {
+  return artifact.interactive && artifact.kind === "html";
+}
+
+function isPublicPage(artifact: ArtifactRow): boolean {
+  return (
+    artifact.interactive &&
+    artifact.kind === "html" &&
+    artifact.visibility === "public"
+  );
 }
 
 type Surface = "page" | "raw";
@@ -145,6 +172,7 @@ export function createShareViewerApp(deps: ShareViewerAppDeps): Hono {
                 ? c.html(
                     renderNoAccess({
                       email: signIn.session.email,
+                      emailVerified: signIn.session.emailVerified,
                       brandName: deps.brandName,
                       next: currentPath(c),
                     }),
@@ -171,8 +199,10 @@ export function createShareViewerApp(deps: ShareViewerAppDeps): Hono {
     if (c.req.header("origin") !== shareOrigin)
       return { ok: false, response: c.json(NOT_ALLOWED, 403) };
     const resolution = await viewer.resolveArtifact(c.req.param("slug") ?? "");
-    if (resolution.state !== "restricted")
-      return { ok: false, response: c.json(NOT_ALLOWED, 404) };
+    const liveCapable =
+      resolution.state === "restricted" ||
+      (resolution.state === "ok" && isPublicPage(resolution.artifact));
+    if (!liveCapable) return { ok: false, response: c.json(NOT_ALLOWED, 404) };
     const signIn = await readShareSignIn(c, auth, deps.sessionCookie);
     if (!signIn) return { ok: false, response: c.json(NOT_ALLOWED, 401) };
     const { artifact } = resolution;
@@ -228,20 +258,149 @@ export function createShareViewerApp(deps: ShareViewerAppDeps): Hono {
     );
   });
 
+  app.post("/a/:slug/data", bridgeBodyLimit, async (c) => {
+    const caller = await bridgeCaller(c, "data");
+    if (!caller.ok) return caller.response;
+    const input = pageDataReadSchema.safeParse(await bridgeBody(c));
+    if (!input.success)
+      return c.json({ ok: false, reason: "not-allowed" }, 400);
+    return c.json(
+      input.data.op === "get"
+        ? await deps.pageData.read(caller.artifact, input.data.name)
+        : await deps.pageData.listNames(caller.artifact, input.data.prefix),
+    );
+  });
+
+  app.post("/a/:slug/snapshot-data", bridgeBodyLimit, async (c) => {
+    c.header("Cache-Control", PRIVATE_NO_STORE);
+    if (c.req.header("origin") !== shareOrigin) return c.json(NOT_ALLOWED, 403);
+    const resolution = await viewer.resolveArtifact(c.req.param("slug") ?? "");
+    if (resolution.state === "restricted") {
+      const signIn = await readShareSignIn(c, auth, deps.sessionCookie);
+      if (
+        !isInteractivePage(resolution.artifact) ||
+        !signIn ||
+        (await viewer.canView(resolution.artifact, signIn.session)) === "deny"
+      )
+        return c.json(NOT_ALLOWED, 403);
+    } else if (resolution.state !== "ok" || !isPublicPage(resolution.artifact))
+      return c.json(NOT_ALLOWED, 404);
+    const input = pageDataReadSchema.safeParse(await bridgeBody(c));
+    if (!input.success)
+      return c.json({ ok: false, reason: "not-allowed" }, 400);
+    const snapshot = await deps.pageData.snapshot(resolution.artifact);
+    if (!snapshot) return c.json({ ok: false, reason: "unavailable" });
+    return c.json(
+      input.data.op === "get"
+        ? await deps.pageData.readSnapshotPiece(snapshot, input.data.name)
+        : deps.pageData.listSnapshotNames(snapshot, input.data.prefix),
+    );
+  });
+
+  async function pageAgentState(
+    artifact: ArtifactRow,
+  ): Promise<PageAgentState> {
+    return artifact.agentId ? deps.agentState(artifact.agentId) : "deleted";
+  }
+
+  async function renderSnapshotWrapper(
+    c: Context,
+    artifact: ArtifactRow,
+    view: { agent: PageAgentState; offerSignIn: boolean },
+  ) {
+    c.header("Cache-Control", PRIVATE_NO_STORE);
+    const slug = artifact.slug;
+    const snapshot =
+      (await deps.pageData.snapshot(artifact)) ??
+      (await deps.pageData.snapshotNow(artifact));
+    if (!snapshot) return c.html(renderNotFound(), 404);
+    const contentUrl = new URL(`${contentBase}/a/${encodeURIComponent(slug)}`);
+    contentUrl.searchParams.set("v", String(snapshot.version));
+    if (isRestricted(artifact))
+      contentUrl.searchParams.set(
+        "t",
+        await renderTokens.mint({
+          artifactId: artifact.id,
+          version: artifact.version,
+        }),
+      );
+    const iconHref =
+      (artifact.icon ? artifactIconDataUrl(artifact.icon) : null) ??
+      (artifact.agentId
+        ? await deps.agentFavicon(artifact.agentId, artifact.owner)
+        : null);
+    viewer.recordView(artifact);
+    return c.html(
+      renderWrapper({
+        title: artifact.title,
+        iconHref,
+        brandName: deps.brandName,
+        contentUrl: contentUrl.href,
+        slug,
+        version: snapshot.version,
+        downloadName: artifact.fileName,
+        snapshot: {
+          takenAt: snapshot.takenAt,
+          signInHref:
+            view.offerSignIn && view.agent === "live"
+              ? loginPath(`/a/${encodeURIComponent(slug)}`)
+              : null,
+          agent: view.agent,
+        },
+      }),
+    );
+  }
+
+  async function invitedSignIn(
+    c: Context,
+    artifact: ArtifactRow,
+  ): Promise<ShareSignIn | undefined> {
+    const signIn = await readShareSignIn(c, auth, deps.sessionCookie);
+    if (!signIn) return undefined;
+    return (await viewer.canView(artifact, signIn.session)) === "allow"
+      ? signIn
+      : undefined;
+  }
+
   app.get("/a/:slug", async (c) => {
     const slug = c.req.param("slug");
-    const authorized = await authorizePage(
-      c,
-      await viewer.resolveArtifact(slug),
-    );
+    const resolution = await viewer.resolveArtifact(slug);
+    let authorized: Authorized;
+    if (resolution.state === "ok" && isPublicPage(resolution.artifact)) {
+      const agent = await pageAgentState(resolution.artifact);
+      if (c.req.query("as") === "public")
+        return renderSnapshotWrapper(c, resolution.artifact, {
+          agent,
+          offerSignIn: true,
+        });
+      const invited = await invitedSignIn(c, resolution.artifact);
+      if (!invited || agent !== "live")
+        return renderSnapshotWrapper(c, resolution.artifact, {
+          agent,
+          offerSignIn: !invited,
+        });
+      authorized = allowed(resolution.artifact, invited);
+    } else {
+      authorized = await authorizePage(c, resolution);
+      if (authorized.ok && isInteractivePage(authorized.artifact)) {
+        const agent = await pageAgentState(authorized.artifact);
+        if (agent !== "live")
+          return renderSnapshotWrapper(c, authorized.artifact, {
+            agent,
+            offerSignIn: false,
+          });
+      }
+    }
     if (!authorized.ok) return authorized.response;
 
     const artifact = authorized.artifact;
     const version = artifact.version;
+    const invited = isPublicPage(artifact) && authorized.signIn !== undefined;
 
     const contentUrl = new URL(`${contentBase}/a/${encodeURIComponent(slug)}`);
     contentUrl.searchParams.set("v", String(version));
-    if (isRestricted(artifact)) {
+    if (isRestricted(artifact) || invited) {
+      c.header("Cache-Control", PRIVATE_NO_STORE);
       contentUrl.searchParams.set(
         "t",
         await renderTokens.mint({ artifactId: artifact.id, version }),
@@ -249,7 +408,9 @@ export function createShareViewerApp(deps: ShareViewerAppDeps): Hono {
     }
 
     const relay =
-      artifact.interactive && isRestricted(artifact) && authorized.signIn
+      artifact.interactive &&
+      (isRestricted(artifact) || invited) &&
+      authorized.signIn
         ? {
             token: await relayTokens.mint(
               relayCaller(artifact, authorized.signIn),
@@ -275,6 +436,15 @@ export function createShareViewerApp(deps: ShareViewerAppDeps): Hono {
         version,
         downloadName: artifact.fileName,
         ...(relay ? { relay } : {}),
+        ...(invited && authorized.signIn
+          ? {
+              liveForSignedIn: {
+                email: authorized.signIn.session.email,
+                publicHref: `/a/${encodeURIComponent(slug)}?as=public`,
+                signOutNext: `/a/${encodeURIComponent(slug)}`,
+              },
+            }
+          : {}),
       }),
     );
   });

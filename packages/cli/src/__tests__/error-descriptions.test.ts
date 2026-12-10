@@ -163,8 +163,8 @@ describe("service error descriptions", () => {
       stderr: "error: cannot reach server: redirect refused (HTTP 302)\n",
       exitCode: EXIT_RUNTIME_FAILURE,
     });
-    expect(describeChatError({ kind: "mode-switch-declined" })).toEqual({
-      stderr: "",
+    expect(describeChatError({ kind: "no-chat-session" })).toEqual({
+      stderr: "error: no chat to continue; start one with: dam chat <agent>\n",
       exitCode: EXIT_INVALID_INPUT,
     });
   });

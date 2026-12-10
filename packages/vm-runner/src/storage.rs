@@ -7,7 +7,7 @@ pub struct StorageUse {
     pub usable: u64,
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the claim's three levels. Past SHORT_PERCENT the runner asks every guest to shed the scratch it keeps until use is SHED_STEP_PERCENT back under it. Past CRITICAL_PERCENT it takes no write that adds much: it creates no machine, grows no disk and takes no seed. A machine that already exists still starts and restarts, because a boot writes little and an owner whose agents are all asleep must be able to get into one to clean it up. FULL_PERCENT is the emergency: running guests may write into the claim only up to it (guest::STORAGE_ROOM_PATH), so their writes fail inside the guest past it, and the runner starts or restarts no machine. The last FULL_PERCENT short of the whole claim holds what guests write between two looks and the floor every guest keeps. The runner never stops a machine.
+// UNIT_BOUNDARY_DESCRIPTION: the claim's three levels. Past SHORT_PERCENT the runner asks every guest to shed the scratch it keeps until use is SHED_STEP_PERCENT back under it. Past CRITICAL_PERCENT it takes no write that adds much: it creates no machine and grows no disk. A machine that already exists still starts and restarts, because a boot writes little and an owner whose agents are all asleep must be able to get into one to clean it up. FULL_PERCENT is the emergency: running guests may write into the claim only up to it (guest::STORAGE_ROOM_PATH), so their writes fail inside the guest past it, and the runner boots a machine only while no other is up: one boot writes little, so an owner whose agents all sleep can still open one to clear its caches, while more could drain the reserve. The last FULL_PERCENT short of the whole claim holds what guests write between two looks and the floor every guest keeps. The runner never stops a machine.
 pub const SHORT_PERCENT: u64 = 75;
 pub const CRITICAL_PERCENT: u64 = 90;
 pub const FULL_PERCENT: u64 = 95;
@@ -45,20 +45,7 @@ impl StorageUse {
         self.used.saturating_sub(target) / u64::try_from(machines.max(1)).unwrap_or(1)
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: why a seed upload that has written `seed` bytes onto this claim stops, or nothing while it may go on. The seed stays on the claim until the move finishes, and the guest's first boot restores as much again onto its disk on the same claim, so the move needs about twice the home: the upload stops once the claim, with the restore still to come, would pass CRITICAL_PERCENT, the level up to which the owner's other agents are protected.
-    pub fn seed_refusal(&self, seed: u64) -> Option<String> {
-        let after = u128::from(self.used) + u128::from(seed);
-        (after * 100 >= u128::from(self.usable) * u128::from(CRITICAL_PERCENT)).then(|| {
-            format!(
-                "This agent's home does not fit on its new runtime: moving it needs about twice the home's size on your VM agents' shared storage, one copy while it moves and one on its new disk. The home is more than {} GiB, and the storage has {} of {} GiB free, so the move stopped before it filled the storage your other VM agents use. To free space, delete a VM agent you no longer need or files from this agent's home, or request more storage.",
-                gib(seed),
-                gib(self.usable.saturating_sub(self.used)),
-                gib(self.usable)
-            )
-        })
-    }
-
-    // UNIT_BOUNDARY_DESCRIPTION: whether `bytes` more still leave the claim under CRITICAL_PERCENT, the level up to which the owner's other agents are protected, as a seed upload is held to.
+    // UNIT_BOUNDARY_DESCRIPTION: whether `bytes` more still leave the claim under CRITICAL_PERCENT, the level up to which the owner's other agents are protected.
     pub fn takes(&self, bytes: u64) -> bool {
         (u128::from(self.used) + u128::from(bytes)) * 100
             < u128::from(self.usable) * u128::from(CRITICAL_PERCENT)
@@ -71,12 +58,12 @@ impl StorageUse {
         limit.saturating_sub(self.used)
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: what the owner is told when the runner refuses a machine for want of storage, word for word the api-server's storage-full message: what is refused at this level, that a sleeping VM agent can still be opened to clean up below FULL_PERCENT, that running ones may be failing to write from it, and the ways to free space.
+    // UNIT_BOUNDARY_DESCRIPTION: what the owner is told when the runner refuses a machine for want of storage, word for word the api-server's storage-full message: what is refused at this level, that a sleeping VM agent can still be opened to clean up below FULL_PERCENT and, from it, only while none is running, that running ones may be failing to write from it, and the ways to free space.
     pub fn refusal(&self) -> String {
         let (failing, starts) = if self.full() {
             (
                 "Your running VM agents may be failing to write files now. ",
-                "Sleeping VM agents can't be started until space is freed.",
+                "Sleeping VM agents can't be started until space is freed, but while none is running or starting you can start one and ask it to clear its caches.",
             )
         } else {
             (
@@ -98,18 +85,8 @@ fn gib(bytes: u64) -> String {
 
 // UNIT_BOUNDARY_DESCRIPTION: the claim's use, as the blocks the runner's own directories hold (`dirs`: the machine disks and the bookkeeping), and its usable size as that plus what the filesystem under the first of them still gives an unprivileged writer, or nothing when it cannot be asked. Counting the runner's own blocks rather than the filesystem's used space is what makes a claim that is a directory of a shared disk read as the claim: k3s's local-path provisioner hands out such a directory, and there statvfs reports every other writer of the disk as the owner's use. A guest whose disk is held back by its host's storage guard showed that: its runner read 271 of 300 GiB used and refused every new agent, while its machine disks held a few MiB. On a volume of its own the two figures differ only by the filesystem's own metadata. The walk reads a few dozen entries per machine (its disk, its logs and sockets, its record), so a look every STORAGE_CHECK and at each admission costs little beside the statvfs it replaces. A sparse disk counts the blocks it took, not its length, and the walk follows no symlink and enters no other mount below the directories, such as the image cache a pod mounts inside its claim.
 pub fn measure(dirs: &[&Path]) -> Option<StorageUse> {
-    use std::os::unix::ffi::OsStrExt;
-    let first = dirs.first()?;
-    let path = std::ffi::CString::new(first.as_os_str().as_bytes()).ok()?;
-    // SAFETY: statvfs is plain old data, and all-zero bytes are a valid value of it.
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `path` is NUL-terminated and lives for the call, and `stat` is a live, writable statvfs.
-    let rc = unsafe { libc::statvfs(path.as_ptr(), &mut stat) };
-    if rc != 0 {
-        return None;
-    }
-    #[allow(clippy::unnecessary_cast)]
-    let (available, size) = (stat.f_bavail as u64, stat.f_frsize as u64);
+    let stat = rustix::fs::statvfs(*dirs.first()?).ok()?;
+    let (available, size) = (stat.f_bavail, stat.f_frsize);
     let mounts = mount_points();
     let used = dirs
         .iter()
@@ -205,20 +182,6 @@ mod tests {
         assert_eq!(StorageUse { used: 0, usable: 0 }.percent(), 100);
     }
 
-    // TEST_SCENARIO: a seed is restored onto the same claim it is stored on, so an upload stops once what it wrote, counted twice, would take the claim to the critical level, and says how much the move needs and how much is free.
-    #[test]
-    fn a_seed_stops_before_its_restore_would_fill_the_claim() {
-        let claim = StorageUse {
-            used: 50 << 30,
-            usable: 100 << 30,
-        };
-        assert_eq!(claim.seed_refusal(39 << 30), None);
-        let refusal = claim.seed_refusal(40 << 30).expect("90% after the restore");
-        assert!(refusal.contains("twice the home's size"), "{refusal}");
-        assert!(refusal.contains("more than 40.0 GiB"), "{refusal}");
-        assert!(refusal.contains("50.0 of 100.0 GiB free"), "{refusal}");
-    }
-
     // TEST_SCENARIO: every guest that is up may add all that is left below 95%, however many run, so the reserve is the last 5% of the claim and its edge is exact: one byte short of it grants one byte, and at or past it nothing. The figures are a 100 GiB claim, so the reserve is 5 GiB whatever the claim's use.
     #[test]
     fn every_guest_up_may_add_all_the_room_above_the_reserve() {
@@ -242,7 +205,7 @@ mod tests {
         assert_eq!(at(60).to_shed(3), 0);
     }
 
-    // TEST_SCENARIO: the refusal is what the owner reads on the agent, so it says how much storage is used, whether a stopped agent can still be opened to clean up, and what to do; once the claim is full, starts are refused and writes may be failing, which it says first.
+    // TEST_SCENARIO: the refusal is what the owner reads on the agent, so it says how much storage is used, whether a stopped agent can still be opened to clean up, and what to do; once the claim is full, starts are refused but one while none is running, and writes may be failing, which it says first.
     #[test]
     fn a_refusal_names_the_use_and_the_fixes() {
         let message = StorageUse {
@@ -256,6 +219,10 @@ mod tests {
         assert!(!message.contains("failing"), "{message}");
         let nearly_full = at(95).refusal();
         assert!(nearly_full.contains("can't be started"), "{nearly_full}");
+        assert!(
+            nearly_full.contains("while none is running or starting you can start one"),
+            "{nearly_full}"
+        );
         assert!(
             nearly_full.starts_with("Your running VM agents may be failing"),
             "{nearly_full}"
@@ -292,15 +259,11 @@ mod tests {
             empty,
             "another writer's file is not the claim's use"
         );
-        // SAFETY: statvfs is plain old data, and all-zero bytes are a valid value of it.
-        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-        let path = std::ffi::CString::new(root.path().as_os_str().as_encoded_bytes()).unwrap();
-        // SAFETY: `path` is NUL-terminated and lives for the call, and `stat` is a live, writable statvfs.
-        assert_eq!(unsafe { libc::statvfs(path.as_ptr(), &mut stat) }, 0);
-        #[allow(clippy::unnecessary_cast)]
-        let fs_used = (stat.f_blocks as u64)
-            .saturating_sub(stat.f_bfree as u64)
-            .saturating_mul(stat.f_frsize as u64);
+        let stat = rustix::fs::statvfs(root.path()).unwrap();
+        let fs_used = stat
+            .f_blocks
+            .saturating_sub(stat.f_bfree)
+            .saturating_mul(stat.f_frsize);
         assert!(
             empty < fs_used.min(8 << 20),
             "the claim does not read the filesystem's use, {fs_used} bytes, as its own: {empty}"

@@ -21,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/cache"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
@@ -41,22 +42,22 @@ func TestAMeasuredMachineCountsAtItsUsePlusHeadroom(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2048+2048, d.memoryMiB, "unmeasured machines count at their size")
 
-	r.noteMachineUse("peer-up", measured(600))
+	r.noteMachineUse("peer-up", "", measured(600))
 	d, err = r.ownerRunnerDemand(ctx, testOwner, agent, true)
 	require.NoError(t, err)
 	assert.Equal(t, 2048+600+256, d.memoryMiB)
 
-	r.noteMachineUse("peer-up", vmrunner.MachineStatus{State: vmrunner.StateUnknown})
+	r.noteMachineUse("peer-up", "", vmrunner.MachineStatus{State: vmrunner.StateUnknown})
 	d, err = r.ownerRunnerDemand(ctx, testOwner, agent, true)
 	require.NoError(t, err)
 	assert.Equal(t, 2048+600+256, d.memoryMiB, "an unread state forgot the last measurement")
 
-	r.noteMachineUse("peer-up", measured(2000))
+	r.noteMachineUse("peer-up", "", measured(2000))
 	d, err = r.ownerRunnerDemand(ctx, testOwner, agent, true)
 	require.NoError(t, err)
 	assert.Equal(t, 2048+2048, d.memoryMiB, "a machine is never counted above its size")
 
-	r.noteMachineUse("peer-up", vmrunner.MachineStatus{State: vmrunner.StateStopped})
+	r.noteMachineUse("peer-up", "", vmrunner.MachineStatus{State: vmrunner.StateStopped})
 	d, err = r.ownerRunnerDemand(ctx, testOwner, agent, true)
 	require.NoError(t, err)
 	assert.Equal(t, 2048+2048, d.memoryMiB, "a stopped machine's last measurement is forgotten")
@@ -79,7 +80,7 @@ func TestRunnerMemoryIsReclaimedOnlyWhenIdlePeersCoverTheNeed(t *testing.T) {
 		r.podStatus = func(context.Context, string) (bool, bool) { return true, true }
 		peerVMAgent(t, r, "idle-peer", "4Gi", "20Gi", true)
 		patchAgentAnn(t, r, "idle-peer", map[string]any{annLastActivity: rfc3339Ago(10 * time.Minute)})
-		r.noteMachineUse("idle-peer", measured(700))
+		r.noteMachineUse("idle-peer", "", measured(700))
 
 		freed, err := r.reclaimRunnerMemory(ctx, testOwner, agent.Name, func() (int, error) { return tc.need, nil }, tc.partial, false)
 		require.NoError(t, err)
@@ -124,7 +125,7 @@ func TestAMachineIsSizedToHalfThePoolAndCountedAtTheBootEstimateUntilMeasured(t 
 	require.NoError(t, err)
 	assert.Equal(t, 2*2048, d.memoryMiB, "unmeasured machines count at the boot estimate")
 
-	r.noteMachineUse("peer-up", measured(6000))
+	r.noteMachineUse("peer-up", "", measured(6000))
 	d, err = r.ownerRunnerDemand(ctx, testOwner, agent, true)
 	require.NoError(t, err)
 	assert.Equal(t, 2048+6000+256, d.memoryMiB, "a measured machine counts at its use, past the boot estimate")
@@ -139,12 +140,12 @@ func TestAWarmingMachineMeasuredSmallCountsAtTheWarmUpFloor(t *testing.T) {
 	peerVMAgent(t, r, "peer-up", "512Mi", "20Gi", true)
 	ctx := context.Background()
 
-	r.noteMachineUse("peer-up", vmrunner.MachineStatus{State: vmrunner.StateRunning, UsedMiB: 300, Warming: true})
+	r.noteMachineUse("peer-up", "", vmrunner.MachineStatus{State: vmrunner.StateRunning, UsedMiB: 300, Warming: true})
 	d, err := r.ownerRunnerDemand(ctx, testOwner, agent, true)
 	require.NoError(t, err)
 	assert.Equal(t, 2*3072, d.memoryMiB, "a warming machine measured at 300 MiB counts at the floor")
 
-	r.noteMachineUse("peer-up", measured(300))
+	r.noteMachineUse("peer-up", "", measured(300))
 	d, err = r.ownerRunnerDemand(ctx, testOwner, agent, true)
 	require.NoError(t, err)
 	assert.Equal(t, 3072+300+256, d.memoryMiB, "a warmed-up machine counts at its use plus headroom")
@@ -195,13 +196,13 @@ func TestAMachineStillRunningAtItsOldSizeCountsAtTheLarger(t *testing.T) {
 	assert.Equal(t, 2048+2048, before.memoryMiB)
 	assert.Equal(t, 2*cpus, before.vCPUs)
 
-	r.noteMachineUse("peer-up", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: cpus + 4, MemoryMiB: 6144})
+	r.noteMachineUse("peer-up", "", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: cpus + 4, MemoryMiB: 6144})
 	larger, err := r.ownerRunnerDemand(ctx, testOwner, agent, true)
 	require.NoError(t, err)
 	assert.Equal(t, 2048+6144, larger.memoryMiB, "the machine runs at its old, larger size")
 	assert.Equal(t, 2*cpus+4, larger.vCPUs)
 
-	r.noteMachineUse("peer-up", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
+	r.noteMachineUse("peer-up", "", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
 	smaller, err := r.ownerRunnerDemand(ctx, testOwner, agent, true)
 	require.NoError(t, err)
 	assert.Equal(t, before, smaller, "the size its next start takes is the larger")
@@ -236,6 +237,27 @@ func TestTheMemoryPassReconcilesOnlyWhenThePodRequestWouldMove(t *testing.T) {
 	assert.False(t, pass(2040-768), "a need of 2040 MiB is held at 2560Mi")
 	assert.True(t, pass(1860-768), "a need of 1860 MiB lowers the request to 2Gi")
 	assert.Equal(t, 0, resizeCalls(r), "the pass leaves the resize to the reconcile")
+}
+
+// TEST_SCENARIO: a memory pass reads the owner's Agents before it takes the owner's lock, so by the time it reads the runner an Agent created since under the same name can own the machine, booted after its reconcile saw it starting. The pass does not record that reading for the deleted Agent, or the later cleanup of the deleted Agent would forget the new one's machine.
+func TestAMemoryPassRecordsNoMachineForAnAgentReplacedSince(t *testing.T) {
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	ctx := context.Background()
+	recreated := vmAgentCR()
+	recreated.UID = "agent-uid-2"
+	indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
+	u, err := agentToUnstructured(recreated)
+	require.NoError(t, err)
+	require.NoError(t, indexer.Add(u))
+	r.WithAgentCache(cache.NewGenericLister(indexer, AgentsGVR.GroupResource()))
+	r.vmRunning.Store(agent.Name, true)
+	node.set(agent.Name, measured(700))
+
+	r.ownerMemoryPass(ctx, testOwner, []*apiv1.Agent{agent}, nil)
+
+	_, recorded := r.vmLive.Load(agent.Name)
+	assert.False(t, recorded, "the reading of the new Agent's machine was recorded for the deleted one")
 }
 
 // TEST_SCENARIO: a pass over an owner costs their runner one read, however many agents the owner runs: the usage read lists every machine with the memory figures a status carries for a running machine, where asking about each machine in turn was a round trip per running agent every half minute.
@@ -278,7 +300,7 @@ func TestAPressureSignalReclaimsBelowTheCountedThresholdOnceAWhile(t *testing.T)
 		node.mu.Lock()
 		node.statuses[name] = measured(700)
 		node.mu.Unlock()
-		r.noteMachineUse(name, measured(700))
+		r.noteMachineUse(name, "", measured(700))
 	}
 	r.vmRunning.Store(agent.Name, true)
 	idle("idle-a")
@@ -341,7 +363,7 @@ func TestASilentPeerIsReclaimedForMemoryOnlyAsAPressureLastResort(t *testing.T) 
 		r.podStatus = func(context.Context, string) (bool, bool) { return false, tc.answered }
 		peerVMAgent(t, r, "silent-peer", "4Gi", "20Gi", true)
 		patchAgentAnn(t, r, "silent-peer", map[string]any{annLastActivity: rfc3339Ago(10 * time.Minute)})
-		r.noteMachineUse("silent-peer", measured(700))
+		r.noteMachineUse("silent-peer", "", measured(700))
 
 		freed, err := r.reclaimRunnerMemory(ctx, testOwner, agent.Name, func() (int, error) { return 800, nil }, tc.partial, false)
 		require.NoError(t, err)
@@ -361,7 +383,7 @@ func TestAPressureSignalRightAfterAReclaimHibernatesNothingMore(t *testing.T) {
 	node.mu.Lock()
 	node.statuses["idle-peer"] = measured(700)
 	node.mu.Unlock()
-	r.noteMachineUse("idle-peer", measured(700))
+	r.noteMachineUse("idle-peer", "", measured(700))
 	r.vmRunning.Store(agent.Name, true)
 	r.noteFreedUnderPressure(testOwner)
 
@@ -393,7 +415,7 @@ func TestAPeerStillBootingIsNotReclaimedForAnotherStart(t *testing.T) {
 				[]byte(`{"metadata":{"annotations":{"`+annLastActivity+`":"`+time.Now().UTC().Add(-10*time.Minute).Format(time.RFC3339)+`"}},"status":{"conditions":`+tc.conditions+`}}`),
 				metav1.PatchOptions{})
 			require.NoError(t, err)
-			r.noteMachineUse("peer", measured(700))
+			r.noteMachineUse("peer", "", measured(700))
 
 			freed, err := r.reclaimRunnerMemory(ctx, testOwner, agent.Name, func() (int, error) { return 800, nil }, tc.partial, false)
 			require.NoError(t, err)
@@ -421,7 +443,7 @@ func TestAReclaimAfterAnotherDoesNotCountItsVictimsAgain(t *testing.T) {
 		node.mu.Lock()
 		node.statuses[name] = measured(700)
 		node.mu.Unlock()
-		r.noteMachineUse(name, measured(700))
+		r.noteMachineUse(name, "", measured(700))
 		r.vmRunning.Store(name, true)
 		peer := vmAgentCR()
 		peer.Name = name
@@ -539,7 +561,7 @@ func TestARefusedMachineCountsNothingUntilItsRetryRuns(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 2048, d.memoryMiB, "the refused machine holds nothing")
 
-			r.noteMachineUse("peer", measured(700))
+			r.noteMachineUse("peer", "", measured(700))
 			d, err = r.ownerRunnerDemand(ctx, testOwner, agent, true)
 			require.NoError(t, err)
 			assert.Equal(t, 2048+700+256, d.memoryMiB, "a retry that got the machine running counts at its use as any other")
@@ -569,7 +591,7 @@ func TestARetriedStartFreesRoomForItselfUnderItsOwnPark(t *testing.T) {
 		_, err := r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Patch(ctx, name, "application/merge-patch+json", []byte(patch+"}"), metav1.PatchOptions{})
 		require.NoError(t, err)
 		if usedMiB > 0 {
-			r.noteMachineUse(name, measured(usedMiB))
+			r.noteMachineUse(name, "", measured(usedMiB))
 		}
 	}
 	storageRefused := `[{"type":"` + apiv1.ConditionAgentPodReady + `","status":"False","reason":"` + vmrunner.ReasonStorageFull + `"}]`
@@ -747,7 +769,7 @@ func TestARefusedStartDoesNotRaiseTheRunnerRequestForItself(t *testing.T) {
 	clusterResizesPods(r, true)
 	runnerPod(t, r, "1Gi", "3Gi")
 	peerVMAgent(t, r, "peer-up", "2Gi", "20Gi", true)
-	r.noteMachineUse("peer-up", measured(600))
+	r.noteMachineUse("peer-up", "", measured(600))
 	spendTheMemoryGrace(t, r, agent)
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateAbsent, Reason: vmrunner.ReasonOutOfCapacity, Message: "does not fit"})
 
@@ -764,7 +786,7 @@ func TestThePassDemandLeavesOutARefusedMachineEvenAsItsAnchor(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
 	peerVMAgent(t, r, "peer-up", "2Gi", "20Gi", true)
-	r.noteMachineUse("peer-up", measured(600))
+	r.noteMachineUse("peer-up", "", measured(600))
 
 	full, err := r.ownerRunnerDemand(ctx, testOwner, agent, true)
 	require.NoError(t, err)
@@ -887,12 +909,12 @@ func reconcilerWithARefusedStart(t *testing.T) (*AgentReconciler, *fakeNode, *re
 	labelPeerGateway(t, r, "idle-peer")
 	setIdlePeer(t, r, "idle-peer", 12*time.Minute)
 	r.vmRunning.Store("idle-peer", true)
-	r.noteMachineUse("idle-peer", measured(700))
+	r.noteMachineUse("idle-peer", "", measured(700))
 	peerVMAgent(t, r, "idle-peer-2", "4Gi", "20Gi", true)
 	labelPeerGateway(t, r, "idle-peer-2")
 	setIdlePeer(t, r, "idle-peer-2", 11*time.Minute)
 	r.vmRunning.Store("idle-peer-2", true)
-	r.noteMachineUse("idle-peer-2", measured(700))
+	r.noteMachineUse("idle-peer-2", "", measured(700))
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateAbsent, Reason: vmrunner.ReasonOutOfCapacity, Message: "this machine's 768 MiB does not fit"})
 	r.vmRunning.Store("my-agent", true)
 	return r, node, requeued
@@ -915,7 +937,7 @@ func spendTheMemoryGrace(t *testing.T, r *AgentReconciler, agent *apiv1.Agent) {
 	}
 	agent.Annotations[annMemoryWaitUntil] = past
 	patchAgentAnn(t, r, agent.Name, map[string]any{annMemoryWaitUntil: past})
-	r.markMemoryGraced(agent.Name, agent.Annotations[annLastActivity])
+	r.markMemoryGraced(agent.Name, agent.UID, agent.Annotations[annLastActivity])
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a stamp a peer carries, such as the session attached to it or the invocations in flight, which no reclaim may hibernate it under however idle its own clock reads.
@@ -944,7 +966,7 @@ func TestAMemoryWaitSurvivesAControllerRestart(t *testing.T) {
 
 	// UNIT_BOUNDARY_DESCRIPTION: the reconciler before it, gone with everything it held in memory, on the same clients and the same runner.
 	stopMachineWatches(r)
-	fresh := NewAgentReconciler(r.client, r.dynamic, r.config)
+	fresh := NewAgentReconciler(r.client, r.dynamic, r.meta, r.config)
 	fresh.runnerEndpoint, fresh.podStatus, fresh.clock = r.runnerEndpoint, r.podStatus, r.clock
 	fresh.WithRequeue(t.Context(), func(string, time.Duration) {})
 	t.Cleanup(func() { stopMachineWatches(fresh) })
@@ -968,7 +990,7 @@ func TestAMemoryWaitKeepsTheAgentsASplitReclaimDidSleep(t *testing.T) {
 	labelPeerGateway(t, r, "idle-peer-3")
 	setIdlePeer(t, r, "idle-peer-3", 10*time.Minute)
 	r.vmRunning.Store("idle-peer-3", true)
-	r.noteMachineUse("idle-peer-3", measured(700))
+	r.noteMachineUse("idle-peer-3", "", measured(700))
 	failing := true
 	r.dynamic.(*dynfake.FakeDynamicClient).PrependReactor("patch", "agents", func(a k8stesting.Action) (bool, runtime.Object, error) {
 		if failing && a.(k8stesting.PatchAction).GetName() == "idle-peer-2" {

@@ -9,6 +9,17 @@ import { escapeLinkLabel, type ChannelBlock } from "./channel-blocks.js";
  * claims nothing and offers no way in.
  */
 
+/* UNIT_BOUNDARY_DESCRIPTION: the one control the Home tab acts on. The page is
+ * the only place it exists, so this id is what tells its click apart from a
+ * message's button. */
+export const HOME_DISCONNECT_ACTION = "platform-home-disconnect";
+
+/* UNIT_BOUNDARY_DESCRIPTION: the same control on the page of a person whose link
+ * is gone and whose DM a press of theirs already closed. It is a different id
+ * because it promises a cleanup of bindings and never an unlink: a sign-in that
+ * lands between the page and the click must not turn it into one. */
+export const HOME_CLEANUP_ACTION = "platform-home-cleanup";
+
 /* UNIT_BOUNDARY_DESCRIPTION: how many agents the page names before it stops and
  * points at the list instead, how much text one section may hold, and how much
  * a header holds: Slack refuses the whole page over any of these, and a long
@@ -29,10 +40,18 @@ export type SlackHomeArgs = {
   | {
       linked: null;
       getStartedUrl: string;
+      /* UNIT_BOUNDARY_DESCRIPTION: a person who closed this DM and never signed in
+       * again still gets the control when a binding came back: their own press is
+       * what lets them repeat it, and the welcome keeps the way back beside it. */
+      canDisconnect?: boolean;
     }
   | {
       linked: {
         agents: { name: string; url: string }[];
+        /* UNIT_BOUNDARY_DESCRIPTION: whether any Agent reaches the person's DM in
+         * this workspace, which is the only thing Disconnect can close; without
+         * it the control would close nothing. */
+        canDisconnect?: boolean;
       };
     }
 );
@@ -133,6 +152,9 @@ export function slackHomeView(args: SlackHomeArgs): ChannelBlock {
             },
           ],
         },
+        ...(args.canDisconnect === true
+          ? [disconnectBlock(brandName, HOME_CLEANUP_ACTION)]
+          : []),
       ],
     };
   }
@@ -153,6 +175,37 @@ export function slackHomeView(args: SlackHomeArgs): ChannelBlock {
       section(
         `*Web app* <${settingsUrl}|Settings> · <${connectionsUrl}|Connections>`,
       ),
+      ...(linked.canDisconnect === true
+        ? [disconnectBlock(brandName, HOME_DISCONNECT_ACTION)]
+        : []),
+    ],
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the one control that changes anything here. Slack
+ * allows 300 characters for its confirmation and refuses the whole page over it,
+ * so the text is fixed and short: no brand, no agent name, nothing that grows. */
+function disconnectBlock(_brandName: string, actionId: string): ChannelBlock {
+  return {
+    type: "actions",
+    elements: [
+      {
+        type: "button",
+        action_id: actionId,
+        text: { type: "plain_text", text: "Disconnect" },
+        style: "danger",
+        confirm: {
+          title: { type: "plain_text", text: "Disconnect this DM?" },
+          text: {
+            type: "mrkdwn",
+            text:
+              "Your agents stop answering your direct message and your Slack account is unlinked here. " +
+              "Agents in channels keep working. Press Get started in the DM to connect again.",
+          },
+          confirm: { type: "plain_text", text: "Disconnect" },
+          deny: { type: "plain_text", text: "Keep it" },
+        },
+      },
     ],
   };
 }

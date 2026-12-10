@@ -23,7 +23,9 @@ inputs:
     description: '"true" for the keycloak-theme mise task artifacts.'
     default: "false"
   rust-release:
-    description: '"true" for the vm-runner Rust release cache.'
+    description: >-
+      "true" for the Cargo registry and git downloads the vm-runner release
+      build reads.
     default: "false"
   vm-runner-deps:
     description: '"true" for the vm-runner native dependency cache.'
@@ -62,16 +64,21 @@ runs:
         GO_HASH: ${{ hashFiles('mise.lock', 'packages/controller/go.sum', 'packages/controller/.mise/tasks/test', 'packages/controller/.mise/tasks/check/lint') }}
         PNPM_HASH: ${{ hashFiles('pnpm-lock.yaml') }}
         PNPM_VERIFIED_HASH: ${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-        MAVEN_HASH: ${{ hashFiles('packages/keycloak-environments/pom.xml', 'mise.lock') }}
+        MAVEN_HASH: ${{ hashFiles('packages/keycloak-environments/pom.xml', 'packages/keycloak-theme/vite.config.ts', 'mise.lock') }}
         RUST_RELEASE_HASH: ${{ hashFiles('packages/vm-runner/Cargo.lock', 'packages/vm-runner/Cargo.toml', 'packages/vm-runner/platform-init/Cargo.toml', 'packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
         VM_RUNNER_DEPS_HASH: ${{ hashFiles('packages/vm-runner/smolvm.pin', 'packages/vm-runner/smolvm.patch', 'packages/vm-runner/libkrun.patch', 'packages/vm-runner/libkrunfw.patch') }}
       run: |
         set -euo pipefail
+        # The theme build's Maven project comes from keycloakify, which pins
+        # its plugins, and from the theme's vite config: a change to either
+        # is a new Maven entry.
+        keycloakify="$(awk '/^  packages\/keycloak-theme:$/ {t = 1} t && /^      keycloakify:$/ {k = 1} k && /^        version:/ {sub(/\(.*/, "", $2); print $2; exit}' pnpm-lock.yaml)"
+        [ -n "$keycloakify" ] || { echo "::error::pnpm-lock.yaml resolves no keycloakify"; exit 1; }
         {
           echo "go=go-${CACHE_OS}-check-test-${GO_HASH}"
           echo "pnpm=pnpm-store-${CACHE_OS}-${PNPM_HASH}"
           echo "pnpm-verified=pnpm-lockfile-verified-${CACHE_OS}-${PNPM_VERIFIED_HASH}"
-          echo "maven=maven-repo-${CACHE_OS}-${MAVEN_HASH}"
+          echo "maven=maven-repo-${CACHE_OS}-${MAVEN_HASH}-keycloakify-${keycloakify}"
           echo "keycloak-theme=mise-task-artifacts-${CACHE_OS}-keycloak-theme-${CACHE_SHA}"
           echo "vm-runner-deps=vm-runner-deps-${CACHE_OS}-${CACHE_ARCH}-${VM_RUNNER_DEPS_HASH}"
           [ "$FALLBACK" != "true" ] || echo "vm-runner-deps-restore-keys=vm-runner-deps-${CACHE_OS}-${CACHE_ARCH}-"
@@ -79,8 +86,13 @@ runs:
         if [ "$RUST_RELEASE_ENABLED" = "true" ]; then
           rust="$(sed -n '/^\[\[tools\.rust\]\]$/{n;s/^version = "\(.*\)"$/\1/p;}' mise.lock)"
           [ -n "$rust" ] || { echo "::error::mise.lock names no rust version"; exit 1; }
-          echo "rust-release=rust-release-${CACHE_OS}-${CACHE_ARCH}-${rust}-${RUST_RELEASE_HASH}" >> "$GITHUB_OUTPUT"
-          [ "$FALLBACK" != "true" ] || echo "rust-release-restore-keys=rust-release-${CACHE_OS}-${CACHE_ARCH}-${rust}-" >> "$GITHUB_OUTPUT"
+          # v2: the entry carries Cargo's registry and git downloads only. The
+          # compiled crates come from the release objects entry that build.yml's
+          # build-images and e2e restore, so the target this carried held 0.55 GB
+          # for a build that no longer reads it. A new key is what makes the
+          # smaller entry replace the old one: a hit would keep the old target.
+          echo "rust-release=rust-release-v2-${CACHE_OS}-${CACHE_ARCH}-${rust}-${RUST_RELEASE_HASH}" >> "$GITHUB_OUTPUT"
+          [ "$FALLBACK" != "true" ] || echo "rust-release-restore-keys=rust-release-v2-${CACHE_OS}-${CACHE_ARCH}-${rust}-" >> "$GITHUB_OUTPUT"
         fi
     # Main is the sole writer of every entry below; PR jobs only restore.
     # jactionlint ignore=cache-poisoning
@@ -92,7 +104,6 @@ runs:
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           ~/.cargo/git/db
-          packages/vm-runner/target
         key: ${{ steps.keys.outputs.rust-release }}
         restore-keys: ${{ steps.keys.outputs.rust-release-restore-keys }}
     # jactionlint ignore=cache-poisoning
@@ -177,7 +188,6 @@ runs:
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           ~/.cargo/git/db
-          packages/vm-runner/target
         key: ${{ steps.keys.outputs.rust-release }}
     - if: inputs.mode == 'save' && inputs.vm-runner-deps == 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

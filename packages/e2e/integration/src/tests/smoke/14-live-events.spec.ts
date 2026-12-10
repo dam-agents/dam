@@ -10,7 +10,7 @@ import {
 import { acceptTerms, getAccessToken } from "../../lib/auth.js";
 import { harnessName } from "../../lib/fixtures.js";
 
-// TEST_OVERVIEW: The events.owner subscription against the real install: it opens with a sync event, and it refuses an API key bound to agents. An open view following an agent made or deleted elsewhere is an Example of the acceptance suite (features/agents/open-views.feature).
+// TEST_OVERVIEW: The events.owner subscription against the real install: it opens with a sync event, and it refuses an API key made for one agent. An open view following an agent made or deleted elsewhere is an Example of the acceptance suite (features/agents/open-views.feature).
 
 const AGENT_NAME = "e2e-live-events";
 
@@ -86,7 +86,7 @@ test.describe("events.owner live stream", () => {
     }
   });
 
-  test("refuses an agent-bound API key", async () => {
+  test("refuses a key made for one agent", async () => {
     agentId = (
       await api.agents.create.mutate({
         name: AGENT_NAME,
@@ -96,7 +96,7 @@ test.describe("events.owner live stream", () => {
     const { key, plaintext } = await api.apiKeys.create.mutate({
       name: "e2e-live-events-bound",
       scopes: ["agents:read"],
-      agentIds: [agentId],
+      agentId,
     });
     mintedKeyIds.push(key.id);
 

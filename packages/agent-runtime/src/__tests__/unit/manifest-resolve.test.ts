@@ -16,36 +16,30 @@ const mk = (drivers: Record<string, unknown>) =>
   runtimeManifestSchema.parse({ manifestVersion: 1, drivers });
 
 describe("resolveDrivers", () => {
+  const expectedContribution = ["env", "file", "mcp-entry", "skill-ref"];
+  const expectedEvent = [
+    "agent-instructions",
+    "harness-config",
+    "initialization",
+    "invocation-cancel",
+    "invocation-script",
+    "kit-seed",
+    "satellite-outcome",
+    "schedule-reset",
+    "session-defaults",
+    "session-message",
+    "startup-items",
+    "sub-agent-outcome",
+    "trigger",
+    "workspace-command",
+    "workspace-seed",
+  ];
+
   it("activates every built-in by default when nothing is declared", () => {
-    const r = resolveDrivers(mk({}));
-    expect(Object.keys(r).sort()).toEqual([
-      "agent-instructions",
-      "env",
-      "file",
-      "initialization",
-      "invocation-cancel",
-      "invocation-script",
-      "kit-seed",
-      "mcp-entry",
-      "satellite-outcome",
-      "schedule-reset",
-      "session-defaults",
-      "session-message",
-      "skill-ref",
-      "startup-items",
-      "sub-agent-outcome",
-      "trigger",
-      "workspace-command",
-      "workspace-seed",
-    ]);
-    expect(r["mcp-entry"]).toMatchObject({
-      impl: "mcp-entry",
-      path: "$HOME/.mcp.json",
-    });
-    expect(r["skill-ref"]).toMatchObject({
-      impl: "skill-install",
-      paths: ["$HOME/.agents/skills"],
-    });
+    const expectedDefault = [...expectedContribution, ...expectedEvent]
+      .filter((k) => k !== "harness-config")
+      .sort();
+    expect(Object.keys(resolveDrivers(mk({}))).sort()).toEqual(expectedDefault);
   });
 
   it("defaults impl to the kind name when omitted", () => {
@@ -79,45 +73,26 @@ describe("resolveDrivers", () => {
     const r = resolveDrivers(
       mk({ "harness-config": { file: "/f", keys: { mode: "m" } } }),
     );
-    expect(Object.keys(contributionDrivers(r)).sort()).toEqual([
-      "env",
-      "file",
-      "mcp-entry",
-      "skill-ref",
-    ]);
-    expect(Object.keys(eventDrivers(r)).sort()).toEqual([
-      "agent-instructions",
-      "harness-config",
-      "initialization",
-      "invocation-cancel",
-      "invocation-script",
-      "kit-seed",
-      "satellite-outcome",
-      "schedule-reset",
-      "session-defaults",
-      "session-message",
-      "startup-items",
-      "sub-agent-outcome",
-      "trigger",
-      "workspace-command",
-      "workspace-seed",
-    ]);
+    expect(Object.keys(contributionDrivers(r)).sort()).toEqual(
+      expectedContribution,
+    );
+    expect(Object.keys(eventDrivers(r)).sort()).toEqual(expectedEvent);
   });
 
   it("treats an explicit full driver set (an older manifest) identically", () => {
-    const legacy = resolveDrivers(
-      mk({
-        env: { impl: "env" },
-        file: { impl: "file" },
-        "mcp-entry": {
-          impl: "mcp-entry",
-          path: "$HOME/.mcp.json",
-          keyPath: "mcpServers",
-        },
-        "skill-ref": { impl: "skill-install", paths: ["$HOME/.agents/skills"] },
-      }),
-    );
-    expect(legacy).toEqual(resolveDrivers(mk({})));
+    const explicit = {
+      env: { impl: "env" },
+      file: { impl: "file" },
+      "mcp-entry": {
+        impl: "mcp-entry",
+        path: "$HOME/.mcp.json",
+        keyPath: "mcpServers",
+      },
+      "skill-ref": { impl: "skill-install", paths: ["$HOME/.agents/skills"] },
+    };
+    const defaults = resolveDrivers(mk({}));
+    expect(resolveDrivers(mk(explicit))).toEqual(defaults);
+    expect(defaults).toMatchObject(explicit);
   });
 });
 

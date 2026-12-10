@@ -34,6 +34,9 @@ const (
 	ownerGatewayLeafSuffix = "-leaf"
 )
 
+// UNIT_BOUNDARY_DESCRIPTION: the label selector of every owner gateway's Deployment, which the controller watches to reconcile an owner's agents when a gateway pod's readiness changes.
+const OwnerGatewaySelector = "app.kubernetes.io/component=" + ownerGatewayComponent
+
 type ownerLeafAgent struct {
 	Secrets []corev1.Secret
 	L7Hosts []string
@@ -59,7 +62,7 @@ func (r *AgentReconciler) applyOwnerGatewayFiles(ctx context.Context, desired *c
 		}
 		desired.ResourceVersion = existing.ResourceVersion
 		return desired, true, nil
-	})
+	}, nil)
 	if err != nil {
 		return err
 	}

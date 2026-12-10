@@ -77,7 +77,9 @@ function harness(repo: Record<string, unknown> = {}) {
     } as never,
     fileChannel: stubFileChannel(),
     maxConcurrentCeiling: 8,
-    deliverOutcome: async () => {},
+    deliverOutcome: async (...args: unknown[]) => {
+      await record("deliverOutcome")(...args);
+    },
   });
   return { worker, calls };
 }
@@ -114,11 +116,7 @@ describe("a satellite's registration", () => {
       calls.settle?.[0]?.at(-1),
       "the settle itself is fenced, not a read before it",
     ).toBe(OLD);
-  });
-
-  it("records an outcome only for this registration's job", async () => {
-    const { worker } = harness({ settle: async () => null });
-    await worker.report("alice", done(OLD));
+    expect(calls.deliverOutcome).toBeUndefined();
   });
 
   it("registers a name no worker has served before", async () => {

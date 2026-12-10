@@ -5,6 +5,7 @@ import {
   EXIT_RUNTIME_FAILURE,
 } from "../../shared/exit-codes.js";
 import { printable } from "../../shared/printable.js";
+import { shownAgentText, shownUserText } from "../domain/renderer-blocks.js";
 import {
   elapsedMs,
   formatDuration,
@@ -47,7 +48,7 @@ function clock(at: string | null): string {
 
 export function stepLine(step: Step, now: number): string {
   if (step.kind === "message")
-    return `${clock(step.at)}  ${step.role === "user" ? "user " : "agent"}  ${oneLine(step.text, TEXT_MAX)}`;
+    return `${clock(step.at)}  ${step.role === "user" ? "user " : "agent"}  ${oneLine(step.role === "user" ? shownUserText(step.text) : shownAgentText(step.text), TEXT_MAX)}`;
   const took =
     step.durationMs !== null
       ? formatDuration(step.durationMs)

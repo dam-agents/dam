@@ -135,15 +135,16 @@ lk_missing=$(for p in $lk_deps; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; do
 # Unattended and bounded: CI runs this in the background beside a starting k3s,
 # where a debconf or needrestart prompt waits on stdin for good, a needrestart
 # restart takes k3s down, and a stalled mirror or fetch hangs the e2e job until
-# its step times out, with nothing in the log.
-apt=(${sudo[@]+"${sudo[@]}"} env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l timeout 600 apt-get -o DPkg::Lock::Timeout=300)
+# its step times out, with nothing in the log. A timeout names itself in the
+# log. <seconds> <apt-get args...>
+apt() { ${sudo[@]+"${sudo[@]}"} env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l timeout --verbose -k 10 "$1" apt-get -o DPkg::Lock::Timeout=120 "${@:2}"; }
 # GitHub's runners have gone hours resolving no Ubuntu mirror, their resolver
 # answering SERVFAIL while other names resolved, so on a runner GitHub hosts,
 # which no later job shares, a mirror it cannot resolve is pinned in
 # /etc/hosts at the address a public resolver gives. 8.8.8.8 was unreachable
 # from them then. apt-get update only warns about an index it could not fetch,
-# and install then retries every package until the timeout kills it without a
-# word, so an index that fails stops the build here, named.
+# and the download then retries every package until its timeout, so an index
+# that fails stops the build here, named.
 if [ -n "$lk_missing" ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ -f /etc/apt/apt-mirrors.txt ]; then
   for h in $(sed -n 's|^[a-z]*://\([^/:]*\).*|\1|p' /etc/apt/apt-mirrors.txt); do
     getent ahostsv4 "$h" >/dev/null && continue
@@ -151,15 +152,23 @@ if [ -n "$lk_missing" ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ -f
     [ -z "$ip" ] || echo "$ip $h" | ${sudo[@]+"${sudo[@]}"} tee -a /etc/hosts >/dev/null
   done
 fi
-[ -z "$lk_missing" ] || { "${apt[@]}" update -qq --error-on=any && "${apt[@]}" install -y -qq $lk_missing; } </dev/null
-timeout 600 rustup target add "$(uname -m)-unknown-linux-musl" >/dev/null
+# Only the download is tried twice: a retry after an install cut short would
+# meet a half-configured dpkg. The install's 300 s leave 180 s after the
+# longest lock wait; at most about 1100 s in all.
+lk_fetch() { apt 180 update -qq --error-on=any && apt 180 install -y -qq --download-only $lk_missing; }
+[ -z "$lk_missing" ] || {
+  lk_fetch || { echo "downloading libkrun's build dependencies failed (exit $?), retrying once" >&2; lk_fetch; } ||
+    { echo "downloading libkrun's build dependencies failed twice (exit $?)" >&2; exit 1; }
+  apt 300 install -y -qq $lk_missing || { echo "installing libkrun's build dependencies failed (exit $?)" >&2; exit 1; }
+} </dev/null
+timeout --verbose 600 rustup target add "$(uname -m)-unknown-linux-musl" >/dev/null
 lk_commit="$(sed -n 's/^libkrun-commit=//p' smolvm.pin)"
 [ -n "$lk_commit" ] || { echo "smolvm.pin names no libkrun-commit" >&2; exit 1; }
 lk="$cache/libkrun"
 if [ "$(git -C "$lk" rev-parse HEAD 2>/dev/null)" != "$lk_commit" ]; then
   rm -rf "$lk"
   git init -q "$lk"
-  timeout 600 git -C "$lk" fetch -q --depth 1 https://github.com/smol-machines/libkrun "$lk_commit"
+  timeout --verbose 600 git -C "$lk" fetch -q --depth 1 https://github.com/smol-machines/libkrun "$lk_commit"
   git -C "$lk" checkout -q FETCH_HEAD
 fi
 # Its target stays between builds; only the sources are reset.
@@ -202,7 +211,7 @@ if [ ! -f "$fw_so" ] || { [ -n "$fw_c" ] && [ ! -f "$fw_c" ]; }; then
   if [ "$(git -C "$fw" rev-parse HEAD 2>/dev/null)" != "$fw_commit" ]; then
     rm -rf "$fw"
     git init -q "$fw"
-    timeout 600 git -C "$fw" fetch -q --depth 1 https://github.com/smol-machines/libkrunfw "$fw_commit"
+    timeout --verbose 600 git -C "$fw" fetch -q --depth 1 https://github.com/smol-machines/libkrunfw "$fw_commit"
     git -C "$fw" checkout -q FETCH_HEAD
   fi
   # The Makefile downloads its kernel as a snapshot git.kernel.org generates on
@@ -322,8 +331,14 @@ for d in usr opt; do printf '\n[[oci.copy]]\nhost = "../build/%s"\nimage = "/%s"
   # layer's resolve inside the image and those in smolvm's guest rootfs inside
   # the guest; it flags the copies, though both are this build's own tree; and
   # an image with no tools is the point.
-  { ${sudo[@]+"${sudo[@]}"} env "${envs[@]}" "$(command -v mise)" oci build --no-mise --from "$from" -o "$work/layout" 2>&1 1>&3 3>&- |
-    { grep -vE 'oci layer: symlink [^ ]*(/mise-oci-apt-rootfs-[^ ]*/diff|/agent-rootfs)/[^ ]* .* has an absolute target outside|mise oci build: (copying host path |no tools in the toolset)' || true; } >&2; } 3>&1
+  build() {
+    { ${sudo[@]+"${sudo[@]}"} env "${envs[@]}" "$(command -v mise)" oci build --no-mise --from "$from" -o "$work/layout" 2>&1 1>&3 3>&- |
+      { grep -vE 'oci layer: symlink [^ ]*(/mise-oci-apt-rootfs-[^ ]*/diff|/agent-rootfs)/[^ ]* .* has an absolute target outside|mise oci build: (copying host path |no tools in the toolset)' || true; } >&2; } 3>&1
+  }
+  # mirror.gcr.io answers 429 once its per-minute quota is spent, and mise's own
+  # retries of the base pull all end within seconds, inside the same minute
+  # (run 46909985676). One more build after 65 s starts in a new window.
+  build || { echo "mise oci build failed; retrying in 65s" >&2; sleep 65; ${sudo[@]+"${sudo[@]}"} rm -rf "$work/layout"; build; }
 )
 [ ${#sudo[@]} -eq 0 ] || sudo chown -R "$(id -u):$(id -g)" "$work"
 "$repo/.mise/tasks/image/name-layout" "$work/layout" platform-vm-runner:latest

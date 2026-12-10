@@ -18,6 +18,7 @@ import {
   lookupPrice,
   normalizeModelKey,
   VENDORED_PRICE_TABLE,
+  watchHarnessCatalog,
 } from "../../modules/model-catalog/index.js";
 import type { ModelDiscovery } from "../../modules/runtime-channel/infrastructure/model-discovery.js";
 import type { RuntimeEnvState } from "../../modules/runtime-channel/infrastructure/env-state-store.js";
@@ -96,7 +97,7 @@ const bedrockLayer = {
 
 type Listing = Record<
   string,
-  { ids: string[]; info?: Record<string, object> } | "down"
+  { ids: string[]; info?: Record<string, object> } | "down" | { fail: number }
 >;
 
 function discoveryFor(listing: Listing): ModelDiscovery & { calls: string[] } {
@@ -111,6 +112,8 @@ function discoveryFor(listing: Listing): ModelDiscovery & { calls: string[] } {
     const answer = base ? listing[base] : undefined;
     if (!answer) return { status: "not-configured" as const };
     if (answer === "down") return { status: "unavailable" as const };
+    if ("fail" in answer)
+      return { status: "unavailable" as const, httpStatus: answer.fail };
     const entries = answer.ids.map((id) => ({
       id,
       name: id,
@@ -127,11 +130,15 @@ function discoveryFor(listing: Listing): ModelDiscovery & { calls: string[] } {
   return discover;
 }
 
+async function settleTicks(): Promise<void> {
+  for (let tick = 0; tick < 20; tick += 1) await Promise.resolve();
+}
+
 function catalogWith(
   listing: Listing,
   providers: RuntimeEnvState["providers"],
   ready = true,
-  retryMs?: { initial: number; max: number },
+  spawnWaitMs = 10_000,
 ) {
   let state: RuntimeEnvState = { env: {}, providers, harnesses: [] };
   const discover = discoveryFor(listing);
@@ -142,7 +149,7 @@ function catalogWith(
     harnesses: HARNESSES,
     table: VENDORED_PRICE_TABLE,
     log: () => {},
-    ...(retryMs && { retryMs }),
+    spawnWaitMs,
   });
   return {
     catalog,
@@ -585,22 +592,40 @@ describe("the model catalog", () => {
     expect(ready.catalog.providers()[0]?.status).toBe("listed");
   });
 
-  /** TEST_SCENARIO: A granted provider is shown unavailable with no models
-   * before its first listing, so a first listing that fails changes nothing a
-   * reader sees, and no listener is told: a listener recycles every idle
-   * harness, and a recycle for nothing loses what the process held. A listing
-   * that later lands is a change, and is told. */
-  it("tells no listener when a failed first listing leaves the providers as they were", async () => {
-    const listing: Listing = { "https://ibm.example": "down" };
+  /** TEST_SCENARIO: A provider that has not listed yet shows unavailable with
+   * no models, and its first listing fails with a rejected key. What a harness
+   * reads did not change, so no harness is recycled for it, but a run waiting
+   * for a model hears why the listing failed and fails with the provider's own
+   * copy instead of reporting a missing provider. */
+  it("tells a waiter why a first listing failed, though no harness reads a change", async () => {
+    const listing: Listing = { "https://ibm.example": { fail: 401 } };
     const { catalog } = catalogWith(listing, [ibmLayer]);
     const changed = vi.fn();
     catalog.onChange(changed);
+    const recycled = vi.fn();
+    watchHarnessCatalog({
+      catalog,
+      harnesses: ["claude-code"],
+      changed: recycled,
+    });
+
     await catalog.refresh();
-    expect(catalog.providers()[0]?.status).toBe("unavailable");
-    expect(changed).not.toHaveBeenCalled();
+    expect(catalog.providers()[0]?.listingFailure).toMatchObject({
+      kind: "rejected-key",
+      httpStatus: 401,
+    });
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(recycled).not.toHaveBeenCalled();
+
+    listing["https://ibm.example"] = { fail: 403 };
+    await catalog.refresh();
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(recycled).not.toHaveBeenCalled();
+
     listing["https://ibm.example"] = { ids: ["gpt-5.5"] };
     await catalog.refresh();
-    expect(changed).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledTimes(3);
+    expect(recycled).toHaveBeenCalledTimes(1);
   });
 
   /** TEST_SCENARIO: Pi's Bedrock profiles were listed, then the region's
@@ -628,30 +653,179 @@ describe("the model catalog", () => {
   });
 
   /** TEST_SCENARIO: A grant restarts the agent's egress gateway, so the
-   * listings right after it fail. Failures retry on a doubling delay, and a
-   * refresh from an env change starts the delay over, so a provider lists
-   * soon after the gateway is back rather than after a long backoff. */
-  it("retries a failed listing from the shortest delay after every env change", async () => {
+   * listings right after it fail. While the next spawn waits for the list, a
+   * failure retries every second, so the harness starts on the list soon
+   * after the gateway is back. After the wait, failures retry on a doubling
+   * delay, and a refresh from an env change starts the fast retries over. */
+  it("retries a failed listing every second during the spawn wait, then on a doubling delay", async () => {
     vi.useFakeTimers();
     try {
       const { catalog, discover } = catalogWith(
         { "https://ibm.example": "down" },
         [ibmLayer],
         true,
-        { initial: 1_000, max: 60_000 },
+        2_500,
       );
       catalog.start();
       await catalog.refresh();
-      await vi.advanceTimersByTimeAsync(1_000);
-      await vi.advanceTimersByTimeAsync(2_000);
-      expect(discover.calls).toHaveLength(3);
-      await catalog.refresh();
-      await vi.advanceTimersByTimeAsync(1_000);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(discover.calls).toHaveLength(4);
+      await vi.advanceTimersByTimeAsync(4_000);
       expect(discover.calls).toHaveLength(5);
+      await catalog.refreshForEnvChange();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(discover.calls).toHaveLength(7);
       catalog.stop();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  /** TEST_SCENARIO: A person resends a refused message, or several people do
+   * at once. Each refusal nudges the catalog, but a nudge that already ran
+   * covers every refusal in its window, so a burst cannot turn a provider that
+   * answered 401 into a listing flood; after the window one more is allowed. */
+  it("nudges one listing per window, not one per refusal", async () => {
+    vi.useFakeTimers();
+    try {
+      const { catalog, discover } = catalogWith(
+        {
+          "https://ibm.example": { fail: 401 },
+          "https://cb.example": { fail: 401 },
+        },
+        [ibmLayer, cbLayer],
+      );
+      await catalog.refresh();
+      expect(discover.calls).toHaveLength(2);
+
+      for (let send = 0; send < 5; send += 1) {
+        catalog.retrySoon();
+        await settleTicks();
+      }
+      expect(discover.calls).toHaveLength(4);
+
+      await vi.advanceTimersByTimeAsync(2_001);
+      catalog.retrySoon();
+      await settleTicks();
+      expect(discover.calls).toHaveLength(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /** TEST_SCENARIO: A Session with no model, or a model named without its
+   * provider, is only blamed on a provider that failed when that provider is
+   * the one that could serve its harness. A second provider that still lists
+   * leaves nothing to attribute, so nothing is refused on its account. */
+  it("attributes a failed listing only to an identified or sole provider", async () => {
+    const { catalog } = catalogWith(
+      {
+        "https://ibm.example": { fail: 401 },
+        "https://cb.example": { ids: ["rits/zai-org/glm-5-3"] },
+      },
+      [ibmLayer, cbLayer],
+    );
+    await catalog.refresh();
+
+    expect(catalog.listingFailureOf("claude-code", null)).toBeNull();
+    expect(catalog.listingFailureOf("claude-code", "gpt-5.5")).toBeNull();
+    expect(
+      catalog.listingFailureOf("claude-code", "ibm/gpt-5.5"),
+    ).toMatchObject({ failure: { kind: "rejected-key", httpStatus: 401 } });
+
+    const sole = catalogWith({ "https://ibm.example": { fail: 401 } }, [
+      ibmLayer,
+    ]);
+    await sole.catalog.refresh();
+    expect(sole.catalog.listingFailureOf("claude-code", null)).toMatchObject({
+      displayName: "IBM ETE LiteLLM Proxy",
+      failure: { kind: "rejected-key", httpStatus: 401 },
+    });
+  });
+
+  /** TEST_SCENARIO: A bare tier name that the failed provider's kept list
+   * serves under its deployment prefix is routed by the Model Router, so it is
+   * not refused either: both decisions read a name the same way. A name
+   * neither form holds is refused with the provider's failure. */
+  it("reads a bare model its kept list serves under a deployment prefix", async () => {
+    const listing: Listing = {
+      "https://ibm.example": { ids: ["aws/claude-sonnet-5", "gpt-5.5"] },
+    };
+    const { catalog } = catalogWith(listing, [ibmLayer]);
+    await catalog.refresh();
+    listing["https://ibm.example"] = { fail: 401 };
+    await catalog.refresh();
+
+    expect(
+      catalog.listingFailureOf("claude-code", "claude-sonnet-5"),
+    ).toBeNull();
+    expect(
+      catalog.listingFailureOf("claude-code", "aws/claude-sonnet-5"),
+    ).toBeNull();
+    expect(
+      catalog.listingFailureOf("claude-code", "claude-sonnet-4"),
+    ).toMatchObject({ failure: { kind: "rejected-key", httpStatus: 401 } });
+  });
+
+  /** TEST_SCENARIO: Claude Code sends its picker's names under its `claude/`
+   * prefix, and the Model Router strips it before matching a kept list. The
+   * catalog strips it the same way, so a bare tier the failed provider still
+   * holds under its deployment prefix is not refused. */
+  it("strips Claude Code's prefix before matching a bare name", async () => {
+    const listing: Listing = {
+      "https://ibm.example": { ids: ["aws/claude-haiku-4-5"] },
+    };
+    const { catalog } = catalogWith(listing, [ibmLayer]);
+    await catalog.refresh();
+    listing["https://ibm.example"] = { fail: 401 };
+    await catalog.refresh();
+
+    expect(
+      catalog.listingFailureOf("claude-code", "claude/claude-haiku-4-5"),
+    ).toBeNull();
+    expect(
+      catalog.listingFailureOf("claude-code", "claude-haiku-4-5"),
+    ).toBeNull();
+    expect(
+      catalog.listingFailureOf("claude-code", "claude/claude-haiku-4-0"),
+    ).toMatchObject({ failure: { kind: "rejected-key", httpStatus: 401 } });
+  });
+
+  /** TEST_SCENARIO: A key the provider rejects, one it will not allow to list,
+   * and a provider that answers nothing usable are told apart, so a chat can
+   * name the fix; the models the provider listed before it failed stay served
+   * meanwhile. The next listing that succeeds forgets the reason. */
+  it("records why a listing failed, keeping the models, and clears it on success", async () => {
+    const listing: Listing = { "https://ibm.example": { ids: ["gpt-5.5"] } };
+    const { catalog } = catalogWith(listing, [ibmLayer]);
+    await catalog.refresh();
+    const ibmOf = () =>
+      catalog.providers().find((p) => p.connectionId === "conn-ibm")!;
+    expect(ibmOf().listingFailure).toBeUndefined();
+
+    listing["https://ibm.example"] = { fail: 401 };
+    await catalog.refresh();
+    expect(ibmOf().listingFailure).toEqual({
+      kind: "rejected-key",
+      httpStatus: 401,
+    });
+    expect(ibmOf().entries.map((e) => e.name)).toEqual(["ibm/gpt-5.5"]);
+
+    listing["https://ibm.example"] = { fail: 403 };
+    await catalog.refresh();
+    expect(ibmOf().listingFailure).toEqual({
+      kind: "rejected-key",
+      httpStatus: 403,
+    });
+
+    listing["https://ibm.example"] = { fail: 503 };
+    await catalog.refresh();
+    expect(ibmOf().listingFailure).toEqual({ kind: "unreachable" });
+
+    listing["https://ibm.example"] = { ids: ["gpt-5.5"] };
+    await catalog.refresh();
+    expect(ibmOf().listingFailure).toBeUndefined();
+    expect(ibmOf().entries.map((e) => e.name)).toEqual(["ibm/gpt-5.5"]);
   });
 });
 

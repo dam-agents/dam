@@ -98,10 +98,12 @@ import {
   childrenMirroringConnections,
   childrenTakingConnections,
   connectionsParentOf,
+  launchParentOf,
   nearestOwnEgress,
   childEgressGrants,
   ownEgressAgentIds,
   composeAgentEditors,
+  composeAgentResources,
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,
@@ -300,6 +302,7 @@ import {
   type SurfaceAttribution,
 } from "./apps/api-server/admission/auth.js";
 import { startJwksWarmup } from "./apps/api-server/admission/jwks-warmup.js";
+import { createRoleOpens } from "./apps/api-server/access/environment-opening.js";
 import { createSessionPresence } from "./apps/api-server/agent-proxies/session-presence.js";
 import { readAgentSkill } from "./apps/api-server/routes/agent-discovery.js";
 import { createBrandIconRoutes } from "./apps/api-server/routes/brand.js";
@@ -312,7 +315,9 @@ import {
 } from "./modules/api-keys/index.js";
 import {
   composeArtifactExpirySweeper,
+  composeArtifactSnapshotSweeper,
   composeArtifactLibraryForOwner,
+  composePageDataReader,
   composeShareAuth,
   composeShareRelayTokens,
   composeShareRenderTokens,
@@ -944,6 +949,12 @@ export async function bootstrap() {
     coreRole: config.keycloakInspectorRole,
   };
   const shareViewer = composeShareViewer({ db, artifacts });
+  const pageDataReader = composePageDataReader({ db, artifacts });
+  const pageAgentState = async (agentId: string) => {
+    const agent = await agentsRepo.get(agentId);
+    if (!agent) return "deleted" as const;
+    return agent.disabled === true ? ("disabled" as const) : ("live" as const);
+  };
   const shareRenderTokens = composeShareRenderTokens({ redis: sharedRedis });
   const shareRelayTokens = composeShareRelayTokens({ redis: sharedRedis });
   const shareSignInFor = (set: AddressSet, storePrefix: string) => ({
@@ -992,7 +1003,9 @@ export async function bootstrap() {
   const { gate: environmentGate, frontDoor: environmentFrontDoor } =
     composeEnvironmentGate({
       db,
-      editorsOf: composeAgentEditors(db).editorsOf,
+      roleOpens: createRoleOpens(
+        composeAgentResources({ db, repo: agentsRepo }),
+      ),
       redis: sharedRedis,
       urlTemplate: config.environmentsUrl,
       shareBaseUrl: config.shareBaseUrl,
@@ -1382,10 +1395,12 @@ export async function bootstrap() {
   const connectionsServiceFor = (ownerId: string) =>
     composeConnectionsForOwner({
       ownerId,
+      signedIn: false,
       db,
       mirroredChildren: childrenMirroringConnections(db),
       connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
+      launchParentOf: launchParentOf(db),
       templates: connectionsBoot.templates,
       oauthEngine: connectionsBoot.oauthEngine,
       githubAppEngine: connectionsBoot.githubAppEngine,
@@ -1742,7 +1757,17 @@ export async function bootstrap() {
   };
 
   const loopGuardDrops = createSlackLoopGuardDropsRepository(db);
+  /* UNIT_BOUNDARY_DESCRIPTION: The DM Bridge's own record, and the worker's view
+   * of it: a revoked pairing closes turns and delivery into that DM for that
+   * Agent whatever a binding or a link still says, and an in-chat unbind
+   * releases what the record settled — the threads its Sessions owned there and,
+   * when nothing else is bound, that person's email pairing. A proven link and
+   * every unrelated binding stay, which is why nothing here deletes by
+   * conversation alone. It also answers the one write a completed Get started
+   * makes, so it comes before the Agents module is composed. */
+  const slackDmBridges = createSlackDmBridgesRepository(db);
   const { agents: systemAgents } = composeAgentsModule({
+    clearDmOptOut: slackDmBridges.clearOptOut,
     cleanupHooks: [],
     readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
     install: agentsInstallSettings(config),
@@ -1758,7 +1783,7 @@ export async function bootstrap() {
       memory: config.agentDefaultMemoryLimit,
     },
     owner: undefined,
-    editorEmail: null,
+    viewer: null,
     resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
     db,
     readTemplateSpec: async () => null,
@@ -2107,6 +2132,8 @@ export async function bootstrap() {
             contentBaseUrl: signIn.set.contentBaseUrl,
             shareBaseUrl: signIn.set.shareBaseUrl,
             bridge: shareBridge,
+            pageData: pageDataReader,
+            agentState: pageAgentState,
             agentFavicon,
           }),
           environments:
@@ -2119,6 +2146,8 @@ export async function bootstrap() {
         app: createContentApp({
           viewer: shareViewer,
           renderTokens: shareRenderTokens,
+          pageData: pageDataReader,
+          agentState: pageAgentState,
           shareBaseUrl: signIn.set.shareBaseUrl,
         }),
       },
@@ -2140,6 +2169,7 @@ export async function bootstrap() {
       agentApi: agentApiClient,
       prompts: artifactPrompts,
       validateChoice: opts?.validateChoice,
+      agentState: pageAgentState,
     }).artifactLibrary;
 
   const linkChannelArtifacts: LinkOutboundArtifacts = ({
@@ -2163,14 +2193,6 @@ export async function bootstrap() {
 
   const slackOwnedThreads = createSlackOwnedThreadsRepository(db);
 
-  /* UNIT_BOUNDARY_DESCRIPTION: The DM Bridge's own record, and the worker's view
-   * of it: a revoked pairing closes turns and delivery into that DM for that
-   * Agent whatever a binding or a link still says, and an in-chat unbind
-   * releases what the record settled — the threads its Sessions owned there and,
-   * when nothing else is bound, that person's email pairing. A proven link and
-   * every unrelated binding stay, which is why nothing here deletes by
-   * conversation alone. */
-  const slackDmBridges = createSlackDmBridgesRepository(db);
   /* UNIT_BOUNDARY_DESCRIPTION: the decision about who a Slack person is in one
    * workspace that the Home tab reads, and only it: the link that names this
    * workspace, or a legacy link that recorded none only while this install
@@ -2193,6 +2215,27 @@ export async function bootstrap() {
     pendingInChat: (args) => slackDmRevoker.pendingInChat(args),
     closedFor: (agentId, slackChannelId) =>
       slackDmBridges.closedFor(agentId, slackChannelId),
+    /* UNIT_BOUNDARY_DESCRIPTION: the Home tab's Disconnect, which closes every
+     * binding of the person's own DM in that workspace in one transaction — the
+     * one place a person can undo a pairing themselves. */
+    homeDisconnect: {
+      connected: async (teamId, dmChannelId) =>
+        (await slackDmBridges.bindingsInConversation(teamId, dmChannelId))
+          .length > 0,
+      closed: (teamId, slackUserId) =>
+        slackDmBridges.optOut(teamId, slackUserId),
+      /* UNIT_BOUNDARY_DESCRIPTION: the press and the detaching of the drawings it
+       * closes happen in one transaction, so a DM this press shut keeps no stored
+       * destination even if the process stops before Slack is told. */
+      disconnect: (input) =>
+        db.transaction(async (tx) => {
+          await slackDmBridges.disconnectDm(tx, input);
+          return ownerRequestCards.detachDrawingsInDm(tx, {
+            teamId: input.teamId,
+            dmChannelId: input.dmChannelId,
+          });
+        }),
+    },
   };
 
   let ownerRequestPorts: OwnerRequestPorts | null = null;
@@ -2481,7 +2524,7 @@ export async function bootstrap() {
       if (row?.state !== "ready") return null;
       return (await agentsRepo.get(row.agentId, sub)) ? row.agentId : null;
     },
-    bridges: slackDmBridges,
+    bridges: { ...slackDmBridges, optedOut: slackDmBridges.optOut },
     announceEmailLink: (slackUserId, sub) =>
       identityLinkService.announceLink("slack", slackUserId, sub),
     postHello: (agentId, slackChannelId, text) =>
@@ -2610,6 +2653,7 @@ export async function bootstrap() {
     toolAccessConnections: createToolAccessConnections(
       db,
       connectionsBoot.templates,
+      launchParentOf(db),
     ),
     toolCallLabels: createToolCallLabels({ db, secretStore }),
     attendance: turnAttendance,
@@ -3052,6 +3096,15 @@ export async function bootstrap() {
     artifactExpirySweeper.tick(),
   );
 
+  const artifactSnapshotSweeper = composeArtifactSnapshotSweeper({
+    db,
+    artifacts: artifactsModule.service,
+    batchSize: 50,
+  });
+  await periodicJobs.register("artifact-snapshot-sweep", 10_000, () =>
+    artifactSnapshotSweeper.tick(),
+  );
+
   const prStateResolver = composePrStateResolver({
     db,
     agents: agentsRepo,
@@ -3096,6 +3149,7 @@ export async function bootstrap() {
   ) =>
     composeAgentsModule({
       ...as,
+      clearDmOptOut: slackDmBridges.clearOptOut,
       api,
       readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
       storageGate: composeStorageGate({ k8s: k8sClient, owner }),
@@ -3110,7 +3164,7 @@ export async function bootstrap() {
         memory: config.agentDefaultMemoryLimit,
       },
       owner,
-      editorEmail: null,
+      viewer: null,
       resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
       db,
       readTemplateSpec: templatesRepo.readSpec,

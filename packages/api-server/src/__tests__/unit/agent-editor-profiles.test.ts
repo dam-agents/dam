@@ -1,47 +1,20 @@
-// TEST_OVERVIEW: The profile set an agent can reference is its owner's. A call made from an agent re-binds the Agent's owner as the acting user, so an Agent Editor lists and changes the owner's profiles and the reference it picks resolves against the owner's set; the editor's own profiles are never the ones a shared agent sees, and an editor's model catalog holds the agent's grants alone.
+// TEST_OVERVIEW: The profile set an Agent can reference is its owner's, and only the owner changes it. An Agent Editor reads a Shared Agent's profiles and model catalog, as the Agent itself does, and a profile write is decided in the editor's own account, never the owner's; a key bound to one Agent proves that Agent, which reads its own profiles but never another Agent's, never the owner's default for new agents, and never the providers it is not connected to.
 import { describe, expect, it, vi } from "vitest";
-import type { AgentPermission, ApiContext, UserIdentity } from "api-server-api";
+import { ROLES, type Authenticated } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
-import { createActOnAgent } from "../../apps/api-server/trpc/act-on-agent.js";
-import { createAgentTargetResolver } from "../../apps/api-server/trpc/agent-target.js";
+import {
+  callerContext,
+  agentKeyCaller,
+  signedIn,
+} from "../helpers/caller-context.js";
 
 const OWNER = "alice";
 const EDITOR_EMAIL = "bob@example.com";
 const AGENT = "alice-bot";
 
-const EDITS: AgentPermission[] = ["view", "settings"];
-
-const person = (sub: string, email: string): UserIdentity => ({
-  sub,
-  preferredUsername: sub,
-  scopes: ["agents:manage", "agents:operate"],
-  agentIds: "*",
-  email,
-  emailVerified: true,
-});
-
-const BOB = person("bob", EDITOR_EMAIL);
-
-const resolveTarget = createAgentTargetResolver({
-  schedules: { getById: async () => null },
-  egressRules: { getById: async () => null },
-  environments: { get: async () => null },
-  artifacts: { getAgentOf: async () => null },
-  approvals: { getPending: async () => null },
-});
-
-const editorOf: Record<string, string[]> = { [AGENT]: [EDITOR_EMAIL] };
-let editorPermissions = EDITS;
-
-async function standing(
-  agentId: string,
-  caller: { sub: string; editorEmail: string },
-) {
-  if (caller.sub === OWNER) return null;
-  if (!(editorOf[agentId] ?? []).includes(caller.editorEmail)) return null;
-  return { ownerSub: OWNER, permissions: editorPermissions };
-}
+const ALICE = signedIn(OWNER, { email: "alice@example.com" });
+const BOB = signedIn("bob", { email: EDITOR_EMAIL });
 
 const PROFILE = {
   id: "profile-owner",
@@ -57,23 +30,15 @@ const PROFILE = {
   availability: null,
 };
 
-function world(user: UserIdentity) {
-  const madeFor: UserIdentity[] = [];
-  const ownerProfiles = {
-    list: vi.fn(async () => [PROFILE]),
-    usage: vi.fn(async () => ({ agents: [], channels: [], schedules: [] })),
-    create: vi.fn(async () => PROFILE),
-    update: vi.fn(async () => ({ profile: PROFILE, rejected: [] })),
-    delete: vi.fn(async () => undefined),
-  };
-  const ownProfiles = {
+function world(caller: Authenticated) {
+  const profiles = {
     newAgentDefault: vi.fn(async () => ({
       profileId: null,
       pair: null,
       base: null,
     })),
     setNewAgentDefault: vi.fn(async () => undefined),
-    list: vi.fn(async () => [{ ...PROFILE, id: "profile-editor" }]),
+    list: vi.fn(async () => [PROFILE]),
     usage: vi.fn(async () => ({ agents: [], channels: [], schedules: [] })),
     create: vi.fn(async () => PROFILE),
     update: vi.fn(async () => ({ profile: PROFILE, rejected: [] })),
@@ -91,211 +56,114 @@ function world(user: UserIdentity) {
       };
     }),
   };
-  const agents = { isOwned: async (id: string) => id === AGENT };
-  const ownerCtx = {
-    profiles: ownerProfiles,
-    connections,
-    agents,
-  } as unknown as ApiContext;
-  const ctx = {
-    profiles: ownProfiles,
-    connections,
-    agents,
-    user,
-    actOnAgent: createActOnAgent({
-      user,
-      self: () => ctx,
-      agentOfTarget: resolveTarget,
-      editorStanding: standing,
-      contextFor: (identity) => {
-        madeFor.push(identity);
-        return { ...ownerCtx, user: identity };
-      },
-    }),
-  } as unknown as ApiContext;
+  const agents = { isOwned: async () => true };
+  const ctx = callerContext({ profiles, connections, agents }, caller, {
+    ownerOf: (agentId) =>
+      agentId === AGENT || agentId === "other-bot" ? OWNER : null,
+    editors: { [AGENT]: [EDITOR_EMAIL] },
+  });
   markTermsProven(ctx);
-  return {
-    caller: appRouter.createCaller(ctx),
-    madeFor,
-    ownerProfiles,
-    ownProfiles,
-    catalogFor,
-  };
+  return { caller: appRouter.createCaller(ctx), profiles, catalogFor };
 }
 
-describe("an Agent Editor and the profile set", () => {
-  /** TEST_SCENARIO: The picker asks for one agent's profiles. The editor gets
-   * the owner's set, in a context bound to that agent and naming the editor,
-   * and their own set is never read. */
-  it("lists the owner's profiles for the agent the editor edits", async () => {
-    const w = world(BOB);
-    const listed = await w.caller.profiles.list({ agentId: AGENT });
-    expect(listed.map((profile) => profile.id)).toEqual(["profile-owner"]);
-    expect(w.ownerProfiles.list).toHaveBeenCalledWith({ agentId: AGENT });
-    expect(w.ownProfiles.list).not.toHaveBeenCalled();
-    expect(w.madeFor).toEqual([
-      expect.objectContaining({
-        sub: OWNER,
-        agentIds: [AGENT],
-        actingEditor: "bob",
-      }),
-    ]);
+const create = (c: ReturnType<typeof world>["caller"]) =>
+  c.profiles.create({
+    name: "Fast review",
+    harness: "claude-code",
+    providerTemplate: "anthropic",
+    model: "anthropic/claude-sonnet-5-5",
+    agentId: AGENT,
   });
 
-  /** TEST_SCENARIO: An editor without the settings permission is refused, and
-   * no profile set is asked at all. */
-  it("refuses an editor who may not change settings", async () => {
-    editorPermissions = ["view"];
+describe("an Agent Editor and the profile set", () => {
+  // TEST_SCENARIO: The picker asks for one Shared Agent's profiles. The editor reads them through the Agent, as the Agent itself does, and the set asked is the one of that Agent.
+  it("lets an editor read the profiles of the agent", async () => {
     const w = world(BOB);
     await expect(
-      w.caller.profiles.create({
-        name: "Fast review",
-        harness: "claude-code",
-        providerTemplate: "anthropic",
-        model: "anthropic/claude-sonnet-5-5",
-        agentId: AGENT,
-      }),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(w.ownerProfiles.create).not.toHaveBeenCalled();
-    expect(w.ownProfiles.create).not.toHaveBeenCalled();
-    editorPermissions = EDITS;
+      w.caller.profiles.list({ agentId: AGENT }),
+    ).resolves.toMatchObject([{ id: PROFILE.id, name: PROFILE.name }]);
+    expect(w.profiles.list).toHaveBeenCalled();
   });
 
-  /** TEST_SCENARIO: With no agent named, nothing is re-bound: an editor's own
-   * profile list is theirs, as Settings shows it. */
-  it("keeps the editor's own set for a list that names no agent", async () => {
+  // TEST_SCENARIO: an editor reads a Shared Agent's model catalog, as the Agent itself does: the catalog of that one Agent's Connections, and no other.
+  it("lets an editor read the agent's model catalog", async () => {
     const w = world(BOB);
-    const listed = await w.caller.profiles.list();
-    expect(listed.map((profile) => profile.id)).toEqual(["profile-editor"]);
-    expect(w.madeFor).toEqual([]);
+    await w.caller.connections.agentCatalog({
+      agentId: AGENT,
+      unattached: true,
+    });
+    expect(w.catalogFor).toEqual([AGENT]);
+  });
+});
+
+describe("the owner and the agent's own key", () => {
+  // TEST_SCENARIO: The owner saving from a chat passes the agent too, and the write is theirs.
+  it("lets the owner save from a chat of their own agent", async () => {
+    const w = world(ALICE);
+    await create(w.caller);
+    expect(w.profiles.create).toHaveBeenCalled();
   });
 
-  /** TEST_SCENARIO: The default for new agents spans every agent of its
-   * owner, so a key bound to some agents neither reads nor sets it, and an
-   * unbound caller reads and sets their own, never another owner's. */
-  it("keeps the default for new agents to an unbound caller's own", async () => {
-    const bound = world({ ...BOB, agentIds: [AGENT] });
-    await expect(bound.caller.profiles.newAgentDefault()).rejects.toThrow(
-      /wildcard/,
+  // TEST_SCENARIO: The default for new agents spans every agent of its owner, so a key bound to one agent neither reads nor sets it, and the owner reads and sets their own.
+  it("keeps the default for new agents to the owner", async () => {
+    const bound = world(
+      agentKeyCaller(AGENT, ROLES.agent, { ownerSub: OWNER }),
+    );
+    await expect(bound.caller.profiles.newAgentDefault()).rejects.toMatchObject(
+      {
+        code: "FORBIDDEN",
+      },
     );
     await expect(
-      bound.caller.profiles.setNewAgentDefault({ profileId: "profile-editor" }),
-    ).rejects.toThrow(/wildcard/);
-    expect(bound.ownProfiles.newAgentDefault).not.toHaveBeenCalled();
-    const own = world(BOB);
+      bound.caller.profiles.setNewAgentDefault({ profileId: "profile-owner" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(bound.profiles.newAgentDefault).not.toHaveBeenCalled();
+    expect(bound.profiles.setNewAgentDefault).not.toHaveBeenCalled();
+
+    const own = world(ALICE);
     await own.caller.profiles.newAgentDefault();
     await own.caller.profiles.setNewAgentDefault({
-      profileId: "profile-editor",
+      profileId: "profile-owner",
     });
-    expect(own.ownProfiles.setNewAgentDefault).toHaveBeenCalledWith({
-      profileId: "profile-editor",
+    expect(own.profiles.setNewAgentDefault).toHaveBeenCalledWith({
+      profileId: "profile-owner",
     });
-    expect(own.madeFor).toEqual([]);
   });
 
-  /** TEST_SCENARIO: Through a shared agent an editor may read the owner's
-   * profiles and reference them, and nothing else: saving, renaming and
-   * deleting are refused, and no set is asked. */
-  it.each([
-    {
-      procedure: "create",
-      call: (c: ReturnType<typeof world>["caller"]) =>
-        c.profiles.create({
-          name: "Fast review",
-          harness: "claude-code",
-          providerTemplate: "anthropic",
-          model: "anthropic/claude-sonnet-5-5",
-          agentId: AGENT,
-        }),
-    },
-    {
-      procedure: "update",
-      call: (c: ReturnType<typeof world>["caller"]) =>
-        c.profiles.update({ id: "profile-owner", agentId: AGENT, name: "x" }),
-    },
-    {
-      procedure: "delete",
-      call: (c: ReturnType<typeof world>["caller"]) =>
-        c.profiles.delete({ id: "profile-owner", agentId: AGENT }),
-    },
-  ])(
-    "refuses an editor's $procedure through the shared agent",
-    async ({ call }) => {
-      const w = world(BOB);
-      await expect(call(w.caller)).rejects.toMatchObject({
-        code: "FORBIDDEN",
-        message: expect.stringContaining("Only the agent's owner"),
-      });
-      expect(w.ownerProfiles.create).not.toHaveBeenCalled();
-      expect(w.ownerProfiles.update).not.toHaveBeenCalled();
-      expect(w.ownerProfiles.delete).not.toHaveBeenCalled();
-      expect(w.ownProfiles.create).not.toHaveBeenCalled();
-      expect(w.ownProfiles.update).not.toHaveBeenCalled();
-      expect(w.ownProfiles.delete).not.toHaveBeenCalled();
-    },
-  );
-
-  /** TEST_SCENARIO: The owner saving from a chat passes the agent too, and the
-   * write is theirs: no re-binding, no refusal. */
-  it("lets the owner save from a chat of their own agent", async () => {
-    const w = world(person(OWNER, "alice@example.com"));
-    await w.caller.profiles.create({
-      name: "Fast review",
-      harness: "claude-code",
-      providerTemplate: "anthropic",
-      model: "anthropic/claude-sonnet-5-5",
-      agentId: AGENT,
-    });
-    expect(w.ownProfiles.create).toHaveBeenCalled();
-    expect(w.madeFor).toEqual([]);
-  });
-
-  /** TEST_SCENARIO: An owner's API key bound to another agent may not read
-   * this agent's profiles or a profile's usage through it, and no set is
-   * asked. */
+  // TEST_SCENARIO: A key bound to another agent proves that agent, which holds no role on this one: listing this agent's profiles or a profile's usage through it answers not found, and no set is asked.
   it.each(["list", "usage"] as const)(
-    "refuses the %s to a key bound to another agent",
+    "answers not found to the %s of a key bound to another agent",
     async (procedure) => {
-      const w = world({
-        ...person(OWNER, "alice@example.com"),
-        agentIds: ["other-bot"],
-      });
+      const w = world(
+        agentKeyCaller("other-bot", ROLES.agent, { ownerSub: OWNER }),
+      );
       await expect(
         procedure === "list"
           ? w.caller.profiles.list({ agentId: AGENT })
           : w.caller.profiles.usage({ id: "profile-owner", agentId: AGENT }),
-      ).rejects.toMatchObject({ code: "FORBIDDEN" });
-      expect(w.ownProfiles.list).not.toHaveBeenCalled();
-      expect(w.ownProfiles.usage).not.toHaveBeenCalled();
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(w.profiles.list).not.toHaveBeenCalled();
+      expect(w.profiles.usage).not.toHaveBeenCalled();
     },
   );
 
-  /** TEST_SCENARIO: an agent's picker may list its owner's providers the
-   * agent is not connected to, but only for the owner signed in: an editor's
-   * and a bound key's catalog keep the agent's own grants. */
+  // TEST_SCENARIO: an agent's picker may list its owner's providers the agent is not connected to, but only for the owner: the agent's own key keeps its own grants.
   it("lists unattached providers to the owner alone", async () => {
-    const asOwner = world(person(OWNER, "alice@example.com"));
+    const asOwner = world(ALICE);
     await asOwner.caller.connections.agentCatalog({
       agentId: AGENT,
       unattached: true,
     });
-    const asEditor = world(BOB);
-    await asEditor.caller.connections.agentCatalog({
-      agentId: AGENT,
-      unattached: true,
-    });
-    const asBoundKey = world({
-      ...person(OWNER, "alice@example.com"),
-      agentIds: [AGENT],
-    });
+    const asBoundKey = world(
+      agentKeyCaller(AGENT, ROLES.agent, { ownerSub: OWNER }),
+    );
     await asBoundKey.caller.connections.agentCatalog({
       agentId: AGENT,
       unattached: true,
     });
-    expect([
-      ...asOwner.catalogFor,
-      ...asEditor.catalogFor,
-      ...asBoundKey.catalogFor,
-    ]).toEqual([undefined, AGENT, AGENT]);
+    expect([...asOwner.catalogFor, ...asBoundKey.catalogFor]).toEqual([
+      undefined,
+      AGENT,
+    ]);
   });
 });

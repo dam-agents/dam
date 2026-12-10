@@ -70,6 +70,10 @@ Builds published before these accounts were added have only `qa-owner`; there an
 - **Experimental features** and **Internal features** — the two levels of pre-release switches, each changing only the account's own flag.
   *Experimental features* is a Settings tab that hides while it has no switch to offer; it holds *Owner requests in Slack* while the install leaves that a switch.
   *Internal features* is a page with no menu entry, opened only by its address, `/settings/internal`; it holds every other switch and the onboarding reset, and the install cannot pin what is on it.
+- **Left nav tree** — the internal feature `nav-tree`, off by default, labelled *Left nav tree* on the Internal features page.
+  On, the sidebar's Agents, Shared with me and Sessions sections give way to one tree: a group for each agent with its pinned sessions, the last sessions the person wrote in, and an "N more" line; the collapsed rail has one *Agents* flyout instead of two.
+  The journeys and helpers test the default nav, so a test leaves the switch off unless the tree is what it checks.
+  The browser keeps the last value it read for each user and uses it until the flags load, so the first page load after a change can show the old nav for a moment.
   The assistant is not one of them: every account has it, with no switch anywhere (see *Assistant* below).
 - **DAM connection** — the connection an agent reaches the install through; an account's own, which every new agent holds from its create, acting as itself.
   On the Connections page, and on a card an agent does not hold, its line reads *Agents act as themselves on <brand>*, and adding it to an agent asks no question.
@@ -87,20 +91,18 @@ Builds published before these accounts were added have only `qa-owner`; there an
   <agent> went on without it.*, *No answer came.
   <agent> went on without the step.* or *<owner> answered some steps.
   <agent> went on without the rest.*; after Stop it reads *The wait ended.*
-  When an editor answered in the web instead of the owner, the line names nobody: *The step was allowed.*, *The step was denied.
-  <agent> went on without it.* or *Some steps were answered.
-  <agent> went on without the rest.*
   A row of the turn card says who waits (*@person waits in the thread for your answer.*, or *A person waits in a thread for your answer.* when the card names several threads), and once nobody waits *<agent> went on without it.
   You can answer until …* or, after *Don't wait*, *@person chose not to wait.
   You can answer until …*.
   An owner with no `/dam login` link in the thread's workspace has the request refused at once, and the agent says to run `/dam login` there.
   A held MCP tool call reaches a linked owner as a row or a card with *Allow once* and *Deny*; a Slack post shows the web's title (*<Agent> wants to post in #channel*) and the message as a code block above the arguments.
   A held network request or web search reaches a linked owner as a row of the turn card or of the background card, where one row holds every request to one host and its *Allow once* and *Deny* answer only the waiting paths the row lists; *Always deny…* and a path rule that restarts the agent's network access ask to confirm.
+  A web search whose query looks like it holds personal data or a secret (an email address, a phone number, a card or bank account number, a key, a token, a password) waits for its owner even when the agent's rule is *Always allow web search*: in the web UI and in Slack its approval says *This query looks like it holds …*, the web UI marks the found text in the query, a Slack card shows the kind in brackets in place of the found text, and only *Allow once* and *Deny* are offered.
   A note after a click on a card (*Already answered.*, *That didn't work.
   Try again.*, a rule that says the opposite, *Pick an option or write an answer.*) shows as a line in the card until the card is drawn again; in the `/dam approvals` list it stays private.
   A request answered anywhere else shows its outcome on the card within seconds (*… in the app by <name>*); after the agent went on without the step, an allow posts one reply in each thread that held the request: *@person <owner> allowed the step that <agent> asked for.
   To try again, mention @DAM <agent> in this thread before <time>.
-  After that time, the step needs a new approval.* (no time after a rule, and no owner name when an editor allowed it); it mentions only people who are not the owner, so the owner's own thread gets no reply, and a thread gets none for a request that Stop ended there until the agent asks for it there again; `/dam logout` closes the owner's cards with *Slack was unlinked: answer in the app*.
+  After that time, the step needs a new approval.* (no time after a rule); it mentions only people who are not the owner, so the owner's own thread gets no reply, and a thread gets none for a request that Stop ended there until the agent asks for it there again; `/dam logout` closes the owner's cards with *Slack was unlinked: answer in the app*.
   A request of a run nobody watches (a schedule fire) reaches the owner in Slack about a minute later, and not while the owner uses the web UI, which tells the server every minute while its tab is visible and used; a Slack-turn request still arrives at once.
   A sub-agent's `ask_owner` question reaches the owner the same way, as a card with the options as a radio list, *Other*, a text field and *Send answer*; a Driver's network rule for a one-off sub-agent's launch is a row of the Driver's background card.
   A harness's permission prompt in a run nobody watches (Bob asks before a write into `~/.bob`, also on Auto) is a row of the agent's background card after a minute, with the call's input, *Answer by …* and a button for each option the harness offered (*Allow once*, *Always allow*, *Deny*, *Always deny*).
@@ -126,15 +128,18 @@ Builds published before these accounts were added have only `qa-owner`; there an
   An assistant that has never sent anything opens its chat with a **greeting** in its own voice — the person's first name, its name and the install's brand, e.g. *Hi Jenna!
   I'm Dammy, your personal DAM agent.* — and under it five labelled **ideas**: *Artifact:*, *Schedule:*, *Knowledge base:*, *Skill:* and *DAM:*.
   A click on an idea fills the message box and sends nothing; the empty box itself hints *Message* and the assistant's name, never an idea's text.
-  The avatar the platform's own Agent unlocks plays its celebration on that first landing, beside the message box; an account whose avatars are all seen has none left to unlock, so it plays nothing.
-  A person whose assistant has never been used lands in its chat instead of Home, whatever it is called; the greeting is gone once it has had a conversation, so a New chat opens on the ordinary new-chat page.
+  The avatar the platform's own Agent unlocks plays its celebration on that first landing, once the welcome is closed, beside the message box; an account whose avatars are all seen has none left to unlock, so it plays nothing.
+  A person whose assistant has never been used, or who has not closed its **welcome**, lands in its chat instead of Home, whatever it is called; the greeting is gone once it has had a conversation, so a New chat opens on the ordinary new-chat page.
+  The welcome is a modal over that first landing, and only that landing: *1 of 3* says what DAM is, *2 of 3* that it is free with the shared CurveBender, *3 of 3* that Dammy is the next step (*1 of 2* and *2 of 2* on an install without the shared CurveBender).
+  Its ✕, *Esc* and *Let’s go!* close it, a click outside does not, and its two links open new tabs; the greeting, the celebration and the *Connect an LLM provider* prompt wait until it closes, and it does not come back until the next *Onboarding progress* reset.
+  A tester who lands in Dammy's chat at a first sign-in or after that reset closes the welcome before checking anything behind it.
   After the greeting, every chat of the assistant has a collapsed *Try something new* row above the message box: opened, it shows three ideas and *Show all*, without the idea the chat started from.
-  Where the install has the shared CurveBender, its notice appears in the assistant's chat exactly as in any other agent's.
+  No chat shows a CurveBender card above the message box, on Dammy or on any other agent: the welcome's CurveBender step is where a new person reads that it is free.
   The assistant marks **the person's first result** itself once it has actually got them one — a schedule set, an artifact made, a knowledge base saved — and that is what finishes their onboarding: the Get started checklist then counts the task for a schedule or an artifact as done, and the record keeps the kind, what it was and when.
   A knowledge base finishes no checklist item, because the checklist has none for one; the result is recorded all the same.
   The Internal features page (`/settings/internal`, which no menu lists) ends with one **Onboarding progress** card — *Restarts your onboarding.
   Nothing in your account is deleted.* — and one button, the only onboarding reset there is: it asks first, locks every avatar again and starts the Get started checklist over, the assistant's own create task counting as done once its celebration has been dismissed — wait for it and click *Nice* before asserting the checklist, since until then the task is unlocked but unseen.
-  The reset also gives the account a first open in its assistant: the greeting comes back, a Dammy the platform made is reused with its use forgotten, one that is gone is made again when the name is free, and the account is taken to the entry route.
+  The reset also gives the account a first open in its assistant: the welcome and the greeting come back, a Dammy the platform made is reused with its use forgotten, one that is gone is made again when the name is free, and the account is taken to the entry route.
   The assistant can also run a weekly **security check** of the account's whole setup: the internal feature `security-check`, off by default, whose row on the Internal features page (`/settings/internal`) is labelled *Security advisory* and says that the assistant looks for security problems once a week, and that the person chooses how much it checks in the assistant's settings.
   Switching it on adds an ordinary schedule named *Security advisory* to the assistant's schedules, and switching it off removes that schedule; an account with no assistant gets an error and the switch stays off.
   With the feature on, the General section of the assistant's settings, and of no other agent's, shows a *Security advisory* choice: *Off*, *Standard* and *Deep*, each with one short line; it starts at *Standard*, whose line says that the other agents do not run, *Off* removes the schedule, and only *Deep* lets the check run the other agents, which its line says costs what a run of each usually costs.

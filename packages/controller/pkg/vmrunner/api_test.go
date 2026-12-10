@@ -69,8 +69,6 @@ func TestTheWireTypesWriteAndReadWhatTheContractSays(t *testing.T) {
 		Revision:             "r1",
 		Running:              true,
 		PullAuths:            []string{`{"auths":{}}`},
-		Migration:            &MachineMigration{},
-		ExpectSeed:           &SeedResult{Bytes: 1234, SHA256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"},
 		NestedVirtualization: true,
 		AdmitMiB:             3072,
 	})
@@ -87,9 +85,7 @@ func TestTheWireTypesWriteAndReadWhatTheContractSays(t *testing.T) {
 		DiskGiB:   20,
 		Message:   "up",
 		Version:   1,
-
-		HomeSeededFrom: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-		Nested:         true,
+		Nested:    true,
 	})
 	matchesTheContract(t, "runner-release", RunnerRelease{
 		Running: "quay.io/x/vm-runner@sha256:1",
@@ -110,10 +106,6 @@ func TestTheWireTypesWriteAndReadWhatTheContractSays(t *testing.T) {
 	matchesTheContract(t, "runner-image-cache", RunnerImageCache{
 		Socket: "/var/lib/platform/images/.cache.sock",
 		Error:  "the node's image cache service at /var/lib/platform/images/.cache.sock cannot be reached: Connection refused (os error 111)",
-	})
-	matchesTheContract(t, "seed-result", SeedResult{
-		Bytes:  1234,
-		SHA256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
 	})
 }
 
@@ -144,7 +136,7 @@ func TestTheStatesAndReasonsAreTheOnesTheRunnerReports(t *testing.T) {
 		StateRestarting, StateRunning, StateStopping, StateStopped,
 	}, vocabulary.States)
 	assert.Equal(t, []string{
-		ReasonNotReady, ReasonOutOfCapacity, ReasonImageCacheFull, ReasonOutOfPorts, ReasonAwaitingAllocation, ReasonImageUnavailable, ReasonImageCacheUnreachable, ReasonBootFailed, ReasonSeedMissing, ReasonStorageFull, ReasonHomeFull, ReasonCopyingDisk,
+		ReasonNotReady, ReasonOutOfCapacity, ReasonImageCacheFull, ReasonOutOfPorts, ReasonAwaitingAllocation, ReasonImageUnavailable, ReasonImageCacheUnreachable, ReasonBootFailed, ReasonStorageFull, ReasonHomeFull,
 		ReasonOOMKilled, ReasonSeccompKilled,
 	}, vocabulary.Reasons)
 	assert.Equal(t, []string{HeldUnstaged, HeldRuntime, HeldReboot, HeldFailed}, vocabulary.ReleaseHolds)

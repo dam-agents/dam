@@ -1,10 +1,10 @@
-import { AGENT_PERMISSIONS } from "api-server-api";
+import { ROLES } from "api-server-api";
 import { describe, expect, test } from "vitest";
 
 import { splitTemporarySandboxes } from "../../modules/agents/utils/temporary-sandboxes.js";
 import type { AgentView } from "../../types.js";
 
-const OWNS = [...AGENT_PERMISSIONS];
+const OWNS = [...ROLES.owner];
 
 const agent = (id: string, overrides: Partial<AgentView> = {}): AgentView => ({
   id,

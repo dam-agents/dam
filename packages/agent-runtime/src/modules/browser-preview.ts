@@ -767,9 +767,9 @@ export interface ComposedBrowser {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The browser half of the runtime, wired from the
  * agent's home and env alone: the agent-browser command, the preview it drives,
- * and the one display process whose start is idempotent because four surfaces
- * ask for it — the first browser tool call, the display WebSocket, the SSH
- * attach and a timer that starts it on an idle agent.
+ * and the one display process whose start is idempotent because three surfaces
+ * ask for it — the first browser tool call, the display WebSocket and a timer
+ * that starts it on an idle agent.
  */
 export function composeBrowser(deps: {
   homeDir: string;

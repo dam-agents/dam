@@ -393,7 +393,11 @@ async function flush() {
 }
 
 beforeEach(() => {
-  fake.permissions = ["skills", "skillSources", "schedules", "connections"];
+  fake.permissions = [
+    "skills:manage",
+    "schedules:manage",
+    "connections:manage",
+  ];
   fake.operable = true;
   fake.installed = new Set(["pr-review"]);
   fake.grantedIds = new Set(["c-gh"]);

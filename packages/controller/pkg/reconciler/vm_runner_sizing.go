@@ -155,10 +155,46 @@ func (r *AgentReconciler) ownerAgents(ctx context.Context, owner string, skipInv
 	return agents, nil
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: an agent whose last reconcile on this controller went through and which has nothing left to converge: asleep with its status saying it is hibernated, or running with its status saying it is ready. One this controller has not reconciled yet, one booting, failing or on its way down, and one whose reconcile failed — a wake that failed before it decided anything leaves the decision before it — are not: only a reconcile that went through settles it.
+func (r *AgentReconciler) Settled(name string) bool {
+	running, ok := r.vmRunning.Load(name)
+	if !ok || r.agentCache == nil {
+		return false
+	}
+	obj, err := r.agentCache.ByNamespace(r.config.Namespace).Get(name)
+	if err != nil {
+		return false
+	}
+	agent, err := FromCacheObject[apiv1.Agent](obj)
+	if err != nil || !apimeta.IsStatusConditionTrue(agent.Status.Conditions, apiv1.ConditionReconciled) {
+		return false
+	}
+	if running.(bool) {
+		return apimeta.IsStatusConditionTrue(agent.Status.Conditions, apiv1.ConditionReady)
+	}
+	ready := apimeta.FindStatusCondition(agent.Status.Conditions, apiv1.ConditionReady)
+	return ready != nil && ready.Reason == apiv1.ReasonHibernated
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: whether an agent's machine should run, as its own last reconcile decided. The queue that wakes an owner's agents when their runner changes reads it to send the waking agent's start before the hibernated agents' stops; an agent this process has not reconciled yet is not one of those, and it is read from the cluster by its gateway instead (peerShouldRun).
 func (r *AgentReconciler) MachineWanted(name string) bool {
 	running, ok := r.vmRunning.Load(name)
 	return ok && running.(bool)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the owner-level checks — the hand-off, the held roll, the claim's size — run inside a reconcile of any of the owner's agents. A check that has something to see to asks for the owner's running agents rather than waiting for the drift pass, which a settled agent sits out: all of them, so an agent deleted before its turn does not take the check with it, and an owner has only a few running. An owner whose agents all went to sleep meanwhile still has its check run, through all of them.
+func (r *AgentReconciler) recheckOwner(owner string, after time.Duration) {
+	if r.requeue == nil {
+		return
+	}
+	names := r.OwnerAgentNames(owner)
+	running := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return !r.MachineWanted(name) })
+	if len(running) > 0 {
+		names = running
+	}
+	for _, name := range names {
+		r.requeue(name, after)
+	}
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: whether an agent's machine should run is the decision its own last reconcile made, which this controller keeps in memory. Only an agent not reconciled since the controller started is read from the cluster, by its gateway, which is scaled up exactly when its machine should run.
@@ -213,13 +249,13 @@ func answerReason(st vmrunner.MachineStatus) string {
 	return ""
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the runner answers a start it will not run with a reason, and leaves the reason of a start that failed on the machine afterwards — a full home, an image it cannot fetch, a full node cache, a port it has none of, a missing seed, a boot that failed — until an action succeeds. Both leave the machine holding nothing, so both count toward nothing.
+// UNIT_BOUNDARY_DESCRIPTION: the runner answers a start it will not run with a reason, and leaves the reason of a start that failed on the machine afterwards — a full home, an image it cannot fetch, a full node cache, a port it has none of, a boot that failed — until an action succeeds. Both leave the machine holding nothing, so both count toward nothing.
 func refusedReason(reason string) bool {
 	switch reason {
 	case vmrunner.ReasonOutOfCapacity, vmrunner.ReasonStorageFull, vmrunner.ReasonHomeFull,
 		vmrunner.ReasonImageUnavailable, vmrunner.ReasonImageCacheUnreachable,
 		vmrunner.ReasonImageCacheFull, vmrunner.ReasonOutOfPorts,
-		vmrunner.ReasonSeedMissing, vmrunner.ReasonBootFailed:
+		vmrunner.ReasonBootFailed:
 		return true
 	}
 	// UNIT_BOUNDARY_DESCRIPTION: a start waiting for the node is not refused, and must not be added here: what it holds counts toward the request that has to grow for it, so counting it as holding nothing would leave the request raised by the machines that are not waiting and the retry refused for ever.

@@ -5,7 +5,7 @@
 // TEST_OVERVIEW: made with, so the state is built with the install's current files,
 // TEST_OVERVIEW: with nothing written; every other contribution, and every other
 // TEST_OVERVIEW: Connection, is untouched. The skill says what an Agent needs:
-// TEST_OVERVIEW: `dam run` and `dam ssh connect -- <command>` work from inside one.
+// TEST_OVERVIEW: `dam run` and `dam file get` work from inside one.
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -116,12 +116,12 @@ describe("the skill a DAM Connection writes", () => {
 });
 
 describe("what the skill tells an Agent", () => {
-  // TEST_SCENARIO: the in-agent case is said in skills/dam itself: the CLI is set up already, `dam run` prompts yourself or another of the user's agents, `dam ssh connect -- <command>` runs a command on one, and no rule says these do not work from inside.
-  it("says dam run and dam ssh work from inside an agent", () => {
+  // TEST_SCENARIO: the in-agent case is said in skills/dam itself: the CLI is set up already, `dam run` prompts yourself or another of the user's agents, `dam file get` reads a file of one, and no rule says these do not work from inside.
+  it("says dam run and dam file get work from inside an agent", () => {
     const skill = textOf("SKILL.md");
     expect(skill).toContain("## Inside a DAM agent");
     expect(skill).toContain('dam run <agent> -p "<prompt>" --json');
-    expect(skill).toContain("dam ssh connect <agent> -- <command>");
+    expect(skill).toContain("use `dam file get` and `dam file put`");
     expect(skill).not.toMatch(/do not work here|Their own doors/);
   });
 

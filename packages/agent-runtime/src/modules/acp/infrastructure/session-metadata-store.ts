@@ -30,7 +30,6 @@ export const platformSessionMetaSchema = z.object({
   harness: z.string().optional(),
   provider: z.string().optional(),
   model: z.string().optional(),
-  shell: z.boolean().optional(),
   settings: sessionSettingsSchema.optional(),
   follows: sessionDefaultKind.nullable().optional(),
   followsAfter: z.number().int().nonnegative().optional(),
@@ -47,6 +46,7 @@ const sessionMetaEntrySchema = z.object({
   runTotalMs: z.number().optional(),
   runCount: z.number().optional(),
   runStarts: z.array(z.string()).optional(),
+  failed: z.boolean().optional().catch(undefined),
   unstored: z.boolean().optional(),
   senders: z.array(platformSenderEntrySchema).optional().catch(undefined),
   starter: senderSchema.optional().catch(undefined),
@@ -77,6 +77,8 @@ export interface SessionMetadataStore {
   recordSeen(sessionId: string): void;
   startRun(sessionId: string): string | null;
   finishRun(sessionId: string): void;
+  markFailed(sessionId: string): void;
+  clearFailed(sessionId: string): void;
   runStartsOf(sessionId: string): string[];
   recordSender(sessionId: string, entry: PlatformSenderEntry): void;
   sendersOf(sessionId: string): PlatformSenderEntry[];
@@ -101,7 +103,30 @@ export interface SessionMetadataStore {
   ): void;
   tombstone(sessionId: string): void;
   isTombstoned(sessionId: string): boolean;
+  settleTerminalSessions(
+    conversationOf: (
+      harness: string,
+      sessionId: string,
+    ) => TerminalConversation,
+  ): TerminalSettlement;
 }
+
+export type TerminalConversation =
+  { kind: "same-id" } | { kind: "harness-id"; id: string } | { kind: "none" };
+
+export interface TerminalSettlement {
+  moved: { from: string; to: string }[];
+  kept: string[];
+  retired: string[];
+}
+
+const earliest = (a: string, b: string): string => (a < b ? a : b);
+
+const latest = (
+  a: string | undefined,
+  b: string | undefined,
+): string | undefined =>
+  a === undefined ? b : b === undefined || a > b ? a : b;
 
 export function createSessionMetadataStore(
   backend: DocumentStoreBackend,
@@ -173,7 +198,6 @@ export function createSessionMetadataStore(
                 provider: lease.provider,
               }),
               ...(lease?.model !== undefined && { model: lease.model }),
-              ...(lease?.shell !== undefined && { shell: lease.shell }),
               ...meta,
             },
             createdAt: existing?.createdAt ?? now(),
@@ -231,6 +255,16 @@ export function createSessionMetadataStore(
           runTotalMs: (e.runTotalMs ?? 0) + Math.max(0, elapsed),
           runCount: (e.runCount ?? 0) + 1,
         };
+      });
+    },
+    markFailed(sessionId) {
+      update(sessionId, (e) => (e.failed ? null : { ...e, failed: true }));
+    },
+    clearFailed(sessionId) {
+      update(sessionId, (e) => {
+        if (e.failed === undefined) return null;
+        const { failed: _cleared, ...rest } = e;
+        return rest;
       });
     },
     runStartsOf(sessionId) {
@@ -334,5 +368,59 @@ export function createSessionMetadataStore(
     isTombstoned(sessionId) {
       return store.read().tombstones.includes(sessionId);
     },
+    settleTerminalSessions(conversationOf) {
+      const { sessions, tombstones } = store.read();
+      const next = { ...sessions };
+      const dead = [...tombstones];
+      const settled: TerminalSettlement = { moved: [], kept: [], retired: [] };
+      for (const [sessionId, entry] of Object.entries(sessions)) {
+        if (entry.meta.mode !== "terminal") continue;
+        const harness = entry.meta.harness;
+        const conversation: TerminalConversation =
+          harness === undefined
+            ? { kind: "none" }
+            : conversationOf(harness, sessionId);
+        if (conversation.kind === "none") {
+          delete next[sessionId];
+          if (!dead.includes(sessionId)) dead.push(sessionId);
+          settled.retired.push(sessionId);
+          continue;
+        }
+        const chat = { ...entry, meta: { ...entry.meta, mode: "chat" } };
+        const target =
+          conversation.kind === "harness-id" ? conversation.id : sessionId;
+        if (target === sessionId) {
+          next[sessionId] = chat;
+          settled.kept.push(sessionId);
+          continue;
+        }
+        const opened = next[target];
+        delete next[sessionId];
+        next[target] = opened
+          ? {
+              ...chat,
+              createdAt: earliest(opened.createdAt, chat.createdAt),
+              ...optionalStamps(opened, chat),
+            }
+          : chat;
+        settled.moved.push({ from: sessionId, to: target });
+      }
+      const changed =
+        settled.moved.length + settled.kept.length + settled.retired.length;
+      if (changed > 0) store.write({ sessions: next, tombstones: dead });
+      return settled;
+    },
+  };
+}
+
+function optionalStamps(
+  a: SessionMetaEntry,
+  b: SessionMetaEntry,
+): Pick<SessionMetaEntry, "lastActivityAt" | "seenAt"> {
+  const lastActivityAt = latest(a.lastActivityAt, b.lastActivityAt);
+  const seenAt = latest(a.seenAt, b.seenAt);
+  return {
+    ...(lastActivityAt !== undefined && { lastActivityAt }),
+    ...(seenAt !== undefined && { seenAt }),
   };
 }

@@ -6,15 +6,15 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fuser::{
-    AccessFlags, BsdFileFlags, FileAttr, FileHandle, FileType, Filesystem, FopenFlags, INodeNo,
-    InitFlags, KernelConfig, LockOwner, OpenAccMode, OpenFlags, Owner, RenameFlags, ReplyAttr,
-    ReplyCreate, ReplyData, ReplyDirectory, ReplyDirectoryPlus, ReplyEmpty, ReplyEntry, ReplyOpen,
-    ReplyStatfs, ReplyWrite, ReplyXattr, Request, TimeOrNow, WriteFlags,
+    AccessFlags, BsdFileFlags, Errno, FileAttr, FileHandle, FileType, Filesystem, FopenFlags,
+    INodeNo, InitFlags, KernelConfig, LockOwner, OpenAccMode, OpenFlags, Owner, RenameFlags,
+    ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory, ReplyDirectoryPlus, ReplyEmpty, ReplyEntry,
+    ReplyOpen, ReplyStatfs, ReplyWrite, ReplyXattr, Request, TimeOrNow, WriteFlags,
 };
 use serde_json::json;
 
 use super::inodes::{self, Node};
-use super::wire::{self, Attrs, Failure, Request as Op};
+use super::wire::{self, Attrs, Request as Op};
 use super::State;
 
 #[cfg(test)]
@@ -37,12 +37,12 @@ impl SatelliteFs {
         Self { state }
     }
 
-    fn node(&self, number: u64) -> Result<Node, Failure> {
-        self.state.inodes().get(number).ok_or(Failure::Stale)
+    fn node(&self, number: u64) -> Result<Node, Errno> {
+        self.state.inodes().get(number).ok_or(Errno::ESTALE)
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: the entry a read, a write or a truncate acts on: the handle the kernel got from open, which carries the device and inode the file had then, or the inode number alone when the kernel sends no handle.
-    fn node_of(&self, number: u64, handle: u64) -> Result<Node, Failure> {
+    fn node_of(&self, number: u64, handle: u64) -> Result<Node, Errno> {
         let held = self.state.inodes().handle(handle);
         match held {
             Some(node) => Ok(node),
@@ -50,16 +50,16 @@ impl SatelliteFs {
         }
     }
 
-    fn granted(&self, satellite: &str) -> Result<(), Failure> {
+    fn granted(&self, satellite: &str) -> Result<(), Errno> {
         if satellite.is_empty() || self.state.grant(satellite).is_some() {
             Ok(())
         } else {
-            Err(Failure::NotFound)
+            Err(Errno::ENOENT)
         }
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: the gate every relayed operation passes. A Satellite the platform counted offline or draining is answered EHOSTDOWN here, without waiting for the platform to refuse it, which is what makes a machine that went quiet say so at once instead of after a deadline; the grant is read again on every operation, so one whose grant was withdrawn answers ENOENT from the operation already in flight.
-    fn online(&self, satellite: &str) -> Result<(), Failure> {
+    fn online(&self, satellite: &str) -> Result<(), Errno> {
         self.granted(satellite)?;
         let online = satellite.is_empty()
             || self
@@ -69,13 +69,13 @@ impl SatelliteFs {
         if online {
             Ok(())
         } else {
-            Err(Failure::HostDown)
+            Err(Errno::EHOSTDOWN)
         }
     }
 
-    fn relay(&self, node: &Node, op: Op, read_only: bool) -> Result<wire::Answer, Failure> {
+    fn relay(&self, node: &Node, op: Op, read_only: bool) -> Result<wire::Answer, Errno> {
         if node.satellite.is_empty() {
-            return Err(Failure::NotPermitted);
+            return Err(Errno::EPERM);
         }
         self.online(&node.satellite)?;
         self.state
@@ -97,13 +97,13 @@ impl SatelliteFs {
         let found = caught(op, || {
             let parent = self.node(parent.0)?;
             let path = child(&parent, shown(name)?);
-            self.relay(&parent, Op::at(op, &path), false)?.check()?;
+            self.relay(&parent, Op::at(op, &path), false)?;
             self.state.inodes().detach(&parent.satellite, &path);
             Ok(())
         });
         match found {
             Ok(()) => reply.ok(),
-            Err(failure) => reply.error(failure.errno()),
+            Err(errno) => reply.error(errno),
         }
     }
 }
@@ -124,7 +124,7 @@ pub(super) fn cookie(offset: u64, index: usize) -> u64 {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: one directory's entries for this call: the mount's own `.` and `..` first, then, under a Satellite, one operation for the page the kernel asked at. Nothing is kept between calls, so every page a walk asks for is as fresh as the operation that answered it, and a Satellite that went quiet or lost its grant answers here exactly as it does for any other operation.
-fn entries(fs: &SatelliteFs, node: &Node, offset: u64) -> Result<Vec<Entry>, Failure> {
+fn entries(fs: &SatelliteFs, node: &Node, offset: u64) -> Result<Vec<Entry>, Errno> {
     let from = offset.saturating_sub(2);
     let mut shown = Vec::new();
     if offset == 0 {
@@ -263,18 +263,18 @@ fn local_attr(number: u64, kind: FileType, size: u64, perm: u16, req: &Request) 
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a name the kernel asks for, as a directory entry may have it. A name that is not UTF-8 cannot travel on the channel at all, and one holding a separator would name two paths, so both are refused before the platform hears of them.
-fn shown(name: &OsStr) -> Result<&str, Failure> {
-    let name = std::str::from_utf8(name.as_bytes()).map_err(|_| Failure::Invalid)?;
+fn shown(name: &OsStr) -> Result<&str, Errno> {
+    let name = std::str::from_utf8(name.as_bytes()).map_err(|_| Errno::EINVAL)?;
     if wire::name_is_valid(name) {
         Ok(name)
     } else {
-        Err(Failure::Invalid)
+        Err(Errno::EINVAL)
     }
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: one callback body, and the errno it answers with if it panicked: EIO, which the Agent's command sees and can repeat, rather than a machine whose init died.
-fn caught<T>(what: &str, body: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
-    super::guarded(what, body).unwrap_or(Err(Failure::Io))
+fn caught<T>(what: &str, body: impl FnOnce() -> Result<T, Errno>) -> Result<T, Errno> {
+    super::guarded(what, body).unwrap_or(Err(Errno::EIO))
 }
 
 impl Filesystem for SatelliteFs {
@@ -307,7 +307,7 @@ impl Filesystem for SatelliteFs {
             Ok((attr, generation)) => {
                 reply.entry(&super::TTL, &attr, fuser::Generation(generation))
             }
-            Err(failure) => reply.error(failure.errno()),
+            Err(errno) => reply.error(errno),
         }
     }
 
@@ -328,7 +328,7 @@ impl Filesystem for SatelliteFs {
         });
         match found {
             Ok(attr) => reply.attr(&super::TTL, &attr),
-            Err(failure) => reply.error(failure.errno()),
+            Err(errno) => reply.error(errno),
         }
     }
 
@@ -356,7 +356,7 @@ impl Filesystem for SatelliteFs {
             if uid.is_some_and(|uid| req.uid() != Some(uid))
                 || gid.is_some_and(|gid| req.gid() != Some(gid))
             {
-                return Err(Failure::NotPermitted);
+                return Err(Errno::EPERM);
             }
             // UNIT_BOUNDARY_DESCRIPTION: an entry the mount made itself, a directory just created, carries no device and inode until a lookup names them, and the channel refuses a change without them, so the identity is asked for first: `chmod` right after `mkdir` would otherwise be a 400.
 
@@ -413,7 +413,7 @@ impl Filesystem for SatelliteFs {
         });
         match found {
             Ok(attr) => reply.attr(&super::TTL, &attr),
-            Err(failure) => reply.error(failure.errno()),
+            Err(errno) => reply.error(errno),
         }
     }
 
@@ -423,13 +423,13 @@ impl Filesystem for SatelliteFs {
             let answer = self.relay(&node, Op::at("readlink", &node.path), true)?;
             let target = answer.target()?;
             if !wire::target_stays_inside(&target, depth(parent_path(&node.path))) {
-                return Err(Failure::Access);
+                return Err(Errno::EACCES);
             }
             Ok(target)
         });
         match found {
             Ok(target) => reply.data(target.as_bytes()),
-            Err(failure) => reply.error(failure.errno()),
+            Err(errno) => reply.error(errno),
         }
     }
 
@@ -444,7 +444,7 @@ impl Filesystem for SatelliteFs {
         let found = caught("open", || {
             let node = self.node(ino.0)?;
             if node.path.is_empty() {
-                return Err(Failure::IsDir);
+                return Err(Errno::EISDIR);
             }
             if flags.acc_mode() == OpenAccMode::O_RDONLY {
                 // UNIT_BOUNDARY_DESCRIPTION: a read open of a regular file is answered here, which is what keeps a walk of the tree off the channel; one of a special file is relayed instead, because the platform is the side that refuses its contents, and a local answer would report a FIFO as a readable, empty file that `cat` exits on happily.
@@ -461,8 +461,7 @@ impl Filesystem for SatelliteFs {
                         .with("dev", json!(node.dev))
                         .with("ino", json!(node.ino)),
                     true,
-                )?
-                .check()?;
+                )?;
                 return Ok((self.state.inodes().open(&node), FopenFlags::empty()));
             }
             self.relay(
@@ -472,13 +471,12 @@ impl Filesystem for SatelliteFs {
                     .with("dev", json!(node.dev))
                     .with("ino", json!(node.ino)),
                 false,
-            )?
-            .check()?;
+            )?;
             Ok((self.state.inodes().open(&node), FopenFlags::empty()))
         });
         match found {
             Ok((handle, fopen)) => reply.opened(FileHandle(handle), fopen),
-            Err(failure) => reply.error(failure.errno()),
+            Err(errno) => reply.error(errno),
         }
     }
 
@@ -524,7 +522,7 @@ impl Filesystem for SatelliteFs {
         });
         match found {
             Ok(bytes) => reply.data(&bytes),
-            Err(failure) => reply.error(failure.errno()),
+            Err(errno) => reply.error(errno),
         }
     }
 
@@ -552,14 +550,13 @@ impl Filesystem for SatelliteFs {
                         .with("ino", json!(node.ino))
                         .data(chunk),
                     false,
-                )?
-                .check()?;
+                )?;
             }
             Ok(data.len() as u32)
         });
         match found {
             Ok(written) => reply.written(written),
-            Err(failure) => reply.error(failure.errno()),
+            Err(errno) => reply.error(errno),
         }
     }
 
@@ -617,7 +614,7 @@ impl Filesystem for SatelliteFs {
         });
         let shown = match planned {
             Ok(planned) => planned,
-            Err(failure) => return reply.error(failure.errno()),
+            Err(errno) => return reply.error(errno),
         };
         for (index, entry) in shown.into_iter().enumerate() {
             if reply.add(
@@ -647,7 +644,7 @@ impl Filesystem for SatelliteFs {
         });
         let shown = match planned {
             Ok(planned) => planned,
-            Err(failure) => return reply.error(failure.errno()),
+            Err(errno) => return reply.error(errno),
         };
         for (index, entry) in shown.into_iter().enumerate() {
             let attr = match &entry.attrs {
@@ -700,7 +697,7 @@ impl Filesystem for SatelliteFs {
                 stat.bsize,
             ),
             Ok(None) => reply.statfs(MOUNT_BLOCKS, MOUNT_FREE, MOUNT_FREE, 0, 0, 4096, 255, 4096),
-            Err(failure) => reply.error(failure.errno()),
+            Err(errno) => reply.error(errno),
         }
     }
 
@@ -753,7 +750,7 @@ impl Filesystem for SatelliteFs {
                 FileHandle(handle),
                 FopenFlags::empty(),
             ),
-            Err(failure) => reply.error(failure.errno()),
+            Err(errno) => reply.error(errno),
         }
     }
 
@@ -775,7 +772,6 @@ impl Filesystem for SatelliteFs {
                 Op::at("mkdir", &path).with("mode", json!(mode & 0o777)),
                 false,
             )?;
-            answer.check()?;
             match answer.attrs() {
                 Ok(attrs) => {
                     let (number, generation) = self.intern(&parent.satellite, &path, &attrs);
@@ -800,7 +796,7 @@ impl Filesystem for SatelliteFs {
             Ok((attr, generation)) => {
                 reply.entry(&super::TTL, &attr, fuser::Generation(generation))
             }
-            Err(failure) => reply.error(failure.errno()),
+            Err(errno) => reply.error(errno),
         }
     }
 
@@ -835,7 +831,7 @@ impl Filesystem for SatelliteFs {
                 .grant(&parent.satellite)
                 .is_some_and(|grant| !grant.writable)
             {
-                return Err(Failure::ReadOnly);
+                return Err(Errno::EROFS);
             }
             trace!(
                 "symlink parent satellite={:?} path={:?} depth={}",
@@ -844,10 +840,10 @@ impl Filesystem for SatelliteFs {
                 depth(&parent.path)
             );
             let name = shown(link_name)?;
-            let target = target.to_str().ok_or(Failure::NotPermitted)?;
+            let target = target.to_str().ok_or(Errno::EPERM)?;
             if !wire::target_stays_inside(target, depth(&parent.path)) {
                 trace!("symlink REFUSED target={target:?} -> EPERM");
-                return Err(Failure::NotPermitted);
+                return Err(Errno::EPERM);
             }
             let path = child(&parent, name);
             trace!("symlink RELAYING path={path:?} target={target:?}");
@@ -856,7 +852,6 @@ impl Filesystem for SatelliteFs {
                 Op::at("symlink", &path).with("target", json!(target)),
                 false,
             )?;
-            answer.check()?;
             match answer.attrs() {
                 Ok(attrs) => {
                     let (number, generation) = self.intern(&parent.satellite, &path, &attrs);
@@ -876,9 +871,9 @@ impl Filesystem for SatelliteFs {
                 trace!("symlink REPLY ok");
                 reply.entry(&super::TTL, &attr, fuser::Generation(generation))
             }
-            Err(failure) => {
-                trace!("symlink REPLY errno={:?}", failure.errno());
-                reply.error(failure.errno())
+            Err(errno) => {
+                trace!("symlink REPLY errno={errno:?}");
+                reply.error(errno)
             }
         }
     }
@@ -896,7 +891,7 @@ impl Filesystem for SatelliteFs {
     ) {
         // UNIT_BOUNDARY_DESCRIPTION: a rename that must not replace what it lands on, one that exchanges two names, and a whiteout are all answered as unimplemented rather than as a plain rename: `mv -n`, `mv -i` and `--backup` ask for the first, and a platform that overwrote anyway would destroy a file the Agent was told it would keep. The tools fall back to their own check and their own copy, which is correct rather than fast.
         if !flags.is_empty() {
-            return reply.error(Failure::Unsupported.errno());
+            return reply.error(Errno::ENOTSUP);
         }
         let found = caught("rename", || {
             let parent = self.node(parent.0)?;
@@ -910,8 +905,7 @@ impl Filesystem for SatelliteFs {
                     .with("from", json!(from))
                     .with("to", json!(to)),
                 false,
-            )?
-            .check()?;
+            )?;
             let mut inodes = self.state.inodes();
             inodes.detach(&parent.satellite, &to);
             inodes.rename(&parent.satellite, &from, &to);
@@ -919,7 +913,7 @@ impl Filesystem for SatelliteFs {
         });
         match found {
             Ok(()) => reply.ok(),
-            Err(failure) => reply.error(failure.errno()),
+            Err(errno) => reply.error(errno),
         }
     }
 
@@ -934,7 +928,7 @@ impl Filesystem for SatelliteFs {
         _owner: Owner,
         reply: ReplyEntry,
     ) {
-        reply.error(Failure::NotPermitted.errno());
+        reply.error(Errno::EPERM);
     }
 
     fn link(
@@ -945,7 +939,7 @@ impl Filesystem for SatelliteFs {
         _newname: &OsStr,
         reply: ReplyEntry,
     ) {
-        reply.error(Failure::NotPermitted.errno());
+        reply.error(Errno::EPERM);
     }
 
     fn setxattr(
@@ -958,7 +952,7 @@ impl Filesystem for SatelliteFs {
         _position: u32,
         reply: ReplyEmpty,
     ) {
-        reply.error(Failure::Unsupported.errno());
+        reply.error(Errno::ENOTSUP);
     }
 
     fn getxattr(
@@ -969,15 +963,15 @@ impl Filesystem for SatelliteFs {
         _size: u32,
         reply: ReplyXattr,
     ) {
-        reply.error(Failure::Unsupported.errno());
+        reply.error(Errno::ENOTSUP);
     }
 
     fn listxattr(&self, _req: &Request, _ino: INodeNo, _size: u32, reply: ReplyXattr) {
-        reply.error(Failure::Unsupported.errno());
+        reply.error(Errno::ENOTSUP);
     }
 
     fn removexattr(&self, _req: &Request, _ino: INodeNo, _name: &OsStr, reply: ReplyEmpty) {
-        reply.error(Failure::Unsupported.errno());
+        reply.error(Errno::ENOTSUP);
     }
 
     fn fallocate(
@@ -990,7 +984,7 @@ impl Filesystem for SatelliteFs {
         _mode: i32,
         reply: ReplyEmpty,
     ) {
-        reply.error(Failure::Unsupported.errno());
+        reply.error(Errno::ENOTSUP);
     }
 }
 

@@ -1,6 +1,6 @@
 # Persistence
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 DAM keeps its state in three durable places: Postgres, an object store, and each Agent's Machine Disk, the agent's only durable surface.
 The platform owns Postgres and the object store; the agent holds no credential for either.
@@ -35,7 +35,7 @@ What Postgres holds, by the page that owns it:
 - schedules and their firing record: [schedules](schedules.md);
 - the starter kit catalog, a rebuildable cache, and each agent's onboarding checklist: [starter-kits](starter-kits.md);
 - public agent profiles: [public-agent-page](public-agent-page.md);
-- the attention record and session pins: [home-feed](home-feed.md);
+- the attention record and session pins: [home-feed](home-feed.md), [sidebar](sidebar.md#pins);
 - knowledge-base shares: [knowledge-bases](knowledge-bases.md);
 - delegation records, child inheritance and child egress grants: [invocations](invocations.md);
 - the spend ledger, limits, Spend Ceilings and model prices: [spend-limits](spend-limits.md).

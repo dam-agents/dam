@@ -89,10 +89,10 @@ export function AgentManagementActions({
     },
   ];
 
-  const canDelete = holds(agent.access, "delete");
+  const canDelete = holds(agent.access, "agents:manage");
   const actions = [
-    ...(holds(agent.access, "lifecycle") ? lifecycle : []),
-    ...(holds(agent.access, "environments") ? environmentAccess : []),
+    ...(holds(agent.access, "lifecycle:manage") ? lifecycle : []),
+    ...(holds(agent.access, "environments:manage") ? environmentAccess : []),
     ...(canDelete ? removal : []),
   ];
 

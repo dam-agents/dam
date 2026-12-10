@@ -1,6 +1,5 @@
 import type { MiddlewareHandler } from "hono";
 import {
-  AGENT_KEY_REFUSAL,
   clientIp,
   clientSurface,
   emitUserAuthenticated,
@@ -23,10 +22,6 @@ const httpAuthDenial: Record<
       error: "forbidden",
       message: "Access pending approval. Contact your administrator.",
     },
-  },
-  "agent-key": {
-    status: 403,
-    body: { error: "forbidden", message: AGENT_KEY_REFUSAL },
   },
 };
 
@@ -51,12 +46,12 @@ export function createAuthMiddleware(
       return c.json(body, status);
     }
 
-    const { user, roles } = admitted.principal;
-    c.set("user", user);
+    const { caller, roles } = admitted.principal;
+    c.set("caller", caller);
     c.set("roles", roles);
     c.set("surface", clientSurface(admitted.principal, attribution));
     emitUserAuthenticated(admitted.principal, attribution);
-    if (user.keyId === undefined) return next();
+    if (caller.credential.kind === "session") return next();
     await next();
 
     const body = c.res.body;

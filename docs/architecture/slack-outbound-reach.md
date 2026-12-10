@@ -1,6 +1,6 @@
 # Slack outbound reach
 
-Last verified: 2026-12-02
+Last verified: 2026-12-08
 
 This page says where an Agent may start a post in Slack, beyond answering the turn it is in.
 An Agent posts into its bound conversations ([channels](channels.md)).
@@ -38,7 +38,7 @@ Deny once or the end of the window drops the message, and the text leaves the Ap
 The Agent cannot edit, react to or reply under such a post.
 
 Only plain text can wait; a post with a file or blocks is refused.
-An Agent holds at most ten such Approvals, and answering one needs the `channels` Agent Permission.
+An Agent holds at most ten such Approvals, and answering one needs `approvals:manage` on the Agent ([access](access.md)).
 A conversation the bot is not in is refused outright.
 
 ### A failed post never lands somewhere else
@@ -49,6 +49,15 @@ A message that waits for approval is not posted into any other conversation whil
 A message Slack refused for one conversation is not posted into another for 30 minutes.
 The worker keeps that in memory, so a restart forgets it.
 A reworded message counts as a new one, so the binding and approval rules are what bound the reach.
+
+### Companion apps
+
+Two installs of the platform can share one workspace, each with its own Slack app.
+An operator lists the other install's Slack app id as `apiServer.slackCompanionAppIds`.
+A footer on a companion app's post marks the post as an agent's words from another install.
+That Agent id is never looked up here, so the post is never matched to a local Agent.
+Every other app's footer is ignored, so an integration cannot pass for an Agent.
+A companion post may do no more than any app's post: the ignore command, the rate limit and the DM rules all apply.
 
 ## Guarantees
 

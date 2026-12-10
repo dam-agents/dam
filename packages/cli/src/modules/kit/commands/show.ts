@@ -14,7 +14,7 @@ import {
   type KitNeed,
   type KitSeed,
 } from "../domain/kit-plan.js";
-import { kitRefOf, shortKitVersion } from "../domain/kit-ref.js";
+import { shortKitVersion } from "../domain/kit-ref.js";
 import { resolveKitOrExit } from "./resolve-kit.js";
 
 export const KIT_REF_HELP =
@@ -46,7 +46,7 @@ export function buildShowCommand(deps: TrpcCommandDeps): Command {
     .action(async (ref: string, opts: { server?: string; json?: boolean }) => {
       const host = await resolveActiveHost(deps, opts.server);
       const trpc = deps.buildTrpc(host);
-      const { kit, catalogKits } = await resolveKitOrExit(trpc, ref, host);
+      const { kit, ref: kitRef } = await resolveKitOrExit(trpc, ref, host);
       const [templates, owned] = await Promise.all([
         trpcCall(() => trpc.connections.listTemplates.query()),
         trpcCall(() => trpc.connections.list.query()),
@@ -57,7 +57,6 @@ export function buildShowCommand(deps: TrpcCommandDeps): Command {
         templateIndex(templates.ok ? templates.value : []),
         owned.ok ? owned.value : [],
       );
-      const kitRef = kitRefOf(kit, catalogKits);
 
       if (opts.json) {
         return writeStdoutAndExit(

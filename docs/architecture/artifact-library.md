@@ -1,6 +1,6 @@
 # Artifact library
 
-Last verified: 2026-12-04
+Last verified: 2026-12-09
 
 The **Artifact Library** is where agents and users publish work products, such as HTML pages, React components, Markdown, code and files, and share them with people outside the platform.
 An **Artifact** belongs to its owner, names the Agent that published it, and outlives both the sandbox and the Agent.
@@ -33,37 +33,9 @@ From any surface that shows an artifact, the user can **continue** it: a new ses
 
 ### Interactive pages
 
-An HTML artifact can be declared interactive at creation, and it can be private or restricted, never public.
-The renderer injects a platform-owned bridge into the page without changing the stored HTML.
-The page holds no credential: the host app checks the sending frame and makes every call with the owner's identity.
-
-- **A prompt.** A button can send a prompt into the open chat with the publishing Agent, through the normal chat path.
-  Outside that chat, the page can ask for a Session of its own, one per owner and artifact, or one per named conversation.
-- **A request.** A page can share state with its Agent through the **Artifact API**, an HTTP server that the Agent runs on loopback in its own sandbox.
-  The `api-server` reads the Agent from the artifact, never from the caller, so a page reaches only the Agent that published it.
-  The Agent starts and keeps its server alive; the platform never supervises it.
-  Every request names who is calling, owner or viewer, in headers the page cannot set.
-  That identity tells the server whose data to serve and grants nothing, because every call runs under the owner's grant.
-
-A Session that a page's prompt opens runs unattended, as a channel turn: nobody answers its permission prompts.
-The owner gets a notice when their own page prompt opens such a Session, and the security log records every prompt without its text.
-Past versions cannot send prompts or requests.
-
-### A page's model
-
-The owner picks what a page's Sessions run on with **Set model** in the artifact's menu, from the chat's own picker.
-A page with no pick follows the Agent's channel pair ([harness-config](harness-config.md)).
-A profile that cannot run on the Agent refuses the prompt before the Agent wakes, and a profile a page names cannot be deleted ([profiles](profiles.md)).
-
-### Viewers of a shared page
-
-A viewer of a restricted interactive page acts under the owner's grant, as in a shared Slack channel.
-Each call needs the share page's relay token, bound to the viewer, the artifact and its version, so artifact code cannot borrow the viewer's session.
-Each call checks the viewer and the artifact again, so a removed viewer is stopped at the next call.
-
-A viewer's prompt starts or continues the viewer's own Session on the Agent, titled with their email, so the owner sees who asked what.
-An Agent at a spend limit is not woken, and the viewer is told why ([spend-limits](spend-limits.md#unattended-work)).
-Every call is in the security log under the viewer, never with its content ([logging](logging.md)).
+An HTML artifact can be declared interactive at creation.
+Such a page reads content the platform keeps for it, sends its Agent prompts and shares live state with the Agent's server.
+A public link of such a page serves its snapshot, never the live page ([interactive-pages](interactive-pages.md)).
 
 ### Sharing model
 
@@ -77,13 +49,14 @@ The two that have a link share one URL on the share host, keyed by an unguessabl
   A visitor signs in on the share host, and the artifact renders when the verified email matches a listed one.
   Anyone else sees a no-access page that shows neither the title nor the owner.
 - **Public** opens the link to anyone, and the slug is the whole access control.
+  An interactive page's public link serves its snapshot ([interactive-pages](interactive-pages.md#live-page-or-snapshot)).
 
 A restricted artifact stays restricted until the owner changes it in the Share dialog.
 An agent or the CLI can add and remove its viewers, but cannot make it private or public.
 Nor can they clear the viewer list a private artifact keeps, or make that artifact public.
 So no sequence of calls from those surfaces turns an owner's restriction into a public link.
 An artifact an agent creates is private unless the agent asks for public, and the tools change sharing only when the user asks.
-Only the owner widens the audience of an interactive page.
+Only the owner widens the audience of an interactive page, public included.
 
 A share link serves only the current version, so removing something in a revision removes it from everyone holding the link.
 An optional retention date schedules the artifact's permanent deletion, whatever its visibility.
@@ -103,6 +76,7 @@ The share host signs a visitor in through its own identity-provider client, whos
 A share page is two documents from two origins: the platform's page on the share host, and the artifact in a frame from the content host.
 Artifact code runs as the content origin, so it can neither read the share session nor call the share host as the viewer.
 A restricted frame carries a short-lived render token for exactly one artifact and version.
+The live frame of a public interactive page carries one too; without it, the content host serves the page's snapshot.
 Rendering is client-side, and raw bytes are served inline only for images, so no user document runs outside the frame.
 
 ### Publishing and download paths
@@ -114,7 +88,7 @@ Rendering is client-side, and raw bytes are served inline only for images, so no
 
 ### Lifecycle
 
-Deleting an artifact removes its row and all its versions together, then deletes the bytes.
+Deleting an artifact removes its row, all its versions, its page data and its snapshot together, then deletes the bytes.
 A periodic sweep permanently removes artifacts whose retention date passed a grace window ago.
 Deleting an Agent never touches its artifacts.
 
@@ -126,17 +100,14 @@ Sharing counts only when an artifact leaves private.
 
 - An Agent's artifact tools reach only the artifacts that Agent published.
 - An artifact's kind never changes after creation.
-- A share link only ever serves the current version.
+- A share link only ever serves the current version, or an interactive page's latest snapshot.
 - Only the owner, in the Share dialog, lifts a restriction or widens an interactive page's audience.
-- A page reaches only the Agent that published it, and every call runs under the owner's grant.
 - User content never runs on the app origin, and the by-link hosts share no cookie or token with it.
 - A vendor file an artifact page loads from cdnjs states the hash of that file.
-- A relayed call from a shared page is refused without the share page's relay token, whatever its cookie.
 - A version is never misattributed: when the Session is unknown, it stays unattributed.
 
 ## Related
 
 - [environments](environments.md): the share host also fronts Environments.
-- [agent-lifecycle](agent-lifecycle.md#wake): how a request wakes the Agent.
-- [channel-turns](channel-turns.md): how an unattended page Session is gated.
+- [interactive-pages](interactive-pages.md): pages that talk to their Agent, page data and snapshots.
 - [security-and-credentials](security-and-credentials.md): identity and the share sign-in client.

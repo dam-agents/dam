@@ -60,29 +60,6 @@ func TestBuildEnvoyLeafCertificate_TelemetryHostDedupedWithChainHost(t *testing.
 	assert.Equal(t, []string{"a.example.com", "b.example.com"}, cert.Spec.DNSNames)
 }
 
-func TestBuildEnvoyLeafCertificate_IssuerRef(t *testing.T) {
-	cfg := *testConfig
-	cfg.EnvoyMitmCAIssuer = "platform-mitm-ca-issuer"
-	secrets := []corev1.Secret{credSecret("platform-cred-aaa", "api.example.com")}
-
-	cert := BuildEnvoyLeafCertificate("my-instance", &cfg, configMapOwnerRef(testOwnerCM), secrets, nil)
-	require.NotNil(t, cert)
-
-	assert.Equal(t, "platform-mitm-ca-issuer", cert.Spec.IssuerRef.Name)
-	assert.Equal(t, "ClusterIssuer", cert.Spec.IssuerRef.Kind)
-	assert.Equal(t, "cert-manager.io", cert.Spec.IssuerRef.Group)
-}
-
-func TestBuildEnvoyLeafCertificate_OwnerReferences(t *testing.T) {
-	secrets := []corev1.Secret{credSecret("platform-cred-aaa", "api.example.com")}
-	cert := BuildEnvoyLeafCertificate("my-instance", testConfig, configMapOwnerRef(testOwnerCM), secrets, nil)
-	require.NotNil(t, cert)
-
-	require.Len(t, cert.OwnerReferences, 1)
-	assert.Equal(t, testOwnerCM.Name, cert.OwnerReferences[0].Name)
-	assert.Equal(t, testOwnerCM.UID, cert.OwnerReferences[0].UID)
-}
-
 // TEST_SCENARIO: the leaf Certificate hands the Secret it issues the labels that make it findable by the sweep, so a leaf Secret answers a label selector instead of the sweep reading every Secret in the namespace.
 func TestBuildEnvoyLeafCertificate_SecretCarriesTheLeafLabel(t *testing.T) {
 	cert := BuildEnvoyLeafCertificate("my-instance", testConfig, configMapOwnerRef(testOwnerCM), nil, nil)
@@ -105,7 +82,7 @@ func TestAppliedCertificatesRenderExactly(t *testing.T) {
 		"my-instance-envoy-tls":    `{"apiVersion":"cert-manager.io/v1","kind":"Certificate","metadata":{"labels":{"agent-platform.ai/agent":"my-instance","agent-platform.ai/envoy-leaf":"my-instance"},"name":"my-instance-envoy-tls","namespace":"test-agents","ownerReferences":[{"apiVersion":"v1","blockOwnerDeletion":true,"controller":true,"kind":"ConfigMap","name":"my-instance","uid":"cm-uid-123"}]},"spec":{"dnsNames":["api.example.com"],"issuerRef":{"group":"cert-manager.io","kind":"ClusterIssuer","name":"platform-mitm-ca-issuer"},"privateKey":{"algorithm":"ECDSA","size":256},"secretName":"my-instance-envoy-tls","secretTemplate":{"labels":{"agent-platform.ai/agent":"my-instance","agent-platform.ai/envoy-leaf":"my-instance"}}},"status":{}}`,
 		r.runnerTLSName(testOwner): `{"apiVersion":"cert-manager.io/v1","kind":"Certificate","metadata":{"labels":{"agent-platform.ai/owner":"owner-1","app.kubernetes.io/component":"vm-runner","app.kubernetes.io/instance":"platform","app.kubernetes.io/name":"platform"},"name":"platform-vm-runner-391887cbcf922e19-tls","namespace":"test-agents"},"spec":{"dnsNames":["platform-vm-runner-391887cbcf922e19.test-agents.svc"],"issuerRef":{"group":"cert-manager.io","kind":"ClusterIssuer","name":"platform-vm-runner-ca-issuer"},"privateKey":{"algorithm":"ECDSA","size":256},"secretName":"platform-vm-runner-391887cbcf922e19-tls","secretTemplate":{"labels":{"agent-platform.ai/owner":"owner-1","app.kubernetes.io/component":"vm-runner","app.kubernetes.io/instance":"platform","app.kubernetes.io/name":"platform"}},"usages":["digital signature","server auth"]},"status":{}}`,
 	} {
-		got, err := r.dynamic.Resource(certificateGVR).Namespace("test-agents").Get(ctx, name, metav1.GetOptions{})
+		got, err := r.dynamic.Resource(CertificateGVR).Namespace("test-agents").Get(ctx, name, metav1.GetOptions{})
 		require.NoError(t, err)
 		raw, err := json.Marshal(got.Object)
 		require.NoError(t, err)

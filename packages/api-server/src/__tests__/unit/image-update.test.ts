@@ -145,22 +145,6 @@ describe("imageMove", () => {
     expect(move(agent({ hibernated: false, overBudget: true }))).toBe("now");
   });
 
-  // TEST_SCENARIO: the vm-runner keeps a machine's root when the new image
-  // TEST_SCENARIO: declares the same root generation, and the platform
-  // TEST_SCENARIO: accepts a fresh root otherwise, so a vm agent moves too.
-  it("moves a hibernated vm agent", () => {
-    expect(
-      move(
-        agent({
-          spec: {
-            name: "a",
-            image: OLD_DEFAULT_IMAGE,
-          },
-        }),
-      ),
-    ).toBe("now");
-  });
-
   // TEST_SCENARIO: an image change restarts a running agent, so an agent
   // TEST_SCENARIO: that hibernates by itself waits for the idle checker.
   it("waits for a running agent that hibernates to hibernate", () => {
@@ -184,38 +168,6 @@ describe("imageMove", () => {
         NOW,
       ),
     ).toBe("if-service-idle");
-  });
-
-  // TEST_SCENARIO: a vm agent honours its own never-hibernate override, as a
-  // TEST_SCENARIO: container agent does, so it is moved only after the quiet wait.
-  it("moves a quiet vm agent with a never-hibernate override once its runtime says idle", () => {
-    expect(
-      move(
-        alwaysOn({
-          spec: {
-            name: "a",
-            image: OLD_DEFAULT_IMAGE,
-            hibernationTimeout: "0s",
-          },
-        }),
-      ),
-    ).toBe("if-service-idle");
-  });
-
-  it("waits for a vm agent without an override to hibernate on its own", () => {
-    expect(
-      move(
-        agent({
-          hibernated: false,
-          ready: true,
-          quietSince: TWO_HOURS_AGO,
-          spec: {
-            name: "a",
-            image: OLD_DEFAULT_IMAGE,
-          },
-        }),
-      ),
-    ).toBeNull();
   });
 
   // TEST_SCENARIO: an open connection or an Invocation pin clears quietSince,
@@ -334,8 +286,8 @@ describe("image update tick", () => {
     expect(m.writeSpec).toHaveBeenCalledOnce();
   });
 
-  // TEST_SCENARIO: the runtime's idle flag covers a running turn, queued prompts,
-  // TEST_SCENARIO: a live terminal and kept background work; any of them
+  // TEST_SCENARIO: the runtime's idle flag covers a running turn, queued prompts
+  // TEST_SCENARIO: and kept background work; any of them
   // TEST_SCENARIO: keeps the agent where it is, and so does a failed probe.
   it.each([
     ["is busy", async () => false],

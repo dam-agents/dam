@@ -1,10 +1,10 @@
 # Sessions
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 A **Session** is one conversation with an agent's harness, with its own lifecycle and metadata.
 agent-runtime serves every Session inside the agent's machine: it runs the harness processes, decides when each prompt reaches the harness, and keeps the log viewers read.
-A Session is a chat, a terminal or a shell, and the UI, the CLI and the channels all reach it through the same relays.
+The UI, the CLI and the channels all reach a Session through the same relays.
 
 ## How it works
 
@@ -15,9 +15,8 @@ Below it, agent-runtime holds one harness process, a **Harness Lease**, per harn
 A lease is a pipe to that process: it runs turns and reports what its harness holds, and keeps no Session data of its own.
 A lease router sends each frame to its lease by the Session id it carries, and the session metadata routes a Session back to the same lease after a restart.
 
-A Session is Unknown, Loading, Ready, Rewriting or Deleted, and only loading brings it into memory.
-Each lease separately has a Session closed, opening or open in its harness.
-The default harness's lease starts with the runtime, any other on the first frame for it, and an idle lease shuts down.
+A Session is Unknown, Loading, Ready, Rewriting or Deleted, and only loading brings it into memory; each lease has it closed, opening or open in its harness.
+A lease starts on the first frame for it, and one that held no Session for a while shuts down.
 A provider env or model catalog change restarts the leases it touches, each when the work allows it ([agent-processes](agent-processes.md#restarts-wait-for-kept-work)).
 
 ### Models
@@ -36,19 +35,20 @@ A model never changes in the middle of a turn.
 Each Session is an append-only log, the **Session Transcript**, held in memory over the Session's **Replay Log** file, one transcript per agent for all leases.
 New entries fan out to every engaged connection, and a client catches up by the Address of its last line ([session-loading](session-loading.md)).
 
-An image may declare a **session-history provider**, which fills the log from the harness's own store with no harness process running.
-It may also declare a **session-cut provider**, which cuts a stored conversation in place.
+An image may declare a **session-history provider**, which fills the log from the harness's own store, and a **session-cut provider**, which cuts a stored conversation in place.
 
-The runtime also keeps who did what in a Session, for [Agent Editors](agent-editors.md).
+The runtime also keeps who did what in a Session ([agent editors](agent-editors.md#who-did-what)).
 The api-server's relay stamps each prompt with its **Sender**, and the runtime records it with the prompt; the harness never sees it.
 The first Sender is the Session's **Session Starter**.
+The session list reports when each Sender last sent a prompt.
+A search of the list by name keeps the Sessions whose title contains the text.
 
 ### Rewind, fork and take-back
 
 A user can edit an earlier message of an idle chat Session and **rewind** the conversation to it or **fork** a new one from it.
 A session-cut provider cuts in place under the same id; otherwise the harness copies the Session up to that message, and a rewind replaces the original with the copy.
 Files the agent changed stay changed.
-A **take-back** rewinds with no edit: Escape in an empty input takes back the newest unanswered message into the input.
+A **take-back** rewinds with no edit: it takes back the newest message the agent has not answered, and its text returns to the input.
 None of these runs while work is pending, or on a Session a Schedule or a channel holds.
 
 A **follow-up chat** is a chat Session that starts from a finished sub-agent's prompt and result, which the harness gets once.
@@ -62,13 +62,13 @@ A **follow-up chat** is a chat Session that starts from a finished sub-agent's p
 
 A Session runs one turn at a time, and its waiting prompts live in the Session Controller, the only place a prompt waits.
 A prompt the Session cannot take yet is **queued**, and started the moment it can.
-The runtime reports each prompt's fate to its sender: **accepted**, **queued**, **started**, or **steered** (steps 3 to 7).
-The queue belongs to the conversation: every viewer sees it at the bottom of the chat and can edit or remove a prompt until it starts.
-An accepted prompt runs, and its answer lands in the log, after its sender leaves.
+The runtime reports each prompt's fate to its sender: **accepted**, **queued**, **started**, or **steered**.
+Every viewer sees the queue at the bottom of the chat and can edit or remove a prompt until it starts.
+An accepted prompt runs after its sender leaves.
 
-The controller writes each prompt to the Session's log when it accepts it, as a queue record, and each edit, removal or drop as another.
-The prompt's message enters the conversation where its turn starts or its steer lands, not where it was queued.
-So the queue outlives a move to another lease, a crash and a restart: after a restart, the prompts the log leaves waiting run.
+The controller logs each prompt when it accepts it, and each edit, removal or drop after.
+Its message enters the conversation where its turn starts or its steer lands.
+So the queue outlives a move to another lease and a restart, after which the waiting prompts run.
 
 A harness that can **steer** takes a prompt into its running turn at a **steer point**, right after the agent's tools finish.
 Prompts waiting together go as one batch, and a turn that ends first starts them as the next turn.
@@ -85,6 +85,13 @@ A prompt the runtime drops is recorded as **undelivered** and stays at the botto
 
 An agent that is alive but stuck emits nothing, like one thinking hard, so silence after acceptance fails nothing.
 The chat states the silence instead: how long nothing came, and what the agent is waiting on.
+
+### Failed turns
+
+A Session is **failed** when its last turn ended with an error: the harness failed, died or refused the prompt, or no model could serve it.
+A cancelled turn is not failed.
+The mark clears when the next turn starts, an Autonomous Turn too, not when someone opens the Session.
+A prompt refused while another turn runs leaves the mark alone.
 
 ### Messages between Sessions
 
@@ -104,16 +111,14 @@ Background work the Session reports holds the close back ([agent-processes](agen
 So does an **Autonomous Turn**: a turn the harness runs on its own after answering the prompt, which the harness reports.
 A permission request the agent sends with nobody watching is reported to the api-server at once, so the owner can answer it from Home or Slack ([home-feed](home-feed.md)).
 
-## Terminal and shell Sessions
+## Sessions from the removed terminal
 
-A terminal Session runs the harness's terminal entrypoint in a terminal device, for one viewer at a time.
-A **shell** Session runs the agent user's login shell instead, with the env a terminal on the default harness gets.
-Only the agent's owner may open a terminal or a shell.
-There is no shared log: reattaching while the terminal lives replays its scrollback.
-A detached terminal is reaped once its harness has gone quiet and no reported background work runs.
-A viewer whose connection drops reconnects by itself, but never wakes the agent or resets the Session.
-
-SSH connections carry no Session; an open one keeps the agent awake ([agent-lifecycle](agent-lifecycle.md#hibernate)).
+No Session runs in a terminal device: the platform offers no terminal and no shell into the machine.
+At start, the runtime turns each Session an earlier web terminal left behind into a chat, once.
+One whose harness took the Session id keeps it.
+One whose harness chose its own id, named in a pin file or a log's first line, moves to that id, where the harness loads it.
+A shell, or a Session with no conversation to load, retires like a deleted Session.
+A moved Session's old id finds nothing, and its earlier spend stays under that id.
 
 ## Guarantees
 
@@ -123,7 +128,6 @@ SSH connections carry no Session; an open one keeps the agent awake ([agent-life
 - A prompt never runs twice: a resend carries its prompt id, and the runtime ignores one it already holds.
 - A model never changes in the middle of a turn, and a prompt never runs on a substitute model the harness refused.
 - An agent reaches only its own Sessions with a Session message, and the platform resolves the sender.
-- A reconnecting terminal never wakes the agent or resets its Session.
 
 ## Related
 

@@ -3,25 +3,34 @@ package reconciler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/dynamic/dynamicinformer"
+	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 	metadatafake "k8s.io/client-go/metadata/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/yaml"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -165,21 +174,89 @@ func credSecret(name, host string) corev1.Secret {
 	}
 }
 
-// TEST_SCENARIO: the orphan leaf sweep reads Secret metadata through a client of its own, so a test seeding a Secret seeds what that client answers too.
-func secretMetadataClient(objects ...runtime.Object) *metadatafake.FakeMetadataClient {
+// UNIT_BOUNDARY_DESCRIPTION: projects PartialObjectMetadata live from the same trackers as the typed and dynamic test fakes, so every create, update, or delete through either client is seen immediately with no second inventory to drift.
+func newFakeMetadata(client *fake.Clientset, dyn *dynfake.FakeDynamicClient) *metadatafake.FakeMetadataClient {
 	scheme := metadatafake.NewTestScheme()
 	metav1.AddMetaToScheme(scheme)
-	var metas []runtime.Object
-	for _, object := range objects {
-		secret, ok := object.(*corev1.Secret)
-		if !ok {
-			continue
+	mc := metadatafake.NewSimpleMetadataClient(scheme)
+
+	lookup := func(gvr schema.GroupVersionResource) (k8stesting.ObjectTracker, schema.GroupVersionKind, error) {
+		switch gvr {
+		case secretsGVR:
+			if client != nil {
+				return client.Tracker(), corev1.SchemeGroupVersion.WithKind("Secret"), nil
+			}
+		case servicesGVR:
+			if client != nil {
+				return client.Tracker(), corev1.SchemeGroupVersion.WithKind("Service"), nil
+			}
+		case pvcsGVR:
+			if client != nil {
+				return client.Tracker(), corev1.SchemeGroupVersion.WithKind("PersistentVolumeClaim"), nil
+			}
+		case networkPoliciesGVR:
+			if client != nil {
+				return client.Tracker(), networkingv1.SchemeGroupVersion.WithKind("NetworkPolicy"), nil
+			}
+		case CertificateGVR:
+			if dyn != nil {
+				return dyn.Tracker(), CertificateGVR.GroupVersion().WithKind("Certificate"), nil
+			}
 		}
-		meta := &metav1.PartialObjectMetadata{ObjectMeta: *secret.ObjectMeta.DeepCopy()}
-		meta.APIVersion, meta.Kind = "v1", "Secret"
-		metas = append(metas, meta)
+		return nil, schema.GroupVersionKind{}, fmt.Errorf("fake metadata: unsupported resource %v", gvr)
 	}
-	return metadatafake.NewSimpleMetadataClient(scheme, metas...)
+
+	toPartial := func(obj runtime.Object) (*metav1.PartialObjectMetadata, error) {
+		acc, err := apimeta.Accessor(obj)
+		if err != nil {
+			return nil, err
+		}
+		return apimeta.AsPartialObjectMetadata(acc).DeepCopy(), nil
+	}
+
+	mc.PrependReactor("get", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		get := action.(k8stesting.GetAction)
+		tracker, _, err := lookup(get.GetResource())
+		if err != nil {
+			return true, nil, err
+		}
+		obj, err := tracker.Get(get.GetResource(), get.GetNamespace(), get.GetName())
+		if err != nil {
+			return true, nil, err
+		}
+		meta, err := toPartial(obj)
+		return true, meta, err
+	})
+
+	mc.PrependReactor("list", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		listAction := action.(k8stesting.ListAction)
+		tracker, gvk, err := lookup(listAction.GetResource())
+		if err != nil {
+			return true, nil, err
+		}
+		raw, err := tracker.List(listAction.GetResource(), gvk, listAction.GetNamespace())
+		if err != nil {
+			return true, nil, err
+		}
+		out := &metav1.List{}
+		fs := listAction.GetListRestrictions().Fields
+		err = apimeta.EachListItem(raw, func(item runtime.Object) error {
+			if fs != nil && !fs.Empty() {
+				if sec, ok := item.(*corev1.Secret); ok && !fs.Matches(fields.Set{"type": string(sec.Type)}) {
+					return nil
+				}
+			}
+			m, err := toPartial(item)
+			if err != nil {
+				return err
+			}
+			out.Items = append(out.Items, runtime.RawExtension{Object: m})
+			return nil
+		})
+		return true, out, err
+	})
+
+	return mc
 }
 
 func envToMap(envs []corev1.EnvVar) map[string]string {
@@ -515,4 +592,30 @@ func agentRestartStatus(t *testing.T, r *AgentReconciler, name string) (int64, s
 	restarts, _, _ := unstructured.NestedInt64(u.Object, "status", "agentPodRestarts")
 	reason, _, _ := unstructured.NestedString(u.Object, "status", "agentPodRestartReason")
 	return restarts, reason
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the Agent informer main.go runs on the custom resources, wired into the reconciler.
+func startAgentCache(t *testing.T, r *AgentReconciler) {
+	t.Helper()
+	factory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(r.dynamic, 0, "test-agents", nil)
+	agents := factory.ForResource(AgentsGVR)
+	r.WithAgentCache(agents.Lister()).WithAgentCacheSynced(agents.Informer().HasSynced)
+	factory.Start(t.Context().Done())
+	require.True(t, cache.WaitForCacheSync(t.Context().Done(), agents.Informer().HasSynced))
+}
+
+func createdBeforeTheNetworkPolicyDeletes(t *testing.T, client *fake.Clientset, merged string) bool {
+	t.Helper()
+	created := -1
+	for i, action := range client.Actions() {
+		if action.GetVerb() == "create" && action.GetResource().Resource == "networkpolicies" &&
+			action.(k8stesting.CreateAction).GetObject().(*networkingv1.NetworkPolicy).Name == merged {
+			created = i
+		}
+		if del, ok := action.(k8stesting.DeleteAction); ok && del.GetResource().Resource == "networkpolicies" {
+			require.NotEqual(t, -1, created, "%s went before %s was created", del.GetName(), merged)
+			assert.Less(t, created, i, "%s went before %s was created", del.GetName(), merged)
+		}
+	}
+	return created != -1
 }

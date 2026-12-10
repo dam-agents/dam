@@ -82,8 +82,11 @@ function makeService(
     }) as typeof fetch,
   });
   const svc = createConnectionsService({
+    signedIn: true,
+    launchParentOf: async () => null,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
+    slackChannelLister: unused(),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: OWNER,
@@ -93,6 +96,7 @@ function makeService(
     fanOut: {
       project: async () => {},
       publish: async () => {},
+      relist: async () => {},
       apply: async () => {},
     },
     oauthFlow: unused(),

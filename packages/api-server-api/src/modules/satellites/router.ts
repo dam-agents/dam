@@ -1,14 +1,10 @@
 import { t } from "../../trpc.js";
 import {
-  agentPermission,
-  agentTarget,
-  checkAgentBinding,
-  operateAgentsProcedure,
-  requireWildcardBinding,
-  readBoundAgentProcedure,
-  readOwnerProcedure,
-  serveSatellitesProcedure,
-} from "../../auth-procedures.js";
+  agentRef,
+  onAccount,
+  onAgent,
+  onAgents,
+} from "../../access-procedures.js";
 import {
   claimFencedInputSchema,
   connectFencedInputSchema,
@@ -24,93 +20,98 @@ import {
 } from "./schemas.js";
 
 export const satellitesRouter = t.router({
-  list: readOwnerProcedure.query(({ ctx }) => ctx.satellites.list()),
+  list: onAccount({ permission: "satellites:read" }).query(({ ctx }) =>
+    ctx.satellites.list(),
+  ),
 
-  jobs: readBoundAgentProcedure
+  jobs: onAgents({ permission: "satellites:read" })
     .input(satelliteNameSchema)
     .query(({ ctx, input }) => ctx.satellites.listJobs(input)),
 
-  grant: operateAgentsProcedure
-    .input(satelliteGrantInputSchema)
-    .use(agentPermission("connections", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.satellites.grant(input.satellite, input.agentId);
-    }),
+  grant: onAgent({
+    permission: "satellites:manage",
+    input: satelliteGrantInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) =>
+    ctx.satellites.grant(input.satellite, input.agentId),
+  ),
 
-  revoke: operateAgentsProcedure
-    .input(satelliteGrantInputSchema)
-    .use(agentPermission("connections", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.satellites.revoke(input.satellite, input.agentId);
-    }),
+  revoke: onAgent({
+    permission: "satellites:manage",
+    input: satelliteGrantInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) =>
+    ctx.satellites.revoke(input.satellite, input.agentId),
+  ),
 
-  remove: operateAgentsProcedure
-    .use(requireWildcardBinding)
+  remove: onAccount({ permission: "satellites:manage" })
     .input(satelliteNameSchema)
     .mutation(({ ctx, input }) => ctx.satellites.remove(input)),
 
-  cancelJob: operateAgentsProcedure
+  cancelJob: onAgents({ permission: "satellites:manage" })
     .input(jobRefSchema)
     .mutation(({ ctx, input }) =>
       ctx.satellites.cancelJob(input.satellite, input.job),
     ),
 
-  connect: serveSatellitesProcedure
+  connect: onAccount({ permission: "satelliteJobs:manage" })
     .input(satelliteConnectInputSchema)
     .mutation(({ ctx, input }) =>
-      ctx.satelliteWorker.connect(ctx.user.sub, input.manifest, input.host),
+      ctx.satelliteWorker.connect(
+        ctx.access.account,
+        input.manifest,
+        input.host,
+      ),
     ),
 
-  connectFenced: serveSatellitesProcedure
+  connectFenced: onAccount({ permission: "satelliteJobs:manage" })
     .input(connectFencedInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.satelliteWorker.connect(
-        ctx.user.sub,
+        ctx.access.account,
         input.manifest,
         input.host,
         input.resume,
       ),
     ),
 
-  claimFenced: serveSatellitesProcedure
+  claimFenced: onAccount({ permission: "satelliteJobs:manage" })
     .input(claimFencedInputSchema)
     .mutation(({ ctx, input }) =>
-      ctx.satelliteWorker.claim(ctx.user.sub, input),
+      ctx.satelliteWorker.claim(ctx.access.account, input),
     ),
 
-  heartbeatFenced: serveSatellitesProcedure
+  heartbeatFenced: onAccount({ permission: "satelliteJobs:manage" })
     .input(heartbeatFencedInputSchema)
     .mutation(({ ctx, input }) =>
-      ctx.satelliteWorker.heartbeat(ctx.user.sub, input),
+      ctx.satelliteWorker.heartbeat(ctx.access.account, input),
     ),
 
-  drainFenced: serveSatellitesProcedure
+  drainFenced: onAccount({ permission: "satelliteJobs:manage" })
     .input(drainFencedInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.satelliteWorker.drain(
-        ctx.user.sub,
+        ctx.access.account,
         input.satellite,
         input.incarnation,
       ),
     ),
 
-  fileResult: serveSatellitesProcedure
+  fileResult: onAccount({ permission: "satelliteJobs:manage" })
     .input(fileResultInputSchema)
     .mutation(({ ctx, input }) =>
-      ctx.satelliteWorker.fileResult(ctx.user.sub, input),
+      ctx.satelliteWorker.fileResult(ctx.access.account, input),
     ),
 
-  reportFenced: serveSatellitesProcedure
+  reportFenced: onAccount({ permission: "satelliteJobs:manage" })
     .input(reportFencedInputSchema)
     .mutation(({ ctx, input }) =>
-      ctx.satelliteWorker.report(ctx.user.sub, input),
+      ctx.satelliteWorker.report(ctx.access.account, input),
     ),
 
-  drain: serveSatellitesProcedure
+  drain: onAccount({ permission: "satelliteJobs:manage" })
     .input(drainInputSchema)
     .mutation(({ ctx, input }) =>
-      ctx.satelliteWorker.drain(ctx.user.sub, input),
+      ctx.satelliteWorker.drain(ctx.access.account, input),
     ),
 });

@@ -1,6 +1,6 @@
 # Security and credentials
 
-Last verified: 2026-12-07
+Last verified: 2026-12-09
 
 Three rules carry DAM's security model.
 An agent never holds an upstream credential: the gateway adds it on the wire.
@@ -23,18 +23,19 @@ Each hop has its own gate:
 
 - **Machine to gateway** is the machine's only hop.
   Its egress allowlist names its gateway's address and nothing else, and the gateway's resolver answers every name with that address.
-- **Runner to gateway**: the [runner](vm-runner.md)'s NetworkPolicy reaches only its owner's gateways, and the gateway's ingress policy admits only that runner.
+- **Runner to gateway**: the [runner](vm-runner.md)'s NetworkPolicy reaches only its owner's gateways, and the gateway's NetworkPolicy admits only that runner.
   The runner runs as a ServiceAccount with no API roles, no token and no mesh identity.
 - **api-server and controller to machine** pass the runner's ingress policy, which admits nobody else.
   agent-runtime asks for no token on that hop, so the policy is the whole gate.
-- **Gateway to the internet** passes the [egress gate](#the-egress-gate) and the gateway's egress NetworkPolicy.
+- **People to machine** go only through the api-server; no SSH reaches a machine from outside its runner ([Environment Link](environments.md#the-environment-link)).
+- **Gateway to the internet** passes the [egress gate](#the-egress-gate) and the gateway's egress rules.
 - **Gateway to harness** passes the api-server's waypoint.
   A mesh policy there admits the gateway's identity to that Agent's own `/api/agents/<id>/` paths alone.
   Each gateway runs as a ServiceAccount named after its Agent, with no mounted token, and holds a mesh workload certificate.
 - **Gateway to egress check** is not pinned by the mesh: any mesh caller in the agent namespace could name any Agent there, and today only gateways do.
 - **A pod-level deny policy** on the api-server closes a direct bypass of the waypoint.
 - **api-server to the internet** goes out directly, through no gateway.
-  It refreshes OAuth tokens, checks provider keys, calls Slack and Telegram, lists MCP tools, runs [platform web searches](web-search-control.md#platform-search) and reads public GitHub data.
+  It calls OAuth and model providers, Slack, Telegram, MCP servers, [platform web search](web-search-control.md#platform-search) and GitHub.
 
 Workspace contents are outside the trust boundary ([persistence](persistence.md#security)).
 
@@ -48,7 +49,7 @@ When the keys cannot be fetched, verification fails closed as unavailable and re
 Anyone the realm admits can start, unless the chart's `signUps` value is `closed`.
 
 An **API key** serves headless and CI use.
-It carries the owner, a subset of permission scopes and an optional list of Agents.
+It acts as its owner, or as one Agent of the owner, and holds a list of permissions ([access](access.md#api-keys)).
 A request authenticated by a key cannot create or revoke keys, so a leaked key cannot escalate.
 The api-server asks the identity provider whether a key's owner may still act, and every long-lived stream re-checks its key while it runs.
 
@@ -62,9 +63,9 @@ The [artifact share host](artifact-library.md) and [Environment](environments.md
 Tenancy is soft: one namespace, and an owner label carrying the user's subject on everything owned.
 The api-server writes every Agent's definition and stamps the label on the Secrets and objects it creates, and every read filters by it.
 
-An owner can name [Agent Editors](agent-editors.md), who change an Agent's setup and use its sessions.
-An editor's change runs as the owner, bound to that one Agent.
-The owner's connections, the credential injection switch, Channel Bindings, terminals and SSH stay the owner's alone.
+Roles and permissions decide who may do what ([access](access.md)).
+An owner's [Agent Editors](agent-editors.md) work with a Shared Agent as its owner does.
+Its connections, network rules, Channel Bindings, settings and environment variables stay the owner's alone.
 
 The controller mounts on a gateway only Secrets that carry its owner's label and the api-server's management label, and only those the Agent is granted.
 A Secret with no owner label belongs to no owner and is never mounted.
@@ -96,7 +97,7 @@ The gateway calls a Service of that Agent's own, which tells the api-server whic
 The api-server finds the matching egress rule and allows the request, denies it, or holds it while the owner decides on Home.
 Platform-internal hops pass without a person: the harness, and the artifact store, whose links the api-server signs per object.
 
-An Agent can also propose a rule before it needs one, but only the owner's verdict writes a rule.
+An Agent can also propose a rule before it needs one.
 
 The rules work like this:
 
@@ -104,12 +105,13 @@ The rules work like this:
 - Host names match in any letter case, as DNS does.
 - A path with `.` or `..` segments is denied before any rule, because an upstream may resolve them past an allowed prefix.
 - A rule without a port speaks only for the default port, so a host-wide allow never opens the host's other services.
-- A request with nobody attached to decide is refused at once, not held, except an addressed Slack turn of an owner who gets cards ([slack-owner-requests](slack-owner-requests.md)).
+- A request no rule decides is held.
+  It is refused at once only in the cases [slack-owner-requests](slack-owner-requests.md#the-shared-decision) lists, such as a scheduled web search.
 
 The same check passes a granted model provider's own hosts, enforces [spend limits](spend-limits.md) and [web search control](web-search-control.md), and holds MCP tool calls set to ask.
 
 The check decides on the name, and Envoy then dials whatever the name resolves to.
-So the gateway's egress NetworkPolicy admits only public addresses, the DNS pods and the platform pods the gateway needs.
+So the gateway's egress rules admit only public addresses, the DNS pods and the platform pods the gateway needs.
 An install can open more with `controller.gatewayEgress`, but never a metadata endpoint.
 For NAT64, the policy closes private IPv4 and metadata addresses only under the well-known prefix `64:ff9b::/96`.
 An install using a network-specific NAT64 prefix must enforce those exclusions at its translator.

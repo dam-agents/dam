@@ -11,6 +11,7 @@ import {
   connectionGrants as connectionGrantsTable,
   connections as connectionsTable,
 } from "db";
+import { z } from "zod";
 import { DAM_KEY_INPUT } from "../domain/dam-connection.js";
 import type { GrantedConnection } from "../domain/tool-access.js";
 import {
@@ -19,6 +20,7 @@ import {
   contribution as contributionSchema,
   grantToolAccessSchema,
   grantScopeSchema,
+  SLACK_CHANNEL_ID_RE,
   type Connection,
   type ConnectionAuthConfig,
   type ConnectionToolAccessRecord,
@@ -71,6 +73,8 @@ export interface ConnectionsRepository {
   updateName(id: string, name: string): Promise<void>;
 
   delete(id: string, ownerId: string): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: deletes a Connection in one statement unless any grant of it carries a Slack channel limit, and answers whether it deleted the row. A caller that may not take a limit away asks this instead of reading the grants first, so no grant can gain a limit between the check and the delete. */
+  deleteUnlessChannelLimited(id: string, ownerId: string): Promise<boolean>;
 
   /* UNIT_BOUNDARY_DESCRIPTION: grants a Connection to an Agent with the tool access the new grant starts with, or null to follow the Connection's tool mode, and with the Agent's own scope and the derived credential it names when it has one. Both go in with the grant, so the Agent is never granted the Connection's own credential first. A grant that already exists keeps its own access and scope. */
   grant(
@@ -85,6 +89,7 @@ export interface ConnectionsRepository {
       grants: {
         connectionId: string;
         toolAccess: GrantToolAccess | null;
+        channels: readonly string[] | null;
         own?: { scope: GrantScope | null; derivedKey: string };
       }[];
       rescopes: {
@@ -101,6 +106,7 @@ export interface ConnectionsRepository {
       grantedAt: Date;
       preferred: boolean;
       toolAccess: GrantToolAccess | null;
+      channels: readonly string[] | null;
       scope: GrantScope | null;
       derivedKey: string | null;
     }[]
@@ -112,15 +118,25 @@ export interface ConnectionsRepository {
     scope: GrantScope | null,
     derivedKey: string | null,
   ): Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: sets the tool access of one grant, and answers false when the Agent does not hold the Connection. */
+  /* UNIT_BOUNDARY_DESCRIPTION: sets the tool access of one grant, and answers false when the Agent does not hold the Connection. It leaves the grant's channel limit as it is, so no change of tool access lifts a limit. */
   setGrantToolAccess(
     connectionId: string,
     agentId: string,
     toolAccess: GrantToolAccess,
   ): Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: clears the tool access of every grant of one Connection, so each of them follows the Connection's tool mode again. */
+  /* UNIT_BOUNDARY_DESCRIPTION: sets the Slack channels one grant may read through it, or clears the limit with null, and answers false when the Agent does not hold the Connection. */
+  setGrantChannels(
+    connectionId: string,
+    agentId: string,
+    channels: readonly string[] | null,
+  ): Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: clears the tool access of every grant of one Connection, so each of them follows the Connection's tool mode again. It leaves each grant's channel limit as it is. */
   clearGrantToolAccess(connectionId: string): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the Agent's granted Connections, each with the tool access its grant stores, in one read. */
+  /* UNIT_BOUNDARY_DESCRIPTION: which Agents hold a channel-limited grant of each of these Connections, by Connection, in one read. A caller asks it only for the Connections it is about to grant, so a Connection nobody limits costs no walk. */
+  limitedGrantHolders(
+    connectionIds: readonly string[],
+  ): Promise<Map<string, Set<string>>>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent's granted Connections, each with the tool access its grant stores and the Slack channels it is limited to, in one read. */
   listGrantedConnections(agentId: string): Promise<GrantedConnection[]>;
   setPreferred(
     agentId: string,
@@ -169,6 +185,19 @@ export function toConnection(row: ConnectionRow): Connection | null {
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: a Connection whose stored row cannot be decoded, kept only to carry a channel limit: the limit alone decides where it applies, so its Template can place it, and a grant with no limit is dropped as before. Everything the row does not give it is empty or neutral. */
+function undecodedConnection(row: ConnectionRow): Connection {
+  return {
+    id: row.id,
+    ownerId: row.owner,
+    templateId: row.templateId,
+    name: row.name,
+    inputs: {},
+    auth: { kind: "none" },
+    contributions: [],
+  };
+}
+
 function contributionsOf(raw: unknown): Contribution[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((c) => {
@@ -187,6 +216,20 @@ function grantToolAccessOf(raw: unknown): GrantToolAccess | null {
   if (raw === null || raw === undefined) return null;
   const parsed = grantToolAccessSchema.safeParse(raw);
   return parsed.success ? parsed.data : BLOCK_ALL;
+}
+
+const channelLimitSchema = z.array(z.string().regex(SLACK_CHANNEL_ID_RE));
+
+function channelsOf(raw: unknown): readonly string[] | null {
+  if (raw === null || raw === undefined) return null;
+  const parsed = channelLimitSchema.safeParse(raw);
+  return parsed.success ? parsed.data : [];
+}
+
+function channelLimitValue(
+  channels: readonly string[] | null,
+): string[] | null {
+  return channels === null ? null : [...channels];
 }
 
 function grantScopeOf(raw: unknown): GrantScope | null {
@@ -367,6 +410,41 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         );
     },
 
+    async deleteUnlessChannelLimited(id, ownerId): Promise<boolean> {
+      return db.transaction(async (tx) => {
+        /*
+         * UNIT_BOUNDARY_DESCRIPTION: the row is taken FOR UPDATE first, so a write of a channel limit waits for this transaction and reads what it settled. The grants are then read in a statement of their own: a statement-level NOT EXISTS in the DELETE reads its snapshot from before the row lock, so it could miss a limit that a transaction holding the grant wrote in between.
+         */
+        const [connection] = await tx
+          .select({ id: connectionsTable.id })
+          .from(connectionsTable)
+          .where(
+            and(
+              eq(connectionsTable.id, id),
+              eq(connectionsTable.owner, ownerId),
+            ),
+          )
+          .for("update");
+        if (connection === undefined) return false;
+        const limited = await tx
+          .select({ connectionId: connectionGrantsTable.connectionId })
+          .from(connectionGrantsTable)
+          .where(
+            and(
+              eq(connectionGrantsTable.connectionId, id),
+              isNotNull(connectionGrantsTable.channelLimit),
+            ),
+          )
+          .limit(1);
+        if (limited.length > 0) return false;
+        const deleted = await tx
+          .delete(connectionsTable)
+          .where(eq(connectionsTable.id, id))
+          .returning({ id: connectionsTable.id });
+        return deleted.length > 0;
+      });
+    },
+
     async grant(connectionId, agentId, toolAccess, own): Promise<void> {
       await db
         .insert(connectionGrantsTable)
@@ -387,6 +465,7 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
               connectionId: row.connectionId,
               agentId,
               toolAccess: row.toolAccess,
+              channelLimit: channelLimitValue(row.channels),
               ...(row.own
                 ? { scope: row.own.scope, derivedKey: row.own.derivedKey }
                 : {}),
@@ -432,6 +511,7 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         grantedAt: Date;
         preferred: boolean;
         toolAccess: unknown;
+        channelLimit: unknown;
         scope: unknown;
         derivedKey: string | null;
       }[];
@@ -440,6 +520,7 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         grantedAt: row.grantedAt,
         preferred: row.preferred,
         toolAccess: grantToolAccessOf(row.toolAccess),
+        channels: channelsOf(row.channelLimit),
         scope: grantScopeOf(row.scope),
         derivedKey: row.derivedKey,
       }));
@@ -477,6 +558,31 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
       return updated.length > 0;
     },
 
+    async setGrantChannels(connectionId, agentId, channels): Promise<boolean> {
+      return db.transaction(async (tx) => {
+        /*
+         * UNIT_BOUNDARY_DESCRIPTION: the Connection row is shared FOR SHARE first, which conflicts with the FOR UPDATE a delete takes on it. So a delete either waits for this write and then reads the limit, or wins and leaves no row for this write, which answers false instead of writing a limit onto a Connection that is gone.
+         */
+        const [connection] = await tx
+          .select({ id: connectionsTable.id })
+          .from(connectionsTable)
+          .where(eq(connectionsTable.id, connectionId))
+          .for("share");
+        if (connection === undefined) return false;
+        const updated = await tx
+          .update(connectionGrantsTable)
+          .set({ channelLimit: channelLimitValue(channels) })
+          .where(
+            and(
+              eq(connectionGrantsTable.connectionId, connectionId),
+              eq(connectionGrantsTable.agentId, agentId),
+            ),
+          )
+          .returning({ agentId: connectionGrantsTable.agentId });
+        return updated.length > 0;
+      });
+    },
+
     async clearGrantToolAccess(connectionId): Promise<void> {
       await db
         .update(connectionGrantsTable)
@@ -484,11 +590,39 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         .where(eq(connectionGrantsTable.connectionId, connectionId));
     },
 
+    async limitedGrantHolders(
+      connectionIds,
+    ): Promise<Map<string, Set<string>>> {
+      const holders = new Map<string, Set<string>>();
+      if (connectionIds.length === 0) return holders;
+      const rows = await db
+        .select({
+          connectionId: connectionGrantsTable.connectionId,
+          agentId: connectionGrantsTable.agentId,
+        })
+        .from(connectionGrantsTable)
+        .where(
+          and(
+            inArray(connectionGrantsTable.connectionId, [...connectionIds]),
+            isNotNull(connectionGrantsTable.channelLimit),
+            /* UNIT_BOUNDARY_DESCRIPTION: a JSON null reads as no limit at the gate, so it names no holder here either. */
+            sql`${connectionGrantsTable.channelLimit} <> 'null'::jsonb`,
+          ),
+        );
+      for (const row of rows) {
+        const set = holders.get(row.connectionId) ?? new Set<string>();
+        set.add(row.agentId);
+        holders.set(row.connectionId, set);
+      }
+      return holders;
+    },
+
     async listGrantedConnections(agentId): Promise<GrantedConnection[]> {
       const rows = (await db
         .select({
           connection: connectionsTable,
           toolAccess: connectionGrantsTable.toolAccess,
+          channelLimit: connectionGrantsTable.channelLimit,
         })
         .from(connectionGrantsTable)
         .innerJoin(
@@ -498,11 +632,21 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         .where(eq(connectionGrantsTable.agentId, agentId))) as {
         connection: ConnectionRow;
         toolAccess: unknown;
+        channelLimit: unknown;
       }[];
       return rows.flatMap((row) => {
-        const connection = toConnection(row.connection);
+        const channels = channelsOf(row.channelLimit);
+        const connection =
+          toConnection(row.connection) ??
+          (channels === null ? null : undecodedConnection(row.connection));
         return connection
-          ? [{ connection, toolAccess: grantToolAccessOf(row.toolAccess) }]
+          ? [
+              {
+                connection,
+                toolAccess: grantToolAccessOf(row.toolAccess),
+                channels,
+              },
+            ]
           : [];
       });
     },

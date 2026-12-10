@@ -1,6 +1,6 @@
 # Usage tracking
 
-Last verified: 2026-12-02
+Last verified: 2026-12-09
 
 **Usage tracking** records what people do on the platform as **Activity Events** in Postgres, and shapes them into SQL views.
 It answers operator questions, such as turns per Agent or schedule fires, and adoption questions, such as who comes back each week.
@@ -24,7 +24,7 @@ Three choices shape it:
 ### Recording
 
 Other modules raise domain events on the `api-server`'s event bus as people work.
-Examples are signing in, chat and channel turns, opening a shell, schedule fires, connecting a provider and publishing an artifact.
+Examples are signing in, chat and channel turns, schedule fires, connecting a provider and publishing an artifact.
 Usage sagas subscribe and write one Activity Event per interaction, with its actor, Agent, **Surface** and outcome.
 The generated [activity events](../activity-events.md) page lists every event and where it fires.
 Other sagas keep a few projections beside the log:

@@ -5,6 +5,10 @@ import {
   createNavigationSlice,
   type NavigationSlice,
 } from "../../modules/platform/store/navigation.js";
+import {
+  type AgentSettingsSlice,
+  createAgentSettingsSlice,
+} from "../../modules/sandboxes/store.js";
 
 // TEST_OVERVIEW: Back on a page like the Terms of Use returns to the in-app page the user came from, and falls back to Home when the page was opened directly, so Back never leaves the app or lands somewhere unrelated.
 
@@ -40,9 +44,12 @@ function storeAt(path: string) {
     location: { pathname: path, origin: "http://ui", search: "", hash: "" },
   });
   vi.stubGlobal("sessionStorage", { getItem: () => null });
-  const store = create<NavigationSlice>()(
-    createNavigationSlice as unknown as StateCreator<NavigationSlice>,
-  );
+  const store = create<NavigationSlice & AgentSettingsSlice>()((...a) => ({
+    ...createAgentSettingsSlice(...a),
+    ...(createNavigationSlice as unknown as StateCreator<NavigationSlice>)(
+      ...a,
+    ),
+  }));
   return { history, store };
 }
 

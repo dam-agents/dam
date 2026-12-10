@@ -1,7 +1,6 @@
-// TEST_OVERVIEW: An admitted relay socket lasts as long as the person's access to the Agent, not as long as one session token. The relay asks again, while the socket lives, whether the owner may still act and whether the caller still owns or edits that Agent, and closes the socket on a no. A session token that expires renews nothing in the socket, and a client that cannot renew one inside it keeps its shell. A request that cannot be parsed into a URL closes its socket quietly, without a rejection nothing awaits.
+// TEST_OVERVIEW: An admitted relay socket lasts as long as the person's access to the Agent, not as long as one session token. The relay asks again, while the socket lives, whether the owner may still act and whether the one decision still allows the caller the relay's permission on that Agent, through the same role, and closes the socket on a no. It asks every minute, and at once when who may reach the Agent changes. Only the owner's socket marks sessions seen. A session token that expires renews nothing in the socket, and a client that cannot renew one inside it keeps its shell. A request that cannot be parsed into a URL closes its socket quietly, without a rejection nothing awaits.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IncomingMessage } from "node:http";
-import type { AgentPermission } from "api-server-api";
 import { PassThrough } from "node:stream";
 import {
   createRelayAdmission,
@@ -10,43 +9,43 @@ import {
   type RelayAdmission,
   type RelayActor,
   type RelayAdmissionDeps,
-  type RelayStanding,
 } from "../../apps/api-server/agent-proxies/upgrade.js";
+import type { AccessChanges } from "../../apps/api-server/agent-proxies/access-changes.js";
+import {
+  signedIn,
+  verified,
+  noAccessChanges,
+  worldEnforcement,
+  type AccessWorld,
+} from "../helpers/caller-context.js";
 
 const request = (headers: IncomingMessage["headers"], url: string) =>
   ({ headers, url, socket: {} }) as IncomingMessage;
 
 const acp = new URL("http://x/api/agents/bot/acp?token=t");
 
-const RELAY = { kind: "acp", permission: "sessions" } as const;
+const RELAY = { kind: "acp", permission: "sessions:manage" } as const;
+
+const ALICE = signedIn("alice", { email: "alice@example.com" });
 
 function realAdmission(
   opts: {
-    standing?: () => Promise<RelayStanding | null>;
+    world?: AccessWorld;
     ownerMayAct?: () => Promise<boolean>;
     expiresAt?: Date;
+    accessChanges?: AccessChanges;
   } = {},
 ): RelayAdmission {
   const deps: RelayAdmissionDeps = {
-    authenticate: async () =>
-      ({
-        ok: true,
-        principal: {
-          user: {
-            sub: "alice",
-            preferredUsername: "alice",
-            scopes: ["agents:operate"],
-            agentIds: "*",
-          },
-          azp: "platform-ui",
-          roles: [],
-          ...(opts.expiresAt === undefined
-            ? {}
-            : { expiresAt: opts.expiresAt }),
-        },
-      }) as never,
-    standingOf: opts.standing ?? (async () => ({ role: "owner" })),
-    editorSockets: { track: () => {}, close: () => {} },
+    authenticate: async () => ({
+      ok: true,
+      principal: {
+        ...verified(ALICE),
+        ...(opts.expiresAt === undefined ? {} : { expiresAt: opts.expiresAt }),
+      },
+    }),
+    ...worldEnforcement("alice", opts.world),
+    accessChanges: opts.accessChanges ?? noAccessChanges,
     isTermsAccepted: async () => true,
     surfaceAttribution: { uiClientId: "platform-ui", cliClientId: "cli" },
     ...(opts.ownerMayAct === undefined
@@ -74,6 +73,26 @@ function relayTarget() {
 
 const RECHECK_MS = 60_000;
 
+/* UNIT_BOUNDARY_DESCRIPTION: an access change watch the test drives: `change` reports a change to one Agent, as the bus would, and `watching` counts the sockets that watch it. */
+function watchedChanges() {
+  const watchers = new Map<string, Set<() => void>>();
+  return {
+    watch(agentId: string, onChange: () => void) {
+      const forAgent = watchers.get(agentId) ?? new Set<() => void>();
+      forAgent.add(onChange);
+      watchers.set(agentId, forAgent);
+      return () => {
+        forAgent.delete(onChange);
+      };
+    },
+    close() {},
+    change(agentId: string) {
+      for (const onChange of watchers.get(agentId) ?? []) onChange();
+    },
+    watching: (agentId: string) => watchers.get(agentId)?.size ?? 0,
+  };
+}
+
 async function open(
   admissionOf: RelayAdmission,
   socket: PassThrough,
@@ -96,7 +115,7 @@ afterEach(() => {
 });
 
 describe("the lifetime of a relay socket", () => {
-  // TEST_SCENARIO: the owner's standing holds for as long as the socket lives, and the session token behind it expires after five minutes. The socket stays open: the token is how the caller was admitted, not a bound on the shell the CLI holds one credential for.
+  // TEST_SCENARIO: the owner's access holds for as long as the socket lives, and the session token behind it expires after five minutes. The socket stays open: the token is how the caller was admitted, not a bound on the shell the CLI holds one credential for.
   it("keeps a socket open past the expiry of the token that opened it", async () => {
     vi.useFakeTimers();
     const socket = new PassThrough();
@@ -123,89 +142,130 @@ describe("the lifetime of a relay socket", () => {
     expect(socket.destroyed).toBe(true);
   });
 
-  // TEST_SCENARIO: the owner stops owning the Agent and stands on it as an editor instead. The socket was admitted as the owner, and everything behind it treats the caller as the owner, so it closes rather than carrying owner-level calls under editor standing.
+  // TEST_SCENARIO: the owner gives the Agent to someone else and stays on its Editor List. The recheck now decides through the editor role, so the socket closes rather than carry on with what it was admitted as the owner, such as marking the new owner's sessions seen; the client opens it again as an editor.
   it("closes a socket admitted as the owner when the caller is only an editor now", async () => {
     vi.useFakeTimers();
-    let standing: RelayStanding | null = { role: "owner" };
+    let owner = "alice";
     const socket = new PassThrough();
-    await open(realAdmission({ standing: async () => standing }), socket);
-    standing = {
-      role: "editor",
-      email: "ed@example.com",
-      ownerSub: "owner",
-      permissions: ["sessions"],
-    };
-    vi.advanceTimersByTime(RECHECK_MS);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(socket.destroyed).toBe(true);
-  });
-
-  // TEST_SCENARIO: an Agent Editor loses the permission the relay needs, or the owner takes them off the list. The recheck asks for both again and closes the socket.
-  it("closes the socket when the caller no longer stands where the relay needs", async () => {
-    vi.useFakeTimers();
-    const socket = new PassThrough();
-    let standing: RelayStanding | null = {
-      role: "editor",
-      email: "ed@example.com",
-      ownerSub: "owner",
-      permissions: ["sessions"],
-    };
-    await open(realAdmission({ standing: async () => standing }), socket);
-    standing = null;
-    vi.advanceTimersByTime(RECHECK_MS);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(socket.destroyed).toBe(true);
-  });
-
-  // TEST_SCENARIO: an editor keeps their place but loses the one permission this relay needs, so the socket closes while another relay they may still use does not.
-  it("closes the socket when the permission the relay needs is gone", async () => {
-    vi.useFakeTimers();
-    const socket = new PassThrough();
-    let permissions: AgentPermission[] = ["sessions"];
     await open(
       realAdmission({
-        standing: async () => ({
-          role: "editor",
-          email: "ed@example.com",
-          ownerSub: "owner",
-          permissions,
-        }),
-      }),
-      socket,
-    );
-    permissions = ["terminal"];
-    vi.advanceTimersByTime(RECHECK_MS);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(socket.destroyed).toBe(true);
-  });
-
-  // TEST_SCENARIO: the standing read fails, as a store blip or an identity provider that cannot answer does. A live shell is not closed for a failed read, the next recheck asks again, and the no it then answers closes the socket.
-  it("retries a recheck that cannot read the standing, and closes on the no after it", async () => {
-    vi.useFakeTimers();
-    const socket = new PassThrough();
-    let reads = 0;
-    await open(
-      realAdmission({
-        standing: async () => {
-          reads += 1;
-          if (reads === 1) return { role: "owner" };
-          if (reads === 2) throw new Error("store down");
-          return null;
+        world: {
+          ownerOf: () => owner,
+          editors: { bot: ["alice@example.com"] },
         },
       }),
       socket,
     );
-    vi.advanceTimersByTime(RECHECK_MS);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(reads).toBe(2);
     expect(socket.destroyed).toBe(false);
+    owner = "owner";
     vi.advanceTimersByTime(RECHECK_MS);
     await vi.advanceTimersByTimeAsync(0);
-    expect(reads).toBe(3);
     expect(socket.destroyed).toBe(true);
   });
 
-  // TEST_SCENARIO: the socket is gone before admission finishes. No recheck is armed for it, so a closed relay starts no standing read.
+  // TEST_SCENARIO: the owner takes an editor off the Editor List while the editor's chat is open. The change re-decides the socket at once, without waiting for the minute's recheck, and the socket closes.
+  it("closes an editor's socket as soon as the owner takes them off", async () => {
+    vi.useFakeTimers();
+    const changes = watchedChanges();
+    const editors = { bot: ["alice@example.com"] };
+    const socket = new PassThrough();
+    await open(
+      realAdmission({
+        world: { ownerOf: () => "owner", editors },
+        accessChanges: changes,
+      }),
+      socket,
+    );
+    expect(socket.destroyed).toBe(false);
+    editors.bot = [];
+    changes.change("bot");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(socket.destroyed).toBe(true);
+  });
+
+  // TEST_SCENARIO: a change to another Agent's Editor List, or one that leaves the editor on the list, keeps the editor's socket open, and closing the socket stops watching.
+  it("keeps a socket open through a change that still allows it", async () => {
+    vi.useFakeTimers();
+    const changes = watchedChanges();
+    const socket = new PassThrough();
+    await open(
+      realAdmission({
+        world: {
+          ownerOf: () => "owner",
+          editors: { bot: ["alice@example.com"] },
+        },
+        accessChanges: changes,
+      }),
+      socket,
+    );
+    changes.change("other");
+    changes.change("bot");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(socket.destroyed).toBe(false);
+    expect(changes.watching("bot")).toBe(1);
+    socket.destroy();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(changes.watching("bot")).toBe(0);
+  });
+
+  // TEST_SCENARIO: read state is the owner's: the owner's socket marks sessions seen, and an editor's does not, so the owner still finds what the editor read unread.
+  it("marks sessions seen only for the owner", async () => {
+    const asOwner = await open(realAdmission(), new PassThrough());
+    const asEditor = await open(
+      realAdmission({
+        world: {
+          ownerOf: () => "owner",
+          editors: { bot: ["alice@example.com"] },
+        },
+      }),
+      new PassThrough(),
+    );
+    expect(asOwner.actors.map((a) => a.marksSeen)).toEqual([true]);
+    expect(asEditor.actors.map((a) => a.marksSeen)).toEqual([false]);
+  });
+
+  // TEST_SCENARIO: the Agent is deleted while the socket is open. The recheck finds no Agent to decide on and closes the socket.
+  it("closes the socket when the Agent is gone", async () => {
+    vi.useFakeTimers();
+    let exists = true;
+    const socket = new PassThrough();
+    await open(
+      realAdmission({ world: { ownerOf: () => (exists ? "alice" : null) } }),
+      socket,
+    );
+    exists = false;
+    vi.advanceTimersByTime(RECHECK_MS);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(socket.destroyed).toBe(true);
+  });
+
+  // TEST_SCENARIO: the read behind the decision fails, as a store blip does. A decision that cannot be made is no decision to keep the socket, so the recheck closes it like a refusal, and the client connects again.
+  it("closes the socket when a recheck cannot read the Agent", async () => {
+    vi.useFakeTimers();
+    const socket = new PassThrough();
+    let unreadable = false;
+    let reads = 0;
+    await open(
+      realAdmission({
+        world: {
+          ownerOf: () => {
+            reads += 1;
+            if (unreadable) throw new Error("store down");
+            return "alice";
+          },
+        },
+      }),
+      socket,
+    );
+    const admitted = reads;
+    unreadable = true;
+    vi.advanceTimersByTime(RECHECK_MS);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBeGreaterThan(admitted);
+    expect(socket.destroyed).toBe(true);
+  });
+
+  // TEST_SCENARIO: the socket is gone before admission finishes. No recheck is armed for it, so a closed relay starts no decision.
   it("arms no recheck for a socket that closed before admission finished", async () => {
     vi.useFakeTimers();
     const socket = new PassThrough();
@@ -219,17 +279,13 @@ describe("the lifetime of a relay socket", () => {
         await admitted;
         return {
           ok: true as const,
-          user: {
-            sub: "alice",
-            preferredUsername: "alice",
-            scopes: ["agents:operate" as const],
-            agentIds: "*",
-          },
+          caller: ALICE,
           surface: "ui",
-          editor: null,
+          mayCall: () => true,
+          marksSeen: true,
           attached: () => {},
-          opened: () => {},
           watchKey: () => () => {},
+          watchAccess: () => () => {},
           stillAllowed: async () => {
             reads += 1;
             return true;

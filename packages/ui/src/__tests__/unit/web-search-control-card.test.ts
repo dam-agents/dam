@@ -1,5 +1,5 @@
 // TEST_OVERVIEW: the agent's Web search control card never hides a stored web search rule. While the control is off, a stored rule still shows with its choice and says it applies once the control is on, because the gate reads that rule before any hold; with no rule stored, the off card shows only the switch. The switch turns on only once the stored rule has loaded, so turning it on can always name that rule; a failed load says so with a retry. The card also says what the control changes in Claude Code's own asking, and on an install with a search key it says that the agent searches through the platform's own tool.
-import { AGENT_PERMISSIONS, type WebSearchVerdict } from "api-server-api";
+import { ROLES, type WebSearchVerdict } from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -56,7 +56,7 @@ function render(
   const agent = {
     id: "agent-1",
     webSearchControl: false,
-    access: { role: "owner", editors: [], permissions: [...AGENT_PERMISSIONS] },
+    access: { role: "owner", editors: [], permissions: [...ROLES.owner] },
   } as unknown as AgentView;
   return renderToStaticMarkup(createElement(WebSearchControlCard, { agent }));
 }

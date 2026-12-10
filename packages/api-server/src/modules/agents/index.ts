@@ -1,6 +1,6 @@
 export {
   composeAgentEditors,
-  composeEditorStanding,
+  composeAgentResources,
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,
@@ -8,6 +8,7 @@ export {
   childrenMirroringConnections,
   childrenTakingConnections,
   connectionsParentOf,
+  launchParentOf,
   nearestOwnEgress,
   inheritanceOf,
   ownEgressAgentIds,

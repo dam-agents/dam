@@ -200,38 +200,10 @@ describe("periodic jobs: one run at a time", () => {
   });
 
   /**
-   * TEST_SCENARIO: A run lasts longer than the initial lease. The renewal must
-   * keep the lease alive, or the other replica starts a second run of it.
-   */
-  it("keeps the lease while the run renews it", async () => {
-    const redis = fakeRedis();
-    const gate = deferred();
-    let started = 0;
-    const tick = async () => {
-      started += 1;
-      await gate.promise;
-    };
-    const first = replica(redis);
-    const second = replica(redis);
-    await first.register("sweep", 60_000, tick);
-    await second.register("sweep", 60_000, tick);
-
-    const current = nextOccurrence("sweep", 0);
-    await flush();
-    await vi.advanceTimersByTimeAsync(130_000);
-    expect(started).toBe(1);
-
-    const next = nextOccurrence("sweep", 1);
-    await flush();
-    expect(started).toBe(1);
-
-    gate.resolve();
-    await Promise.all([current, next]);
-  });
-
-  /**
-   * TEST_SCENARIO: A tick hangs for good. Its renewal must stop after the fixed
-   * hold, so the lease expires and the other replica runs the job again.
+   * TEST_SCENARIO: A run lasts longer than the initial lease, so renewal keeps
+   * the other replica out while within the hold limit. If the tick hangs past
+   * the fixed hold, renewal stops, the lease expires, and the other replica
+   * runs the job again.
    */
   it("stops renewing a run that holds the lease for too long", async () => {
     const redis = fakeRedis();
@@ -249,7 +221,14 @@ describe("periodic jobs: one run at a time", () => {
 
     const current = nextOccurrence("sweep", 0);
     await flush();
-    await vi.advanceTimersByTimeAsync(645_000);
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(started).toBe(1);
+
+    const skipped = nextOccurrence("sweep", 1);
+    await flush();
+    expect(started).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(515_000);
     expect(logs.some((msg) => msg.includes("no longer renewed"))).toBe(true);
 
     const next = nextOccurrence("sweep", 1);
@@ -257,7 +236,7 @@ describe("periodic jobs: one run at a time", () => {
     expect(started).toBe(2);
 
     gate.resolve();
-    await Promise.all([current, next]);
+    await Promise.all([current, skipped, next]);
   });
 
   /**

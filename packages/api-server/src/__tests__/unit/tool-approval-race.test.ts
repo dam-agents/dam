@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: one pending tool approval can meet two verdicts at once, from Home and from the chat. The tool runs on exactly one answer: a verdict that loses the row decision must not reach the harness, and the row must record the answer the runtime accepted, not the one that lost. The harness stand-in here accepts the first answer to arrive and drops every later one, as the runtime does.
+// TEST_OVERVIEW: one pending tool approval can meet two verdicts at once, from Home and from the chat. The tool runs on exactly one answer: a verdict that loses the row decision must not reach the harness, and the row must record the answer the runtime accepted, not the one that lost.
 import { describe, expect, it } from "vitest";
 import { recordedOptionsOf, TOOL_CALL_ID_MAX } from "api-server-api";
 import type { AcpPermissionOption } from "api-server-api";
@@ -57,22 +57,14 @@ function makeRepo() {
 
 function makeHarness() {
   const frames: { optionId?: string }[] = [];
-  let accepted: { optionId?: string } | null = null;
-  const answer = (optionId?: string) => {
-    if (!accepted) accepted = { ...(optionId !== undefined && { optionId }) };
-  };
   return {
     frames,
-    accepted: () => accepted,
-    answer,
     sender: {
       async send(_agentId: string, frame: string) {
         const parsed = JSON.parse(frame) as {
           result: { outcome: { optionId?: string } };
         };
-        const optionId = parsed.result.outcome.optionId;
-        frames.push({ optionId });
-        answer(optionId);
+        frames.push({ optionId: parsed.result.outcome.optionId });
       },
     },
   };
@@ -122,7 +114,6 @@ describe("tool approval race", () => {
     await denial;
 
     expect(harness.frames.map((f) => f.optionId)).toEqual(["no"]);
-    expect(harness.accepted()).toEqual({ optionId: "no" });
     expect(approvalOutcome.outcome).toBe("not_actionable");
     expect(rows[0]).toMatchObject({
       status: "resolved",
@@ -134,7 +125,6 @@ describe("tool approval race", () => {
   it("records the answer the runtime accepted, not the one that lost", async () => {
     const { rows, harness, reports, service, asked } = setup();
     await asked();
-    harness.answer("no");
 
     const outcome = await service.approveOnce(ROW);
     await reports.ended(AGENT, {
@@ -144,7 +134,7 @@ describe("tool approval race", () => {
     });
 
     expect(outcome.outcome).toBe("applied");
-    expect(harness.accepted()).toEqual({ optionId: "no" });
+    expect(harness.frames.map((f) => f.optionId)).toEqual(["allow"]);
     expect(rows[0]).toMatchObject({
       status: "resolved",
       verdict: "deny_once",
@@ -174,7 +164,6 @@ describe("tool approval race", () => {
 
       expect(outcome.outcome).toBe("applied");
       expect(harness.frames).toEqual([{ optionId: undefined }]);
-      expect(harness.accepted()).toEqual({});
     }
   });
 
@@ -193,6 +182,5 @@ describe("tool approval race", () => {
 
     expect(outcome.outcome).toBe("applied");
     expect(harness.frames).toEqual([{ optionId: undefined }]);
-    expect(harness.accepted()).toEqual({});
   });
 });

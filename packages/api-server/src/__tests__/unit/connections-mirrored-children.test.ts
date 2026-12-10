@@ -43,8 +43,11 @@ function setup(
     return set;
   };
   const service = createConnectionsService({
+    signedIn: true,
+    launchParentOf: async () => null,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
+    slackChannelLister: unused(),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: OWNER,
@@ -57,6 +60,7 @@ function setup(
           grantedAt: new Date(0),
           preferred: false,
           toolAccess: null,
+          channels: null,
           scope: null,
           derivedKey: null,
         })),
@@ -75,6 +79,7 @@ function setup(
     fanOut: {
       project: vi.fn(async () => {}),
       publish: vi.fn(onPublish),
+      relist: async () => {},
       apply: vi.fn(async () => {}),
     },
     oauthFlow: unused(),

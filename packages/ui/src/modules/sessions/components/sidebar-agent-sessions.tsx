@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { FOCUS_RING } from "@/components/ui/focus-ring";
 import { Spinner } from "@/components/ui/spinner";
 
+import { getUser } from "../../../auth.js";
 import type { SessionView } from "../../../types.js";
 import { useAgent } from "../../agents/api/queries.js";
 import { isOwnAgent } from "../../agents/lib/agent-editors.js";
@@ -150,6 +151,7 @@ function AgentSessionList({
   const openSession = useOpenSession();
   const { pins } = useSessionPins();
   const pinActions = useSessionPinActions();
+  const viewerSub = getUser()?.profile.sub ?? "";
   const agentPins = pins.filter((pin) => pin.agentId === agentId);
   const pinnedIds = new Set(agentPins.map((pin) => pin.sessionId));
   const listedPin = (sessionId: string) =>
@@ -166,7 +168,7 @@ function AgentSessionList({
         listedPin(pin.sessionId) ??
         (pin.item
           ? {
-              ...provisionalSessionView(pin.item),
+              ...provisionalSessionView(pin.item, viewerSub),
               ...(repositories && { repositories }),
             }
           : null);
@@ -295,7 +297,13 @@ function AgentSessionList({
       onTogglePin={() => {
         const key = { agentId, sessionId: s.sessionId };
         if (pinned) pinActions.unpin(key);
-        else pinActions.pin(key, ownAgent ? attentionItemOfSession(s) : null);
+        else
+          pinActions.pin(
+            key,
+            ownAgent
+              ? attentionItemOfSession(s, getUser()?.profile.sub ?? "")
+              : null,
+          );
       }}
     />
   );

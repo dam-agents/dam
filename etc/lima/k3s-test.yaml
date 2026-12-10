@@ -96,7 +96,7 @@ provision:
           echo "WARNING: AppArmor still stacks container profiles; a container may not signal its own processes." >&2
         fi
       fi
-      if [ ! -d /var/lib/rancher/k3s ]; then
+      if [ ! -f /etc/rancher/k3s/k3s.yaml ]; then
         # Pinned: k3s ships the Gateway API CRDs through its own gateway-api-crd
         # chart, so GATEWAY_API_VERSION in .mise/tasks/cluster/install must match the
         # bundle this k3s carries (v1.6.3 in v1.37.2).
@@ -117,6 +117,40 @@ provision:
         # The script comes from the pinned release tag on GitHub, not get.k3s.io:
         # it then matches the version it installs, and the provision depends on
         # GitHub alone.
+        # Traefik publishes the lane's own entrypoint and no web or websecure
+        # port: a hostPort 443 catches connections to every address of the
+        # host, loopback included. On some GitHub-hosted runners an egress proxy
+        # on 127.0.0.2:443 answers for api.github.com, so the lane's image wait
+        # then reached Traefik and never GitHub (issue #6441). In place before
+        # k3s first starts, so 443 is never published, and with the entrypoint
+        # e2e:install asks for, as the chart makes no Service without a port.
+        # cluster:install takes the file over and keeps these values.
+        mkdir -p /var/lib/rancher/k3s/server/manifests
+        cat > /var/lib/rancher/k3s/server/manifests/traefik-config.yaml << 'EOF'
+      apiVersion: helm.cattle.io/v1
+      kind: HelmChartConfig
+      metadata:
+        name: traefik
+        namespace: kube-system
+      spec:
+        valuesContent: |
+          ports:
+            web:
+              expose:
+                default: false
+            websecure:
+              expose:
+                default: false
+            platform:
+              port: 6555
+              expose:
+                default: true
+              exposedPort: 6555
+              protocol: TCP
+              transport:
+                respondingTimeouts:
+                  readTimeout: 0s
+      EOF
         installer=$(mktemp /tmp/k3s-install.XXXXXX)
         attempt=1
         while :; do

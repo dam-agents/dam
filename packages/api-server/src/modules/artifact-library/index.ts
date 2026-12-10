@@ -2,11 +2,15 @@ export {
   composeArtifactLibraryForOwner,
   composeShareViewer,
   composeArtifactExpirySweeper,
+  composeArtifactSnapshotSweeper,
+  composePageData,
+  composePageDataReader,
 } from "./compose.js";
 export type { ArtifactLibraryFor } from "./compose.js";
 export { createAgentApiClient } from "./infrastructure/agent-api-client.js";
 export type { ArtifactLibraryServiceImpl } from "./services/artifact-library-service.js";
 export { artifactScopeOf } from "./services/artifact-library-service.js";
+export { createArtifactOwnerLookup } from "./infrastructure/artifact-library-repository.js";
 export { createShareViewerApp } from "./viewer/viewer-app.js";
 export { createContentApp } from "./viewer/content-app.js";
 export { createByLinkHostGate } from "./viewer/by-link-host-gate.js";

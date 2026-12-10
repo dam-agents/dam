@@ -15,6 +15,7 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -329,7 +330,7 @@ func TestAHeldStartEndsInANamedStateAfterTheBound(t *testing.T) {
 	runnerPod(t, r, "1Gi", "16Gi")
 	runnerPodForgetsItsGrant(t, r)
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateStopped})
-	r.grantHolds.Store("my-agent", time.Now().Add(-grantUnreadableBound-time.Second))
+	r.grantHolds.Store("my-agent", grantHold{uid: agent.UID, since: time.Now().Add(-grantUnreadableBound - time.Second)})
 
 	require.NoError(t, r.Reconcile(ctx, agent))
 
@@ -706,7 +707,7 @@ func TestTheSteppedAskDoesNotDependOnWhichAgentReconciles(t *testing.T) {
 		peerVMAgent(t, r, name, "4Gi", "20Gi", true)
 	}
 	// TEST_SCENARIO: the admitted machine runs; both waits are waiting for the node.
-	r.noteMachineUse("anchor", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
+	r.noteMachineUse("anchor", "", vmrunner.MachineStatus{State: vmrunner.StateRunning, CPUs: 1, MemoryMiB: 1024})
 	for _, name := range []string{"waiter-a", "waiter-b"} {
 		r.vmAnswers.Store(name, vmrunner.ReasonAwaitingAllocation)
 	}
@@ -1294,4 +1295,58 @@ func TestTheRunnerCarriesThePriorityClassTheChartGivesIt(t *testing.T) {
 	require.NoError(t, r.applyRunnerDeployment(context.Background(), testOwner, r.runnerOwnerRef(context.Background()), true, nil))
 	dep := runnerDep(t, r, testOwner)
 	assert.Equal(t, "platform-vm-runner-priority", dep.Spec.Template.Spec.PriorityClassName)
+}
+
+// TEST_SCENARIO: the owner-level checks run inside a reconcile of any of the owner's agents, so the owner's running agents are put back on the queue, all of them so a deleted one does not take the check along; while none runs, every agent of the owner is.
+func TestRecheckOwnerAsksTheOwnersRunningAgents(t *testing.T) {
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	peer := agent.DeepCopy()
+	peer.Name = "another-agent"
+	createAgents(t, r, peer)
+	startAgentCache(t, r)
+	type requeue struct {
+		name  string
+		after time.Duration
+	}
+	var requeues []requeue
+	r.WithRequeue(t.Context(), func(name string, after time.Duration) { requeues = append(requeues, requeue{name, after}) })
+
+	r.recheckOwner(testOwner, vmHealthPoll)
+	assert.ElementsMatch(t, []requeue{{"my-agent", vmHealthPoll}, {"another-agent", vmHealthPoll}}, requeues, "an owner with no running agent still has its check run, through all of its agents")
+
+	requeues = nil
+	r.vmRunning.Store("my-agent", false)
+	r.vmRunning.Store("another-agent", true)
+	r.recheckOwner(testOwner, vmHealthPoll)
+	require.Len(t, requeues, 1, "only the running agents are asked while one runs")
+	assert.Equal(t, requeue{name: "another-agent", after: vmHealthPoll}, requeues[0])
+}
+
+// TEST_SCENARIO: a pool read that finds the storage limit moved — the memory pass's live read after a budget notification that never arrived — asks every agent of the owner to reconcile, any of which grows the claim; a read that finds only the memory moved, or nothing, asks for nothing.
+func TestAStorageLimitSeenMovedRechecksTheOwner(t *testing.T) {
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	startAgentCache(t, r)
+	r.vmRunning.Store("my-agent", true)
+	var requeued []string
+	r.WithRequeue(t.Context(), func(name string, _ time.Duration) { requeued = append(requeued, name) })
+	budget := func(memory, storage string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": apiv1.GroupVersion.String(),
+			"kind":       "UserBudget",
+			"metadata":   map[string]any{"name": "budget-" + testOwner, "namespace": "test-agents"},
+			"spec":       map[string]any{"memory": memory, "storage": storage},
+		}}
+	}
+
+	_, err := r.storeVMPool(testOwner, budget("8Gi", "10Gi"), nil)
+	require.NoError(t, err)
+	assert.Empty(t, requeued, "a first read has nothing to compare with")
+	_, err = r.storeVMPool(testOwner, budget("16Gi", "10Gi"), nil)
+	require.NoError(t, err)
+	assert.Empty(t, requeued, "only the storage limit is applied by a reconcile of the owner's agents")
+	_, err = r.storeVMPool(testOwner, budget("16Gi", "20Gi"), nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"my-agent"}, requeued)
 }

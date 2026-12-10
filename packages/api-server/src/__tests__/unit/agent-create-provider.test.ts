@@ -1,10 +1,10 @@
 // TEST_OVERVIEW: Agent-management API keys can create with a known provider without listing credentials; invalid providers fail before any agent or registry credential is persisted.
 import { describe, expect, it, vi } from "vitest";
-import type {
-  ApiContext,
-  Connection,
-  ConnectionAuthConfig,
-  TemplateSpec,
+import {
+  type ApiContext,
+  type Connection,
+  type ConnectionAuthConfig,
+  type TemplateSpec,
 } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
@@ -25,6 +25,7 @@ import {
   attachProviderToBareAgents,
   connectionGrantProvisioner,
 } from "../../modules/agents/compose.js";
+import { callerContext, userKeyCaller } from "../helpers/caller-context.js";
 import {
   fakeMcpToolLister,
   noConnectionsParent,
@@ -91,8 +92,11 @@ function setup(
   templates: Record<string, Partial<TemplateSpec>> = {},
 ) {
   const connections = createConnectionsService({
+    signedIn: true,
+    launchParentOf: async () => null,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
+    slackChannelLister: unused(),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: "owner-1",
@@ -189,6 +193,7 @@ function setup(
     }) => ({ ...pair, provider: "conn-checked" }),
   );
   const save = vi.fn(async (_agentId: string, _pair: unknown) => {});
+  const caller = userKeyCaller(["agents:manage"]);
   const agents = createAgentsService({
     defaultHarness: "claude-code",
     owner: "owner-1",
@@ -232,25 +237,19 @@ function setup(
     forgetSlackThreads: async () => 0,
     forgetAllSlackThreads: async () => {},
     unitOfWork: unused(),
+    clearDmOptOut: unused(),
     channelsTxRepo: unused(),
     resolveSlackWorkspace: async () => ({ kind: "unknown" }),
     findSlackBindings: async () => [],
     onboardingChecklists: { readMany: async () => new Map() },
     editors: unused<AgentsDeps["editors"]>(),
-    editorEmail: null,
+    viewer: caller,
     resolveUserEmail: async () => null,
   });
-  const ctx = unused<ApiContext>({
-    agents,
-    connections,
-    user: {
-      sub: "owner-1",
-      preferredUsername: "test",
-      scopes: ["agents:manage"],
-      agentIds: "*",
-      keyId: "key-1",
-    },
-  });
+  const ctx = callerContext(
+    unused<Partial<ApiContext>>({ agents, connections }),
+    caller,
+  );
   markTermsProven(ctx);
   return {
     caller: appRouter.createCaller(ctx),

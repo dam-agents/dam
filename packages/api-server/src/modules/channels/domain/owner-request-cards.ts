@@ -1,6 +1,9 @@
 import { match } from "ts-pattern";
 import {
+  flaggedQueryLine,
+  flaggedQueryNote,
   messageVerb,
+  type SensitiveDataKind,
   targetName,
   templateToolCallOf,
   type TemplateToolCall,
@@ -160,7 +163,11 @@ export interface OwnerRequestView {
     path: string;
     query: string | null;
   } | null;
-  search: { query: string | null; followUps: number } | null;
+  search: {
+    query: string | null;
+    followUps: number;
+    flagged: SensitiveDataKind[] | null;
+  } | null;
   from: { kind: "environment"; name: string } | { kind: "sub-agent" } | null;
   refusedIn: "slack" | "telegram" | "artifact" | "unknown" | "schedule" | null;
   timesToday: number;
@@ -359,12 +366,13 @@ export function rowWaits(view: OwnerRequestView): boolean {
   return view.status === "pending" && view.refusedIn === null;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether a row still offers a rule button: a network or web-search request that expired or that the gate refused at once, and that the owner neither answered nor dismissed.
+// UNIT_BOUNDARY_DESCRIPTION: whether a row still offers a rule button: a network or web-search request that expired or that the gate refused at once, and that the owner neither answered nor dismissed. A search whose query was flagged offers none, since no rule answers such a search.
 export function rowOffersRule(row: CardRow): boolean {
   return (
     !row.dismissed &&
     row.view.status !== "resolved" &&
     (row.view.kind === "ext_authz" || row.view.kind === "web_search") &&
+    !row.view.search?.flagged &&
     !rowWaits(row.view)
   );
 }
@@ -556,7 +564,12 @@ function searchRuleButtons(input: {
   views: readonly OwnerRequestView[];
   dismiss: boolean;
 }) {
-  const ids = input.views.map((view) => view.id);
+  const ruled = input.views.filter((view) => !view.search?.flagged);
+  const dismiss = input.dismiss
+    ? [dismissButton(input.views.map((view) => view.id))]
+    : [];
+  if (ruled.length === 0) return dismiss;
+  const ids = ruled.map((view) => view.id);
   const agent = input.views[0]?.agentName ?? "the agent";
   return [
     button({
@@ -575,7 +588,7 @@ function searchRuleButtons(input: {
         danger: true,
       }),
     }),
-    ...(input.dismiss ? [dismissButton(ids)] : []),
+    ...dismiss,
   ];
 }
 
@@ -644,14 +657,18 @@ function turnWaitText(
 
 function followUpLines(view: OwnerRequestView): string[] {
   const followUps = view.search?.followUps ?? 0;
-  return followUps > 0
-    ? [
-        `If you allow it, the search can also run up to ${String(followUps)} more queries that the model writes after it reads the first results.`,
-      ]
-    : [];
+  const flagged = view.search?.flagged;
+  return [
+    ...(flagged ? [flaggedQueryNote(flagged)] : []),
+    ...(followUps > 0
+      ? [
+          `If you allow it, the search can also run up to ${String(followUps)} more queries that the model writes after it reads the first results.`,
+        ]
+      : []),
+  ];
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the row of one network request or web search on a turn card. While it waits: the request without its query string as the title, the query string or the search under it as plain text cut at about 200 characters, the sub-agent or Environment it came from, who waits for it, and the web's verdicts for its type. Without the turn card's threads, as in the approvals list, it shows the expiry instead of who waits. A row whose request expired or was refused at once offers only the rule buttons. When a cut hides part of the request or its query, the row says so once.
+// UNIT_BOUNDARY_DESCRIPTION: the row of one network request or web search on a turn card. While it waits: the request without its query string as the title, the query string or the search under it as plain text cut at about 200 characters, the sub-agent or Environment it came from, who waits for it, and the web's verdicts for its type. Without the turn card's threads, as in the approvals list, it shows the expiry instead of who waits. A row whose request expired or was refused at once offers only the rule buttons. A search whose query was flagged says which kinds of data it looks like it holds, and never offers a rule button. When a cut hides part of the request or its query, the row says so once.
 export function networkRow(
   row: CardRow,
   appUrl: string,
@@ -665,6 +682,9 @@ export function networkRow(
       { type: "section", text: plainText(line.text) },
       ...contextOf([
         view.refusedIn ? REFUSED_IN[view.refusedIn] : outcomeLine(row),
+        ...(view.search?.flagged
+          ? [flaggedQueryLine(view.search.flagged)]
+          : []),
         ...cutNote(line),
       ]),
       {
@@ -782,10 +802,21 @@ export function hostRow(
     ...infoContext(
       [
         `${String(timesToday)} ${timesToday === 1 ? "time" : "times"} today`,
-        ...(search && waiting.length > 0 ? followUpLines(first) : []),
+        ...(search && waiting.length > 0
+          ? followUpLines(
+              waiting.find((row) => row.view.search?.flagged)?.view ?? first,
+            )
+          : []),
         ...(from ? [from] : []),
         ...(waiting.length === 0
-          ? [refused ? REFUSED_IN[refused] : outcomeLine(open.at(-1)!)]
+          ? [
+              refused ? REFUSED_IN[refused] : outcomeLine(open.at(-1)!),
+              ...open
+                .map((row) => row.view.search?.flagged)
+                .filter((flagged) => flagged != null)
+                .slice(0, 1)
+                .map(flaggedQueryLine),
+            ]
           : []),
         ...cutNote(title, shownCut ?? null),
       ],
@@ -1473,7 +1504,7 @@ export function closedCard(input: {
   kind: OwnerCardKind;
   agentName: string;
   appUrl: string;
-  why: "unlinked" | "cards-off";
+  why: "unlinked" | "cards-off" | "disconnected";
 }): { text: string; blocks: SlackBlock[] } {
   const header =
     input.kind === "turn"
@@ -1482,7 +1513,9 @@ export function closedCard(input: {
   const line =
     input.why === "unlinked"
       ? "Slack was unlinked: answer in the app"
-      : "You turned cards off: answer in the app";
+      : input.why === "disconnected"
+        ? "This DM was disconnected: answer in the app"
+        : "You turned cards off: answer in the app";
   return {
     text: line,
     blocks: [

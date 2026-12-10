@@ -22,9 +22,10 @@ inputs:
 runs:
   using: composite
   steps:
-    # Maven on every full install, in an entry of its own: its one download
-    # host, archive.apache.org, stalls for minutes at a time, and each stall
-    # failed a whole build. arm64 has no tool cache below, and x64's misses on
+    # Maven on every full install, in an entry of its own: its download host,
+    # once archive.apache.org and now Maven Central (see url_replacements in
+    # .mise/config.toml), can stall for minutes, and each stall failed a whole
+    # build. arm64 has no tool cache below, and x64's misses on
     # every mise.lock change. Keyed by the maven version mise.lock pins and by
     # this file, which pins mise, whose install layout the entry holds; per
     # arch. A change to this file falls back on the same maven version's older

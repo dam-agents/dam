@@ -1,42 +1,23 @@
 import { z } from "zod";
+import { isPermission, type Permission } from "../access/index.js";
 
-export const AGENT_SCOPES = [
-  "agents:read",
-  "agents:operate",
-  "agents:manage",
-] as const;
-
-export const CREDENTIAL_SCOPES = [
-  "credentials:read",
-  "credentials:manage",
-] as const;
-
-export const SATELLITE_SCOPES = ["satellites:serve"] as const;
-
-export const ALL_SCOPES = [
-  ...AGENT_SCOPES,
-  ...CREDENTIAL_SCOPES,
-  ...SATELLITE_SCOPES,
-] as const;
-
-export const scopeSchema = z.enum(ALL_SCOPES);
-
-const agentBindingSchema = z.union([
-  z.literal("*"),
-  z
-    .array(z.string().min(1))
-    .min(1)
-    .max(256)
-    .transform((arr) => Array.from(new Set(arr))),
-]);
+/* UNIT_BOUNDARY_DESCRIPTION: a list of permission names a key is made with: each a name of the one permission table, each once. Which of them a key may hold is the service's to decide, against the key's principal. */
+const permissionListSchema = z
+  .array(
+    z.custom<Permission>(
+      (name) => typeof name === "string" && isPermission(name),
+      { message: "not a permission" },
+    ),
+  )
+  .transform((names) => [...new Set(names)].sort());
 
 export const apiKeyCreateInputSchema = z.object({
   name: z.string().min(1).max(100),
-  scopes: z
-    .array(scopeSchema)
-    .min(1)
-    .transform((arr) => Array.from(new Set(arr))),
-  agentIds: agentBindingSchema.default("*"),
+  scopes: permissionListSchema.refine((names) => names.length > 0, {
+    message: "a key holds at least one permission",
+  }),
+  agentId: z.string().min(1).optional(),
+  subAgentScopes: permissionListSchema.optional(),
   expiresAt: z.string().datetime().nullable().optional(),
 });
 

@@ -20,6 +20,8 @@ import {
   libraryArtifacts as artifactsTable,
   libraryArtifactVersions as versionsTable,
   libraryArtifactViewers as viewersTable,
+  libraryArtifactPieces as piecesTable,
+  libraryArtifactSnapshots as snapshotsTable,
 } from "db";
 
 export interface ArtifactRow {
@@ -43,6 +45,18 @@ export interface ArtifactRow {
   viewCount: number;
   createdAt: Date;
   updatedAt: Date;
+}
+
+function snapshotPieceRefs(pieces: unknown): string[] {
+  if (!Array.isArray(pieces)) return [];
+  return pieces.flatMap((p: unknown) =>
+    p &&
+    typeof p === "object" &&
+    "storageRef" in p &&
+    typeof p.storageRef === "string"
+      ? [p.storageRef]
+      : [],
+  );
 }
 
 export interface FolderRow {
@@ -112,7 +126,6 @@ export interface ArtifactLibraryRepository {
   ): Promise<ArtifactRow>;
   getArtifact(id: string, owner: string): Promise<ArtifactRow | null>;
   getArtifactBySlug(slug: string): Promise<ArtifactRow | null>;
-  getAgentOf(id: string): Promise<{ agentId: string | null } | null>;
   listArtifacts(query: ArtifactListQuery): Promise<ArtifactRow[]>;
   listSharedInFolder(folderId: string): Promise<ArtifactRow[]>;
   countSharedInFolder(folderId: string): Promise<number>;
@@ -124,7 +137,11 @@ export interface ArtifactLibraryRepository {
   deleteArtifactWithVersions(
     id: string,
     owner: string,
-  ): Promise<{ artifact: ArtifactRow; versions: VersionRow[] } | null>;
+  ): Promise<{
+    artifact: ArtifactRow;
+    versions: VersionRow[];
+    dataRefs: string[];
+  } | null>;
   incrementViewCount(id: string): Promise<void>;
   attributeVersion(row: {
     artifactId: string;
@@ -208,6 +225,27 @@ async function lockFolderFor(
   return other ? { outcome: "holds-others" } : null;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: whose an artifact is, read by its id alone, for the enforcement point's question which resource a call on it acts on: the account it is in, and the Agent it belongs to, or none for an artifact of the owner's own. Null for an artifact that does not exist. Nothing else of the artifact is read. */
+export function createArtifactOwnerLookup(db: Db): {
+  getById(
+    id: string,
+  ): Promise<{ owner: string; agentId: string | null } | null>;
+} {
+  return {
+    async getById(id) {
+      const [row] = await db
+        .select({
+          owner: artifactsTable.owner,
+          agentId: artifactsTable.agentId,
+        })
+        .from(artifactsTable)
+        .where(eq(artifactsTable.id, id))
+        .limit(1);
+      return row ?? null;
+    },
+  };
+}
+
 export function createArtifactLibraryRepository(
   db: Db,
 ): ArtifactLibraryRepository {
@@ -272,15 +310,6 @@ export function createArtifactLibraryRepository(
         .select(artifactColumns)
         .from(artifactsTable)
         .where(and(eq(artifactsTable.id, id), eq(artifactsTable.owner, owner)))
-        .limit(1);
-      return row ?? null;
-    },
-
-    async getAgentOf(id) {
-      const [row] = await db
-        .select({ agentId: artifactsTable.agentId })
-        .from(artifactsTable)
-        .where(eq(artifactsTable.id, id))
         .limit(1);
       return row ?? null;
     },
@@ -369,11 +398,26 @@ export function createArtifactLibraryRepository(
           .delete(versionsTable)
           .where(eq(versionsTable.artifactId, id))
           .returning();
+        const pieces = await tx
+          .delete(piecesTable)
+          .where(eq(piecesTable.artifactId, id))
+          .returning({ storageRef: piecesTable.storageRef });
+        const snapshots = await tx
+          .delete(snapshotsTable)
+          .where(eq(snapshotsTable.artifactId, id))
+          .returning({ pieces: snapshotsTable.pieces });
         const [artifact] = await tx
           .delete(artifactsTable)
           .where(eq(artifactsTable.id, id))
           .returning(artifactColumns);
-        return { artifact: artifact!, versions };
+        return {
+          artifact: artifact!,
+          versions,
+          dataRefs: [
+            ...pieces.map((p) => p.storageRef),
+            ...snapshots.flatMap((s) => snapshotPieceRefs(s.pieces)),
+          ],
+        };
       });
     },
 

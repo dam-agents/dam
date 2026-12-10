@@ -56,7 +56,9 @@ func preflightCluster(extra ...runtime.Object) []runtime.Object {
 }
 
 func runPreflight(cfg *config.Config, objects ...runtime.Object) vmPreflightResult {
-	r := NewAgentReconciler(fake.NewSimpleClientset(objects...), newFakeDynamic(), cfg)
+	client := fake.NewSimpleClientset(objects...)
+	dyn := newFakeDynamic()
+	r := NewAgentReconciler(client, dyn, newFakeMetadata(client, dyn), cfg)
 	return r.vmPreflight(context.Background())
 }
 

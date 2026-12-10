@@ -13,8 +13,8 @@ export function SandboxSkillsSection({ agent }: { agent: AgentView }) {
         agentState={agent.state}
         readOnly={!operable}
         comingUp={comingUp}
-        managesLibrary={holds(agent.access, "skillSources")}
-        canPublish={holds(agent.access, "skillPublish")}
+        managesLibrary={holds(agent.access, "skills:manage")}
+        canPublish={holds(agent.access, "skillPublish:manage")}
       />
     </section>
   );

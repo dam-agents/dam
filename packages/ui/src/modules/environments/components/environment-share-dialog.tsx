@@ -11,6 +11,7 @@ import { emitToast } from "@/lib/toast";
 
 import { useStore } from "../../../store.js";
 import { useAgent } from "../../agents/api/queries.js";
+import { editorsOf } from "../../agents/lib/agent-editors.js";
 import { ViewerListEditor } from "../../artifacts/components/viewer-list-editor.js";
 import { sameViewers } from "../../artifacts/lib/viewer-allowlist.js";
 import { useSetEnvironmentMembers } from "../api/mutations.js";
@@ -106,7 +107,7 @@ export function EnvironmentShareDialog({
             <p className="text-sm text-foreground">
               {sharedThroughAgent({
                 agentName,
-                editorCount: agent?.access.editors.length ?? 0,
+                editorCount: agent ? editorsOf(agent.access).length : 0,
                 agentMemberCount: environment.agentMemberCount,
               })}
             </p>

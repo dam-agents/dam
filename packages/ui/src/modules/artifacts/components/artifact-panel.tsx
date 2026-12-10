@@ -5,10 +5,13 @@ import { DockedPanelHeader } from "@/components/docked-panel-header";
 import { Button } from "@/components/ui/button";
 import { LoadFailed, PanelMessage } from "@/components/ui/empty-state";
 
+import { queryClient } from "../../../query-client.js";
 import { useStore } from "../../../store.js";
+import { trpc } from "../../../trpc.js";
 import {
   useArtifact,
   useArtifactContent,
+  useArtifactPageState,
   useArtifactPreview,
   useArtifactVersions,
 } from "../api/queries.js";
@@ -17,8 +20,9 @@ import { useArtifactSessionPrompt } from "../hooks/use-artifact-session-prompt.j
 import { useConfirmDeleteArtifact } from "../hooks/use-confirm-delete-artifact.js";
 import { useStartArtifactSession } from "../hooks/use-start-artifact-session.js";
 import {
+  canSendArtifactChatPrompt,
   canStartArtifactSession,
-  canUseArtifactBridge,
+  canUseArtifactAgentApi,
 } from "../lib/artifact-bridge.js";
 import { isEditableArtifact } from "../lib/editable.js";
 import { isRenderedKind } from "../lib/kinds.js";
@@ -112,21 +116,38 @@ export function ArtifactPanel({
   const startSession = useStartArtifactSession(artifact);
   const confirmDelete = useConfirmDeleteArtifact();
 
-  const bridgeOpen = canUseArtifactBridge(artifact, agentId, shownVersion);
+  const pageState = useArtifactPageState(
+    artifact?.interactive ? artifact.id : null,
+  );
+  const agentGone =
+    pageState.data !== undefined &&
+    pageState.data !== null &&
+    pageState.data.agent !== "live" &&
+    shownVersion === artifact?.version;
+  const chatPromptOpen =
+    !agentGone && canSendArtifactChatPrompt(artifact, agentId, shownVersion);
+  const agentApiOpen =
+    !agentGone && canUseArtifactAgentApi(artifact, shownVersion);
+  useEffect(() => {
+    void queryClient.invalidateQueries({
+      queryKey: trpc.artifactLibrary.preview.queryKey(),
+    });
+  }, [agentGone]);
   const sessionPrompt = useArtifactSessionPrompt(
     canStartArtifactSession(artifact, shownVersion) ? artifact?.id : undefined,
   );
   const frame =
     artifact && preview.data ? (
       <DeferredFrame
-        key={`${artifact.id}@${shownVersion}`}
+        key={`${artifact.id}@${shownVersion}${agentGone ? ":snapshot" : ""}`}
         html={preview.data}
         title={artifact.title}
         className="h-full w-full bg-white"
         deferMs={0}
-        onSendPrompt={bridgeOpen ? onSendPrompt : undefined}
+        onSendPrompt={chatPromptOpen ? onSendPrompt : undefined}
         onNewSessionPrompt={sessionPrompt}
-        agentApiArtifactId={bridgeOpen ? artifact.id : undefined}
+        agentApiArtifactId={agentApiOpen ? artifact.id : undefined}
+        pageDataArtifactId={artifact.interactive ? artifact.id : undefined}
       />
     ) : null;
   const frameFallback = (
@@ -222,7 +243,24 @@ export function ArtifactPanel({
             Artifact not found — it may have been deleted.
           </PanelMessage>
         ) : showFrame ? (
-          (frame ?? frameFallback)
+          agentGone && pageState.data ? (
+            <div className="flex h-full flex-col">
+              <p
+                role="status"
+                className="shrink-0 border-b border-border bg-warning-light px-4 py-2 text-xs"
+              >
+                Snapshot
+                {pageState.data.snapshotTakenAt
+                  ? ` · as of ${new Date(pageState.data.snapshotTakenAt).toLocaleString()}`
+                  : ""}{" "}
+                · not live · its agent is {pageState.data.agent}. Everyone, you
+                included, sees this snapshot until the agent is back.
+              </p>
+              <div className="min-h-0 flex-1">{frame ?? frameFallback}</div>
+            </div>
+          ) : (
+            (frame ?? frameFallback)
+          )
         ) : (
           <div
             className={

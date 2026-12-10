@@ -28,6 +28,7 @@ function boot(opts: {
   state: () => RuntimeEnvState;
   held?: boolean;
   status?: () => "observed" | "unavailable";
+  httpStatus?: () => number | undefined;
   now?: () => Date;
 }) {
   const { catalog, release } = catalogOn(opts);
@@ -392,6 +393,40 @@ describe("the model catalog a boot starts from", () => {
     await waking.catalog.refresh();
     await settle();
     expect(waking.world.harnessStarted()).toBe(true);
+  });
+
+  /**
+   * TEST_SCENARIO: The key was rejected before the machine slept, so the kept
+   * catalog holds no models and no reason. This boot's listing has not landed
+   * yet: what it serves is what it kept, and it holds no verdict about the key,
+   * because the owner may have replaced it since the listing that failed.
+   */
+  it("keeps no listing failure across the disk cache", async () => {
+    const cachePath = keptCatalogPath();
+    const state = stateOf(() => [IBM]);
+    const rejected = boot({
+      cachePath,
+      models: () => ["gpt-5.5"],
+      state,
+      status: () => "unavailable",
+      httpStatus: () => 401,
+    });
+    await rejected.catalog.refresh();
+    expect(rejected.catalog.providers()[0]!.listingFailure).toEqual({
+      kind: "rejected-key",
+      httpStatus: 401,
+    });
+
+    const waking = boot({
+      cachePath,
+      models: () => ["gpt-5.5"],
+      state,
+      held: true,
+    });
+    expect(waking.catalog.providers()[0]!.listingFailure).toBeUndefined();
+    expect(waking.catalog.providers()[0]!.entries).toEqual([]);
+    const kept = readFileSync(cachePath, "utf8");
+    expect(kept).not.toContain("listingFailure");
   });
 
   /**

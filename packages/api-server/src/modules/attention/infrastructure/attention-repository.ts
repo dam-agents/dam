@@ -38,6 +38,7 @@ export interface AttentionRepository {
     ownerSub: string,
     keys: readonly { agentId: string; sessionId: string }[],
   ): Promise<AttentionRecordRow[]>;
+  listForOwnerTree(ownerSub: string): Promise<AttentionRecordRow[]>;
   upsertRecord(row: AttentionRecordRow): Promise<void>;
   listDismissals(userSub: string): Promise<DismissalRow[]>;
   ownedSessionKeys(ownerSub: string): Promise<Set<string>>;
@@ -87,6 +88,8 @@ function toRecord(row: RawRecord): AttentionRecordRow {
     activityAt: row.activityAt,
     seenAt: row.seenAt,
     working: row.working,
+    failed: row.failed,
+    promptedAt: row.promptedAt,
     startedBySub: row.startedBySub,
     startedByEmail: row.startedByEmail,
   };
@@ -186,6 +189,14 @@ export function createAttentionRepository(db: Db): AttentionRepository {
       return rows.map(toRecord);
     },
 
+    async listForOwnerTree(ownerSub) {
+      const rows = await db
+        .select()
+        .from(attentionRecords)
+        .where(eq(attentionRecords.ownerSub, ownerSub));
+      return rows.map(toRecord);
+    },
+
     async upsertRecord(row) {
       await db
         .insert(attentionRecords)
@@ -204,6 +215,8 @@ export function createAttentionRepository(db: Db): AttentionRepository {
             activityAt: row.activityAt,
             seenAt: row.seenAt,
             working: row.working,
+            failed: row.failed,
+            promptedAt: row.promptedAt,
             startedBySub: row.startedBySub ?? null,
             startedByEmail: row.startedByEmail ?? null,
             capturedAt: new Date(),

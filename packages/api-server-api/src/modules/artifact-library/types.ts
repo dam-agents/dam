@@ -1,6 +1,12 @@
 import type { z } from "zod";
 import type { SessionChoiceSlots } from "../harness-config/types.js";
 import type {
+  ArtifactPageState,
+  PageDataListResult,
+  PageDataPiece,
+  PageDataReadResult,
+} from "./page-data.js";
+import type {
   artifactCallAgentApiInputSchema,
   artifactPromptChoiceInputSchema,
   artifactCallAgentApiResultSchema,
@@ -128,6 +134,12 @@ export interface ArtifactLibraryService {
   getContent(id: string, version?: number): Promise<ArtifactContent | null>;
   getPreviewHtml(id: string, version?: number): Promise<string | null>;
   listVersions(id: string): Promise<ArtifactVersionInfo[]>;
+  listPageData(id: string, prefix?: string): Promise<PageDataPiece[]>;
+  readPiece(id: string, name: string): Promise<PageDataReadResult>;
+  listPieceNames(id: string, prefix?: string): Promise<PageDataListResult>;
+  getSnapshotCheckHtml(id: string): Promise<string | null>;
+  refreshSnapshot(id: string): Promise<void>;
+  pageState(id: string): Promise<ArtifactPageState | null>;
   create(
     input: ArtifactCreateInput,
     attribution?: {

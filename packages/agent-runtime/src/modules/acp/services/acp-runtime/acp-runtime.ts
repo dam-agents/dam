@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
+import { match } from "ts-pattern";
 import { z } from "zod";
 import {
   MODEL_REFUSED_BY_HARNESS_REASON,
@@ -201,6 +202,7 @@ export interface AcpRuntime {
   status(): AcpRuntimeStatus;
   isSessionRunning(sessionId: string): boolean;
   hasSessionWork(sessionId: string): boolean;
+  markTurnFailed(sessionId: string): void;
   toolCallsOpen(sessionId: string): boolean;
   harnessBusy(sessionId: string): boolean;
   sessionFrames(sessionId: string): {
@@ -272,7 +274,6 @@ export interface AcpRuntimeDeps {
   runResults?: RunResultStore;
   sessionMcpServers?: (ref: string) => unknown[];
   onReportableTurnEnded?: (report: ReportableTurn) => void;
-  isTerminalSessionActive?: (sessionId: string) => boolean;
   onArtifactTouch: (touch: ArtifactTouch) => void;
   onSubAgentSpawn?: (spawn: SubAgentSpawn) => void;
   onToolActivity?: (activity: ToolActivity) => void;
@@ -447,8 +448,10 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   };
 
   const autonomousTurns = createAutonomousTurns({
-    onStarted: (sessionId, turnId) =>
-      announceTurnStart(sessionId, undefined, undefined, turnId),
+    onStarted: (sessionId, turnId) => {
+      deps.sessionMetadata?.clearFailed(sessionId);
+      announceTurnStart(sessionId, undefined, undefined, turnId);
+    },
     onEnded: (sessionId, turnId) =>
       transcript.append(
         sessionId,
@@ -487,6 +490,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     }),
     log: (msg) => deps.log?.(msg),
   });
+
+  function markTurnFailed(sessionId: string): void {
+    if (promptScheduler.hasTurnInFlight(sessionId)) return;
+    deps.sessionMetadata?.markFailed(sessionId);
+  }
 
   function finishHeldRun(sessionId: string): void {
     const held = heldRuns.get(sessionId);
@@ -584,6 +592,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         echoId,
       );
       announceTurnStart(sessionId, sender, promptId ?? undefined, turnId);
+      deps.sessionMetadata?.clearFailed(sessionId);
       if (sender !== undefined) recordSender(sessionId, echoId, sender);
       deps.activeTurns.record(
         sessionId,
@@ -643,11 +652,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     },
     onTurnInterrupted: (sessionId, turn) => {
       turnSenders.delete(sessionId);
-      if (harnessGone)
+      if (harnessGone) {
         deps.onTurnOutcome?.(sessionId, {
           stopReason: null,
           error: `${harnessGone} mid-turn`,
         });
+        markTurnFailed(sessionId);
+      }
       const unstoredPrompt = processExiting
         ? undefined
         : deps.activeTurns.promptOf(sessionId);
@@ -685,6 +696,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           stopReason: null,
           error: `${harnessGone} before it took the prompt`,
         });
+      const harnessRefused = match(cause)
+        .with("harness-refused", () => true)
+        .with("session-forgotten", "scheduler-cleared", () => false)
+        .exhaustive(() => false);
+      if (harnessGone || harnessRefused) markTurnFailed(sessionId);
     },
   });
 
@@ -728,8 +744,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   });
 
   const sessionIsRunning = (sessionId: string): boolean =>
-    promptScheduler.hasTurnInFlight(sessionId) ||
-    (deps.isTerminalSessionActive?.(sessionId) ?? false);
+    promptScheduler.hasTurnInFlight(sessionId);
 
   const transcript =
     deps.transcript ??
@@ -1330,11 +1345,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         ...heldRuns.keys(),
         ...harnessActivity.busySessions(),
       ])) {
-        if (harnessGone && !promptScheduler.hasTurnInFlight(sessionId))
+        if (harnessGone && !promptScheduler.hasTurnInFlight(sessionId)) {
           deps.onTurnOutcome?.(sessionId, {
             stopReason: null,
             error: `${harnessGone} in its Autonomous Turn`,
           });
+          markTurnFailed(sessionId);
+        }
         dropHarnessWork(sessionId);
       }
     heldRuns.clear();
@@ -2866,6 +2883,15 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
                       .filter(Boolean)
                       .join(": "),
             });
+          const promptWaitsForReload =
+            lost && promptScheduler.listing(sid).length > 0;
+          if (
+            turnEnded &&
+            (lost || error !== undefined) &&
+            !promptWaitsForReload &&
+            !interruptSteers.clientCancelled(sid)
+          )
+            markTurnFailed(sid);
           if (turnEnded) promptScheduler.startNext(sid);
           maybeCloseIdleSession(sid);
         }
@@ -3584,6 +3610,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     hasSessionWork(sessionId) {
       return promptScheduler.hasWork(sessionId);
     },
+
+    markTurnFailed,
 
     isSessionRunning(sessionId) {
       return sessionIsRunning(sessionId);

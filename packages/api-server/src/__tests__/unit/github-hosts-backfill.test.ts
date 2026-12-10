@@ -119,6 +119,7 @@ function backfillWorld(
     fanOut: {
       project: async () => {},
       publish: async () => {},
+      relist: async () => {},
       apply: async (input) =>
         void delivered.push({
           agentId: input.agentId,

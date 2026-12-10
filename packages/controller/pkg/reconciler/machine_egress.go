@@ -14,7 +14,7 @@ import (
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
 )
 
-// UNIT_BOUNDARY_DESCRIPTION: transparent egress for a vm Agent's machine. Everything in a machine — the harness, docker containers and builds, k3s pods, a platform nested inside — reaches the network through its gateway without proxy settings: the runner points smolvm's relay of every guest DNS query at the gateway's resolver, which answers every name with the gateway's own address, and the gateway accepts TLS routed by SNI and plain HTTP routed by Host on the ordinary ports. The DNS answer grants nothing: a connection lands in the same chains a CONNECT does, where every chain that dials a host of the agent's choosing checks egress first, so a never-approved host is held for approval exactly as through the proxy. The resolver never forwards or recurses, so no query name leaves the gateway, and a denied host is never resolved anywhere. Container Agents keep the explicit proxy only.
+// UNIT_BOUNDARY_DESCRIPTION: transparent egress for a vm Agent's machine. Everything in a machine — the harness, docker containers and builds, k3s pods, a platform nested inside — reaches the network through its gateway without proxy settings: the runner points smolvm's relay of every guest DNS query at the gateway's resolver, which answers every name with the gateway's own address, and the gateway accepts TLS routed by SNI and plain HTTP routed by Host on the ordinary ports. The DNS answer grants nothing: a connection lands in the same chains a CONNECT does, where every chain that dials a host of the agent's choosing checks egress first, so a never-approved host is held for approval exactly as through the proxy. The resolver never forwards or recurses, so no query name the machine sends leaves the gateway. The gateway's forward proxy looks up the server name of a connection when it arrives, before the check, and dials it only once the check allows. Container Agents keep the explicit proxy only.
 const (
 	gatewayMachineDNSPort  = 10053
 	machineDNSCorefileKey  = "Corefile"
@@ -145,7 +145,7 @@ func machineGatewayServicePorts(cfg *config.Config) []corev1.ServicePort {
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the gateway pod port the machine's DNS arrives at, after the Service has mapped it — TLS and HTTP arrive on the proxy port, which both policies already admit. NetworkPolicy is evaluated against pod ports rather than Service ports, so the gateway's ingress policy and its runner's egress policy name exactly this beside the proxy port.
+// UNIT_BOUNDARY_DESCRIPTION: the gateway pod port the machine's DNS arrives at, after the Service has mapped it — TLS and HTTP arrive on the proxy port, which both policies already admit. NetworkPolicy is evaluated against pod ports rather than Service ports, so the gateway's NetworkPolicy and its runner's egress policy name exactly this beside the proxy port.
 func machineGatewayPolicyPorts() []networkingv1.NetworkPolicyPort {
 	tcp, udp := corev1.ProtocolTCP, corev1.ProtocolUDP
 	dns := intstr.FromInt(gatewayMachineDNSPort)

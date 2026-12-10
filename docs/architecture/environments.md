@@ -1,6 +1,6 @@
 # Environments
 
-Last verified: 2026-12-02
+Last verified: 2026-12-09
 
 An **Environment** is a sandbox an Agent creates and controls to run software for other people and agents to open, typically one pull request's build.
 The Agent that creates it is its **Owning Agent**.
@@ -23,7 +23,7 @@ So an Environment runs on its owner's [VM runner](vm-runner.md), and the rest of
 
 It is created with nothing that would let it act as its Owning Agent:
 
-- **No harness.** Its runtime starts no chat harness and refuses chat and terminal connections.
+- **No harness.** Its runtime starts no chat harness and refuses chat connections.
 - **No connections** and no default model provider, unless the Owning Agent creates it with its own.
   It may take all of them, kept in step, or the ones it names, copied once.
 - **The platform's default image**, with Docker, k3s and openrc.
@@ -76,7 +76,7 @@ It relays HTTP and WebSocket to the Environment's runtime, which forwards to tha
 
 Who may open an Environment:
 
-- its owner and the Owning Agent's [Agent Editors](agent-editors.md);
+- its owner and the Owning Agent's [Agent Editors](agent-editors.md), by their role on that Agent, which the [access decision](access.md) answers for `environments:read`;
 - the agent's **Agent Environment Members**, who open every Environment of that agent;
 - the Environment's own **Environment Members**, who open that one alone.
 

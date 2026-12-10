@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
-import type { ApiContext, LiveEvent } from "api-server-api";
+import { KEY_PERMISSIONS, type LiveEvent } from "api-server-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 
@@ -17,6 +17,13 @@ import { createTrpcHttpRoutes } from "../../apps/api-server/trpc/http.js";
 import { createTrpcWsEndpoint } from "../../apps/api-server/trpc/ws.js";
 import type { ApiVariables } from "../../apps/api-server/deps.js";
 import { createLiveEventsService } from "../../modules/live-events/services/live-events-service.js";
+import {
+  callerContext,
+  userKeyCaller,
+  verified,
+  noAccessChanges,
+  worldEnforcement,
+} from "../helpers/caller-context.js";
 
 const servers: Server[] = [];
 const sockets: WebSocket[] = [];
@@ -39,17 +46,7 @@ function apiKey() {
       ? { ok: false, kind: "unauthorized" }
       : {
           ok: true,
-          principal: {
-            user: {
-              sub: "owner-1",
-              preferredUsername: "owner-1",
-              scopes: ["agents:read", "agents:operate"],
-              agentIds: "*",
-              keyId: "key-1",
-            },
-            azp: "",
-            roles: [],
-          },
+          principal: verified(userKeyCaller(KEY_PERMISSIONS), ""),
         };
   return { key, authenticate };
 }
@@ -99,7 +96,8 @@ describe("API key revocation and open streams", () => {
     app.route(
       "/api/trpc",
       createTrpcHttpRoutes({
-        composeApiContext: async (user) => ({ user, liveEvents }) as ApiContext,
+        composeApiContext: async (caller) =>
+          callerContext({ liveEvents }, caller),
       }),
     );
     const port = await listen(
@@ -142,12 +140,11 @@ describe("API key revocation and open streams", () => {
     const endpoint = createTrpcWsEndpoint({
       authenticate,
       surfaceAttribution: attribution,
-      composeApiContext: async (user) =>
-        ({
-          user,
-          liveEvents,
-          terms: { isAccepted: async () => true },
-        }) as unknown as ApiContext,
+      composeApiContext: async (caller) =>
+        callerContext(
+          { liveEvents, terms: { isAccepted: async () => true } },
+          caller,
+        ),
     });
     const server = createServer();
     server.on("upgrade", (req, socket, head) =>
@@ -177,7 +174,7 @@ describe("API key revocation and open streams", () => {
     expect(await closed).toBe(4401);
   });
 
-  // TEST_SCENARIO: A terminal or ACP relay is admitted once on upgrade with an API key, and the key is revoked. The relay socket must be cut on the next key re-check.
+  // TEST_SCENARIO: An ACP relay is admitted once on upgrade with an API key, and the key is revoked. The relay socket must be cut on the next key re-check.
   it("cuts an agent relay socket once its key is revoked", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const { key, authenticate } = apiKey();
@@ -185,8 +182,8 @@ describe("API key revocation and open streams", () => {
     const route = relayRoute(
       createRelayAdmission({
         authenticate,
-        standingOf: async () => ({ role: "owner" }),
-        editorSockets: { track: () => {}, close: () => {} },
+        ...worldEnforcement("owner-1"),
+        accessChanges: noAccessChanges,
         isTermsAccepted: async () => true,
         surfaceAttribution: attribution,
       }),
@@ -194,8 +191,8 @@ describe("API key revocation and open streams", () => {
         handleUpgrade: (req, socket, head) =>
           wss.handleUpgrade(req, socket, head, () => {}),
       },
-      "terminal",
-      "terminal",
+      "acp",
+      "sessions:manage",
     );
     const server = createServer();
     server.on("upgrade", (req, socket, head) => {
@@ -205,7 +202,7 @@ describe("API key revocation and open streams", () => {
     const port = await listen(server);
 
     const ws = await openSocket(
-      `ws://127.0.0.1:${port}/api/agents/agent-1/terminal?token=pk_x&passive=1`,
+      `ws://127.0.0.1:${port}/api/agents/agent-1/acp?token=pk_x&passive=1`,
     );
     const closed = closeOf(ws);
 

@@ -3,8 +3,8 @@ name: CI/CD
 # One run per event. This file decides what each event's run does and passes
 # it on as inputs; build.yml (mise check and the images, then the dev chart
 # and the security scan) and e2e.yml (the smoke suite's two jobs) read the inputs
-# and never the event. On main, build.yml hands what the run published to
-# security.yml, which scans the lockfiles and, in the nightly run, the images.
+# and never the event. In the nightly run and a dispatch on main, build.yml
+# hands what the run published to security.yml, which scans it.
 # A tag's release publishes from here.
 #
 # Steps that repeat across jobs live in .github/actions: setup-mise (mise and
@@ -37,6 +37,10 @@ jobs:
       contents: read
       # security.yml's summary issues.
       issues: write
+      # build.yml's check-test and build-images rotate their objects cache
+      # entry through the REST API before their save replaces it; a called
+      # workflow cannot hold more than this job grants.
+      actions: write
     uses: $/.github/workflows/build.yml
     with:
       verify: ${{ github.event_name == 'pull_request' }}

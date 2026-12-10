@@ -1,5 +1,6 @@
 // UNIT_BOUNDARY_DESCRIPTION: the fakes and helpers every topic file here shares: a runtime with no hypervisor, one server over it in a directory of its own, and the stand-ins a test needs for a node, a registry, a claim and a VMM.
 use super::*;
+pub(super) use rustix::process::{kill_process, Pid, Signal, WaitId, WaitIdOptions, WaitOptions};
 
 // UNIT_BOUNDARY_DESCRIPTION: what one update asked of the fake runtime: the image it moved the machine to, if any, and the allowlist and disk size it wrote.
 #[derive(Debug, Clone, PartialEq)]
@@ -13,6 +14,8 @@ pub(super) struct Updated {
 #[derive(Default)]
 pub(super) struct Fake {
     pub(super) states: Mutex<HashMap<String, State>>,
+    // UNIT_BOUNDARY_DESCRIPTION: the cache root the server reads entries under, which is what says whether the record's path is the cache's.
+    pub(super) image_dir: PathBuf,
     pub(super) calls: Mutex<Vec<String>>,
     pub(super) created: Mutex<HashMap<String, (String, ImageLaunch)>>,
     pub(super) images: Mutex<HashMap<String, String>>,
@@ -22,6 +25,9 @@ pub(super) struct Fake {
     start_held: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     start_release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     pub(super) stop_delay: Mutex<Duration>,
+    // UNIT_BOUNDARY_DESCRIPTION: the stop counterpart of the start gate: the next stop reports it is inside and waits for the test to let it go.
+    stop_held: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    stop_release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     pub(super) delete_delay: Mutex<Duration>,
     pub(super) fail_start_once: Mutex<Option<String>>,
     // UNIT_BOUNDARY_DESCRIPTION: a signal the VMM of the next start dies by, which that start returns as the kill the runtime read, as the real one does when its boot monitor reaps the child.
@@ -32,6 +38,8 @@ pub(super) struct Fake {
     // UNIT_BOUNDARY_DESCRIPTION: the start time this runtime persists for a machine's VMM, which is what a loader record is judged against after that VMM is gone.
     pub(super) vmm_start_times: Mutex<HashMap<String, u64>>,
     pub(super) booted_mib: Mutex<Vec<i32>>,
+    // UNIT_BOUNDARY_DESCRIPTION: the digest each start was given, which is the one its launch-record check verifies against the tree the record names.
+    pub(super) started_digest: Mutex<Vec<Option<String>>>,
     pub(super) start_sizes: Mutex<Vec<i32>>,
     pub(super) console: Mutex<String>,
     // UNIT_BOUNDARY_DESCRIPTION: the file this fake writes a machine's kernel log to, which a test fills with platform-init's marks; None for a runtime that keeps no log.
@@ -53,6 +61,14 @@ pub(super) struct Fake {
 }
 
 impl Fake {
+    // UNIT_BOUNDARY_DESCRIPTION: the path a machine's record names, or nothing for a machine of a registry reference.
+    fn image_path_of(&self, id: &str) -> Option<PathBuf> {
+        locked(&self.images)
+            .get(id)
+            .map(PathBuf::from)
+            .filter(|image| image.is_absolute())
+    }
+
     pub(super) fn calls(&self) -> Vec<String> {
         locked(&self.calls).clone()
     }
@@ -74,6 +90,14 @@ impl Fake {
         let (release, released) = std::sync::mpsc::channel();
         *locked(&self.start_held) = Some(held);
         *locked(&self.start_release) = Some(released);
+        (held_at, release)
+    }
+
+    pub(super) fn hold_stop(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (held, held_at) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        *locked(&self.stop_held) = Some(held);
+        *locked(&self.stop_release) = Some(released);
         (held_at, release)
     }
 
@@ -168,9 +192,17 @@ impl Runtime for Fake {
         Ok(())
     }
 
-    fn start(&self, id: &str, boot_mib: i32, memory_mib: i32) -> anyhow::Result<()> {
+    fn start(
+        &self,
+        id: &str,
+        boot_mib: i32,
+        memory_mib: i32,
+        digest: Option<&str>,
+        _record_dir: Option<&Path>,
+    ) -> anyhow::Result<()> {
         self.record(format!("start {id}"));
         locked(&self.booted_mib).push(boot_mib);
+        locked(&self.started_digest).push(digest.map(str::to_string));
         locked(&self.start_sizes).push(memory_mib);
         std::thread::sleep(*locked(&self.start_delay));
         if let Some(held) = locked(&self.start_held).take() {
@@ -185,8 +217,10 @@ impl Runtime for Fake {
         if let Some(signal) = locked(&self.start_killed).take() {
             let mut vmm = stand_in_vmm();
             let pid = i32::try_from(vmm.id()).unwrap();
-            // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-            unsafe { libc::kill(pid, signal) };
+            let _ = kill_process(
+                Pid::from_raw(pid).unwrap(),
+                Signal::from_named_raw(signal).unwrap(),
+            );
             let ended = vmm.wait().expect("the VMM is waited on");
             return Err(
                 anyhow::anyhow!("the machine died before its guest answered").context(
@@ -217,8 +251,10 @@ impl Runtime for Fake {
             let mut vmm = stand_in_vmm();
             let pid = i32::try_from(vmm.id()).unwrap();
             locked(&self.vmm_pids).insert(id.to_string(), pid);
-            // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-            unsafe { libc::kill(pid, signal) };
+            let _ = kill_process(
+                Pid::from_raw(pid).unwrap(),
+                Signal::from_named_raw(signal).unwrap(),
+            );
             let ended = vmm.wait().expect("the VMM is waited on");
             let signal = ended.signal().unwrap_or(signal);
             self.keep_signal(pid, signal);
@@ -234,6 +270,12 @@ impl Runtime for Fake {
 
     fn stop(&self, id: &str) -> anyhow::Result<()> {
         std::thread::sleep(*locked(&self.stop_delay));
+        if let Some(held) = locked(&self.stop_held).take() {
+            let _ = held.send(());
+            if let Some(release) = locked(&self.stop_release).take() {
+                let _ = release.recv();
+            }
+        }
         self.record(format!("stop {id}"));
         locked(&self.states).insert(id.to_string(), State::Stopped);
         Ok(())
@@ -246,16 +288,32 @@ impl Runtime for Fake {
         Ok(())
     }
 
-    fn image_present(&self, id: &str) -> anyhow::Result<bool> {
-        let Some(image) = locked(&self.images).get(id).map(PathBuf::from) else {
-            return Ok(true);
+    // UNIT_BOUNDARY_DESCRIPTION: the path the record names, as the real runtime reads it from its own record.
+    fn image_path(&self, id: &str) -> anyhow::Result<Option<PathBuf>> {
+        Ok(self.image_path_of(id))
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: what the real runtime answers from the record's path and the cache's layout: a path that is not there is gone, and a cache entry without its launch record is incomplete.
+    fn image_tree(&self, id: &str) -> anyhow::Result<Option<ImageTree>> {
+        let Some(image) = self.image_path_of(id) else {
+            return Ok(None);
         };
-        if !image.is_absolute() {
-            return Ok(true);
-        }
         match fs::metadata(&image) {
-            Ok(_) => Ok(true),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Ok(found) if !found.is_dir() => Ok(Some(ImageTree::Gone)),
+            Ok(_) => {
+                let Some((entry, digest)) = crate::cache::entry_of(&image, &self.image_dir)? else {
+                    return Ok(Some(ImageTree::Whole(image)));
+                };
+                match crate::launch::read_launch(&entry) {
+                    Ok(Some(_)) => Ok(Some(ImageTree::Whole(image))),
+                    Ok(None) => Ok(Some(ImageTree::Incomplete {
+                        tree: image,
+                        digest,
+                    })),
+                    Err(e) => Err(e),
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(ImageTree::Gone)),
             Err(e) => Err(anyhow::Error::from(e)
                 .context(format!("looking up the image tree {}", image.display()))),
         }
@@ -318,12 +376,13 @@ pub(super) fn node_cache_in(dir: &Path, budget: i64) -> Arc<dyn Images> {
 // UNIT_BOUNDARY_DESCRIPTION: how long a test waits for the work it watches before it calls that work stuck: one resolve of the image, the boot, the health dial after it and a second action all fit inside it. That work is real — a resolve runs the fake crane four times, and every run spawns processes and unpacks a tree — and its cost belongs to the host, not the runner: on this suite a create resolves in about 0.4 s with 4 test threads, and in 3 s, with a tail past 10 s, with 64. Only a failing test reaches the deadline.
 pub(super) const ACTION_DEADLINE: Duration = Duration::from_secs(30);
 
-// UNIT_BOUNDARY_DESCRIPTION: one server on a fake runtime, in a directory of its own. The name is short for the same reason as testdir's: the node cache's socket sits in it.
+// UNIT_BOUNDARY_DESCRIPTION: one server on a fake runtime, in a directory of its own, removed when the test ends. The name is short for the same reason as testdir's: the node cache's socket sits in it.
 pub(super) struct Harness {
     pub(super) dir: PathBuf,
     pub(super) fake: Arc<Fake>,
     pub(super) server: Arc<Server>,
     pub(super) base: u16,
+    _dir: Arc<crate::testdir::TempDir>,
 }
 
 impl Harness {
@@ -339,9 +398,8 @@ impl Harness {
     }
 
     pub(super) fn with(name: &str, tune: impl FnOnce(&mut Config)) -> Self {
-        let dir = std::env::temp_dir().join(format!("vmr-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let owned = Arc::new(crate::testdir::TempDir::new(name));
+        let dir = owned.path().to_path_buf();
         crate::testdir::exec_script(&dir.join("crane"), FAKE_CRANE);
         let init = dir.join("platform-init");
         fs::write(&init, "#!/bin/sh\nexec \"$@\"\n").unwrap();
@@ -369,13 +427,28 @@ impl Harness {
         };
         tune(&mut config);
         in_process_cache(&mut config, &dir);
-        let fake = Arc::new(Fake::default());
+        let fake = Arc::new(Fake {
+            image_dir: dir.join("images"),
+            ..Fake::default()
+        });
         let server = Server::start(config, fake.clone()).unwrap();
         Self {
             dir,
             fake,
             server,
             base,
+            _dir: owned,
+        }
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: a second runner started on this harness's directories, fake runtime and ports, as the loader starts the next release while the machines stay.
+    pub(super) fn starting(&self, config: Config) -> Harness {
+        Harness {
+            dir: self.dir.clone(),
+            fake: self.fake.clone(),
+            server: Server::start(config, self.fake.clone()).unwrap(),
+            base: self.base,
+            _dir: self._dir.clone(),
         }
     }
 
@@ -401,12 +474,7 @@ impl Harness {
         };
         tune(&mut config);
         in_process_cache(&mut config, &self.dir);
-        Harness {
-            dir: self.dir.clone(),
-            fake: self.fake.clone(),
-            server: Server::start(config, self.fake.clone()).unwrap(),
-            base: self.base,
-        }
+        self.starting(config)
     }
     // UNIT_BOUNDARY_DESCRIPTION: the cache entry a machine boots from, by the digest it recorded.
     pub(super) fn entry(&self, id: &str) -> PathBuf {
@@ -530,7 +598,6 @@ impl Harness {
 impl Drop for Harness {
     fn drop(&mut self) {
         self.server.forwarder.unpublish_all();
-        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -604,24 +671,9 @@ pub(super) fn spec(running: bool) -> MachineSpec {
         revision: "r1".into(),
         running,
         pull_auths: Vec::new(),
-        migration: None,
-        expect_seed: None,
         nested_virtualization: false,
         admit_mib: 0,
     }
-}
-
-pub(super) fn expecting(running: bool, seed: &SeedResult) -> MachineSpec {
-    MachineSpec {
-        expect_seed: Some(seed.clone()),
-        ..spec(running)
-    }
-}
-
-pub(super) fn upload(h: &Harness, id: &str, body: &[u8]) -> SeedResult {
-    let mut seeding = h.server.claim_seed(id, None).unwrap();
-    seeding.write(body).unwrap();
-    seeding.commit().unwrap()
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: binds a published port on loopback, retrying for a few seconds while the closed runner's listener lets go of it.
@@ -770,27 +822,27 @@ pub(super) fn stand_in_vmm() -> std::process::Child {
         .expect("a process to stand in for a VMM")
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the kernel kills a machine's stand-in VMM, and its signal goes where the runtime keeps one it reaped itself, which is the death a boot or a grow reads: the kill is of this test's own child.
+pub(super) fn killed_by_the_kernel(h: &Harness, vmm: &mut std::process::Child) {
+    let pid = i32::try_from(vmm.id()).unwrap();
+    let _ = kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
+    let ended = vmm.wait().expect("the VMM is waited on");
+    h.fake.keep_signal(pid, ended.signal().unwrap());
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: waits, within `ACTION_DEADLINE`, for the child to end without taking its status, so the reaper's own read is the one that collects it. The wait blocks until the child ends, so it runs off this thread and the deadline bounds it here.
 pub(super) fn wait_ended_without_reaping(pid: i32) {
     let (ended, was_ended) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        // SAFETY: waitid(2) writes only into `info`, and WNOWAIT leaves the status for the next reader.
-        let waited = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                u32::try_from(pid).unwrap(),
-                &raw mut info,
-                libc::WEXITED | libc::WNOWAIT,
-            )
-        };
-        let _ = ended.send(waited);
+        // UNIT_BOUNDARY_DESCRIPTION: WNOWAIT leaves the status for the next reader.
+        let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        let waited = rustix::process::waitid(WaitId::Pid(Pid::from_raw(pid).unwrap()), options);
+        let _ = ended.send(waited.is_ok());
     });
-    assert_eq!(
+    assert!(
         was_ended
             .recv_timeout(ACTION_DEADLINE)
             .expect("the VMM was never ended"),
-        0,
         "the VMM was never ended"
     );
 }
@@ -812,8 +864,10 @@ pub(super) fn kill_vmm(h: &Harness, id: &str, signal: libc::c_int) -> MachineSta
     let mut vmm = stand_in_vmm();
     let pid = i32::try_from(vmm.id()).unwrap();
     h.fake.set_vmm(id, pid);
-    // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-    unsafe { libc::kill(pid, signal) };
+    let _ = kill_process(
+        Pid::from_raw(pid).unwrap(),
+        Signal::from_named_raw(signal).unwrap(),
+    );
     let deadline = Instant::now() + ACTION_DEADLINE;
     let status = loop {
         h.server.reap_killed();
@@ -822,14 +876,10 @@ pub(super) fn kill_vmm(h: &Harness, id: &str, signal: libc::c_int) -> MachineSta
             break status;
         }
         if Instant::now() >= deadline {
-            let mut st = 0;
-            // SAFETY: WNOHANG never blocks and the status word is a valid local.
-            let reaped = unsafe { libc::waitpid(pid, &mut st, libc::WNOHANG) };
-            // SAFETY: kill(2) takes no pointers.
-            let alive = unsafe { libc::kill(pid, 0) };
+            let reaped = rustix::process::waitpid(Pid::from_raw(pid), WaitOptions::NOHANG);
+            let alive = rustix::process::test_kill_process(Pid::from_raw(pid).unwrap());
             panic!(
-                "{id}: the kill was never reported: {status:?} waitpid={reaped} alive={alive} errno={:?}",
-                std::io::Error::last_os_error()
+                "{id}: the kill was never reported: {status:?} waitpid={reaped:?} alive={alive:?}"
             );
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -845,4 +895,11 @@ pub(super) fn counted(cgroup: &Path, kills: u64) {
         format!("low 0\nhigh 0\nmax 4\noom {kills}\noom_kill {kills}\noom_group_kill 0\n"),
     )
     .unwrap();
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a cgroup of a test's own carrying that count, which a real one holds and only root may make: the runner reads it as the cgroup its machines run in.
+pub(super) fn cgroup(name: &str, kills: u64) -> crate::testdir::TempDir {
+    let cgroup = crate::testdir::TempDir::new(name);
+    counted(&cgroup, kills);
+    cgroup
 }

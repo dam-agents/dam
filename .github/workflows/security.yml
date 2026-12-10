@@ -1,15 +1,12 @@
 name: Security
 
-# Scans the lockfiles a run on main built from; in the nightly run and a
-# dispatch, which rebuild every image, it also scans the images the run
-# published and the third-party images the chart runs. It keeps one summary
-# issue open while any finding stands, and only writes that issue from a run
-# that scanned the images: a push leaves it as it is. build.yml calls it on
-# every push to main and in the nightly run, after the merges, and on a push
-# after its mirrored tags are copied, so every image list-third-party names
-# exists. The nightly run also checks the base image pins. The github context
-# is the calling run's. setup-mise is referenced as `./` for the reason cd.yml
-# gives.
+# Scans the lockfiles, the source code, the images the run published and the
+# third-party images the chart runs, and keeps one summary issue open while any
+# finding stands. build.yml calls it in the nightly run and a dispatch on main
+# only, the runs that rebuild every image, after the merges: a push to main
+# scans nothing. The nightly run also checks the base image pins. The github
+# context is the calling run's. setup-mise is referenced as `./` for the reason
+# cd.yml gives.
 
 on:
   workflow_call:
@@ -18,13 +15,6 @@ on:
         description: >-
           Every image of this commit is published: no job that builds or
           merges images failed.
-        type: boolean
-        required: true
-      scan-images:
-        description: >-
-          Scan the images too: the nightly run or a dispatch, which rebuild
-          every image. A push to main scans the lockfiles alone, and leaves
-          the summary issue as it is.
         type: boolean
         required: true
     secrets:
@@ -209,19 +199,21 @@ jobs:
         with:
           name: findings-npm-audit
 
-  mend-sca:
-    name: Mend SCA
+  # Mend SCA scans the dependencies and Mend SAST (`mend code`) the source code.
+  # Both share the login and the safety net below, and upload one findings-mend.
+  mend:
+    name: Mend
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 15
+    # A full scan took 17 min on a 12-core Mac; a 4-core runner is slower.
+    timeout-minutes: 120
     env:
       MEND_URL: https://ibmets.whitesourcesoftware.com
       MEND_EMAIL: eal_apm0047897service_user@ibm.com
       MEND_USER_KEY: ${{ secrets.MEND_USER_KEY }}
       MEND_ORGNAME: Enterprise Applications
       MEND_PRODUCTNAME: EAL_APM0047897
-      MEND_PROJECTNAME: platform-sca
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -240,14 +232,16 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Runs `mend "$@"` into $results, or ends the step.
           # --no-deps: the scan reads the sources, not the pnpm workspace.
           # The CLI prints its errors to stdout, so a failure shows the captured
           # output instead of dropping it.
-          rc=0
-          results=$(mise x --no-deps http:mend -- mend dep --dir . \
-            --scope "${MEND_ORGNAME}//${MEND_PRODUCTNAME}//${MEND_PROJECTNAME}" \
-            --update --format json --non-interactive) || rc=$?
-          if [ "$rc" -ne 0 ]; then
+          mend_scan() {
+            local rc=0 message
+            results=$(mise x --no-deps http:mend -- mend "$@" --non-interactive) || rc=$?
+            # `mend code` exits 9 when a finding trips one of the tenant's
+            # workflows (e.g. Crypto_Fix, Quantum_Track): a finished scan.
+            if [ "$rc" -eq 0 ] || { [ "$1" = code ] && [ "$rc" -eq 9 ]; }; then return; fi
             message=$(printf '%s' "$results" | sed 's/\x1b\[[0-9;]*m//g' | tr '\n' ' ')
             # The tenant refuses the scan user's login since 2026-11-14 (#6654),
             # and says so. Tolerated for that message alone, and only while
@@ -260,11 +254,13 @@ jobs:
               echo "login_refused=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            echo "::error::Mend CLI exited $rc, so this is not a scan result: $message"
+            echo "::error::mend $1 exited $rc, so this is not a scan result: $message"
             exit "$rc"
-          fi
+          }
 
-          out=$(echo "$results" | jq '
+          mend_scan dep --dir . --update --format json \
+            --scope "${MEND_ORGNAME}//${MEND_PRODUCTNAME}//platform-sca"
+          sca=$(echo "$results" | jq '
             [.. | objects | select(.vulnerabilities) |
               .name as $lib | .vulnerabilities[] |
               { id: .name, url: .url, severity: .severity,
@@ -272,21 +268,48 @@ jobs:
                 fixed: (.topFix.fixResolution // "") }]
             | unique_by(.id + "|" + .pkg)
           ')
-          printf '%s\n' "${out:-[]}" > findings.json
-          echo "::notice::Mend SCA: $(jq length findings.json) finding(s)"
+          echo "::notice::Mend SCA: $(jq length <<<"$sca") finding(s)"
+
+          # --report writes mend-sast.sarif once the tenant has the results.
+          mend_scan code --dir . --report --formats sarif --filename mend-sast \
+            --scope "${MEND_ORGNAME}//${MEND_PRODUCTNAME}//platform-sast"
+          # Mend's SARIF names each result's rule by ruleId, its file by uri and
+          # line, and its severity in properties; a rule's CWE is one of its tags.
+          if ! sast=$(jq -e '
+            if (.runs | type) != "array" or (.runs | length) == 0
+              or any(.runs[]; (.results | type) != "array" or any(.invocations[]?; .executionSuccessful == false))
+            then error("not a complete scan") else . end
+            | [ .runs[]
+                | (.tool.driver.rules // []) as $rules
+                | .results[]
+                | .ruleId as $id
+                | (first($rules[] | select(.id == $id)) // {}) as $rule
+                | ($rule.properties.tags // [] | map(select(startswith("external/cwe/cwe-")) | ltrimstr("external/cwe/cwe-")) | first) as $cwe
+                | .locations[0].physicalLocation as $at
+                | { id: ((if $cwe then "CWE-\($cwe): " else "" end) + ($rule.shortDescription.text // $id)),
+                    url: ($rule.helpUri // (if $cwe then "https://cwe.mitre.org/data/definitions/\($cwe).html" else "" end)),
+                    severity: (.properties.severity // .level // "unknown" | tostring),
+                    scope: "Mend SAST",
+                    pkg: "\($at.artifactLocation.uri):\($at.region.startLine)",
+                    fixed: "" } ]
+            | unique_by(.id + "|" + .pkg)
+          ' mend-sast.sarif); then
+            echo "::error::mend-sast.sarif is missing or is not a complete SARIF scan, so this is not a scan result"
+            exit 1
+          fi
+          echo "::notice::Mend SAST: $(jq length <<<"$sast") finding(s)"
+
+          jq -s add <(printf '%s' "$sca") <(printf '%s' "$sast") > findings.json
       # Skipped when the login was refused: there is no findings.json to upload,
       # and the missing artifact is what leaves the summary issue as it is
       # (#6654). The upload fails on a scan step that left no file any other way.
       - if: ${{ !cancelled() && steps.scan.outputs.login_refused != 'true' }}
         uses: ./.github/actions/report-findings # zizmor: ignore[self-repository]
         with:
-          name: findings-mend-sca
+          name: findings-mend
 
   trivy-images:
     name: image:resolve list-components, list-third-party
-    # The image list costs a job of its own, so only a run that scans them
-    # builds it.
-    if: inputs.scan-images
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -322,7 +345,7 @@ jobs:
     # Otherwise some of the commit's images carry no tag, and scanning the
     # rest would read as those images being clean. The summary issue then
     # stays as it is. The third-party images wait for the next nightly run too.
-    if: ${{ inputs.scan-images && inputs.images-published }}
+    if: ${{ inputs.images-published }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -477,7 +500,7 @@ jobs:
 
   manage-security-issues:
     name: File security issues
-    needs: [go-vuln, cargo-audit, npm-audit, mend-sca, container-scan]
+    needs: [go-vuln, cargo-audit, npm-audit, mend, container-scan]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     permissions:
@@ -496,9 +519,12 @@ jobs:
       - uses: ./.github/actions/setup-mise # zizmor: ignore[self-repository]
         with:
           install_args: usage
-      - name: Reconcile summary issue
+      # The issue shows counts and the Critical and High rows: every row once
+      # passed GitHub's 65536-char body cap and was cut. The full list is an
+      # artifact the issue links, kept 30 days.
+      - name: Collect findings
+        id: collect
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SCANNERS: ${{ toJSON(needs) }}
         run: |
           set -euo pipefail
@@ -511,12 +537,12 @@ jobs:
           fi
           skipped=$(jq -r '[to_entries[] | select(.value.result == "skipped") | .key] | join(", ")' <<<"$SCANNERS")
           if [ -n "$skipped" ]; then
-            echo "::notice::scanner(s) skipped: $skipped; only a run where every scanner finished (the nightly run or a dispatch, which scan the images) updates the summary issue"
+            echo "::notice::scanner(s) skipped: $skipped; only a run where every scanner finished updates the summary issue"
             exit 0
           fi
 
           # An artifact is what says a scanner ran: a job reports success while
-          # the scan behind it never happened, as mend-sca does while the login
+          # the scan behind it never happened, as mend does while the login
           # is refused (#6654), so the result alone cannot tell a clean scan from
           # a missing one. The artifact is the job's name, except container-scan's.
           missing=()
@@ -537,37 +563,83 @@ jobs:
             exit 0
           fi
 
+          # One row per finding; scanner is Trivy for every image, else the scope.
+          mkdir -p full
+          jq -n '
+            { critical: 0, high: 1, medium: 2, moderate: 2, low: 3 } as $rank
+            | [ inputs as $list
+                | (input_filename | if test("/findings-trivy/") then "Trivy" else null end) as $trivy
+                | $list[] | . + { scanner: ($trivy // .scope) } ]
+            | unique_by([.id, .scope, .pkg])
+            | sort_by([($rank[.severity | ascii_downcase] // 4), .scope, .pkg])
+          ' "${files[@]}" > full/findings.json
+          # A literal | ends a table cell even inside backticks (pnpm's `|| ` ranges).
+          jq -r '
+            def cell: gsub("[|]"; "\\|");
+            ([ "| CVE | Severity | Image / source | Package | Fixed in |",
+               "| --- | --- | --- | --- | --- |" ]
+             + map("| [\(.id)](\(.url)) | \(.severity | ascii_upcase) | \(.scope) | `\(.pkg | cell)` | `\(if .fixed == "" then "—" else .fixed | cell end)` |"))
+            | join("\n")
+          ' full/findings.json > full/findings.md
+          count=$(jq length full/findings.json)
+          echo "::notice::$count finding(s) across all scanners"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+      - id: full
+        if: ${{ steps.collect.outputs.count > 0 }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-findings
+          path: full/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Reconcile summary issue
+        if: ${{ steps.collect.outputs.count != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COUNT: ${{ steps.collect.outputs.count }}
+          FULL_URL: ${{ steps.full.outputs.artifact-url }}
+        run: |
+          set -euo pipefail
           title="Security vulnerabilities (automated scan)"
 
-          count=$(jq -s 'add // [] | unique_by([.id, .scope, .pkg]) | length' "${files[@]}")
-          echo "::notice::$count finding(s) across all scanners"
-
-          if [ "$count" -eq 0 ]; then
+          if [ "$COUNT" -eq 0 ]; then
             .mise/tasks/github/issue-upsert --title "$title" \
               --close-comment "All vulnerabilities resolved — no findings in the latest scan."
             exit 0
           fi
 
-          body=$(jq -s -r --arg run "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" '
-            { critical: 0, high: 1, medium: 2, moderate: 2, low: 3 } as $rank
-            | add // []
-            | unique_by([.id, .scope, .pkg])
-            | sort_by([($rank[.severity | ascii_downcase] // 4), .scope, .pkg])
-            | ([ "Open vulnerabilities found by the scheduled scanners (\(length) total).",
+          body=$(jq -r --arg run "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --arg full "$FULL_URL" '
+            def cell: gsub("[|]"; "\\|");
+            def level: (.severity | ascii_downcase) as $s
+              | if $s == "critical" then "Critical" elif $s == "high" then "High"
+                elif $s == "medium" or $s == "moderate" then "Medium" elif $s == "low" then "Low" else "Other" end;
+            ["Critical", "High", "Medium", "Low", "Other"] as $levels
+            | map(. + { level: level }) as $all
+            | ([ "Open vulnerabilities found by the scheduled scanners (\($all | length) total).",
                  "This issue is regenerated by the nightly run and a dispatch, which scan the images — last update: [run](\($run)).",
+                 "It lists the Critical and High findings; [the full list](\($full)) (findings.md, findings.json) is kept 30 days.",
                  "",
-                 "| CVE | Severity | Image / source | Package | Fixed in |",
-                 "| --- | --- | --- | --- | --- |" ]
-               + map("| [\(.id)](\(.url)) | \(.severity | ascii_upcase) | \(.scope) | `\(.pkg)` | `\(if .fixed == "" then "—" else .fixed end)` |")
+                 "| Scanner | " + ($levels | join(" | ")) + " |",
+                 "| --- |" + ($levels | map(" ---: |") | join("")) ]
+               + ($all | group_by(.scanner) | map(. as $rows
+                   | "| \(.[0].scanner) | " + ($levels | map(. as $l | $rows | map(select(.level == $l)) | length | tostring) | join(" | ")) + " |"))
+               + [ "",
+                   "| CVE | Severity | Image / source | Package | Fixed in |",
+                   "| --- | --- | --- | --- | --- |" ]
+               # One row per CVE and package, naming every image that has it:
+               # one row per image passes the cap again (898 rows in 2026-12).
+               + ($all | map(select(.level == "Critical" or .level == "High"))
+                   | group_by([.level, .id, .pkg, .fixed])
+                   | map("| [\(.[0].id)](\(.[0].url)) | \(.[0].severity | ascii_upcase) | \(map(.scope) | unique | join(", ")) | `\(.[0].pkg | cell)` | `\(if .[0].fixed == "" then "—" else .[0].fixed | cell end)` |"))
                + [ "",
                    "---",
                    "See [docs/security/supply-chain.md](../blob/main/docs/security/supply-chain.md) for the remediation flow." ])
             | join("\n")
-          ' "${files[@]}")
+          ' full/findings.json)
 
-          # GitHub caps issue bodies at 65536 chars; a too-long body 422s the API call
+          # GitHub caps issue bodies at 65536 chars; a too-long body 422s the API call.
           if [ "${#body}" -gt 65000 ]; then
-            body="${body:0:65000}"$'\n\n---\n**Truncated** — full findings in the workflow run artifacts.'
+            body="${body:0:65000}"$'\n\n---\n**Truncated** — every finding is in [the full list]('"$FULL_URL"').'
           fi
 
           body_file="$(mktemp)"

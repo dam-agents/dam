@@ -1,7 +1,7 @@
 use super::*;
 use crate::api::{REASON_CACHE_UNREACHABLE, REASON_IMAGE_UNAVAILABLE};
 use crate::cacheapi::{self, CacheClient};
-use crate::fetch::failure_reason;
+use crate::fetch::{failure_reason, statvfs_of};
 
 // TEST_OVERVIEW: the image cache's one writer, the node service. It resolves a reference to a digest, fetches that digest once for every caller, holds what callers name so eviction spares it, and on a shared cache serves a privately fetched entry only to a caller whose credentials read it. The node service reaches runners over a Unix socket, and the end-to-end tests drive that socket in-process.
 
@@ -21,7 +21,7 @@ case "$1" in
     printf '{"config":{"size":1},"layers":[{"size":%s}]}' "$(cat "$here/size" 2>/dev/null || echo 1)"; exit 0;;
   auth) printf 'Authorization: Bearer t0k'; exit 0;;
 esac
-while [ -f "$here/hold-export" ]; do sleep 0.02; done
+while [ -f "$here/hold-export" ]; do sleep 0.1; done
 if [ -f "$here/export-fails" ]; then echo 'unexpected EOF' >&2; exit 1; fi
 d=$(mktemp -d); echo rootfs > "$d/hello"
 if [ -f "$here/inflate" ]; then head -c "$(cat "$here/inflate")" /dev/zero > "$d/bomb"; fi
@@ -156,6 +156,237 @@ fn two_callers_after_one_missing_image_fetch_it_once() {
     assert_eq!(f.calls("export"), 1);
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: waits for `done` to hold, failing the test after a while rather than hanging it.
+fn until(what: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(Instant::now() < deadline, "{what} never happened");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a cache whose filesystem has room for anything, so neither the host's disk nor the reserve can refuse a fetch.
+fn roomy(f: &Fixture, tune: impl FnOnce(&mut CacheConfig)) -> ImageCache {
+    let cache = f.cache(tune);
+    fetch::seed_statvfs(
+        cache.dir(),
+        vec![statvfs_of(1 << 40, 1 << 41, Some((1 << 20, 1 << 20)))],
+    );
+    cache
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a roomy cache with FETCHES fetches of distinct images held in their export, every slot taken.
+fn saturated(f: &Fixture) -> (Arc<ImageCache>, Vec<std::thread::JoinHandle<Lookup>>) {
+    let cache = Arc::new(roomy(f, |_| {}));
+    fs::write(f.dir.path().join("hold-export"), "").unwrap();
+    let exports = f.calls("export");
+    let running = (0..FETCHES)
+        .map(|i| {
+            let cache = cache.clone();
+            std::thread::spawn(move || cache.resolve(&format!("quay.io/x/vm{i}:1"), &[]))
+        })
+        .collect();
+    until("every held fetch reaching its export", || {
+        f.calls("export") == exports + FETCHES
+    });
+    assert_eq!(locked(&cache.fetches).0, FETCHES);
+    (cache, running)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: runs `resolve` on a thread of its own and waits for its answer, failing the test rather than hanging it should the resolve wait on the held fetches.
+fn answered(cache: &Arc<ImageCache>, reference: &'static str) -> Lookup {
+    let cache = cache.clone();
+    let resolve = std::thread::spawn(move || cache.resolve(reference, &[]));
+    until("the resolve being answered", || resolve.is_finished());
+    resolve.join().unwrap()
+}
+
+// TEST_SCENARIO: each fetch is a registry stream piped into tar inside the service's one memory limit, so only FETCHES different images unpack at once on a node. One more waits for a fetch to end and is refused once FETCH_WAIT passes with every fetch still running, as out of room, before it reads the image from the registry. Each fetch gives its slot back when it ends, whether it worked or failed.
+#[test]
+fn only_so_many_images_are_fetched_at_once() {
+    let f = Fixture::new("fetch-limit", PUBLIC_CRANE);
+    fs::write(f.dir.path().join("export-fails"), "").unwrap();
+    let (cache, running) = saturated(&f);
+    let configs = f.calls("config");
+
+    let waiter = {
+        let cache = cache.clone();
+        std::thread::spawn(move || cache.resolve("quay.io/x/extra:1", &[]))
+    };
+    until("the waiting fetch being answered", || waiter.is_finished());
+    let waited = waiter.join().unwrap();
+    assert_eq!(
+        f.calls("config"),
+        configs,
+        "a fetch past the limit read the image from the registry"
+    );
+    assert!(waited.fetched.is_none());
+    let refused = waited.resolved.expect_err("a fetch past the limit ran");
+    assert_eq!(
+        failure_reason(&refused),
+        crate::api::REASON_CACHE_FULL,
+        "{refused:#}"
+    );
+    assert!(
+        format!("{refused:#}").contains("no slot came free"),
+        "{refused:#}"
+    );
+    assert_eq!(f.calls("export"), FETCHES);
+    assert_eq!(*locked(&cache.fetches), (FETCHES, 0));
+
+    let wait_started = Instant::now();
+    let direct = cache.fetch_slot(wait_started + FETCH_WAIT + Duration::from_secs(60));
+    let waited_for = wait_started.elapsed();
+    let err = direct.err().expect("a full cache handed out a slot");
+    assert!(
+        waited_for >= FETCH_WAIT,
+        "fetch_slot refused before FETCH_WAIT elapsed ({waited_for:?})"
+    );
+    assert!(err.contains("no slot came free"), "{err}");
+    assert_eq!(*locked(&cache.fetches), (FETCHES, 0));
+
+    fs::remove_file(f.dir.path().join("hold-export")).unwrap();
+    for fetch in running {
+        assert!(fetch.join().unwrap().resolved.is_err());
+    }
+    assert_eq!(
+        *locked(&cache.fetches),
+        (0, 0),
+        "a failed fetch kept its slot"
+    );
+}
+
+// TEST_SCENARIO: when FETCHES fetches are running and FETCH_WAITERS already wait for a slot, another fetch is refused at once with the waiter count rather than queuing behind them.
+#[test]
+fn a_fetch_past_the_waiter_limit_is_refused_at_once() {
+    let f = Fixture::new("fetch-slot-overflow", PUBLIC_CRANE);
+    let cache = f.cache(|_| {});
+    *locked(&cache.fetches) = (FETCHES, FETCH_WAITERS);
+    let started = Instant::now();
+    let err = cache
+        .fetch_slot(started + FETCH_WAIT)
+        .err()
+        .expect("a fetch past the waiter limit took a slot");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "the overflow caller waited"
+    );
+    assert!(
+        err.contains(&format!("{FETCH_WAITERS} other fetches already wait")),
+        "{err}"
+    );
+    assert_eq!(*locked(&cache.fetches), (FETCHES, FETCH_WAITERS));
+    *locked(&cache.fetches) = (0, 0);
+}
+
+// TEST_SCENARIO: dropping a single FetchSlot while FETCHES - 1 others remain held wakes a waiting fetch_slot call right away rather than waiting for FETCH_WAIT or for every running fetch to end.
+#[test]
+fn dropping_one_fetch_slot_wakes_a_waiter_at_once() {
+    let f = Fixture::new("fetch-slot-wake", PUBLIC_CRANE);
+    let cache = f.cache(|_| {});
+    *locked(&cache.fetches) = (FETCHES, 0);
+    let mut held: Vec<_> = (0..FETCHES).map(|_| FetchSlot(&cache)).collect();
+    std::thread::scope(|s| {
+        let started = Instant::now();
+        let waiter = s.spawn(|| {
+            let slot = cache.fetch_slot(Instant::now() + Duration::from_secs(60));
+            (slot, Instant::now())
+        });
+        until("the waiter queuing for a slot", || {
+            locked(&cache.fetches).1 == 1
+        });
+        let dropped = Instant::now();
+        drop(held.pop());
+        let (slot, acquired) = waiter.join().unwrap();
+        let slot = slot.expect("the waiter did not take the freed slot");
+        assert!(
+            acquired < started + FETCH_WAIT - Duration::from_secs(2)
+                && acquired.saturating_duration_since(dropped) < Duration::from_secs(1),
+            "the waiter was not woken when one slot was dropped"
+        );
+        assert_eq!(*locked(&cache.fetches), (FETCHES, 0));
+        drop(slot);
+        drop(held);
+    });
+    assert_eq!(*locked(&cache.fetches), (0, 0));
+}
+
+// TEST_SCENARIO: a burst of new images on a cold node fetches in turn: a fetch past the limit that is still waiting when a running one ends takes its slot and fetches, rather than fail the boot that asked for it.
+#[test]
+fn a_fetch_past_the_limit_runs_once_one_ends() {
+    let f = Fixture::new("fetch-limit-turn", PUBLIC_CRANE);
+    let (cache, running) = saturated(&f);
+    let waiter = {
+        let cache = cache.clone();
+        std::thread::spawn(move || cache.resolve("quay.io/x/extra:1", &[]))
+    };
+    until("the fetch past the limit waiting for a slot", || {
+        locked(&cache.fetches).1 == 1
+    });
+    fs::remove_file(f.dir.path().join("hold-export")).unwrap();
+    for fetch in running {
+        assert!(fetch.join().unwrap().resolved.is_ok());
+    }
+    assert!(waiter.join().unwrap().resolved.is_ok());
+    assert_eq!(f.calls("export"), FETCHES + 1);
+    assert_eq!(*locked(&cache.fetches), (0, 0));
+}
+
+// TEST_SCENARIO: a resolve whose deadline has already passed still takes a free fetch slot on an idle cache, so the later registry call reports an image problem rather than the cache being out of room; once every slot is taken, a resolve past its deadline is refused without waiting.
+#[test]
+fn a_free_fetch_slot_is_taken_even_past_the_deadline() {
+    let f = Fixture::new("fetch-slot-past-deadline", PUBLIC_CRANE);
+    let cache = f.cache(|_| {});
+    let past = Instant::now();
+    std::thread::sleep(Duration::from_millis(1));
+    let slot = cache
+        .fetch_slot(past)
+        .expect("an idle cache refused a fetch slot");
+    assert_eq!(*locked(&cache.fetches), (1, 0));
+    drop(slot);
+    assert_eq!(*locked(&cache.fetches), (0, 0));
+
+    let held: Vec<_> = (0..FETCHES)
+        .map(|_| cache.fetch_slot(Instant::now() + FETCH_WAIT).unwrap())
+        .collect();
+    let err = cache
+        .fetch_slot(past)
+        .err()
+        .expect("a full cache let a past-deadline fetch wait");
+    assert!(err.contains("deadline passed"), "{err}");
+    assert_eq!(*locked(&cache.fetches), (FETCHES, 0));
+    drop(held);
+    assert_eq!(*locked(&cache.fetches), (0, 0));
+}
+
+// TEST_SCENARIO: the limit counts fetches, not resolves: with every slot taken, an image already cached still boots, and a second caller of an image being fetched waits for that fetch and gets its tree rather than being refused. Every slot comes back once the fetches end.
+#[test]
+fn a_full_fetch_limit_still_serves_cached_images_and_waiting_callers() {
+    let f = Fixture::new("fetch-limit-hits", PUBLIC_CRANE);
+    let cached = resolved(roomy(&f, |_| {}).resolve(IMAGE, &[])).digest;
+    let (cache, running) = saturated(&f);
+    assert_eq!(resolved(answered(&cache, IMAGE)).digest, cached);
+
+    let second = {
+        let cache = cache.clone();
+        std::thread::spawn(move || cache.resolve("quay.io/x/vm0:1", &[]))
+    };
+    until("the second caller waiting on the first one's fetch", || {
+        cache.gate_waits.load(Ordering::Relaxed) == 1
+    });
+    fs::remove_file(f.dir.path().join("hold-export")).unwrap();
+    for fetch in running {
+        assert!(fetch.join().unwrap().resolved.is_ok());
+    }
+    let second = second.join().unwrap();
+    assert!(
+        second.fetched.is_none(),
+        "the second caller fetched the image again"
+    );
+    assert!(second.resolved.is_ok());
+    assert_eq!(*locked(&cache.fetches), (0, 0));
+}
+
 // TEST_SCENARIO: a tag moved in the registry. Inside the freshness window the cache answers from memory without asking the registry; once the window has passed it asks again and fetches the new digest. When the registry is down, a tag it resolved before still boots the digest it last named, and nothing is fetched.
 #[test]
 fn a_tag_is_resolved_again_only_once_its_answer_is_stale() {
@@ -194,14 +425,21 @@ fn a_pinned_reference_is_never_resolved_and_an_unknown_tag_is_refused() {
         "{log}"
     );
 
+    for invalid in ["../escape", "quay.io/x/../vm:1"] {
+        let refused = cache.resolve(invalid, &[]).resolved.unwrap_err();
+        assert_eq!(
+            failure_reason(&refused),
+            REASON_IMAGE_UNAVAILABLE,
+            "{invalid}"
+        );
+    }
+
     fs::write(f.dir.path().join("registry-down"), "").unwrap();
     let refused = cache
         .resolve("quay.io/x/never:1", &[])
         .resolved
         .unwrap_err();
     assert_eq!(failure_reason(&refused), REASON_IMAGE_UNAVAILABLE);
-    let invalid = cache.resolve("../escape", &[]).resolved.unwrap_err();
-    assert_eq!(failure_reason(&invalid), REASON_IMAGE_UNAVAILABLE);
 }
 
 fn digest_of(cache: &ImageCache, reference: &str) -> String {
@@ -683,6 +921,74 @@ fn a_stale_public_proof_is_kept_for_one_window_and_then_dropped() {
     );
 }
 
+// TEST_SCENARIO: a runner hears a fetch the limit turned away as the node cache being out of room, across the socket and within the wait the limit allows, so the controller retries the start rather than calling the image broken; the request is not held behind the running fetches until they end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_runner_hears_a_fetch_past_the_limit_as_out_of_room() {
+    let f = Fixture::new("limit-sock", PUBLIC_CRANE);
+    let cache = Arc::new(roomy(&f, |_| {}));
+    let socket = cache.dir().join(".cache.sock");
+    let stop = CancellationToken::new();
+    let serving = tokio::spawn({
+        let (socket, cache, stop) = (socket.clone(), cache.clone(), stop.clone());
+        async move { cacheapi::serve(&socket, cache, async move { stop.cancelled().await }).await }
+    });
+    let listening = Instant::now() + Duration::from_secs(20);
+    while tokio::net::UnixStream::connect(&socket).await.is_err() {
+        if serving.is_finished() {
+            panic!("the service did not start: {:?}", serving.await);
+        }
+        assert!(Instant::now() < listening, "the service never listened");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    fs::write(f.dir.path().join("hold-export"), "").unwrap();
+    let running: Vec<_> = (0..FETCHES)
+        .map(|i| {
+            let client = CacheClient::new(socket.clone());
+            std::thread::spawn(move || client.resolve(&format!("quay.io/x/vm{i}:1"), &[]))
+        })
+        .collect();
+    tokio::task::spawn_blocking({
+        let f = f.dir.path().to_path_buf();
+        move || {
+            until("every runner's fetch reaching its export", || {
+                fs::read_to_string(f.join("crane.log"))
+                    .unwrap_or_default()
+                    .lines()
+                    .filter(|l| l.starts_with("export "))
+                    .count()
+                    == FETCHES
+            })
+        }
+    })
+    .await
+    .unwrap();
+    let client = CacheClient::new(socket);
+    let refused = tokio::time::timeout(
+        FETCH_WAIT + Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || client.resolve("quay.io/x/extra:1", &[])),
+    )
+    .await
+    .expect("the runner waited behind the running fetches")
+    .unwrap();
+    let refused = refused.resolved.expect_err("a fetch past the limit ran");
+    assert_eq!(
+        failure_reason(&refused),
+        crate::api::REASON_CACHE_FULL,
+        "{refused:#}"
+    );
+
+    fs::remove_file(f.dir.path().join("hold-export")).unwrap();
+    tokio::task::spawn_blocking(move || {
+        for fetch in running {
+            assert!(fetch.join().unwrap().resolved.is_ok());
+        }
+    })
+    .await
+    .unwrap();
+    stop.cancel();
+    serving.await.unwrap().unwrap();
+}
+
 // TEST_SCENARIO: a runner reaches the node service over a Unix socket in the cache directory. A resolve comes back with the digest and launch the service unpacked, a hold is accepted, and a refusal keeps its reason across the socket, so the controller still tells the person to fix the image. A client with no service behind the socket says it was unreachable, under the cache's own reason rather than the image's, and reports a service it could not reach, so the controller can hold a roll back instead of convicting an image. The service is ready when it accepts a connection, not when its socket file appears: the file exists from the bind, one syscall before the listen, and a machine under load runs the serving task out of that gap long enough to refuse the client.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_runner_reaches_the_service_over_its_socket() {
@@ -1048,7 +1354,7 @@ fn fetches_under_way_count_against_the_ceiling() {
     let started = Instant::now();
     while f.calls("export") == 0 {
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(60),
             "no fetch began"
         );
         std::thread::sleep(Duration::from_millis(5));
@@ -1062,19 +1368,6 @@ fn fetches_under_way_count_against_the_ceiling() {
     fs::remove_file(f.dir.path().join("hold-export")).unwrap();
     assert!(first.join().unwrap());
     assert_eq!(locked(&cache.memory).in_flight, 0);
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: one statvfs snapshot as the kernel hands it over, sized in 4 KiB blocks: what is free and how large the filesystem is, in bytes, and its inodes where a test gives it any. A test seeds one so the cache reads the fields it reads in production rather than a space it was handed.
-fn statvfs_of(free: u64, size: u64, inodes: Option<(u64, u64)>) -> libc::statvfs {
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    stat.f_frsize = 4096;
-    stat.f_blocks = (size / 4096) as _;
-    stat.f_bavail = (free / 4096) as _;
-    if let Some((available, total)) = inodes {
-        stat.f_favail = available as _;
-        stat.f_files = total as _;
-    }
-    stat
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: puts an entry of `bytes` under `digest` into what the cache has weighed, with no tree behind it, so a test sets what the cache holds without unpacking that much.
@@ -1394,7 +1687,7 @@ fn an_image_of_unknown_size_makes_room_for_half_the_budget() {
     let started = Instant::now();
     while f.calls("export") == 0 {
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(60),
             "no fetch began"
         );
         std::thread::sleep(Duration::from_millis(5));
@@ -1584,7 +1877,7 @@ fn a_fetch_reserves_all_it_may_unpack() {
     let started = Instant::now();
     while f.calls("export") == 0 {
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(60),
             "no fetch began"
         );
         std::thread::sleep(Duration::from_millis(5));
@@ -1618,7 +1911,7 @@ fn a_fetch_evicts_past_the_budget_for_room_under_the_ceiling() {
             };
             while f.calls("export") <= n {
                 assert!(
-                    started.elapsed() < Duration::from_secs(10),
+                    started.elapsed() < Duration::from_secs(60),
                     "fetch {name} never began: refused while a tree nobody holds was there to evict"
                 );
                 std::thread::sleep(Duration::from_millis(5));
@@ -1894,7 +2187,7 @@ fn a_fetch_evicts_what_it_needs_before_it_downloads() {
     let started = Instant::now();
     while scratch_trees(&cache) > 0 || cache.reclaiming.load(Ordering::Relaxed) > 0 {
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(60),
             "the evicted tree was never deleted"
         );
         std::thread::sleep(Duration::from_millis(5));

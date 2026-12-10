@@ -1,16 +1,22 @@
 // UNIT_BOUNDARY_DESCRIPTION: the accepting end of the link between two agents' machines, one process per connection. The guest's init accepts each connection the runner joins to this machine and starts this process with the connection as its stdin and stdout, as inetd starts `sshd -i`. The dialing agent sends its public key on the first line, then speaks SSH: that one key is the only one accepted, and only for this connection, since only the agent the runner admits can open the link at all. It serves what an agent needs inside another agent's machine, whatever the image: a shell or a command, with or without a terminal, sftp (which scp uses) and port forwards. Commands run as root, the user the machine's harness runs as and the uid of the `agent` login, in part of the environment the image's entrypoint got (SESSION_ENV), and carry PLATFORM_LINK, by which the agent-runtime counts an open link as busy. The host key is made for each connection: the dialer keeps no host keys, because the runner already decides which machine it reaches.
 use std::collections::HashMap;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use nix::fcntl::{fcntl, FcntlArg, FdFlag};
+use nix::pty::{openpty, OpenptyResult};
+use nix::sys::signal::{kill, Signal};
+use nix::unistd::{dup, setsid, Pid};
 use russh::keys::{Algorithm, PrivateKey, PublicKey};
 use russh::server::{Auth, ChannelOpenHandle, Config, Handler, Msg, Session};
 use russh::{Channel, ChannelId, ChannelMsg, ChannelOpenFailure, MethodKind, MethodSet, Sig};
+use rustix::process::ioctl_tiocsctty;
+use rustix::termios::{tcsetwinsize, Winsize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 mod sftp;
@@ -478,20 +484,14 @@ fn number_of(signal: &Sig) -> Option<i32> {
 
 fn signal_group(pid: Option<u32>, signal: i32) {
     if let Some(pid) = pid.and_then(|pid| libc::pid_t::try_from(pid).ok()) {
-        // SAFETY: kill(2) reads no memory; the child leads its own session, so its pid names its process group.
-        unsafe { libc::kill(-pid, signal) };
+        let _ = kill(Pid::from_raw(-pid), Signal::try_from(signal).ok());
     }
 }
 
 fn own_session(command: &mut std::process::Command) {
     // SAFETY: setsid is async-signal-safe and touches no memory of the parent.
     unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
+        command.pre_exec(|| setsid().map(drop).map_err(io::Error::from));
     }
 }
 
@@ -568,10 +568,8 @@ async fn run_on_terminal(
     // SAFETY: setsid and ioctl are async-signal-safe; fd 0 is the terminal the command was just given.
     unsafe {
         command.pre_exec(|| {
-            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
+            setsid().map_err(io::Error::from)?;
+            ioctl_tiocsctty(rustix::stdio::stdin()).map_err(io::Error::from)
         });
     }
     let mut command = tokio::process::Command::from(command);
@@ -631,53 +629,27 @@ impl AsyncRead for TerminalOutput {
 }
 
 fn open_terminal(size: WindowSize) -> io::Result<(OwnedFd, OwnedFd)> {
-    let mut controller: libc::c_int = -1;
-    let mut terminal: libc::c_int = -1;
     let window = libc::winsize {
         ws_row: size.rows,
         ws_col: size.cols,
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
-    // SAFETY: openpty writes the two descriptors it opens and reads the window size it is given; no name buffer or termios is passed.
-    let opened = unsafe {
-        libc::openpty(
-            &mut controller,
-            &mut terminal,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &window as *const libc::winsize as *mut libc::winsize,
-        )
-    };
-    if opened != 0 {
-        return Err(io::Error::last_os_error());
+    let OpenptyResult { master, slave } = openpty(Some(&window), None)?;
+    for fd in [&master, &slave] {
+        let _ = fcntl(fd, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC));
     }
-    // SAFETY: openpty succeeded, so both descriptors are open and owned by nothing else.
-    let (controller, terminal) = unsafe {
-        (
-            OwnedFd::from_raw_fd(controller),
-            OwnedFd::from_raw_fd(terminal),
-        )
-    };
-    for fd in [&controller, &terminal] {
-        // SAFETY: fcntl(2) on a descriptor this function owns reads no memory.
-        unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
-    }
-    Ok((controller, terminal))
+    Ok((master, slave))
 }
 
 fn set_window(controller: &OwnedFd, size: WindowSize) -> io::Result<()> {
-    let window = libc::winsize {
+    let window = Winsize {
         ws_row: size.rows,
         ws_col: size.cols,
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
-    // SAFETY: TIOCSWINSZ reads one winsize from the pointer, which is live for the call.
-    if unsafe { libc::ioctl(controller.as_raw_fd(), libc::TIOCSWINSZ as _, &window) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+    tcsetwinsize(controller, window).map_err(io::Error::from)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the process the guest's init starts for one connection, with the connection on stdin and stdout and the image's environment, PLATFORM_LINK included. Its own runtime, since the init has none; its own children, which it reaps itself, so the init's reaper never takes their exit status. Where it fails is said on stderr, which the init points at the link's log.
@@ -714,13 +686,7 @@ pub fn session() -> ! {
 }
 
 fn connection_on_stdio() -> io::Result<tokio::net::UnixStream> {
-    // SAFETY: dup(2) reads no memory; stdin is the connection the init handed this process.
-    let fd = unsafe { libc::dup(0) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: dup returned a descriptor nothing else owns.
-    let socket = unsafe { std::os::unix::net::UnixStream::from_raw_fd(fd) };
+    let socket = std::os::unix::net::UnixStream::from(dup(std::io::stdin())?);
     socket.set_nonblocking(true)?;
     tokio::net::UnixStream::from_std(socket)
 }

@@ -1,6 +1,6 @@
 # CLI
 
-Last verified: 2026-12-07
+Last verified: 2026-12-09
 
 The `dam` CLI is the command-line client of a DAM install.
 Users install it from npm on their own machine and point it at an install, and every Agent's image carries the same client for the install it runs on.
@@ -11,7 +11,7 @@ It is at parity with the web UI: every action a user can take in the browser has
 ### A thin client
 
 The CLI shares the api-server's contract package, and calls the api-server over plain HTTP for most commands.
-The doors that open a live conversation or a shell, such as attaching to a harness, a headless run or SSH, open a WebSocket to the api-server's relays.
+The doors that open a live conversation, such as attaching to a harness or a headless run, open a WebSocket to the api-server's relays.
 
 The CLI owns no domain logic.
 Each command group is a thin surface over the procedures its subsystem already exposes, so the concepts live on that subsystem's page.
@@ -47,7 +47,7 @@ For CI and other headless use, a `DAM_TOKEN` bearer is used as it is and bypasse
 It may be a Keycloak access token or a Platform **API key**, and the server tells them apart.
 No flag takes a token, which keeps it out of shell history and process lists.
 
-API keys are long-lived, scoped to capabilities, and optionally bound to Agents.
+API keys are long-lived and hold permissions; one made for an Agent acts as it.
 A new key's plaintext is shown once.
 A principal signed in with an API key cannot mint further keys; the server enforces that.
 
@@ -80,12 +80,17 @@ The CLI follows a few conventions across groups:
 - Destructive commands confirm on a terminal, and refuse without one unless told to go ahead.
 - Where the CLI and the UI must show or compute the same thing, both use one helper in the contract package.
 
-### Terminal attach
+### Chat from the terminal
 
-The CLI can attach the local terminal to a running Agent's harness, using the same terminal protocol as the UI's terminal mode.
-Keystrokes, Ctrl+C included, pass through to the harness, and closing the terminal is how the user leaves.
-Sessions belong to the Agent, so the CLI lists them over the same relay the UI uses and picks the Session itself.
-After a dropped connection it reconnects to the same Session.
+`dam chat` is a chat Session from the user's own terminal, spoken over the Agent's chat relay as the web chat speaks it.
+It starts nothing on the machine but the Agent's harness, and reaches no shell there.
+A new chat is a regular chat Session, made on its first prompt, so the UI lists it with the other chats and either side can continue it.
+The reply streams in, and each tool call shows as one line.
+A chat form the Agent draws for the web chat shows as one line that points there, and a form's answer as one line too.
+A permission request on the Session is asked at the prompt; one answered elsewhere leaves the prompt once its tool call moves on.
+Ctrl+C stops a running turn, and Ctrl+C at an empty prompt or Ctrl+D leaves without stopping anything.
+A permission request left open then waits for the owner, as any other does.
+After a dropped connection it reconnects to the same Session, shows what the Agent did in between, and sends again a prompt the Agent never received.
 
 ### Headless runs
 
@@ -98,16 +103,6 @@ A run that loses its connection reconnects and finishes from the record.
 The CLI never answers a permission request, because an automatic deny would also deny the platform's network approvals.
 It prints which approval the run waits on, and a person answers it on Home or in the approvals queue.
 A request nobody answers within the runtime's wait is dropped, and the turn runs on.
-
-### SSH access
-
-The CLI opens a plain login shell in the Agent's workspace, and supports what real SSH does: file copy, port forwarding and editor remote sessions.
-The shell has the Agent's environment, so tools reach the network through its gateway as they do for the harness.
-An `sshd` inside the Agent is started per connection and tunnelled over the Agent's WebSocket; the api-server relays the bytes and reads none of them.
-The user's identity is the bearer checked when the WebSocket opens.
-The SSH key is a transport credential of the CLI's own, so the Agent's host key is not checked.
-The CLI never touches the user's own SSH keys.
-For editors it adds one include line to the user's SSH configuration, pointing at host entries in a file of its own.
 
 ### Agent skill
 
@@ -149,7 +144,7 @@ There is no telemetry: the CLI sends nothing about the user anywhere else.
 ## Related
 
 - [security-and-credentials](security-and-credentials.md): Keycloak, API keys and the Terms gate.
-- [sessions](sessions.md): Sessions, the relays and terminal reconnects.
+- [sessions](sessions.md): Sessions and the relays.
 - [satellites](satellites.md): the worker the CLI runs.
 - [connection-presets](connection-presets.md#platform-preset-this-install-itself): the DAM Connection.
 - [credential-gateway](credential-gateway.md): how a placeholder becomes a credential.

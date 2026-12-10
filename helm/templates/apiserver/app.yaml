@@ -2,8 +2,8 @@
 {{- $harnessSvc := printf "%s-harness" $appName | trunc 63 | trimSuffix "-" }}
 ---
 # Public Service. Carries only the public HTTP/tRPC port; harness
-# moves to the -harness Service (waypoint-fronted) and ext-authz moves to
-# per-agent Services rendered by the controller. This Service therefore
+# moves to the -harness Service (waypoint-fronted) and ext-authz to the
+# controller's per-agent Services and the -extauthz Service below. This Service therefore
 # never carries the istio.io/use-waypoint label — browser traffic continues
 # to authenticate via Keycloak JWT, no mesh hop needed.
 apiVersion: v1
@@ -48,6 +48,32 @@ spec:
       targetPort: harness
       protocol: TCP
       name: harness
+  selector:
+    app.kubernetes.io/component: apiserver
+    app.kubernetes.io/instance: {{ .Release.Name }}
+---
+# Ext-authz Service, shared by every Agent's gateway once the controller
+# points gateways at it; until then they dial their per-agent Services. Its
+# address is only where a gateway sends its checks: the gateway names its Agent
+# in the gRPC authority, so the api-server tells Agents apart by that, not by
+# the Service.
+# Not on the waypoint: the harness path policies there do not apply to checks.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "platform.fullname" . }}-extauthz
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apiserver
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.apiServer.extAuthzPort }}
+      targetPort: ext-authz
+      protocol: TCP
+      name: ext-authz
+      appProtocol: grpc
   selector:
     app.kubernetes.io/component: apiserver
     app.kubernetes.io/instance: {{ .Release.Name }}

@@ -15,16 +15,27 @@ pub trait Runtime: Send + Sync {
     fn state(&self, id: &str) -> anyhow::Result<State>;
     fn create(&self, id: &str, machine: &Machine<'_>) -> anyhow::Result<()>;
     fn update(&self, id: &str, update: &Update<'_>) -> anyhow::Result<()>;
-    // UNIT_BOUNDARY_DESCRIPTION: boots a stopped machine with `boot_mib` of guest RAM, which may be less than its size `memory_mib`; `grow` adds the rest once the guest is up.
-    fn start(&self, id: &str, boot_mib: i32, memory_mib: i32) -> anyhow::Result<()>;
+    // UNIT_BOUNDARY_DESCRIPTION: boots a stopped machine with `boot_mib` of guest RAM, which may be less than its size `memory_mib`; `grow` adds the rest once the guest is up. `digest` is the cache entry the machine recorded, or nothing when it boots a staged tree: a tree that is the entry of that digest is the cache's, and the cache publishes a launch record beside every tree it stages, so one without it is not booted. `record_dir`, when set, names the verified cache entry directory whose launch record is read while the machine keeps its own path for the VMM and root marker.
+    fn start(
+        &self,
+        id: &str,
+        boot_mib: i32,
+        memory_mib: i32,
+        digest: Option<&str>,
+        record_dir: Option<&Path>,
+    ) -> anyhow::Result<()>;
     // UNIT_BOUNDARY_DESCRIPTION: adds guest RAM to a running machine until it has `memory_mib`, and has the guest put it to use. A runtime that cannot grow a machine fails, and the machine boots at its size from then on.
     fn grow(&self, _id: &str, _memory_mib: i32) -> anyhow::Result<()> {
         anyhow::bail!("this runtime cannot grow a running machine")
     }
     fn stop(&self, id: &str) -> anyhow::Result<()>;
     fn delete(&self, id: &str) -> anyhow::Result<()>;
-    // UNIT_BOUNDARY_DESCRIPTION: whether what the machine's record names to boot is still on the host. The record holds a path when the machine boots a cache tree or a staged tree, and the hypervisor reads that path at every start, so a tree evicted or relaid under a stopped machine fails every start until the record is rewritten. A registry reference is not a path and is always present.
-    fn image_present(&self, id: &str) -> anyhow::Result<bool>;
+    // UNIT_BOUNDARY_DESCRIPTION: the path the machine's record names to boot, as the record holds it and without looking at what is there, or nothing when it names no path — a registry reference, or an image it has no record of. A spec that pins a digest is matched against this before any record beside the tree is read, since a record that cannot be read is no reason to boot an image the other one names.
+    fn image_path(&self, _id: &str) -> anyhow::Result<Option<std::path::PathBuf>> {
+        Ok(None)
+    }
+    // UNIT_BOUNDARY_DESCRIPTION: what is on disk at the tree the machine's record names to boot, or nothing when the record names no path at all — a registry reference, or an image it has no record of. `Whole` is a directory on disk, plus a readable launch record beside it when it is a cache entry. `Incomplete` is a cache entry the record names without the launch record the cache publishes beside every entry: the tree is not one to boot, and a wake refuses it rather than asking the cache for it. `Gone` is no directory at all, which makes the wake resolve the image again, since a tree relaid or evicted under a stopped machine would otherwise fail every start. A tree that cannot be looked up for another reason, or a cache entry's launch record that cannot be read, is an error, never gone.
+    fn image_tree(&self, id: &str) -> anyhow::Result<Option<ImageTree>>;
     // UNIT_BOUNDARY_DESCRIPTION: the directory the hypervisor keeps the machine's own files in — its sockets among them — or nothing for a runtime with none, which then has no Environment Link.
     fn vm_dir(&self, _id: &str) -> Option<std::path::PathBuf> {
         None
@@ -74,6 +85,16 @@ pub trait Runtime: Send + Sync {
 
     // UNIT_BOUNDARY_DESCRIPTION: drops the signal this runtime kept for a process, once a reporter has named its death: the note exists for a reader that did not reap the child, and a death already named is not a death a later tick should read again.
     fn forget_vmm_exit(&self, _pid: i32) {}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what is on disk at the tree the machine's record names to boot: `Whole` is a directory on disk, plus a readable launch record beside it when it is a cache entry; `Incomplete` is a cache entry the record names without the launch record the cache publishes beside every entry; and `Gone` is no directory at all. An incomplete entry carries the digest that names it, so the caller can say which entry is not whole without looking the layout up again; it is refused, never fetched.
+pub enum ImageTree {
+    Whole(std::path::PathBuf),
+    Incomplete {
+        tree: std::path::PathBuf,
+        digest: String,
+    },
+    Gone,
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: everything a create needs beyond the spec. `image` is what the machine boots: an unpacked cache tree or a staged tree, both absolute paths, or a registry reference when neither exists. `share` is the host directory the guest mounts read-only at the share path, and `host_port` the loopback port the guest's agent port is published on.
@@ -267,6 +288,7 @@ pub fn orphan_pids(proc_root: &Path, vm_dir: &Path) -> anyhow::Result<Orphans> {
                 .file_name()
                 .to_str()
                 .and_then(|name| name.parse::<i32>().ok())
+                .filter(|&pid| pid > 0)
             else {
                 continue;
             };
@@ -541,8 +563,7 @@ pub(crate) mod darwin {
 
     // UNIT_BOUNDARY_DESCRIPTION: this user's processes in the kernel's table, which the kernel itself keeps apart by uid: a process of another user is no VMM of this machine, and asking the kernel for this user's alone means no scan ever needs to read the owner of a pid one at a time. A listing that failed is an error, and so is one that holds no pid at all, since this user always has at least the runner itself and an empty listing would say nothing of this user runs.
     fn table() -> anyhow::Result<Vec<i32>> {
-        // SAFETY: geteuid takes no pointers and cannot fail.
-        let uid = unsafe { libc::geteuid() };
+        let uid = rustix::process::geteuid().as_raw();
         // SAFETY: a null buffer asks only for the number of bytes a listing takes.
         let hint =
             count(unsafe { libc::proc_listpids(PROC_UID_ONLY, uid, std::ptr::null_mut(), 0) })?;
@@ -672,12 +693,12 @@ pub(crate) mod darwin {
 
     // UNIT_BOUNDARY_DESCRIPTION: whether a process is still one a scan has to look into, asked in a way no sandbox denies: a signal of zero is answered for every process, where the kernel's process information is not. A process that has exited but not been reaped — a zombie — is not one: it has released its threads and with them every file and port, and the kernel describes it no more. A pid the kernel refuses to describe for any other reason is still a process that is there, since nothing has shown it is not. Nothing here reaps, since a scan of the host sees children of its own process that belong to somebody else.
     fn busy(pid: i32) -> bool {
-        // SAFETY: kill(2) with signal 0 takes no pointers and only checks for the process.
-        if unsafe { libc::kill(pid, 0) } != 0 {
-            return std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH);
+        if let Some(Err(e)) =
+            rustix::process::Pid::from_raw(pid).map(rustix::process::test_kill_process)
+        {
+            return e != rustix::io::Errno::SRCH;
         }
-        // SAFETY: proc_bsdinfo is plain data, and the call writes at most its size.
-        let mut info: libc::proc_bsdinfo = unsafe { mem::zeroed() };
+        let mut info = libc::proc_bsdinfo::default();
         let size = i32::try_from(mem::size_of::<libc::proc_bsdinfo>()).unwrap_or(i32::MAX);
         // SAFETY: `info` is a valid proc_bsdinfo of `size` bytes.
         let read = unsafe {
@@ -724,8 +745,7 @@ pub(crate) mod darwin {
 
     // UNIT_BOUNDARY_DESCRIPTION: a process's resident memory in bytes and its user plus system CPU time in microseconds, which Linux reads from /proc. The kernel counts CPU in Mach time units, nanoseconds on Intel and timebase ticks on Apple silicon, so it is scaled by the timebase.
     pub fn task_usage(pid: i32) -> Option<(u64, u64)> {
-        // SAFETY: proc_taskinfo is plain data, and the call writes at most its size.
-        let mut info: libc::proc_taskinfo = unsafe { mem::zeroed() };
+        let mut info = libc::proc_taskinfo::default();
         let size = i32::try_from(mem::size_of::<libc::proc_taskinfo>()).ok()?;
         // SAFETY: `info` is a valid proc_taskinfo of `size` bytes.
         let read = unsafe {
@@ -755,16 +775,18 @@ pub(crate) mod darwin {
 
     // UNIT_BOUNDARY_DESCRIPTION: a process is gone, or a zombie, which on a Mac has already released its threads and with them every file and port. A process that is the runner's own child and has exited is reaped here first: smolvm on a Mac reads any pid that still answers a signal as a live VMM, so an unreaped one would fail the stop that follows its kill. The kernel answers no process info for a zombie, so a reap is also how a child zombie is told apart from a live child.
     pub fn exited(pid: i32) -> bool {
-        // SAFETY: WNOHANG never blocks; a live child returns 0, and a pid that is not our child returns ECHILD.
-        if unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) } == pid {
+        let Some(id) = rustix::process::Pid::from_raw(pid) else {
+            return false;
+        };
+        if let Ok(Some(_)) =
+            rustix::process::waitpid(Some(id), rustix::process::WaitOptions::NOHANG)
+        {
             return true;
         }
-        // SAFETY: kill(2) with signal 0 only checks for the process.
-        if unsafe { libc::kill(pid, 0) } != 0 {
-            return std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        if let Err(e) = rustix::process::test_kill_process(id) {
+            return e == rustix::io::Errno::SRCH;
         }
-        // SAFETY: proc_bsdinfo is plain data, and the call writes at most its size.
-        let mut info: libc::proc_bsdinfo = unsafe { mem::zeroed() };
+        let mut info = libc::proc_bsdinfo::default();
         let size = i32::try_from(mem::size_of::<libc::proc_bsdinfo>()).unwrap_or(i32::MAX);
         // SAFETY: `info` is a valid proc_bsdinfo of `size` bytes.
         let read = unsafe {
@@ -804,10 +826,9 @@ fn kill_named(named: &[Orphan], needle: &str) {
     for orphan in named {
         #[cfg(target_os = "macos")]
         darwin::end(orphan, needle);
-        // SAFETY: kill(2) takes no pointers; a pid that has already exited returns ESRCH, which is ignored.
         #[cfg(not(target_os = "macos"))]
-        unsafe {
-            libc::kill(orphan.pid, libc::SIGKILL);
+        if let Some(pid) = rustix::process::Pid::from_raw(orphan.pid) {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
         }
     }
     #[cfg(not(target_os = "macos"))]
@@ -842,16 +863,17 @@ pub enum Ended {
 
 // UNIT_BOUNDARY_DESCRIPTION: what waitpid(2) says of a pid: `Running` covers both a live process and one this process never was the parent of, which the caller tells apart by the record the loader leaves.
 pub fn ended(pid: i32) -> Ended {
-    let mut status = 0;
-    // SAFETY: WNOHANG never blocks, and the kernel writes at most the status word at `status`.
-    if unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) } != pid {
+    let nohang = rustix::process::WaitOptions::NOHANG;
+    let Some(Ok(Some((_, status)))) =
+        (pid > 0).then(|| rustix::process::waitpid(rustix::process::Pid::from_raw(pid), nohang))
+    else {
         return Ended::Running;
-    }
+    };
     // UNIT_BOUNDARY_DESCRIPTION: the status word goes to one reader, and a boot still waiting on this VMM is another: a reap here takes the word from smolvm's own wait for the same pid, which would then call the launch failed with nothing saying why it was. The signal is kept where that wait reads it, so whichever of the two reaps, the kill is still named.
-    smolvm::process::note_exit_signal(pid, status);
-    match libc::WIFSIGNALED(status) {
-        true => Ended::Signalled(libc::WTERMSIG(status)),
-        false => Ended::Exited,
+    smolvm::process::note_exit_signal(pid, status.as_raw());
+    match status.terminating_signal() {
+        Some(signal) => Ended::Signalled(signal),
+        None => Ended::Exited,
     }
 }
 
@@ -960,6 +982,7 @@ pub fn timed<T>(
 mod tests {
     use super::*;
     use crate::testdir::TempDir;
+    use rustix::process::{Pid, Signal};
     #[cfg(not(target_os = "macos"))]
     use std::path::PathBuf;
 
@@ -1017,8 +1040,7 @@ mod tests {
             smolvm::process::peek_exit_signal(pid).is_none(),
             "a live child has no signal to keep"
         );
-        // SAFETY: kill(2) takes plain integers and touches no memory here.
-        assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+        rustix::process::kill_process(Pid::from_child(&vmm), Signal::KILL).unwrap();
         // UNIT_BOUNDARY_DESCRIPTION: a signal is delivered a moment after the call, so the read below repeats until the child has ended.
         let deadline = Instant::now() + Duration::from_secs(5);
         while !matches!(ended(pid), Ended::Signalled(_)) && Instant::now() < deadline {
@@ -2036,8 +2058,7 @@ mod tests {
             .unwrap();
         let pid = i32::try_from(child.id()).unwrap();
         assert!(matches!(ended(pid), Ended::Running), "a running VMM exited");
-        // SAFETY: kill(2) takes no pointers, and the pid is this test's own child.
-        unsafe { libc::kill(pid, libc::SIGSYS) };
+        let _ = rustix::process::kill_process(Pid::from_child(&child), Signal::SYS);
         let deadline = Instant::now() + Duration::from_secs(5);
         let signal = loop {
             if let Ended::Signalled(signal) = ended(pid) {

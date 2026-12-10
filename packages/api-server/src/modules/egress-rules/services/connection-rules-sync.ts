@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { EgressRulesRepository } from "../infrastructure/egress-rules-repository.js";
+import { userRuleKeepsOut } from "../domain/connection-rule-yield.js";
 
 export interface ConnectionRulesSync {
   syncForAgent(input: {
@@ -67,15 +68,21 @@ export function createConnectionRulesSync(deps: {
           const pathPattern = normalizePath(rule.pathPattern);
           if (currentByTriple.has(tripleKey(connId, rule.host, pathPattern)))
             continue;
-          if (await deps.repo.hasUserOwnedRuleForHost(agentId, rule.host))
-            continue;
-          await deps.repo.insertOrPromoteFromPreset({
-            id: randomUUID(),
-            agentId,
+          const allow = {
             host: rule.host,
             ...(rule.port ? { port: rule.port } : {}),
             method: "*",
             pathPattern,
+          };
+          const userRules = await deps.repo.listUserRulesForHost(
+            agentId,
+            rule.host,
+          );
+          if (userRules.some((own) => userRuleKeepsOut(allow, own))) continue;
+          await deps.repo.insertOrPromoteFromPreset({
+            id: randomUUID(),
+            agentId,
+            ...allow,
             verdict: "allow",
             decidedBy,
             source,

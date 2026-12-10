@@ -214,6 +214,17 @@ istio:
   # Service. Istio's mesh-controller synthesises the waypoint Deployment
   # + Pod from the Gateway resource declared in apiserver/waypoint.yaml.
   waypointName: apiserver-waypoint
+  waypoint:
+    # Patched onto the istio-proxy container of the Deployment Istio renders,
+    # key by key: CPU is left out, so it keeps Istio's own 100m / 2. Every
+    # replica holds the xDS of every agent's Service and AuthorizationPolicy,
+    # ~0.3 MiB per owner, and has reached 0.72 GiB; Istio's 128Mi / 1Gi
+    # OOM-killed it once. `resources: null` keeps Istio's own.
+    resources:
+      requests:
+        memory: 256Mi
+      limits:
+        memory: 2Gi
   # Where a kubelet probe of a pod in the mesh arrives from. istio-cni rewrites
   # the source of a host probe to one fixed link-local address, so ztunnel can
   # tell a probe from a workload's traffic; an owner gateway's ingress policy
@@ -811,7 +822,7 @@ postgres:
   # build it pulled first until the reference changes. `mise run
   # image:bump-bases` re-pins it, and the nightly "Base image pins are behind"
   # issue says when it is due.
-  image: registry.access.redhat.com/hi/postgresql:18@sha256:82aa15b3d6a770eac08bdb9ce9fd786527ddef4b3340b7758339136d95a7766e
+  image: registry.access.redhat.com/hi/postgresql:18@sha256:eff6ee6e64ad05da5f826cc555d3bbc7bb55dc4b7c3f3610eb043dbd433a1306
 
   # -- Four Postgres login roles: one per service, the controller's, plus a
   # dedicated SUPERUSER for DBA work. The app roles are NOSUPERUSER and own only
@@ -941,7 +952,7 @@ redis:
   annotations: {}
   podAnnotations: {}
   # Tag and digest, like postgres.image.
-  image: registry.access.redhat.com/hi/valkey:9.0@sha256:8ec03397aef24a08ed708b9f116f96d5a32a98d960f9d757a45ac76b820fac4c
+  image: registry.access.redhat.com/hi/valkey:9.0@sha256:483846daebf2dfee3440246d2809b367c80cd3304e9281b2c8dc50fc0bd90da6
   port: 6379
   storage: 1Gi
   storageClass: ""
@@ -1004,6 +1015,9 @@ monitoring:
     # The users' runner memory limits against the memory the nodes that can
     # run a runner hold.
     overcommit: 1.5
+    # Share of its memory limit a release container's resident memory may hold
+    # for 15 minutes. Needs the cAdvisor and kube-state-metrics series.
+    memory: 0.8
 
 # -- Agent-telemetry backend (ClickStack). Off by default. Requires the ClickHouse and MongoDB
 # operator charts installed out-of-band first (the cluster:install task). See docs/architecture/observability.md.
@@ -1021,7 +1035,7 @@ clickstack:
     podAnnotations: {}
     # Mirror of otel/opentelemetry-collector-contrib. Registered in
     # .mise/tasks/image/mirror, which CI runs on every main push.
-    image: quay.io/dam-agents/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
+    image: quay.io/dam-agents/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
     # Retention for the otel_* tables, matching the ClickStack bundled collector's
     # default. Only applied when the exporter creates the tables — changing it later
     # requires ALTER TABLE ... MODIFY TTL by hand.
@@ -1036,14 +1050,18 @@ clickstack:
     # which upstream defines as limit_percentage minus spike_limit_percentage
     # of this limit — 55% with the values in templates/clickstack/collector-config.yaml.
     # At 512Mi that put refusal at 281Mi with the collector idling at 387Mi,
-    # which is how it accumulated 99 SIGKILLs. At 1Gi the soft limit is 563Mi.
+    # which is how it accumulated 99 SIGKILLs. Ingest grows ~0.5 MiB per owner
+    # (p90) plus bursts from large pushes: at 3Gi the soft limit is 1.65Gi.
+    # GOMEMLIMIT is set to half the limit, so Go collects before uncollected
+    # heap counts against the soft limit. Go keeps GOMAXPROCS at 2 or more, so a
+    # CPU limit under 2 throttles it.
     resources:
       requests:
         cpu: 100m
-        memory: 448Mi
-      limits:
-        cpu: "1"
         memory: 1Gi
+      limits:
+        cpu: "2"
+        memory: 3Gi
 
   # --- forwarded to the clickstack subchart ---
   # Third-party images pinned to the quay.io/dam-agents mirror. Their upstreams
@@ -1090,18 +1108,32 @@ clickstack:
     # Without an explicit image the operator injects its built-in default
     # (docker.io/clickhouse/clickhouse-keeper:latest) — pin to the mirror and
     # match the server tag. Merges over the subchart's keeper.spec defaults.
+    # Exception to the 7-day floor: 26.8.52.10 (2026-12-01 15:50 UTC) clears
+    # CVE-2026-4738, CVE-2026-88822, CVE-2026-88823, CVE-2026-95691,
+    # CVE-2026-95692 and CVE-2026-107496 of 26.8.37.168. Drop this note on
+    # 2026-12-09.
     keeper:
       spec:
         containerTemplate:
           image:
             repository: quay.io/dam-agents/clickhouse-keeper
-            tag: "26.8.37.168-alpine@sha256:21d7d5fb6e3e6b8307f5b6af6331884faf2d867b2a66251f9eb2bea03beddc68"
+            tag: "26.8.52.10-alpine@sha256:65277cb775d9ab4b6d0f087b9e4df82719bfbc0b70f7f09da2ea19d4c6e9fb5d"
+          # The operator's 512Mi / 512Mi left Keeper at 71–86% of its limit,
+          # growing slowly with owners and uptime. The operator fills in its
+          # CPU defaults only when this block is empty, so they are repeated.
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
     cluster:
       spec:
         containerTemplate:
           image:
             repository: quay.io/dam-agents/clickhouse-server
-            tag: "26.8.37.168-alpine@sha256:1ce2d087a317a6e17369d2e358d496c04ba34cdf9f60593a85031218e98b60ff"
+            tag: "26.8.52.10-alpine@sha256:15a5921f4b26a2ff49cc63a9cfca2f655d9f54b611b8865de85872bfa3bdbf32"
         dataVolumeClaimSpec:
           resources:
             requests:
@@ -1136,10 +1168,7 @@ keycloak:
     tag: "" # @ci-pin keycloak-image-tag
     pullPolicy: IfNotPresent
   # Named by the tool release and the Keycloak line it supports, not by the
-  # mutable latest-26.8.1 it duplicates byte for byte. Exception to the 7-day
-  # floor: 6.6.0 (2026-11-24 14:43 UTC) clears 58 high and critical findings
-  # of the 6.5.1 build (CVE-2026-109518, CVE-2026-111497, CVE-2026-111943,
-  # among others). Drop this note on 2026-12-02.
+  # mutable latest-26.8.1 it duplicates byte for byte.
   configCliImage: quay.io/adorsys/keycloak-config-cli:6.6.0-26.8.1
   port: 8080
 
@@ -1968,14 +1997,16 @@ apiServer:
   # Every session stream, agent status poll and driver request funnels through
   # this one pod, so it is sized as a control plane and not as a chat backend.
   # Half a core let the event loop miss its health probe under load, and the
-  # kubelet restart took every in-flight request with it.
+  # kubelet restart took every in-flight request with it. Memory grows ~0.2 MiB
+  # per owner on every replica, more replicas do not lower it, and 1Gi was
+  # OOM-killed at ~1,160 owners.
   resources:
     requests:
       cpu: "500m"
-      memory: 512Mi
+      memory: 768Mi
     limits:
       cpu: "2"
-      memory: 1Gi
+      memory: 2Gi
 
 # -- Where Agents and user budgets are authoritative.
 #
@@ -2186,6 +2217,8 @@ controller:
   # Envoy publishes only to Docker Hub; pulled via mirror.gcr.io (Google's
   # pull-through cache, higher anonymous rate limits) — byte-identical to
   # envoyproxy/envoy:distroless-v1.40.2 (same manifest digest).
+  # Needs Envoy 1.37 or later: every gateway refuses its configuration on an
+  # older one.
   envoyImage: mirror.gcr.io/envoyproxy/envoy:distroless-v1.40.2
   # -- For e2e diagnosis: one JSON line per request on each agent gateway's
   # stdout with the method, the host the chain was rendered for, the path
@@ -2278,13 +2311,17 @@ controller:
   # under `clickstack.enabled`), falling back to the controller's inherited
   # OTEL_* env for BYO collectors; sampling always comes from the relayed
   # OTEL_TRACES_SAMPLER. With no OTLP endpoint present, gateways emit nothing.
+  # Its informer caches grow ~0.7 MiB per owner: 0.88 GiB at ~1,000 owners. Go
+  # keeps GOMAXPROCS at 2 or more, so a CPU limit under 2 throttles it. The
+  # memory request stays at the old limit, so an install that set only a
+  # limit never ends up with a request above it.
   resources:
     requests:
       cpu: 100m
-      memory: 128Mi
-    limits:
-      cpu: 500m
       memory: 256Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
 
 # -- Agent templates, keyed by template name. Override values files merge
 # per entry; set an entry to `null` to drop it. Fields named identically to

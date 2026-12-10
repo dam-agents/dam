@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
+import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
 import { Hono } from "hono";
 import type { Connection, SecretRef } from "api-server-api";
 import { connectionAuthConfigSchema } from "api-server-api";
@@ -111,9 +112,17 @@ function build(callbackUrl = CALLBACK, clientId?: string, mcpUrl = MCP_URL) {
   );
 }
 
+beforeEach(() => {
+  configureOutboundTargets({
+    allowPrivateTargets: false,
+    resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+  });
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
   configureOutboundTransport();
+  configureOutboundTargets({ allowPrivateTargets: false });
 });
 
 describe("custom MCP OAuth client", () => {
@@ -589,8 +598,11 @@ describe("custom MCP OAuth client", () => {
 describe("discoverMcp", () => {
   function service(callbackUrl = CALLBACK) {
     return createConnectionsService({
+      signedIn: true,
+      launchParentOf: async () => null,
       parentOf: noConnectionsParent,
       mcpToolLister: fakeMcpToolLister(),
+      slackChannelLister: unused(),
       harnesses: { default: "claude-code", harnesses: [] },
       ownerId: "owner",
       templates: createConnectionTemplateRegistry(buildCatalog()),

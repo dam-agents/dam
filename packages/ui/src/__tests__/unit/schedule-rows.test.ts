@@ -73,8 +73,7 @@ const render = (props: Parameters<typeof Rows>[0]) =>
 
 describe("a schedule's days in one word", () => {
   // TEST_SCENARIO: the Days dropdown names a set the picked days make, and lists the short names in week order otherwise; no day picked has no summary, since it is an error, not a value.
-  it("names weekdays, weekends and every day, else lists the days", () => {
-    expect(daysSummary([1, 2, 3, 4, 5])).toBe("Weekdays");
+  it("names weekends and every day, else lists the days", () => {
     expect(daysSummary([7, 6])).toBe("Weekends");
     expect(daysSummary([1, 2, 3, 4, 5, 6, 7])).toBe("Every day");
     expect(daysSummary([5, 1, 3])).toBe("Mon, Wed, Fri");

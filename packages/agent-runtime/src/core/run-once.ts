@@ -75,7 +75,7 @@ export function describeFailure(
  * memory this runner holds; a relaying caller retains nothing, so it is capped
  * only by the 1 MB bound on one partial line, which is flushed as a line when
  * a stream produces that many bytes without a newline. Long-lived children
- * (the harness, a PTY, sshd) are out of scope: they have lifecycles, not
+ * (the harness) are out of scope: they have lifecycles, not
  * results.
  */
 export function runOnce(opts: RunOnceOptions): Promise<RunOnceResult> {

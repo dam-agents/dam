@@ -1,4 +1,4 @@
-import { AGENT_PERMISSIONS } from "api-server-api";
+import { ROLES } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -6,7 +6,7 @@ import {
   departedAgents,
 } from "../../modules/agents/lib/deleted-agent.js";
 
-const OWNS = [...AGENT_PERMISSIONS];
+const OWNS = [...ROLES.owner];
 
 /**
  * TEST_OVERVIEW: A tab open on an agent learns that it is gone only when its

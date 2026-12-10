@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TRPCError } from "@trpc/server";
 import {
-  ALL_SCOPES,
   type Agent,
   type ConnectionTemplateView,
   type ConnectionView,
   type KitUpdateStatus,
+  type Permission,
   type StarterKitApplyInput,
   type StarterKitView,
 } from "api-server-api";
@@ -110,8 +110,9 @@ describe("dam kit and dam agent create --kit (integration)", () => {
   let applied: StarterKitApplyInput[];
   let updates: KitUpdateStatus[];
   let started: string[];
-  let scopes: readonly string[];
+  let refuses: (permission: Permission) => boolean;
   let inspected: Record<string, StarterKitView>;
+  let failList: boolean;
   let defaultProvider: Agent["defaultProvider"];
   let owned: ConnectionView[];
 
@@ -121,8 +122,9 @@ describe("dam kit and dam agent create --kit (integration)", () => {
     applied = [];
     updates = [];
     started = [];
-    scopes = ALL_SCOPES;
+    refuses = () => false;
     inspected = {};
+    failList = false;
     defaultProvider = undefined;
     owned = CONNECTIONS;
 
@@ -131,14 +133,8 @@ describe("dam kit and dam agent create --kit (integration)", () => {
         list: async () => agents,
         get: async (id: string) => agents.find((a) => a.id === id) ?? null,
       },
+      refuses: (permission) => refuses(permission),
       ctx: {
-        user: {
-          sub: "fixture-user",
-          get scopes() {
-            return scopes;
-          },
-          agentIds: "*",
-        },
         connections: {
           listTemplates: async () => TEMPLATES,
           listAndReconcileConnections: async () => owned,
@@ -148,7 +144,10 @@ describe("dam kit and dam agent create --kit (integration)", () => {
           }),
         },
         starterKits: {
-          list: async () => [RESEARCH, PLAIN],
+          list: async () => {
+            if (failList) throw new Error("catalog list unavailable");
+            return [RESEARCH, PLAIN];
+          },
           inspect: async (url: string) => {
             const found = inspected[url];
             if (found) return found;
@@ -579,7 +578,7 @@ describe("dam kit and dam agent create --kit (integration)", () => {
 
   /** TEST_SCENARIO: with no right to read connections the CLI cannot tell whether a granted id meets a need; saying "not done" would send the agent after a second secret. */
   it("leaves connection steps unchecked when connections cannot be read", async () => {
-    scopes = ALL_SCOPES.filter((s) => !s.startsWith("credentials:"));
+    refuses = (permission) => permission.startsWith("credentials:");
     const r = await dam(
       "agent",
       "create",
@@ -598,5 +597,17 @@ describe("dam kit and dam agent create --kit (integration)", () => {
       out.steps.filter((s) => s.kind === "connection").map((s) => s.done),
     ).toEqual([null, null]);
     expect(out.steps[0]!.note).toContain("needs credentials:read");
+  });
+
+  /** TEST_SCENARIO: a GitHub repository kit resolves via starterKits.inspect alone without calling starterKits.list. */
+  it("resolves a linked GitHub kit without calling starterKits.list", async () => {
+    inspected = { "https://github.com/acme/desk": LINKED };
+    failList = true;
+    const r = await dam("kit", "show", "github.com/acme/desk.git", "--json");
+    expect(r.exitCode, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout)).toMatchObject({
+      ref: LINKED.link!.url,
+      kit: { id: LINKED.id },
+    });
   });
 });

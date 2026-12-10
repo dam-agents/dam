@@ -1,6 +1,8 @@
 import {
   PLATFORM_OUTBOUND_MCP_SERVER,
   PLATFORM_REFUSAL_HEADER,
+  type SensitiveDataKind,
+  sensitiveKindsPhrase,
 } from "api-server-api";
 import type { ModelEndpoint } from "./web-search-request.js";
 
@@ -13,7 +15,7 @@ export interface WebSearchRefusal {
 const MESSAGE_ID = "msg_platform_web_search_refused";
 const TOOL_USE_ID = "srvtoolu_platform_web_search_refused";
 
-// UNIT_BOUNDARY_DESCRIPTION: why a web search was refused, in the words the agent reads in the failed search's text and its owner reads in the log. `denied` is the owner's answer to this one search, and its text says that search is not turned off, so the agent does not tell its owner to turn it on, `rule` the agent's remembered web search rule, `unattended` a scheduled or channel run nobody can answer from, `expired` a hold nobody answered in time, `child` a sub-agent whose own network allows only what is listed for it, `released` a Slack turn whose person chose not to wait for the owner, `used-up` a search that waited on an approve once it did not get, and `unheld` a search that names a Connection the Agent holds no grant of.
+// UNIT_BOUNDARY_DESCRIPTION: why a web search was refused, in the words the agent reads in the failed search's text and its owner reads in the log. `denied` is the owner's answer to this one search, and its text says that search is not turned off, so the agent does not tell its owner to turn it on, `rule` the agent's remembered web search rule, `unattended` a scheduled or channel run nobody can answer from, `expired` a hold nobody answered in time, `child` a sub-agent whose own network allows only what is listed for it, `released` a Slack turn whose person chose not to wait for the owner, `used-up` a search that waited on an approve once it did not get, `unheld` a search that names a Connection the Agent holds no grant of, `sensitive` a query that looks like it holds personal data or a secret in a run nobody can answer from or from a sub-agent that cannot ask, whose text names the kinds found and never the data, `unchecked` a query the platform could not check, and `too-long` a query longer than the check reads.
 export type WebSearchRefusalReason =
   | "denied"
   | "rule"
@@ -22,12 +24,18 @@ export type WebSearchRefusalReason =
   | "child"
   | "released"
   | "used-up"
-  | "unheld";
+  | "unheld"
+  | "sensitive"
+  | "unchecked"
+  | "too-long";
 
 const STILL_ON =
   "Web search is not turned off for this agent: a later search is asked about again.";
 
-function whyRefused(reason: WebSearchRefusalReason): string {
+function whyRefused(
+  reason: WebSearchRefusalReason,
+  flagged: readonly SensitiveDataKind[],
+): string {
   return {
     denied: `The agent's owner denied this one search. ${STILL_ON}`,
     rule: "The agent's web search rule denies every search. The agent's owner can change this under Web search in the agent's Network settings.",
@@ -42,16 +50,24 @@ function whyRefused(reason: WebSearchRefusalReason): string {
       "The owner allowed one search, and this search did not get that answer, so it did not run. Web search is not turned off for this agent.",
     unheld:
       "This search names a Connection the agent holds no grant of any more, so it did not run. If the Connection was just removed, retry in a few seconds.",
+    sensitive: `The query of this search looks like it holds ${sensitiveKindsPhrase(flagged)}. Such a search needs the owner's approval each time, whatever the agent's web search rule says, and nobody can give one in this run. If the search does not need that data, search again without it.`,
+    unchecked:
+      "The platform could not check the query of this search for personal data and secrets, so it did not run. Retry in a moment.",
+    "too-long":
+      "The query of this search is too long for the platform to check for personal data and secrets, so it did not run. Search again with a query of a few words.",
   }[reason];
 }
 
 const FIND_ANOTHER_WAY =
   "Find the information another way, for example by fetching a page you know.";
 
-export function webSearchRefusalText(reason: WebSearchRefusalReason): string {
+export function webSearchRefusalText(
+  reason: WebSearchRefusalReason,
+  flagged: readonly SensitiveDataKind[] = [],
+): string {
   const lead =
     "The web search was refused by the platform's egress gateway, not by the search provider.";
-  return `${lead} ${whyRefused(reason)} ${FIND_ANOTHER_WAY}`;
+  return `${lead} ${whyRefused(reason, flagged)} ${FIND_ANOTHER_WAY}`;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what a native web search is answered with on an install with a search key, where an agent with web search control on searches only through the platform's own tool. It names the tool, so an agent whose harness still has a built-in search, as one on an older image has, moves to the tool on its own.
@@ -62,9 +78,10 @@ export function platformToolRefusalText(): string {
 // UNIT_BOUNDARY_DESCRIPTION: what the platform's own search tool tells the agent when its search is refused: the same reason a refused Messages search gives, without the gateway, which a tool call never passes.
 export function platformSearchRefusalText(
   reason: WebSearchRefusalReason,
+  flagged: readonly SensitiveDataKind[] = [],
 ): string {
   const lead = "The platform refused this web search, and it did not run.";
-  return `${lead} ${whyRefused(reason)} ${FIND_ANOTHER_WAY}`;
+  return `${lead} ${whyRefused(reason, flagged)} ${FIND_ANOTHER_WAY}`;
 }
 
 function messageBody(model: string, query: string | null, text: string) {
@@ -164,11 +181,12 @@ export function refusedWebSearch(input: {
   model: string;
   query: string | null;
   reason: WebSearchRefusalReason | "platform-tool";
+  flagged?: readonly SensitiveDataKind[];
 }): WebSearchRefusal {
   const text =
     input.reason === "platform-tool"
       ? platformToolRefusalText()
-      : webSearchRefusalText(input.reason);
+      : webSearchRefusalText(input.reason, input.flagged);
   if (input.endpoint !== "messages")
     return {
       status: 403,

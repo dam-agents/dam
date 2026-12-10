@@ -1,31 +1,16 @@
 """GET polls must survive transient failures; non-GETs must not blind-retry."""
 
+import io
 import urllib.error
 import urllib.request
-from typing import Self
+from unittest.mock import Mock
 
 import pytest
 
 import driver_sdk as d
 
 
-class _Resp:
-    def __init__(self, text: str) -> None:
-        self._text = text
-
-    def read(self) -> bytes:
-        return self._text.encode()
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        return None
-
-
 def _http_error(code: int) -> urllib.error.HTTPError:
-    import io
-
     return urllib.error.HTTPError("u", code, "err", {}, io.BytesIO(b"boom"))
 
 
@@ -36,81 +21,54 @@ def platform(monkeypatch: pytest.MonkeyPatch):
     return monkeypatch
 
 
-def test_get_retries_transient_503_then_succeeds(platform) -> None:
-    calls = []
-
-    def fake_urlopen(req):
-        calls.append(req.get_method())
-        if len(calls) < 3:
-            raise _http_error(503)
-        return _Resp('{"ok": true}')
-
-    platform.setattr(urllib.request, "urlopen", fake_urlopen)
+@pytest.mark.parametrize(
+    ("failures", "expected_calls"),
+    [
+        pytest.param(
+            [lambda: _http_error(503), lambda: _http_error(503)], 3, id="503-twice"
+        ),
+        pytest.param(
+            [lambda: urllib.error.URLError("connection reset")],
+            2,
+            id="connection-reset",
+        ),
+        pytest.param([lambda: _http_error(500)], 2, id="500-once"),
+    ],
+)
+def test_get_recovers_from_transient_failure(
+    platform, failures, expected_calls
+) -> None:
+    urlopen = Mock(
+        side_effect=[*(make() for make in failures), io.BytesIO(b'{"ok": true}')]
+    )
+    platform.setattr(urllib.request, "urlopen", urlopen)
     assert d._request("GET", "/invocations/i-1") == {"ok": True}
-    assert len(calls) == 3
+    assert urlopen.call_count == expected_calls
 
 
-def test_get_retries_connection_reset(platform) -> None:
-    calls = []
+@pytest.mark.parametrize(
+    ("method", "path", "body", "status", "expected_calls"),
+    [
+        pytest.param(
+            "GET",
+            "/invocations/i-1",
+            None,
+            503,
+            d._RETRY_ATTEMPTS,
+            id="get-503-exhausted",
+        ),
+        pytest.param("GET", "/x", None, 400, 1, id="get-400-no-retry"),
+        pytest.param("POST", "/x", {"a": 1}, 503, 1, id="post-503-no-retry"),
+    ],
+)
+def test_request_stops_after_expected_attempts(
+    platform, method, path, body, status, expected_calls
+) -> None:
+    def _fail(_req: object) -> None:
+        raise _http_error(status)
 
-    def fake_urlopen(req):
-        calls.append(1)
-        if len(calls) == 1:
-            raise urllib.error.URLError("connection reset")
-        return _Resp('{"ok": true}')
-
-    platform.setattr(urllib.request, "urlopen", fake_urlopen)
-    assert d._request("GET", "/invocations/i-1") == {"ok": True}
-
-
-def test_get_gives_up_after_bounded_attempts(platform) -> None:
-    calls = []
-
-    def fake_urlopen(req):
-        calls.append(1)
-        raise _http_error(503)
-
-    platform.setattr(urllib.request, "urlopen", fake_urlopen)
-    with pytest.raises(RuntimeError, match="503"):
-        d._request("GET", "/invocations/i-1")
-    assert len(calls) == d._RETRY_ATTEMPTS
-
-
-def test_get_does_not_retry_a_400(platform) -> None:
-    calls = []
-
-    def fake_urlopen(req):
-        calls.append(1)
-        raise _http_error(400)
-
-    platform.setattr(urllib.request, "urlopen", fake_urlopen)
-    with pytest.raises(RuntimeError, match="400"):
-        d._request("GET", "/x")
-    assert len(calls) == 1
-
-
-def test_post_does_not_retry(platform) -> None:
-    calls = []
-
-    def fake_urlopen(req):
-        calls.append(1)
-        raise _http_error(503)
-
-    platform.setattr(urllib.request, "urlopen", fake_urlopen)
-    with pytest.raises(RuntimeError, match="503"):
-        d._request("POST", "/x", {"a": 1})
-    assert len(calls) == 1
-
-
-def test_transient_500_is_retried(platform) -> None:
-    calls = []
-
-    def fake_urlopen(req):
-        calls.append(1)
-        if len(calls) == 1:
-            raise _http_error(500)
-        return _Resp('{"ok": true}')
-
-    platform.setattr(urllib.request, "urlopen", fake_urlopen)
-    assert d._request("GET", "/invocations/i-1") == {"ok": True}
-    assert len(calls) == 2
+    urlopen = Mock(side_effect=_fail)
+    platform.setattr(urllib.request, "urlopen", urlopen)
+    with pytest.raises(RuntimeError, match=str(status)):
+        d._request(method, path, body)
+    assert urlopen.call_count == expected_calls

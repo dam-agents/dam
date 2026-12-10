@@ -40,6 +40,7 @@ vi.mock("../../modules/artifacts/api/queries.js", () => ({
   useArtifactVersions: () => ({ data: undefined }),
   useArtifactContent: () => ({ data: undefined, isLoading: false }),
   useArtifactPreview: () => ({ data: undefined, isLoading: false }),
+  useArtifactPageState: () => ({ data: undefined }),
 }));
 vi.mock("../../modules/artifacts/hooks/use-artifact-editor.js", () => ({
   useArtifactEditor: () => ({

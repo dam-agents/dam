@@ -35,20 +35,6 @@ type MachineSpec struct {
 	// UNIT_BOUNDARY_DESCRIPTION: or passed to smolvm, and never logs them, so
 	// UNIT_BOUNDARY_DESCRIPTION: they never reach spec.json or the guest.
 	PullAuths []string `json:"pullAuths,omitempty"`
-	// UNIT_BOUNDARY_DESCRIPTION: set while a runtime migration copies an
-	// UNIT_BOUNDARY_DESCRIPTION: Agent's home onto this machine. It is what
-	// UNIT_BOUNDARY_DESCRIPTION: lets a seed capability seed the machine at
-	// UNIT_BOUNDARY_DESCRIPTION: all; the runner never reshapes a machine for it.
-	Migration *MachineMigration `json:"migration,omitempty"`
-	// UNIT_BOUNDARY_DESCRIPTION: the seed this machine's home must be
-	// UNIT_BOUNDARY_DESCRIPTION: restored from, as the runner answered the
-	// UNIT_BOUNDARY_DESCRIPTION: migration's upload. It is sent only while a
-	// UNIT_BOUNDARY_DESCRIPTION: runtime migration boots the machine. The
-	// UNIT_BOUNDARY_DESCRIPTION: runner then starts the machine only while it
-	// UNIT_BOUNDARY_DESCRIPTION: holds exactly that seed, and platform-init
-	// UNIT_BOUNDARY_DESCRIPTION: restores the home from it or fails the boot,
-	// UNIT_BOUNDARY_DESCRIPTION: never falling back to the image's home.
-	ExpectSeed *SeedResult `json:"expectSeed,omitempty"`
 	// UNIT_BOUNDARY_DESCRIPTION: asks for this machine alone to get the
 	// UNIT_BOUNDARY_DESCRIPTION: node's virtualization extensions. The runner
 	// UNIT_BOUNDARY_DESCRIPTION: grants it only when its install lets it nest
@@ -68,17 +54,6 @@ type MachineSpec struct {
 	// UNIT_BOUNDARY_DESCRIPTION: them. Zero admits against the runner's limit.
 	AdmitMiB int `json:"admitMiB,omitempty"`
 }
-
-// UNIT_BOUNDARY_DESCRIPTION: a seed as the runner answers its upload: the
-// UNIT_BOUNDARY_DESCRIPTION: bytes it stored and their SHA-256 in lowercase
-// UNIT_BOUNDARY_DESCRIPTION: hex.
-type SeedResult struct {
-	Bytes  uint64 `json:"bytes"`
-	SHA256 string `json:"sha256"`
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: a runtime migration in progress on a machine. It carries nothing yet; its presence is the mark.
-type MachineMigration struct{}
 
 type MachineStatus struct {
 	State     string `json:"state"`
@@ -109,13 +84,6 @@ type MachineStatus struct {
 	// UNIT_BOUNDARY_DESCRIPTION: `since`, and the runner answers once it has
 	// UNIT_BOUNDARY_DESCRIPTION: moved on.
 	Version uint64 `json:"version,omitempty"`
-	// UNIT_BOUNDARY_DESCRIPTION: the SHA-256 of the seed the machine's home
-	// UNIT_BOUNDARY_DESCRIPTION: was restored from, known once a guest booted
-	// UNIT_BOUNDARY_DESCRIPTION: with that seed expected has answered. Empty
-	// UNIT_BOUNDARY_DESCRIPTION: for a home from the image. A runtime
-	// UNIT_BOUNDARY_DESCRIPTION: migration ends only when this is the seed it
-	// UNIT_BOUNDARY_DESCRIPTION: expects.
-	HomeSeededFrom string `json:"homeSeededFrom,omitempty"`
 	// UNIT_BOUNDARY_DESCRIPTION: whether the machine as recorded boots with
 	// UNIT_BOUNDARY_DESCRIPTION: the node's virtualization extensions: asked
 	// UNIT_BOUNDARY_DESCRIPTION: for, and granted by the runner.
@@ -144,13 +112,10 @@ const (
 	ReasonAwaitingAllocation = "MachineAwaitingAllocation"
 	ReasonImageUnavailable   = "MachineImageUnavailable"
 	ReasonBootFailed         = "MachineBootFailed"
-	ReasonSeedMissing        = "MachineSeedMissing"
 	ReasonStorageFull        = "MachineStorageFull"
 	ReasonHomeFull           = "MachineHomeFull"
 	// UNIT_BOUNDARY_DESCRIPTION: a machine refused because its runner cannot reach the node's image cache service at all: the node's fault, not the image's. The api-server holds an image update on it rather than moving the Agent back, so an image that starts fine elsewhere is not convicted for one node's mount.
 	ReasonImageCacheUnreachable = "MachineImageCacheUnreachable"
-	// UNIT_BOUNDARY_DESCRIPTION: a first boot that copies a disk before the guest answers — a conversion to btrfs or a migration seed's restore. The runner holds such a boot for up to six hours, so it is a boot in progress, never a start failure.
-	ReasonCopyingDisk = "MachineCopyingDisk"
 	// UNIT_BOUNDARY_DESCRIPTION: a machine whose VMM the kernel killed for memory, which the runner reports from the VMM's exit signal until the guest answers again. Every machine of an owner shares the runner's cgroup, so what grows past it costs one machine a restart, not the owner every machine.
 	ReasonOOMKilled = "MachineOOMKilled"
 	// UNIT_BOUNDARY_DESCRIPTION: a machine whose VMM a seccomp filter killed: the guest made a call the runner's filter forbids, and reads as a machine that restarted once rather than one that flaps. The runner reports it from the VMM's exit signal until the guest answers again.

@@ -1,6 +1,6 @@
 # Credential gateway
 
-Last verified: 2026-12-04
+Last verified: 2026-12-09
 
 The **credential gateway** is the Envoy proxy in each Agent's gateway pod.
 Every request the agent makes leaves through it.
@@ -16,7 +16,6 @@ This page owns that path; the trust model it enforces is on [security-and-creden
 ## How it works
 
 The controller renders each gateway's Envoy configuration and a TLS leaf certificate for the hosts it intercepts.
-The machine trusts the public half of the platform CA that issues the leaf.
 
 A request goes through these steps:
 
@@ -28,14 +27,22 @@ A request goes through these steps:
    The pinned upstream checks the host's certificate, so the agent's `Host` cannot move it, and the chain serves only that host.
 4. A host that only an egress rule names, with no credential, gets a chain that checks and forwards and adds nothing.
 5. Any other server name passes through as plain TCP, checked on its name alone.
+   The gateway dials the site only after the check allows it, so a denied request never reaches the site.
 
-Whatever chain forwards it, the gateway pod's egress NetworkPolicy bounds where the dial may land ([security-and-credentials](security-and-credentials.md#the-egress-gate)).
+Whatever chain forwards it, the gateway pod's NetworkPolicy bounds where the dial may land ([security-and-credentials](security-and-credentials.md#the-egress-gate)).
+
+### How long a held request waits
+
+On a gateway of the agent's own, a [held](slack-owner-requests.md#how-long-a-request-waits) plain-TCP request waits for the whole hold.
+That gateway keeps the CONNECT tunnel for the hold, and the site's address for one hold after its last connection.
+So a late answer fails for a site reached shortly before.
+Other chains keep the gateway's idle limit, so a held plain-HTTP, path-rule or MCP request can end first.
 
 ### Promoting a host for rules
 
 The catch-all sees only a server name.
 So a host that an egress rule narrows by path, method or a port other than 443 must move onto a chain that ends TLS.
-The api-server projects each Agent's list of such hosts from its rules after every rule change, and a periodic reconcile repairs a failed write.
+The api-server projects each Agent's list of such hosts from its rules after every rule change.
 A changed bootstrap or list restarts only that agent's gateway.
 Each host must be a DNS name, so a rule cannot inject configuration into the gateway.
 
@@ -43,7 +50,6 @@ Each host must be a DNS name, so a rule cannot inject configuration into the gat
 
 - **Several credentials on one host**, in headers or in the URL.
 - **Two Connections on one header.** When two Connections claim one header on overlapping paths, the request's [Connection address](connections.md#addressing-a-connection) picks one.
-  A request that names none on such a path carries neither, and the upstream answers without it.
 - **Path scopes.** A credential scoped to a path matches whole path segments.
   Its chain resolves dot segments and doubled slashes before routing and refuses an escaped slash, so a request cannot step out of its scope.
 - **Other upstreams.** A chain can dial another port, use HTTP/2 for gRPC, or tunnel upgrades, as `kubectl exec` needs.
@@ -58,16 +64,12 @@ A missing file in a mounted Secret would stop Envoy from booting.
 So the controller checks each credential against its Secret when it renders the gateway, and a host that fails gets a chain that adds nothing.
 Its requests then fail upstream authentication, while every other host keeps working.
 
-A Connection removed during a gateway restart can leave the new pod unable to start, so the controller evicts a pod stuck on a replaced configuration.
 A failed gateway leaves the machine running, so the web app shows the failure as a warning beside the agent's state.
 
 ### Rotation
 
 A credential rewritten in place, such as a refreshed OAuth token, needs no restart.
 Envoy watches its mounted files and swaps the new value in.
-When the api-server rewrites a credential Secret, the controller stamps the gateway pod so the kubelet syncs it at once.
-The new value is in use within seconds.
-The stamp restarts nothing.
 
 ## The Agent Key chain
 
@@ -96,12 +98,11 @@ The agent holds a placeholder pair, whose key id names the Connection ([connecti
 The real pair exists only in the Connection's Secret, mounted on the gateway pod.
 
 A signing step on the host's chain runs only for a request that names its Connection.
-It reads the pair from the mounted file alone.
 It signs the request as the upstream sees it, with the body declared unsigned, so the body passes through unread.
 A request naming another key passes untouched.
 
 A guard ahead of each signing step bounds it to its Connection's buckets.
-A request naming the Connection on another path is refused, with a message saying the gateway refused it and did not sign it.
+A request naming the Connection on another path is refused and left unsigned.
 The guard also refuses a streamed `aws-chunked` upload, which the gateway cannot re-sign, and names the client setting that turns streaming off.
 
 ## Owner gateway
@@ -125,9 +126,12 @@ The harness policy admits the owner gateway only with that name, so a call by an
 The controller copies the credentials of every Secret granted to any of the owner's Agents into one owner Secret.
 A Secret not granted, or another owner's, never enters it.
 The gateway's files and credentials reach the pod as one volume, so a listener and the credential it names arrive together.
-Envoy can still miss a credential new to the pod that arrives in the same update as its listener.
-The controller then rebuilds that agent's listener, and the agent reads as not ready until it has.
 Only a template change, such as a new image, restarts the owner gateway, paced across owners like runner rolls.
+
+An owner gateway keeps Envoy's default address cache, fixed at start, so a held plain-TCP request there fails when the owner answers late.
+
+An owner gateway runs only while one of its agents is up, and a wake scales it up before the machine starts.
+A new pod reads every file as it starts, so a gateway at zero owes no credential repair.
 
 ## Guarantees
 

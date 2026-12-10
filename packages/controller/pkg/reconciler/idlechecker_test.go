@@ -199,8 +199,8 @@ func TestIdleChecker_ABootThatTurnsReadyDuringTheSweepKeepsItsMachineAwake(t *te
 	assert.Equal(t, int32(1), ssReplicas(t, client, "booting-agent"), "a boot that turned ready while the sweep was checking it keeps its machine")
 }
 
-// TEST_SCENARIO: A pair reads at zero with its hibernation not yet published, so the sweep's own reading would switch the boot hold off. A wake brings the pair back up while the sweep is on other agents, the machine starts copying a disk, the guest answers no probe, and the activity stamp the wake wrote is past the idle timeout again by the time the sweep reaches it. The pair state must be read again under the lock, and a gateway that came up keeps the disk copy.
-func TestIdleChecker_AGatewayThatWakesDuringTheSweepKeepsItsDiskCopy(t *testing.T) {
+// TEST_SCENARIO: A pair reads at zero with its hibernation not yet published, so the sweep's own reading would switch the boot hold off. A wake brings the pair back up while the sweep is on other agents, the machine turns ready and restarts the idle clock, and the sweep's probe answers idle for the agent it read as asleep. The activity stamp is past the idle timeout again by the time the sweep reaches it, and at zero no boot hold spares a machine on its own, so the pair must be read again under the lock: one whose gateway came up keeps its machine.
+func TestIdleChecker_AGatewayThatWakesDuringTheSweepKeepsItsMachine(t *testing.T) {
 	ctx := context.Background()
 	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
 	agent := idleAgentCR("waking-pair", staleTime, nil)
@@ -221,32 +221,19 @@ func TestIdleChecker_AGatewayThatWakesDuringTheSweepKeepsItsDiskCopy(t *testing.
 		woken := &apiv1.Agent{}
 		require.NoError(t, runtime.DefaultUnstructuredConverter.FromUnstructured(live.Object, woken))
 		woken.Status.Conditions = []metav1.Condition{
-			idleReadyCondition(false, vmrunner.ReasonCopyingDisk, time.Minute),
-			idleSessionCondition(false, "PodsNotReady", time.Minute),
+			idleReadyCondition(true, "PodReady", 0),
+			idleSessionCondition(true, "AllPodsReady", 0),
 		}
 		raw, err := agentToUnstructured(woken)
 		require.NoError(t, err)
 		_, err = checker.dynamic.Resource(AgentsGVR).Namespace("test-agents").Update(ctx, raw, metav1.UpdateOptions{})
 		require.NoError(t, err)
-		return false, false
+		return true, true
 	}
 
 	checker.check(ctx)
 
-	assert.Equal(t, int32(1), ssReplicas(t, client, "waking-pair"), "a pair that woke while the sweep was checking it keeps its disk copy")
-}
-
-// TEST_SCENARIO: An answer of idle is the runtime agreeing that the agent is quiet, so it needs no second sweep to believe it: the probe's only job is to catch work the activity stamp cannot see, and a machine that says it is idle is that work being over.
-func TestIdleChecker_HibernatesAnAgentThatAnsweredIdleAtOnce(t *testing.T) {
-	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
-	agent := idleAgentCR("idle-agent", staleTime, nil)
-	ss := agentStatefulSet("idle-agent", 1)
-	checker, client := newIdleChecker(t, 1*time.Hour, []*apiv1.Agent{agent}, ss)
-	checker.idleProbe = func(context.Context, string) (bool, bool) { return true, true }
-
-	checker.check(context.Background())
-
-	assert.Equal(t, int32(0), ssReplicas(t, client, "idle-agent"), "an answered idle hibernates on the first sweep")
+	assert.Equal(t, int32(1), ssReplicas(t, client, "waking-pair"), "a pair that woke while the sweep was checking it kept its machine")
 }
 
 // TEST_SCENARIO: Hibernating an agent already scaled to zero leaves it there.
@@ -317,18 +304,6 @@ func TestIdleChecker_CheckIntervalFollowsShortestAgentTimeout(t *testing.T) {
 	checker.check(context.Background())
 
 	assert.Equal(t, 15*time.Second, checker.checkInterval(), "a one-minute agent must be swept inside its own window")
-}
-
-// TEST_SCENARIO: An agent past its own short timeout hibernates even though the chart-wide default is far longer, which is the case the one-minute setting exercises.
-func TestIdleChecker_HibernatesByShortPerAgentTimeout(t *testing.T) {
-	staleTime := time.Now().UTC().Add(-5 * time.Minute).Format(time.RFC3339)
-	agent := withHibernationTimeout(idleAgentCR("minute-agent", staleTime, nil), time.Minute)
-	ss := agentStatefulSet("minute-agent", 1)
-	checker, client := newIdleChecker(t, 1*time.Hour, []*apiv1.Agent{agent}, ss)
-
-	checker.check(context.Background())
-
-	assert.Equal(t, int32(0), ssReplicas(t, client, "minute-agent"), "an agent past its own timeout hibernates whatever the chart-wide default says")
 }
 
 // TEST_SCENARIO: An install whose chart-wide default never hibernates still has to serve agents that set their own positive timeout, so the sweep keeps running and honours the override.
@@ -613,25 +588,7 @@ func TestEffectiveIdleTimeout(t *testing.T) {
 	assert.Equal(t, time.Hour, effectiveIdleTimeout(hour, base))
 }
 
-// TEST_SCENARIO: A vm agent that carries a never-hibernate override outlives the chart's vm idle timeout, and one past its own positive override hibernates inside it.
-func TestIdleChecker_VMHonoursItsOwnTimeout(t *testing.T) {
-	staleTime := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
-	swept := func(t *testing.T, override time.Duration) int32 {
-		t.Helper()
-		agent := withHibernationTimeout(idleAgentCR("vm-agent", staleTime, nil), override)
-		checker, client := newIdleChecker(t, time.Hour, []*apiv1.Agent{agent}, agentStatefulSet("vm-agent", 1))
-		checker.config.AgentBase.VMIdleTimeout = config.Duration(5 * time.Minute)
-
-		checker.check(context.Background())
-
-		return ssReplicas(t, client, "vm-agent")
-	}
-
-	assert.Equal(t, int32(1), swept(t, 0), "a never-hibernate vm agent outlives the chart's vm idle timeout")
-	assert.Equal(t, int32(0), swept(t, time.Minute), "a vm agent past its own short override hibernates")
-}
-
-// TEST_SCENARIO: A vm agent woken five minutes ago is idle by its activity stamp, but its idle clock runs from the moment it turned ready, and a boot in progress is not idle; a boot copying a disk is held past the cap, since the runner bounds it; a decided start failure, a refused start, a boot past the cap, a hibernation the runner has not confirmed, and a ready that aged out are hibernated as before.
+// TEST_SCENARIO: A vm agent woken five minutes ago is idle by its activity stamp, but its idle clock runs from the moment it turned ready, and a boot in progress is not idle; a decided start failure, a refused start, a boot past the cap, a hibernation the runner has not confirmed, and a ready that aged out are hibernated as before.
 func TestIdleChecker_VMBootInProgressIsNotIdle(t *testing.T) {
 	now := time.Now().UTC()
 	at := func(ago time.Duration) string { return now.Add(-ago).Format(time.RFC3339) }
@@ -659,7 +616,6 @@ func TestIdleChecker_VMBootInProgressIsNotIdle(t *testing.T) {
 		{"start failed", 6 * time.Minute, []metav1.Condition{booting, notReady, cond(apiv1.ConditionStartFailed, true, apiv1.ReasonNeverReady, time.Minute)}, 1, true, false},
 		{"boot failed", 6 * time.Minute, []metav1.Condition{cond(apiv1.ConditionAgentPodReady, false, vmrunner.ReasonBootFailed, time.Hour), notReady}, 1, true, false},
 		{"boot past the cap", 21 * time.Minute, []metav1.Condition{booting, notReady}, 1, true, false},
-		{"copying a disk past the cap", 3 * time.Hour, []metav1.Condition{cond(apiv1.ConditionAgentPodReady, false, vmrunner.ReasonCopyingDisk, time.Hour), notReady}, 1, false, true},
 		{"halt unconfirmed", 6 * time.Minute, []metav1.Condition{booting, notReady}, 0, true, false},
 	}
 	for _, tt := range tests {

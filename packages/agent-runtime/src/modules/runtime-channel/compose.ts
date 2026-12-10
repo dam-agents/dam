@@ -45,6 +45,7 @@ import { createGitRunner } from "../git/protocol-client.js";
 import { createWorkspaceSeedPlugin } from "./drivers/workspace-seed-plugin.js";
 import { createWorkspaceCommandPlugin } from "./drivers/workspace-command-plugin.js";
 import { createAgentInstructionsPlugin } from "./drivers/agent-instructions-plugin.js";
+import { createConnectionCredentialChangedPlugin } from "./drivers/connection-credential-changed-plugin.js";
 import {
   createInitializationPlugin,
   createSubAgentOutcomePlugin,
@@ -230,6 +231,11 @@ export async function composeRuntimeChannel(
     ),
   );
   registry.register(
+    createConnectionCredentialChangedPlugin({
+      refresh: () => opts.catalog?.refresh() ?? Promise.resolve(),
+    }),
+  );
+  registry.register(
     eventPlugin("startup-items", "startup-items", async (payload) =>
       opts.onStartupItems(startupItemsEventPayload.parse(payload)),
     ),
@@ -297,6 +303,7 @@ export async function composeRuntimeChannel(
     });
   const eventBindings = {
     ...eventDrivers(resolved),
+    "connection-credential-changed": { impl: "connection-credential-changed" },
     ...(harnessConfigs.size > 0 && {
       "harness-config": { impl: "harness-config" },
     }),

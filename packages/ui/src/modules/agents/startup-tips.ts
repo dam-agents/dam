@@ -5,10 +5,9 @@ export function startupTips(sandbox: string): readonly string[] {
   return [
     "Idle agents sleep to save resources, then wake the instant you or a schedule ping them.",
     "Your workspace survives between runs. Pick up exactly where the agent left off.",
-    `Open a local terminal with the ${name} CLI: \`${short} chat ${sandbox}\``,
+    `Chat with an agent from your own terminal with the ${name} CLI: \`${short} chat ${sandbox}\``,
     "Approvals are enforced outside the sandbox, so a compromised agent cannot approve itself.",
     "Connect an agent to Slack or Telegram, then talk to it there. Config › Channels.",
-    `Open this agent in VS Code: \`${short} ssh connect -x code ${sandbox}\``,
     "Run an agent on a schedule to handle routine tasks. Config › Schedules.",
     "Choose the trusted defaults network preset to stop an agent reaching untrusted domains.",
     "Bring your local CLAUDE.md, .claude/, and skills straight into a cloud sandbox.",

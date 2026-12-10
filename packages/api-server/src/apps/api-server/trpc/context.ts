@@ -1,8 +1,10 @@
-import type { ApiContext, UserIdentity } from "api-server-api";
+import type { ApiContext, Authenticated, RequestAccess } from "api-server-api";
 import {
+  accountOfUser,
   ChannelType,
-  editorEmailOf,
+  signedInEmailOf,
   featureOnForUser,
+  ownerOfAccount,
   type FeatureId,
   hiddenHarnessesFor,
 } from "api-server-api";
@@ -11,20 +13,23 @@ import {
   childrenMirroringConnections,
   childrenTakingConnections,
   connectionsParentOf,
+  launchParentOf,
+  composeAgentResources,
   composeAgentsModule,
-  composeEditorStanding,
   connectionGrantProvisioner,
   inheritanceOf,
 } from "../../../modules/agents/index.js";
-import { artifactScopeOf } from "../../../modules/artifact-library/index.js";
+import {
+  artifactScopeOf,
+  createArtifactOwnerLookup,
+} from "../../../modules/artifact-library/index.js";
 import { composeAssistantsForOwner } from "../../../modules/assistants/index.js";
 import { assistantProvisioningGuard } from "../../../modules/assistants/services/provisioning-guard-instance.js";
 import { createEgressRulesRepository } from "../../../modules/egress-rules/infrastructure/egress-rules-repository.js";
 import { createEnvironmentsRepository } from "../../../modules/environments/infrastructure/environments-repository.js";
-import { createAgentTargetResolver } from "./agent-target.js";
-import { artifactScopeFor } from "./editor-artifact-scope.js";
-import { createArtifactLibraryRepository } from "../../../modules/artifact-library/infrastructure/artifact-library-repository.js";
-import { createActOnAgent } from "./act-on-agent.js";
+import { createEnforcement } from "../access/enforcement.js";
+import { createResourceResolver } from "../access/resources.js";
+import { contextBeforeDecision } from "./before-decision.js";
 import { ANN_STARTER_KIT_ONBOARDED } from "../../../modules/agents/infrastructure/labels.js";
 import { createKitUpdateMarks } from "../../../modules/agents/infrastructure/kit-update-marks.js";
 import {
@@ -112,6 +117,7 @@ import {
   bindConversation,
   unbindConversation,
 } from "../../../modules/channels/infrastructure/telegram-conversations-repository.js";
+import { createSlackDmBridgesRepository } from "../../../modules/channels/infrastructure/slack-dm-bridges-repository.js";
 import type { ApiServerDeps } from "../deps.js";
 
 /* UNIT_BOUNDARY_DESCRIPTION: How a Bridge refusal reaches a caller: a code the
@@ -216,26 +222,40 @@ export function createApiContextFactory(boot: ApiServerDeps) {
   const readChatFormPreferences = createChatFormPreferencesReader(db);
   const isRegisteredAgentId = ownsRegisteredAgent(db, subPseudonymizer);
 
-  const editorStanding = composeEditorStanding({ db, repo: agentsRepo });
-  const agentOfTarget = createAgentTargetResolver({
-    schedules: schedulesBoot.repo,
-    egressRules: createEgressRulesRepository(db),
-    environments: createEnvironmentsRepository(db),
-    artifacts: createArtifactLibraryRepository(db),
-    approvals: createApprovalsRepository(db),
+  const agentResource = composeAgentResources({ db, repo: agentsRepo });
+  const egressRulesRepo = createEgressRulesRepository(db);
+  const environmentsRepo = createEnvironmentsRepository(db);
+  const approvalsRepo = createApprovalsRepository(db);
+  const artifactOwners = createArtifactOwnerLookup(db);
+  const enforcement = createEnforcement({
+    agentResource,
+    resourcesOf: createResourceResolver({
+      agent: agentResource,
+      schedule: (id) => schedulesBoot.repo.getById(id),
+      egressRule: (id) => egressRulesRepo.getById(id),
+      environment: (id) => environmentsRepo.get(id),
+      approval: (id) => approvalsRepo.getPending(id),
+      artifact: (id) => artifactOwners.getById(id),
+    }),
   });
 
-  const contextFor = (user: UserIdentity, surface: string): ApiContext => {
-    const actOnAgent = createActOnAgent({
-      user,
-      self: () => ctx,
-      agentOfTarget,
-      editorStanding,
-      contextFor: (identity) => contextFor(identity, surface),
-    });
+  /* UNIT_BOUNDARY_DESCRIPTION: the services of one decided request, made for what it was allowed: the account's data, budget and Connections, reaching the Agents the decision named, with every change attributed to the principal that acts. */
+  const servicesFor = (
+    access: RequestAccess,
+    caller: Authenticated,
+    surface: string,
+    before: Pick<ApiContext, "enforce">,
+  ): ApiContext => {
+    const owner = ownerOfAccount(access.account);
+    const actor = access.actor.id;
+    /* UNIT_BOUNDARY_DESCRIPTION: whether a person signed in asks for themselves, on their own account. Only then does a switch give or take away a Schedule, and only then is the assistant provisioned: a key, an Agent and an editor on someone else's Agent may write the flag, and nothing follows from it. */
+    const personRequest =
+      caller.credential.kind === "session" &&
+      access.actor.kind === "user" &&
+      accountOfUser(access.actor.id) === access.account;
     const { features } = composeFeaturesForOwner({
       db,
-      owner: user.sub,
+      owner: owner,
       surface,
       modes: config.featureModes,
     });
@@ -247,10 +267,12 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       return featureOnForUser(mode, (await features.flags())[feature]);
     };
     const connections = composeConnectionsForOwner({
-      ownerId: user.sub,
+      ownerId: owner,
+      signedIn: caller.credential.kind === "session",
       mirroredChildren: childrenMirroringConnections(db),
       connectionChildren: childrenTakingConnections(db),
       parentOf: connectionsParentOf(db),
+      launchParentOf: launchParentOf(db),
       maxSharedKbConnections: config.kbShareMaxConnectionsPerOwner,
       db,
       templates: connectionsBoot.templates,
@@ -267,7 +289,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       curveBenderDeploymentKey: config.curveBenderDeployment?.apiKey ?? null,
       harnesses,
       providerModelCatalog: connectionsBoot.providerModelCatalog,
-      damKey: damKeyPortOf(apiKeysModule, user.sub, config.brand.name),
+      damKey: damKeyPortOf(apiKeysModule, owner, config.brand.name),
       mcpToolLister: connectionsBoot.mcpToolLister,
       newAgentProvider: async () => {
         const chosen = await newAgentDefault();
@@ -278,36 +300,35 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     });
 
     const secretRequests = composeSecretRequestsForOwner({
-      ownerId: user.sub,
+      ownerId: owner,
       db,
       uiBaseUrl: config.uiBaseUrl,
       stores: connectionsBoot.secretRequestStores,
       templates: connectionsBoot.templates,
       connections,
       agentName: async (agentId) =>
-        (await agentsRepo.get(agentId, user.sub))?.name ?? null,
+        (await agentsRepo.get(agentId, owner))?.name ?? null,
     });
     const { budgets, storageGate } = composeBudgetsModule({
       k8s: k8sClient,
-      owner: user.sub,
+      owner: owner,
       cpuPool: {
         defaultCpu: config.defaultUserCpuBudget,
         machineCpus: config.vmMachineCpus,
         agentStore: { authority: config.agentStore, db },
       },
-      listAgentIds: async () =>
-        (await agentsRepo.list(user.sub)).map((a) => a.id),
+      listAgentIds: async () => (await agentsRepo.list(owner)).map((a) => a.id),
       isSlackUnlinked: async () =>
         channelManager.availableChannels()[ChannelType.Slack] === true &&
-        (await findExternalUsersByIdentity(db)(ChannelType.Slack, user.sub))
+        (await findExternalUsersByIdentity(db)(ChannelType.Slack, owner))
           .length === 0,
     });
     const { profiles, resolveProfile, newAgentDefault } =
       composeProfilesForOwner({
         db,
         subPseudonymizer,
-        owner: user.sub,
-        agentBinding: user.agentIds,
+        owner: owner,
+        agentBinding: access.agents,
         catalog: harnesses,
         sharedCurveBender: config.curveBenderDeployment !== null,
         // UNIT_BOUNDARY_DESCRIPTION: the deployment owns that Connection only while its key is set, so only then does a create reconcile it.
@@ -321,6 +342,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         },
       });
     const { agents, isOwnedAgent } = composeAgentsModule({
+      clearDmOptOut: createSlackDmBridgesRepository(db).clearOptOut,
       api,
       resolveSlackWorkspace: boot.resolveSlackWorkspace,
       slackChannelMembership: (keycloakSub, slackChannelId, teamId) =>
@@ -336,9 +358,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       agentDefaultLimits: defaultLimits,
       install: agentsInstallSettings(config),
       storageGate,
-      owner: user.sub,
-      actor: user.actingEditor ?? user.sub,
-      editorEmail: editorEmailOf(user),
+      owner: owner,
+      actor: actor,
+      viewer: caller,
       resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
       db,
       telegramBinding: telegramBindFlows
@@ -387,7 +409,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       startPair: composeStartPair({
         db,
         subPseudonymizer,
-        owner: user.sub,
+        owner: owner,
         ownerCatalog: () => connections.modelCatalog(),
       }),
     });
@@ -395,26 +417,26 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       (await agents.get(agentId)) !== null;
     const { schedules } = composeSchedulesForOwner({
       boot: schedulesBoot,
-      owner: user.sub,
-      agentBinding: user.agentIds,
+      owner: owner,
+      agentBinding: access.agents,
       agentExists,
     });
     const invocationsQuery = composeInvocationsQueryForOwner({
       db,
-      owner: user.sub,
+      owner: owner,
       frames: delegationFrames,
       egressWaitingAmong: childEgressWaitingAmong(db),
     });
     const invocationsControl = composeInvocationsControlForOwner({
       db,
-      owner: user.sub,
+      owner: owner,
       agents,
       frames: delegationFrames,
       runtimeMutator,
       wakeAgent,
     });
     const { kbShares } = composeKbSharesForOwner({
-      owner: user.sub,
+      owner: owner,
       db,
       agents,
       namespace: config.namespace,
@@ -429,35 +451,30 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     const provisioning = assistantProvisioningGuard();
     const { assistants, ensure: ensureAssistant } = composeAssistantsForOwner({
       db,
-      owner: user.sub,
+      owner: owner,
       assistantName: config.brand.assistantName,
       brandName: config.brand.name,
-      admitted: () => isTermsAccepted(user.sub),
-      agentOf: (agentId) => agentsRepo.getLive(agentId, user.sub),
+      admitted: () => isTermsAccepted(owner),
+      agentOf: (agentId) => agentsRepo.getLive(agentId, owner),
       agents,
       gettingStarted,
       firstResultLock: assistantFirstResultLock,
       damConnection: () => connections.ensureDamConnection(),
     });
     const securityCheckOn = featureOn("security-check");
-    /* UNIT_BOUNDARY_DESCRIPTION: whether a person is asking for themselves. Only then does a switch give or take away a Schedule: an API key, a key bound to some agents and an editor acting on an owner's Agent may write the flag, and nothing follows from it. */
-    const personRequest =
-      user.keyId === undefined &&
-      user.agentIds === "*" &&
-      user.actingEditor === undefined;
     const securityChecks = composeSecurityChecksForOwner({
       db,
-      owner: user.sub,
+      owner: owner,
       assistantName: config.brand.assistantName,
       mode: config.featureModes["security-check"],
       enabled: securityCheckOn,
       assistantAgentId: async () => {
         const state = await assistants.state();
         if (state === null || !state.ready) return null;
-        const agent = await agentsRepo.getLive(state.agentId, user.sub);
+        const agent = await agentsRepo.getLive(state.agentId, owner);
         return agent === null ? null : state.agentId;
       },
-      ownsAgent: (agentId) => agentsRepo.isOwnedBy(agentId, user.sub),
+      ownsAgent: (agentId) => agentsRepo.isOwnedBy(agentId, owner),
       schedules,
     });
     const skills = composeSkillsModule({
@@ -466,7 +483,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       surface,
       api,
       namespace: config.namespace,
-      owner: user.sub,
+      owner: owner,
       db,
       seedSources,
       brandName: config.brand.name,
@@ -489,7 +506,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         throw err;
       });
     const { starterKits } = composeStarterKitsForOwner({
-      owner: user.sub,
+      owner: owner,
       repo: starterKitsRepo,
       agents,
       schedules,
@@ -517,10 +534,10 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       chatFormPreferences: readChatFormPreferences,
     });
     const isAgentOwnedBy = async (agentId: string, ownerSub: string) =>
-      (await agentExists(agentId)) && ownerSub === user.sub;
+      (await agentExists(agentId)) && ownerSub === owner;
     const chatFormPreferences = composeChatFormPreferencesForOwner({
       db,
-      ownerSub: user.sub,
+      ownerSub: owner,
       isAgentOwnedBy,
     });
     const egressRuleWriter = createEgressRuleWriterAdapter(db, l7Hosts);
@@ -539,8 +556,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     };
     const { service: egressRules } = composeEgressRulesModule({
       db,
-      ownerSub: user.sub,
-      actor: user.actingEditor ?? user.sub,
+      ownerSub: owner,
+      actor: actor,
       resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
       isAgentOwnedBy,
       l7Hosts,
@@ -551,7 +568,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         available: async (agentId) =>
           Boolean((await features.flags()).environments) &&
           !(await inheritanceOf(db)(agentId)) &&
-          !(await agentsRepo.get(agentId, user.sub))?.spec.environmentOf,
+          !(await agentsRepo.get(agentId, owner))?.spec.environmentOf,
         isGranted: (agentId) => childGrants.isGranted(agentId),
         set: (agentId, on, decidedBy) =>
           on
@@ -561,13 +578,10 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     });
     const { service: approvals } = composeApprovalsService({
       db,
-      ownerSub: user.sub,
-      actor: user.actingEditor ?? user.sub,
-      actorEmail:
-        (user.actingEditor !== undefined
-          ? user.actingEditorEmail
-          : user.email) ?? null,
-      agentBinding: user.agentIds,
+      ownerSub: owner,
+      actor: actor,
+      actorEmail: signedInEmailOf(caller),
+      agentBinding: access.agents,
       isAgentOwnedBy: (agentId, ownerSub) =>
         agentsRepo.isOwnedBy(agentId, ownerSub),
       egressRuleWriter,
@@ -597,20 +611,20 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       controlOf: async (agentId) =>
         (await agentsRepo.get(agentId))?.spec.webSearchControl === true,
       platformSearch: config.webSearchApiKey !== null,
-      ownerSub: user.sub,
-      actor: user.actingEditor ?? user.sub,
+      ownerSub: owner,
+      actor: actor,
       resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
       isAgentOwnedBy,
     });
     const costReviews = composeCostReviewsForOwner({
       db,
-      owner: user.sub,
+      owner: owner,
       floors: {
         minWeeklyUsd: config.costReviewMinWeeklyUsd,
         minWeeklyBobcoins: config.costReviewMinWeeklyBobcoins,
       },
       ownedAgents: async () =>
-        (await agentsRepo.list(user.sub)).flatMap((agent) =>
+        (await agentsRepo.list(owner)).flatMap((agent) =>
           agent.createdAt
             ? [{ id: agent.id, createdAt: new Date(agent.createdAt) }]
             : [],
@@ -622,17 +636,20 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     });
     const attention = composeAttentionService({
       db,
-      ownerSub: user.sub,
+      ownerSub: owner,
       ownsApproval: async (approvalId) =>
         (await createApprovalsRepository(db).getPending(approvalId))
-          ?.ownerSub === user.sub,
-      ownsAgent: (agentId) => agentsRepo.isOwnedBy(agentId, user.sub),
+          ?.ownerSub === owner,
+      ownsAgent: (agentId) => agentsRepo.isOwnedBy(agentId, owner),
+      ownedAgentIds: async () =>
+        (await agentsRepo.list(owner)).map((agent) => agent.id),
+      pinnedKeys: () => sessionPins.pinnedKeysOf(owner),
       defaultModelNotices: async () =>
         createDefaultModelNoticeReader(
           db,
           resolveProfile,
-        )((await agentsRepo.list(user.sub)).map((agent) => agent.id)),
-      outageAlerts: () => outageAlerts.noticesFor(user.sub, new Date()),
+        )((await agentsRepo.list(owner)).map((agent) => agent.id)),
+      outageAlerts: () => outageAlerts.noticesFor(owner, new Date()),
       costReviews: () => costReviews.offers(),
       ownerQuestions: () => invocationsQuery.waitingForOwner(),
       securityCheck: () => securityChecks.current(),
@@ -640,14 +657,14 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     const files = composeFilesModule(
       agentsRepo,
       config.namespace,
-      user.sub,
+      owner,
       surface,
     );
     const apiKeys = apiKeysModule.createService({
-      ownerSub: user.sub,
+      ownerSub: owner,
       surface,
     });
-    const satellites = satellitesBoot.serviceFor(user.sub, user.agentIds);
+    const satellites = satellitesBoot.serviceFor(owner, access.agents);
     /* UNIT_BOUNDARY_DESCRIPTION: the defaults a runtime follows are settled for their run here, so the event carries the native subagent keys derived from each pair (D193B). */
     const runBoundary = createRunBoundary({
       inputsOf: async (agentId) => ({
@@ -662,7 +679,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       resolveProfile,
       db,
       outboxRepo,
-      ownerSub: user.sub,
+      ownerSub: owner,
       surface,
       runtimeMutator,
       isOwnedAgent,
@@ -672,28 +689,27 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         (await agentsRepo.get(agentId))?.spec.harness,
       hiddenHarnesses: async () => hiddenHarnessesFor(await features.flags()),
     });
-    const scope = artifactScopeOf(user.agentIds);
-    const artifactLibrary = artifactLibraryFor(user.sub, surface, {
+    const scope = artifactScopeOf(access.agents);
+    const artifactLibrary = artifactLibraryFor(owner, surface, {
       ...(scope ? { scope } : {}),
       agentExists,
-      scope: artifactScopeFor(user),
       validateChoice: (agentId, pair, references) =>
         harnessConfig.validateChoice(agentId, pair, references),
     });
     const listOwnedAgentIds = async (): Promise<string[]> => {
       const [live, registered] = await Promise.all([
         agents.list(),
-        listRegisteredAgentIds(user.sub),
+        listRegisteredAgentIds(owner),
       ]);
       return scopeOwnedAgentIds({
         liveIds: live.map((a) => a.id),
         registeredIds: registered,
-        granted: user.agentIds,
+        granted: access.agents,
       });
     };
     const { caseStudies } = composeCaseStudiesForOwner({
       db,
-      owner: user.sub,
+      owner: owner,
       listOwnedAgentIds,
       readArtifactText: async (artifactId) => {
         const artifact = await artifactLibrary.getContent(artifactId);
@@ -712,20 +728,19 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           reader: telemetryReader,
           ownedAgentIds: async () => {
             const [live, registered] = await Promise.all([
-              agentsRepo.list(user.sub),
-              listRegisteredAgentIds(user.sub),
+              agentsRepo.list(owner),
+              listRegisteredAgentIds(owner),
             ]);
             return scopeOwnedAgentIds({
               liveIds: live.map((agent) => agent.id),
               registeredIds: registered,
-              granted: user.agentIds,
+              granted: access.agents,
             });
           },
           isLiveOwnedAgent: async (agentId) =>
-            (await agentsRepo.get(agentId, user.sub)) !== null,
-          isRegisteredAgent: (agentId) =>
-            isRegisteredAgentId(agentId, user.sub),
-          granted: user.agentIds,
+            (await agentsRepo.get(agentId, owner)) !== null,
+          isRegisteredAgent: (agentId) => isRegisteredAgentId(agentId, owner),
+          granted: access.agents,
         })
       : createDisabledTelemetryService();
 
@@ -735,20 +750,15 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         await securityChecks.refresh();
       } catch (err) {
         process.stderr.write(
-          `[security-check] ${user.sub}: could not bring the check's task up to date: ${(err as Error).message}\n`,
+          `[security-check] ${owner}: could not bring the check's task up to date: ${(err as Error).message}\n`,
         );
       }
     };
 
     /* UNIT_BOUNDARY_DESCRIPTION: the assistant is on for everyone, so a person's first request gives them one — once, and never again after they delete theirs. It runs behind the replica's guard and is never awaited: a create takes as long as it takes, the person's page is answered without it, and the UI picks the Agent up from the agents live hint. It reads the person's record first, which is one indexed read for anyone who already has it. A request from an API key or from an Agent's own credentials is not a person arriving, so it gives nothing. */
     const provisionAssistant = (): void => {
-      if (
-        user.keyId !== undefined ||
-        user.agentIds !== "*" ||
-        user.actingEditor !== undefined
-      )
-        return;
-      provisioning.start(user.sub, async () => {
+      if (!personRequest) return;
+      provisioning.start(owner, async () => {
         await ensureAssistant();
         if (config.featureModes["security-check"] === "on")
           await securityChecks.ensure();
@@ -762,7 +772,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         if (await securityCheckOn()) await securityChecks.ensure();
       } catch (err) {
         process.stderr.write(
-          `[security-check] ${user.sub}: could not follow the assistant: ${(err as Error).message}\n`,
+          `[security-check] ${owner}: could not follow the assistant: ${(err as Error).message}\n`,
         );
       }
     };
@@ -792,9 +802,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           });
         },
         slackDm: {
-          status: () => slackDm.status(user.sub),
+          status: () => slackDm.status(owner),
           connect: async (input) => {
-            const result = await slackDm.connect(user.sub, input);
+            const result = await slackDm.connect(owner, input);
             if (!result.ok)
               throw slackDmError(result.code, result.message, result.partial);
             return {
@@ -808,7 +818,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
             };
           },
           disconnect: async (input) => {
-            const result = await slackDm.disconnect(user.sub, input);
+            const result = await slackDm.disconnect(owner, input);
             if (!result.ok)
               throw slackDmError(result.code, result.message, result.partial);
             return {
@@ -820,8 +830,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           },
         },
         slackChannelChoices: async () => {
+          if (access.actor.kind !== "user") return { linked: false };
           const [choices, installs] = await Promise.all([
-            channelManager.slackChannelChoices(user.actingEditor ?? user.sub),
+            channelManager.slackChannelChoices(access.actor.id),
             listSlackInstalls(db)(),
           ]);
           return withWorkspaceNames(
@@ -851,7 +862,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       egressRules,
       webSearch,
       invocationsQuery,
-      environments: environmentsFor(user.sub),
+      environments: environmentsFor(owner),
       invocationsControl,
       starterKits,
       kbShares,
@@ -860,19 +871,12 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       profiles,
       features,
       chatFormPreferences,
-      gettingStarted: gettingStarted.forOwner(user.sub),
-      sidebarOrder: sidebarOrder.forOwner(user.sub),
-      ownerActivity: { touch: () => ownerActivity.touch(user.sub) },
-      sessionPins: sessionPins.forOwner(user.sub, async (agentId) => {
-        if (await agentsRepo.isOwnedBy(agentId, user.sub)) return true;
-        const editorEmail = editorEmailOf(user);
-        if (editorEmail === null) return false;
-        const standing = await editorStanding(agentId, {
-          sub: user.sub,
-          editorEmail,
-        });
-        return standing?.permissions.includes("sessions") ?? false;
-      }),
+      gettingStarted: gettingStarted.forOwner(owner),
+      sidebarOrder: sidebarOrder.forOwner(owner),
+      ownerActivity: { touch: () => ownerActivity.touch(owner) },
+      sessionPins: sessionPins.forOwner(owner, (agentId) =>
+        agentsRepo.isOwnedBy(agentId, owner),
+      ),
       files,
       harnessConfig,
       links: config.links,
@@ -880,23 +884,24 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       metrics,
       telemetry,
       terms,
-      usage: composeUsageForOwner(user.sub),
+      usage: composeUsageForOwner(owner),
       e2e,
       apiKeys,
       satellites,
       satelliteWorker: satellitesBoot.workerOps,
       budgets,
       spend: spendForOwner({
-        ownerSub: user.sub,
-        agentBinding: user.agentIds,
+        ownerSub: owner,
+        agentBinding: access.agents,
         isAgentOwnedBy: (agentId, ownerSub) =>
           agentsRepo.isOwnedBy(agentId, ownerSub),
       }),
-      spendCeilings: spendCeilingsForOperator(user.sub),
-      userBudgets: userBudgetsForOperator(user.sub),
-      loginTestimonials: loginTestimonials.forOperator(user.sub),
+      spendCeilings: spendCeilingsForOperator(owner),
+      userBudgets: userBudgetsForOperator(owner),
+      loginTestimonials: loginTestimonials.forOperator(owner),
       providerStatus,
-      user,
+      caller,
+      access,
       assistants: {
         ...assistants,
         resetOnboarding: async () => {
@@ -909,9 +914,43 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       e2eEnabled: config.e2eEnabled,
       featureModes: config.featureModes,
       telemetryBackend: telemetryReader !== null,
-      actOnAgent,
+      enforce: before.enforce,
     };
     return ctx;
   };
-  return contextFor;
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the context a request starts with: no service until the enforcement point has decided a call, then the services of what it allowed. A request that asks the same access again, such as the calls of one socket, reuses the services made for it; each call is still decided afresh. The assistant is provisioned for a person signed in, on their own account. */
+  const forRequest = (caller: Authenticated, surface: string): ApiContext => {
+    const made = new Map<string, ApiContext>();
+    const servicesOf = (access: RequestAccess): ApiContext => {
+      const key = `${access.account}\u0000${access.agents === "*" ? "*" : access.agents.join(",")}`;
+      const known = made.get(key);
+      if (known) return known;
+      const ctx = servicesFor(access, caller, surface, { enforce });
+      made.set(key, ctx);
+      return ctx;
+    };
+    const enforce: ApiContext["enforce"] = async (permission, target, call) =>
+      servicesOf(await enforcement.decide(caller, permission, target, call));
+    const { principal, credential } = caller;
+    const provisionAssistant = (): void => {
+      if (principal.kind !== "user" || credential.kind !== "session") return;
+      servicesOf({
+        actor: principal,
+        account: accountOfUser(principal.id),
+        agents: "*",
+      }).provisionAssistant();
+    };
+    return contextBeforeDecision({
+      caller,
+      enforce,
+      terms,
+      provisionAssistant,
+      e2eEnabled: config.e2eEnabled,
+      featureModes: config.featureModes,
+      telemetryBackend: telemetryReader !== null,
+    });
+  };
+
+  return { forRequest, enforcement };
 }

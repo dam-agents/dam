@@ -1,6 +1,6 @@
 # Agent processes
 
-Last verified: 2026-12-05
+Last verified: 2026-12-09
 
 Besides the platform's own processes, a running agent holds the work its agent started.
 That is commands a turn waits on, jobs its harness runs in the background, jobs it detached from the harness, and commands it starts at every boot.
@@ -48,11 +48,10 @@ The runtime sorts what runs into four kinds, one row per process tree, with its 
 - A **Harness Task** is a reported background job.
   It is matched to its process by the output file the harness names, never by command, so Stop never hits another task's process.
 - A **Detached Process** is one re-parented to the reaper of orphans.
-  Work under an attached terminal or SSH shell is listed only once it detaches.
 - A **Startup Item** is a command the machine starts at every boot ([below](#startup-items)).
 
 A machine runs one chat harness per [Harness Lease](sessions.md), and the runtime reads each the same way.
-The platform's own processes are never listed: agent-runtime, the harnesses it runs, terminals and SSH servers.
+The platform's own processes are never listed: agent-runtime and the harnesses it runs.
 
 A row shows the tail of the regular file its process writes its output to, when there is one.
 The runtime reads only a file its scan recorded, never a path a caller names.

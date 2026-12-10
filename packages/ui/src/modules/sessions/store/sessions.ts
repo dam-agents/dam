@@ -30,7 +30,6 @@ import { draftKey, EMPTY_DRAFT, type SessionDraft } from "../lib/draft-key.js";
 import { draftWriter, loadDraftSnapshot } from "../lib/draft-snapshot.js";
 import { sessionCache } from "../lib/session-cache.js";
 import type { SkillCommand } from "../lib/skill-commands.js";
-import type { TerminalLaunch } from "../lib/terminal-launch.js";
 import {
   clearUndelivered,
   readUndelivered,
@@ -95,15 +94,12 @@ export interface SessionsSlice {
   rewriting: Rewriting | null;
   rewritePending: PendingRewrite | null;
   nextSessionPair: Record<string, SessionPair>;
-  nextTerminalLaunch: Record<string, TerminalLaunch | null>;
   sessionError: SessionError | null;
   sessionFilter: SessionCategory[];
   drafts: Record<string, SessionDraft>;
   busy: boolean;
-  terminalPaused: boolean;
   pendingResumeSessionId: string | null;
   pendingResumeSessionMode: SessionMode | null;
-  pendingResumeFresh: boolean;
   chatRequest: ChatRequest | null;
   newSessionAgent: string | null;
   toolActivityExpanded: boolean;
@@ -115,7 +111,6 @@ export interface SessionsSlice {
     mode?: SessionMode | null,
   ) => void;
   setSessionMode: (mode: SessionMode | null) => void;
-  setTerminalPaused: (paused: boolean) => void;
   requestChat: (request: ChatRequest | null) => void;
   markNewSession: (agentId: string | null) => void;
   setToolActivityExpanded: (expanded: boolean) => void;
@@ -136,10 +131,6 @@ export interface SessionsSlice {
   setRewritePending: (pending: PendingRewrite | null) => void;
   addRunStart: (at: string) => void;
   setNextSessionPair: (agentId: string, pair: SessionPair) => void;
-  setNextTerminalLaunch: (
-    agentId: string,
-    launch: TerminalLaunch | null,
-  ) => void;
   setSessionError: (e: SessionError | null) => void;
   setDraft: (key: string, patch: Partial<SessionDraft>) => void;
   appendNewSessionDraft: (agentId: string, text: string) => void;
@@ -232,17 +223,14 @@ export const createSessionsSlice: StateCreator<
     rewriting: null,
     rewritePending: null,
     nextSessionPair: {},
-    nextTerminalLaunch: {},
     sessionMode: null,
     messages: [],
     sessionError: null,
     sessionFilter: [...SESSION_CATEGORIES],
     drafts: loadDraftSnapshot(),
     busy: false,
-    terminalPaused: false,
     pendingResumeSessionId: null,
     pendingResumeSessionMode: null,
-    pendingResumeFresh: false,
     chatRequest: null,
     newSessionAgent: null,
     toolActivityExpanded: readPersistedFlag(
@@ -259,10 +247,8 @@ export const createSessionsSlice: StateCreator<
       set({
         pendingResumeSessionId: id,
         pendingResumeSessionMode: mode,
-        pendingResumeFresh: false,
       }),
     setSessionMode: (mode) => set({ sessionMode: mode }),
-    setTerminalPaused: (paused) => set({ terminalPaused: paused }),
     requestChat: (request) => set({ chatRequest: request }),
     markNewSession: (agentId) => set({ newSessionAgent: agentId }),
     setToolActivityExpanded: (expanded) => {
@@ -315,10 +301,6 @@ export const createSessionsSlice: StateCreator<
     setNextSessionPair: (agentId, pair) =>
       set((state) => ({
         nextSessionPair: { ...state.nextSessionPair, [agentId]: pair },
-      })),
-    setNextTerminalLaunch: (agentId, launch) =>
-      set((state) => ({
-        nextTerminalLaunch: { ...state.nextTerminalLaunch, [agentId]: launch },
       })),
     addRunStart: (at) =>
       set((s) =>
@@ -422,7 +404,6 @@ export const createSessionsSlice: StateCreator<
         rewriting: null,
         rewritePending: null,
         sessionError: null,
-        terminalPaused: false,
         dock: null,
         dockDirty: false,
         dockEdit: false,
