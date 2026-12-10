@@ -137,11 +137,13 @@ async function describeAgent(
   await openSettings(page, name, "General");
   const box = page.getByRole("textbox").first();
   if ((await box.inputValue()) === description) return;
-  await box.fill(description);
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "Save", exact: true }),
-  ).toBeHidden({ timeout: 30_000 });
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await expect(async () => {
+    await box.fill(description);
+    await expect(save).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 2 * 60_000 });
+  await save.click();
+  await expect(save).toBeHidden({ timeout: 30_000 });
 }
 
 async function addBob(page: Page, name: string): Promise<void> {
