@@ -110,10 +110,9 @@ export function environmentNameLookup(
  * itself, so neither outlives its Agent, and takes the Agent off every list
  * that names it; the sweep deletes every Environment
  * whose expiry passed, as its owner, every Environment's Agent left without
- * a row by a create that died between its two writes, and every child the
- * removed tools launched that did not become a sub-agent: an Agent with a
- * launch record and no parent, since every Agent made now with a launch
- * record, an Environment, has its parent recorded before it exists. An
+ * a row by a create that died between its two writes, and every Agent with
+ * a launch record and no parent, since every Agent made with a launch record,
+ * an Environment, has its parent recorded before it exists. An
  * Environment's `start` command is
  * delivered as a one-shot workspace command that writes it as a Startup Item,
  * an openrc user service, which then runs at every boot.
