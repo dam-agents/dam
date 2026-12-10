@@ -37,7 +37,7 @@ export const RANKING = {
     docs: 0.3,
     copy: 0.3,
     restart: 0.3,
-    denyAll: 0.3,
+    denyAll: 0.2,
     rare: 0.3,
     logOut: 0.15,
     destructive: 0.1,

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The current layout's right edge: the approvals bell sits in the page's own corner and opens Approvals as a drawer over the page instead of a column beside it. The drawer follows approvalsOpen, so the same store flag opens it from the corner and from a phone's top bar, and closing it clears it.
+// TEST_OVERVIEW: The current layout's right edge: the bell sits in the page's own corner and opens the Notifications drawer over the page instead of a column beside it. The drawer follows approvalsOpen, so the same store flag opens it from the corner and from a phone's top bar, and closing it clears it.
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -64,7 +64,7 @@ it("puts the bell in the page's own row", () => {
   expect(row?.className).toContain("sticky");
 });
 
-// TEST_SCENARIO: approvalsOpen opens the approvals drawer, and closing it clears the flag.
+// TEST_SCENARIO: approvalsOpen opens the Notifications drawer, and closing it clears the flag.
 it("opens the approvals drawer when approvalsOpen is true", () => {
   fake.approvalsOpen = true;
   const container = rendered(createElement(ClassicPagePanels));

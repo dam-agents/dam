@@ -109,7 +109,7 @@ function renderScheduleForm(existing?: Schedule) {
 }
 
 describe("network approvals in the chat", () => {
-  // TEST_SCENARIO: a person who has not turned the feature on sees only the message box, as on 0.2.x; the approval waits in the approvals list and the notifications.
+  // TEST_SCENARIO: a person who has not turned the feature on sees only the message box, as on 0.2.x; the approval waits in Notifications, behind the bell.
   it("shows no approval above the message box with the feature off", () => {
     renderChatInput();
     expect(byTestId("chat-input")).not.toBeNull();

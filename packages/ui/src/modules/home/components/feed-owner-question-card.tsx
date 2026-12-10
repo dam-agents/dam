@@ -46,7 +46,7 @@ export function FeedOwnerQuestionCard({
       }
       dismiss={{
         title:
-          "Hides this from Approvals. The question still waits in the chat.",
+          "Hides this from Notifications. The question still waits in the chat.",
         onDismiss,
       }}
       footerStart={single ? answerByLine(first.answerBy) : undefined}

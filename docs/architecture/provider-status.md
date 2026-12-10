@@ -1,6 +1,6 @@
 # Provider status
 
-Last verified: 2026-12-02
+Last verified: 2026-12-10
 
 When a model provider fails, a user cannot tell the outage from a fault in DAM or in their own setup.
 **Provider Status** says whether each model provider answers, per Connection template: healthy, degraded, or a fault on the platform's side.
@@ -90,7 +90,7 @@ A provider that nobody calls again keeps its alert told.
 While the fault is on the platform's side, an outage seen only in failed calls sends no new message, because the provider can be innocent.
 
 The message goes to the owner's Slack direct message, and only when that reaches nobody, to the owner's private Telegram chats.
-Every owner also sees the alert as a card in the Approvals panel ([home-feed](home-feed.md)).
+Every owner also sees the alert as a card in the Notifications drawer ([home-feed](home-feed.md)).
 
 ## Guarantees
 
@@ -108,5 +108,5 @@ Every owner also sees the alert as a card in the Approvals panel ([home-feed](ho
 - [spend-limits](spend-limits.md): the meter whose call records feed the gateway signal.
 - [metrics](metrics.md): the Session directory that tells scheduled work apart.
 - [channel-turns](channel-turns.md): the reply a failed Slack or Telegram turn gets.
-- [home-feed](home-feed.md): the alert card in the Approvals panel.
+- [home-feed](home-feed.md): the alert card in the Notifications drawer.
 - [connections](connections.md): the Connection templates the status is kept for.

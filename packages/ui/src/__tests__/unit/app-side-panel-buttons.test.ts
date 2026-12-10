@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The Approvals bell button shows a warning badge while items wait, hides it at zero, caps it at 9+, and toggles approvalsOpen; the Getting started artifact task on Home hands the newest Agent a starting line without opening the Artifacts page.
+// TEST_OVERVIEW: The Notifications bell button shows a warning badge while items wait, hides it at zero, caps it at 9+, and toggles approvalsOpen; the Getting started artifact task on Home hands the newest Agent a starting line without opening the Artifacts page.
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -68,7 +68,7 @@ beforeEach(() => {
   fake.approvalsOpen = false;
 });
 
-it("TEST_SCENARIO: the Approvals button shows a warning badge while items wait, hides it at zero, and caps it at 9+", () => {
+it("TEST_SCENARIO: the Notifications bell shows a warning badge while items wait, hides it at zero, and caps it at 9+", () => {
   const render = () =>
     renderToStaticMarkup(
       createElement(TooltipProvider, null, createElement(ApprovalsBellButton)),
@@ -78,21 +78,21 @@ it("TEST_SCENARIO: the Approvals button shows a warning badge while items wait, 
   const zeroHtml = render();
   expect(zeroHtml).toContain('data-testid="side-panel-tab-approvals"');
   expect(zeroHtml).not.toContain("side-panel-badge-approvals");
-  expect(zeroHtml).toContain('aria-label="Approvals"');
+  expect(zeroHtml).toContain('aria-label="Notifications"');
 
   fake.waitingApprovals = 3;
   const waitingHtml = render();
   expect(waitingHtml).toMatch(
     /class="[^"]*bg-warning[^"]*"[^>]*data-testid="side-panel-badge-approvals"[^>]*>3<\/span>/,
   );
-  expect(waitingHtml).toContain('aria-label="Approvals, 3 need you"');
+  expect(waitingHtml).toContain('aria-label="Notifications, 3 need you"');
 
   fake.waitingApprovals = 12;
   const cappedHtml = render();
   expect(cappedHtml).toMatch(
     /data-testid="side-panel-badge-approvals"[^>]*>9\+<\/span>/,
   );
-  expect(cappedHtml).toContain('aria-label="Approvals, 12 need you"');
+  expect(cappedHtml).toContain('aria-label="Notifications, 12 need you"');
 });
 
 it("TEST_SCENARIO: the non-chat bell stays unpressed and opens approvals, while the chat bell reflects and toggles approvalsOpen", () => {
