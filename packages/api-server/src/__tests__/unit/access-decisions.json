@@ -251,9 +251,7 @@
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],
-  "install:manage": [
-    "Kim, signed in, a platform operator, on the install"
-  ],
+  "install:manage": ["Kim, signed in, a platform operator, on the install"],
   "invocations:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
@@ -446,6 +444,7 @@
   "spendLimits:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],

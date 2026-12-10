@@ -80,7 +80,7 @@ export function SandboxProvidersSection({
                   provider={p}
                   checked={attached}
                   disabled={pending || !managesProviders}
-                  showSpend={attached && root === null}
+                  showSpend={attached}
                   onCheckedChange={(on) =>
                     on
                       ? void grant(p.id)

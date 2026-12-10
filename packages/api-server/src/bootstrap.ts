@@ -2011,6 +2011,7 @@ export async function bootstrap() {
     const payer = await payerOf(agentId);
     const hold = await spend.check.holdFor({
       payer,
+      caller: agentId,
       ...(connectionId ? { connectionId } : {}),
       ...(tellOwner ? { tellOwner } : {}),
     });
@@ -3599,10 +3600,15 @@ export async function bootstrap() {
       spend
         .forOwner({
           ownerSub: owner,
+          giver: {
+            by: { kind: "user", id: owner },
+            parentOf: storedParentOf(db),
+          },
+          signedIn: false,
           agentBinding: "*",
           isAgentOwnedBy: (id, ownerSub) => agentsRepo.isOwnedBy(id, ownerSub),
         })
-        .status({ agentId: await payerOf(agentId) }),
+        .status({ agentId }),
     agentStateCache,
     config,
     api,

@@ -1,6 +1,6 @@
 # Sub-agents
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 A **sub-agent** is an ordinary Agent with a stored **parent**, another Agent of the same account.
 An Agent makes, lists, renames and deletes its own sub-agents with the `dam` CLI and its own key, through the same [access](access.md) decision as every other caller.
@@ -101,6 +101,7 @@ The platform's own Connection is left out of both: every sub-agent holds it as i
 An Agent holds at most as many sub-agents as the install allows, ten by default.
 The limit is counted in the same transaction as the parent record, so many creates at once cannot pass it.
 A sub-agent pays as its parent: its calls count against its parent's [spend limits](spend-limits.md).
+It also takes limits of its own ([giving](giving.md#a-spend-limit)).
 A sub-agent makes no [Environment](environments.md), so nothing an Agent makes has a machine below it.
 
 Deleting an Agent deletes its sub-agents first, each through the same delete as any Agent.
@@ -124,7 +125,6 @@ A record younger than fifteen minutes is left alone, because its sub-agent may s
 ## Known limits
 
 - A child an Agent launched with the older tools ([invocations](invocations.md)) has no stored parent, so its Driver has no role on it and opens no link into it.
-- A sub-agent has no spend limit of its own.
 - A link stays open while no api-server reaches its runner, or while the identity provider cannot say if its owner may act.
 - A key revoked on another replica, or just after its ticket was given, closes its link at the next minute.
 - An agent image from before link tickets opens no link until updated.

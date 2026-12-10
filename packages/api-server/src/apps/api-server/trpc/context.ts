@@ -920,6 +920,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       budgets,
       spend: spendForOwner({
         ownerSub: owner,
+        giver,
+        signedIn,
         agentBinding: access.agents,
         isAgentOwnedBy: (agentId, ownerSub) =>
           agentsRepo.isOwnedBy(agentId, ownerSub),

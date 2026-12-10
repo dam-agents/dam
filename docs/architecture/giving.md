@@ -1,8 +1,8 @@
 # Giving to a sub-agent
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
-An Agent **gives** its own [sub-agents](sub-agents.md) Connections it holds itself and copies of its own network rules, and takes them back, with the `dam` CLI and its own key.
+An Agent **gives** its own [sub-agents](sub-agents.md) Connections it holds, copies of its network rules and a spend limit, and takes them back, with the `dam` CLI and its own key.
 A gift is never wider than what its giver holds at that moment.
 Only the owner, signed in, gives a sub-agent more.
 
@@ -74,6 +74,20 @@ The copy is one transaction, under a lock per sub-agent, so two copies at once n
 So after a copy, every request the sub-agent's rules let through is one its parent's let through, or one they let through before.
 Every request they held back before is still held back.
 
+### A spend limit
+
+A sub-agent's model calls count against every [spend limit](spend-limits.md) of its parent, so a limit on a sub-agent only stops it earlier.
+The role includes `spendLimits:manage`, for one call: an Agent sets and removes a daily limit on its own sub-agent, whoever set it before.
+An Agent with no limit of the same kind sets any amount.
+A person's API key is held to the same on a sub-agent.
+
+A limit is refused, and nothing is written, when:
+
+- the Agent named is not the caller's own sub-agent;
+- the amount is higher than the parent's own limit of the same kind;
+- the sub-agent holds a model provider that its parent does not hold;
+- the limit is one for all agents.
+
 ### Taking back
 
 An Agent takes any Connection from its sub-agent, whoever gave it: taking only narrows what the sub-agent reaches.
@@ -100,6 +114,8 @@ A name is then read among the Connections the parent holds when giving, and amon
 It reads the rules of both Agents first, to ask before a copy that restarts the sub-agent's network gateway.
 `dam network revoke <rule-id>` removes one rule.
 
+`dam spend limit set <sub-agent> --usd <amount>` sets a limit, and `dam spend limit clear` removes it.
+
 ## Guarantees
 
 - An Agent never adds a Connection to itself, its parent, a sibling or an Agent of the account.
@@ -110,7 +126,9 @@ It reads the rules of both Agents first, to ask before a copy that restarts the 
 - A refused set writes no grant and makes no credential.
 - A copy of network rules never lets a sub-agent through to a request its parent's rules hold back, and never lifts a deny the sub-agent holds.
 - An Agent never writes, changes or removes a network rule of its own, and never removes a deny from its sub-agent.
-- A test holds the closed list of calls `connections:manage` and `egressRules:manage` open, so a new call fails the build until a person reads it.
+- A sub-agent never spends past a spend limit of its parent, whatever limit anyone sets on it.
+- An Agent never changes a spend limit that counts its own calls, never continues one, and never changes one on a sub-agent that holds a model provider it lacks.
+- A test holds the closed list of calls `connections:manage`, `egressRules:manage` and `spendLimits:manage` open, so a new call fails the build until a person reads it.
 
 ## Known limits
 
@@ -119,7 +137,8 @@ It reads the rules of both Agents first, to ask before a copy that restarts the 
 - A gift is checked once, when it is written, so a sub-agent keeps what its parent later loses.
 - A copy is all of a host's rules: an Agent cannot give its sub-agent less of a host than it holds, such as reading where it also writes.
 - Once a sub-agent holds a deny for a host, a copied one included, a copy that would add a rule there is refused; the owner gives it.
-- An Agent gives no spend limit yet.
+- A parent raises or removes a limit the owner set on its sub-agent; a hard bound goes on the parent.
+- The provider check runs when a limit is written: a limit removed earlier stays removed when the owner later gives such a provider.
 
 ## Related
 

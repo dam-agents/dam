@@ -100,6 +100,19 @@ describe("the access every procedure declares", () => {
     });
   });
 
+  // TEST_SCENARIO: an Agent holds `spendLimits:manage` on its sub-agents, so every procedure that asks for it is listed here. There is one: setting, changing and clearing a daily limit, which its service bounds for an Agent. A new procedure fails here until a person reads it and says whether an Agent may call it.
+  it("asks for spendLimits:manage in one procedure only", () => {
+    expect(
+      Object.fromEntries(
+        procedures
+          .filter(
+            ([, { access }]) => access?.permission === "spendLimits:manage",
+          )
+          .map(([path, { access }]) => [path, access?.on]),
+      ),
+    ).toEqual({ "spend.setLimit": "agent" });
+  });
+
   // TEST_SCENARIO: a procedure that needs only a read permission is a query or a subscription, never a mutation, so whoever may read can never change anything through it.
   it("never lets a read permission change anything", () => {
     const changingReads = procedures.filter(

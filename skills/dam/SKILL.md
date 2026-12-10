@@ -259,7 +259,10 @@ dam agent delete tester --yes
 - A parent, its owner and its editors rename and delete a sub-agent.
   An agent never renames or deletes itself, its parent or another sub-agent of its parent.
 - Deleting an agent deletes its sub-agents: name them when you ask the user whether to go ahead (hard rule 3).
-- A sub-agent's model calls count toward its parent's spend limit.
+- A sub-agent's model calls count toward its parent's spend limits, whatever limit the sub-agent has.
+  A parent sets a daily limit on its sub-agent, no higher than its own: `dam spend limit set tester --usd 2`, and `dam spend limit clear tester` removes it.
+  The platform refuses a limit on any other agent, a higher one, and any limit while the sub-agent holds a model provider its parent does not; the user, signed in, sets those.
+  Only the user continues past a limit.
 - A parent gives its sub-agent a connection the parent holds itself: `dam connection grant tester --connection github`.
   The sub-agent gets it as the parent holds it, with the same scope and tool access, and a credential of its own.
   The platform refuses a connection the parent does not hold; only the user, signed in, gives a sub-agent that.

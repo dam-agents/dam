@@ -71,27 +71,34 @@ export async function resolveAgentConnections(
     host,
   );
   const trpc = deps.buildTrpc(host);
+  const readable = await readableConnections(
+    trpc,
+    host,
+    standIn === "giver" ? (agent.parentId ?? null) : agent.id,
+  );
+  return { host, agent, trpc, ...readable };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the connections a ref may name for this caller: every connection of the account, or, for a caller the server refuses that list, the ones the Agent `standIn` holds. A refused caller with no such Agent exits on the server's refusal. */
+export async function readableConnections(
+  trpc: TrpcClient,
+  host: string,
+  standIn: string | null,
+): Promise<{
+  connections: readonly ConnectionView[];
+  among: ConnectionsAmong;
+}> {
   const allRes = await trpcCall(() => trpc.connections.list.query());
   if (allRes.ok)
-    return {
-      host,
-      agent,
-      trpc,
-      connections: allRes.value,
-      among: { kind: "account" },
-    };
-  const agentId = standIn === "giver" ? (agent.parentId ?? null) : agent.id;
-  if (agentId === null || !refusedByServer(allRes.error))
+    return { connections: allRes.value, among: { kind: "account" } };
+  if (standIn === null || !refusedByServer(allRes.error))
     exitOnServiceError(allRes, host);
-  const held = await readAgentGrants(trpc, agentId!);
+  const held = await readAgentGrants(trpc, standIn!);
   exitOnServiceError(held, host);
   return {
-    host,
-    agent,
-    trpc,
     connections: held.value.flatMap((g) =>
       g.connection ? [g.connection] : [],
     ),
-    among: { kind: "agent", agentId: agentId! },
+    among: { kind: "agent", agentId: standIn! },
   };
 }

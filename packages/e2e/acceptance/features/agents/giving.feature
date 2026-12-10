@@ -224,7 +224,6 @@ Feature: What an agent gives its sub-agents
       Then Ada sees no rule of "builder" for all of "api.weather.test"
       And Ada sees "builder" allowed all requests to "api.news.test"
 
-  @skip @wip
   Rule: An agent sets its sub-agent a spend limit no higher than its own
 
     Example: builder sets tester a lower limit than its own
@@ -241,6 +240,19 @@ Feature: What an agent gives its sub-agents
       When Ada sends "Give tester twenty dollars a day" to "builder"
       Then the platform refuses "builder"
       And "tester" has no spend limit of its own
+
+    Example: builder sets tester any limit when it has none of its own
+      Given Ada has a running agent called "builder" with a sub-agent called "tester"
+      And "builder" sets a daily spend limit of 50 dollars for "tester" on the platform when it answers
+      When Ada sends "Give tester fifty dollars a day" to "builder"
+      Then "tester" has a daily spend limit of 50 dollars
+
+    Example: builder clears a limit Ada set for tester
+      Given Ada has a running agent called "builder" with a sub-agent called "tester"
+      And Ada has set a daily spend limit of 2 dollars for "tester"
+      And "builder" clears the daily spend limit of "tester" on the platform when it answers
+      When Ada sends "Remove tester's limit" to "builder"
+      Then "tester" has no spend limit of its own
 
     Example: builder cannot set a spend limit for itself
       Given Ada has a running agent called "builder"

@@ -287,3 +287,80 @@ Then(
   async ({ person, world }, persona: Persona, agent: string) =>
     expectNoRule({ person, world }, persona, agent, EVERY_HOST),
 );
+
+/** UNIT_BOUNDARY_DESCRIPTION: the commands that set and clear an agent's daily spend limit across providers, with the platform's CLI. Both name the agent by id, so the platform decides. */
+const setsLimit = (dollars: number, agentId: string) =>
+  onThePlatform(`spend limit set ${agentId} --usd ${String(dollars)}`);
+const clearsLimit = (agentId: string) =>
+  onThePlatform(`spend limit clear ${agentId}`);
+
+/** UNIT_BOUNDARY_DESCRIPTION: the agent's own daily spend limit across providers in dollars, as its owner reads it, or null when it has none. The limits of a sub-agent's parent, which the same read lists, are not its own. */
+async function ownLimitOf(owner: Person, agentId: string) {
+  const own = (await owner.api.spend.status.query({ agentId })).limits.find(
+    ({ scope }) => scope.kind === "agent" && scope.agentId === agentId,
+  );
+  return own ? own.amountMicros / 1_000_000 : null;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the owner, signed in, sets the limit. The agent may be one that other examples use too, so the limit is cleared when the example ends. */
+Given(
+  "{word} has set a daily spend limit of {int} dollars for {string}",
+  async (
+    { person, world },
+    persona: Persona,
+    dollars: number,
+    agent: string,
+  ) => {
+    const owner = await person(persona);
+    const scope = { kind: "agent" as const, agentId: world.agent(agent).id };
+    await owner.api.spend.setLimit.mutate({
+      scope,
+      amountMicros: dollars * 1_000_000,
+    });
+    world.undo.push(async () => {
+      await owner.api.spend.setLimit.mutate({ scope, amountMicros: null });
+    });
+  },
+);
+
+Given(
+  "{string} sets a daily spend limit of {int} dollars for {string} on the platform when it answers",
+  async ({ setup, world }, agent: string, dollars: number, other: string) =>
+    setup.script(agent, (self) =>
+      setsLimit(dollars, idOf(world, other, agent, self)),
+    ),
+);
+
+Given(
+  "{string} clears the daily spend limit of {string} on the platform when it answers",
+  async ({ setup, world }, agent: string, other: string) =>
+    setup.script(agent, (self) => clearsLimit(idOf(world, other, agent, self))),
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: an agent may set or clear the limit while it answers, so the read is repeated until the limit is the one expected. */
+async function expectOwnLimit(
+  { person, world }: { person: (p: Persona) => Promise<Person>; world: World },
+  agent: string,
+  dollars: number | null,
+) {
+  const record = world.agent(agent);
+  const owner = await person(record.owner);
+  await expect
+    .poll(async () => ownLimitOf(owner, record.id), {
+      timeout: 60_000,
+      message: `${agent} never had ${dollars === null ? "no spend limit" : `a spend limit of ${String(dollars)} dollars`}`,
+    })
+    .toBe(dollars);
+}
+
+Then(
+  "{string} has a daily spend limit of {int} dollars",
+  async ({ person, world }, agent: string, dollars: number) =>
+    expectOwnLimit({ person, world }, agent, dollars),
+);
+
+Then(
+  "{string} has no spend limit of its own",
+  async ({ person, world }, agent: string) =>
+    expectOwnLimit({ person, world }, agent, null),
+);

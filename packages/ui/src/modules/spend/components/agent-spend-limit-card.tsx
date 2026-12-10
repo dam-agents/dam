@@ -14,7 +14,12 @@ import type { ProviderConnectionRef } from "../../sessions/lib/session-pair-opti
 import { useAgentSpendStatus } from "../api/queries.js";
 import { useLevelAgent } from "../hooks/use-level-agent.js";
 import { agentLimitOf } from "../lib/agent-limit.js";
-import { AGENT_LIMIT_HELP, alsoSpent, callsAreEstimates } from "../lib/copy.js";
+import {
+  AGENT_LIMIT_HELP,
+  alsoSpent,
+  callsAreEstimates,
+  SUB_AGENT_LIMIT_HELP,
+} from "../lib/copy.js";
 import {
   type AgentLimitCoverage,
   agentLimitCoverage,
@@ -31,28 +36,21 @@ import { SpendLimitButton } from "./spend-limit-button.js";
 
 export const AGENT_LIMITS_ID = "agent-limits";
 
+/** UNIT_BOUNDARY_DESCRIPTION: the daily limit of one agent, with its spend today. A sub-agent has a limit of its own that counts its own calls, and a note names its parent, whose limits count its spend too. */
 export function AgentSpendLimitCard({ agentId }: { agentId: string }) {
   const root = useRootDriver(agentId);
-  if (root === undefined) return <DailyLimitCardPending failed={false} />;
-  if (root) {
-    return (
-      <DailyLimitCard>
-        <RootDriverSpendNote root={root} />
-      </DailyLimitCard>
-    );
-  }
-  return <DriverSpendLimitCard agentId={agentId} />;
-}
-
-function DriverSpendLimitCard({ agentId }: { agentId: string }) {
   const { data: status, isError } = useAgentSpendStatus(agentId);
   const { granted, loaded, failed } = useProviderConnections(agentId);
+  const help = root ? SUB_AGENT_LIMIT_HELP : AGENT_LIMIT_HELP;
+  if (root === undefined) return <DailyLimitCardPending failed={false} />;
   if (!status || !(loaded || failed)) {
-    return <DailyLimitCardPending help={AGENT_LIMIT_HELP} failed={isError} />;
+    return <DailyLimitCardPending help={help} failed={isError} />;
   }
   return (
-    <DriverSpendLimitBody
+    <AgentSpendLimitBody
       agentId={agentId}
+      root={root}
+      help={help}
       granted={granted}
       status={status}
       coverage={agentLimitCoverage(granted.map((p) => p.templateId))}
@@ -63,14 +61,18 @@ function DriverSpendLimitCard({ agentId }: { agentId: string }) {
 
 interface BodyProps {
   agentId: string;
+  root: { id: string; name: string } | null;
+  help: string;
   granted: readonly ProviderConnectionRef[];
   status: SpendStatus;
   coverage: AgentLimitCoverage;
   coverageKnown: boolean;
 }
 
-function DriverSpendLimitBody({
+function AgentSpendLimitBody({
   agentId,
+  root,
+  help,
   granted,
   status,
   coverage,
@@ -86,7 +88,7 @@ function DriverSpendLimitBody({
 
   return (
     <DailyLimitCard
-      description={AGENT_LIMIT_HELP}
+      description={help}
       resetsAt={status.resetsAt}
       list={
         view.others.length > 0 && (
@@ -117,6 +119,7 @@ function DriverSpendLimitBody({
         }
       />
       <OtherSpendLine status={status} primary={primary} />
+      {root && <RootDriverSpendNote root={root} />}
       {coverageKnown && (
         <AgentLimitCoverageNote
           agentId={agentId}

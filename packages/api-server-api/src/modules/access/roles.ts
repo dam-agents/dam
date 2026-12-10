@@ -34,8 +34,15 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * parent gives its sub-agent a copy of its own network rules for one host,
  * and removes an allow rule from it, never a deny and never the platform's
  * own rule. Every other call under that permission is the owner's: its
- * service refuses an Agent, and a person's API key on a sub-agent. Every call
- * either permission opens is in a closed list a test holds.
+ * service refuses an Agent, and a person's API key on a sub-agent.
+ *
+ * `parentAgent` also includes `spendLimits:manage`: a parent sets, changes
+ * and clears a daily spend limit on its sub-agent. `agent` does not, so no
+ * Agent changes its own. The permission gives no Agent more money: a
+ * sub-agent's calls count against every limit of the parent that pays for
+ * them, whatever limit the sub-agent itself has. The service also holds the
+ * amount to the parent's own limit of the same kind, when it has one. Every
+ * call any of the three permissions opens is in a closed list a test holds.
  *
  * On its sub-agents a parent drives the work as it drives its own: it gives
  * them prompts, reads and writes their files, enters their machines, and
@@ -131,6 +138,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "sessions:manage",
     "skills:read",
     "spend:read",
+    "spendLimits:manage",
     "telegramChats:read",
     "telemetry:read",
     "terminal:manage",

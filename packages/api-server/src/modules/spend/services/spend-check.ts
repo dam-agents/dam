@@ -74,6 +74,7 @@ export interface SpendCheck {
   checkCall(call: CheckedCall): Promise<SpendVerdict>;
   holdFor(input: {
     payer: string;
+    caller: string;
     connectionId?: string;
     tellOwner?: OwnerToldWork;
   }): Promise<SpendHold | null>;
@@ -153,7 +154,10 @@ export function createSpendCheck(deps: {
   }> => {
     const [limits, ceiling] = await Promise.all([
       deps.limits.applying(
-        { agentId: call.payer, ownerSub: call.ownerSub },
+        {
+          agentIds: [...new Set([call.payer, call.caller])],
+          ownerSub: call.ownerSub,
+        },
         day,
       ),
       countsInCeiling(call.unit)
@@ -187,7 +191,7 @@ export function createSpendCheck(deps: {
     },
     work: SpendStoppedWork,
   ) => {
-    const stop = stopOf(readings.ceiling, readings.limits);
+    const stop = stopOf(readings.ceiling, readings.limits, call.payer);
     if (!stop) return;
     emit({
       type: EventType.SpendWorkStopped,
@@ -207,6 +211,7 @@ export function createSpendCheck(deps: {
       const unit = unitOf(provider);
       const limited: LimitedCall = {
         payer: call.payer,
+        caller: call.agentId,
         ownerSub: call.ownerSub,
         connectionId: call.connectionId,
         unit,
@@ -269,15 +274,16 @@ export function createSpendCheck(deps: {
         .exhaustive();
     },
 
-    async holdFor({ payer, connectionId, tellOwner }) {
+    async holdFor({ payer, caller, connectionId, tellOwner }) {
       const ownerSub = await deps.owners.ownerOf(payer);
       if (!ownerSub) return null;
       const template = connectionId
-        ? await deps.connections.templateOf(payer, connectionId)
+        ? await deps.connections.templateOf(caller, connectionId)
         : null;
       const day = utcDay(new Date());
       const limited: LimitedCall = {
         payer,
+        caller,
         ownerSub,
         connectionId: template ? (connectionId ?? null) : null,
         unit: template ? unitOf(template) : "usd",

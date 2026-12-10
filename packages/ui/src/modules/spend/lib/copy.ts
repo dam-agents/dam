@@ -27,6 +27,8 @@ export const EDIT_IN_PROVIDERS = "Edit in Providers";
 export const AGENT_LIMIT_HELP =
   "Counts the paid API calls of this agent and its sub-agents.";
 
+export const SUB_AGENT_LIMIT_HELP = "Counts the paid API calls of this agent.";
+
 export const ALL_YOUR_AGENTS = "all your agents";
 
 export const OWN_LIMIT_DESCRIPTION =
