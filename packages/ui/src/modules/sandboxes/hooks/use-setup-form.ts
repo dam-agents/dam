@@ -23,6 +23,8 @@ const setupFormSchema = z.object({
   slackChannelIds: z.array(z.string()).default([]),
   skippedSchedules: z.array(z.string()).default([]),
   scheduleOverrides: z.array(starterKitScheduleOverrideSchema).default([]),
+  /* UNIT_BOUNDARY_DESCRIPTION: the person asked for the new Agent to be a Restricted Agent. It is kept with the draft so a sign-in that leaves the page and comes back does not drop it. */
+  restricted: z.boolean().default(false).catch(false),
 });
 type SetupForm = z.infer<typeof setupFormSchema>;
 

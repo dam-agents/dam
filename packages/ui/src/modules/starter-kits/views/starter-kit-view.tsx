@@ -403,8 +403,7 @@ function KitDetail({
   );
   const restrictedOffered = useRestrictedAgents();
   const restrictedAllowed = kitEgressPreset(kit) !== "all";
-  const [restrictedChosen, setRestrictedChosen] = useState(false);
-  const restricted = restrictedOffered && restrictedAllowed && restrictedChosen;
+  const restricted = restrictedOffered && restrictedAllowed && form.restricted;
   const [confirmingRestricted, setConfirmingRestricted] = useState(false);
   const [connectAccepts, setConnectAccepts] = useState<
     readonly string[] | null
@@ -707,7 +706,7 @@ function KitDetail({
                   disabled={!restrictedAllowed}
                   checked={restricted}
                   onCheckedChange={(checked) =>
-                    setRestrictedChosen(checked === true)
+                    update({ restricted: checked === true })
                   }
                 />
               }
