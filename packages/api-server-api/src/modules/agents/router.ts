@@ -21,6 +21,7 @@ import {
   agentGetInputSchema,
   agentLeaveInputSchema,
   agentListInputSchema,
+  agentRemovedEditorsInputSchema,
   agentSetEditorsInputSchema,
   agentRestartInputSchema,
   agentPeekBindFlowInputSchema,
@@ -40,6 +41,7 @@ import {
 import type { ApiContext } from "../../context.js";
 import type { AgentUpdateInput } from "./types.js";
 import { listedAgents, toAgentView, toListedAgentView } from "./view.js";
+import { ACTS_AS_OWNER_NOT_SHARED } from "./sharing.js";
 
 async function updated(ctx: ApiContext, patch: AgentUpdateInput) {
   const agent = await ctx.agents.update(patch);
@@ -96,7 +98,23 @@ export const agentsRouter = t.router({
           message: "You already own this agent.",
         });
       })
+      .with({ type: "ActsAsOwner" }, () => {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: ACTS_AS_OWNER_NOT_SHARED,
+        });
+      })
       .exhaustive();
+  }),
+
+  removedEditors: onAgent({
+    permission: "editors:manage",
+    input: agentRemovedEditorsInputSchema,
+    agent: (input) => agentRef(input.id),
+  }).query(async ({ ctx, input }) => {
+    const removed = await ctx.agents.removedEditors(input.id);
+    if (removed === null) throw new TRPCError({ code: "NOT_FOUND" });
+    return removed;
   }),
 
   leave: onAgent({

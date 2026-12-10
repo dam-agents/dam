@@ -33,6 +33,7 @@ const agent = (
   account: account(owner),
   parent: null,
   editors,
+  actsAsOwner: false,
 });
 
 const AGENTS = new Map(

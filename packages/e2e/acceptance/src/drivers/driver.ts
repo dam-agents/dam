@@ -46,6 +46,8 @@ export interface AgentsDriver {
 export interface EditorsDriver {
   name(owner: Person, editor: Person, agentName: string): Promise<void>;
   remove(owner: Person, editor: Person, agentName: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: an owner tries to name one more editor, and the outcome is kept for the next step, refused or not. */
+  tryToName(owner: Person, editor: Person, agentName: string): Promise<void>;
 }
 
 export interface SchedulesDriver {
@@ -89,6 +91,8 @@ export interface ConnectionsDriver {
   ): Promise<void>;
   lookAtAgent(person: Person, agentName: string): Promise<void>;
   takePlatform(person: Person, agentName: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: an owner tries to make an agent hold the platform's connection as its owner, and the outcome is kept for the next step, refused or not. */
+  tryToHoldPlatformAsOwner(person: Person, agentName: string): Promise<void>;
   switchOffAsItself(
     person: Person,
     agentName: string,

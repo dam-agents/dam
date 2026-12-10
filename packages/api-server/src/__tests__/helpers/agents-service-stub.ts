@@ -124,6 +124,8 @@ export function stubAgentsService(
     findSlackBindings: async () => [],
     onboardingChecklists: { readMany: async () => new Map() },
     editors: unused<AgentsDeps["editors"]>(),
+    actingAsOwner: async () => new Set(),
+    grantLock: (_agentId, fn) => fn(),
     parents: memoryParents(),
     subAgentsMax: 10,
     viewer: null,

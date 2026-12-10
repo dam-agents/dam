@@ -14,6 +14,7 @@ import {
   refuseAgentKeyScopes,
   refuseUserKeyScopes,
   ROLES,
+  rolesOn,
   type AccountResource,
   type AgentResource,
   type Authenticated,
@@ -31,8 +32,17 @@ const agentIn = (
   id: string,
   parent: string | null,
   editors: string[] = [],
-): AgentResource => ({ kind: "agent", id, account: ada, parent, editors });
+  actsAsOwner = false,
+): AgentResource => ({
+  kind: "agent",
+  id,
+  account: ada,
+  parent,
+  editors,
+  actsAsOwner,
+});
 const builder = agentIn("builder", null, ["ben@example.test"]);
+const actingBuilder = agentIn("builder", null, ["ben@example.test"], true);
 const tester = agentIn("tester", "builder");
 const scratch = agentIn("scratch", null);
 const kimsAccount: AccountResource = {
@@ -82,6 +92,14 @@ const SITUATIONS: Record<string, [Authenticated, Resource]> = {
   "Ben, signed in, an editor of the Agent": [
     signedIn(user("ben", { email: "ben@example.test" })),
     builder,
+  ],
+  "Ben, signed in, on the Editor List of an Agent that acts as its owner": [
+    signedIn(user("ben", { email: "ben@example.test" })),
+    actingBuilder,
+  ],
+  "Ada, signed in, on her Agent that acts as her": [
+    signedIn(user("ada")),
+    actingBuilder,
   ],
   "Ben's key, an editor of the Agent": [
     userKey(user("ben", { email: "ben@example.test" }), KEY_PERMISSIONS),
@@ -168,6 +186,27 @@ describe("the access decision", () => {
         "the Agent's key with all its roles allow, on an Agent of another account with the same id and itself as parent",
       ),
     ).toEqual([]);
+  });
+
+  // TEST_SCENARIO: builder acts as Ada on the platform, and its stored Editor List still names Ben, as a write the checks missed could leave it. Ben holds no role there, so he is allowed nothing and the denial reads as if the Agent did not exist; Ada, its owner, is allowed everything she is on any Agent of hers.
+  it("makes nobody an editor of an Agent that acts as its owner", () => {
+    const [ben, resource] =
+      SITUATIONS[
+        "Ben, signed in, on the Editor List of an Agent that acts as its owner"
+      ]!;
+    expect(rolesOn(ben.principal, resource)).toEqual([]);
+    expect(
+      allowedIn(
+        "Ben, signed in, on the Editor List of an Agent that acts as its owner",
+      ),
+    ).toEqual([]);
+    expect(authorize(ben, "agents:read", resource)).toMatchObject({
+      allowed: false,
+      denial: { reason: "noRole" },
+    });
+    expect(allowedIn("Ada, signed in, on her Agent that acts as her")).toEqual(
+      allowedIn("Ada, signed in, on her Agent"),
+    );
   });
 
   // TEST_SCENARIO: a person whose email is on an Editor List is an editor only signed in; their key, which carries no email, finds nothing on the Agent, and the denial says so as a missing role.

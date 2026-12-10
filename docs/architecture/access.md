@@ -50,6 +50,7 @@ A role is a fixed set of permissions a principal has on a resource, from a relat
 | `parentAgent` | an Agent                           | its sub-agents                | reading them, driving their work, and granting them Connections, network rules and a spend limit ([granting](granting.md)) |
 | `admin`       | a Platform Operator, signed in     | the install                   | managing the install                                                                                                       |
 
+Nobody holds the `editor` role on an Agent that acts as its owner on this install, whatever its Editor List says ([agent-editors](agent-editors.md#an-agent-that-acts-as-its-owner)).
 Only `owner` reaches down the tree.
 An Agent has a role only on Agents of its own account.
 No role an Agent can have gives it more to reach: no host, secret, Connection, money, or person who can make it act.
@@ -58,7 +59,7 @@ The one thing an Agent makes is a sub-agent, and the service that makes it bound
 ### Sub-agents
 
 A [sub-agent](sub-agents.md) is an Agent with a stored parent, another Agent of the same account.
-The parent has the `parentAgent` role on it, and an editor of the parent is an editor of it.
+The parent has the `parentAgent` role on it, and an editor of the parent is an editor of it, unless the parent acts as its owner.
 An Environment's parent is the Agent it belongs to.
 Disabling and enabling an Agent is `availability:manage`, which only the owner and editors hold, so no Agent disables or enables one.
 

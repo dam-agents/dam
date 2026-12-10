@@ -125,6 +125,7 @@ describe("MCP URL credential rejection and redaction", () => {
       const rows = new Map<string, Connection>();
       const secrets = new Map<string, Record<string, string>>();
       const svc = createConnectionsService({
+        agentHasEditors: async () => false,
         signedIn: true,
         parentOf: noConnectionsParent,
         mcpToolLister: fakeMcpToolLister(),
@@ -287,6 +288,7 @@ describe("MCP URL credential rejection and redaction", () => {
     const rows = new Map<string, Connection>();
     const secrets = new Map<string, Record<string, string>>();
     const svc = createConnectionsService({
+      agentHasEditors: async () => false,
       signedIn: true,
       parentOf: noConnectionsParent,
       mcpToolLister: fakeMcpToolLister(),

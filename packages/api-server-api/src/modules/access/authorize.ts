@@ -54,7 +54,7 @@ export function authorize(
   return role === undefined ? deny("scopeLacks") : { allowed: true, role };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the roles a principal holds on a resource, from the relationships the resource carries. A role held on an account reaches everything in it; a role held on an Agent covers that Agent alone. An Agent holds no role on any account, and roles on Agents only inside its own. */
+/* UNIT_BOUNDARY_DESCRIPTION: the roles a principal holds on a resource, from the relationships the resource carries. A role held on an account reaches everything in it; a role held on an Agent covers that Agent alone. An Agent holds no role on any account, and roles on Agents only inside its own. Nobody is an editor of an Agent that acts as its owner, whatever its Editor List says, so a write that put a name there anyway gives that person nothing. */
 export function rolesOn(principal: Principal, resource: Resource): Role[] {
   return match(resource)
     .with({ kind: "install" }, () =>
@@ -69,7 +69,11 @@ export function rolesOn(principal: Principal, resource: Resource): Role[] {
       const roles: Role[] = rolesOn(principal, agent.account);
       if (principal.kind === "user") {
         const email = principal.verifiedEmail;
-        if (email !== null && agent.editors.includes(email))
+        if (
+          email !== null &&
+          !agent.actsAsOwner &&
+          agent.editors.includes(email)
+        )
           roles.push("editor");
       } else if (agent.account.id === principal.account.id) {
         if (agent.id === principal.id) roles.push("agent");

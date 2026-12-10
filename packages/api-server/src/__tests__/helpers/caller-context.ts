@@ -70,6 +70,8 @@ export function agentKeyCaller(
 export interface AccessWorld {
   ownerOf?: (agentId: string) => string | null;
   editors?: Record<string, readonly string[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agents that hold the platform Connection as their owner. */
+  actingAsOwner?: readonly string[];
   /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of each sub-agent, by the sub-agent's id. */
   parents?: Record<string, string>;
   records?: Partial<Omit<RecordOwners, "agent">>;
@@ -90,9 +92,13 @@ export function worldEnforcement(
     const owner = world.ownerOf ? world.ownerOf(agentId) : answering;
     if (owner === null) return null;
     const parentId = world.parents?.[agentId];
+    const sharing = (id: string) => ({
+      editors: world.editors?.[id] ?? [],
+      actsAsOwner: world.actingAsOwner?.includes(id) ?? false,
+    });
     return agentResource(
       { id: agentId, owner },
-      world.editors?.[agentId] ?? [],
+      sharing(agentId),
       parentId === undefined
         ? null
         : {
@@ -100,7 +106,7 @@ export function worldEnforcement(
             owner:
               (world.ownerOf ? world.ownerOf(parentId) : answering) ??
               undefined,
-            editors: world.editors?.[parentId] ?? [],
+            ...sharing(parentId),
           },
     );
   };

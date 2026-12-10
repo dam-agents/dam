@@ -4,11 +4,16 @@ import {
   type Resource,
 } from "api-server-api";
 
-/* UNIT_BOUNDARY_DESCRIPTION: what the stored parent relationship names as an Agent's parent, as read for one decision: its id, the user its account belongs to, and its Editor List. */
-export interface ParentFacts {
+/* UNIT_BOUNDARY_DESCRIPTION: who an Agent is shared with, as stored: its Editor List, and whether it acts as its owner on this install, which makes that list count for nothing. */
+export interface AgentSharing {
+  editors: readonly string[];
+  actsAsOwner: boolean;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: what the stored parent relationship names as an Agent's parent, as read for one decision: its id, the user its account belongs to, its Editor List, and whether it acts as its owner. */
+export interface ParentFacts extends AgentSharing {
   id: string;
   owner?: string | undefined;
-  editors: readonly string[];
 }
 
 /**
@@ -19,15 +24,16 @@ export interface ParentFacts {
  * checked: it counts only when it exists and is in the same account as the
  * Agent. A row that names an Agent of another account, or one that is gone,
  * makes nobody a parent. An editor of the parent is an editor of its
- * sub-agents, so a sub-agent's editors are its own and its parent's. An
- * Agent with no owner on record is no resource at all, and is read as not
- * found. An Environment's parent is the Agent it belongs to. The launch
- * records of the older sub-agent tools are not read here and grant no Agent a
- * role on another.
+ * sub-agents, so a sub-agent's editors are its own and its parent's. A
+ * parent that acts as its owner has no editors who count, so it passes none
+ * down. An Agent with no owner on record is no resource at all, and is read
+ * as not found. An Environment's parent is the Agent it belongs to. The
+ * launch records of the older sub-agent tools are not read here and grant no
+ * Agent a role on another.
  */
 export function agentResource(
   agent: { id: string; owner?: string | undefined },
-  editors: readonly string[],
+  sharing: AgentSharing,
   parent: ParentFacts | null,
 ): AgentResource | null {
   if (!agent.owner) return null;
@@ -45,7 +51,10 @@ export function agentResource(
     },
     parent: counts?.id ?? null,
     editors:
-      counts === null ? editors : [...new Set([...editors, ...counts.editors])],
+      counts === null || counts.actsAsOwner
+        ? sharing.editors
+        : [...new Set([...sharing.editors, ...counts.editors])],
+    actsAsOwner: sharing.actsAsOwner,
   };
 }
 
@@ -68,5 +77,6 @@ export function holderOf(
     account: agent.account,
     parent: null,
     editors: parent.editors,
+    actsAsOwner: parent.actsAsOwner,
   };
 }

@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: how a stored parent becomes the `parent` the access decision reads, in the one function that builds an Agent's resource: it counts only when it exists in the Agent's own account and is another Agent; an editor of the parent is an editor of the sub-agent; and what holds an Agent is its parent when one counts, else its account. The Agent a sub-agent's model calls are paid as follows the same rule. Then which model provider a new sub-agent starts with: one its parent holds, never another.
+// TEST_OVERVIEW: how a stored parent becomes the `parent` the access decision reads, in the one function that builds an Agent's resource: it counts only when it exists in the Agent's own account and is another Agent; an editor of the parent is an editor of the sub-agent, unless the parent acts as its owner; and what holds an Agent is its parent when one counts, else its account. The Agent a sub-agent's model calls are paid as follows the same rule. Then which model provider a new sub-agent starts with: one its parent holds, never another.
 import { accountOfUser } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
@@ -14,18 +14,47 @@ import { parentPayerReader } from "../../modules/agents/services/parent-facts.js
 import { memoryParents } from "../helpers/agents-service-stub.js";
 
 const tester = { id: "tester", owner: "ada" };
-const builder = { id: "builder", owner: "ada", editors: ["ben@example.test"] };
+const builder = {
+  id: "builder",
+  owner: "ada",
+  editors: ["ben@example.test"],
+  actsAsOwner: false,
+};
+const shared = (...editors: string[]) => ({ editors, actsAsOwner: false });
 
 describe("the parent an access decision reads", () => {
   // TEST_SCENARIO: tester's stored parent is builder, in the same account. The decision reads builder as the parent, and builder's editor as an editor of tester beside tester's own.
   it("counts a parent in the same account, with its editors", () => {
-    expect(agentResource(tester, ["cy@example.test"], builder)).toEqual({
+    expect(agentResource(tester, shared("cy@example.test"), builder)).toEqual({
       kind: "agent",
       id: "tester",
       account: { kind: "account", id: accountOfUser("ada"), owner: "ada" },
       parent: "builder",
       editors: ["cy@example.test", "ben@example.test"],
+      actsAsOwner: false,
     });
+  });
+
+  // TEST_SCENARIO: builder acts as its owner on the platform, and its Editor List still names Ben, as a write the checks missed could leave it. Ben is no editor of tester through builder: a parent that acts as its owner passes no editors down, and tester's own editor stays one.
+  it("takes no editors from a parent that acts as its owner", () => {
+    const resource = agentResource(tester, shared("cy@example.test"), {
+      ...builder,
+      actsAsOwner: true,
+    });
+    expect(resource?.parent).toBe("builder");
+    expect(resource?.editors).toEqual(["cy@example.test"]);
+    expect(resource?.actsAsOwner).toBe(false);
+  });
+
+  // TEST_SCENARIO: an Agent that acts as its owner carries that on its resource, beside the Editor List as stored, for the access decision to read.
+  it("carries whether the Agent acts as its owner", () => {
+    expect(
+      agentResource(
+        tester,
+        { editors: ["cy@example.test"], actsAsOwner: true },
+        null,
+      ),
+    ).toMatchObject({ editors: ["cy@example.test"], actsAsOwner: true });
   });
 
   // TEST_SCENARIO: a row names a parent that must not count: one in another account, one that is gone and so has no owner, or the Agent itself. Each time the decision reads no parent, and none of that parent's editors.
@@ -34,37 +63,41 @@ describe("the parent an access decision reads", () => {
     ["that is gone", { ...builder, owner: undefined }],
     ["that is the Agent itself", { ...builder, id: "tester" }],
   ])("ignores a parent %s", (_what, parent) => {
-    const resource = agentResource(tester, ["cy@example.test"], parent);
+    const resource = agentResource(tester, shared("cy@example.test"), parent);
     expect(resource?.parent).toBeNull();
     expect(resource?.editors).toEqual(["cy@example.test"]);
   });
 
   // TEST_SCENARIO: an Agent with no parent on record, and an Agent with no owner on record, which is no resource at all.
   it("reads no parent where none is stored, and nothing for an Agent with no owner", () => {
-    expect(agentResource(tester, [], null)?.parent).toBeNull();
-    expect(agentResource({ id: "lost" }, [], builder)).toBeNull();
+    expect(agentResource(tester, shared(), null)?.parent).toBeNull();
+    expect(agentResource({ id: "lost" }, shared(), builder)).toBeNull();
   });
 });
 
 describe("what holds an Agent", () => {
   // TEST_SCENARIO: a sub-agent is held by its parent, read with the parent's own editors and no parent of its own.
   it("is its parent when one counts", () => {
-    const resource = agentResource(tester, ["cy@example.test"], builder)!;
+    const resource = agentResource(tester, shared("cy@example.test"), builder)!;
     expect(holderOf(resource, builder)).toEqual({
       kind: "agent",
       id: "builder",
       account: resource.account,
       parent: null,
       editors: ["ben@example.test"],
+      actsAsOwner: false,
     });
+    expect(holderOf(resource, { ...builder, actsAsOwner: true })).toMatchObject(
+      { id: "builder", actsAsOwner: true },
+    );
   });
 
   // TEST_SCENARIO: an Agent of the account, and a sub-agent whose stored parent does not count, are held by the account, where only the owner has a role.
   it("is its account otherwise", () => {
-    const alone = agentResource(tester, [], null)!;
+    const alone = agentResource(tester, shared(), null)!;
     expect(holderOf(alone, null)).toEqual(alone.account);
     const foreign = { ...builder, owner: "kim" };
-    const orphan = agentResource(tester, [], foreign)!;
+    const orphan = agentResource(tester, shared(), foreign)!;
     expect(holderOf(orphan, foreign)).toEqual(orphan.account);
   });
 });

@@ -9,6 +9,7 @@ const owning = {
   account: { kind: "account" as const, id: accountOfUser("ada"), owner: "ada" },
   parent: null,
   editors: ["ben@example.test"],
+  actsAsOwner: false,
 };
 const roleOpens = createRoleOpens(async (id) =>
   id === owning.id ? owning : null,

@@ -96,6 +96,7 @@ function setup(
   templates: Record<string, Partial<TemplateSpec>> = {},
 ) {
   const connections = createConnectionsService({
+    agentHasEditors: async () => false,
     signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
@@ -249,6 +250,8 @@ function setup(
     findSlackBindings: async () => [],
     onboardingChecklists: { readMany: async () => new Map() },
     editors: unused<AgentsDeps["editors"]>(),
+    actingAsOwner: async () => new Set(),
+    grantLock: (_agentId, fn) => fn(),
     parents: memoryParents(),
     subAgentsMax: 10,
     viewer: caller,

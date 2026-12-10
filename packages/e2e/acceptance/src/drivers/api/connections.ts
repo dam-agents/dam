@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test";
 
+import { attempt } from "../../keys.js";
 import type { Person } from "../../people.js";
 import { platformConnection } from "../../platform.js";
 import { customHeader, type World } from "../../world.js";
@@ -113,6 +114,31 @@ export function apiConnections(world: World): ConnectionsDriver {
         }),
       );
       world.note({ step: "platform connection taken", agentName });
+    },
+    async tryToHoldPlatformAsOwner(person, agentName) {
+      const agentId = world.agent(agentName).id;
+      const connectionId = await platformConnection(person);
+      const held = (
+        await person.api.connections.getAgentConnections.query({ agentId })
+      ).connections.find((c) => c.connectionId === connectionId);
+      expect(held, `${agentName} does not hold the platform`).toBeDefined();
+      const before = held!.scope ?? null;
+      world.outcome = await attempt(() =>
+        person.api.connections.setGrantScope.mutate({
+          agentId,
+          connectionId,
+          scope: null,
+        }),
+      );
+      if (world.outcome.refused === undefined)
+        world.undo.push(() =>
+          person.api.connections.setGrantScope.mutate({
+            agentId,
+            connectionId,
+            scope: before,
+          }),
+        );
+      world.note({ step: "platform as owner tried", agentName });
     },
     async switchOffAsItself(_person, agentName, permission) {
       throw new Error(

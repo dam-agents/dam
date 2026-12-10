@@ -101,6 +101,7 @@ import {
 import type { SecretStore } from "../secret-store/index.js";
 import type { RuntimeMutator } from "../runtime-delivery/index.js";
 import type { AgentsRepository } from "../agents/infrastructure/agents-repository.js";
+import { createAgentEditorsRepository } from "../agents/infrastructure/agent-editors-repository.js";
 import type { ConnectionRulesSync } from "../egress-rules/services/connection-rules-sync.js";
 import type { DamKeyPort, DamSkillFile } from "./domain/dam-connection.js";
 
@@ -420,6 +421,7 @@ export function composeConnectionsForOwner(opts: {
   const repo = createConnectionsRepository(opts.db);
   const derivedKeys = listDerivedKeys(opts.db);
   const connectionLock = createXactLock(opts.db);
+  const editors = createAgentEditorsRepository(opts.db);
 
   const port: FanOutPort = {
     async setConnectionGrants(agentId, connectionIds): Promise<void> {
@@ -477,6 +479,8 @@ export function composeConnectionsForOwner(opts: {
     slackChannelLister: createSlackChannelLister(),
     connectionLock,
     isOwnedAgent: (agentId) => opts.agentsRepo.isOwnedBy(agentId, opts.ownerId),
+    agentHasEditors: async (agentId) =>
+      (await editors.list(agentId)).length > 0,
     resolveKbShare: createKbShareResolver(opts.db),
     curveBenderDeploymentKey: opts.curveBenderDeploymentKey,
     harnesses: opts.harnesses,

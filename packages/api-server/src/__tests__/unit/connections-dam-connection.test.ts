@@ -6,6 +6,7 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   DAM_TEMPLATE_ID,
+  SHARED_NOT_AS_OWNER,
   refuseUserKeyScopes,
   type ApiKeysService,
   type Connection,
@@ -34,6 +35,7 @@ import { CONNECTION_TOKEN_PLACEHOLDER } from "../../modules/connections/domain/c
 import type { XactLock } from "../../core/xact-lock.js";
 import type { GrantCheck } from "../../modules/connections/domain/grant-escalation.js";
 import {
+  keyedMutex,
   newConnectionsStore,
   serviceHarness,
   type ConnectionsStore,
@@ -192,12 +194,14 @@ function harness(
     signedIn?: boolean;
     store?: ConnectionsStore;
     lock?: XactLock;
+    agentHasEditors?: (agentId: string) => Promise<boolean>;
   } = {},
 ) {
   const store = opts.store ?? newConnectionsStore();
   const keys = fakeKeys();
   const { svc, fannedOut } = serviceHarness({
     ...(opts.lock ? { lock: opts.lock } : {}),
+    ...(opts.agentHasEditors ? { agentHasEditors: opts.agentHasEditors } : {}),
     ...(opts.grantCheck ? { grantCheck: opts.grantCheck } : {}),
     ...(opts.signedIn !== undefined ? { signedIn: opts.signedIn } : {}),
     ...(opts.parentOf ? { parentOf: opts.parentOf } : {}),
@@ -1419,5 +1423,93 @@ describe("an agent's own scope on the platform connection", () => {
     await svc.deleteConnection(id);
     expect(damRows(store.rows)).toHaveLength(0);
     expect([...keys.queued.keys()]).toContain(agentKey);
+  });
+});
+
+describe("the platform connection as its owner, on an Agent with editors", () => {
+  const SCOPE = { kind: "platform", reach: "own" } as const;
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a harness whose agent-1 has Agent Editors, with a grant lock that records which keys are held, so a test sees what the check reads under it. */
+  function shared() {
+    const held = new Set<string>();
+    const base = keyedMutex();
+    const lock: XactLock = (key, fn) =>
+      base(key, async () => {
+        held.add(key);
+        try {
+          return await fn();
+        } finally {
+          held.delete(key);
+        }
+      });
+    const readUnder: boolean[] = [];
+    const editors = new Set(["agent-1"]);
+    const h = harness(BASE_URL, {
+      lock,
+      agentHasEditors: async (agentId) => {
+        readUnder.push(held.has(`agent:connections:${agentId}`));
+        return editors.has(agentId);
+      },
+    });
+    return { ...h, readUnder, editors };
+  }
+
+  const refusal = (err: unknown) =>
+    err instanceof TRPCError ? { code: err.code, message: err.message } : err;
+
+  // TEST_SCENARIO: agent-1 has editors and holds the platform Connection as itself. Its owner clears the grant's scope, which would make it act as the owner. The change is refused, the grant keeps its own key, the key is not revoked, and the editors were read under agent-1's grant lock.
+  it("refuses clearing the scope, under the Agent's grant lock", async () => {
+    const { svc, store, keys, readUnder } = shared();
+    const id = (await svc.ensureDamConnection())!;
+    await svc.setAgentConnections("agent-1", [id]);
+    const before = store.grantScopes.get(`${id}|agent-1`);
+    expect(before?.scope).toEqual(SCOPE);
+
+    const err = await svc
+      .setGrantScope({ agentId: "agent-1", connectionId: id, scope: null })
+      .catch((e: unknown) => e);
+    expect(refusal(err)).toEqual({
+      code: "PRECONDITION_FAILED",
+      message: SHARED_NOT_AS_OWNER,
+    });
+    expect(store.grantScopes.get(`${id}|agent-1`)).toEqual(before);
+    expect(keys.revoked).not.toContain(keys.agentIssued[0]);
+    expect(readUnder.at(-1)).toBe(true);
+  });
+
+  // TEST_SCENARIO: the platform's provisioning of the assistant's Agent asks for the platform Connection as its owner, the one path a grant set takes to that. On an Agent with editors the set is refused and nothing is granted.
+  it("refuses a grant set that gives it as the owner", async () => {
+    const { svc, store, readUnder } = shared();
+    const id = (await svc.ensureDamConnection())!;
+
+    const err = await svc
+      .setAgentConnections("agent-1", [id], { asOwner: new Set([id]) })
+      .catch((e: unknown) => e);
+    expect(refusal(err)).toEqual({
+      code: "PRECONDITION_FAILED",
+      message: SHARED_NOT_AS_OWNER,
+    });
+    expect(store.grants.has(`${id}|agent-1`)).toBe(false);
+    expect(readUnder).toEqual([true]);
+  });
+
+  // TEST_SCENARIO: an Agent with editors still gets the platform Connection as itself, and one that acts as its owner from before can always be narrowed to act as itself. Neither asks who edits it.
+  it("still grants it as itself, and always narrows it", async () => {
+    const { svc, store, readUnder, editors } = shared();
+    const id = (await svc.ensureDamConnection())!;
+    await svc.setAgentConnections("agent-1", [id]);
+    expect(store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(SCOPE);
+
+    editors.delete("agent-2");
+    await svc.setAgentConnections("agent-2", [id], { asOwner: new Set([id]) });
+    expect(store.grantScopes.has(`${id}|agent-2`)).toBe(false);
+    editors.add("agent-2");
+    await svc.setGrantScope({
+      agentId: "agent-2",
+      connectionId: id,
+      scope: SCOPE,
+    });
+    expect(store.grantScopes.get(`${id}|agent-2`)?.scope).toEqual(SCOPE);
+    expect(readUnder).toEqual([true]);
   });
 });

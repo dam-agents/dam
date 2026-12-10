@@ -53,6 +53,8 @@ A grant made by any other path starts as itself too.
 Only the owner, signed in, clears the scope, with `dam connection scope`; the web app offers no way to.
 The Agent then acts **as its owner**, with the Connection's own key.
 The agent the [assistant](assistant.md) creates acts as its owner from the start.
+Neither is allowed while the Agent has Agent Editors, and an Agent that acts as its owner takes none ([agent-editors](agent-editors.md#an-agent-that-acts-as-its-owner)).
+A grant without the Agent's own scope or key counts as acting as its owner, a grant from before scopes included.
 
 The platform issues this key when the scope is set.
 The owner sees it among their API keys, as a key that acts as the Agent, and can revoke it there.
@@ -83,6 +85,7 @@ A later change of the parent's scope does not reach it.
 - Only the platform issues a grant's derived key, and it belongs to that Agent alone.
 - A key never sets or clears a scope.
 - An Agent's own key acts only inside the `agent` role.
+- An Agent with Agent Editors never acts as its owner.
 - A sub-agent never gets more than its parent's scope, never the parent's credential, and never its owner's access to the platform.
 
 ## Related

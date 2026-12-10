@@ -41,6 +41,7 @@ function makeService(
   const probed: string[] = [];
   const regions: (string | undefined)[] = [];
   const svc = createConnectionsService({
+    agentHasEditors: async () => false,
     signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),

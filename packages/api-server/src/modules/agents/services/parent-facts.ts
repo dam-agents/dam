@@ -1,7 +1,19 @@
 import type { AgentsRepository } from "../infrastructure/agents-repository.js";
 import type { AgentEditorsRepository } from "../infrastructure/agent-editors-repository.js";
 import type { AgentParentsRepository } from "../infrastructure/agent-parents-repository.js";
-import { agentResource, type ParentFacts } from "../domain/agent-resource.js";
+import {
+  agentResource,
+  type AgentSharing,
+  type ParentFacts,
+} from "../domain/agent-resource.js";
+
+/* UNIT_BOUNDARY_DESCRIPTION: which of some Agents act as their owner on this install, read from their grants of the platform Connection as stored now. */
+export type ActingAsOwner = (
+  agentIds: readonly string[],
+) => Promise<ReadonlySet<string>>;
+
+/* UNIT_BOUNDARY_DESCRIPTION: an Agent read only for who holds it, never for who may act on it: no editors, and no grant that would matter. */
+const NOT_SHARED: AgentSharing = { editors: [], actsAsOwner: false };
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The parent of an Agent with what an access
@@ -17,6 +29,7 @@ export function parentFactsReader(deps: {
   parents: Pick<AgentParentsRepository, "parentOf">;
   repo: Pick<AgentsRepository, "get">;
   editors: Pick<AgentEditorsRepository, "list">;
+  actingAsOwner: ActingAsOwner;
 }): (agent: {
   id: string;
   spec: { environmentOf?: string | undefined };
@@ -32,6 +45,7 @@ export function parentFactsReader(deps: {
       id: parentId,
       owner: parent?.owner,
       editors: parent ? await deps.editors.list(parentId) : [],
+      actsAsOwner: (await deps.actingAsOwner([parentId])).has(parentId),
     };
   };
 }
@@ -56,10 +70,10 @@ export function parentPayerReader(deps: {
       deps.ownerOf(parentId),
     ]);
     return (
-      agentResource({ id: agentId, owner: owner ?? undefined }, [], {
+      agentResource({ id: agentId, owner: owner ?? undefined }, NOT_SHARED, {
         id: parentId,
         owner: parentOwner ?? undefined,
-        editors: [],
+        ...NOT_SHARED,
       })?.parent ?? null
     );
   };

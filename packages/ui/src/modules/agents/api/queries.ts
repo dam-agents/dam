@@ -195,6 +195,14 @@ export function useIsAgentInaccessible(agentId: string | null): boolean {
   return isDeniedAgentRead(error);
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the Agent Editors the platform took off one of the viewer's Agents because it acted as them on the platform; only its owner reads them. */
+export function useRemovedAgentEditors(agentId: string) {
+  return useQuery({
+    ...trpc.agents.removedEditors.queryOptions({ id: agentId }),
+    retry: false,
+  });
+}
+
 export function useAgentConnections(agentId: string | null) {
   return useQuery({
     ...trpc.connections.getAgentConnections.queryOptions(
