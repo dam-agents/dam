@@ -15,6 +15,7 @@ import {
   ANN_MACHINE_DOWN,
   ANN_MACHINE_UP,
   ANN_MEMORY_WAIT_UNTIL,
+  ANN_RESTRICTED,
   ANN_ROLL_REV,
   ANN_RUNNER_OOM_KILL,
   ANN_RUNNER_OOM_RECOVERED,
@@ -141,6 +142,7 @@ const KNOWN_ANNOTATIONS = new Set([
   ANN_MACHINE_DOWN,
   ANN_MACHINE_UP,
   ANN_MEMORY_WAIT_UNTIL,
+  ANN_RESTRICTED,
   ANN_ROLL_REV,
   ANN_RUNNER_OOM_KILL,
   ANN_RUNNER_OOM_RECOVERED,
@@ -545,6 +547,7 @@ export function rowsFromResource(
         diskFloorBytes: null,
         unsupportedPersistentPaths: [],
         sweepable: annotations[ANN_SWEEPABLE] === "true",
+        restricted: annotations[ANN_RESTRICTED] === "true",
         lifetimeMs,
         kind: nullable(annotations[ANN_AGENT_KIND]),
         kbTemplateId: nullable(annotations[ANN_KB_TEMPLATE]),
@@ -653,6 +656,7 @@ export function resourceFromRows(
   );
   put(ANN_ROLL_REV, signals.rollRev);
   if (agent.sweepable) put(ANN_SWEEPABLE, "true");
+  if (agent.restricted) put(ANN_RESTRICTED, "true");
   if (agent.lifetimeMs !== null) put(ANN_LIFETIME_MS, String(agent.lifetimeMs));
   put(ANN_AGENT_KIND, agent.kind ?? undefined);
   put(ANN_KB_TEMPLATE, agent.kbTemplateId ?? undefined);

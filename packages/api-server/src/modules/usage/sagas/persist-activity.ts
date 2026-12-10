@@ -375,7 +375,10 @@ export function startPersistActivitySaga(
     agentId: null,
     surface: "ui",
     outcome: "success",
-    payload: { choice: event.choice },
+    payload: {
+      choice: event.choice,
+      ...(event.restricted ? { restricted: true } : {}),
+    },
   }));
 
   persist<SlackConnected>(EventType.SlackConnected, (event) => {

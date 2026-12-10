@@ -28,6 +28,9 @@ Folder names in the code are internal: `sandboxes` is an agent's settings modal,
 - **Starter kits** — ready setups an agent is created from, under a banner of the kits the install features, on two tabs, the platform team's kits and the community's, under category headings; each card shows the kit's name, its short description and the connections it needs, a community card names its author, and the kit modal says who publishes the kit: the platform team or a named user.
 - **Settings** — providers, profiles, connections, API keys, usage, appearance.
 - **The left nav tree** — an Internal Feature, off by default: the sidebar shows each agent as a group of its own sessions in place of the Agents and Sessions lists.
+- **A restricted agent**: an Internal Feature, off by default.
+  The + of the Agents section and a starter kit's page offer one, a confirmation says what it does, and the agent then carries a *Restricted* badge beside its name in the chat and a lock in the left nav.
+  It is a mock that enforces nothing yet.
 
 ## Design rules the code does not state
 

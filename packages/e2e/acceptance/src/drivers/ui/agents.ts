@@ -52,6 +52,50 @@ export function uiAgents(world: World, pages: Pages): AgentsDriver {
     async makeSubAgent() {
       test.skip(true, "the web UI makes no sub-agent");
     },
+    async makeRestricted(person, alias) {
+      const page = await pages.of(person);
+      await openHome(page);
+      await page.getByTestId("sidebar-create-agent").click();
+      await page.getByTestId("sidebar-create-restricted-agent").click();
+      await expect(
+        page.getByTestId("create-restricted-agent-summary"),
+      ).toBeVisible();
+      await page
+        .getByRole("button", { name: "Create restricted agent", exact: true })
+        .click();
+      await expect(page).toHaveURL(/\/chat\/[^/?#]+/);
+      const id = decodeURIComponent(
+        new URL(page.url()).pathname.split("/chat/")[1].split("/")[0],
+      );
+      const name = (
+        await page.getByRole("heading", { level: 2 }).first().innerText()
+      ).trim();
+      world.agents.set(alias, { owner: person.persona, name, id });
+      world.made.push({ kind: "agent", owner: person.persona, id });
+      world.note({ step: "restricted agent made", alias, name, id });
+    },
+    async expectRestricted(person, name) {
+      const page = await pages.of(person);
+      await page.goto(
+        `${baseUrl}/chat/${encodeURIComponent(world.agent(name).id)}`,
+      );
+      await expect(page.getByTestId("restricted-agent-badge")).toBeVisible();
+      await expect(
+        page
+          .getByTestId("sidebar-agents")
+          .getByTestId("sidebar-agent-restricted"),
+      ).toBeVisible();
+    },
+    async expectNoRestrictedOffer(person) {
+      const page = await pages.of(person);
+      await page.getByTestId("sidebar-create-agent").click();
+      await expect(
+        page.getByTestId("sidebar-create-blank-agent"),
+      ).toBeVisible();
+      await expect(
+        page.getByTestId("sidebar-create-restricted-agent"),
+      ).toHaveCount(0);
+    },
     async expectProvider() {
       test.skip(true, "no UI driver for an agent's providers yet");
     },

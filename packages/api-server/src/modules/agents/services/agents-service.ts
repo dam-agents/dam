@@ -80,6 +80,7 @@ import {
   ANN_AGENT_KIND,
   ANN_KB_SHARE_ROOTS,
   ANN_LIFETIME_MS,
+  ANN_RESTRICTED,
   ANN_SWEEPABLE,
   ANN_STARTER_KIT,
   ANN_STARTER_KIT_DEFAULT_MODEL,
@@ -2071,6 +2072,7 @@ export function createAgentsService(deps: {
           createAnnotations[ANN_LIFETIME_MS] = String(input.lifetimeMs);
       }
       if (input.kind) createAnnotations[ANN_AGENT_KIND] = input.kind;
+      if (input.restricted) createAnnotations[ANN_RESTRICTED] = "true";
       if (input.kbShareRoots && input.kbShareRoots.length > 0)
         createAnnotations[ANN_KB_SHARE_ROOTS] = input.kbShareRoots.join(",");
       if (input.starterKit)

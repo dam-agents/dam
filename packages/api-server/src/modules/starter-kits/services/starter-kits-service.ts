@@ -473,6 +473,13 @@ export function createStarterKitsService(
       const loaded = await requireKit(input);
       const { kit, version } = loaded;
 
+      if (input.restricted && kit.egressPreset === "all")
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "this starter kit needs full web access, so it cannot make a restricted agent",
+        });
+
       const unmet = unmetRequiredConnections(
         kit,
         await grantedTemplates(input.connectionIds),
@@ -507,6 +514,7 @@ export function createStarterKitsService(
           : {}),
         ...createInputFromSetup(kit),
         ...(kit.egressPreset ? { egressPreset: kit.egressPreset } : {}),
+        ...(input.restricted ? { restricted: true } : {}),
         ...withSeedStamp(kit.seed),
         ...(kit.defaultModel
           ? { starterKitDefaultModel: kit.defaultModel }

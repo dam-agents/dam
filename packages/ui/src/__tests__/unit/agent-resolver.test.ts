@@ -23,6 +23,7 @@ const agent = (id: string, state: AgentView["state"]): AgentView => ({
   image: "x:latest",
   requireConnectionAddress: false,
   webSearchControl: false,
+  restricted: false,
   whisper: true,
   grantedSecretIds: [],
   grantedConnectionIds: [],

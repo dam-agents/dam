@@ -67,8 +67,13 @@ export interface UsageModule {
 
 export function composeUsageForOwner(ownerSub: string): UsageService {
   return {
-    entryPointChosen: (choice) => {
-      emit({ type: EventType.EntryPointChosen, actorSub: ownerSub, choice });
+    entryPointChosen: (choice, restricted) => {
+      emit({
+        type: EventType.EntryPointChosen,
+        actorSub: ownerSub,
+        choice,
+        ...(restricted ? { restricted: true } : {}),
+      });
     },
   };
 }

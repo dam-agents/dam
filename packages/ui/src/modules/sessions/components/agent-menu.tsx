@@ -28,6 +28,7 @@ import {
   avatarMood,
 } from "../../agents/components/avatar/agent-avatar.js";
 import { RenameAgentDialog } from "../../agents/components/rename-agent-dialog.js";
+import { RestrictedAgentBadge } from "../../agents/components/restricted-agent-badge.js";
 import { holds } from "../../agents/lib/agent-permissions.js";
 import { ArtifactIcon } from "../../artifacts/lib/artifact-icon.js";
 import { ConnectionIcon } from "../../connections/components/connection-icon.js";
@@ -209,6 +210,7 @@ export function AgentMenu({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      {agent.restricted && <RestrictedAgentBadge />}
     </>
   );
 }

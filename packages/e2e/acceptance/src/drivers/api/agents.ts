@@ -86,6 +86,38 @@ export function apiAgents(world: World): AgentsDriver {
       });
       world.note({ step: "sub-agent made", name: made.name, id: made.id });
     },
+    async makeRestricted(person, alias) {
+      const made = await person.api.agents.create.mutate({
+        name: world.unique(alias),
+        templateId: mockTemplateId,
+        restricted: true,
+      });
+      world.agents.set(alias, {
+        owner: person.persona,
+        name: made.name,
+        id: made.id,
+      });
+      world.made.push({ kind: "agent", owner: person.persona, id: made.id });
+      world.note({ step: "restricted agent made", id: made.id });
+    },
+    async expectRestricted(person, name) {
+      const agent = await person.api.agents.get.query({
+        id: world.agent(name).id,
+      });
+      expect(agent.restricted).toBe(true);
+    },
+    async expectNoRestrictedOffer(person) {
+      const outcome = await attempt(async () => {
+        const made = await person.api.agents.create.mutate({
+          name: world.unique("offer"),
+          templateId: mockTemplateId,
+          restricted: true,
+        });
+        world.made.push({ kind: "agent", owner: person.persona, id: made.id });
+      });
+      world.note({ step: "restricted agent asked for", outcome });
+      expect("refused" in outcome ? outcome.refused : "made").toBe("FORBIDDEN");
+    },
     async expectProvider(person, agentName, templateId) {
       const { connections } =
         await person.api.connections.getAgentConnections.query({

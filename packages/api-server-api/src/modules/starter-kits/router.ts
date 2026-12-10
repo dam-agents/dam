@@ -34,6 +34,14 @@ export const starterKitsRouter = t.router({
   create: onAccount({ permission: "kits:manage" })
     .input(starterKitApplyInputSchema)
     .mutation(async ({ ctx, input }) => {
+      if (
+        input.restricted &&
+        !(await ctx.features.flags())["restricted-agents"]
+      )
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Restricted agents are not offered to this account.",
+        });
       const result = await ctx.starterKits.apply(input);
       return {
         ...result,

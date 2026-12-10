@@ -12,6 +12,7 @@ import { editorsOf, isSharedAgent } from "../lib/agent-editors.js";
 import type { OrderDrop } from "../lib/sidebar-order.js";
 import { AgentAvatar } from "./avatar/agent-avatar.js";
 import { OrderDropIndicator } from "./order-drop-indicator.js";
+import { RestrictedAgentIcon } from "./restricted-agent-icon.js";
 import { SharedAgentIcon } from "./shared-agent-icon.js";
 
 interface Props {
@@ -104,6 +105,7 @@ export function SidebarAgentRow({
             >
               {agent.name}
             </span>
+            {agent.restricted && <RestrictedAgentIcon />}
             {isSharedAgent(agent) && (
               <SharedAgentIcon
                 editors={editorsOf(agent.access)}

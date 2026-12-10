@@ -1,4 +1,10 @@
-import { ArrowLeft, Gift, Launch, WarningAlt } from "@carbon/icons-react";
+import {
+  ArrowLeft,
+  Gift,
+  Launch,
+  Locked,
+  WarningAlt,
+} from "@carbon/icons-react";
 import {
   ChannelType,
   type ConnectionTemplateView,
@@ -21,16 +27,21 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
+import { Checkbox } from "@/components/ui/checkbox";
 import { SectionLabel } from "@/components/ui/section-label";
 import { TextSkeleton } from "@/components/ui/text-skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 
 import { ListSkeleton } from "../../../components/list-skeleton.js";
 import { emitToast } from "../../../lib/toast.js";
 import { useStore } from "../../../store.js";
 import { useAgents } from "../../agents/api/queries.js";
+import { CreateRestrictedAgentDialog } from "../../agents/components/create-restricted-agent-dialog.js";
 import { EditableIdentity } from "../../agents/components/editable-agent-identity.js";
+import { useRestrictedAgents } from "../../agents/hooks/use-restricted-agents.js";
 import { defaultAvatar } from "../../agents/lib/default-avatar.js";
+import { RESTRICTED_AGENT_INSIDE } from "../../agents/lib/restricted-agent-copy.js";
 import {
   useAppConnections,
   useConnectionTemplates,
@@ -113,6 +124,7 @@ function Row({
   detail,
   code,
   action,
+  unavailable = false,
 }: {
   icon?: React.ReactNode;
   iconSlug?: string;
@@ -121,6 +133,7 @@ function Row({
   detail?: string;
   code?: string;
   action?: React.ReactNode;
+  unavailable?: boolean;
 }) {
   const tile =
     icon ??
@@ -133,7 +146,12 @@ function Row({
       />
     ));
   return (
-    <li className="flex items-start gap-3 rounded-lg border border-border bg-card px-4 py-3">
+    <li
+      className={cn(
+        "flex items-start gap-3 rounded-lg border border-border bg-card px-4 py-3",
+        unavailable && "opacity-50",
+      )}
+    >
       {tile && (
         <div className="flex size-[38px] shrink-0 items-center justify-center rounded-lg border border-border bg-card">
           {tile}
@@ -383,6 +401,11 @@ function KitDetail({
   const [invalidSchedules, setInvalidSchedules] = useState<readonly string[]>(
     [],
   );
+  const restrictedOffered = useRestrictedAgents();
+  const restrictedAllowed = kitEgressPreset(kit) !== "all";
+  const [restrictedChosen, setRestrictedChosen] = useState(false);
+  const restricted = restrictedOffered && restrictedAllowed && restrictedChosen;
+  const [confirmingRestricted, setConfirmingRestricted] = useState(false);
   const [connectAccepts, setConnectAccepts] = useState<
     readonly string[] | null
   >(null);
@@ -473,6 +496,7 @@ function KitDetail({
         connectionIds: input.connectionIds.filter((id) => chosen.has(id)),
         ...(Object.keys(scopes).length > 0 ? { connectionScopes: scopes } : {}),
         avatar,
+        ...(restricted ? { restricted: true } : {}),
       });
       reset();
       const skipped = result.skills?.skipped.length ?? 0;
@@ -664,6 +688,33 @@ function KitDetail({
           ))}
         </Section>
 
+        {restrictedOffered && (
+          <Section label="Security">
+            <Row
+              icon={<Locked size={16} className="text-foreground/80" />}
+              title="Create as a restricted agent"
+              detail={
+                restrictedAllowed
+                  ? `Keeps its data ${RESTRICTED_AGENT_INSIDE}. You'll see what changes before it's created.`
+                  : "Not available for this kit: it needs full web access."
+              }
+              unavailable={!restrictedAllowed}
+              action={
+                <Checkbox
+                  aria-label="Create as a restricted agent"
+                  data-testid="starter-kit-restricted"
+                  className="mt-0.5"
+                  disabled={!restrictedAllowed}
+                  checked={restricted}
+                  onCheckedChange={(checked) =>
+                    setRestrictedChosen(checked === true)
+                  }
+                />
+              }
+            />
+          </Section>
+        )}
+
         {kit.startupItems.length > 0 && (
           <Section label="Login items">
             {kit.startupItems.map((item) => (
@@ -787,11 +838,21 @@ function KitDetail({
         <Button variant="ghost" onClick={onBack}>
           <ArrowLeft size={16} /> Back
         </Button>
-        <Button onClick={() => void create()} disabled={!canCreate}>
+        <Button
+          onClick={() =>
+            restricted ? setConfirmingRestricted(true) : void create()
+          }
+          disabled={!canCreate}
+        >
           <Gift size={16} aria-hidden />
           {apply.isPending ? "Creating…" : "Use this starter kit"}
         </Button>
       </DialogFooter>
+      <CreateRestrictedAgentDialog
+        open={confirmingRestricted}
+        onOpenChange={setConfirmingRestricted}
+        onConfirm={() => void create()}
+      />
       {connectAccepts && (
         <ConnectionCatalogModal
           accepts={connectAccepts}
