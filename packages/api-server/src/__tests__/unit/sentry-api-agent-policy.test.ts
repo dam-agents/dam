@@ -61,6 +61,7 @@ function world() {
   });
   const app = createSentryApi({
     token: TOKEN,
+    agents: { list: () => Promise.reject(new Error("not in this test")) },
     toolRules: {
       targets: () => Promise.reject(new Error("not in this test")),
       write: () => Promise.reject(new Error("not in this test")),

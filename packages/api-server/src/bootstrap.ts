@@ -1352,6 +1352,18 @@ export async function bootstrap() {
     agents: agentsRepo,
   });
   const agentHasSentry = sentryAgents.has;
+  /* UNIT_BOUNDARY_DESCRIPTION: every Agent for the Sentry API's list, each with Sentry on or off by the one read every decision takes the switch from (the install's switch, the Agent's own, or that of an Agent that launched it), so the onboarder sees a sub-agent or App under its launcher's switch. */
+  const sentryAgentsNow = async () => {
+    const [agents, on] = await Promise.all([
+      agentsRepo.list(),
+      sentryAgents.now(),
+    ]);
+    const sentryOn = new Set(on);
+    return agents.map((agent) => ({
+      id: agent.id,
+      spec: { ...agent.spec, sentry: sentryOn.has(agent.id) },
+    }));
+  };
   const mcpHostOfGrant = async (agentId: string, connectionId: string) => {
     const granted =
       await createConnectionsRepository(db).listGrantedConnections(agentId);
@@ -3476,6 +3488,7 @@ export async function bootstrap() {
           port: config.sentryPort,
           token: config.sentryServiceToken,
           toolRules: sentryToolRules,
+          agents: { list: sentryAgentsNow },
           companyPolicy: {
             read: companyPolicy.read,
             write: (version: number, rules: readonly CompanyRuleInput[]) =>

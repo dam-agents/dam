@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: a Connection Template can carry the operations of its MCP server's tools as data, in the `ToolOperationsDefinition` format, and the registry refuses one the format rejects when it loads the Template. A Connection's operations are the shipped ones with its Template's own over them: a tool the Template defines replaces the shipped one for that Template's Connections only, and every other tool keeps what ships, so a Connection whose Template defines none, a custom MCP server's included, gets exactly the shipped operations. The gate decides a call by the operations of the Connection that decides it, the owner's tool access takes rules of those operations and no others, and the Connection's view carries them for the tool access screen and the CLI.
+// TEST_OVERVIEW: a Connection Template can carry the operations of its MCP server's tools as data, in the `ToolOperationsDefinition` format, and the registry refuses one the format rejects when it loads the Template. A Connection's operations are the shipped ones with its Template's own over them: a tool the Template defines replaces the shipped one for that Template's Connections only, and every other tool keeps what ships, so a Connection whose Template defines none, a custom MCP server's included, gets exactly the shipped operations. The gate decides a call by the operations of the Connection that decides it, the owner's tool access takes rules of those operations and no others, the Connection's view carries them for the tool access screen and the CLI, and the Sentry API's read answers them.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   shippedToolOperationsWith,
@@ -6,10 +6,12 @@ import {
   type GrantToolAccess,
   type ToolOperationsDefinition,
 } from "api-server-api";
+import { createSentryApi } from "../../apps/sentry-api/app.js";
 import {
   createToolAccessGate,
   type ToolAccessQuery,
 } from "../../modules/approvals/services/tool-access-gate.js";
+import { sentryToolRulesOf } from "../../modules/connections/compose.js";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import {
   createConnectionTemplateRegistry,
@@ -398,5 +400,65 @@ describe("the owner's tool access and the Connection's view", () => {
     expect(
       (await forge.h.svc.getConnection(forge.id))?.toolAccess?.operations,
     ).toEqual({ issue_write: ["create", "change"] });
+  });
+
+  // TEST_SCENARIO: Sentry's onboarding reads the Agent's Connections through the in-cluster API. A Tickets Connection answers ticket_write's operations from its Template beside the shipped issue_write, and Sentry's write of a rule of resolve is taken.
+  it("answers the Sentry API's read", async () => {
+    const { h, id } = await world("tickets");
+    const app = createSentryApi({
+      token: "sentry-service-token-of-the-install",
+      agents: { list: () => Promise.reject(new Error("not in this test")) },
+      toolRules: sentryToolRulesOf({
+        agentOf: async (agentId) =>
+          agentId === "agent-1" ? { owner: "owner", sentry: true } : null,
+        connectionOwnerOf: async (connectionId) =>
+          h.rows.get(connectionId)?.ownerId ?? null,
+        serviceFor: () => h.svc,
+      }),
+      companyPolicy: {
+        read: () => Promise.reject(new Error("not in this test")),
+        write: () => Promise.reject(new Error("not in this test")),
+      },
+      agentPolicy: {
+        read: () => Promise.reject(new Error("not in this test")),
+        write: () => Promise.reject(new Error("not in this test")),
+      },
+    });
+    const headers = {
+      authorization: "Bearer sentry-service-token-of-the-install",
+      "content-type": "application/json",
+    };
+    const read = await (
+      await app.request("/internal/sentry/agents/agent-1/tool-rules", {
+        headers,
+      })
+    ).json();
+    expect(read.connections).toEqual([
+      expect.objectContaining({
+        connection: id,
+        operations: {
+          ticket_write: ["resolve", "comment"],
+          issue_write: ISSUE_WRITE,
+        },
+      }),
+    ]);
+    const written = await app.request(
+      `/internal/sentry/agents/agent-1/connections/${id}/tool-rules`,
+      {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({
+          rules: [
+            {
+              tool: "ticket_write",
+              operation: "resolve",
+              mode: "block",
+              reason: "Never resolves tickets.",
+            },
+          ],
+        }),
+      },
+    );
+    expect(written.status).toBe(200);
   });
 });

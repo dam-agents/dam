@@ -87,6 +87,7 @@ async function world(opts: { sentry?: boolean } = {}) {
   const connection: Connection = h.rows.get(id)!;
   const app = createSentryApi({
     token: TOKEN,
+    agents: { list: () => Promise.reject(new Error("not in this test")) },
     toolRules: sentryToolRulesOf({
       agentOf: async (agentId) =>
         agentId === "agent-1"

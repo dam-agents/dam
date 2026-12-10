@@ -19,6 +19,11 @@ function world() {
   );
   const app = createSentryApi({
     token: TOKEN,
+    agents: {
+      list: async () => {
+        throw new Error("not read here");
+      },
+    },
     toolRules: {
       targets,
       write: async () => {
