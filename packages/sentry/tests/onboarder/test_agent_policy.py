@@ -11,7 +11,7 @@ import sys
 
 import pytest
 from sentry.policy_split import DataRule, RoleRule, Unclear
-from sentry.policy_split.models import Draft, Quote
+from sentry.policy_split.models import DataRetry, Draft, Quote
 
 from platform_sentry.onboarder import agent_policy as agent_module
 from platform_sentry.onboarder import data_rules
@@ -76,6 +76,8 @@ def llm(monkeypatch):
             raise box["error"]
         if schema is Quote:
             return Quote(text=box["quote"])
+        if schema is DataRetry:  # a data sentence's retry: the same rules again
+            return DataRetry(data_rules=box["answer"](box["calls"][-1]["text"]).data_rules)
         facts, text = messages[1].content.removeprefix("Facts:\n").split("\n\nPolicy:\n")
         box["calls"].append({"text": text, **json.loads(facts)})
         return box["answer"](text)
@@ -403,8 +405,9 @@ def test_the_company_step_failing_does_not_stop_the_agent_policies(monkeypatch, 
     assert dam.agent_policies["agent-w"]["rulesVersion"] == 1
 
 
-def test_an_exception_naming_an_agent_names_it_by_id(world, dam, stores, llm):
-    """ "Only the QA sign-off agent may ..." names qa-signoff; the store is given its id."""
+def test_an_agents_rule_that_exempts_the_agent_itself_is_reported_not_kept(world, dam, stores, llm, caplog):
+    """An agent's own policy whose exception names that agent would never fire, so sentry refuses
+    the rule (s-and-p-team/sentry#18, B5): nothing reaches the store and the sentence is reported."""
     only = "Only qa-signoff may send personal data to an untrusted external destination."
     llm["answer"] = lambda text: Draft(
         data_rules=[
@@ -418,10 +421,12 @@ def test_an_exception_naming_an_agent_names_it_by_id(world, dam, stores, llm):
             )
         ]
     )
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
     saved(dam, "agent-w", only, 1)
     world["step"]()
-    (rule,) = stores.agent("agent-w")["rules"]
-    assert rule["unless"] == {"processing_agents": ["agent-w"]}
+    assert not (stores.agent("agent-w") or {}).get("rules")
+    split = [r for r in caplog.records if "agent-policy-split" in r.getMessage()]
+    assert split and only in split[-1].getMessage(), "the sentence is reported as unclear"
 
 
 def test_a_write_the_store_refuses_is_logged_and_the_earlier_rules_stay(world, dam, stores, llm, caplog):
