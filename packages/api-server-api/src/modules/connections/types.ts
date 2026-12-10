@@ -569,6 +569,20 @@ export interface ConnectionsService {
       asOwner?: ReadonlySet<string>;
     },
   ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: writes a new Agent's first grants before the Agent is written, with every check a grant set makes and the credential of each scoped or account grant, so the Agent's first record already holds them and its gateway is built once. Only the create calls it, for the id it has just made for this owner, which is why it asks no one who owns that Agent; nothing is projected onto an Agent that does not exist yet, so the create sets the same Connections once the Agent exists, which writes nothing new and projects them. Answers the Connections granted and their derived credentials, in the order asked, for the Agent's first spec. */
+  grantNewAgent(
+    agentId: string,
+    connectionIds: string[],
+    opts?: {
+      scopes?: ReadonlyMap<string, GrantScope>;
+      asOwner?: ReadonlySet<string>;
+    },
+  ): Promise<{
+    grantedConnectionIds: string[];
+    derivedCredentials: { connectionId: string; key: string }[];
+  }>;
+  /** UNIT_BOUNDARY_DESCRIPTION: takes back what `grantNewAgent` wrote, for a create that did not write its Agent: every grant, and each credential no other grant names. */
+  ungrantNewAgent(agentId: string): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: the scopes a child created from an Agent carries on its grants, by Connection, for the Connections asked about: the scope of each scoped grant of the Agent, so the child is held to what its parent reaches. The DAM Connection is always there with the child's own scope, also when the Agent holds it as its owner: owner access never passes to a child. A grant of any other Connection with no scope is absent. */
   childScopesOf(
     agentId: string,

@@ -127,6 +127,7 @@ export function composeAgentsModule(deps: {
     AgentsServiceDeps["readSlackLoopGuardDrops"]
   >;
   grantProvisioner?: AgentsServiceDeps["grantProvisioner"];
+  agentAccess?: AgentsServiceDeps["agentAccess"];
   newAgentDefault?: AgentsServiceDeps["newAgentDefault"];
   startPair?: AgentsServiceDeps["startPair"];
   copyToolApproval?: AgentsServiceDeps["copyToolApproval"];
@@ -174,6 +175,7 @@ export function composeAgentsModule(deps: {
       onboardingChecklists: deps.onboardingChecklists,
       agentServiceStatus: createAgentServiceStatusClient(deps.namespace),
       grantProvisioner: deps.grantProvisioner,
+      agentAccess: deps.agentAccess,
       newAgentDefault: deps.newAgentDefault,
       startPair: deps.startPair,
       copyToolApproval: deps.copyToolApproval,
@@ -275,6 +277,8 @@ type ProvisionerConnections = Pick<
   | "validateProviderConnection"
   | "validateGrantSet"
   | "setAgentConnections"
+  | "grantNewAgent"
+  | "ungrantNewAgent"
   | "childScopesOf"
   | "ensureDamConnection"
   | "defaultProviderConnections"
@@ -358,6 +362,12 @@ export function connectionGrantProvisioner(
       );
       return { ids: ids.slice(0, 1), source };
     },
+    grantBeforeCreate: (agentId, sel) =>
+      connections.grantNewAgent(agentId, sel.connectionIds, {
+        ...(sel.scopes ? { scopes: sel.scopes } : {}),
+        ...(sel.asOwner ? { asOwner: sel.asOwner } : {}),
+      }),
+    ungrantBeforeCreate: (agentId) => connections.ungrantNewAgent(agentId),
     async applyAfterCreate(agentId, sel) {
       if (sel.connectionIds.length)
         await connections.setAgentConnections(agentId, sel.connectionIds, {

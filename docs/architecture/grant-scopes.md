@@ -71,7 +71,7 @@ A [sub-agent](sub-agents.md), an [Environment](environments.md) included, that t
 It gets a derived credential of its own, never the parent's.
 On the DAM Connection a sub-agent always acts as itself, also when its parent acts as its owner.
 Owner access never passes to a sub-agent, and the owner cannot give it to one.
-Its scoped grant is written once the sub-agent exists, with its credential, so the sub-agent never holds the Connection's own.
+Its scoped grant is written with its credential before the sub-agent itself, so the sub-agent never holds the Connection's own, and its gateway is built once.
 
 A sub-agent takes the scope once, when the Connection is granted, and keeps it ([granting](granting.md)).
 A later change of the parent's scope does not reach it.

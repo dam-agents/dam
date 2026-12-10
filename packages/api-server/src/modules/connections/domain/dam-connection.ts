@@ -127,6 +127,8 @@ export interface DamKeyPort {
   mintForAgent(
     agentId: string,
   ): Promise<{ id: string; plaintext: string } | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the same key for an Agent its owner's create is about to write. The create made the id for this owner, and there is no Agent yet to ask who owns it. */
+  mintForNewAgent(agentId: string): Promise<{ id: string; plaintext: string }>;
   revoke(id: string): Promise<void>;
   active(ids: readonly string[]): Promise<ReadonlySet<string>>;
   ledger: DamKeyLedger;
@@ -146,6 +148,7 @@ export interface ApiKeyDirectory {
 
 export interface AgentKeyMint {
   issue(agentId: string): Promise<{ id: string; plaintext: string } | null>;
+  issueForNewAgent(agentId: string): Promise<{ id: string; plaintext: string }>;
 }
 
 export function damKeyPortFor(
@@ -156,6 +159,7 @@ export function damKeyPortFor(
 ): DamKeyPort {
   return {
     mintForAgent: (agentId) => agentKeys.issue(agentId),
+    mintForNewAgent: (agentId) => agentKeys.issueForNewAgent(agentId),
     async mint() {
       const created = await keys.create({
         name: damKeyName(brandName),

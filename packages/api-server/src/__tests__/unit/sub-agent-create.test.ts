@@ -128,6 +128,13 @@ function world(
       }),
       defaultProviders: async () => ({ ids: [], source: "harness" as const }),
       applyAfterCreate: applied,
+      grantBeforeCreate: async (agentId, sel) => ({
+        grantedConnectionIds: sel.connectionIds,
+        derivedCredentials: sel.connectionIds
+          .filter((id) => sel.scopes?.has(id))
+          .map((connectionId) => ({ connectionId, key: agentId })),
+      }),
+      ungrantBeforeCreate: async () => {},
       inherited: async (_parent, ids) =>
         new Map(
           ids.map((id): [string, GrantScope] => [

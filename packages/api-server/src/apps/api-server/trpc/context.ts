@@ -404,6 +404,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       contributionsProgress,
       onboardingChecklists,
       grantProvisioner: connectionGrantProvisioner(connections, harnesses),
+      agentAccess: platformAccess,
       newAgentDefault,
       startPair: composeStartPair({
         db,

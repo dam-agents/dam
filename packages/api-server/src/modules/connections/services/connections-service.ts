@@ -1835,6 +1835,7 @@ export function createConnectionsService(deps: {
     starting: Map<string, GrantToolAccess | null>;
     channels: ReadonlyMap<string, readonly string[]> | undefined;
     boundary: string | null;
+    project: boolean;
   }): Promise<string[]> {
     const staleSet = () =>
       new TRPCError({
@@ -1980,9 +1981,9 @@ export function createConnectionsService(deps: {
         })),
       });
       written = true;
-      await deps.fanOut.project(fanOutInput);
+      if (input.project) await deps.fanOut.project(fanOutInput);
     } catch (err) {
-      if (written) {
+      if (written && input.project) {
         for (const { held } of rescopes)
           await deps.repo
             .setGrantScope(
@@ -2028,7 +2029,7 @@ export function createConnectionsService(deps: {
       });
     }
 
-    await deps.fanOut.publish(input.agentId);
+    if (input.project) await deps.fanOut.publish(input.agentId);
     return toGrant;
   }
 
@@ -2040,9 +2041,11 @@ export function createConnectionsService(deps: {
       scopes?: ReadonlyMap<string, GrantScope>;
       asOwner?: ReadonlySet<string>;
       channels?: ReadonlyMap<string, readonly string[]>;
+      forNewAgent?: boolean;
     } = {},
   ): Promise<void> {
-    if (!(await deps.isOwnedAgent(agentId))) {
+    const forNewAgent = opts.forNewAgent === true;
+    if (!forNewAgent && !(await deps.isOwnedAgent(agentId))) {
       securityLog("warn", "authz.owner_mismatch", {
         category: "authz",
         actor: deps.ownerId,
@@ -2122,6 +2125,7 @@ export function createConnectionsService(deps: {
         scopes,
         issued,
         touched,
+        forNewAgent,
       );
       grantedNew = await deps.connectionLock(agentGrantLockKey(agentId), () =>
         writeGrantSet({
@@ -2134,6 +2138,7 @@ export function createConnectionsService(deps: {
           starting,
           channels: opts.channels,
           boundary,
+          project: !forNewAgent,
         }),
       );
     } catch (err) {
@@ -2180,6 +2185,7 @@ export function createConnectionsService(deps: {
     scopes: ReadonlyMap<string, GrantScope> | undefined,
     issued: Map<string, string>,
     touched: Set<string>,
+    forNewAgent: boolean,
   ): Promise<void> {
     for (const id of desired) {
       const conn = ownedById.get(id);
@@ -2189,7 +2195,7 @@ export function createConnectionsService(deps: {
         scope !== null || (isGitHubParent(conn) && !before.has(id));
       if (!needed) continue;
       assertScopable(conn, scope);
-      issued.set(id, await ensureDerivedFor(conn, agentId, scope));
+      issued.set(id, await ensureDerivedFor(conn, agentId, scope, forNewAgent));
       touched.add(id);
     }
   }
@@ -2366,6 +2372,7 @@ export function createConnectionsService(deps: {
   async function ensureAgentDerived(
     connectionId: string,
     agentId: string,
+    forNewAgent = false,
   ): Promise<string> {
     const damKey = deps.damKey;
     if (!damKey) {
@@ -2383,7 +2390,9 @@ export function createConnectionsService(deps: {
           message: "connection not found",
         });
       if ((conn.auth.derived ?? []).some((d) => d.key === key)) return key;
-      const issued = await damKey.mintForAgent(agentId);
+      const issued = forNewAgent
+        ? await damKey.mintForNewAgent(agentId)
+        : await damKey.mintForAgent(agentId);
       if (issued === null)
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -2636,6 +2645,7 @@ export function createConnectionsService(deps: {
     conn: Connection,
     agentId: string,
     scope: GrantScope | null,
+    forNewAgent = false,
   ): Promise<string> {
     if (isGitHubSignIn(conn))
       return ensureGitHubGrantToken(
@@ -2647,7 +2657,7 @@ export function createConnectionsService(deps: {
         conn.id,
         scope?.kind === "github-installation" ? scope.scope : null,
       );
-    return ensureAgentDerived(conn.id, agentId);
+    return ensureAgentDerived(conn.id, agentId, forNewAgent);
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: the derived credential an Agent's grant of a Connection no longer needs goes: for the platform Connection the Agent's own key, for a GitHub sign-in every token no grant names any more. */
@@ -3488,6 +3498,33 @@ export function createConnectionsService(deps: {
 
     async setAgentConnections(agentId, connectionIds, opts): Promise<void> {
       await applyGrants(agentId, () => connectionIds, opts ?? {});
+    },
+
+    async grantNewAgent(agentId, connectionIds, opts) {
+      await applyGrants(agentId, () => connectionIds, {
+        ...opts,
+        forNewAgent: true,
+      });
+      const grants = new Map(
+        (await deps.repo.listAgentGrants(agentId)).map((g) => [
+          g.connectionId,
+          g,
+        ]),
+      );
+      const granted = [...new Set(connectionIds)].filter((id) =>
+        grants.has(id),
+      );
+      return {
+        grantedConnectionIds: granted,
+        derivedCredentials: granted.flatMap((connectionId) => {
+          const key = grants.get(connectionId)?.derivedKey;
+          return key ? [{ connectionId, key }] : [];
+        }),
+      };
+    },
+
+    async ungrantNewAgent(agentId) {
+      await applyGrants(agentId, () => [], { forNewAgent: true });
     },
 
     async childScopesOf(agentId, connectionIds) {
@@ -4379,6 +4416,7 @@ export function createConnectionsService(deps: {
             starting,
             channels: new Map([[conn.id, channels!]]),
             boundary,
+            project: true,
           });
         }
         if (

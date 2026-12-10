@@ -123,6 +123,7 @@ function setup(
     damKey: {
       mint: async () => ({ id: "key-1", plaintext: "pk_secret" }),
       mintForAgent: async () => ({ id: "key-2", plaintext: "pk_agent" }),
+      mintForNewAgent: async () => ({ id: "key-3", plaintext: "pk_new" }),
       revoke: async () => {},
       active: async (ids: readonly string[]) => new Set(ids),
       ledger: {
@@ -229,6 +230,11 @@ function setup(
       }).resolveSpecGrants,
       defaultProviders,
       applyAfterCreate: applyGrants,
+      grantBeforeCreate: async (_agentId, sel) => ({
+        grantedConnectionIds: [...new Set(sel.connectionIds)],
+        derivedCredentials: [],
+      }),
+      ungrantBeforeCreate: async () => {},
       inherited: async () => new Map(),
       platformConnection: async () => null,
       accounts: async () => [],
