@@ -184,7 +184,9 @@ export function modelCatalogCachePath(agentHome: string): string {
  * every granted Connection has a list, from this boot or kept, for at most the
  * spawn wait. Meanwhile it retries a failed listing every second. A harness
  * that starts without the list is recycled when the list lands, and that
- * recycle drops every client connected to it.
+ * recycle drops every client connected to it. A Connection a spawn wait gave
+ * up on holds no later spawn until its own env changes, so a key that never
+ * lists costs one wait, not one on every env change.
  */
 export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
   const now = deps.now ?? (() => new Date());
@@ -367,6 +369,8 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
   });
   let spawnGate: Promise<void> | null = null;
   let spawnWait: { done: Promise<void>; close: () => void } | null = null;
+  /** The Connections a spawn wait ran out on, each with the env it had then. */
+  const gaveUp = new Map<string, string>();
 
   const cacheDocument = (): CatalogCache => ({
     version: 1,
@@ -450,29 +454,55 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     );
     markListed();
     if (before !== fingerprint()) for (const listener of listeners) listener();
-    if (!someConnectionUnlisted()) closeSpawnWait();
+    const unlisted = new Set(unlistedConnections());
+    for (const id of gaveUp.keys()) if (!unlisted.has(id)) gaveUp.delete(id);
+    if (!someConnectionAwaited()) closeSpawnWait();
     scheduleRetry();
     writeCache();
   };
 
-  const someConnectionUnlisted = (): boolean =>
-    deps.envReady() &&
-    (withPending().some(
-      (p) => p.status === "unavailable" && p.entries.length === 0,
-    ) ||
-      deps.envState().providers.some((layer) => {
-        if (!nativeListingOf(layer.template ?? "")) return false;
-        const listing = native.get(layer.id);
-        return !listing || (listing.failed && listing.ids.length === 0);
-      }));
+  const unlistedConnections = (): string[] => {
+    if (!deps.envReady()) return [];
+    const unlisted = new Set(
+      withPending()
+        .filter((p) => p.status === "unavailable" && p.entries.length === 0)
+        .map((p) => p.connectionId),
+    );
+    for (const layer of deps.envState().providers) {
+      if (!nativeListingOf(layer.template ?? "")) continue;
+      const listing = native.get(layer.id);
+      if (!listing || (listing.failed && listing.ids.length === 0))
+        unlisted.add(layer.id);
+    }
+    return [...unlisted];
+  };
+
+  const layerPrint = (id: string): string => {
+    const layer = deps.envState().providers.find((l) => l.id === id);
+    return JSON.stringify([layer?.template ?? null, layer?.env ?? null]);
+  };
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: whether a Connection the spawn waits for has no
+   * list yet. One a wait already gave up on, with the env it has now, is not
+   * waited for again: a key that never lists would otherwise hold every
+   * harness an env change recycles for the whole wait.
+   */
+  const someConnectionAwaited = (): boolean =>
+    unlistedConnections().some((id) => gaveUp.get(id) !== layerPrint(id));
+
+  const giveUpSpawnWait = (): void => {
+    for (const id of unlistedConnections()) gaveUp.set(id, layerPrint(id));
+    closeSpawnWait();
+  };
 
   const openSpawnWait = (): void => {
-    if (spawnWait || !someConnectionUnlisted()) return;
+    if (spawnWait || !someConnectionAwaited()) return;
     let release = (): void => {};
     const done = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const limit = setTimeout(closeSpawnWait, deps.spawnWaitMs);
+    const limit = setTimeout(giveUpSpawnWait, deps.spawnWaitMs);
     limit.unref?.();
     spawnWait = {
       done,

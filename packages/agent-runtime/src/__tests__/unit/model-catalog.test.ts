@@ -656,11 +656,12 @@ describe("the model catalog", () => {
    * listings right after it fail. While the next spawn waits for the list, a
    * failure retries every second, so the harness starts on the list soon
    * after the gateway is back. After the wait, failures retry on a doubling
-   * delay, and a refresh from an env change starts the fast retries over. */
+   * delay, and an env change that gives the Connection a new key starts the
+   * fast retries over. */
   it("retries a failed listing every second during the spawn wait, then on a doubling delay", async () => {
     vi.useFakeTimers();
     try {
-      const { catalog, discover } = catalogWith(
+      const { catalog, discover, setState } = catalogWith(
         { "https://ibm.example": "down" },
         [ibmLayer],
         true,
@@ -672,9 +673,74 @@ describe("the model catalog", () => {
       expect(discover.calls).toHaveLength(4);
       await vi.advanceTimersByTimeAsync(4_000);
       expect(discover.calls).toHaveLength(5);
+      setState({
+        env: {},
+        providers: [
+          { ...ibmLayer, env: { ...ibmLayer.env, OPENAI_API_KEY: "new" } },
+        ],
+        harnesses: [],
+      });
       await catalog.refreshForEnvChange();
       await vi.advanceTimersByTimeAsync(1_000);
       expect(discover.calls).toHaveLength(7);
+      catalog.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /** TEST_SCENARIO: An agent holds a Connection whose key never lists. The
+   * first spawn waits for it and gives up. An env change that leaves that
+   * Connection as it was, such as a variable the owner sets, then recycles
+   * the harness at once instead of waiting the whole spawn wait again. A new
+   * key for the Connection is waited for again. */
+  it("waits only once for a Connection that never lists, until its env changes", async () => {
+    vi.useFakeTimers();
+    try {
+      const { catalog, setState } = catalogWith(
+        { "https://ibm.example": { fail: 401 } },
+        [ibmLayer],
+        true,
+        10_000,
+      );
+      let settled = false;
+      const settle = (): void => {
+        settled = false;
+        void catalog.settled().then(() => {
+          settled = true;
+        });
+      };
+
+      await catalog.refresh();
+      settle();
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(settled).toBe(true);
+
+      setState({
+        env: { MOCK_DEFAULT_REPLY: "hi" },
+        providers: [ibmLayer],
+        harnesses: [],
+      });
+      void catalog.refreshForEnvChange();
+      settle();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled).toBe(true);
+
+      setState({
+        env: { MOCK_DEFAULT_REPLY: "hi" },
+        providers: [
+          { ...ibmLayer, env: { ...ibmLayer.env, OPENAI_API_KEY: "new" } },
+        ],
+        harnesses: [],
+      });
+      void catalog.refreshForEnvChange();
+      settle();
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(settled).toBe(true);
       catalog.stop();
     } finally {
       vi.useRealTimers();
