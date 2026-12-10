@@ -886,9 +886,15 @@ export const test = base.extend<
         );
         await setAndVerifyEnv(world, owner, id, wanted);
         world.agents.set(name, { owner: persona, name: unique, id });
+        // UNIT_BOUNDARY_DESCRIPTION: a warm agent goes on to the next example, so every approval of any kind that still waits on it when this one ends is dismissed: a card left behind would show under the next example's name for the agent.
         world.undo.unshift(async () => {
-          for (const a of await waitingApprovals(owner, id))
-            await owner.api.approvals.dismiss.mutate({ id: a.id });
+          const ids = (
+            await owner.api.approvals.listForInstance.query({ agentId: id })
+          )
+            .filter((a) => a.status === "pending")
+            .map((a) => a.id);
+          if (ids.length > 0)
+            await owner.api.approvals.dismissMany.mutate({ ids });
         });
         if (requiresNaming !== undefined) {
           await owner.api.agents.setCredentialInjection.mutate({
