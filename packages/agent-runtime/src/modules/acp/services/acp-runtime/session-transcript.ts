@@ -13,6 +13,7 @@ interface LogEntry {
   line: string;
   bytes: number;
   binary: boolean;
+  dropped: boolean;
   filePos?: number;
 }
 
@@ -117,6 +118,7 @@ export interface SessionTranscript {
     partial: boolean;
   };
   settle(sessionId: string): Promise<void> | null;
+  holdsDropped(sessionId: string): boolean;
   servedFromFile(sessionId: string): boolean;
   fillSource(
     sessionId: string,
@@ -226,7 +228,10 @@ function withPlatformMeta(
  * oldest entry still holding inline image or audio bytes first has each
  * replaced by a text placeholder, and whole entries are evicted only once
  * none is left, so one large paste cannot push the text history out; live
- * fan-out still carries the bytes. A fresh viewer that opts
+ * fan-out still carries the bytes. The Replay Log got the line before the
+ * bytes were dropped, so a replay that sends such an entry from memory reads
+ * the entry's line back from the file at its position and sends that; an
+ * entry the file no longer holds keeps its placeholder. A fresh viewer that opts
  * into the tail gets only the newest replayTailEvents entries, moved back so
  * the cut never splits a run of one message's chunks or parts a tool call
  * from its updates, since the client would show half a sentence or drop the
@@ -416,6 +421,7 @@ export function createSessionTranscript(
       line,
       bytes,
       binary: INLINE_BINARY_RE.test(line),
+      dropped: false,
     };
     const inFile =
       replayed && log.persist === "live" ? fileLineOf(log, line) : undefined;
@@ -437,6 +443,7 @@ export function createSessionTranscript(
       const heavy = log.entries.find((entry) => entry.binary);
       if (heavy) {
         heavy.binary = false;
+        heavy.dropped = true;
         heavy.line = stripBinary(heavy.line);
         log.totalBytes += heavy.line.length - heavy.bytes;
         heavy.bytes = heavy.line.length;
@@ -489,12 +496,22 @@ export function createSessionTranscript(
     return last;
   }
 
+  function lineOf(sessionId: string, log: SessionLog, entry: LogEntry): string {
+    if (!entry.dropped || entry.filePos === undefined || log.fileEpoch === null)
+      return entry.line;
+    return (
+      deps.files?.readLineSync(sessionId, log.fileEpoch, entry.filePos) ??
+      entry.line
+    );
+  }
+
   function stamped(
+    sessionId: string,
     log: SessionLog,
     entry: LogEntry,
     replayFor: string | undefined,
   ): string {
-    return withPlatformMeta(rewriteAuthError(entry.line), {
+    return withPlatformMeta(rewriteAuthError(lineOf(sessionId, log, entry)), {
       replayFor,
       address: addressOf(log, entry),
     });
@@ -510,7 +527,7 @@ export function createSessionTranscript(
     let lastSeq: number | null = null;
     for (const entry of log.entries.slice(from)) {
       if (!channel.isOpen()) break;
-      channel.send(stamped(log, entry, replayFor));
+      channel.send(stamped(sessionId, log, entry, replayFor));
       lastSeq = entry.seq;
     }
     const tail = log.entries.at(-1)?.seq ?? 0;
@@ -652,7 +669,7 @@ export function createSessionTranscript(
       let lastSeq = current;
       for (const entry of pending) {
         if (!channel.isOpen()) break;
-        channel.send(stamped(log, entry, opts?.replayFor));
+        channel.send(stamped(sessionId, log, entry, opts?.replayFor));
         lastSeq = entry.seq;
       }
       if (lastSeq !== current) setCursor(channel, sessionId, lastSeq);
@@ -680,7 +697,7 @@ export function createSessionTranscript(
         return { ok: true, clip: olderThanLog(sessionId, log) };
       for (const entry of page) {
         if (!channel.isOpen()) break;
-        channel.send(stamped(log, entry, opts?.replayFor));
+        channel.send(stamped(sessionId, log, entry, opts?.replayFor));
       }
       if (older.length > page.length) {
         return {
@@ -818,6 +835,13 @@ export function createSessionTranscript(
 
     servedFromFile(sessionId) {
       return sessionLogs.get(sessionId)?.persist === "live";
+    },
+
+    holdsDropped(sessionId) {
+      const log = sessionLogs.get(sessionId);
+      if (!log || log.persist === "none") return false;
+      if (deps.files?.isWritable(sessionId) !== true) return false;
+      return log.entries.some((entry) => entry.dropped);
     },
 
     settle(sessionId) {

@@ -725,6 +725,16 @@ export function createSessionBootstrap(
     });
   }
 
+  function afterDroppedWrites(sessionId: string, then: () => void): void {
+    if (!deps.transcript.holdsDropped(sessionId)) {
+      then();
+      return;
+    }
+    void Promise.resolve(deps.transcript.settle(sessionId))
+      .catch(() => {})
+      .then(then);
+  }
+
   return {
     requestResume(channel, originalId, sessionId) {
       deps.engage(channel, sessionId);
@@ -736,86 +746,100 @@ export function createSessionBootstrap(
     },
 
     requestLoad(channel, originalId, sessionId, opts) {
-      const tail = opts?.tail ?? false;
-      const since = opts?.since;
-      const before =
-        tail || since !== undefined
-          ? null
-          : deps.transcript.historyStart(sessionId);
-      if (
-        before !== null &&
-        deps.historyProvider?.window &&
-        deps.transcript.metadataOf(sessionId).cached
-      ) {
-        loadWithOlder(channel, originalId, sessionId, before, opts?.loadToken);
-        return;
-      }
-      if (deps.transcript.metadataOf(sessionId).cached) {
-        respondFromLog(
-          "load",
+      afterDroppedWrites(sessionId, () => {
+        const tail = opts?.tail ?? false;
+        const since = opts?.since;
+        const before =
+          tail || since !== undefined
+            ? null
+            : deps.transcript.historyStart(sessionId);
+        if (
+          before !== null &&
+          deps.historyProvider?.window &&
+          deps.transcript.metadataOf(sessionId).cached
+        ) {
+          loadWithOlder(
+            channel,
+            originalId,
+            sessionId,
+            before,
+            opts?.loadToken,
+          );
+          return;
+        }
+        if (deps.transcript.metadataOf(sessionId).cached) {
+          respondFromLog(
+            "load",
+            channel,
+            originalId,
+            sessionId,
+            tail,
+            opts?.loadToken,
+            false,
+            undefined,
+            since,
+          );
+          return;
+        }
+        park(sessionId, {
+          kind: "load",
           channel,
           originalId,
-          sessionId,
           tail,
-          opts?.loadToken,
-          false,
-          undefined,
-          since,
-        );
-        return;
-      }
-      park(sessionId, {
-        kind: "load",
-        channel,
-        originalId,
-        tail,
-        loadToken: opts?.loadToken,
-        ...(since !== undefined && { since }),
+          loadToken: opts?.loadToken,
+          ...(since !== undefined && { since }),
+        });
       });
     },
 
     requestPage(channel, originalId, sessionId, cursor, opts) {
-      const metadata = deps.transcript.metadataOf(sessionId);
-      const before = metadata.cached
-        ? deps.transcript.historyBefore(sessionId, cursor)
-        : null;
-      if (metadata.cached && before !== null && deps.historyProvider?.window) {
-        pageFromHistory(
-          channel,
-          originalId,
-          sessionId,
-          metadata.value,
-          before,
-          opts?.loadToken,
-        );
-        return;
-      }
-      if (metadata.cached) {
-        const page = deps.transcript.replayPage(channel, sessionId, cursor, {
-          replayFor: opts?.loadToken,
-        });
-        if (page.ok) {
-          const response = JSON.stringify({
-            jsonrpc: "2.0",
-            id: originalId,
-            result: withReplayMeta(
-              metadata.value,
-              page.clip,
-              null,
-              [],
-              [],
-              [],
-              [],
-              null,
-              NO_ATTRIBUTION,
-              deps.capabilities(),
-            ),
-          });
-          if (channel.isOpen()) channel.send(rewriteAuthError(response));
+      afterDroppedWrites(sessionId, () => {
+        const metadata = deps.transcript.metadataOf(sessionId);
+        const before = metadata.cached
+          ? deps.transcript.historyBefore(sessionId, cursor)
+          : null;
+        if (
+          metadata.cached &&
+          before !== null &&
+          deps.historyProvider?.window
+        ) {
+          pageFromHistory(
+            channel,
+            originalId,
+            sessionId,
+            metadata.value,
+            before,
+            opts?.loadToken,
+          );
           return;
         }
-      }
-      if (channel.isOpen()) channel.send(expiredPage(originalId));
+        if (metadata.cached) {
+          const page = deps.transcript.replayPage(channel, sessionId, cursor, {
+            replayFor: opts?.loadToken,
+          });
+          if (page.ok) {
+            const response = JSON.stringify({
+              jsonrpc: "2.0",
+              id: originalId,
+              result: withReplayMeta(
+                metadata.value,
+                page.clip,
+                null,
+                [],
+                [],
+                [],
+                [],
+                null,
+                NO_ATTRIBUTION,
+                deps.capabilities(),
+              ),
+            });
+            if (channel.isOpen()) channel.send(rewriteAuthError(response));
+            return;
+          }
+        }
+        if (channel.isOpen()) channel.send(expiredPage(originalId));
+      });
     },
 
     fill(sessionId, done, adjustLines) {
