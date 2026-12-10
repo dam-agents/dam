@@ -4,9 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
 import { createWebSearchGate } from "../../modules/approvals/services/web-search-gate.js";
 import { createPatternQueryInspector } from "../../modules/approvals/services/query-inspector.js";
-import type { ModelCallBody } from "../../modules/approvals/services/web-search-gate.js";
+import {
+  readGatewayBody,
+  type GatewayBody,
+} from "../../modules/approvals/domain/check-body.js";
 import * as securityLogModule from "../../core/security-log.js";
-import { modelCallBodyOf } from "../../apps/ext-authz/grpc.js";
+import { gatewayBodyOf } from "../../apps/ext-authz/grpc.js";
 import {
   makeFakeApprovalsBus,
   makeFakeApprovalsRepo,
@@ -31,7 +34,7 @@ const allowEverything = {
   }),
 };
 
-function searchBody(query: string): ModelCallBody {
+function searchBody(query: string): GatewayBody {
   return bodyOf({
     model: "claude-sonnet-4-5",
     stream: false,
@@ -42,7 +45,7 @@ function searchBody(query: string): ModelCallBody {
   });
 }
 
-function bodyOf(value: unknown): ModelCallBody {
+function bodyOf(value: unknown): GatewayBody {
   return {
     sent: true,
     partial: false,
@@ -149,7 +152,7 @@ function world(options: WorldOptions = {}) {
     }),
   });
   const call = (
-    body: ModelCallBody | undefined,
+    body: GatewayBody | undefined,
     path = "/v1/messages",
     connectionId = options.namedConnection,
   ) =>
@@ -173,7 +176,7 @@ function world(options: WorldOptions = {}) {
         dialect: "anthropic-messages",
       },
     });
-  const uncounted = (body: ModelCallBody, path: string, metered: boolean) =>
+  const uncounted = (body: GatewayBody, path: string, metered: boolean) =>
     gate.gateRequest({
       agentId: "agent-1",
       host: "llm.example.com",
@@ -716,13 +719,13 @@ describe("the body a Check carries", () => {
   // TEST_SCENARIO: only the gateway fills the body field, so the body's own length decides: a filled body is sent whole when its length matches, in part when it is shorter or Envoy marks it partial.
   it("reads a sent body", () => {
     expect(
-      modelCallBodyOf({ headers: { "content-length": "2" }, rawBody: bytes }),
+      gatewayBodyOf({ headers: { "content-length": "2" }, rawBody: bytes }),
     ).toEqual({ sent: true, partial: false, bytes });
     expect(
-      modelCallBodyOf({ headers: { "content-length": "9" }, rawBody: bytes }),
+      gatewayBodyOf({ headers: { "content-length": "9" }, rawBody: bytes }),
     ).toMatchObject({ partial: true });
     expect(
-      modelCallBodyOf({
+      gatewayBodyOf({
         headers: { "x-envoy-auth-partial-body": "true" },
         rawBody: bytes,
       }),
@@ -733,7 +736,7 @@ describe("the body a Check carries", () => {
   it("tells a body the gateway did not read from no body", () => {
     const empty = new Uint8Array(0);
     expect(
-      modelCallBodyOf({
+      gatewayBodyOf({
         headers: {
           "content-length": "10",
           "x-envoy-auth-partial-body": "false",
@@ -742,14 +745,49 @@ describe("the body a Check carries", () => {
       }),
     ).toEqual({ sent: false, declared: true });
     expect(
-      modelCallBodyOf({
+      gatewayBodyOf({
         headers: { "transfer-encoding": "chunked" },
         rawBody: empty,
       }),
     ).toEqual({ sent: false, declared: true });
-    expect(modelCallBodyOf({ headers: {}, rawBody: empty })).toEqual({
+    expect(gatewayBodyOf({ headers: {}, rawBody: empty })).toEqual({
       sent: false,
       declared: false,
+    });
+  });
+});
+
+describe("the reading of a body every step of the check shares", () => {
+  const whole = (text: string) => ({
+    sent: true as const,
+    partial: false,
+    bytes: new TextEncoder().encode(text),
+  });
+
+  // TEST_SCENARIO: a step decides on the whole text only. A body the gateway sent in part, or whose bytes are not valid UTF-8, is unreadable, since the upstream could still read it another way.
+  it("gives the text of a whole body only", () => {
+    expect(readGatewayBody(whole('{"a":"č"}'))).toEqual({
+      kind: "text",
+      text: '{"a":"č"}',
+    });
+    expect(readGatewayBody({ ...whole("{}"), partial: true })).toEqual({
+      kind: "unreadable",
+    });
+    expect(
+      readGatewayBody({
+        sent: true,
+        partial: false,
+        bytes: new Uint8Array([0x7b, 0xff, 0x7d]),
+      }),
+    ).toEqual({ kind: "unreadable" });
+  });
+
+  // TEST_SCENARIO: a check with no HTTP request and a body the gateway did not send are different cases, because the steps answer them differently: the web search step passes the first and the tool access step refuses both.
+  it("tells a check with no request from a body that was not sent", () => {
+    expect(readGatewayBody(undefined)).toEqual({ kind: "absent" });
+    expect(readGatewayBody({ sent: false, declared: true })).toEqual({
+      kind: "unsent",
+      declared: true,
     });
   });
 });

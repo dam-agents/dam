@@ -3,7 +3,7 @@ import { match } from "ts-pattern";
 import type {
   ExtAuthzDecision,
   ExtAuthzGate,
-  ModelCallBody,
+  GatewayBody,
 } from "../../modules/approvals/compose.js";
 import {
   parseSpendMetadata,
@@ -145,7 +145,7 @@ export async function startExtAuthzGrpcApp(
           modelCall: meter
             ? { sessionId: spend?.sessionId ?? null }
             : undefined,
-          body: httpReq ? modelCallBodyOf(httpReq) : undefined,
+          body: httpReq ? gatewayBodyOf(httpReq) : undefined,
           connectionId:
             httpReq?.headers[CONNECTION_EGRESS_ADDRESS_HEADER] ?? null,
           tlsHost: sni ? stripPort(sni) : null,
@@ -227,10 +227,10 @@ function parseInstanceFromAuthority(
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the body a Check carries, as the gateway sent it. Only a gateway that reads bodies fills it, and the agent can set any header but never the body field, so an empty body on a request whose length headers say it has one is a body the gateway did not read. A body shorter than its declared length, or one Envoy marks as partial, was read in part.
-export function modelCallBodyOf(httpReq: {
+export function gatewayBodyOf(httpReq: {
   headers: Record<string, string>;
   rawBody: Uint8Array;
-}): ModelCallBody {
+}): GatewayBody {
   const bytes = httpReq.rawBody;
   const length = httpReq.headers["content-length"];
   const chunked = httpReq.headers["transfer-encoding"] !== undefined;

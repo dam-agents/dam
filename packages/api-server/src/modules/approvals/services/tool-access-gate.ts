@@ -1,6 +1,6 @@
 import type { ToolRule } from "api-server-api";
 import { securityLog } from "../../../core/security-log.js";
-import { decodedUtf8 } from "../domain/check-body.js";
+import { readGatewayBody, type GatewayBody } from "../domain/check-body.js";
 import {
   readMcpRequestBody,
   type JsonRpcId,
@@ -17,7 +17,6 @@ import {
   type ToolAccessRefusal,
 } from "../domain/tool-access-refusal.js";
 import type { AgentIdentityResolver } from "./ext-authz-gate.js";
-import type { ModelCallBody } from "./web-search-gate.js";
 
 export interface ToolAccessConnection {
   readonly connectionId: string;
@@ -69,7 +68,7 @@ export interface ToolAccessGateInput {
   method: string;
   path: string;
   connectionId: string | null;
-  body: ModelCallBody | undefined;
+  body: GatewayBody | undefined;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: one `tools/call` of a tool whose rule for this Agent is ask, which the gate holds as a tool-call approval. `connection` is the Connection whose grant gave the rule. `host` is the host the refusals name, `id` the call's JSON-RPC id, and `arguments` the call's arguments as sent.
@@ -226,9 +225,9 @@ export function createToolAccessGate(deps: {
         methodRefusal(shown, input.method),
       );
 
-    const body = input.body;
-    if (!body || !body.sent) {
-      return body && !body.declared
+    const body = readGatewayBody(input.body);
+    if (body.kind === "absent" || body.kind === "unsent") {
+      return body.kind === "unsent" && !body.declared
         ? refuse(
             input,
             limit,
@@ -242,11 +241,8 @@ export function createToolAccessGate(deps: {
             bodyNotCheckedRefusal(shown),
           );
     }
-    const text = body.partial ? null : decodedUtf8(body.bytes);
     const request =
-      text === null
-        ? { kind: "unreadable" as const }
-        : readMcpRequestBody(text);
+      body.kind === "unreadable" ? body : readMcpRequestBody(body.text);
     if (request.kind === "unreadable")
       return refuse(
         input,
