@@ -193,7 +193,8 @@ jobs:
       # one template the suite migrates. The controller's runs last, in its own
       # database: `platform_controller` is a cluster-wide role, and the grants
       # suite before it creates and drops one.
-      - if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+      - name: Database tests (real PostgreSQL)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: |
           set -euo pipefail
           url=postgresql://postgres@localhost:5432
