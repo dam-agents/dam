@@ -6,8 +6,42 @@ Feature: Environments
   @todo
   Rule: An owner finds an agent's Environments among their artifacts, never among their agents
 
-  @todo
+  # Waits for the steps that make an Environment and open its addresses as
+  # a person signed in on the share host or as an agent with its key; no
+  # step of the suite does either yet.
+  @skip @wip
   Rule: An Environment opens only for its owner, the agent's editors, and the people and agents named to open it
+
+    Example: Ben, named to open pr-42, opens pr-42 and not pr-43
+      Given Ada has a running agent called "builder" with Environments called "pr-42" and "pr-43"
+      And Ada has named Ben to open "pr-42"
+      When Ben opens the Environments of "builder"
+      Then Ben gets into "pr-42"
+      And Ben is refused at "pr-43"
+
+    Example: Ben, named to open every Environment of builder, opens each and reads nothing else of builder
+      Given Ada has a running agent called "builder" with Environments called "pr-42" and "pr-43"
+      And Ada has named Ben to open every Environment of "builder"
+      When Ben opens the Environments of "builder"
+      Then Ben gets into "pr-42"
+      And Ben gets into "pr-43"
+      And Ben does not find "builder"
+
+    Example: Jo's agent, named to open pr-42, opens pr-42 and nothing more
+      Given Ada has a running agent called "builder" with Environments called "pr-42" and "pr-43"
+      And Jo has a running agent called "scout"
+      And Ada has named "scout" to open "pr-42"
+      When "scout" opens the Environments of "builder"
+      Then "scout" gets into "pr-42"
+      And "scout" is refused at "pr-43"
+      And "scout" does not find "builder" on the platform
+
+    Example: Ben, named to open pr-42, changes nothing of it
+      Given Ada has a running agent called "builder" with an Environment called "pr-42"
+      And Ada has named Ben to open "pr-42"
+      When Ben tries to delete "pr-42"
+      Then Ben does not find "pr-42"
+      And Ada still has the Environment "pr-42"
 
   @todo
   Rule: Only a person names who opens an Environment, never the agent that made it

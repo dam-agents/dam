@@ -76,14 +76,14 @@ One wildcard Ingress sends every address to the api-server.
 The api-server's **gate** reads the Environment and endpoint from the host name, before any other route.
 It relays HTTP and WebSocket to the Environment's runtime, which forwards to that endpoint's declared port on its own loopback and nowhere else.
 
-Who may open an Environment:
+Who may open an Environment, as the [access decision](access.md) answers for `environmentAddresses:read` on it:
 
-- its owner and the parent's [Agent Editors](agent-editors.md), by their role on that Agent, which the [access decision](access.md) answers for `environments:read`;
+- its owner and the parent's [Agent Editors](agent-editors.md), by their role on the parent;
 - the agent's **Agent Environment Members**, who open every Environment of that agent;
 - the Environment's own **Environment Members**, who open that one alone.
 
-Members are people by email, or Agents of any owner by id.
-Each list only adds people, and only people set the lists.
+Members are people by verified email, or Agents of any owner by id, each a `viewer` of what it opens.
+Only the owner sets them, and each only adds people.
 The parent neither sets nor reads them, so a prompt the agent reads cannot share the owner's app with a stranger.
 An Environment is never public.
 
@@ -110,7 +110,7 @@ The gateway adds the key to every request for the environments domain, and the g
 A request that carries the key is the Agent's, whatever cookie it also carries.
 
 The parent is always let in.
-Any other Agent, the owner's own included, gets in only when the Environment's list or its parent's list names it.
+Any other Agent, the owner's own included, gets in only from a list.
 The key is sent only while the Agent carries the platform's visible Environments egress rule.
 Its owner can remove that rule, which deletes the key; restoring it issues a new one.
 
@@ -150,7 +150,7 @@ The security log records each create, delete, change of members, new session and
 - An Environment never reaches a host through its parent's rules, only through its own.
 - Through its parent, an Environment never gets a rule or a Connection its parent does not hold.
 - The Environment Link is one-way: nothing in an Environment can open a connection to its parent.
-- An Environment is never public, and only people set who may open it.
+- An Environment is never public, and only its owner sets who may open it.
 - A visitor matches a list only by an email their identity provider verified.
 - A token for one Environment opens no other, and none opens the platform's API.
 - An endpoint's port is reachable only if the Environment declared it.
