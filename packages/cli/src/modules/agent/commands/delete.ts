@@ -61,8 +61,14 @@ async function runDelete(
       );
       process.exit(EXIT_INVALID_INPUT);
     }
+    const listed = await svc.list();
     const proceed = await confirm(
-      `Delete agent "${agent.name}"? This destroys all persistent data and cannot be undone.`,
+      deleteQuestion(
+        agent,
+        listed.ok
+          ? listed.value.filter((other) => other.parentId === agent.id)
+          : null,
+      ),
     );
     if (!proceed) exitCancelled(opts);
   }
@@ -95,4 +101,27 @@ async function runDelete(
     process.stdout.write(`✓ Deleted agent "${agent.name}".\n`);
   }
   process.exit(EXIT_SUCCESS);
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the question before an Agent is deleted. It
+ * names the sub-agents that go with it, since deleting an Agent deletes its
+ * sub-agents. When the list of Agents could not be read (null), it says that
+ * any sub-agents go too, rather than naming none.
+ */
+export function deleteQuestion(
+  agent: { name: string },
+  subAgents: readonly { name: string }[] | null,
+): string {
+  const lose = "This destroys all persistent data and cannot be undone.";
+  if (subAgents === null)
+    return `Delete agent "${agent.name}" and any sub-agents it has? ${lose}`;
+  if (subAgents.length === 0) return `Delete agent "${agent.name}"? ${lose}`;
+  const names = subAgents.map((sub) => `"${sub.name}"`);
+  const listed =
+    names.length === 1
+      ? names[0]
+      : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  const which = names.length === 1 ? "its sub-agent" : "its sub-agents";
+  return `Delete agent "${agent.name}" and ${which} ${listed}? ${lose}`;
 }

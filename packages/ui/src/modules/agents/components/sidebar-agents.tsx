@@ -17,6 +17,7 @@ import { useStoppedAgents } from "../../spend/hooks/use-stopped-agents.js";
 import { findAgent, useAgents } from "../api/queries.js";
 import { useSidebarAgents } from "../hooks/use-sidebar-agents.js";
 import { useSidebarOrderActions } from "../hooks/use-sidebar-order-actions.js";
+import { nestSubAgents } from "../lib/sub-agents.js";
 import { CreateAgentMenu } from "./create-agent-menu.js";
 import { SidebarAgentActions } from "./sidebar-agent-actions.js";
 import { SidebarAgentRow } from "./sidebar-agent-row.js";
@@ -26,7 +27,10 @@ import { SidebarAgentRow } from "./sidebar-agent-row.js";
  * lists every one of the person's own Agents in their manual order; a click on one narrows the sidebar to that Agent and
  * opens its new chat. In an agent view it shows "All agents", which goes
  * back, and the selected Agent alone; a click on it opens its new chat
- * again. Sessions are never listed here: the Sessions section lists them.
+ * again. A sub-agent's row sits under its parent's, one level in, and only an
+ * Agent with sub-agents has rows under it; Alt+Up and Alt+Down move a row
+ * among the rows at its own level. Sessions are never listed here: the
+ * Sessions section lists them.
  */
 export function SidebarAgents({
   stickyHeaderClassName,
@@ -69,8 +73,13 @@ export function SidebarAgents({
       ? undefined
       : agents.find((agent) => agent.id === sidebarAgent);
   const shownAgents = sidebarAgent === null ? agents : viewed ? [viewed] : [];
-  const shownAgentIds = shownAgents.map((agent) => agent.id);
-  const row = (agent: AgentView) => (
+  const nested = nestSubAgents(shownAgents);
+  const topIds = nested.map(({ agent }) => agent.id);
+  const row = (
+    agent: AgentView,
+    shownAgentIds: readonly string[],
+    subAgents: readonly AgentView[] = [],
+  ) => (
     <SidebarAgentRow
       key={agent.id}
       agent={agent}
@@ -89,6 +98,22 @@ export function SidebarAgents({
       })}
       onOpenPeople={navigate(() => openAgentSettings(agent.id, "people"))}
       actions={<SidebarAgentActions agent={agent} onNavigate={onNavigate} />}
+      subAgents={
+        subAgents.length > 0 && (
+          <ul
+            aria-label={`Sub-agents of ${agent.name}`}
+            className="mt-px flex flex-col gap-px pl-6"
+            data-testid="sidebar-sub-agents"
+          >
+            {subAgents.map((sub) =>
+              row(
+                sub,
+                subAgents.map(({ id }) => id),
+              ),
+            )}
+          </ul>
+        )
+      }
     />
   );
 
@@ -118,7 +143,9 @@ export function SidebarAgents({
           Recent sessions can't be loaded right now.
         </p>
       )}
-      <ul className="flex flex-col gap-px">{shownAgents.map(row)}</ul>
+      <ul className="flex flex-col gap-px">
+        {nested.map(({ agent, subAgents }) => row(agent, topIds, subAgents))}
+      </ul>
     </section>
   );
 }

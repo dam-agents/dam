@@ -13,6 +13,7 @@ import { shownSessionId } from "../../sessions/lib/shown-session.js";
 import { useAutoWakeOnSidebarOpen } from "../hooks/use-auto-wake-on-sidebar-open.js";
 import { useSidebarSharedAgents } from "../hooks/use-sidebar-agents.js";
 import { holds } from "../lib/agent-permissions.js";
+import { nestSubAgents } from "../lib/sub-agents.js";
 import { AgentAvatar, avatarMood } from "./avatar/agent-avatar.js";
 import { RestrictedAgentIcon } from "./restricted-agent-icon.js";
 import { SidebarAgentActions } from "./sidebar-agent-actions.js";
@@ -27,7 +28,8 @@ import { SidebarAgentActions } from "./sidebar-agent-actions.js";
  * A disabled Agent keeps its row, with the grey avatar Home gives one: a
  * click opens its disabled chat without narrowing the sidebar, since its
  * Sessions are on the stopped machine. In an agent view it shows only the
- * selected Agent, when that one is shared.
+ * selected Agent, when that one is shared. A sub-agent's row sits under its
+ * parent's, one level in, when the parent is shared too.
  */
 export function SidebarSharedAgents({
   stickyHeaderClassName,
@@ -57,7 +59,7 @@ export function SidebarSharedAgents({
       startSession(agent.id);
     };
   };
-  const row = (agent: AgentView) => {
+  const row = (agent: AgentView, subAgents: readonly AgentView[] = []) => {
     const narrows = holds(agent.access, "sessions:manage") && !agent.disabled;
     return (
       <SharedAgentRow
@@ -68,6 +70,17 @@ export function SidebarSharedAgents({
         filtered={narrows && agentFilters.has(agent.id)}
         onSelect={navigate(openFor(agent))}
         actions={<SidebarAgentActions agent={agent} onNavigate={onNavigate} />}
+        subAgents={
+          subAgents.length > 0 && (
+            <ul
+              aria-label={`Sub-agents of ${agent.name}`}
+              className="mt-px flex flex-col gap-px pl-6"
+              data-testid="sidebar-sub-agents"
+            >
+              {subAgents.map((sub) => row(sub))}
+            </ul>
+          )
+        }
       />
     );
   };
@@ -96,7 +109,11 @@ export function SidebarSharedAgents({
       >
         <SectionLabel>Shared with me</SectionLabel>
       </div>
-      <ul className="flex flex-col gap-px">{shared.map(row)}</ul>
+      <ul className="flex flex-col gap-px">
+        {nestSubAgents(shared).map(({ agent, subAgents }) =>
+          row(agent, subAgents),
+        )}
+      </ul>
     </section>
   );
 }
@@ -111,6 +128,7 @@ function SharedAgentRow({
   filtered = false,
   onSelect,
   actions,
+  subAgents,
 }: {
   agent: AgentView;
   current: boolean;
@@ -118,6 +136,7 @@ function SharedAgentRow({
   filtered?: boolean;
   onSelect: () => void;
   actions: ReactNode;
+  subAgents?: ReactNode;
 }) {
   useAutoWakeOnSidebarOpen(agent, selected);
   return (
@@ -174,6 +193,7 @@ function SharedAgentRow({
           {actions}
         </div>
       </div>
+      {subAgents}
     </li>
   );
 }

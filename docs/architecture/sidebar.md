@@ -1,6 +1,6 @@
 # Sidebar
 
-Last verified: 2026-12-07
+Last verified: 2026-12-10
 
 The **sidebar** is the web UI's left nav: the destinations, then the user's Agents and their Sessions.
 It shows one of two navs.
@@ -117,6 +117,12 @@ Its rows show failed and working marks, and never unread, since an Agent Editor 
 Which Shared Agents are unfolded is kept in the page's memory only.
 A reload folds them all again, so a reload never wakes a Shared Agent.
 A disabled Agent, or one the editor may not use Sessions on, does not unfold: its name opens its chat or its settings.
+
+### Sub-agents
+
+Both navs show a [sub-agent](sub-agents.md) under its parent, one level in, and only an Agent with one has anything under it.
+A screen reader names that list or group as the parent's sub-agents.
+A sub-agent whose parent the user does not list shows at the top level.
 
 ### What wakes an Agent
 

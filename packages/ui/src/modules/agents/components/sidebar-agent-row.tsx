@@ -29,6 +29,7 @@ interface Props {
   onSelect: () => void;
   onOpenPeople: () => void;
   actions: ReactNode;
+  subAgents?: ReactNode;
 }
 
 const ACTIONS_PADDING = {
@@ -58,6 +59,7 @@ export function SidebarAgentRow({
   onSelect,
   onOpenPeople,
   actions,
+  subAgents,
 }: Props) {
   useAutoWakeOnSidebarOpen(agent, viewing);
   const drag = useOrderDrag({
@@ -171,6 +173,7 @@ export function SidebarAgentRow({
         </div>
         <OrderDropIndicator at={drag.indicator} />
       </div>
+      {subAgents}
     </li>
   );
 }

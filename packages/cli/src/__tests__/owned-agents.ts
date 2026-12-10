@@ -22,7 +22,9 @@ export function ownedAgents(
     ...agents,
     isOwned: async (id) => (await agents.get?.(id)) !== null,
     accessToNewAgent: async () => OWNER,
-    listWithAccess: async () => ((await agents.list?.()) ?? []).map(owned),
+    listWithAccess:
+      agents.listWithAccess ??
+      (async () => ((await agents.list?.()) ?? []).map(owned)),
     getWithAccess: async (id) => {
       const agent = await agents.get?.(id);
       return agent ? owned(agent) : null;
