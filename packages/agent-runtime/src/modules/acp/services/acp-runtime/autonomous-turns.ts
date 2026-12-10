@@ -16,7 +16,7 @@ export interface AutonomousTurns {
 }
 
 export interface AutonomousTurnsDeps {
-  onStarted: (sessionId: string) => void;
+  onStarted: (sessionId: string, turnId: string) => void;
   onEnded: (sessionId: string, turnId: string) => void;
   quietMs?: number;
 }
@@ -26,7 +26,8 @@ export interface AutonomousTurnsDeps {
  * outside any prompt the runtime sent — a model that resumes when its
  * background task finishes. Agent output with no prompt turn running opens
  * one; the harness's usage report, which ends every model result, closes it,
- * and so does a quiet period for a harness that reports none. A prompt
+ * and so does a quiet period for a harness that reports none. Its start and
+ * its end are both reported, so the log holds both lines for it. A prompt
  * starting meanwhile ends it first, so a frame always belongs to one turn.
  */
 export function createAutonomousTurns(
@@ -64,7 +65,7 @@ export function createAutonomousTurns(
         return null;
       const turnId = randomUUID();
       open.set(sessionId, { turnId, timer: armQuiet(sessionId, turnId) });
-      deps.onStarted(sessionId);
+      deps.onStarted(sessionId, turnId);
       return turnId;
     },
 

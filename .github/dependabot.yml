@@ -23,7 +23,12 @@ updates:
       interval: weekly
     open-pull-requests-limit: 0
   - package-ecosystem: uv
-    directory: /packages/driver-sdk-py
+    directories: [/packages/driver-sdk-py, /packages/agents/base/selkies]
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+  - package-ecosystem: maven
+    directory: /packages/keycloak-environments
     schedule:
       interval: weekly
     open-pull-requests-limit: 0

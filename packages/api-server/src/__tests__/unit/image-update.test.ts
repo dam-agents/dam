@@ -286,8 +286,8 @@ describe("image update tick", () => {
     expect(m.writeSpec).toHaveBeenCalledOnce();
   });
 
-  // TEST_SCENARIO: the runtime's idle flag covers a running turn, queued prompts,
-  // TEST_SCENARIO: a live terminal and kept background work; any of them
+  // TEST_SCENARIO: the runtime's idle flag covers a running turn, queued prompts
+  // TEST_SCENARIO: and kept background work; any of them
   // TEST_SCENARIO: keeps the agent where it is, and so does a failed probe.
   it.each([
     ["is busy", async () => false],

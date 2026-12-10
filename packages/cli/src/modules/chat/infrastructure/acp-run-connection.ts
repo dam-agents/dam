@@ -14,6 +14,7 @@ export type RpcOutcome =
 export interface RunConnection {
   request(method: string, params: unknown): Promise<RpcOutcome>;
   notify(method: string, params: unknown): void;
+  respond(id: number | string, result: unknown): void;
   closed: Promise<void>;
   close(): void;
 }
@@ -37,10 +38,11 @@ const CLIENT_ANSWERED_REQUESTS: Record<string, unknown> = {
  * relay used by `dam run`, `dam session`, and `dam chat`. Speaking frames
  * directly keeps frame `_meta` and `platform/*` extension methods intact: it
  * matches responses to request ids, hands every notification to the caller,
- * answers filesystem requests empty, and never answers
- * `session/request_permission` (the platform mirrors it into the approvals
- * queue, where a human or `dam approval` resolves it), reporting it so a
- * headless run can say why it is stalled.
+ * and answers filesystem requests empty. It hands
+ * `session/request_permission` to the caller and never answers it on its own:
+ * the platform mirrors it into the approvals queue, where a human or
+ * `dam approval` resolves it, so a headless run only says why it is stalled
+ * and `dam chat` asks the person at the keyboard.
  */
 export async function connectRun(
   deps: RunConnectionDeps,
@@ -153,6 +155,11 @@ export async function connectRun(
     notify(method, params) {
       if (ws.readyState !== WebSocket.OPEN) return;
       ws.send(JSON.stringify({ jsonrpc: "2.0", method, params }));
+    },
+
+    respond(id, result) {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
     },
 
     closed,

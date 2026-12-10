@@ -49,7 +49,10 @@ export interface Harness {
   killed(): boolean;
 }
 
-export function createHarness(): { harness: Harness; process: AgentProcess } {
+export function createHarness(opts?: { answersLoads?: boolean }): {
+  harness: Harness;
+  process: AgentProcess;
+} {
   const lineHandlers: ((line: string) => void)[] = [];
   const sent: Frame[] = [];
   let killed = false;
@@ -61,7 +64,10 @@ export function createHarness(): { harness: Harness; process: AgentProcess } {
   const process: AgentProcess = {
     pid: undefined,
     send(frame) {
-      sent.push(frame as Frame);
+      const sentFrame = frame as Frame;
+      sent.push(sentFrame);
+      if (opts?.answersLoads && sentFrame.method === "session/load")
+        harness.emit({ jsonrpc: "2.0", id: sentFrame.id, result: {} });
     },
     onLine(handler) {
       lineHandlers.push(handler);

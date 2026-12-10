@@ -54,8 +54,6 @@ Before a session starts, a picker picks harness, model and provider in turn.
 A provider the agent does not hold connects when it is picked.
 Loading, unavailable and empty listings are shown as such, with a retry; a failed listing never falls back to a static list.
 
-A web terminal starts from a menu of the harnesses the agent carries, and its own screen switches the model, so a terminal keeps a pair of its own.
-
 ### The Model Catalog
 
 `agent-runtime` keeps one Model Catalog per agent.

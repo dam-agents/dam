@@ -3,12 +3,14 @@ package reconciler
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/netip"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
@@ -16,7 +18,7 @@ import (
 )
 
 // UNIT_BOUNDARY_DESCRIPTION: a gateway injects its owner's credentials into whatever reaches its proxy port, so the only callers it may admit are the ones it serves — the owner's VM runner, which dials it on each machine's behalf, on the proxy port and on the resolver the machine reaches without proxy settings. Without this, each caller's own egress policy is the only gate, so any pod whose egress reaches the gateway — a runner a guest has escaped into, or any other pod in the namespace — gets another owner's credentials injected. HBONE 15008 is not admitted: nothing dials a gateway over the mesh.
-func BuildGatewayIngressNetworkPolicy(pairKey, owner string, cfg *config.Config, ownerRef metav1.OwnerReference) *networkingv1.NetworkPolicy {
+func gatewayIngressRules(owner string, cfg *config.Config) []networkingv1.NetworkPolicyIngressRule {
 	envoyPort := intstr.FromInt(cfg.EnvoyPort)
 	tcp := corev1.ProtocolTCP
 	ingress := []networkingv1.NetworkPolicyIngressRule{}
@@ -34,24 +36,7 @@ func BuildGatewayIngressNetworkPolicy(pairKey, owner string, cfg *config.Config,
 			Ports: machineGatewayPolicyPorts(),
 		})
 	}
-	return &networkingv1.NetworkPolicy{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      pairKey + "-gateway-ingress",
-			Namespace: cfg.Namespace,
-			Labels: map[string]string{
-				LabelAgent:                     pairKey,
-				LabelPair:                      pairKey,
-				LabelRole:                      RoleGateway,
-				"agent-platform.ai/managed-by": "platform-controller",
-			},
-			OwnerReferences: []metav1.OwnerReference{ownerRef},
-		},
-		Spec: networkingv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{LabelPair: pairKey, LabelRole: RoleGateway}},
-			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
-			Ingress:     ingress,
-		},
-	}
+	return ingress
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the api-server ports a gateway dials: ext-authz and the harness, and the public port, where the chain of the Connection that drives this install takes its requests to the install's own Service — and, on an install that serves Environments, where an Agent Key chain takes its requests to the Environment gate. Every route on that port authenticates its caller, as the ingress already sends the whole internet there; a gateway without such a Connection has no key to send and is refused there, and the machine never reaches it.
@@ -64,7 +49,7 @@ func apiServerPorts(cfg *config.Config) []int {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: ext_authz decides on the host name an agent asks for, and Envoy then resolves that name and dials whatever address comes back, so an approved name that resolves to a private address — by its owner's DNS record or by rebinding after approval — would carry the agent into the cluster, the node, or the cloud metadata endpoint. The kernel closes that path whatever a name resolves to: the gateway reaches the public internet, minus the private, loopback, link-local, CGNAT and this-network ranges. Inside the network it reaches only what its own clusters dial: the cluster DNS pods, the api-server on ext-authz and harness and its public port, the harness waypoint, the object store and the telemetry collector, each on its own port and on HBONE 15008, because the gateway is in the ambient mesh and ztunnel carries its in-mesh hops there. The in-cluster peers and the ranges an install opens for its enterprise services come on top, each peer on its own ports, plus HBONE for a peer in the mesh, with the metadata endpoints excepted inside the ranges.
-func BuildGatewayEgressNetworkPolicy(pairKey string, cfg *config.Config, ownerRef metav1.OwnerReference) *networkingv1.NetworkPolicy {
+func BuildGatewayNetworkPolicy(pairKey, owner string, cfg *config.Config, ownerRef metav1.OwnerReference) *networkingv1.NetworkPolicy {
 	tcp := corev1.ProtocolTCP
 	tcpPorts := func(ports ...int) []networkingv1.NetworkPolicyPort {
 		out := make([]networkingv1.NetworkPolicyPort, 0, len(ports))
@@ -144,7 +129,7 @@ func BuildGatewayEgressNetworkPolicy(pairKey string, cfg *config.Config, ownerRe
 	}
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      pairKey + "-gateway-egress",
+			Name:      pairKey + "-gateway-policy",
 			Namespace: cfg.Namespace,
 			Labels: map[string]string{
 				LabelAgent:                     pairKey,
@@ -156,7 +141,8 @@ func BuildGatewayEgressNetworkPolicy(pairKey string, cfg *config.Config, ownerRe
 		},
 		Spec: networkingv1.NetworkPolicySpec{
 			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{LabelPair: pairKey, LabelRole: RoleGateway}},
-			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
+			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
+			Ingress:     gatewayIngressRules(owner, cfg),
 			Egress:      egress,
 		},
 	}
@@ -219,6 +205,45 @@ func exceptMetadata(cidr string) ([]string, bool) {
 		}
 	}
 	return except, false
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the two NetworkPolicies one gateway carried before ingress and egress became one object. An agent's own gateway and an owner gateway never named their ingress policy alike, so the caller gives that suffix; every gateway named its egress policy the same way.
+func legacyGatewayPolicyNames(name, ingressSuffix string) [2]string {
+	return [2]string{name + ingressSuffix, name + "-gateway-egress"}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the merged policy is applied before the two it replaces are removed, and confirmed live before any of them goes, since a cached copy may be one the server has already lost: NetworkPolicy rules only ever add up, so a legacy pair left behind admits and reaches exactly what the merged one does, while removing a legacy policy before the merged one stands leaves the gateway unisolated in that direction. Each delete is sent only where the NetworkPolicy cache holds the name, so a settled reconcile sends no call at all; a reconciler built without that cache — the tests — asks live instead. A delete that fails is retried by the next reconcile, and the merged policy alone is correct meanwhile.
+func (r *AgentReconciler) deleteLegacyGatewayPolicies(ctx context.Context, name, ingressSuffix string, merged *networkingv1.NetworkPolicy) {
+	ns, opts := r.config.Namespace, metav1.DeleteOptions{}
+	policies := r.client.NetworkingV1().NetworkPolicies(ns)
+	cached := r.networkPolicyCache.view(ns)
+	var present []string
+	for _, legacy := range legacyGatewayPolicyNames(name, ingressSuffix) {
+		if cached != nil {
+			if _, ok := cached.get(legacy); !ok {
+				continue
+			}
+		} else if _, err := policies.Get(ctx, legacy, metav1.GetOptions{}); err != nil {
+			continue
+		}
+		present = append(present, legacy)
+	}
+	if len(present) == 0 {
+		return
+	}
+	live, err := policies.Get(ctx, merged.Name, metav1.GetOptions{})
+	if err != nil || live.DeletionTimestamp != nil || !equality.Semantic.DeepEqual(live.Spec, merged.Spec) {
+		slog.Warn("keeping a gateway's legacy NetworkPolicies: the merged policy is not confirmed live", "networkpolicy", merged.Name, "error", err)
+		return
+	}
+	for _, legacy := range present {
+		err := policies.Delete(ctx, legacy, opts)
+		if err == nil || k8serrors.IsNotFound(err) {
+			r.forgotChild(ns, "NetworkPolicy", legacy)
+			continue
+		}
+		slog.Warn("removing a gateway's legacy NetworkPolicy", "networkpolicy", legacy, "error", err)
+	}
 }
 
 func (r *AgentReconciler) applyNetworkPolicy(ctx context.Context, desired *networkingv1.NetworkPolicy) error {

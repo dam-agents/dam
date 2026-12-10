@@ -76,6 +76,11 @@ export function notifyingSessionMetadataStore(
     findByRef: (ref) => store.findByRef(ref),
     all: () => store.all(),
     isTombstoned: (sessionId) => store.isTombstoned(sessionId),
+    settleTerminalSessions(conversationOf) {
+      const settled = store.settleTerminalSessions(conversationOf);
+      if (settled.moved.length + settled.retired.length > 0) changes.notify();
+      return settled;
+    },
     runStartsOf: (sessionId) => store.runStartsOf(sessionId),
     sendersOf: (sessionId) => store.sendersOf(sessionId),
     verdictsOf: (sessionId) => store.verdictsOf(sessionId),

@@ -80,7 +80,7 @@ The panel uses two connections, as the picture shows.
    One supervisor in agent-runtime serves every panel.
    It launches the browser if it is not running, follows its tabs over the DevTools Protocol, and runs the toolbar's actions directly on the tab they name.
    It relaunches a browser that is gone or stops answering, while the panels stay connected and show its state.
-2. **The stream** is one more agent relay beside chat and terminal, with the same admission ([cli](cli.md)).
+2. **The stream** is one more agent relay beside chat, with the same admission ([cli](cli.md)).
    The api-server relays it to agent-runtime, which hands it to Selkies on the machine's loopback.
 
 Both halves refuse an Agent that does not require named connections.

@@ -23,6 +23,10 @@ modelRouter:
 # ran a commit or push.
 sessionEnvVar: PI_SESSION_ID
 
+# A terminal session ran Pi on the log named by the platform session's id,
+# and the log's first line holds Pi's own id, which pi-acp loads it by.
+terminalSessionLogs: "$HOME/.pi/agent/sessions"
+
 # Declared so the runtime answers initialize before any harness process runs.
 # Re-captured from the image pin, loaded through pi-acp-patch.mjs as
 # harness-chat loads it, by test:harness-initialize-capabilities.

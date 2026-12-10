@@ -1,5 +1,5 @@
 // TEST_OVERVIEW: the kit browser lists starter kits in one fixed order — Software,
-// TEST_OVERVIEW: Knowledge, Productivity, Research — and alphabetically by name inside a
+// TEST_OVERVIEW: Knowledge, Productivity, Research, Other — and alphabetically by name inside a
 // TEST_OVERVIEW: category, whatever order the resolved catalog rows arrived in.
 import type { StarterKitView } from "api-server-api";
 import { describe, expect, test } from "vitest";
@@ -13,6 +13,7 @@ const kit = (name: string, category: StarterKitView["category"]) =>
   ({ id: name.toLowerCase(), name, category }) as unknown as StarterKitView;
 
 const catalog = [
+  kit("Czech Tutor", "other"),
   kit("ShinkaEvolve", "research"),
   kit("Inbox Triage", "productivity"),
   kit("Code Guardian", "software"),
@@ -30,6 +31,7 @@ describe("sortKits", () => {
       "Inbox Triage",
       "AdaEvolve",
       "ShinkaEvolve",
+      "Czech Tutor",
     ]);
   });
 
@@ -49,6 +51,7 @@ describe("categoriesPresent", () => {
       "software",
       "knowledge",
       "research",
+      "other",
     ]);
   });
 });

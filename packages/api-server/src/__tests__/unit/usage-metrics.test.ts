@@ -433,7 +433,7 @@ describe("usage metrics", () => {
   it("counts relay attachments by relay kind", async () => {
     start();
 
-    for (const relay of ["terminal", "browser", "something-else"])
+    for (const relay of ["acp", "browser", "something-else"])
       emit({
         type: EventType.AgentRelayAttached,
         agentId: "agent-1",
@@ -446,7 +446,7 @@ describe("usage metrics", () => {
       await seriesOf("platform.relay.attach.total", "platform.relay.kind"),
     ).toEqual(
       new Map([
-        ["terminal", 1],
+        ["acp", 1],
         ["browser", 1],
         ["other", 1],
       ]),

@@ -59,7 +59,10 @@ Builds published before these accounts were added have only `qa-owner`; there an
   Choosing it opens a new chat with the assistant with the agent, the session or schedule, the time and the first line of the error already in the message box, and sends nothing.
   A crash notice carrying the link stays until it is closed, so *Tab* reaches the link and *Enter* opens the chat as a click does.
 - **Starter kit** — a ready setup an agent is created from (connections, schedules, size).
-  Its tile and its modal say who publishes it: "By" the brand, with a check mark, for the platform team's kits, or "By" a named user, linked from the modal.
+  The Starter kits page and the *Browse starter kits* dialog list the platform team's kits and the users' kits on two tabs, *<brand> team* and *Community*, each with its kit count, under category headings; the search keeps the selected tab and the counts show each tab's matches.
+  Above the tabs, a *Featured kits* banner shows the kits the install features, one at a time, with *See details* and a dot per kit; it hides while the search has text.
+  A card shows the kit's name, its short description and one tag per connection the kit needs; a community card also names its author, linked to the author's page in a new tab, and a team card names no one.
+  The kit's modal says who publishes it: "By" the brand, with a check mark, for the platform team's kits, or "By" a named user, linked.
 - **Connection** — a stored credential (model provider, GitHub, Slack…) granted to agents.
 - **Schedule** — a task on an agent, recurring or one-time (*At a time*, with a date and time); it runs on its own and starts an agent that stopped while idle.
 - **Idle** — what the owner's list of agents says of an agent with nothing to do, whether it still runs or has stopped after the install's idle timeout (5 minutes by default; the UI has no setting for it).
@@ -235,7 +238,7 @@ A flow that needs real Slack, real GitHub, a real model or real time passing is 
 
 - Signing in through the sign-in page and accepting the terms; a link opened before signing in still opens after it.
 - Creating a connection with a custom header; recreating a disconnected connection grants it to its agents again.
-- Creating an agent in one click from the Generalist card, and a Mock agent with a connection and the default provider.
+- Creating a general agent from the sidebar **+** → **General agent**, and a Mock agent with a connection and the default provider.
 - Exchanging messages with an agent; a message sent while the agent is still answering keeps each reply under its own message.
 - Deleting an inactive and an active session, landing on the right page.
 - The sidebar: dragging agents into a new order, sessions newest first, pinning a session above every agent, filtering and deleting a pinned session.

@@ -10,6 +10,7 @@ import {
   platformSubagentSettingsError,
   sessionSettingsError,
   type SessionRepository,
+  type SessionsService,
   type SubAgentHarnessConfig,
   withoutApproval,
 } from "agent-runtime-api";
@@ -45,10 +46,15 @@ import {
 } from "./infrastructure/session-metadata-store.js";
 import {
   createAcpRuntime,
+  DEFAULT_LOG_BYTES_CAP,
+  DEFAULT_REPLAY_TAIL_EVENTS,
   hasSessionCapability,
   sessionListAnswer,
   type ReportableTurn,
 } from "./services/acp-runtime/acp-runtime.js";
+import { createSessionTranscript } from "./services/acp-runtime/session-transcript.js";
+import { createSessionController } from "./services/session-controller.js";
+import { createPromptQueueStore } from "./services/prompt-queue-store.js";
 import {
   modeSettingOf,
   sessionSettingFrames,
@@ -77,11 +83,7 @@ import {
   notifyingSessionMetadataStore,
   type SessionChanges,
 } from "./services/session-changes.js";
-import { createInProcessCaller } from "./infrastructure/in-process-request.js";
-import {
-  createSessionsService,
-  type RuntimeSessionsService,
-} from "./services/sessions-service.js";
+import { createSessionsService } from "./services/sessions-service.js";
 import {
   claudeSessionState,
   type HarnessStatePort,
@@ -90,6 +92,7 @@ import {
   readTerminalSessionPins,
   type PlatformSessionOf,
 } from "./infrastructure/terminal-session-pins.js";
+import { settleTerminalSessions } from "./infrastructure/terminal-session-settlement.js";
 import {
   createLeaseRouter,
   type LeaseRouter,
@@ -113,7 +116,6 @@ export interface ComposeAcpOptions {
   envReader: LeaseEnvReader;
   defaultHarness: string;
   harnesses: Readonly<Record<string, HarnessRuntime>>;
-  isTerminalSessionActive: (sessionId: string) => boolean;
   keepPolicy: KeepPolicy;
   onArtifactTouch: (touch: ArtifactTouch) => void;
   onToolActivity?: (activity: ToolActivity) => void;
@@ -159,6 +161,8 @@ export interface HarnessRuntime extends SessionHarness {
     exportName?: string;
   };
   terminalSessionPins?: string;
+  terminalSessionsUnlinked?: boolean;
+  terminalSessionLogs?: string;
   sessionModel: boolean;
   initialize?: Record<string, unknown>;
   harnessState?: HarnessStateDialect;
@@ -310,6 +314,7 @@ function historyProviderOf(
 }
 
 const HISTORY_READ_PAGE_BYTES = 2 * 1024 * 1024;
+const IDLE_SWEEP_MS = 10 * 60 * 1000;
 
 export function composeAcp(opts: ComposeAcpOptions): {
   runtime: LeaseRouter;
@@ -318,7 +323,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
   sessionMetadata: SessionMetadataStore;
   backgroundWork: BackgroundWorkRegistry;
   harnessWork: HarnessWork;
-  sessions: RuntimeSessionsService;
+  sessions: SessionsService;
   sessionChanges: SessionChanges;
   activeTurns: ActiveTurnStore;
   undeliveredPrompts: UndeliveredPromptStore;
@@ -334,6 +339,14 @@ export function composeAcp(opts: ComposeAcpOptions): {
     createSessionMetadataStore(opts.stateBackend),
     sessionChanges,
   );
+  settleTerminalSessions({
+    store: sessionMetadata,
+    pinsDirOf: (harness) => opts.harnesses[harness]?.terminalSessionPins,
+    logsDirOf: (harness) => opts.harnesses[harness]?.terminalSessionLogs,
+    unlinked: (harness) =>
+      opts.harnesses[harness]?.terminalSessionsUnlinked === true,
+    log: opts.log,
+  });
   const backgroundWork = createBackgroundWorkRegistry({
     keepPolicy: opts.keepPolicy,
     log: opts.log,
@@ -389,6 +402,11 @@ export function composeAcp(opts: ComposeAcpOptions): {
         fetch: (sessionId) =>
           historyProviders.get(harnessOfSession(sessionId))?.fetch(sessionId) ??
           Promise.resolve(null),
+        missingAfter: (sessionId, after, missingOpts) =>
+          historyProviders
+            .get(harnessOfSession(sessionId))
+            ?.missingAfter?.(sessionId, after, missingOpts) ??
+          Promise.resolve(null),
       }
     : undefined;
   const runResults = createRunResultStore(opts.stateBackend);
@@ -396,8 +414,27 @@ export function composeAcp(opts: ComposeAcpOptions): {
     dir: join(opts.agentHome, ".platform", "replay"),
     log: opts.log,
   });
+  /* UNIT_BOUNDARY_DESCRIPTION: the agent's one Session Transcript, beside its one Replay Log store: every lease runtime writes and serves each Session through it, so a Session has one log and one file writer whichever lease runs it, and it keeps in memory every Session that a lease shows, holds open or has work for. */
+  const transcript = createSessionTranscript({
+    logBytesCap: DEFAULT_LOG_BYTES_CAP,
+    replayTailEvents: DEFAULT_REPLAY_TAIL_EVENTS,
+    engagedChannelsFor: (sessionId) => runtime.engagedChannelsFor(sessionId),
+    pinned: (sessionId) => runtime.holdsSession(sessionId),
+    files: replayLogs,
+    onChange: (sessionId, holds) =>
+      controller.transcriptChanged(sessionId, holds),
+    log: opts.log,
+  });
+  const queues = createPromptQueueStore();
+  const controller = createSessionController({
+    holds: (sessionId) => transcript.metadataOf(sessionId).cached,
+    deleted: (sessionId) => sessionMetadata.isTombstoned(sessionId),
+    log: opts.log,
+  });
+  setInterval(() => transcript.evictIdle(), IDLE_SWEEP_MS).unref();
   const servedSteers = createServedSteers();
   const runtime = createLeaseRouter({
+    queues,
     servedSteers,
     sessionDefaults: createSessionDefaultsStore(opts.stateBackend),
     defaultHarness: opts.defaultHarness,
@@ -504,6 +541,18 @@ export function composeAcp(opts: ComposeAcpOptions): {
         activeTurns,
         runResults,
         replayLogs,
+        transcript,
+        controller,
+        queues,
+        owns: scoped.owns,
+        originOf: scoped.originOf,
+        channelFor: scoped.channelFor,
+        unattended: (sessionId) => {
+          const meta = sessionMetadata.get(sessionId)?.meta;
+          return (
+            UNATTENDED_TYPES.has(meta?.type ?? "") || Boolean(meta?.scheduleId)
+          );
+        },
         servedSteers,
         ...(opts.beforeSpawn && { beforeSpawn: opts.beforeSpawn }),
         ...(opts.spawnWorkTimeoutMs !== undefined && {
@@ -561,7 +610,6 @@ export function composeAcp(opts: ComposeAcpOptions): {
         ...(harness?.loadTimeoutMs && {
           harnessLoadTimeoutMs: harness.loadTimeoutMs,
         }),
-        isTerminalSessionActive: opts.isTerminalSessionActive,
         onArtifactTouch: opts.onArtifactTouch,
         ...(opts.onToolActivity && { onToolActivity: opts.onToolActivity }),
         ...(opts.onInvocationTurn && {
@@ -610,7 +658,6 @@ export function composeAcp(opts: ComposeAcpOptions): {
     log: (msg) => opts.log?.(msg),
   });
   const sessions = createSessionsService({
-    defaultHarness: opts.defaultHarness,
     subAgentContextOf: (meta) => {
       const harness = meta.harness ?? opts.defaultHarness;
       return {
@@ -618,10 +665,6 @@ export function composeAcp(opts: ComposeAcpOptions): {
         inherited: inheritedSubAgentConfig(opts.harnesses[harness], meta),
       };
     },
-    openCaller: () =>
-      createInProcessCaller((channel) =>
-        runtime.attach(channel, { viewer: false }),
-      ),
     sessionMetadata,
     isRunning: (sessionId) => runtime.isSessionRunning(sessionId),
     changes: sessionChanges,
@@ -638,9 +681,9 @@ export function composeAcp(opts: ComposeAcpOptions): {
       unstored: (sessionId) =>
         sessionMetadata.get(sessionId)?.unstored === true,
       onSource: () => {},
+      log: opts.log,
     }),
     ...(terminalSessionPins ? { terminalSessionPins } : {}),
-    log: opts.log,
   });
 
   return {

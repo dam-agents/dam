@@ -205,6 +205,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     starterKitsRepo,
     kitUpstream,
     linkedKits,
+    featuredKits,
     firePair,
     connectionsBoot,
     apiKeysModule,
@@ -531,6 +532,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           outboxRepo.readEventReport(agentId, eventId),
       }),
       linkedKits,
+      featured: featuredKits,
       chatFormPreferences: readChatFormPreferences,
     });
     const isAgentOwnedBy = async (agentId: string, ownerSub: string) =>
