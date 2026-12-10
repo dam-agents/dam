@@ -81,7 +81,7 @@ The owner sets four kinds of daily limit, each counting the current UTC day:
 The dollar limits and the ceiling count only metered dollar spend on paid providers.
 So the Claude subscription and Bob are limited only by their Connection limits.
 The owner sets, removes and continues a limit, from an unrestricted login.
-An agent sets and removes a limit only on its own sub-agent ([giving](giving.md#a-spend-limit)), and never continues one.
+An agent sets and removes a limit only on its own sub-agent ([granting](granting.md#a-spend-limit)), and never continues one.
 
 The **Spend Ceiling** is the operator's hard daily dollar maximum for one user, over all the user's agents.
 A platform operator sets it per user with `dam spend ceiling` or in the Operator tab of Settings.

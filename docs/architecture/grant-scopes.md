@@ -71,7 +71,7 @@ On the DAM Connection a child always acts as itself, also when its parent acts a
 Owner access never passes to a child, and the owner cannot give it to one.
 Its scoped grant is written once the child exists, with its credential, so the child never holds the Connection's own.
 
-A sub-agent with a stored parent takes the scope once, when the Connection is given, and keeps it ([giving](giving.md)).
+A sub-agent with a stored parent takes the scope once, when the Connection is granted, and keeps it ([granting](granting.md)).
 A child the older tools launched keeps following its parent's scope.
 Narrowing the parent's scope reaches every child that holds the Connection, and their children.
 Widening never does.

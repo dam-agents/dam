@@ -37,7 +37,7 @@ A list across Agents reaches, for an Agent, itself and its own sub-agents.
 
 Everything inside a sub-agent is decided on the sub-agent, through `parentAgent`: its sessions, files and machine, starting, stopping and restarting it, and its schedules.
 A sub-agent holds nothing its parent does not, so none of this reaches more than the parent holds.
-What the owner gives a sub-agent beyond that, its parent reaches too.
+What the owner grants a sub-agent beyond that, its parent reaches too.
 What binds a parent there is what the platform enforces outside the machine: network rules and their approvals, Connections, spend and every platform call.
 Disabling and enabling an Agent is `availability:manage`, which no role of an Agent includes, so no parent enables a sub-agent a person disabled ([agent-disable](agent-disable.md)).
 
@@ -87,7 +87,7 @@ The service decides the rest from the parent:
 - it starts with its parent's web search control and its parent's tool approval.
 
 A harness or a model that no provider of the parent runs is refused, and nothing is made.
-Its parent or the owner gives it more ([giving](giving.md)).
+Its parent or the owner grants it more ([granting](granting.md)).
 
 What a sub-agent holds is a copy, taken when it is made.
 A later change to its parent's Connections, scopes, web search control or tool approval does not reach it.
@@ -101,7 +101,7 @@ The platform's own Connection is left out of both: every sub-agent holds it as i
 An Agent holds at most as many sub-agents as the install allows, ten by default.
 The limit is counted in the same transaction as the parent record, so many creates at once cannot pass it.
 A sub-agent pays as its parent: its calls count against its parent's [spend limits](spend-limits.md).
-It also takes limits of its own ([giving](giving.md#a-spend-limit)).
+It also takes limits of its own ([granting](granting.md#a-spend-limit)).
 A sub-agent makes no [Environment](environments.md), so nothing an Agent makes has a machine below it.
 
 Deleting an Agent deletes its sub-agents first, each through the same delete as any Agent.
@@ -139,6 +139,6 @@ A record younger than fifteen minutes is left alone, because its sub-agent may s
 - [access](access.md): roles, permissions and the enforcement point.
 - [agent-lifecycle](agent-lifecycle.md): create and delete of any Agent.
 - [agent-editors](agent-editors.md): what an editor may do.
-- [giving](giving.md): what a parent gives.
+- [granting](granting.md): what a parent grants.
 - [cli](cli.md): `dam agent create --parent`, `dam agent list`, `dam run`, `dam agent sleep`, `dam agent wake` and `dam agent link-ticket`.
 - [vm-runner](vm-runner.md): the runner that checks a ticket and joins the two machines.
