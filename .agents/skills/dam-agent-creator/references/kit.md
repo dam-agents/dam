@@ -27,7 +27,7 @@ schemaVersion: v1
 id: {{AGENT_NAME}}
 name: <display name>
 description: <one paragraph — what it does, on what unit of work>
-category: software          # knowledge | software | productivity | research
+category: software          # knowledge | software | productivity | research | other
 seed:
   self: true                # this repository, at the commit the kit was read at
   into: home                # the definition IS $HOME — this skill's shape

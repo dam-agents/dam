@@ -32,6 +32,7 @@ const CATEGORY_ORDER: StarterKitView["category"][] = [
   "knowledge",
   "productivity",
   "research",
+  "other",
 ];
 
 export const CATEGORY_LABEL: Record<StarterKitView["category"], string> = {
@@ -39,6 +40,7 @@ export const CATEGORY_LABEL: Record<StarterKitView["category"], string> = {
   knowledge: "Knowledge",
   productivity: "Productivity",
   research: "Research",
+  other: "Other",
 };
 
 interface KitTag {
