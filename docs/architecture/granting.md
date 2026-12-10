@@ -89,15 +89,13 @@ A limit is refused, and nothing is written, when:
 
 An Agent revokes any Connection from its sub-agent, whoever granted it: revoking only narrows what the sub-agent reaches.
 Nothing records who granted what.
-That includes its last model provider: the platform never gives a sub-agent left without one a provider of its own accord, so only its owner grants it another.
+That includes its last model provider; only its owner then grants it another.
 Only a person signed in removes a grant limited to some Slack channels, as on every Agent.
 A person's API key revokes any Connection.
 
 An Agent removes any allow rule from its sub-agent, whoever wrote it.
 It never removes a deny, and never the platform's own rule, since removing a deny widens what the sub-agent reaches.
 A person's API key is held to the same on a sub-agent; only the owner, signed in, removes those.
-
-A parent that later loses a Connection, a scope or a host does not take it from its sub-agents.
 
 ### With the CLI
 
