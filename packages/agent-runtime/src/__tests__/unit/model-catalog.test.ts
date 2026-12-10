@@ -754,6 +754,68 @@ describe("the model catalog", () => {
     }
   });
 
+  /** TEST_SCENARIO: A provider is added to a running agent, and the gateway
+   * that rolls for the grant still sends the new Connection's placeholder as
+   * it is, so the provider answers 401. That says nothing about the key: the
+   * catalog keeps it as a key still pending and lists again every second, past
+   * the spawn wait, so a turn can wait for it. A refusal that lasts beyond the
+   * settle window is then a rejected key, and the waiters hear of it. The first
+   * env of a boot, which the gateway already holds, is judged at once. */
+  it("reads a 401 right after a grant as a key still pending, then as a rejected key", async () => {
+    vi.useFakeTimers();
+    try {
+      const listing: Listing = {
+        "https://cb.example": { ids: ["rits/zai-org/glm-5-3"] },
+        "https://ibm.example": { fail: 401 },
+      };
+      const { catalog, discover, setState } = catalogWith(listing, [cbLayer]);
+      catalog.start();
+      await catalog.refresh();
+      const changed = vi.fn();
+      catalog.onChange(changed);
+
+      setState({ env: {}, providers: [cbLayer, ibmLayer], harnesses: [] });
+      await catalog.refreshForEnvChange();
+      expect(
+        catalog.listingFailureOf("claude-code", "ibm/gpt-5.5"),
+      ).toMatchObject({ failure: { kind: "key-pending" } });
+      expect(changed).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(12_000);
+      const afterWait = discover.calls.length;
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect(discover.calls.length - afterWait).toBeGreaterThanOrEqual(14);
+      expect(changed).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(
+        catalog.listingFailureOf("claude-code", "ibm/gpt-5.5"),
+      ).toMatchObject({ failure: { kind: "rejected-key", httpStatus: 401 } });
+      expect(changed).toHaveBeenCalledTimes(2);
+
+      void catalog.refreshForCredentialChange("conn-ibm");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(
+        catalog.listingFailureOf("claude-code", "ibm/gpt-5.5"),
+      ).toMatchObject({ failure: { kind: "key-pending" } });
+      listing["https://ibm.example"] = { ids: ["gpt-5.5"] };
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(catalog.listingFailureOf("claude-code", "ibm/gpt-5.5")).toBeNull();
+      expect(catalog.resolve("ibm/gpt-5.5")).not.toBeNull();
+      catalog.stop();
+
+      const booted = catalogWith({ "https://ibm.example": { fail: 401 } }, [
+        ibmLayer,
+      ]);
+      await booted.catalog.refresh();
+      expect(
+        booted.catalog.listingFailureOf("claude-code", "ibm/gpt-5.5"),
+      ).toMatchObject({ failure: { kind: "rejected-key", httpStatus: 401 } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   /** TEST_SCENARIO: A person resends a refused message, or several people do
    * at once. Each refusal nudges the catalog, but a nudge that already ran
    * covers every refusal in its window, so a burst cannot turn a provider that

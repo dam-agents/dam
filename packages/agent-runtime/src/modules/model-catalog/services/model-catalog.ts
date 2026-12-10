@@ -43,6 +43,8 @@ const RETRY_INITIAL_MS = 2_000;
 const RETRY_MAX_MS = 5 * 60_000;
 const SPAWN_WAIT_RETRY_MS = 1_000;
 const NUDGE_WINDOW_MS = 2_000;
+/* UNIT_BOUNDARY_DESCRIPTION: how long after a Connection is granted, or gets a new key, a listing it is refused is read as a key the agent's gateway does not hold yet. A grant rolls the gateway, and the old pod sends the new Connection's placeholder upstream as it is, so the provider answers 401 until the new pod serves; a replaced key reaches a running gateway seconds after the event. */
+const KEY_SETTLE_MS = 30_000;
 const CACHE_MAX_BYTES = 8 * 1024 * 1024;
 
 interface NativeListing {
@@ -127,7 +129,7 @@ export interface ModelCatalog {
   forHarness(harness: string): CatalogEntry[];
   resolve(name: string, harness?: string): CatalogEntry | null;
   view(harness: string): HarnessCatalogView;
-  /* UNIT_BOUNDARY_DESCRIPTION: why the provider behind a model failed its last listing and does not hold that model, so a turn on it cannot run; with no model, or a bare one, only a sole provider that could serve the harness. Null when the model is served, nothing is known, another provider could serve it, or the provider is merely unreachable while this boot is still listing. */
+  /* UNIT_BOUNDARY_DESCRIPTION: why the provider behind a model failed its last listing and does not hold that model, so a turn on it cannot run; with no model, or a bare one, only a sole provider that could serve the harness. Null when the model is served, nothing is known, another provider could serve it, or the provider is merely unreachable while this boot is still listing. A key the gateway does not hold yet is named as such, so a turn can wait for it rather than be refused. */
   listingFailureOf(
     harness: string,
     model: string | null,
@@ -135,7 +137,7 @@ export interface ModelCatalog {
   listed(): Promise<void>;
   settled(): Promise<void>;
   refresh(): Promise<void>;
-  /* UNIT_BOUNDARY_DESCRIPTION: lists again after a Connection's key was replaced. The env does not change, since it holds only placeholders, and the gateway takes the key seconds later, so a spawn wait that gave up on that Connection waits for it again. */
+  /* UNIT_BOUNDARY_DESCRIPTION: lists again after a Connection's key was replaced. The env does not change, since it holds only placeholders, and the gateway takes the key seconds later, so a spawn wait that gave up on that Connection waits for it again, and a refusal meanwhile does not judge the new key. */
   refreshForCredentialChange(connectionId: string): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: brings the next listing of a failed provider forward, without opening the spawn wait and without multiplying listings when refusals come in a burst: one nudge per window, and the retry delay starts over. */
   retrySoon(): void;
@@ -188,7 +190,11 @@ export function modelCatalogCachePath(agentHome: string): string {
  * that starts without the list is recycled when the list lands, and that
  * recycle drops every client connected to it. A Connection a spawn wait gave
  * up on holds no later spawn until its own env changes, so a key that never
- * lists costs one wait, not one on every env change.
+ * lists costs one wait, not one on every env change. A Connection an env change
+ * granted or changed, or whose key was replaced, is refused by its provider
+ * until the gateway holds its key, so for a while after that a 401 or 403 is
+ * kept as a key still pending and retried every second, and only a refusal
+ * after that while names the key.
  */
 export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
   const now = deps.now ?? (() => new Date());
@@ -204,6 +210,9 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
   let timer: ReturnType<typeof setInterval> | null = null;
   let retry: ReturnType<typeof setTimeout> | null = null;
   let retryDelay = retryMs.initial;
+  const layerPrints = new Map<string, string>();
+  const keyChangedAt = new Map<string, number>();
+  let envSeen = false;
   const cache =
     deps.cachePath === undefined
       ? null
@@ -250,10 +259,47 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     };
   };
 
-  const failureOf = (httpStatus: number | undefined): ListingFailure =>
+  const keySettling = (connectionId: string): boolean => {
+    const at = keyChangedAt.get(connectionId);
+    return at !== undefined && now().getTime() - at < KEY_SETTLE_MS;
+  };
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a 401 or 403 is a rejected key only once the
+   * gateway has had the time to take the Connection's key; before that it is
+   * the gateway still sending the placeholder, and the key is not judged.
+   */
+  const failureOf = (
+    connectionId: string,
+    httpStatus: number | undefined,
+  ): ListingFailure =>
     httpStatus === 401 || httpStatus === 403
-      ? { kind: "rejected-key", httpStatus }
+      ? keySettling(connectionId)
+        ? { kind: "key-pending" }
+        : { kind: "rejected-key", httpStatus }
       : { kind: "unreachable" };
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: notes the Connections an env change granted or
+   * changed, which the gateway takes only after it rolls. The first env of a
+   * boot changes nothing: the gateway that boot reaches already holds what
+   * that env grants.
+   */
+  const noteLayers = (state: RuntimeEnvState): void => {
+    const ids = new Set(state.providers.map((l) => l.id));
+    for (const id of layerPrints.keys())
+      if (!ids.has(id)) {
+        layerPrints.delete(id);
+        keyChangedAt.delete(id);
+      }
+    for (const layer of state.providers) {
+      const print = JSON.stringify([layer.template ?? null, layer.env]);
+      if (envSeen && layerPrints.get(layer.id) !== print)
+        keyChangedAt.set(layer.id, now().getTime());
+      layerPrints.set(layer.id, print);
+    }
+    envSeen = true;
+  };
 
   const listProvider = async (
     layer: RuntimeEnvState["providers"][number],
@@ -278,7 +324,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
         ...base,
         status: "unavailable",
         listedAt: previous?.listedAt ?? null,
-        listingFailure: failureOf(httpStatus),
+        listingFailure: failureOf(layer.id, httpStatus),
         entries: previous?.entries ?? [],
       };
     }
@@ -435,6 +481,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
   const rebuild = async (): Promise<void> => {
     if (!deps.envReady()) return;
     const state = deps.envState();
+    noteLayers(state);
     const known = new Map(providers.map((p) => [p.connectionId, p]));
     const [next, nextNative] = await Promise.all([
       Promise.all(
@@ -524,6 +571,9 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     const unavailable =
       providers.some((p) => p.status === "unavailable") ||
       [...native.values()].some((l) => l.failed);
+    const fast =
+      spawnWait !== null ||
+      providers.some((p) => p.listingFailure?.kind === "key-pending");
     if (retry) {
       clearTimeout(retry);
       retry = null;
@@ -537,10 +587,10 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
         retry = null;
         void run();
       },
-      spawnWait ? SPAWN_WAIT_RETRY_MS : retryDelay,
+      fast ? SPAWN_WAIT_RETRY_MS : retryDelay,
     );
     retry.unref?.();
-    if (!spawnWait) retryDelay = Math.min(retryDelay * 2, retryMs.max);
+    if (!fast) retryDelay = Math.min(retryDelay * 2, retryMs.max);
   };
 
   /**
@@ -556,6 +606,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
 
   const refreshForCredentialChange = (connectionId: string): Promise<void> => {
     gaveUp.delete(connectionId);
+    keyChangedAt.set(connectionId, now().getTime());
     return refresh();
   };
 

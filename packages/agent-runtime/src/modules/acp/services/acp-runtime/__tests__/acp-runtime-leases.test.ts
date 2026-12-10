@@ -2681,6 +2681,81 @@ describe("acp-runtime: one harness process per harness", () => {
     expect(promptTextsOf(harness)).toEqual(["again"]);
   });
 
+  /** TEST_SCENARIO: A provider is added to the running agent from the chat
+   * input, and the person sends at once. The gateway that rolls for the grant
+   * still sends the new Connection's placeholder as it is, so the provider
+   * answers 401: the key is not known to be wrong. The prompt waits for the
+   * listing the catalog retries, and runs once the provider lists. */
+  it("holds a prompt on a provider granted moments ago until it lists", async () => {
+    let granted: RuntimeEnvState["providers"] = [];
+    let refusing = true;
+    const { catalog } = catalogOn({
+      cachePath: keptCatalogPath(),
+      models: () => ["aws/claude-opus-5-5"],
+      state: stateOf(() => granted),
+      status: () => (refusing ? "unavailable" : "observed"),
+      httpStatus: () => 401,
+    });
+    await catalog.refresh();
+    granted = [IBM];
+    await catalog.refreshForEnvChange();
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      catalog,
+      envReady: () => true,
+      listingFailure: (model, harness) =>
+        catalog.listingFailureOf(harness, model),
+      retrySoon: () => {},
+    });
+    const client = world.connect();
+    startSession(world, client, "claude-code", "s-1", 1, {
+      model: "ibm/aws/claude-opus-5-5",
+    });
+    client.send(frames.prompt(2, "s-1", "hi"));
+    await settleTicks();
+    expect(client.reply(2)).toBeUndefined();
+
+    refusing = false;
+    await catalog.refresh();
+    const harness = world.harness("claude-code");
+    harness.replyToSession("session/set_config_option", "s-1", {});
+    await settleTicks();
+    expect(client.reply(2)?.error).toBeUndefined();
+    expect(promptTextsOf(harness)).toEqual(["hi"]);
+  });
+
+  /** TEST_SCENARIO: The provider granted moments ago still refuses when the
+   * bounded wait for a model passes. The turn is refused with copy that says
+   * the key is not in use yet, and never that the provider rejected it. */
+  it("refuses a prompt on a key still pending only once the wait passes, without blaming the key", async () => {
+    const world = createLeaseWorld({
+      providers: ["conn-ibm"],
+      envReady: () => true,
+      envWaitMs: 20,
+      automaticModel: () => null,
+      listingFailure: () => ({
+        displayName: "IBM LiteLLM",
+        failure: { kind: "key-pending" },
+      }),
+      retrySoon: () => {},
+    });
+    const client = world.connect();
+    startSession(world, client, "claude-code", "s-1", 1, {
+      model: "ibm/aws/claude-opus-5-5",
+    });
+    client.send(frames.prompt(2, "s-1", "hi"));
+    await settleTicks();
+    expect(client.reply(2)).toBeUndefined();
+
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const error = client.reply(2)?.error as { message?: string } | undefined;
+    expect(error).toMatchObject({
+      data: { platform: { reason: PROVIDER_LISTING_FAILED_REASON } },
+    });
+    expect(error?.message).toContain("moments ago");
+    expect(error?.message).not.toContain(AUTH_ERROR_HINT);
+  });
+
   /** TEST_SCENARIO: The machine wakes with no kept catalog and a gateway that
    * does not listen yet, so every listing is merely unreachable while the boot
    * is still listing. That is main's boot, not a verdict against the key, so a
