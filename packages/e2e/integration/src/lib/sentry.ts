@@ -168,6 +168,7 @@ export function refusals(sinceMs: number, agent: string): Refusal[] {
       agentId?: string;
       reason?: string;
       why?: string;
+      time?: string;
       detail?: { basis?: string; why?: string };
     };
     try {
@@ -179,7 +180,9 @@ export function refusals(sinceMs: number, agent: string): Refusal[] {
       rec.msg === "egress.decision" &&
       rec.decision === "deny" &&
       rec.agentId === agent &&
-      rec.detail?.basis === "tool-access"
+      rec.detail?.basis === "tool-access" &&
+      // --since is whole seconds with slack; the record's own time is exact.
+      (rec.time === undefined || Date.parse(rec.time) >= sinceMs)
     )
       out.push({
         reason: rec.reason ?? "",

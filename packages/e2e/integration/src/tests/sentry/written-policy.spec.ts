@@ -116,7 +116,9 @@ test.describe.serial("a data rule written from the policy's text", () => {
     expect(entries).toEqual([
       {
         host_pattern: mcpHost,
-        data_destination_types: ["github"],
+        // A written destination always carries "unknown" too, so a rule about
+        // unknown destinations still covers a host Sentry has typed.
+        data_destination_types: ["github", "unknown"],
         source: "platform",
       },
     ]);
