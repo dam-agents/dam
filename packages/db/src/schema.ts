@@ -862,7 +862,7 @@ export const environments = pgTable(
   ],
 );
 
-// UNIT_BOUNDARY_DESCRIPTION: the Agent Environment Members of each Agent: one row per email its owner or an Agent Editor names, who may open every Environment of that Agent.
+// UNIT_BOUNDARY_DESCRIPTION: the Agent Environment Members of each Agent: one row per email its owner names, who may open every Environment of that Agent.
 export const agentEnvironmentMembers = pgTable(
   "agent_environment_members",
   {
@@ -896,7 +896,7 @@ export const environmentMembers = pgTable(
   ],
 );
 
-// UNIT_BOUNDARY_DESCRIPTION: the Agents, of any owner, an owner or an Agent Editor names on an Agent's page to open every Environment of that Agent, beside its people. A row per Agent id; an Agent's rows go when it is deleted, whichever side of the row it is.
+// UNIT_BOUNDARY_DESCRIPTION: the Agents, of any owner, the owner names on an Agent's page to open every Environment of that Agent, beside its people. A row per Agent id; an Agent's rows go when it is deleted, whichever side of the row it is.
 export const agentEnvironmentAgentMembers = pgTable(
   "agent_environment_agent_members",
   {

@@ -2,8 +2,6 @@ import { Hono, type Context } from "hono";
 import { securityLog } from "../../../core/security-log.js";
 import {
   decideAccess,
-  effectiveAccess,
-  type GateVisitor,
   endpointAddresses,
   isSignInToken,
   parseAddress,
@@ -11,6 +9,7 @@ import {
   type EnvironmentSession,
 } from "../domain/gate.js";
 import type { EnvironmentsRepository } from "../infrastructure/environments-repository.js";
+import type { EnvironmentResourceOf } from "../services/environment-resource.js";
 import type {
   EnvironmentSignIn,
   ShareSessions,
@@ -30,10 +29,8 @@ export interface FrontDoorDeps {
   domain: string;
   addressUrl: (address: string) => string;
   repo: Pick<EnvironmentsRepository, "getByHost">;
-  agentMembers: (owningAgentId: string) => Promise<string[]>;
-  environmentMembers: (environmentId: string) => Promise<string[]>;
-  // UNIT_BOUNDARY_DESCRIPTION: whether a person opens an Environment of this Owning Agent by their role on it, as the one access decision answers for `environments:read`: its owner and its editors.
-  roleOpens: (owningAgentId: string, visitor: GateVisitor) => Promise<boolean>;
+  // UNIT_BOUNDARY_DESCRIPTION: an Environment as the one access decision reads it; see EnvironmentGateDeps.environmentResource.
+  environmentResource: EnvironmentResourceOf;
   signIn: Pick<EnvironmentSignIn, "handoff" | "startChain" | "continueChain">;
   share: ShareSignIn;
   brandName: string;
@@ -51,8 +48,9 @@ const GATE_HEADERS: Record<string, string> = {
  * at `/e/<address>`. An address without a session sends a visitor here, with
  * the hash of a sign-in secret only their browser holds. A visitor the share
  * host has not signed in is sent through its sign-in, which comes back here;
- * one it has is checked against the Environment at once: the owner, or a
- * verified email on the effective list. Let in, they go straight on to the
+ * one it has is checked against the Environment at once, by the one access
+ * decision: the owner, an editor of its Agent, or a verified email on its
+ * lists. Let in, they go straight on to the
  * address with a one-time code bound to that hash, with no page and no click;
  * refused, they see who they are signed in as, whom to ask, and a switch of
  * account. A visit with no hash, as after signing in again, goes to the
@@ -122,12 +120,8 @@ export function createEnvironmentFrontDoor(deps: FrontDoorDeps): Hono {
       address: parsed.address,
       createdAt: Date.now(),
     };
-    const access = await decideAccess(
-      (visitor) => deps.roleOpens(record.owningAgentId, visitor),
-      effectiveAccess(
-        await deps.agentMembers(record.owningAgentId),
-        await deps.environmentMembers(record.agentId),
-      ),
+    const access = decideAccess(
+      await deps.environmentResource(record),
       session,
       parsed.address,
     );

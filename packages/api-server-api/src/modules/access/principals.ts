@@ -77,3 +77,32 @@ export function signedInEmailOf(caller: Authenticated): string | null {
     ? caller.principal.verifiedEmail
     : null;
 }
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The user a sign-in proves, with its session as
+ * the credential: a platform operator when the identity provider says so,
+ * and an email only when the provider verified it, trimmed and lowercased,
+ * since only a verified email may match an Editor List or a share list. The
+ * API's sign-in, the Environment gate's and the share host's all prove a
+ * person through this one function.
+ */
+export function callerOfSignIn(claims: {
+  sub: string;
+  email?: unknown;
+  emailVerified?: unknown;
+  operator: boolean;
+}): Authenticated {
+  const email =
+    claims.emailVerified === true && typeof claims.email === "string"
+      ? claims.email.trim().toLowerCase()
+      : "";
+  return {
+    principal: {
+      kind: "user",
+      id: claims.sub,
+      verifiedEmail: email === "" ? null : email,
+      operator: claims.operator,
+    },
+    credential: { kind: "session" },
+  };
+}

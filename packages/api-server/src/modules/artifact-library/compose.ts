@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Db } from "db";
+import type { AgentResource } from "api-server-api";
 import type { Redis } from "ioredis";
 import { createRemoteJWKSet } from "jose";
 
@@ -165,10 +166,12 @@ export function composeArtifactSnapshotSweeper(opts: {
 export function composeShareViewer(opts: {
   db: Db;
   artifacts: ArtifactService;
+  agentResource: (agentId: string) => Promise<AgentResource | null>;
 }): ShareViewerService {
   return createShareViewerService({
     repo: createArtifactLibraryRepository(opts.db),
     artifacts: opts.artifacts,
+    agentResource: opts.agentResource,
   });
 }
 

@@ -83,6 +83,9 @@ export const PERMISSIONS = permissionTable({
   "egressRules:manage": { about: "the hosts an Agent may reach" },
   "egressRules:read": { about: "the hosts an Agent may reach" },
   "envVars:manage": { about: "an Agent's environment variables" },
+  "environmentAddresses:read": {
+    about: "open an Environment at its addresses, through the gate",
+  },
   "environmentMembers:manage": {
     about: "who may open an Agent's Environments: people and other Agents",
   },
@@ -154,6 +157,11 @@ export const PERMISSIONS = permissionTable({
     about: "talk to an Agent: send prompts and use its sessions",
   },
   "sessions:read": { about: "an Agent's sessions" },
+  "shareLinks:read": {
+    about:
+      "open an artifact at its share link as someone it is shared with, signed in on the share host",
+    signedInOnly: true,
+  },
   "skillPublish:manage": { about: "publish a skill an Agent made" },
   "skills:manage": { about: "skills, skill sets and skill sources" },
   "skills:read": { about: "skills" },

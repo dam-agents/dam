@@ -6,10 +6,12 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * one table. A role comes only from a relationship the platform already
  * stores: `owner`, the user an account belongs to, on that account; `editor`,
  * a user on an Agent's Editor List, on that Agent; `agent`, an Agent on
- * itself; `parentAgent`, an Agent on each of its sub-agents; `admin`, a
- * platform operator, on the install. A role held on an account reaches
- * everything in it; a role held on an Agent covers that Agent alone. A
- * permission no role includes is denied to everyone.
+ * itself; `parentAgent`, an Agent on each of its sub-agents; `viewer`, a
+ * person or an Agent a share list names, on the one Environment or artifact
+ * the list shares; `admin`, a platform operator, on the install. A role held
+ * on an account reaches everything in it; a role held on an Agent covers that
+ * Agent and the Environments and artifacts under it. A permission no role
+ * includes is denied to everyone.
  *
  * `agent` and `parentAgent` are the most an Agent's key may ever be allowed,
  * on itself and on its sub-agents. Whatever can make an Agent act can use its
@@ -64,8 +66,19 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * full control of its machine, spend limits and published skills. An editor who talks to the
  * Agent makes it act with what the owner gave it, so naming an editor
  * trusts them with that.
+ *
+ * `viewer` reads one thing and changes nothing: it opens the Environment its
+ * list names at its addresses, or reads the artifact its list names at its
+ * share link. It is the one role given on an Environment or an artifact and
+ * never on an Agent or an account, so a list reaches nothing else of the
+ * Agent. Its two permissions are asked only by the Environment gate and the
+ * share host, each with its own sign-in, and by no API call. The owner, an
+ * editor and the Agent itself open the Agent's Environments too, and its
+ * parent does not. Only the owner reads an artifact at its share link without
+ * being on its list.
  */
-export type Role = "owner" | "editor" | "agent" | "parentAgent" | "admin";
+export type Role =
+  "owner" | "editor" | "agent" | "parentAgent" | "viewer" | "admin";
 
 export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
   owner: ALL_PERMISSIONS.filter((p) => p !== "install:manage"),
@@ -79,6 +92,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "connections:read",
     "editorship:manage",
     "egressRules:read",
+    "environmentAddresses:read",
     "environments:manage",
     "files:manage",
     "harnessConfig:read",
@@ -103,6 +117,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "chatForms:read",
     "connections:read",
     "egressRules:read",
+    "environmentAddresses:read",
     "environments:manage",
     "harnessConfig:read",
     "knowledge:read",
@@ -142,6 +157,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "telemetry:read",
     "terminal:manage",
   ],
+  viewer: ["environmentAddresses:read", "shareLinks:read"],
   admin: ["install:manage"],
 };
 

@@ -371,6 +371,7 @@ function idleAgentApiDeps(): {
 describe("share viewer resolution", () => {
   it("resolves only public artifacts — private reads as not-found", async () => {
     const viewer = createShareViewerService({
+      agentResource: async () => null,
       repo: fakeRepo([artifactRow({ visibility: "private" })]),
       artifacts: fakeArtifacts,
     });
@@ -383,6 +384,7 @@ describe("share viewer resolution", () => {
     const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
     const tenDaysAgo = new Date(Date.now() - 10 * 86_400_000);
     const viewer = createShareViewerService({
+      agentResource: async () => null,
       repo: fakeRepo([
         artifactRow({ slug: "recent", expiresAt: twoDaysAgo }),
         artifactRow({ id: "a2", slug: "old", expiresAt: tenDaysAgo }),
@@ -409,6 +411,7 @@ describe("share viewer resolution", () => {
       updatedAt: new Date(),
     };
     const viewer = createShareViewerService({
+      agentResource: async () => null,
       repo: fakeRepo(
         [artifactRow({ folderId: "f1", visibility: "private" })],
         [folder],
@@ -424,6 +427,7 @@ describe("share viewer resolution", () => {
 describe("share viewer — current version and content cap", () => {
   const row = artifactRow({ sizeBytes: 40 });
   const viewer = createShareViewerService({
+    agentResource: async () => null,
     repo: fakeRepo([row]),
     artifacts: stubArtifacts({
       get: () =>
@@ -1015,6 +1019,7 @@ describe("restricted sharing permissions", () => {
     });
     expect(saved.viewers).toEqual(["alice@example.com"]);
     const viewer = createShareViewerService({
+      agentResource: async () => null,
       repo,
       artifacts: stubArtifacts({}),
     });
