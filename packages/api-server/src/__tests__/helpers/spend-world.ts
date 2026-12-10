@@ -12,6 +12,7 @@ import {
   type SpendLimit,
 } from "../../modules/spend/domain/limits.js";
 import type { DayRefusal } from "../../modules/spend/domain/stopped.js";
+import type { DayCounters } from "../../modules/spend/infrastructure/day-counters.js";
 import type { SpendLedger } from "../../modules/spend/infrastructure/spend-ledger.js";
 import type { SpendLimits } from "../../modules/spend/infrastructure/spend-limits.js";
 import type {
@@ -26,7 +27,7 @@ const keyOf = (counter: DayCounter) =>
     Object.entries(counter).sort(([a], [b]) => a.localeCompare(b)),
   );
 
-/* UNIT_BOUNDARY_DESCRIPTION: one owner's spend in memory, for the tests of the spend gate and the spend service. `parents` names each sub-agent's parent, which pays for its calls; `granted` names the Connections each Agent holds, by template. A call spent here moves the day counters the real ledger row moves, and the limits are read as the real store reads them: the owner's limits for all agents, and the limits set on the Agents named. */
+/* UNIT_BOUNDARY_DESCRIPTION: one owner's spend in memory, for the tests of the spend gate and the spend service. `parents` names each sub-agent's parent, which pays for its calls; `granted` names the Connections each Agent holds, by template. A call spent here moves the day counters the real ledger row moves, and the limits are read as the real store reads them: the owner's limits for all agents, and the limits set on the Agents named. A call the spend intake books lands in the same ledger and moves the same counters. */
 export function spendWorld(input: {
   owner: string;
   parents: Readonly<Record<string, string>>;
@@ -88,6 +89,17 @@ export function spendWorld(input: {
     spentToday: async (counter) => counters.get(keyOf(counter)) ?? 0,
   };
 
+  const dayCounters: DayCounters = {
+    read: async (counter) => counters.get(keyOf(counter)) ?? 0,
+    addIfPresent: async (counter, deltaMicros) => {
+      const key = keyOf(counter);
+      counters.set(key, (counters.get(key) ?? 0) + deltaMicros);
+      return true;
+    },
+    setIfMissing: async () => {},
+    drop: async () => {},
+  };
+
   const connections: GrantedConnections = {
     templateOf: async (agentId, connectionId) =>
       granted[agentId]?.[connectionId] ?? null,
@@ -99,6 +111,11 @@ export function spendWorld(input: {
   };
 
   const ledger = {
+    add: async (row: SpendRow, delta: { costMicros: number }) => {
+      spent.push({ ...row, costMicros: delta.costMicros });
+    },
+    putCall: async () => {},
+    total: async () => 0,
     addRefusal: async (row: SpendRow) => {
       refusals.push({
         payerAgentId: row.payer,
@@ -137,8 +154,10 @@ export function spendWorld(input: {
     day,
     limits,
     totals,
+    counters: dayCounters,
     connections,
     ledger,
+    spent,
     payers: { payerOf: async (agentId: string) => payerOf(agentId) },
     questions: {
       closePending: async ({ limitId }: { limitId: string }) => {

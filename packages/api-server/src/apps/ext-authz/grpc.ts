@@ -152,7 +152,6 @@ export async function startExtAuthzGrpcApp(
           signal: cancelled.signal,
           spendCall: spend && {
             callId: spend.callId,
-            payer: spend.payer,
             connectionId: spend.connectionId,
             providers: spend.providers,
             sessionId: spend.sessionId,

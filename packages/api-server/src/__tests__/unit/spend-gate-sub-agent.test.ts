@@ -1,8 +1,11 @@
-// TEST_OVERVIEW: the spend gate, for a sub-agent, whose calls its parent pays for. A sub-agent's call is refused at its own limit and at every limit of its parent, so no limit set on a sub-agent, however high, lets it spend past its parent's. A sub-agent's own limit stops that sub-agent alone.
+// TEST_OVERVIEW: the spend gate, for a sub-agent, whose calls its parent pays for. The api-server decides who pays from the calling Agent alone, so the gate and the spend intake find the parent themselves, and a sub-agent's call is booked to its parent whatever its gateway says. A sub-agent's call is refused at its own limit and at every limit of its parent, so no limit set on a sub-agent, however high, lets it spend past its parent's. A sub-agent's own limit stops that sub-agent alone.
 import { describe, expect, it } from "vitest";
 
+import type { CallRecord } from "../../modules/spend/domain/call.js";
 import type { LimitScope } from "../../modules/spend/domain/limits.js";
+import { parseSpendMetadata } from "../../modules/spend/infrastructure/spend-metadata.js";
 import { createSpendCheck } from "../../modules/spend/services/spend-check.js";
+import { createSpendIngest } from "../../modules/spend/services/spend-ingest.js";
 import { DOLLAR, spendWorld } from "../helpers/spend-world.js";
 
 const OWNER = "ada";
@@ -16,6 +19,21 @@ const agentLimit = (agentId: string): LimitScope => ({
   kind: "agent",
   agentId,
 });
+
+type IngestDeps = Parameters<typeof createSpendIngest>[0];
+
+/* UNIT_BOUNDARY_DESCRIPTION: an output price of $10 for each million tokens of the model the calls here name, so a call that writes a million tokens costs $10. */
+const PRICE_BOOK: ReturnType<IngestDeps["priceBook"]> = {
+  operatorPrices: [
+    {
+      provider: "anthropic",
+      model: "a-model",
+      row: { prices: { input: 0, output: 10 * DOLLAR } },
+    },
+  ],
+  anthropicTable: [],
+  lists: [],
+};
 
 function world() {
   const base = spendWorld({
@@ -43,15 +61,72 @@ function world() {
       bookStampedCalls: async () => {},
     },
     owners: { ownerOf: async () => OWNER },
+    payers: base.payers,
     sessions: { has: async () => true },
     connections: base.connections,
     brandName: "the platform",
   });
+  const ingest = createSpendIngest({
+    priceBook: () => PRICE_BOOK,
+    calls: {
+      apply: async (
+        _callId: string,
+        row: unknown,
+        amounts: Record<string, number>,
+      ) => ({
+        row,
+        previous: Object.fromEntries(
+          Object.keys(amounts).map((field) => [field, 0]),
+        ),
+        previousFinal: false,
+      }),
+      release: async () => true,
+    } as unknown as IngestDeps["calls"],
+    ledger: base.ledger,
+    counters: base.counters,
+    owners: { ownerOf: async () => OWNER },
+    payers: base.payers,
+    sessions: { has: async () => true },
+    metrics: {
+      awaitingPrice: () => {},
+      proxyCostCompared: () => {},
+      proxyCostDiffers: () => {},
+    } as unknown as IngestDeps["metrics"],
+    prices: { requestRead: () => {} },
+    platformSearchMicros: 0,
+  });
+  /* UNIT_BOUNDARY_DESCRIPTION: the gateway's record of a finished call, read the way the gateway's access log is read: the metadata it stamped, and the Agent the log stream came from. */
+  const recorded = async (
+    agentId: string,
+    fields: Record<string, unknown>,
+  ): Promise<void> => {
+    const metadata = parseSpendMetadata(fields);
+    if (!metadata) throw new Error("the metadata is no spend record");
+    const { replyCost, ...rest } = metadata;
+    const record: CallRecord = {
+      ...rest,
+      agentId,
+      modelGroup: null,
+      replay: false,
+      status: 200,
+      proxyCost: {
+        cost: null,
+        original: null,
+        discount: null,
+        margin: null,
+        body: replyCost,
+      },
+      final: true,
+      refusedByGate: false,
+      startedAt: new Date(),
+      durationMs: 1_000,
+    };
+    await ingest.record(record);
+  };
   const calls = async (agentId: string, connectionId = KEY) => {
     const verdict = await check.checkCall({
       callId: `call-${String(started.length)}`,
       agentId,
-      payer: await base.payers.payerOf(agentId),
       ownerSub: OWNER,
       connectionId,
       providers: [connectionId === KEY ? "anthropic" : "ibm-litellm"],
@@ -66,7 +141,7 @@ function world() {
           asks: verdict.questions.map((question) => question.scope),
         };
   };
-  return { ...base, check, calls, started };
+  return { ...base, check, calls, recorded, started };
 }
 
 describe("the spend gate for a sub-agent", () => {
@@ -166,6 +241,57 @@ describe("the spend gate for a sub-agent", () => {
     expect(await w.calls(TESTER, KEY)).toMatchObject({ refused: "limit" });
     expect(await w.calls(BUILDER, KEY)).toMatchObject({ refused: "limit" });
     expect(await w.calls(TESTER, OTHER_KEY)).toBe("allowed");
+  });
+
+  // TEST_SCENARIO: tester's gateway stamps tester as the payer of its call, which cost $10. The call is booked to builder, tester's parent, with tester as the Agent that made it, and it counts on builder's $10 limit: builder's next call is refused. tester has no limit of its own, so a payer named by the record would have let it spend past builder's.
+  it("books a sub-agent's call to its parent whatever its record names as payer", async () => {
+    const w = world();
+    w.given(agentLimit(BUILDER), 10);
+
+    await w.recorded(TESTER, {
+      billable: true,
+      call_id: "call-from-tester",
+      payer: TESTER,
+      dialect: "anthropic-messages",
+      path: "/v1/messages",
+      providers: "anthropic",
+      conn: KEY,
+      model: "a-model",
+      output_tokens: 1_000_000,
+      complete: true,
+    });
+
+    expect(w.spent).toMatchObject([
+      { payer: BUILDER, callingAgentId: TESTER, costMicros: 10 * DOLLAR },
+    ]);
+    expect(await w.calls(BUILDER)).toEqual({
+      refused: "limit",
+      asks: [agentLimit(BUILDER)],
+    });
+    expect(await w.calls(TESTER)).toEqual({
+      refused: "limit",
+      asks: [agentLimit(BUILDER)],
+    });
+  });
+
+  // TEST_SCENARIO: the owner's limit for all agents is spent, by tester. tester's next call is refused, and the refusal names builder, the parent the check found, as its payer: the Agent the gate asks the owner about for a limit for all agents.
+  it("names the parent as the payer of a refused sub-agent call", async () => {
+    const w = world();
+    w.given({ kind: "owner" }, 1);
+    w.spend(TESTER, 1, KEY);
+
+    const verdict = await w.check.checkCall({
+      callId: "call-refused",
+      agentId: TESTER,
+      ownerSub: OWNER,
+      connectionId: KEY,
+      providers: ["anthropic"],
+      sessionId: null,
+      startedAt: new Date(),
+      dialect: "anthropic-messages",
+    });
+
+    expect(verdict).toMatchObject({ verdict: "refuse", payer: BUILDER });
   });
 
   // TEST_SCENARIO: work is held before it starts, a schedule or a channel turn, by the same limits as a call: tester's work at tester's own limit, and builder's work not.

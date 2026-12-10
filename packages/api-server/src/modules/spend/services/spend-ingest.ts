@@ -29,6 +29,7 @@ import type { CallMeta, CallStates } from "../infrastructure/call-states.js";
 import type { DayCounters } from "../infrastructure/day-counters.js";
 import type { PriceMetrics } from "../infrastructure/price-metrics.js";
 import { createCountDay } from "./count-day.js";
+import type { AgentPayers } from "./spend-service.js";
 import type { SpendLedger } from "../infrastructure/spend-ledger.js";
 
 export interface AgentOwners {
@@ -115,6 +116,7 @@ export function createSpendIngest(deps: {
   ledger: SpendLedger;
   counters: DayCounters;
   owners: AgentOwners;
+  payers: AgentPayers;
   sessions: SessionOwnership;
   metrics: PriceMetrics;
   prices: PriceRequests;
@@ -251,8 +253,8 @@ export function createSpendIngest(deps: {
       "spend.call_estimated",
     );
 
-  const ownerOf = async (record: CallRecord) =>
-    (await deps.owners.ownerOf(record.payer)) ??
+  const ownerOf = async (record: CallRecord, payer: string) =>
+    (await deps.owners.ownerOf(payer)) ??
     (await deps.calls.read(record.callId))?.meta?.ownerSub ??
     (await deps.owners.ownerOf(record.agentId));
 
@@ -421,11 +423,13 @@ export function createSpendIngest(deps: {
       });
     },
 
+    /* UNIT_BOUNDARY_DESCRIPTION: the payer of a recorded call is decided here from the calling Agent alone, by the api-server's own record of who pays for that Agent, so the ledger books a sub-agent's call to its parent whatever the record says. */
     async record(record) {
+      const payer = await deps.payers.payerOf(record.agentId);
       if (record.final)
         emit({
           type: EventType.GatewayCallEnded,
-          payer: record.payer,
+          payer,
           providers: record.providers,
           status: record.status,
           refusedByGate: record.refusedByGate,
@@ -449,17 +453,17 @@ export function createSpendIngest(deps: {
         await deps.calls.forget(record.callId, record.agentId || null);
         return;
       }
-      const ownerSub = await ownerOf(record);
+      const ownerSub = await ownerOf(record, payer);
       if (!ownerSub) {
         log().warn(
-          { callId: record.callId, payer: record.payer },
+          { callId: record.callId, payer },
           "spend.record_without_owner",
         );
         return;
       }
       const row: SpendRow = {
         day: utcDay(record.startedAt),
-        payer: record.payer,
+        payer,
         ownerSub,
         connectionId: record.connectionId ?? UNKNOWN_CONNECTION,
         model: measure.model,

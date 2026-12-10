@@ -53,7 +53,7 @@ A call that had a real price keeps it.
 ### The ledger
 
 A call counts for its payer and the payer's owner, on the UTC day the call started.
-The payer is the agent itself, its parent for a [sub-agent](sub-agents.md), or its root driver for an Invocation target.
+The api-server decides the payer: the agent itself, its parent for a [sub-agent](sub-agents.md), or its root driver for an Invocation target.
 A sub-agent's call counts for the sub-agent too.
 Postgres keeps a daily rollup and a row per call, and both outlive the agent.
 No limit reads the call rows; they serve the cost of each turn and call.
