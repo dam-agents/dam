@@ -24,7 +24,7 @@ use crate::fetch::{failure_reason, unusable};
 use crate::forward::{healthy, Forwarder, Listen, LOOPBACK_OFFSET};
 use crate::imagecache::{Images, Resolved, ROOTFS_DIR};
 use crate::launch::{read_launch, ImageLaunch};
-use crate::link::{Links, Role};
+use crate::link::Links;
 use crate::locked;
 use crate::metrics::{Gauges, Metrics};
 use crate::plan::{
@@ -90,6 +90,8 @@ pub struct Config {
     pub cgroup_dir: Option<PathBuf>,
     // UNIT_BOUNDARY_DESCRIPTION: how full the owner's claim is now (see storage::StorageUse), or nothing when it cannot be told, which guards nothing. A function rather than a path, so a test can stand a full claim in for a real one.
     pub measure_storage: Arc<dyn Fn() -> Option<StorageUse> + Send + Sync>,
+    // UNIT_BOUNDARY_DESCRIPTION: the key link tickets are checked under, as it is now (link::TicketKey): derived from the machine API token the runner holds, so it follows the token when the controller replaces it.
+    pub ticket_key: Arc<crate::link::TicketKey>,
 }
 
 #[derive(Clone)]
@@ -489,6 +491,7 @@ impl Server {
         let links = Links::new(
             tokio::runtime::Handle::current(),
             Arc::new(move |id: &str| dirs.vm_dir(id)),
+            config.ticket_key.clone(),
         );
         let lifetime = CancellationToken::new();
         // UNIT_BOUNDARY_DESCRIPTION: the OOM kill count this runner starts from is read now, before the machine API serves, and against what the runner it replaces last read, so an OOM kill that lands while the machines are handed over is still counted and still names the machine it took.
@@ -532,8 +535,8 @@ impl Server {
             metrics: Metrics::default(),
         });
         for id in state::machine_ids(&server.config.state_dir)? {
-            if let Some(spec) = read_spec(&server.config.state_dir, &id) {
-                server.serve_link(&id, &spec);
+            if read_spec(&server.config.state_dir, &id).is_some() {
+                server.serve_link(&id);
             }
             match server.runtime.state(&id) {
                 Ok(State::Running) => {
@@ -1626,7 +1629,7 @@ impl Server {
         )?;
         write_spec(&self.config.state_dir, id, spec)?;
         self.forwarder.publish(id, port)?;
-        self.serve_link(id, spec);
+        self.serve_link(id);
         if !spec.running {
             return Ok(());
         }
@@ -1663,7 +1666,7 @@ impl Server {
             if port != 0 {
                 self.forwarder.publish(id, port)?;
             }
-            self.serve_link(id, spec);
+            self.serve_link(id);
             self.stop_for_restart(id, action)?;
         }
         // UNIT_BOUNDARY_DESCRIPTION: the tree the record boots is a question only for a spec the record already names. An image update resolves the image it asks for, and no digest of the one it leaves decides that image, so a digest record that cannot be parsed leaves the replacement to its own resolution. A machine's record is written before the spec it was asked for, so an update stopped between the two leaves a spec naming one image while the record boots another tree: that tree is not the pin, and booting it can clear the pin's kept root if the two declare different generations. What the wake reuses is what it can prove: the tree staged for the spec's own image, or this cache's entry of the digest that names that tree, whether or not the state kept that digest. A tree it can prove neither of is not booted, and neither is an entry whose launch record is gone: the wake says so and is retried, since naming either by its path would clear the kept root.
@@ -1822,7 +1825,7 @@ impl Server {
             if port != 0 {
                 self.forwarder.publish(id, port)?;
             }
-            self.serve_link(id, spec);
+            self.serve_link(id);
         }
         if restarts && !names_it {
             self.stop_for_restart(id, action)?;
@@ -1998,21 +2001,20 @@ impl Server {
         Some(Resolved { digest, launch })
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: records a machine's part in the link where its VMM reads it at the next boot, and listens on the dial socket of a machine that may dial or stops listening on one that may not. Called at create, at every reshape and for every machine at runner start, so a machine an earlier runner made has its link from its next boot. A runner that cannot record or listen still runs the machine, which then has no link; the reason is logged, since the agent sees only a refused dial.
-    fn serve_link(&self, id: &str, spec: &MachineSpec) {
-        let role = Role::of_env(&spec.env);
-        if let Some(dir) = self.runtime.vm_dir(id) {
-            if let Err(e) = crate::link::write_role(&dir, &role) {
-                tracing::warn!(machine = %id, error = %e, "recording the link role");
-            }
+    // UNIT_BOUNDARY_DESCRIPTION: listens on a machine's dial socket. Called at create, at every reshape and for every machine at runner start, so a machine an earlier runner made is served from this runner's start. Every machine is served alike, since a link opens on its ticket alone (crate::link). A runner that cannot listen still runs the machine, which then dials nothing; the reason is logged, since the agent sees only a refused dial.
+    fn serve_link(&self, id: &str) {
+        if let Err(e) = self.links.serve(id) {
+            tracing::warn!(machine = %id, error = %e, "serving the link");
         }
-        if role.dials {
-            if let Err(e) = self.links.serve(id) {
-                tracing::warn!(machine = %id, error = %e, "serving the link");
-            }
-        } else {
-            self.links.stop(id);
-        }
+    }
+
+    // UNIT_BOUNDARY_DESCRIPTION: the links open between this runner's machines, and the closing of some by id, for the api-server, which decides each open link again and closes the ones it no longer allows.
+    pub fn open_links(&self) -> Vec<crate::link::OpenLink> {
+        self.links.open()
+    }
+
+    pub fn close_links(&self, ids: &[String]) -> usize {
+        self.links.close(ids)
     }
 
     fn start_machine(

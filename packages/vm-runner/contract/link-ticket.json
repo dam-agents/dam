@@ -1,0 +1,31 @@
+{
+  "token": "3f1c9a0e5b7d2468ace013579bdf24680f1e2d3c4b5a69788796a5b4c3d2e1f0",
+  "ticketKey": "cd57d71c0c972ae4049e0699dd10b621f844f71ddf91943c28e268bf52a7e53d",
+  "linksCapability": "linkscap1.a14077e3d7665bc44a8944927e69b77daa854555f7d007350f9b03303f407907",
+  "ticket": {
+    "dialer": "agent-0123456789abcdef",
+    "target": "agent-c000000000000001",
+    "key": "0b9d4f7e-52c1-4f0a-9d63-1f2e3a4b5c6d",
+    "nonce": "000102030405060708090a0b0c0d0e0f",
+    "expires": 1800000030,
+    "text": "linkticket1.agent-0123456789abcdef.agent-c000000000000001.0b9d4f7e-52c1-4f0a-9d63-1f2e3a4b5c6d.000102030405060708090a0b0c0d0e0f.1800000030.b75754edf42a274e2531511bb4e663a1f0316cb09775205a860b9efd600c57d8"
+  },
+  "open": {
+    "links": [
+      {
+        "id": "000102030405060708090a0b0c0d0e0f",
+        "dialer": "agent-0123456789abcdef",
+        "target": "agent-c000000000000001",
+        "key": "0b9d4f7e-52c1-4f0a-9d63-1f2e3a4b5c6d"
+      }
+    ]
+  },
+  "close": {
+    "ids": [
+      "000102030405060708090a0b0c0d0e0f"
+    ]
+  },
+  "closed": {
+    "closed": 1
+  }
+}

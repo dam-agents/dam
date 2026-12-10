@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: making a sub-agent, through the Agents service: the create takes a closed list of fields; the parent is recorded before the sub-agent exists and the limit is counted with it; a new sub-agent starts with one provider and the platform's Connection only because its parent holds them, with its parent's scopes and restrictions, and with nothing of the owner's create input; every refusal leaves nothing behind; a sub-agent never stays without its parent record or its parent; deleting a parent deletes its sub-agents in its own account and nothing else; and nothing a sub-agent launches through the older tools gets a machine.
+// TEST_OVERVIEW: making a sub-agent, through the Agents service: the create takes a closed list of fields; the parent is recorded before the sub-agent exists and the limit is counted with it; a new sub-agent starts with one provider and the platform's Connection only because its parent holds them, with its parent's scopes and restrictions, and with nothing of the owner's create input; every refusal leaves nothing behind; a sub-agent never stays without its parent record or its parent; it starts on its parent's tool approval, or is not made; deleting a parent deletes its sub-agents in its own account and nothing else; and nothing a sub-agent launches through the older tools gets a machine.
 import { TRPCError } from "@trpc/server";
 import {
   agentCreateInputSchema,
@@ -50,6 +50,7 @@ function world(
     max?: number;
     createFails?: boolean;
     grantsFail?: boolean;
+    toolApprovalFails?: boolean;
   } = {},
 ) {
   const agents = new Map<string, Stored>(
@@ -93,6 +94,9 @@ function world(
   );
   const seededPreset = vi.fn(async () => {});
   const recordedInheritance = vi.fn(async () => {});
+  const copiedToolApproval = vi.fn(async (_from: string, _to: string) => {
+    if (opts.toolApprovalFails) throw new Error("the row was not written");
+  });
   const stub = stubAgentsService(() => ({}), {
     owner: ADA,
     actor: ADA,
@@ -119,6 +123,7 @@ function world(
     }),
     presetSeeder: { seed: seededPreset },
     inheritance: { record: recordedInheritance },
+    copyToolApproval: copiedToolApproval,
     grantProvisioner: {
       resolveSpecGrants: async (sel) => ({
         grantedConnectionIds: sel.connectionIds,
@@ -149,6 +154,7 @@ function world(
     applied,
     seededPreset,
     recordedInheritance,
+    copiedToolApproval,
   };
 }
 
@@ -443,6 +449,29 @@ describe("a sub-agent and its parent record", () => {
         return { id: input.id, name: input.name } as Agent;
       },
     );
+
+    await expect(w.agents.createSubAgent(tester)).rejects.toBeInstanceOf(
+      TRPCError,
+    );
+    expect([...w.stored.keys()]).toEqual(["builder"]);
+  });
+});
+
+describe("a sub-agent's tool approval", () => {
+  // TEST_SCENARIO: the new sub-agent gets its parent's own tool approval, copied from the parent to it and no other Agent, once the Agent exists.
+  it("is copied from its parent", async () => {
+    const w = world();
+    const made = await w.agents.createSubAgent(tester);
+
+    expect(made.ok).toBe(true);
+    const id = made.ok ? made.value.id : "";
+    expect(w.copiedToolApproval).toHaveBeenCalledExactlyOnceWith("builder", id);
+    expect(w.stored.has(id)).toBe(true);
+  });
+
+  // TEST_SCENARIO: a copy that fails would leave a sub-agent that asks less than its parent, so the new Agent is deleted and the create fails.
+  it("that cannot be copied leaves no sub-agent", async () => {
+    const w = world({ toolApprovalFails: true });
 
     await expect(w.agents.createSubAgent(tester)).rejects.toBeInstanceOf(
       TRPCError,

@@ -105,7 +105,7 @@
       "to": "env",
       "label": "ssh env-<name>",
       "sub": "one-way link",
-      "code": "packages/vm-runner/src/link.rs#pub fn accepts("
+      "code": "packages/vm-runner/src/ticket.rs#pub fn check("
     }
   ],
   "legend": [

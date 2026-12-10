@@ -90,6 +90,7 @@ async fn a_port_that_cannot_be_bound_at_adoption_is_published_once_it_can() {
         runtime: None,
         cgroup_dir: None,
         measure_storage: Arc::new(|| None),
+        ticket_key: Arc::new(|| crate::capability::ticket_key(b"test")),
     });
     next.until("m1", "ready", |s| s.ready).await;
     assert!(
@@ -149,6 +150,7 @@ async fn a_restarted_runner_republishes_its_ports() {
             runtime: None,
             cgroup_dir: None,
             measure_storage: Arc::new(|| None),
+            ticket_key: Arc::new(|| crate::capability::ticket_key(b"test")),
         },
         h.fake.clone(),
     )
@@ -235,6 +237,7 @@ async fn a_same_image_restart_does_not_stop_a_running_vm_when_its_port_cannot_be
         runtime: None,
         cgroup_dir: None,
         measure_storage: Arc::new(|| None),
+        ticket_key: Arc::new(|| crate::capability::ticket_key(b"test")),
     });
 
     let mut revised = spec(true);

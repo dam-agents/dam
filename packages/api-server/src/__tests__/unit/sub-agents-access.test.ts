@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: who may do what with a sub-agent, through the real enforcement point over a stored table of parents: an Agent makes, renames and deletes its own sub-agents and nothing else, never itself, its parent, a sibling or another Agent's; a row that names a parent in another account makes nobody a parent; an editor of an Agent is an editor of its sub-agents; and a key that names less than the role allows less.
+// TEST_OVERVIEW: who may do what with a sub-agent, through the real enforcement point over a stored table of parents: an Agent makes, renames and deletes its own sub-agents and nothing else, never itself, its parent, a sibling or another Agent's; it drives its sub-agents' work, and never disables or enables one, nor drives its parent or a sibling; a row that names a parent in another account makes nobody a parent; an editor of an Agent is an editor of its sub-agents; and a key that names less than the role allows less.
 import { TRPCError } from "@trpc/server";
 import {
   accountOfUser,
@@ -175,6 +175,44 @@ describe("what an Agent may do with sub-agents", () => {
   });
 });
 
+describe("what a parent drives in its sub-agent", () => {
+  const drives = [
+    "sessions:manage",
+    "files:manage",
+    "terminal:manage",
+    "lifecycle:manage",
+  ] as const;
+
+  // TEST_SCENARIO: builder gives tester prompts, reads and writes its files, enters it, and starts, stops and restarts it.
+  it("is its sessions, files, machine and lifecycle", async () => {
+    for (const p of drives)
+      expect(await answer(builder, p, on("tester")), p).toBe("allowed");
+  });
+
+  // TEST_SCENARIO: disabling and enabling are a person's: builder sees tester, so it is told no, never not found; the owner and an editor of builder may.
+  it("is never disabling or enabling it", async () => {
+    expect(await answer(builder, "availability:manage", on("tester"))).toBe(
+      "FORBIDDEN",
+    );
+    expect(await answer(ada, "availability:manage", on("tester"))).toBe(
+      "allowed",
+    );
+    expect(await answer(ben, "availability:manage", on("tester"))).toBe(
+      "allowed",
+    );
+  });
+
+  // TEST_SCENARIO: a sub-agent drives nothing in its parent or its sibling, and a parent nothing in another Agent's sub-agent.
+  it("reaches no parent, sibling or other Agent's sub-agent", async () => {
+    const sibling = platformKey("checker");
+    for (const p of drives) {
+      expect(await answer(tester, p, on("builder")), p).not.toBe("allowed");
+      expect(await answer(sibling, p, on("tester")), p).not.toBe("allowed");
+      expect(await answer(builder, p, on("probe")), p).not.toBe("allowed");
+    }
+  });
+});
+
 describe("what a call across Agents reaches for an Agent", () => {
   // TEST_SCENARIO: builder lists Agents. It reaches itself and its two sub-agents, and no other Agent of Ada's.
   it("reaches itself and its own sub-agents", async () => {
@@ -215,7 +253,7 @@ describe("what people may do with sub-agents", () => {
       );
   });
 
-  // TEST_SCENARIO: Ben edits builder. He sees tester, makes a sub-agent under builder and deletes tester, as he does builder's other work. He cannot rename or delete builder itself, open a terminal in tester, or touch a sub-agent of an Agent he does not edit.
+  // TEST_SCENARIO: Ben edits builder. He sees tester, makes a sub-agent under builder and deletes tester, as he does builder's other work. He cannot rename or delete builder itself, control tester's machine, or touch a sub-agent of an Agent he does not edit.
   it("lets an editor of the parent work with its sub-agents, and no further", async () => {
     expect(await answer(ben, "agents:read", on("tester"))).toBe("allowed");
     expect(await answer(ben, "agents:manage", on("builder"))).toBe("allowed");

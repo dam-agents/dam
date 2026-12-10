@@ -519,13 +519,8 @@ pub fn serve(env: Vec<(String, String)>) {
     ring_doorbell();
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the accepting end of the link on a machine that accepts it, which the controller marks with guest::LINK_FROM_ENV, or guest::ENVIRONMENT_OF_ENV alone on an Environment of an older controller. The runner hands each connection the named agent opens to the guest's listener on guest::LINK_ACCEPT_VSOCK_PORT, and each is served by a process of its own, this init's binary started as platform-link (link::session), so no SSH runs inside PID 1 and a failed connection takes nothing else with it. It runs in the part of the launch record's env that link::SESSION_ENV names, with link::LINK_MARK on top. It starts once the image's root and the home are in place, since a command over the link runs in them. A machine that accepts from no one does not listen at all, and one that cannot listen boots without the link and says so.
+// UNIT_BOUNDARY_DESCRIPTION: the accepting end of the link, on every machine alike. Who may open a link into a machine is not the guest's to say and no mark in its env says it: the runner hands the guest's listener on guest::LINK_ACCEPT_VSOCK_PORT only a connection that showed it a ticket from the api-server for this machine, and nothing else reaches that port. Each connection is served by a process of its own, this init's binary started as platform-link (link::session), so no SSH runs inside PID 1 and a failed connection takes nothing else with it. It runs in the part of the launch record's env that link::SESSION_ENV names, with link::LINK_MARK on top. It starts once the image's root and the home are in place, since a command over the link runs in them. A machine that cannot listen boots without the link and says so.
 pub fn serve_link(launch_env: &[(String, String)]) {
-    if !launch_env.iter().any(|(key, value)| {
-        (key == guest::LINK_FROM_ENV || key == guest::ENVIRONMENT_OF_ENV) && !value.is_empty()
-    }) {
-        return;
-    }
     let listener = match vsock_listener(guest::LINK_ACCEPT_VSOCK_PORT) {
         Ok(listener) => listener,
         Err(e) => {

@@ -29,8 +29,7 @@ export interface RunOptions {
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: a sub-agent this driver works in rather than
- * fires once: spawned as a clean slate that runs nothing, entered over the link
- * (`ssh sub-<id>`, `scp`) to put files in and take them out, and given runs, a
+ * fires once: spawned as a clean slate that runs nothing, and given runs, a
  * prompt with its schema or a script, each on the same machine with its files.
  * Without keep it is removed after its first result; with keep it takes runs
  * until its keep expiry, which keep() moves. Its own Environments go with it

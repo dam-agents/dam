@@ -11,7 +11,7 @@ have to be baked too). The Python twin of ``/usr/local/lib/driver-sdk.mjs``:
   with no model turn, and returns its exit code, stdout and stderr byte for
   byte.
 - ``spawn_slate`` starts a clean slate that runs nothing until
-  ``SubAgent.run`` or ``run_script``; enter it meanwhile with ``ssh sub-<id>``.
+  ``SubAgent.run`` or ``run_script``.
   ``sub_agent(id)`` is a handle on one spawned with ``keep``.
 - ``spawn`` and ``spawn_script`` take ``cancel``, a ``threading.Event``: set
   it to stop the sub-agent, which raises ``Stopped``. ``SubAgent.stop`` stops
@@ -430,7 +430,7 @@ def spawn(
     hosts that only the user widens. With ``keep=True`` it outlives its result
     asleep until ``keep_for_ms`` (a day by default), sleeping after
     ``idle_timeout_min`` minutes idle (the install's default otherwise), so it
-    can be entered over ``ssh sub-<id>`` or given more runs (``sub_agent(id)``);
+    can be given more runs (``sub_agent(id)``);
     ``on_spawned`` gets its id at once. Its own Environments go with it when it is removed.
 
     ``ttl_ms`` is a kill deadline, not pacing: the platform removes the
@@ -512,8 +512,7 @@ def spawn(
 
 class SubAgent:
     """A sub-agent this driver works in rather than fires once: spawned by
-    ``spawn_slate`` as a clean slate that runs nothing, entered over the link
-    (``ssh sub-<id>``, ``scp``) to put files in and take them out, and given
+    ``spawn_slate`` as a clean slate that runs nothing, and given
     runs, a prompt with its schema or a script, each on the same machine with
     its files. Without keep it is removed after its first result; with keep it
     takes runs until its keep expiry, which ``keep`` moves. Its own
@@ -617,7 +616,7 @@ class SubAgent:
         return stopped
 
     def wake(self) -> None:
-        """Wake it when it sleeps; ``ssh sub-<id>`` does this itself."""
+        """Wake it when it sleeps; a run does this itself."""
         _request("POST", f"/invocations/{self.id}/wake", {})
 
     def set_egress(self, rules: list[dict[str, Any]]) -> dict[str, Any]:
@@ -655,8 +654,8 @@ def spawn_slate(
     label: str | None = None,
 ) -> SubAgent:
     """Spawn a clean slate: a sub-agent set up as ``spawn`` sets one up that
-    runs nothing until ``SubAgent.run`` or ``run_script``. Enter it meanwhile
-    with ``ssh sub-<id>``. Not kept, it is removed after its first result, or
+    runs nothing until ``SubAgent.run`` or ``run_script``. Not kept, it is
+    removed after its first result, or
     at ``ttl_ms`` if it never runs."""
     body = _target_body(
         harness=harness,

@@ -46,6 +46,7 @@ export const agentRetryWorkspaceInputSchema = z.object({
   kind: z.enum(["workspace-seed", "workspace-command"]),
 });
 export const agentSleepInputSchema = idSchema;
+export const agentLinkTicketInputSchema = idSchema;
 export const agentSetDisabledInputSchema = idSchema.extend({
   disabled: z.boolean(),
 });

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-#MISE description="Test that platform-env reuses the accepted link socket directly for key exchange and binary relay without redialing"
+#MISE description="Test that platform-env shows the runner a fresh link ticket on every dial, and reuses the accepted link socket directly for key exchange and binary relay without redialing"
 #MISE sources=["base/rootfs/usr/local/bin/platform-env", ".mise/tasks/test/platform-env-proxy"]
 #MISE cache.enabled=true
 #MISE outputs=[]
@@ -18,6 +18,29 @@ SCRIPT = os.path.abspath(
         os.path.dirname(__file__), "../../../base/rootfs/usr/local/bin/platform-env"
     )
 )
+
+# A stand-in for the dam CLI: `dam agent link-ticket <id>` prints a ticket that
+# names the id and how many were given so far, and `dam agent wake <id>` records
+# the wake. Every call is appended to DAM_CALLS; DAM_REFUSES makes link-ticket
+# fail with that reason, as the platform's refusal does.
+FAKE_DAM = """#!/usr/bin/env python3
+import os, sys
+
+calls = os.environ["DAM_CALLS"]
+with open(calls, "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+if sys.argv[1:3] == ["agent", "link-ticket"]:
+    if os.environ.get("DAM_REFUSES"):
+        sys.stderr.write("error: " + os.environ["DAM_REFUSES"] + "\\n")
+        sys.exit(4)
+    with open(calls) as f:
+        given = sum(1 for line in f if line.startswith("agent link-ticket"))
+    print(f"ticket-{sys.argv[3]}-{given}")
+elif sys.argv[1:3] == ["agent", "wake"]:
+    print("woke")
+else:
+    sys.exit(2)
+"""
 
 FAKE_SOCAT = """#!/usr/bin/env python3
 import os, select, socket, sys
@@ -128,6 +151,17 @@ def main():
         with open(socat_path, "w") as f:
             f.write(FAKE_SOCAT)
         os.chmod(socat_path, 0o755)
+        dam_path = os.path.join(bindir, "dam")
+        with open(dam_path, "w") as f:
+            f.write(FAKE_DAM)
+        os.chmod(dam_path, 0o755)
+        dam_calls_path = os.path.join(tmp, "dam-calls")
+
+        def dam_calls():
+            if not os.path.exists(dam_calls_path):
+                return []
+            with open(dam_calls_path) as f:
+                return f.read().splitlines()
 
         mcp_calls = []
 
@@ -166,6 +200,7 @@ def main():
 
         # Scenario 1: refused once ("is not running"), woken once, accepted on 2nd dial,
         # key + binary payload relayed on that SAME accepted socket without a 3rd dial.
+        # Each dial shows a ticket of its own for the Environment's id.
         sock_path = os.path.join(tmp, "runner.sock")
         srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         srv.bind(sock_path)
@@ -178,13 +213,13 @@ def main():
         def run_mock_runner():
             c1, _ = srv.accept()
             state["dials"] += 1
-            assert read_line(c1) == b"env-123\n"
+            assert read_line(c1) == b"ticket-env-123-1\n"
             c1.sendall(b"refused env-123 is not running\n")
             c1.close()
 
             c2, _ = srv.accept()
             state["dials"] += 1
-            assert read_line(c2) == b"env-123\n"
+            assert read_line(c2) == b"ticket-env-123-2\n"
             c2.sendall(b"ok\n")
             state["got_key"] = read_line(c2)
             chunks = []
@@ -208,6 +243,8 @@ def main():
             "MOCK_VSOCK_PATH": sock_path,
             "PLATFORM_ENV_SCRIPT": SCRIPT,
             "EXPECT_LINK": "env-demo",
+            "DAM_SERVER": "https://platform.test",
+            "DAM_CALLS": dam_calls_path,
         }
         proc = subprocess.run(
             [sys.executable, "-c", HARNESS, "env-demo"],
@@ -231,9 +268,14 @@ def main():
         assert wakes == [
             ("wake_environment", {"name": "demo"})
         ], f"unexpected wakes: {wakes}"
+        assert dam_calls() == [
+            "agent link-ticket env-123",
+            "agent link-ticket env-123",
+        ], f"unexpected dam calls: {dam_calls()}"
         srv.close()
 
-        # Scenario 2: non-sleeping refusal exits immediately without waking or execing socat.
+        # Scenario 2: a refusal by the runner that is not a sleeping target exits
+        # immediately without waking or execing socat.
         mcp_calls.clear()
         sock_path2 = os.path.join(tmp, "runner2.sock")
         srv2 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -242,8 +284,8 @@ def main():
 
         def run_refuse():
             c, _ = srv2.accept()
-            assert read_line(c) == b"env-123\n"
-            c.sendall(b"refused env-123 does not accept a link from agent\n")
+            assert read_line(c).startswith(b"ticket-env-123-")
+            c.sendall(b"refused the link ticket has expired\n")
             c.close()
 
         t2 = threading.Thread(target=run_refuse, daemon=True)
@@ -257,9 +299,92 @@ def main():
         )
         t2.join(timeout=5)
         assert proc2.returncode == 1
-        assert b"env-123 does not accept a link from agent" in proc2.stderr
+        assert b"the link ticket has expired" in proc2.stderr
         assert [c for c in mcp_calls if c[0] == "wake_environment"] == []
         srv2.close()
+
+        # Scenario 2b: the platform gives no ticket. Its reason is printed and the
+        # runner is never dialed.
+        os.remove(dam_calls_path)
+        sock_path2b = os.path.join(tmp, "runner2b.sock")
+        srv2b = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv2b.bind(sock_path2b)
+        srv2b.listen(2)
+        srv2b.settimeout(0.5)
+        proc2b = subprocess.run(
+            [sys.executable, "-c", HARNESS, "sub-agent-0123456789abcdef"],
+            input=b"",
+            capture_output=True,
+            env={
+                **env,
+                "MOCK_VSOCK_PATH": sock_path2b,
+                "DAM_REFUSES": "not an agent this agent may enter",
+            },
+            timeout=10,
+        )
+        assert proc2b.returncode == 1
+        assert b"not an agent this agent may enter" in proc2b.stderr, proc2b.stderr
+        try:
+            srv2b.accept()
+            raise AssertionError("the runner was dialed without a ticket")
+        except socket.timeout:
+            pass
+        srv2b.close()
+
+        # Scenario 2c: an agent that does not hold the platform's Connection has
+        # no key to ask with: it is told so, and neither the platform nor the
+        # runner is asked.
+        os.remove(dam_calls_path)
+        without = {k: v for k, v in env.items() if k != "DAM_SERVER"}
+        proc2c = subprocess.run(
+            [sys.executable, "-c", HARNESS, "sub-agent-0123456789abcdef"],
+            input=b"",
+            capture_output=True,
+            env={**without, "MOCK_VSOCK_PATH": sock_path2b},
+            timeout=10,
+        )
+        assert proc2c.returncode == 1
+        assert b"does not hold" in proc2c.stderr, proc2c.stderr
+        assert dam_calls() == [], dam_calls()
+
+        # Scenario 2d: a sleeping sub-agent is woken through the dam CLI, by its
+        # agent id, and reached on the next dial with a new ticket.
+        sock_path2d = os.path.join(tmp, "runner2d.sock")
+        srv2d = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv2d.bind(sock_path2d)
+        srv2d.listen(4)
+        sub = "agent-0123456789abcdef"
+
+        def run_sub():
+            c1, _ = srv2d.accept()
+            assert read_line(c1) == f"ticket-{sub}-1\n".encode()
+            c1.sendall(f"refused {sub} is not running\n".encode())
+            c1.close()
+            c2, _ = srv2d.accept()
+            assert read_line(c2) == f"ticket-{sub}-2\n".encode()
+            c2.sendall(b"ok\n")
+            read_line(c2)
+            while c2.recv(65536):
+                pass
+            c2.close()
+
+        t2d = threading.Thread(target=run_sub, daemon=True)
+        t2d.start()
+        proc2d = subprocess.run(
+            [sys.executable, "-c", HARNESS, f"sub-{sub}"],
+            input=b"hello",
+            capture_output=True,
+            env={**env, "MOCK_VSOCK_PATH": sock_path2d, "EXPECT_LINK": f"sub-{sub}"},
+            timeout=10,
+        )
+        t2d.join(timeout=5)
+        assert proc2d.returncode == 0, f"stderr={proc2d.stderr!r}"
+        assert dam_calls() == [
+            f"agent link-ticket {sub}",
+            f"agent wake {sub}",
+            f"agent link-ticket {sub}",
+        ], dam_calls()
+        srv2d.close()
 
         # Scenario 3 (when real socat is on PATH): verify half-close (shut-down) over
         # the accepted fd where the peer waits for client EOF before writing its reply.
@@ -273,7 +398,7 @@ def main():
             def run_real_socat_runner():
                 c, _ = srv3.accept()
                 real_state["dials"] += 1
-                assert read_line(c) == b"env-123\n"
+                assert read_line(c).startswith(b"ticket-env-123-")
                 c.sendall(b"ok\n")
                 real_state["got_key"] = read_line(c)
                 chunks = []
@@ -289,11 +414,17 @@ def main():
 
             t3 = threading.Thread(target=run_real_socat_runner, daemon=True)
             t3.start()
+            realbin = os.path.join(tmp, "realbin")
+            os.makedirs(realbin)
+            shutil.copy(dam_path, os.path.join(realbin, "dam"))
             real_env = {
                 **os.environ,
                 "HOME": home,
+                "PATH": f"{realbin}:{os.environ.get('PATH', '')}",
                 "MOCK_VSOCK_PATH": sock_path3,
                 "PLATFORM_ENV_SCRIPT": SCRIPT,
+                "DAM_SERVER": "https://platform.test",
+                "DAM_CALLS": dam_calls_path,
             }
             proc3 = subprocess.run(
                 [sys.executable, "-c", HARNESS, "env-demo"],
@@ -312,7 +443,7 @@ def main():
 
         mcp_server.shutdown()
         print(
-            "platform-env reuses the accepted link socket for key exchange and binary relay"
+            "platform-env shows a fresh ticket on every dial and reuses the accepted link socket for key exchange and binary relay"
         )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
