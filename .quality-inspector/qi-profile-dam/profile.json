@@ -129,8 +129,16 @@
   ],
   "design": {
     "retired_words": [
-      { "word": "Experiment", "say": "Invocations written from a Driver script; the Driver SDK" },
-      { "word": "Experiments", "say": "Invocations written from a Driver script; the Driver SDK" },
+      { "word": "Experiment", "say": "a sub-agent, driven with the dam CLI" },
+      { "word": "Experiments", "say": "a sub-agent, driven with the dam CLI" },
+      { "word": "Invocation", "say": "sub-agent" },
+      { "word": "Invocations", "say": "sub-agents" },
+      { "word": "temporary agent", "say": "sub-agent" },
+      { "word": "temporary agents", "say": "sub-agents" },
+      { "word": "kept sub-agent", "say": "sub-agent" },
+      { "word": "kept sub-agents", "say": "sub-agents" },
+      { "word": "delegation", "say": "sub-agent" },
+      { "word": "Driver SDK", "say": "the dam CLI" },
       { "word": "your sandbox", "say": "your agent" },
       { "word": "your sandboxes", "say": "your agents" },
       { "word": "Delete sandbox", "say": "Delete agent" },
@@ -139,7 +147,7 @@
       { "word": "Update sandboxes", "say": "Update agents" },
       { "word": "Configure sandbox", "say": "Configure agent" },
       { "word": "Sandbox actions", "say": "Agent actions" },
-      { "word": "temporary sandbox", "say": "temporary agent" }
+      { "word": "temporary sandbox", "say": "sub-agent" }
     ],
     "tokens": { "prefixes": ["--color-", "--text-", "--radius-"], "spacing_step": "--spacing" }
   },

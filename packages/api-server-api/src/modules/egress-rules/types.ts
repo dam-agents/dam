@@ -17,12 +17,10 @@ export type EgressRuleSource =
   | `connection:${string}`
   | "preset:trusted"
   | "preset:all"
-  | typeof CHILD_DRIVER_SOURCE
   | typeof CHILD_INHERITED_SOURCE
   | typeof PLATFORM_ENVIRONMENTS_SOURCE;
 
-// UNIT_BOUNDARY_DESCRIPTION: the sources of a detached child's own rules: those its launching agent set on an open child, and those copied from its parent onto a scoped child at launch.
-export const CHILD_DRIVER_SOURCE = "driver";
+// UNIT_BOUNDARY_DESCRIPTION: the source of a sub-agent's rules copied from its parent's, one host at a time.
 export const CHILD_INHERITED_SOURCE = "inherited";
 
 // UNIT_BOUNDARY_DESCRIPTION: an allow rule with a wildcard host, from any host ("*") to every subdomain of one domain ("*.github.com"): its owner, a person, grants it on an approval; the agent that sets the child's rules never writes it.
@@ -83,8 +81,6 @@ export interface EgressRulesService {
   applyPreset(agentId: string, preset: EgressPreset): Promise<void>;
   platformRule(agentId: string): Promise<PlatformRuleState>;
   restorePlatformRule(agentId: string): Promise<EgressRuleView>;
-  childEgress(agentId: string): Promise<ChildEgressState>;
-  setChildEgress(agentId: string, on: boolean): Promise<ChildEgressState>;
   copy(agentId: string, host: string): Promise<EgressHostCopy>;
 }
 
@@ -99,7 +95,3 @@ export type PlatformRuleState =
   | { state: "active"; host: string }
   | { state: "removed"; host: string }
   | { state: "unavailable" };
-
-// UNIT_BOUNDARY_DESCRIPTION: whether an Agent's sub-agents and Environments may have network access of their own, wider than the Agent's own rules: `on` or `off` (the default, where such a rule waits for the owner's approval), or `unavailable` when the owner lacks the Environments feature, or the Agent is itself a child, whose children follow the toggle of the Agent at the root of its launch chain.
-export type ChildEgressState =
-  { state: "on" } | { state: "off" } | { state: "unavailable" };

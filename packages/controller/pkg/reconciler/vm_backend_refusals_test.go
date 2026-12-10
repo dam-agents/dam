@@ -925,20 +925,17 @@ func deferredResizeOnNode(t *testing.T, stepped bool) (context.Context, *AgentRe
 	return ctx, r, node, agent
 }
 
-// TEST_SCENARIO: a sweepable Invocation target parked for room keeps asking to run after its activity expires, whether the wait reads on Ready or only on the machine's condition, so its reconcile never publishes it hibernated for the Agent Sweep to delete; a parked Agent that is not sweepable, and a parked target someone stopped, hibernate as before.
-func TestAParkedInvocationTargetKeepsWaitingForRoom(t *testing.T) {
+// TEST_SCENARIO: an Agent parked for room whose activity expired stops asking to run, whether the wait reads on Ready or only on the machine's condition, and whether or not someone stopped it: a wait for room keeps no machine asked for.
+func TestAParkedAgentStopsAskingToRunOnceIdle(t *testing.T) {
 	stale := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
 	for _, tc := range []struct {
 		name        string
 		annotations map[string]string
 		onMachine   bool
-		waits       bool
 	}{
-		{"sweepable", map[string]string{annSweepable: "true"}, false, true},
-		{"not sweepable", map[string]string{}, false, false},
-		{"sweepable and stopped", map[string]string{annSweepable: "true", annStopRequested: stale}, false, false},
-		{"sweepable, waiting for the node's grant", map[string]string{annSweepable: "true"}, true, true},
-		{"not sweepable, waiting for the node's grant", map[string]string{}, true, false},
+		{"parked on Ready", map[string]string{}, false},
+		{"parked and stopped", map[string]string{annStopRequested: stale}, false},
+		{"waiting for the node's grant", map[string]string{}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			agent := vmAgentCR()
@@ -958,11 +955,7 @@ func TestAParkedInvocationTargetKeepsWaitingForRoom(t *testing.T) {
 
 			require.NoError(t, r.Reconcile(context.Background(), agent))
 
-			assert.Equal(t, tc.waits, node.spec("my-agent").Running, "a waiting target asks the runner to start it")
-			if !tc.waits {
-				return
-			}
-			assert.NotEqual(t, apiv1.ReasonHibernated, readyCondition(t, r, "my-agent").Reason)
+			assert.False(t, node.spec("my-agent").Running, "an idle parked Agent does not ask the runner to start it")
 		})
 	}
 }

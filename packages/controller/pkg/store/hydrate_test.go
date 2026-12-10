@@ -43,18 +43,15 @@ func testRow(t *testing.T) agentRow {
 		NestedVirtualization:  true,
 		RequireConnectionAddr: true,
 		WebSearchControl:      true,
-		TelemetryAttribution:  ptr("root"),
 		CPULimit:              "2",
 		MemoryLimit:           "4Gi",
 		DiskSize:              ptr("30Gi"),
-		Sweepable:             true,
 		Generation:            7,
 		CreatedAt:             time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC),
 		SignalVersion:         11,
 		LastActivityAt:        at(t, "2026-10-24T05:00:00.5Z"),
 		LastActivityToken:     ptr("aaaaaaaa-1111-1111-1111-111111111111"),
 		SessionPinned:         true,
-		InvocationPinned:      true,
 		StopRequestedAt:       at(t, "2026-10-24T05:01:00Z"),
 		DisabledAt:            at(t, "2026-10-24T05:02:00Z"),
 		RollRev:               "rev-1",
@@ -95,17 +92,15 @@ func TestHydrateCarriesEveryFieldTheControllerReads(t *testing.T) {
 	}
 	annotations := agent.GetAnnotations()
 	for key, want := range map[string]string{
-		apiv1.AnnLastActivity:      "2026-10-24T05:00:00.5Z",
-		apiv1.AnnActiveSession:     "true",
-		apiv1.AnnInvocationsActive: "true",
-		apiv1.AnnStopRequested:     "2026-10-24T05:01:00Z",
-		apiv1.AnnDisabled:          "2026-10-24T05:02:00Z",
-		apiv1.AnnRollRev:           "rev-1",
-		apiv1.AnnSweepable:         "true",
-		apiv1.AnnMachineUp:         "2026-10-24T04:00:00Z",
-		apiv1.AnnMemoryWaitUntil:   "2026-10-24T05:03:00Z",
-		apiv1.AnnRunnerOOMKill:     "kill-1@2026-10-24T04:59:00Z",
-		apiv1.AnnRunnerOOMDone:     "kill-1@2026-10-24T04:59:00Z",
+		apiv1.AnnLastActivity:    "2026-10-24T05:00:00.5Z",
+		apiv1.AnnActiveSession:   "true",
+		apiv1.AnnStopRequested:   "2026-10-24T05:01:00Z",
+		apiv1.AnnDisabled:        "2026-10-24T05:02:00Z",
+		apiv1.AnnRollRev:         "rev-1",
+		apiv1.AnnMachineUp:       "2026-10-24T04:00:00Z",
+		apiv1.AnnMemoryWaitUntil: "2026-10-24T05:03:00Z",
+		apiv1.AnnRunnerOOMKill:   "kill-1@2026-10-24T04:59:00Z",
+		apiv1.AnnRunnerOOMDone:   "kill-1@2026-10-24T04:59:00Z",
 	} {
 		if annotations[key] != want {
 			t.Fatalf("%s = %q, want %q", key, annotations[key], want)
@@ -117,8 +112,7 @@ func TestHydrateCarriesEveryFieldTheControllerReads(t *testing.T) {
 		spec["requireConnectionAddress"] != true ||
 		spec["webSearchControl"] != true ||
 		spec["storageSize"] != "30Gi" ||
-		spec["environmentOf"] != "parent" ||
-		spec["telemetryAttributionId"] != "root" {
+		spec["environmentOf"] != "parent" {
 		t.Fatalf("spec = %v", spec)
 	}
 	limits := spec["resources"].(map[string]any)["limits"].(map[string]any)

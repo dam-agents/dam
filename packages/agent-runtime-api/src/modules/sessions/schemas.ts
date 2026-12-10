@@ -113,10 +113,6 @@ export const setSessionTitleInputSchema = z.union([
   z.object({ ref: z.string().min(1), title: sessionTitleSchema.nullable() }),
 ]);
 
-export const sessionSettingsInputSchema = z.object({
-  ref: z.string().min(1),
-});
-
 export const sessionByRefInputSchema = z.object({ ref: z.string().min(1) });
 
 const SESSION_HISTORY_TAIL_MAX = 10_000;
@@ -129,21 +125,6 @@ export const sessionHistoryInputSchema = z.object({
 export const sessionHistorySchema = z.object({
   frames: z.array(z.string()),
   truncated: z.boolean(),
-});
-
-export const delegationIdSchema = z.string().regex(/^agent-[a-z0-9]+$/);
-
-export const delegationFramesInputSchema = z.object({
-  invocationId: delegationIdSchema,
-});
-
-export const storeDelegationFramesInputSchema = z.object({
-  invocationId: delegationIdSchema,
-  frames: z.array(z.string()),
-});
-
-export const delegationFramesSchema = z.object({
-  frames: z.array(z.string()),
 });
 
 export const sessionNoticeSchema = z.object({

@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: The owning agent's Environment tools take each endpoint's readiness path, at create and at update, and never decide who may open an Environment: `access`, which an agent passed before only people decided, is refused at create and at update with a message that says a person shares it in the app, and nothing is created or changed; without it the tools work as before, and the list says how many people may open each, never who. An `idle_timeout` reaches create and update as whole minutes, or "never", and its description names the install's own default and maximum; `expires` takes "never" too.
+// TEST_OVERVIEW: The Environment tools of the parent take each endpoint's readiness path, at create and at update, and never decide who may open an Environment: `access`, which an agent passed before only people decided, is refused at create and at update with a message that says a person shares it in the app, and nothing is created or changed; without it the tools work as before, and the list says how many people may open each, never who. An `idle_timeout` reaches create and update as whole minutes, or "never", and its description names the install's own default and maximum; `expires` takes "never" too. Neither tool offers a network option: an Environment's network is its own rules, so create has no `egress` and update no `egress_rules`, and create's `connections` takes "none" or a list of ids.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -214,5 +214,78 @@ describe("an Environment's idle timeout, from the agent's tools", () => {
       expect(description).toMatch(/Default 45 minutes/);
       expect(description).toMatch(/at most 600 minutes/);
     }
+  });
+});
+
+describe("an Environment's network and connections, from the agent's tools", () => {
+  // TEST_SCENARIO: an Environment's network is its own rules, which its parent copies host by host like for any sub-agent, so neither tool offers a network option: create_environment has no `egress` and update_environment no `egress_rules`, and `connections` is the only grant create takes.
+  it("offers no network option at create or update", async () => {
+    const { mcp } = await tools();
+
+    const { tools: listed } = await mcp.listTools();
+    const propertiesOf = (name: string) =>
+      Object.keys(
+        (
+          listed.find((t) => t.name === name)!.inputSchema as {
+            properties: Record<string, unknown>;
+          }
+        ).properties,
+      );
+    expect(propertiesOf("create_environment")).toContain("connections");
+    expect(propertiesOf("create_environment")).not.toContain("egress");
+    expect(propertiesOf("update_environment")).not.toContain("egress_rules");
+    expect(propertiesOf("update_environment")).not.toContain("connections");
+  });
+
+  // TEST_SCENARIO: an agent that still sends `egress` at create, or `egress_rules` at update, reaches the service with neither: the create is the Environment alone, and the update carries only the change it named.
+  it("passes no network option to the service", async () => {
+    const { call, environments } = await tools();
+
+    const created = await call("create_environment", {
+      name: "pr-1",
+      endpoints,
+      egress: "open",
+    });
+    await call("update_environment", {
+      name: "pr-1",
+      expires: "never",
+      egress_rules: [{ host: "pypi.org", verdict: "allow" }],
+    });
+
+    expect(environments.create).toHaveBeenCalledWith({
+      name: "pr-1",
+      endpoints,
+    });
+    expect(JSON.parse(created.text)).toEqual(view);
+    expect(environments.update).toHaveBeenCalledWith("pr-1", {
+      expiresAt: "never",
+    });
+  });
+
+  // TEST_SCENARIO: `connections` takes "none" or a list of ids, and passes either on as given; "parent", which kept an Environment in step with its parent's connections, is refused before the service sees it.
+  it("takes none or a list of ids as its connections", async () => {
+    const { call, environments } = await tools();
+
+    await call("create_environment", {
+      name: "pr-1",
+      endpoints,
+      connections: "none",
+    });
+    await call("create_environment", {
+      name: "pr-2",
+      endpoints,
+      connections: ["conn-a", "conn-b"],
+    });
+    const parent = await call("create_environment", {
+      name: "pr-3",
+      endpoints,
+      connections: "parent",
+    });
+
+    expect(environments.create.mock.calls).toEqual([
+      [{ name: "pr-1", endpoints, connections: "none" }],
+      [{ name: "pr-2", endpoints, connections: ["conn-a", "conn-b"] }],
+    ]);
+    expect(parent.isError).toBe(true);
   });
 });

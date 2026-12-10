@@ -93,7 +93,6 @@ function makeService(
   const lockKeys: string[] = [];
   const svc = createConnectionsService({
     signedIn: true,
-    launchParentOf: async () => null,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),

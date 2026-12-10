@@ -1,17 +1,21 @@
 import {
-  Add,
   ArrowLeft,
   ArrowRight,
   Close,
   ErrorFilled,
   Renew,
+  Restart,
+  TrashCan,
 } from "@carbon/icons-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { DockedPanelHeader } from "@/components/docked-panel-header";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { RowActionsMenu } from "@/components/ui/row-actions-menu";
 import { Spinner } from "@/components/ui/spinner";
@@ -26,7 +30,7 @@ import { SidePanelCloseButton } from "../../sessions/components/side-panel-close
 import { useBrowserControl } from "../hooks/use-browser-control.js";
 import { addressUrl } from "../lib/address.js";
 import { browserLinkLabel } from "../lib/browser-link.js";
-import { showsTabBar } from "../lib/tabs.js";
+import { CLEAR_DATA_CONFIRM } from "../lib/clear-data.js";
 import { BrowserTabBar } from "./browser-tab-bar.js";
 import { StreamView } from "./stream-view.js";
 
@@ -41,6 +45,7 @@ interface Props {
 export function DockedBrowserPanel({ agentId, agentName }: Props) {
   const showConfirm = useStore((s) => s.showConfirm);
   const closeBrowser = useStore((s) => s.setOpenBrowser);
+  const openAgentSettings = useStore((s) => s.openAgentSettings);
   const openRequestId = useStore((s) => s.browserOpenRequest?.id);
   const takeOpenRequest = useStore((s) => s.takeBrowserOpenRequest);
   const screenRef = useRef<HTMLIFrameElement>(null);
@@ -70,6 +75,11 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
   }
 
   const shownUrl = stream.page.url === "about:blank" ? "" : stream.page.url;
+  const setActiveUrl = useStore((s) => s.setBrowserActiveUrl);
+  useEffect(() => {
+    setActiveUrl(shownUrl || null);
+    return () => setActiveUrl(null);
+  }, [shownUrl, setActiveUrl]);
   useEffect(() => {
     if (!editing) setAddress(shownUrl);
   }, [shownUrl, editing]);
@@ -78,11 +88,11 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
   }, [editing]);
   const showsHost = !editing && shownUrl !== "";
 
-  const { navigate } = stream;
+  const { show } = stream;
   useEffect(() => {
     const request = takeOpenRequest();
-    if (request) navigate(request.url);
-  }, [openRequestId, takeOpenRequest, navigate]);
+    if (request) show(request.url, request.reload);
+  }, [openRequestId, takeOpenRequest, show]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -101,16 +111,36 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
 
   const clearData = async () => {
     const ok = await showConfirm(
-      "Sign-ins, cookies and site data stored in this agent's browser are deleted.",
-      "Clear browser data?",
-      { kind: "destructive", confirmLabel: "Clear data" },
+      CLEAR_DATA_CONFIRM.message,
+      CLEAR_DATA_CONFIRM.title,
+      CLEAR_DATA_CONFIRM.options,
     );
     if (ok) stream.clearData();
   };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <DockedPanelHeader className="relative px-3">
+      <DockedPanelHeader className="gap-1 px-2">
+        <BrowserTabBar
+          tabs={stream.tabs ?? []}
+          activeTab={stream.activeTab}
+          onSelect={stream.selectTab}
+          onClose={stream.closeTab}
+          onNewTab={openTab}
+        />
+        <RowActionsMenu label="Browser actions" horizontal>
+          <DropdownMenuItem onSelect={restartBrowser}>
+            <Restart size={16} /> Restart browser
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem tone="danger" onSelect={() => void clearData()}>
+            <TrashCan size={16} /> Clear browser data
+          </DropdownMenuItem>
+        </RowActionsMenu>
+        <SidePanelCloseButton onClose={() => closeBrowser(null)} />
+      </DockedPanelHeader>
+
+      <div className="relative flex h-11 shrink-0 items-center gap-1 border-b border-border px-2">
         <Button
           variant="ghost"
           size="icon-sm"
@@ -175,40 +205,13 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
             {stream.page.loading ? <Close size={14} /> : <Renew size={14} />}
           </Button>
         </form>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="New tab"
-          tooltip="New tab"
-          onClick={openTab}
-        >
-          <Add size={16} />
-        </Button>
-        <RowActionsMenu label="Browser actions">
-          <DropdownMenuItem onSelect={restartBrowser}>
-            Restart browser
-          </DropdownMenuItem>
-          <DropdownMenuItem tone="danger" onSelect={() => void clearData()}>
-            Clear browser data
-          </DropdownMenuItem>
-        </RowActionsMenu>
-        <SidePanelCloseButton onClose={() => closeBrowser(null)} />
         {stream.page.loading && (
           <span
             aria-hidden
             className="absolute inset-x-0 -bottom-px h-0.5 animate-pulse bg-accent"
           />
         )}
-      </DockedPanelHeader>
-
-      {showsTabBar(stream.tabs) && (
-        <BrowserTabBar
-          tabs={stream.tabs}
-          activeTab={stream.activeTab}
-          onSelect={stream.selectTab}
-          onClose={stream.closeTab}
-        />
-      )}
+      </div>
 
       {!noticeSeen && (
         <Callout
@@ -218,7 +221,14 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
         >
           <span className="flex-1">
             Sign-ins made here are stored in this agent, and the agent can use
-            them. Clear them any time from the browser menu.
+            them. Clear them any time from the{" "}
+            <button
+              type="button"
+              className="underline underline-offset-2 hover:text-foreground"
+              onClick={() => openAgentSettings(agentId, "browser")}
+            >
+              Agent Settings
+            </button>
           </span>
           <Button
             variant="ghost"
@@ -264,7 +274,7 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
         )}
         {stream.connection === "live" && stream.browser.state === "failed" && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background/80 px-6 text-center">
-            <ErrorFilled size={24} className="text-danger" />
+            <Spinner size={18} />
             <p className="text-sm text-muted-foreground">
               {stream.browser.message ?? "The agent's browser did not start."}{" "}
               Retrying…
@@ -283,10 +293,10 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
           </div>
         )}
         {stream.connection === "disconnected" && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background/80 text-center">
-            <ErrorFilled size={24} className="text-danger" />
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background/80 px-6 text-center">
+            <Spinner size={18} />
             <p className="text-sm text-muted-foreground">
-              The connection to the agent's browser closed. Retrying…
+              The connection to the agent's browser closed. Reconnecting…
             </p>
             <Button variant="outline" onClick={stream.reconnect}>
               Reconnect

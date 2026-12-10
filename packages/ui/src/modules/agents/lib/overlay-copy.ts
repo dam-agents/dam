@@ -4,7 +4,7 @@ import type { AgentView } from "../../../types.js";
 import type { AgentDisplayState } from "../utils/agent-resolver.js";
 import { workspaceFailureSentence } from "./workspace-failure.js";
 
-export const VM_MEMORY_FULL =
+const VM_MEMORY_FULL =
   "Your VM agents' memory is full. It starts once room frees up — or delete an agent you no longer use.";
 const OVERLAY_DESCRIPTION: Record<AgentDisplayState, string> = {
   running: "",

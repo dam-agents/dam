@@ -30,9 +30,6 @@ export const eventKind = z.enum([
   "initialization",
   "harness-config",
   "satellite-outcome",
-  "sub-agent-outcome",
-  "invocation-script",
-  "invocation-cancel",
   "session-message",
   "session-defaults",
   "startup-items",
@@ -162,14 +159,6 @@ export const contribution = z.discriminatedUnion("kind", [
 export type Contribution = z.infer<typeof contribution>;
 
 export const SESSION_REF_HEADER = "x-platform-session-ref";
-/**
- * UNIT_BOUNDARY_DESCRIPTION: the field the api-server sets in the answer to
- * an accepted report_result, which the target's runtime reads in the tool
- * output to learn its run has a result. The answer to an accepted ask_owner
- * carries it too: that run has ended as well, on a question for its owner,
- * and its turn ending without a result is no failure.
- */
-export const RESULT_ACCEPTED_FIELD = "invocationResultAccepted";
 export const PLATFORM_MCP_ENTRY_NAME = "platform-outbound";
 
 export const onceOriginMode = z.enum(["continue", "report"]);
@@ -187,8 +176,6 @@ export const triggerEventPayload = z.object({
   task: z.string().min(1),
   sessionMode: z.enum(["continuous", "fresh"]).optional(),
   once: z.literal(true).optional(),
-  invocation: z.literal(true).optional(),
-  invocationSession: z.string().min(1).optional(),
   origin: onceOrigin.optional(),
   harness: z.string().min(1).optional(),
   provider: z.string().min(1).optional(),
@@ -416,61 +403,6 @@ export const satelliteOutcomeEvent = z.object({
   payload: satelliteOutcomeEventPayload,
 });
 
-export const subAgentOutcomeEventPayload = z.object({
-  task: z.string().min(1),
-  ids: z.array(z.string().min(1)).min(1),
-  ...outcomePair,
-});
-export type SubAgentOutcomeEventPayload = z.infer<
-  typeof subAgentOutcomeEventPayload
->;
-
-export const subAgentOutcomeEvent = z.object({
-  id: z.string().min(1),
-  kind: z.literal("sub-agent-outcome"),
-  version: z.number().int().nonnegative(),
-  expiresAt: z.string().datetime({ offset: true }),
-  payload: subAgentOutcomeEventPayload,
-});
-
-export const invocationScriptEventPayload = z.object({
-  command: z.string().min(1),
-  deadline: z.string().datetime({ offset: true }),
-  reportBy: z.string().datetime({ offset: true }),
-});
-export type InvocationScriptEventPayload = z.infer<
-  typeof invocationScriptEventPayload
->;
-
-export const invocationScriptEvent = z.object({
-  id: z.string().min(1),
-  kind: z.literal("invocation-script"),
-  version: z.number().int().nonnegative(),
-  expiresAt: z.string().datetime({ offset: true }),
-  payload: invocationScriptEventPayload,
-});
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: ends one run of a sub-agent that may still be
- * working after the platform failed it: the turn of the session that run
- * started or continued is cancelled, or its script is killed. Other runs in
- * the machine go on.
- */
-export const invocationCancelEventPayload = z.object({
-  run: z.string().min(1),
-});
-export type InvocationCancelEventPayload = z.infer<
-  typeof invocationCancelEventPayload
->;
-
-export const invocationCancelEvent = z.object({
-  id: z.string().min(1),
-  kind: z.literal("invocation-cancel"),
-  version: z.number().int().nonnegative(),
-  expiresAt: z.string().datetime({ offset: true }),
-  payload: invocationCancelEventPayload,
-});
-
 /**
  * UNIT_BOUNDARY_DESCRIPTION: a message one of the agent's Sessions sends into
  * another of its Sessions through the send_session_message tool. `from` names
@@ -525,9 +457,6 @@ export const event = z.discriminatedUnion("kind", [
   initializationEvent,
   harnessConfigEvent,
   satelliteOutcomeEvent,
-  subAgentOutcomeEvent,
-  invocationScriptEvent,
-  invocationCancelEvent,
   sessionMessageEvent,
   sessionDefaultsEvent,
   startupItemsEvent,

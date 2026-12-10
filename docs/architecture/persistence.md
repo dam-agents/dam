@@ -37,7 +37,7 @@ What Postgres holds, by the page that owns it:
 - public agent profiles: [public-agent-page](public-agent-page.md);
 - the attention record and session pins: [home-feed](home-feed.md), [sidebar](sidebar.md#pins);
 - knowledge-base shares: [knowledge-bases](knowledge-bases.md);
-- delegation records, child inheritance and child egress grants: [invocations](invocations.md);
+- each sub-agent's parent, an Environment's included: [sub-agents](sub-agents.md), [environments](environments.md);
 - the spend ledger, limits, Spend Ceilings and model prices: [spend-limits](spend-limits.md).
 
 A Slack bot token lives in a platform-owned Kubernetes Secret only the api-server reads, not in Postgres.
@@ -75,7 +75,7 @@ For the same reason, schedules live in Postgres and templates are read-only Conf
 
 ### The object store
 
-The object store holds bulk binary data whose size, not queryability, is the point: artifact-library content ([artifact-library](artifact-library.md)), published knowledge-base snapshots ([knowledge-bases](knowledge-bases.md)) and a script sub-agent's output ([invocations](invocations.md)).
+The object store holds bulk binary data whose size, not queryability, is the point: artifact-library content ([artifact-library](artifact-library.md)) and published knowledge-base snapshots ([knowledge-bases](knowledge-bases.md)).
 Postgres holds each blob's reference, and the store holds no queryable state.
 
 The store is any S3-compatible endpoint.
@@ -120,10 +120,10 @@ The root outside the home is replaced when an image of another root generation a
 
 - **Restarts, hibernation and wakes** of a machine, the api-server or the controller lose nothing on any of the three.
 - **Deleting an Agent** deletes its Agent Store rows, which cascade from its definition row, and the controller removes its Machine Disk.
-- The api-server also runs one cleanup per kind of agent-scoped record: it deletes rows, cancels queued fires, revokes shares and fails running Invocations.
+- The api-server also runs one cleanup per kind of agent-scoped record: it deletes rows, cancels queued fires and revokes shares.
 - A periodic sweep finds records whose Agent no longer exists and runs the same cleanups, so a half-done deletion ends in the same state.
 - **Kept after a delete, on purpose:** library artifacts, the activity log, the soft-deleted usage row, the session directory and the spend ledger.
-- The Agent's knowledge-base snapshots and its script sub-agents' output are purged from the object store.
+- The Agent's knowledge-base snapshots are purged from the object store.
 - An Agent on a private image has its own image-pull Secret, which the api-server writes at create and removes on delete ([security-and-credentials](security-and-credentials.md)).
 - **Sessions** are files on the Machine Disk, so they go with it.
 

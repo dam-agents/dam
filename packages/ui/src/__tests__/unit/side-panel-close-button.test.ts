@@ -117,7 +117,7 @@ it("closes approvals by default", () => {
   expect(store.current.getState().approvalsOpen).toBe(false);
 });
 
-// TEST_SCENARIO: A panel with its own way to close, such as a delegation, which clears what it shows, keeps it behind the X.
+// TEST_SCENARIO: A panel with its own way to close, such as the browser, which clears what it shows, keeps it behind the X.
 it("runs the panel's own close when it brings one", () => {
   let closed = false;
   closeButton(
@@ -130,7 +130,7 @@ it("runs the panel's own close when it brings one", () => {
   expect(closed).toBe(true);
 });
 
-// TEST_SCENARIO: Where clearing the side-panel tab closes nothing, such as the classic chat's sections, a section header shows no X; a panel that brings its own close, such as a delegation, keeps it.
+// TEST_SCENARIO: Where clearing the side-panel tab closes nothing, such as the classic chat's sections, a section header shows no X; a panel that brings its own close, such as the browser, keeps it.
 it.each([
   ["a section header", {}, false],
   ["a panel with its own close", { onClose: () => {} }, true],
@@ -149,7 +149,7 @@ it.each([
   expect(html.includes('data-testid="side-panel-close"')).toBe(shown);
 });
 
-// TEST_SCENARIO: With no rail around the panel, as in the classic chat, focus goes to the top bar's open tab, or to the main region when no tab is open, such as for a delegation.
+// TEST_SCENARIO: With no rail around the panel, as in the classic chat, focus goes to the top bar's open tab, or to the main region when no tab is open.
 it.each([
   ["the top bar's open tab", true, "top-bar-tab"],
   ["the main region", false, "main"],

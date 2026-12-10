@@ -1069,10 +1069,10 @@ func (g gatewayChoices) applyTo(chains []envoyHostChain) {
 	}
 }
 
-func BuildEnvoyBootstrapConfigMap(instanceName, attributionID string, cfg *config.Config, ownerRef metav1.OwnerReference, secrets []corev1.Secret, l7Hosts []string, choices gatewayChoices) (*corev1.ConfigMap, error) {
+func BuildEnvoyBootstrapConfigMap(instanceName string, cfg *config.Config, ownerRef metav1.OwnerReference, secrets []corev1.Secret, l7Hosts []string, choices gatewayChoices) (*corev1.ConfigMap, error) {
 	chains := chainsFromSecrets(secrets, l7Hosts)
 	choices.applyTo(chains)
-	yaml, err := renderEnvoyBootstrap(instanceName, attributionID, cfg, chains, true)
+	yaml, err := renderEnvoyBootstrap(instanceName, cfg, chains, true)
 	if err != nil {
 		return nil, err
 	}

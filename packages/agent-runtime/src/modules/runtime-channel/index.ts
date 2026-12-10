@@ -3,14 +3,9 @@ export { createArtifactTouchReporter } from "./artifact-touch-reporter.js";
 export { createToolApprovalReporter } from "./tool-approval-reporter.js";
 export { createHarnessClient, type HarnessClient } from "./harness-client.js";
 export {
-  createInvocationWatch,
-  type InvocationWatch,
-} from "./services/invocation-watch.js";
-export {
   createScheduleRunReport,
   type ScheduleRunReport,
 } from "./services/schedule-run-report.js";
-export { createSubAgentsRunning } from "./infrastructure/sub-agents-running.js";
 export {
   loadManifest,
   harnessConfigBindingOf,
@@ -22,7 +17,6 @@ export {
 } from "./manifest.js";
 
 export { createEnvPlugin } from "./drivers/env-plugin.js";
-export { createInvocationScriptPlugin } from "./drivers/invocation-script-plugin.js";
 export { readCurrentValues } from "./drivers/harness-config-plugin.js";
 export {
   createEnvStateStore,

@@ -69,7 +69,6 @@ function setup(connections: ConnectionView[] = [provider]) {
       updateIdentity: vi.fn(),
       unlockedCharacters: vi.fn(),
       runtimeFleet: vi.fn(),
-      kept: vi.fn(),
     }),
   });
 

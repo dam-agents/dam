@@ -52,7 +52,6 @@ export type SettledVerdict =
       reason: "hold-resolved";
       singleUse: boolean;
     }
-  | { verdict: "deny"; reason: "hold-withdrawn" }
   | { verdict: "deny"; reason: "hold-abandoned" }
   | { verdict: "deny"; reason: "hold-released" }
   | { verdict: "deny"; reason: "hold-expired"; flipped: boolean };
@@ -100,7 +99,7 @@ function releaseOf(raw: string): TurnRelease | null {
   }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: waits on a held request's approval until a verdict resolves it or the hold expires. `singleUse` says the answer was one use of an approval, so at most one request may go out with it. A verdict wakes it on the approval's channel; a poll every fifteen seconds covers a missed wake. The wait ends at `expiresAt` when given, else after the hold window; when the timer fires, a request that owns its approval reads the row again and waits on when the row's expiry moved, because a request of an addressed Slack turn that joined it raised it; otherwise it expires the request, but only when the row's expiry has passed, so a late verdict finds it expired. A call that waits on a request it does not own (a child's rule its driver asked for) leaves the request open for the owner, and gives up when the request is withdrawn or gone. When `signal` aborts, the client that sent the held request has gone away: the wait ends at once and leaves the request as it is, pending for the owner and for an identical retry to join. With `release`, a "Don't wait" press of the agent's Slack turn ends the wait the same way, when the wait began after that turn did and, for a request that names a Session, the turn ran on it. The press reaches the wait as a message, and the wait also reads the kept releases once it subscribed and at each poll, so a press it missed still ends it; a kept release counts only for a wait whose hold was decided before the release was kept (`decidedAt`, else the wait's start), so it never ends a later wait, such as one of another thread or of a person who wrote again. With `tracked` and a waiter count, the wait is counted while it lasts, and `ApprovalWaitChanged` says when the first wait starts and when the last one ends without a verdict.
+// UNIT_BOUNDARY_DESCRIPTION: waits on a held request's approval until a verdict resolves it or the hold expires. `singleUse` says the answer was one use of an approval, so at most one request may go out with it. A verdict wakes it on the approval's channel; a poll every fifteen seconds covers a missed wake. The wait ends at `expiresAt` when given, else after the hold window; when the timer fires, a request that owns its approval reads the row again and waits on when the row's expiry moved, because a request of an addressed Slack turn that joined it raised it; otherwise it expires the request, but only when the row's expiry has passed, so a late verdict finds it expired. When `signal` aborts, the client that sent the held request has gone away: the wait ends at once and leaves the request as it is, pending for the owner and for an identical retry to join. With `release`, a "Don't wait" press of the agent's Slack turn ends the wait the same way, when the wait began after that turn did and, for a request that names a Session, the turn ran on it. The press reaches the wait as a message, and the wait also reads the kept releases once it subscribed and at each poll, so a press it missed still ends it; a kept release counts only for a wait whose hold was decided before the release was kept (`decidedAt`, else the wait's start), so it never ends a later wait, such as one of another thread or of a person who wrote again. With `tracked` and a waiter count, the wait is counted while it lasts, and `ApprovalWaitChanged` says when the first wait starts and when the last one ends without a verdict.
 export async function waitForVerdict(
   deps: {
     repo: Pick<ApprovalsRepository, "getPending" | "expirePending">;
@@ -111,13 +110,11 @@ export async function waitForVerdict(
   },
   id: string,
   {
-    ownsRequest = true,
     signal,
     expiresAt,
     release,
     tracked,
   }: {
-    ownsRequest?: boolean;
     signal?: AbortSignal;
     expiresAt?: Date;
     release?: {
@@ -174,8 +171,6 @@ export async function waitForVerdict(
         return undefined;
       });
       if (row === undefined) return;
-      if (!ownsRequest && (!row || row.status === "expired"))
-        return settle({ verdict: "deny", reason: "hold-withdrawn" });
       if (!row || row.status !== "resolved") return;
       settle(resolvedOutcome(row));
     };
@@ -232,12 +227,6 @@ export async function waitForVerdict(
       timeout.unref();
     };
     const timeUp = async () => {
-      if (!ownsRequest)
-        return settle({
-          verdict: "deny",
-          reason: "hold-expired",
-          flipped: false,
-        });
       const row = await deps.repo.getPending(id).catch(() => null);
       const left = row ? row.expiresAt.getTime() - Date.now() : 0;
       if (row?.status === "pending" && left > 0) return arm(left);

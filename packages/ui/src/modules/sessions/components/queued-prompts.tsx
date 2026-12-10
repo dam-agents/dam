@@ -73,6 +73,30 @@ function pendingMessage(message: Message): Message {
   };
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: A prompt with nothing ahead of it waits only for
+ * the agent to start it, so it is drawn as the sender saw it when sending: a
+ * sent message, with nothing to edit or send now.
+ */
+function StartingPrompt({
+  message,
+  onFileClick,
+}: {
+  message: Message;
+  onFileClick: (path: string) => void;
+}) {
+  return (
+    <ChatMessage
+      message={message}
+      isLast={false}
+      hasPendingPermission={false}
+      onRetry={noop}
+      onFileClick={onFileClick}
+      onDelete={noop}
+    />
+  );
+}
+
 function QueuedPromptItem({
   item,
   message,
@@ -244,14 +268,22 @@ export function QueuedPrompts({
           item.starting !== true ||
           (item.promptId !== null && !inConversation.has(item.promptId)),
       )
-      .map((item, i) => (
-        <QueuedPromptItem
-          key={item.promptId ?? `queued-${String(i)}`}
-          item={item}
-          message={queuedMessage(item, i)}
-          onFileClick={onFileClick}
-        />
-      )),
+      .map((item, i) =>
+        item.starting === true ? (
+          <StartingPrompt
+            key={item.promptId ?? `queued-${String(i)}`}
+            message={{ ...queuedMessage(item, i), queued: false }}
+            onFileClick={onFileClick}
+          />
+        ) : (
+          <QueuedPromptItem
+            key={item.promptId ?? `queued-${String(i)}`}
+            item={item}
+            message={queuedMessage(item, i)}
+            onFileClick={onFileClick}
+          />
+        ),
+      ),
     ...pending.map((m) => (
       <QueuedPromptItem
         key={m.id}

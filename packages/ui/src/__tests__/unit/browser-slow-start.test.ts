@@ -23,6 +23,7 @@ vi.mock("../../store.js", () => ({
       showConfirm: vi.fn(),
       browserOpenRequest: null,
       takeBrowserOpenRequest: () => null,
+      setBrowserActiveUrl: () => undefined,
     }),
 }));
 

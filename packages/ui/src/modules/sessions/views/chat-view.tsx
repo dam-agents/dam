@@ -34,6 +34,7 @@ import { useA2uiConversation } from "../../a2ui/hooks/use-a2ui-conversation.js";
 import { composerLocked } from "../../a2ui/lib/composer-lock.js";
 import {
   conversationEmpty,
+  hasStreamingAssistant,
   isQueuedSend,
   rewritePointsOf,
 } from "../../acp/session-projection.js";
@@ -94,6 +95,7 @@ import { useAssistantWelcome } from "../../assistants/hooks/use-assistant-welcom
 import { ideasNotStarted } from "../../assistants/lib/greeting.js";
 import { DockedBrowserPanel } from "../../browser/components/docked-browser-panel.js";
 import { useOpenBrowser } from "../../browser/hooks/use-auto-open-browser.js";
+import { useBrowserInUse } from "../../browser/hooks/use-browser-in-use.js";
 import { DockedChangesPanel } from "../../changes/components/docked-changes-panel.js";
 import { SessionPullRequests } from "../../changes/components/session-pull-requests.js";
 import { useChangesAvailable } from "../../changes/hooks/use-changes-available.js";
@@ -103,13 +105,6 @@ import { DockedFilePanel } from "../../files/components/docked-file-panel.js";
 import { HomeVolumeBar } from "../../files/components/home-volume-bar.js";
 import { ImportInProgressBadge } from "../../files/components/import-in-progress-badge.js";
 import { useFileTree } from "../../files/hooks/use-file-tree.js";
-import { useContinuedFrom } from "../../invocations/api/queries.js";
-import {
-  DelegationOwnersProvider,
-  useDelegationOwners,
-} from "../../invocations/components/delegation-owners.js";
-import { DockedDelegationPanel } from "../../invocations/components/docked-delegation-panel.js";
-import { LiveDelegationBlock } from "../../invocations/components/live-delegation-block.js";
 import { DockedProcessOutputPanel } from "../../processes/components/docked-process-output-panel.js";
 import { DockedProcessesPanel } from "../../processes/components/docked-processes-panel.js";
 import { ProcessesIndicator } from "../../processes/components/processes-indicator.js";
@@ -138,10 +133,6 @@ import { ChatInputArea } from "../components/chat-input-area.js";
 import { ChatMessage } from "../components/chat-message.js";
 import { ClassicChatIdentity } from "../components/classic-chat-identity.js";
 import { ClassicChatLayout } from "../components/classic-chat-layout.js";
-import {
-  ContinuedFromPrelude,
-  ContinuedFromUnavailable,
-} from "../components/continued-from-prelude.js";
 import { ModelIndicator } from "../components/model-indicator.js";
 import { NewSessionOptions } from "../components/new-session-launcher.js";
 import { PermissionStatusLine } from "../components/permission-prompt.js";
@@ -177,6 +168,7 @@ import {
   useSessionUrlSync,
 } from "../hooks/use-session-url-sync.js";
 import { useSessionWatch } from "../hooks/use-session-watch.js";
+import { useShownAfter } from "../hooks/use-shown-after.js";
 import { useTakeBack } from "../hooks/use-take-back.js";
 import {
   agentHoldFailureCopy,
@@ -211,6 +203,23 @@ const TELEMETRY_SETTLE_MS = 5 * 60_000;
 const SEND_SETTLE_MS = 300;
 
 const NO_RUN_STARTS: readonly string[] = [];
+
+// UNIT_BOUNDARY_DESCRIPTION: a return draws the browser's copy at once, and until its load answers the chat may not show the newest messages; grey dots at the end say so, but only once the load has taken longer than most do, so a switch to a conversation that does not change shows nothing.
+const SYNCING = { delayMs: 400, minMs: 300 };
+
+const SYNCING_REPLY: Message = {
+  id: "syncing-reply",
+  role: "assistant",
+  parts: [],
+  streaming: false,
+};
+
+const WAITING_REPLY: Message = {
+  id: "waiting-reply",
+  role: "assistant",
+  parts: [],
+  streaming: true,
+};
 
 export function ChatView() {
   const selectedAgent = useStore((s) => s.selectedAgent);
@@ -316,10 +325,13 @@ export function ChatView() {
     configureSession,
     busy,
     loadingSession,
+    unconfirmed,
     connectionState,
     retryChannel,
   } = useAcpSession(selectedAgent, textareaRef);
   useReconciledPermissions(connectionState);
+  const syncing = useShownAfter(unconfirmed && shown.length > 0, SYNCING);
+  const syncingReply = syncing && shown[shown.length - 1]?.role === "user";
   const channelLive = connectionState === "live";
   const channelLost =
     connectionState === "reconnecting" || connectionState === "reloading";
@@ -409,24 +421,7 @@ export function ChatView() {
   const providerPromptOpen = !welcome.open && (providersModal ?? noProviders);
 
   const view = useStore((s) => s.view);
-  const continuesInvocation = useStore((s) =>
-    selectedAgent && !sessionId
-      ? s.drafts[draftKey(selectedAgent, null)]?.continuesInvocation
-      : undefined,
-  );
-  const draftRead = useContinuedFrom(selectedAgent, continuesInvocation);
-  const dropDraftContinuation = useStore((s) => s.dropDraftContinuation);
-  const sessionCopy = useStore((s) => s.continuedFrom);
-  const copy = sessionId
-    ? sessionCopy
-    : draftRead?.kind === "ready"
-      ? draftRead.copy
-      : null;
-  const copyUnavailable =
-    !sessionId && draftRead?.kind === "unavailable" ? draftRead.reason : null;
-  const copyInView = copy !== null && shown[0]?.loadOlderBefore === undefined;
-  const chatIdle =
-    !sessionId && messages.length === 0 && continuesInvocation === undefined;
+  const chatIdle = !sessionId && messages.length === 0;
   const greeting = useAssistantGreeting(chatIdle ? selectedAgent : null);
   /* UNIT_BOUNDARY_DESCRIPTION: the celebration is mounted from the chat being the assistant's, not from the greeting: a sent message ends the greeting, and the unlock the platform made still plays here for the seconds it takes. */
   const assistantChat = useAssistantChat(selectedAgent);
@@ -441,7 +436,6 @@ export function ChatView() {
   } = useChatScroll({ messages, sessionId, loadingSession, loadOlderMessages });
   const telemetryEnabled =
     useInstallCapabilities().data?.telemetryBackend ?? false;
-  const delegationOwners = useDelegationOwners(messages);
   const telemetryLive = useMemo(() => {
     if (messages.some((m) => m.role === "assistant" && m.streaming))
       return true;
@@ -483,6 +477,20 @@ export function ChatView() {
   const harnessForks = useStore((s) => s.harnessForks);
   const queuedPrompts = useStore((s) => s.queuedPrompts);
   const queueEmpty = queuedPrompts.length === 0;
+  const turnRunning = useStore((s) => s.turnRunning);
+  // UNIT_BOUNDARY_DESCRIPTION: the agent's reply shows working last, below everything, while the agent has a prompt to answer and no reply of its own shows yet: a prompt waits only for the agent to start it, or a turn has started and written nothing; it is grey until the load confirms the conversation, and the reply above shows no dots of its own.
+  const replyShown = hasStreamingAssistant(shown);
+  const waitsToStart =
+    !replyShown &&
+    (queuedPrompts.some((item) => item.starting === true) ||
+      (turnRunning && shown[shown.length - 1]?.role === "user"));
+  const tailReply = waitsToStart
+    ? unconfirmed
+      ? SYNCING_REPLY
+      : WAITING_REPLY
+    : syncingReply
+      ? SYNCING_REPLY
+      : null;
   const { data: sessionView } = useAgentSession(selectedAgent, sessionId);
   const rewritable =
     sessionView?.mode === SessionMode.Chat &&
@@ -713,13 +721,14 @@ export function ChatView() {
 
   const canOpenBrowser =
     agentView?.requireConnectionAddress === true && !agentDisabled;
+  const browserInUse = useBrowserInUse(selectedAgent, canOpenBrowser);
   const sessionsElsewhere =
     agentView === null ||
     holds(agentView.access, "sessions:manage") ||
     holds(agentView.access, "channels:manage");
   const changesAvailable =
     useChangesAvailable(selectedAgent, sessionId) && !agentDisabled;
-  // UNIT_BOUNDARY_DESCRIPTION: the browser, changes and delegation docks belong to one agent, so a dock left by a previously selected agent counts as nothing docked here, and neither does a Git Changes panel while the agent has no repository.
+  // UNIT_BOUNDARY_DESCRIPTION: the browser, changes and processes docks belong to one agent, so a dock left by a previously selected agent counts as nothing docked here, and neither does a Git Changes panel while the agent has no repository.
   const shownDock =
     dock === null ||
     (agentDisabled && (dock.kind === "file" || dock.kind === "process-output"))
@@ -733,14 +742,10 @@ export function ChatView() {
           (dock.kind !== "changes" || changesAvailable)
           ? dock
           : null
-        : dock.kind === "delegation"
-          ? dock.driverAgentId === selectedAgent
-            ? dock
-            : null
-          : dock.kind === "process-output" &&
-              (!processesEnabled || selectedAgent === null)
-            ? null
-            : dock;
+        : dock.kind === "process-output" &&
+            (!processesEnabled || selectedAgent === null)
+          ? null
+          : dock;
   const shownClassicPanel = shownDock !== null ? ("dock" as const) : null;
   const dockedItem = dockKey(shownDock);
   const [phoneHiddenDock, setPhoneHiddenDock] = useState<string | null>(null);
@@ -803,12 +808,6 @@ export function ChatView() {
         agentId={shownDock.agentId}
         agentName={selectedAgentName ?? shownDock.agentId}
       />
-    ) : shownDock?.kind === "delegation" ? (
-      <DockedDelegationPanel
-        key={shownDock.id}
-        driverAgentId={shownDock.driverAgentId}
-        id={shownDock.id}
-      />
     ) : shownDock?.kind === "file" ? (
       <DockedFilePanel onOpenFile={openFileHandler} />
     ) : shownDock?.kind === "artifact" ? (
@@ -846,9 +845,7 @@ export function ChatView() {
   const emptyChat =
     !loadingSession &&
     !sessionError &&
-    conversationEmpty(messages, queuedPrompts) &&
-    continuesInvocation === undefined &&
-    copy === null;
+    conversationEmpty(messages, queuedPrompts);
 
   const conversation = (
     <>
@@ -934,148 +931,143 @@ export function ChatView() {
                 {startNotice && <div className="mt-6">{startNotice}</div>}
               </div>
             )}
-            {copyInView && (
-              <ContinuedFromPrelude
-                copy={copy}
-                avatarAgent={agentView ?? undefined}
-              />
-            )}
-            {copyUnavailable !== null && selectedAgent && (
-              <ContinuedFromUnavailable
-                reason={copyUnavailable}
-                onDrop={() => dropDraftContinuation(selectedAgent)}
-              />
-            )}
             <A2uiActionProvider value={sendFormPrompt}>
               <A2uiConversationProvider value={a2uiConversation}>
-                <DelegationOwnersProvider value={delegationOwners}>
-                  {items.map((item) => {
-                    if (item.kind === "divider") {
-                      return (
-                        <ThreadDivider
-                          key={item.key}
-                          label={dividerLabel(item, now, names.nameOf)}
-                        />
-                      );
-                    }
-                    if (userRuns.inner.has(item.message.id)) return null;
-                    const turn = turnForMessage.get(item.message.id);
-                    const members = userRuns.runs.get(item.message.id) ?? [
-                      item.message,
-                    ];
-                    const lastIndex = item.index + members.length - 1;
-                    const chatMessage = (actions?: ReactNode) => {
-                      const bubbles = members.map((m, k) =>
-                        m.id === setupMessageId ? (
-                          <SetupInstructionsCard
-                            key={m.id}
-                            message={m}
-                            purpose={sessionView?.purpose}
-                          />
-                        ) : (
-                          <ChatMessage
-                            key={m.id}
-                            message={m}
-                            continued={k > 0}
-                            arriving={arrived.has(m.id)}
-                            avatarAgent={agentView ?? undefined}
-                            onAgentClick={handleConfigureSandbox}
-                            footer={
-                              k === members.length - 1 ? actions : undefined
-                            }
-                            isLast={item.index + k === shown.length - 1}
-                            workingFor={workingFor}
-                            showModel={runStarts.length > 0}
-                            {...timeProps(m.at, now)}
-                            hasPendingPermission={hasPendingPermission}
-                            pendingNotice={
-                              item.index + k === shown.length - 1
-                                ? startNotice
-                                : undefined
-                            }
-                            onRetry={sendPrompt}
-                            onFileClick={openFileHandler}
-                            onDelete={deleteMessage}
-                            onLoadOlder={loadOlderKeepingScroll}
-                            turn={turn}
-                            turnSpend={
-                              turn ? turnSpend?.get(turn.turnId) : undefined
-                            }
-                            agentId={selectedAgent ?? undefined}
-                            sessionId={sessionId ?? undefined}
-                          />
-                        ),
-                      );
-                      return members.length === 1 ? (
-                        bubbles[0]
-                      ) : (
-                        <div className="flex flex-col gap-5">{bubbles}</div>
-                      );
-                    };
-                    const runMessage: Message =
-                      members.length === 1
-                        ? item.message
-                        : {
-                            ...item.message,
-                            parts: members.flatMap((m) =>
-                              m.parts.filter((p) => p.kind === "text"),
-                            ),
-                          };
-                    const upTo = rewritePoints.get(item.message.id);
-                    const editingHere =
-                      rewriting?.messageId === item.message.id;
-                    const doomed =
-                      rewriting?.mode === "rewind" &&
-                      rewriteIndex !== -1 &&
-                      item.index > rewriteIndex;
-                    const content = rewritePoints.has(item.message.id) ? (
-                      <RewritableMessage
-                        message={runMessage}
-                        enabled={canRewrite && queueEmpty && !busy}
-                        onRewrite={(mode, text) =>
-                          rewriteFrom({
-                            messageId: item.message.id,
-                            upToMessageId: upTo,
-                            mode,
-                            text,
-                            title: sessionView?.title ?? null,
-                          })
-                        }
-                      >
-                        {chatMessage}
-                      </RewritableMessage>
-                    ) : (
-                      chatMessage()
-                    );
+                {items.map((item) => {
+                  if (item.kind === "divider") {
                     return (
-                      <Fragment key={item.message.id}>
-                        {doomed ? (
-                          <div className="opacity-30 grayscale">{content}</div>
-                        ) : (
-                          content
-                        )}
-                        {editingHere && rewriting && (
-                          <RewriteMarker
-                            mode={rewriting.mode}
-                            following={shown.length - 1 - lastIndex}
-                          />
-                        )}
-                      </Fragment>
+                      <ThreadDivider
+                        key={item.key}
+                        label={dividerLabel(item, now, names.nameOf)}
+                      />
                     );
-                  })}
-                </DelegationOwnersProvider>
+                  }
+                  if (userRuns.inner.has(item.message.id)) return null;
+                  const turn = turnForMessage.get(item.message.id);
+                  const members = userRuns.runs.get(item.message.id) ?? [
+                    item.message,
+                  ];
+                  const lastIndex = item.index + members.length - 1;
+                  const chatMessage = (actions?: ReactNode) => {
+                    const bubbles = members.map((m, k) =>
+                      m.id === setupMessageId ? (
+                        <SetupInstructionsCard
+                          key={m.id}
+                          message={m}
+                          purpose={sessionView?.purpose}
+                        />
+                      ) : (
+                        <ChatMessage
+                          key={m.id}
+                          message={m}
+                          continued={k > 0}
+                          arriving={arrived.has(m.id)}
+                          avatarAgent={agentView ?? undefined}
+                          onAgentClick={handleConfigureSandbox}
+                          footer={
+                            k === members.length - 1 ? actions : undefined
+                          }
+                          isLast={item.index + k === shown.length - 1}
+                          workingFor={workingFor}
+                          syncing={
+                            syncing &&
+                            !waitsToStart &&
+                            item.index + k === shown.length - 1
+                          }
+                          showModel={runStarts.length > 0}
+                          {...timeProps(m.at, now)}
+                          hasPendingPermission={hasPendingPermission}
+                          pendingNotice={
+                            item.index + k === shown.length - 1
+                              ? startNotice
+                              : undefined
+                          }
+                          onRetry={sendPrompt}
+                          onFileClick={openFileHandler}
+                          onDelete={deleteMessage}
+                          onLoadOlder={loadOlderKeepingScroll}
+                          turn={turn}
+                          turnSpend={
+                            turn ? turnSpend?.get(turn.turnId) : undefined
+                          }
+                          agentId={selectedAgent ?? undefined}
+                          sessionId={sessionId ?? undefined}
+                        />
+                      ),
+                    );
+                    return members.length === 1 ? (
+                      bubbles[0]
+                    ) : (
+                      <div className="flex flex-col gap-5">{bubbles}</div>
+                    );
+                  };
+                  const runMessage: Message =
+                    members.length === 1
+                      ? item.message
+                      : {
+                          ...item.message,
+                          parts: members.flatMap((m) =>
+                            m.parts.filter((p) => p.kind === "text"),
+                          ),
+                        };
+                  const upTo = rewritePoints.get(item.message.id);
+                  const editingHere = rewriting?.messageId === item.message.id;
+                  const doomed =
+                    rewriting?.mode === "rewind" &&
+                    rewriteIndex !== -1 &&
+                    item.index > rewriteIndex;
+                  const content = rewritePoints.has(item.message.id) ? (
+                    <RewritableMessage
+                      message={runMessage}
+                      enabled={canRewrite && queueEmpty && !busy}
+                      onRewrite={(mode, text) =>
+                        rewriteFrom({
+                          messageId: item.message.id,
+                          upToMessageId: upTo,
+                          mode,
+                          text,
+                          title: sessionView?.title ?? null,
+                        })
+                      }
+                    >
+                      {chatMessage}
+                    </RewritableMessage>
+                  ) : (
+                    chatMessage()
+                  );
+                  return (
+                    <Fragment key={item.message.id}>
+                      {doomed ? (
+                        <div className="opacity-30 grayscale">{content}</div>
+                      ) : (
+                        content
+                      )}
+                      {editingHere && rewriting && (
+                        <RewriteMarker
+                          mode={rewriting.mode}
+                          following={shown.length - 1 - lastIndex}
+                        />
+                      )}
+                    </Fragment>
+                  );
+                })}
               </A2uiConversationProvider>
             </A2uiActionProvider>
-            {selectedAgent && (
-              <LiveDelegationBlock
-                driverAgentId={selectedAgent}
-                sessionId={sessionId}
-                busy={busy}
-                claimed={delegationOwners}
-              />
-            )}
             {!agentStarting && <QuietTurnLine templateId={sessionTemplateId} />}
             <QueuedPrompts onFileClick={openFileHandler} />
+            {tailReply && (
+              <ChatMessage
+                message={tailReply}
+                avatarAgent={agentView ?? undefined}
+                onAgentClick={handleConfigureSandbox}
+                isLast
+                syncing={tailReply === SYNCING_REPLY}
+                hasPendingPermission={false}
+                onRetry={sendPrompt}
+                onFileClick={openFileHandler}
+                onDelete={deleteMessage}
+              />
+            )}
             {telemetryEnabled && sessionTurns.isError && (
               <p className="py-1 text-2xs text-muted-foreground/70">
                 Telemetry for this session could not be read.
@@ -1333,7 +1325,10 @@ export function ChatView() {
                   }
             }
             browser={
-              canOpenBrowser && selectedAgent
+              /* UNIT_BOUNDARY_DESCRIPTION: the agent menu lists the browser while it has a page open, from any chat of the Agent, and while its panel is open here, so the panel can still be closed from it; the command palette reaches it on a fresh browser. */
+              canOpenBrowser &&
+              selectedAgent &&
+              (browserInUse || shownDock?.kind === "browser")
                 ? {
                     open: browserToggle.pressed,
                     onToggle: () => {

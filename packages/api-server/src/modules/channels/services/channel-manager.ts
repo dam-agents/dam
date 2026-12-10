@@ -186,8 +186,6 @@ export interface ChannelManager {
   settleOwnerRequest(approvalId: string): Promise<void>;
   ownerRequestSweep(): Promise<void>;
   ownerRequestAgentDeleted(agentId: string): Promise<void>;
-  placeOwnerQuestion(runId: string): Promise<{ placed: number }>;
-  settleOwnerQuestion(runId: string): Promise<void>;
   readThread(
     instanceName: string,
     channelType: ChannelType,
@@ -656,18 +654,6 @@ const PROCEDURES = {
   ownerRequestAgentDeleted: slackVoid(
     z.tuple([z.string()]),
     (slack, agentId: string) => slack.ownerRequestAgentDeleted(agentId),
-  ),
-  placeOwnerQuestion: procedure({
-    args: z.tuple([z.string()]),
-    response: z.object({ placed: z.number() }),
-    run: (ctx, runId: string) =>
-      ctx.slackWorker
-        ? ctx.slackWorker.placeOwnerQuestion(runId)
-        : Promise.resolve({ placed: 0 }),
-  }),
-  settleOwnerQuestion: slackVoid(
-    z.tuple([z.string()]),
-    (slack, runId: string) => slack.settleOwnerQuestion(runId),
   ),
   notifyPerson: procedure({
     args: z.tuple([

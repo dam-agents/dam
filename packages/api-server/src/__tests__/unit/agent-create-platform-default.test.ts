@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: every new Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing, written once the Agent exists, so its first spec never names the Connection's own key. A create that names the Connection gets the same. Only the platform's own provisioning of the assistant holds it with the owner's access. An Environment gets none, a child that keeps in step with its parent follows the parent, and a default that cannot be written never costs the create.
+// TEST_OVERVIEW: every new Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing, written once the Agent exists, so its first spec never names the Connection's own key. A create that names the Connection gets the same. Only the platform's own provisioning of the assistant holds it with the owner's access. An Environment gets none, a sub-agent gets it only when its create names it, and a default that cannot be written never costs the create.
 import type { GrantScope } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 
@@ -97,24 +97,14 @@ describe("the platform Connection of a new Agent", () => {
     expect(applied).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: a child that keeps in step with its parent's Connections holds what the parent holds, so a default of its own would be taken away at the parent's next change; it gets none. A child that takes no Connection from its parent is an Agent like any other and gets the default.
-  it("follows the parent for a child kept in step, and is given to a child that takes none", async () => {
-    const inheritance = {
-      parentAgentId: "agent-parent",
-      egressFrom: "parent" as const,
-    };
-    const mirrored = service();
-    await mirrored.agents.create({
-      ...agent,
-      inheritance: { ...inheritance, connectionsFrom: "parent" },
-    });
-    expect(mirrored.applied).not.toHaveBeenCalled();
+  // TEST_SCENARIO: a sub-agent holds the platform Connection only when its parent does, and its create names it then, so a create with a parent that names nothing gets no default. An Agent with no parent gets the default.
+  it("is not given to a sub-agent whose create names nothing, and is given to an Agent with no parent", async () => {
+    const child = service();
+    await child.agents.create({ ...agent, parentAgentId: "agent-parent" });
+    expect(child.applied).not.toHaveBeenCalled();
 
     const alone = service();
-    await alone.agents.create({
-      ...agent,
-      inheritance: { ...inheritance, connectionsFrom: "none" },
-    });
+    await alone.agents.create({ ...agent });
     expect(alone.applied.mock.calls[0]![1].scopes).toEqual(
       new Map([[PLATFORM, OWN]]),
     );

@@ -1,5 +1,4 @@
 import type * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
-import type { TabState } from "agent-runtime-api";
 import {
   createElement,
   Fragment,
@@ -9,10 +8,9 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { BrowserTabBar } from "../../modules/browser/components/browser-tab-bar.js";
 import { OptionPicker } from "../../modules/sessions/components/model-settings-panel.js";
 
-// TEST_OVERVIEW: a picker where the user picks exactly one value tells assistive technology so: every option is a radio item of its menu, and the selected one is checked. The shared option picker (model, harness, sandbox provider and schedule settings) and the browser's "All tabs" switcher both use the radio item the sidebar's Show filter uses, and "All tabs" also marks the open tab as the current one.
+// TEST_OVERVIEW: a picker where the user picks exactly one value tells assistive technology so: every option is a radio item of its menu, and the selected one is checked. The shared option picker (model, harness, sandbox provider and schedule settings) uses the radio item the sidebar's Show filter uses.
 
 vi.mock("@radix-ui/react-dropdown-menu", async (importOriginal) => {
   const actual = await importOriginal<typeof DropdownMenuPrimitive>();
@@ -82,32 +80,5 @@ describe("OptionPicker", () => {
     const menu = picker("opus").split('role="menu"')[1];
     expect(menu).toContain("rounded-full bg-primary");
     expect(menu).not.toContain("<svg");
-  });
-});
-
-const tab = (id: string, title: string): TabState =>
-  ({ id, title, url: `https://${id}.example` }) as TabState;
-
-const tabBar = (activeTab: string) =>
-  renderToStaticMarkup(
-    createElement(BrowserTabBar, {
-      tabs: [tab("a", "Alpha"), tab("b", "Beta"), tab("c", "Gamma")],
-      activeTab,
-      onSelect: () => {},
-      onClose: () => {},
-    }),
-  );
-
-describe("All tabs", () => {
-  // TEST_SCENARIO: the open tab is the checked radio item of the menu, and the current one.
-  it("marks the open tab as checked and current", () => {
-    const items = radios(tabBar("b"));
-    expect(items).toHaveLength(3);
-    expect(items.map(checked)).toEqual([false, true, false]);
-    expect(items.map((t) => t.includes('aria-current="true"'))).toEqual([
-      false,
-      true,
-      false,
-    ]);
   });
 });

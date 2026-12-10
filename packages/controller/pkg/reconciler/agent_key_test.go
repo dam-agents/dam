@@ -36,7 +36,7 @@ func agentKeyBootstrap(t *testing.T, secrets []corev1.Secret) (string, map[strin
 	t.Helper()
 	cfg := *bootstrapTestCfg
 	cfg.APIServerPort = 4000
-	got, err := renderEnvoyBootstrap("agent-a", "", &cfg, chainsFromSecrets(secrets, nil), true)
+	got, err := renderEnvoyBootstrap("agent-a", &cfg, chainsFromSecrets(secrets, nil), true)
 	require.NoError(t, err)
 	return got, mustParseBootstrap(t, got)
 }

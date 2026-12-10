@@ -2,8 +2,6 @@ import type { ClientConnection } from "@agentclientprotocol/sdk";
 import {
   platformCatchUpMetaSchema,
   platformClippedReplayMetaSchema,
-  type PlatformContinuedFrom,
-  platformContinuedFromSchema,
   platformQueueMetaSchema,
   platformReplayTurnMetaSchema,
   platformRunStartsMetaSchema,
@@ -38,7 +36,6 @@ import type { AcpUpdate, FrameMeta, UpdateHandler } from "../../acp/types.js";
 import { RECONNECT_DELAYS } from "../../acp/utils.js";
 import { agentsKeys } from "../../agents/api/queries.js";
 import { isAccessRevokedClose } from "../../agents/lib/access-revoked.js";
-import { readContinuedFrom } from "../../invocations/api/queries.js";
 import { seedStartedSession } from "../api/queries.js";
 import { settledNextSessionPair } from "../api/session-pair.js";
 import { draftKey } from "../lib/draft-key.js";
@@ -230,7 +227,6 @@ export function useAcpConnection(
       ws: WebSocket,
       agentId: string,
       startedSessionId: string,
-      continuedFrom: PlatformContinuedFrom | null,
       capabilities: StartedCapabilities,
     ) => {
       connectionRef.current?.ws.close();
@@ -246,7 +242,6 @@ export function useAcpConnection(
         draftKey(agentId, null),
         draftKey(agentId, startedSessionId),
       );
-      store.setContinuedFrom(continuedFrom);
       store.setHarnessForks(capabilities.forks);
       store.setSessionSteering(capabilities.steering);
       store.setSessionId(startedSessionId);
@@ -258,20 +253,6 @@ export function useAcpConnection(
     async (holders: { count: number }): Promise<StartedSession> => {
       if (!selectedAgent) throw new Error("No agent selected");
       const agentId = selectedAgent;
-      const continuesInvocation =
-        useStore.getState().drafts[draftKey(agentId, null)]
-          ?.continuesInvocation;
-      const read =
-        continuesInvocation === undefined
-          ? null
-          : await readContinuedFrom(agentId, continuesInvocation);
-      if (read?.kind === "unavailable") {
-        useStore.getState().dropDraftContinuation(agentId);
-        throw new Error(
-          `${read.reason} Send again to start the chat without it.`,
-        );
-      }
-      const continuedFrom = read?.kind === "ready" ? read.copy : null;
 
       let generation = generationRef.current;
       let listening = true;
@@ -303,7 +284,6 @@ export function useAcpConnection(
               type: SessionType.Regular,
               ...(next && pairMeta(next.pair)),
               ...(next?.pair.settings && { settings: next.pair.settings }),
-              ...(continuedFrom && { continuedFrom }),
               ...(next && { follows: next.picked ? null : "chat" }),
             },
           },
@@ -319,8 +299,6 @@ export function useAcpConnection(
         try {
           ws.close();
         } catch {}
-        if (continuedFrom && isInvalidParams(err))
-          useStore.getState().dropDraftContinuation(agentId);
         throw err;
       }
 
@@ -332,20 +310,12 @@ export function useAcpConnection(
           if (settled) return kept;
           settled = true;
           releaseStartSlot(holders);
-          if (continuedFrom) useStore.getState().dropDraftContinuation(agentId);
           kept = keep && ws.readyState === WebSocket.OPEN;
           if (!kept) {
             listening = false;
             return false;
           }
-          keepAsLive(
-            connection,
-            ws,
-            agentId,
-            startedSessionId,
-            continuedFrom,
-            capabilities,
-          );
+          keepAsLive(connection, ws, agentId, startedSessionId, capabilities);
           generation = generationRef.current;
           return true;
         },
@@ -515,7 +485,6 @@ export function useAcpConnection(
               superseded?: unknown;
               runStarts?: unknown;
               queue?: unknown;
-              continuedFrom?: unknown;
               senders?: unknown;
               verdicts?: unknown;
               address?: unknown;
@@ -553,9 +522,6 @@ export function useAcpConnection(
       );
       const verdicts = platformVerdictsMetaSchema.safeParse(
         platformMeta?.verdicts ?? [],
-      );
-      const continuedFrom = platformContinuedFromSchema.safeParse(
-        platformMeta?.continuedFrom,
       );
       const clipped =
         clippedRaw === undefined
@@ -646,6 +612,7 @@ export function useAcpConnection(
           );
         const commands = lastReportedCommands(collector.updates);
         if (commands) useStore.getState().setReportedCommands(sid, commands);
+        useStore.getState().setTurnRunning(turn.success && turn.data.inFlight);
         useStore.getState().setAttribution({
           senders: senders.success ? senders.data : [],
           verdicts: verdicts.success ? verdicts.data : [],
@@ -654,9 +621,6 @@ export function useAcpConnection(
               ? (turn.data.sender ?? null)
               : null,
         });
-        useStore
-          .getState()
-          .setContinuedFrom(continuedFrom.success ? continuedFrom.data : null);
         if (
           turn.success &&
           !turn.data.inFlight &&
@@ -877,13 +841,4 @@ export function useAcpConnection(
     connectionRef,
     reset,
   };
-}
-
-function isInvalidParams(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "code" in err &&
-    err.code === -32602
-  );
 }

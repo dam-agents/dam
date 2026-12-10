@@ -7,7 +7,6 @@ import { buildDeleteCommand } from "./commands/delete.js";
 import { buildDisableCommand } from "./commands/disable.js";
 import { buildGetCommand } from "./commands/get.js";
 import { buildListCommand } from "./commands/list.js";
-import { buildKeptCommand } from "./commands/kept.js";
 import { buildLinkTicketCommand } from "./commands/link-ticket.js";
 import { buildModelsCommand } from "./commands/models.js";
 import { buildRestartCommand } from "./commands/restart.js";
@@ -43,7 +42,6 @@ export function composeAgentModule(opts: AgentModuleOptions): AgentModule {
     "Address Agents by name or ID",
   );
   parent.addCommand(buildListCommand(shared), { isDefault: true });
-  parent.addCommand(buildKeptCommand(shared));
   parent.addCommand(buildGetCommand(shared));
   parent.addCommand(buildCreateCommand(shared));
   parent.addCommand(buildUpdateCommand(shared));

@@ -95,23 +95,64 @@ When(
   ) => driver.connections.take(await person(persona), connection, agent),
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: a connection may be taken while an agent answers, so the read is repeated until the agent holds no model provider. */
 Then(
-  "{string} holds a model provider",
+  "{string} holds no model provider",
   async ({ person, world }, agent: string) => {
     const record = world.agent(agent);
-    const providers = await providersOf(await person(record.owner), record.id);
-    world.note({ step: "providers read", agent, providers });
-    expect(providers, `${agent} holds no model provider`).not.toHaveLength(0);
+    const owner = await person(record.owner);
+    await expect
+      .poll(async () => providersOf(owner, record.id), {
+        timeout: 60_000,
+        message: `${agent} still holds a model provider`,
+      })
+      .toEqual([]);
   },
 );
 
-/* UNIT_BOUNDARY_DESCRIPTION: the refusal says whose grants bounded the request and which connection that agent lacks, so a call refused for any other reason, such as a key with no permission on the agent, fails the step. */
+/** UNIT_BOUNDARY_DESCRIPTION: the tool access that asks before every tool call of an MCP connection, the read tools and all others alike, with no tool set apart. */
+const asksEveryCall = { read: "ask", write: "ask", overrides: {} } as const;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the owner, signed in, sets the tool access of the agent's grant. The connection is deleted when the example ends, and its grants with it. */
+Given(
+  "{word} has set {string} to ask before each tool call of {string}",
+  async (
+    { person, world },
+    persona: Persona,
+    agent: string,
+    connection: string,
+  ) => {
+    const owner = await person(persona);
+    await owner.api.connections.setGrantToolAccess.mutate({
+      agentId: world.agent(agent).id,
+      connectionId: world.connection(connection).id,
+      access: asksEveryCall,
+    });
+  },
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the grant may be written while an agent answers, so the read is repeated until the agent's grant of the connection stores tool access that asks before every call. */
 Then(
-  "{word} is told that {string} does not hold {string}",
-  async ({ world }, _persona: Persona, agent: string, connection: string) => {
-    expect(world.outcome?.message).toContain(
-      `${world.agent(agent).id} does not hold "${world.connection(connection).name}"`,
-    );
+  "{string} asks before each tool call of {string}",
+  async ({ person, world }, agent: string, connection: string) => {
+    const record = world.agent(agent);
+    const owner = await person(record.owner);
+    const connectionId = world.connection(connection).id;
+    await expect
+      .poll(
+        async () =>
+          (
+            await owner.api.connections.getAgentConnections.query({
+              agentId: record.id,
+            })
+          ).connections.find((grant) => grant.connectionId === connectionId)
+            ?.toolAccess,
+        {
+          timeout: 60_000,
+          message: `${agent} never held ${connection} asking before each tool call`,
+        },
+      )
+      .toEqual(asksEveryCall);
   },
 );
 
@@ -304,7 +345,7 @@ async function ownLimitOf(owner: Person, agentId: string) {
 
 /* UNIT_BOUNDARY_DESCRIPTION: the owner, signed in, sets the limit. The agent may be one that other examples use too, so the limit is cleared when the example ends. */
 Given(
-  "{word} has set a daily spend limit of {int} dollars for {string}",
+  "{word} has set a daily spend limit of {int} dollar(s) for {string}",
   async (
     { person, world },
     persona: Persona,
@@ -357,6 +398,19 @@ Then(
   "{string} has a daily spend limit of {int} dollars",
   async ({ person, world }, agent: string, dollars: number) =>
     expectOwnLimit({ person, world }, agent, dollars),
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the refusal names the sub-agent, the provider check and the parent, so a limit refused for any other reason, such as one higher than the parent's own, fails the step. */
+Then(
+  "{string} is told that {string} holds a model provider it does not hold",
+  async ({ driver, person, world }, agent: string, other: string) => {
+    const acting = world.agent(agent);
+    await driver.chat.expectAnswer(
+      await person(acting.owner),
+      agent,
+      `${world.agent(other).id} holds a model provider that its parent ${acting.id} does not hold`,
+    );
+  },
 );
 
 Then(

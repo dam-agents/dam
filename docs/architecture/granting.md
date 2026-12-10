@@ -21,11 +21,11 @@ It compares the grant with the holdings of one Agent, the grant's **boundary**:
 - any other request, such as a person's API key or the platform's own work, has the sub-agent's parent as its boundary, or none on an Agent with no parent.
 
 The platform still runs its own work as the owner, with nobody signed in.
-So the boundary holds every request that is not a person's own session, until every Agent reaches the platform through the `dam` CLI with its own key.
+So the boundary holds every request but a person's own session, until the platform's own work names its real principal.
 
 `egressRules:manage` opens two calls for an Agent: a copy of network rules, and removing an allow rule.
 Every other call under it is a write the check cannot decide, so one check refuses it wherever a boundary holds.
-These are a network preset, a rule worded by hand, changing a rule, the platform's own rule, web search, and network access for children.
+These are a network preset, a rule worded by hand, changing a rule, the platform's own rule and web search.
 
 ### A Connection
 
@@ -36,10 +36,14 @@ Each new grant is written with the boundary Agent's scope and tool access, read 
 The sub-agent gets a derived credential of its own.
 A set prepared for a scope the boundary Agent no longer has is refused as stale.
 
-Two Connections are not passed on as the boundary Agent holds them:
+The platform's own Connection is granted as the sub-agent itself, also when its parent acts as its owner.
 
-- the platform's own Connection is granted as the sub-agent itself, also when its parent acts as its owner;
-- a grant limited to some Slack channels is the owner's to make, because nothing would hold the sub-agent to that limit.
+### A Slack Connection
+
+Only a person signed in gives a Slack Connection, any that reaches `slack.com` or a host under it, to any Agent.
+The platform cannot tell a key in a person's hands from the same key inside an Agent, which any text it reads may steer.
+A channel limit holds only if no key gives the Account again ([grant-scopes](grant-scopes.md)).
+One check where every grant set is written refuses every other caller, a parent included.
 
 ### The hosts a Connection brings
 
@@ -89,15 +93,12 @@ A limit is refused, and nothing is written, when:
 
 An Agent revokes any Connection from its sub-agent, whoever granted it: revoking only narrows what the sub-agent reaches.
 Nothing records who granted what.
-The one refusal is a sub-agent's last model provider.
-Only a person signed in removes a grant limited to some Slack channels, as on every Agent.
-A person's API key revokes any Connection.
+That includes its last model provider; only its owner then grants it another.
+A person's API key revokes any Connection, a grant limited to some Slack channels too.
 
 An Agent removes any allow rule from its sub-agent, whoever wrote it.
 It never removes a deny, and never the platform's own rule, since removing a deny widens what the sub-agent reaches.
 A person's API key is held to the same on a sub-agent; only the owner, signed in, removes those.
-
-A parent that later loses a Connection, a scope or a host does not take it from its sub-agents.
 
 ### With the CLI
 
@@ -115,6 +116,7 @@ A name is then read among the Connections the parent holds when granting, and am
 
 - An Agent never adds a Connection to itself, its parent, a sibling or an Agent of the account.
 - A sub-agent never gets, through its parent or through an API key, a Connection its parent does not hold at that moment.
+- An Agent gets a Slack Connection only from a person signed in.
 - A grant a parent makes never has a wider scope or looser tool access than the parent's own.
 - A sub-agent never acts as its owner on the platform.
 - A grant never writes a rule for a host the boundary Agent does not fully reach.
@@ -134,7 +136,6 @@ A name is then read among the Connections the parent holds when granting, and am
 - Once a sub-agent holds a deny for a host, a copied one included, a copy that would add a rule there is refused; the owner grants it.
 - A parent raises or removes a limit the owner set on its sub-agent; a hard limit for both goes on the parent.
 - The provider check runs when a limit is written: a limit removed earlier stays removed when the owner later grants such a provider.
-- The owner's API key on a sub-agent is held to what the parent holds, until the platform's own work names its real principal.
 
 ## Related
 

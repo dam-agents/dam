@@ -40,12 +40,7 @@ function launcherHolding(
 const child = {
   name: "helper",
   image: "example.com/agent:latest",
-  linkFrom: "parent-1",
-  inheritance: {
-    parentAgentId: "parent-1",
-    connectionsFrom: "parent" as const,
-    egressFrom: "parent" as const,
-  },
+  parentAgentId: "parent-1",
   connectionIds: ["conn-platform", "conn-slack"],
 };
 

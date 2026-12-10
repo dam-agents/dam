@@ -349,10 +349,10 @@ describe("dam connection revoke", () => {
     });
   });
 
-  // TEST_SCENARIO: the server refuses the revoke, because the Connection is the sub-agent's last model provider; the user reads the server's sentence, and the command fails
+  // TEST_SCENARIO: the server refuses the revoke, because the sub-agent's grants changed while it was written; the user reads the server's sentence, and the command fails
   it("prints the server's sentence when the server refuses the revoke", async () => {
     const sentence =
-      '"weather" is this agent\'s only model provider. An agent does not remove the last one; the owner does.';
+      "The Agent's Connections changed while its grants were written. Nothing was changed. Try again.";
     await run(
       buildRevokeCommand(
         deps(

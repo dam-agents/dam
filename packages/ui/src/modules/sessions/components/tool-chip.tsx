@@ -15,7 +15,7 @@ export function stripFences(text: string): string {
 
 const OUTPUT_PREVIEW_LINES = 40;
 
-export function ToolContentBlock({ text }: { text: string }) {
+function ToolContentBlock({ text }: { text: string }) {
   const stripped = stripFences(text);
   const [showAll, setShowAll] = useState(false);
   const lines = stripped.replace(/\n$/, "").split("\n");
@@ -55,11 +55,7 @@ const ToolDiffBlock = lazy(() =>
   import("./tool-diff-block.js").then((m) => ({ default: m.ToolDiffBlock })),
 );
 
-export function ToolContentList({
-  content,
-}: {
-  content: ToolContent[] | undefined;
-}) {
+function ToolContentList({ content }: { content: ToolContent[] | undefined }) {
   return content?.map((c, i) =>
     c.type === "diff" ? (
       <ErrorBoundary key={i} fallback={<ToolContentBlock text={c.newText} />}>

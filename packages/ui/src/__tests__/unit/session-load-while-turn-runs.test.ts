@@ -23,8 +23,8 @@ const h = vi.hoisted(() => {
     setSessionSteering: () => {},
     setRunStarts: () => {},
     setLastOutputAt: () => {},
+    setTurnRunning: () => {},
     setAttribution: () => {},
-    setContinuedFrom: () => {},
     setSessionError: (e: { sessionId: string; kind: string } | null) =>
       (state.sessionError = e),
     setSessionMode: () => {},

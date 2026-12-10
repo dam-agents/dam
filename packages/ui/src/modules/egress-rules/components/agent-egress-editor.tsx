@@ -53,7 +53,6 @@ import {
   RULE_GROUP_TITLE,
   type RuleGroupKey,
 } from "../rule-groups.js";
-import { ChildEgressToggle } from "./child-egress-toggle.js";
 
 const EMPTY: EgressRuleView[] = [];
 const ALL_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
@@ -139,7 +138,6 @@ export function AgentEgressEditor({
           Apply preset
         </Button>
       </div>
-      <ChildEgressToggle agentId={agentId} />
       <ListSection
         loading={isLoading}
         error={isError && "Couldn't load the rules."}

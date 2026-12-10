@@ -138,7 +138,6 @@ const LOGS: RawRow[] = [
     severity: "INFO",
     service: "claude-code",
     agentId: "a1",
-    invocationId: "",
     attributes: { "session.id": "sess-1", "http.response.status_code": 200 },
   },
   {
@@ -149,7 +148,6 @@ const LOGS: RawRow[] = [
     severity: "INFO",
     service: "claude-code",
     agentId: "a1",
-    invocationId: "inv-1",
     attributes: {},
   },
 ];
@@ -163,7 +161,6 @@ const LOG_LINES = [
     severity: "INFO",
     service: "claude-code",
     agentId: "a1",
-    invocationId: "inv-1",
     attributes: {},
   },
   {
@@ -174,7 +171,6 @@ const LOG_LINES = [
     severity: "INFO",
     service: "claude-code",
     agentId: "a1",
-    invocationId: null,
     attributes: { "session.id": "sess-1", "http.response.status_code": "200" },
   },
 ];
@@ -192,7 +188,6 @@ const SPANS: RawRow[] = [
     statusCode: "STATUS_CODE_UNSET",
     statusMessage: "",
     agentId: "a1",
-    invocationId: "",
     attributes: { "gen_ai.request.model": "opus" },
   },
   {
@@ -207,7 +202,6 @@ const SPANS: RawRow[] = [
     statusCode: "STATUS_CODE_UNSET",
     statusMessage: "",
     agentId: "a1",
-    invocationId: "inv-1",
     attributes: {},
   },
 ];
@@ -225,7 +219,6 @@ const SPAN_LINES = [
     statusCode: "STATUS_CODE_UNSET",
     statusMessage: "",
     agentId: "a1",
-    invocationId: "inv-1",
     attributes: {},
   },
   {
@@ -240,7 +233,6 @@ const SPAN_LINES = [
     statusCode: "STATUS_CODE_UNSET",
     statusMessage: "",
     agentId: "a1",
-    invocationId: null,
     attributes: { "gen_ai.request.model": "opus" },
   },
 ];

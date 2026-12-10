@@ -45,7 +45,6 @@ function sourcesBy<T extends Counted>(
   keyOf: (row: T) => string,
   describe: (key: string) => {
     label: string;
-    hint?: string;
     notPriced: boolean;
   },
 ): RowSource[] {
@@ -60,9 +59,7 @@ function sourcesBy<T extends Counted>(
   }));
 }
 
-type AgentRow = SpendBreakdown["byAgent"][number] & {
-  agentTask?: string | null;
-};
+type AgentRow = SpendBreakdown["byAgent"][number];
 
 export const MORE_SUB_AGENTS_KEY = "more-sub-agents";
 
@@ -85,18 +82,13 @@ export function agentSources(
   ) => agentLabel(agentName),
 ): RowSource[] {
   const nameOf = agentNameOf(rows);
-  const taskOf = new Map(rows.map((row) => [row.agentId, row.agentTask]));
   return sourcesBy(
     rows,
     (row) => row.agentId,
-    (agentId) => {
-      const task = taskOf.get(agentId);
-      return {
-        label: labelOf(agentId, nameOf(agentId)),
-        ...(task && { hint: task }),
-        notPriced: false,
-      };
-    },
+    (agentId) => ({
+      label: labelOf(agentId, nameOf(agentId)),
+      notPriced: false,
+    }),
   );
 }
 

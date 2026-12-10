@@ -70,7 +70,6 @@ vm_out="platform-agent-oci/$outkey"
 build_runtime() {
   pnpm install --frozen-lockfile
   pnpm --filter agent-runtime exec tsup
-  pnpm --filter driver-sdk exec tsup
   rm -rf "$runtime"
   npm_config_inject_workspace_packages=true \
     pnpm --filter agent-runtime deploy --frozen-lockfile --prod --node-linker=hoisted "$runtime"
@@ -239,7 +238,7 @@ build_default() (
   install_tools
   b="$stage/build"
   install -d "$b"/{app,home/agent,etc/logrotate.d,opt/ms-playwright,usr/local/bin} \
-    "$b"/usr/local/lib/platform-python "$b"/usr/local/lib/docker/cli-plugins
+    "$b"/usr/local/lib/docker/cli-plugins
   for a in $bare_harnesses; do
     h="$(sed -n 's/^PLATFORM_HARNESS = "\(.*\)"$/\1/p' "$agents/$a/image.toml")"
     r="$stage/$a/rootfs"
@@ -252,14 +251,12 @@ build_default() (
   cp -a "$stage/etc/." "$b/etc/"
   cp -a "$runtime/package.json" "$runtime/node_modules" "$b/app/"
   cp -a packages/agent-runtime/dist/js "$b/app/dist"
-  install -m 644 packages/driver-sdk/dist/js/driver-sdk.mjs "$b/usr/local/lib/driver-sdk.mjs"
   install -m 644 packages/agent-runtime/src/core/settings-file-lock.mts "$b/usr/local/lib/settings-file-lock.mts"
   # The dam CLI this image carries, as one file the /usr/local/bin/dam wrapper
   # runs. The image ships no install command for it: an agent gets the server
   # URL and a placeholder token from the Connection that grants this install.
   pnpm --filter @dam-agents/cli exec tsup
   install -D -m 644 packages/cli/dist/js/bin.js "$b/usr/local/lib/dam/dam.mjs"
-  install -m 644 packages/driver-sdk-py/src/driver_sdk.py "$b/usr/local/lib/platform-python/driver_sdk.py"
   bake_source "$stage/build-source/usr/local/share/platform-source"
 
   # Not -C: mise reads .miserc.toml from the working directory only.

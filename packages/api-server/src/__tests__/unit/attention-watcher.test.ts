@@ -53,8 +53,6 @@ function agent(id: string, owner: string): InfraAgent {
     stopRequested: false,
     disabled: false,
     overBudget: false,
-    sweepable: false,
-    lifetimeMs: 0,
     podRestarts: 0,
     spec: {},
   } as unknown as InfraAgent;

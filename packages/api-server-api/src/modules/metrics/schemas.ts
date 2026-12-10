@@ -76,12 +76,12 @@ export const agentMetricsInputSchema = z.object({
       "Window length in hours, counted back from now, to compare runs on the same day. A window that starts more than 30 days ago counts whole UTC days, and totalsCover says so. Give days or hours, not both.",
     ),
   sessionId: agentTelemetryShape.sessionId.describe(
-    "Narrow to a single session. The spend (totals, per-model split, session and subagent rows) covers the calls the gateway recorded under that session, including a harness run or script that the session started in its own shell, such as `claude -p`, and the sub-agents spawned from it. The 'call' rows also include any harness run that session spawned. Omit to cover every session in the window.",
+    "Narrow to a single session. The spend (totals, per-model split, session and subagent rows) covers the calls the gateway recorded under that session, including a harness run or script that the session started in its own shell, such as `claude -p`. The 'call' rows also include any harness run that session spawned. Omit to cover every session in the window.",
   ),
   granularity: z
     .enum(["summary", "session", "call", "subagent"])
     .default("summary")
     .describe(
-      "Detail level. 'summary': window totals per unit and the per-model split. 'session': adds a row per session — its spend with the part of the sub-agents spawned from it, calls, model time, tokens, first/last day. 'call': adds a row per LLM call from your own telemetry — model, request latency, tokens, context size and its measured cost (null when the gateway has none; estimated when the provider reported no usage). 'subagent': adds a row per platform sub-agent you spawned, directly or through another sub-agent, keyed by the id spawn_subagent returned — its own spend, models, calls, model time, tokens, first/last day.",
+      "Detail level. 'summary': window totals per unit and the per-model split. 'session': adds a row per session — its spend, calls, model time, tokens, first/last day. 'call': adds a row per LLM call from your own telemetry — model, request latency, tokens, context size and its measured cost (null when the gateway has none; estimated when the provider reported no usage). 'subagent': adds a row per sub-agent of yours, keyed by its agent id — its own spend, models, calls, model time, tokens, first/last day.",
     ),
 });

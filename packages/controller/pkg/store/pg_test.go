@@ -71,8 +71,8 @@ func seedAgent(t *testing.T, pool *pgxpool.Pool) {
 	mustExec(t, pool, `
 		INSERT INTO control.agents
 			(id, owner_sub, template_id, image, harness, cpu_limit, memory_limit, disk_size,
-			 hibernation_timeout_ns, sweepable, generation, created_at)
-		VALUES ($1, $2, 'tpl', 'agent:1', 'claude-code', '2', '4Gi', '30Gi', 5400000000000, true, 7, now())`,
+			 hibernation_timeout_ns, generation, created_at)
+		VALUES ($1, $2, 'tpl', 'agent:1', 'claude-code', '2', '4Gi', '30Gi', 5400000000000, 7, now())`,
 		testAgent, testOwner)
 	mustExec(t, pool, `
 		INSERT INTO control.agent_signals

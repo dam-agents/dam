@@ -13,17 +13,11 @@ import {
   hiddenHarnessesFor,
 } from "api-server-api";
 import {
-  childEgressGrants,
-  childrenMirroringConnections,
-  childrenTakingConnections,
-  connectionsParentOf,
   storedParentOf,
-  launchParentOf,
   composeAgentResources,
   composeSubAgentsOf,
   composeAgentsModule,
   connectionGrantProvisioner,
-  inheritanceOf,
 } from "../../../modules/agents/index.js";
 import {
   artifactScopeOf,
@@ -71,11 +65,6 @@ import {
 } from "../../../modules/telemetry/index.js";
 import { composeSchedulesForOwner } from "../../../modules/schedules/index.js";
 import {
-  composeInvocationsQueryForOwner,
-  recordEgressAnswerAdapter,
-  composeInvocationsControlForOwner,
-} from "../../../modules/invocations/index.js";
-import {
   composeStarterKitsForOwner,
   createKitSeedDelivery,
 } from "../../../modules/starter-kits/index.js";
@@ -98,11 +87,7 @@ import {
   composeSecretRequestsForOwner,
 } from "../../../modules/connections/compose.js";
 import { oauthCallbackUrl } from "../../../modules/connections/domain/oauth-callback-url.js";
-import {
-  composeApprovalsService,
-  composeChildEgressRelease,
-  childEgressWaitingAmong,
-} from "../../../modules/approvals/compose.js";
+import { composeApprovalsService } from "../../../modules/approvals/compose.js";
 import { composeAttentionService } from "../../../modules/attention/compose.js";
 import { composeCostReviewsForOwner } from "../../../modules/cost-reviews/index.js";
 import { composeSecurityChecksForOwner } from "../../../modules/assistant-schedules/index.js";
@@ -183,7 +168,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     outageAlerts,
     wrapperFrameSender,
     presetSeeder,
-    childEgressSeeder,
     platformAccess,
     trustedHosts,
     agentCleanupHooks,
@@ -207,7 +191,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     isTermsAccepted,
     e2e,
     artifacts,
-    delegationFrames,
     k8sClient,
     agentsRepo,
     templatesRepo,
@@ -288,10 +271,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     const connections = composeConnectionsForOwner({
       ownerId: owner,
       signedIn,
-      mirroredChildren: childrenMirroringConnections(db),
-      connectionChildren: childrenTakingConnections(db),
-      parentOf: connectionsParentOf(db),
-      launchParentOf: launchParentOf(db),
+      parentOf: storedParentOf(db),
       grantCheck: { ...acting, reaches: composeBoundaryReach(db) },
       maxSharedKbConnections: config.kbShareMaxConnectionsPerOwner,
       db,
@@ -420,7 +400,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         createSlackLoopGuardDropsRepository(db).readMany(slackChannelIds),
       readTemplateSpec: templatesRepo.readSpec,
       presetSeeder,
-      childEgress: childEgressSeeder,
       cleanupHooks: agentCleanupHooks,
       runtimeMutator,
       contributionsProgress,
@@ -446,20 +425,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       owner: owner,
       agentBinding: access.agents,
       agentExists,
-    });
-    const invocationsQuery = composeInvocationsQueryForOwner({
-      db,
-      owner: owner,
-      frames: delegationFrames,
-      egressWaitingAmong: childEgressWaitingAmong(db),
-    });
-    const invocationsControl = composeInvocationsControlForOwner({
-      db,
-      owner: owner,
-      agents,
-      frames: delegationFrames,
-      runtimeMutator,
-      wakeAgent,
     });
     const { kbShares } = composeKbSharesForOwner({
       owner: owner,
@@ -568,19 +533,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       isAgentOwnedBy,
     });
     const egressRuleWriter = createEgressRuleWriterAdapter(db, l7Hosts);
-    const childGrants = childEgressGrants(db);
-    const turnOnChildEgress = async (
-      rootAgentId: string,
-      decidedBy: string,
-    ) => {
-      await childGrants.set(rootAgentId, true, decidedBy);
-      await composeChildEgressRelease({
-        db,
-        writer: egressRuleWriter,
-        rootOf: childGrants.rootOf,
-        answered: recordEgressAnswerAdapter(db),
-      }).release(rootAgentId, decidedBy);
-    };
     const { service: egressRules } = composeEgressRulesModule({
       db,
       ownerSub: owner,
@@ -593,21 +545,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       presetSeeder,
       trustedHosts,
       platformAccess,
-      childEgress: {
-        available: async (agentId) =>
-          Boolean((await features.flags()).environments) &&
-          !(await inheritanceOf(db)(agentId)) &&
-          !(await agentsRepo.get(agentId, owner))?.spec.environmentOf,
-        isGranted: (agentId) => childGrants.isGranted(agentId),
-        set: (agentId, on, decidedBy) =>
-          on
-            ? turnOnChildEgress(agentId, decidedBy)
-            : childGrants.set(agentId, false, decidedBy),
-      },
     });
     const { service: approvals } = composeApprovalsService({
       db,
-      refuseUndecidable: refuseUndecidableWrite,
       ownerSub: owner,
       actor: actor,
       actorEmail: signedInEmailOf(caller),
@@ -626,13 +566,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
             { approvedOutside: { conversationId, teamId } },
           );
           return "error" in posted ? { error: posted.error } : { ok: true };
-        },
-      },
-      childEgressAnswered: recordEgressAnswerAdapter(db),
-      childEgressSwitch: {
-        turnOnForRootOf: async (driverId, decidedBy) => {
-          const root = await childGrants.rootOf(driverId);
-          if (root) await turnOnChildEgress(root, decidedBy);
         },
       },
     });
@@ -682,7 +615,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         )((await agentsRepo.list(owner)).map((agent) => agent.id)),
       outageAlerts: () => outageAlerts.noticesFor(owner, new Date()),
       costReviews: () => costReviews.offers(),
-      ownerQuestions: () => invocationsQuery.waitingForOwner(),
       securityCheck: () => securityChecks.current(),
     });
     const files = composeFilesModule(
@@ -892,9 +824,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       },
       egressRules,
       webSearch,
-      invocationsQuery,
       environments: environmentsFor(owner),
-      invocationsControl,
       starterKits,
       kbShares,
       artifactLibrary,

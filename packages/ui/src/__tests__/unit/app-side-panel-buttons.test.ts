@@ -44,9 +44,6 @@ vi.mock("../../modules/home/hooks/use-default-model-notices.js", () => ({
 vi.mock("../../modules/home/hooks/use-outage-alerts.js", () => ({
   useOutageAlerts: () => ({ waiting: [] }),
 }));
-vi.mock("../../modules/home/hooks/use-owner-question-notices.js", () => ({
-  useOwnerQuestionNotices: () => ({ waiting: [] }),
-}));
 vi.mock("../../modules/home/hooks/use-security-check-notices.js", () => ({
   useSecurityCheckNotices: () => ({ waiting: [] }),
 }));

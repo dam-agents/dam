@@ -71,7 +71,7 @@ func TestRenderEnvoyBootstrap_ADerivedCredentialRendersAsItsConnection(t *testin
 	cred.Annotations[envoyInjectionHostsAnn] = fmt.Sprintf(`[{"host":%q,"pathPattern":"/api/","headerName":"Authorization"}]`, host)
 	cred = withHostSDS(cred, host)
 
-	got, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, chainsFromSecrets([]corev1.Secret{cred}, nil), false)
+	got, err := renderEnvoyBootstrap("inst-1", bootstrapTestCfg, chainsFromSecrets([]corev1.Secret{cred}, nil), false)
 	require.NoError(t, err)
 	doc := mustParseBootstrap(t, got)
 

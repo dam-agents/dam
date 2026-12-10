@@ -1,9 +1,9 @@
 # Runtime delivery and the runtime channel
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 **Runtime delivery** is how an Agent's desired configuration reaches its running machine, and how one-shot directives run there exactly once.
-Agents, connections, harness configuration, invocations, knowledge bases, schedules and skills all produce what it delivers, and none of them owns the path.
+Agents, connections, harness configuration, knowledge bases, schedules and skills all produce what it delivers, and none of them owns the path.
 The **runtime channel** is the set of calls between the api-server and agent-runtime that carries it.
 What each kind of Contribution is belongs to [connections](connections.md); everything from the outbox onward is here.
 
@@ -72,7 +72,7 @@ Each producer sets when its events expire, so a stale backlog never replays, and
 An event settles when its handler accepts it, not when the work finishes.
 `applyState` runs one at a time per agent, so a slow handler would stop every other delivery for that agent.
 A handler whose work can outlive the call settles at once and reports the outcome later over the event report.
-A Schedule's Precheck, a sub-agent's trigger and a script sub-agent's run work this way.
+A Schedule's Precheck works this way.
 That work is lost if the machine stops before it ends, because the event has already settled.
 
 A handler that fails leaves its event unsettled, and it is delivered again until it succeeds or expires.
@@ -143,7 +143,6 @@ A capability can also gate a whole flow, such as publishing a knowledge base, wh
 
 - [connections](connections.md): what each Contribution kind is and where it comes from.
 - [schedules](schedules.md): trigger events and the Precheck.
-- [invocations](invocations.md): sub-agent triggers and script runs.
 - [harness-config](harness-config.md): the harness config event and the settings panel.
 - [skills](skills.md): skill installs as Contributions.
 - [agent-lifecycle](agent-lifecycle.md): when an agent is `Ready`.

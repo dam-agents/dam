@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: a grant its owner limited to some Slack channels, at the tool-access gate. Only a tool call that reads one of those channels, by its id, gets the grant's rule; every other tool call is refused under the channel limit, and so is every JSON-RPC method other than initialize, ping, tools/list, tools/call and a notification, while a client's answer to the server passes. A channel named rather than identified, an argument that is missing, not a string or a list, a search tool, a write tool and a tool nobody listed are all refused, and so is a direct-message or user id. A batch that holds one such call is refused whole, and a refusal names at most five tools before it counts the rest. A second, unlimited Slack Connection on the same host does not lift the limit, and neither does a child's own unlimited grant over its parent's limit. A call held for approval is refused when the owner takes its channel away while it waits. A picked-channel read that the grant's own rule blocks gets the ordinary refusal, not the channel limit's.
+// TEST_OVERVIEW: a grant its owner limited to some Slack channels, at the tool-access gate. Only a tool call that reads one of those channels, by its id, gets the grant's rule; every other tool call is refused under the channel limit, and so is every JSON-RPC method other than initialize, ping, tools/list, tools/call and a notification, while a client's answer to the server passes. A channel named rather than identified, an argument that is missing, not a string or a list, a search tool, a write tool and a tool nobody listed are all refused, and so is a direct-message or user id. A batch that holds one such call is refused whole, and a refusal names at most five tools before it counts the rest. A second, unlimited Slack Connection on the same host does not lift the limit, and neither does a header-only Connection there. A call held for approval is refused when the owner takes its channel away while it waits. A picked-channel read that the grant's own rule blocks gets the ordinary refusal, not the channel limit's.
 import { describe, expect, it } from "vitest";
 import type { Connection, GrantToolAccess } from "api-server-api";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
@@ -16,7 +16,6 @@ import {
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import {
-  ancestorLimitedGrants,
   heldToolAccess,
   toolAccessFor,
   type GrantedConnection,
@@ -102,14 +101,13 @@ function gateFor(
     templateId: string,
   ) => ToolAccessTemplate | null | undefined = templateOf,
 ) {
-  const own = granted.filter((grant) => !grant.inherited);
   const gate = createToolAccessGate({
     connections: {
       forAgent: async () => ({
         limiting: (request) => toolAccessFor(granted, templatesFor, request),
         held: () => heldToolAccess(granted, templatesFor),
         granted: (connectionId) =>
-          own.some((grant) => grant.connection.id === connectionId),
+          granted.some((grant) => grant.connection.id === connectionId),
       }),
     },
   });
@@ -125,7 +123,7 @@ function gateFor(
     tlsHost: host,
     method: "POST",
     path: "/mcp",
-    connectionId: own[0]?.connection.id ?? null,
+    connectionId: granted[0]?.connection.id ?? null,
     body,
     ...opts,
   });
@@ -417,153 +415,7 @@ describe("a grant limited to some Slack channels", () => {
   });
 });
 
-describe("an ancestor's channel limit at the gate", () => {
-  const parentLimited = async (
-    own: readonly GrantedConnection[],
-    parents: Record<string, string | null>,
-    ancestorGrants: Record<string, GrantedConnection[]>,
-  ) =>
-    gateFor([
-      ...own,
-      ...(await ancestorLimitedGrants(
-        "child",
-        async (id) => ancestorGrants[id] ?? [],
-        async (id) => parents[id] ?? null,
-      )),
-    ]);
-
-  // TEST_SCENARIO: a sub-agent was given the same Slack Account without a limit, while its parent holds it with one. The gateway holds the child to the parent's channels, so the child reads a picked channel and is refused a search and any other channel.
-  it("holds a child to its parent's limit", async () => {
-    const { send } = await parentLimited(
-      [grantOf("child-slack", null, ALLOW_ALL)],
-      { child: "parent" },
-      { parent: [grantOf("parent-slack", [GENERAL])] },
-    );
-    const named = { connectionId: "child-slack" };
-    expect(
-      (
-        await send(
-          bodyOf(toolCall("slack_read_channel", 1, { channel_id: GENERAL })),
-          named,
-        )
-      ).kind,
-    ).toBe("pass");
-    for (const call of [
-      toolCall("slack_read_channel", 2, { channel_id: RANDOM }),
-      toolCall("slack_search_public", 3, { channel_id: GENERAL }),
-    ]) {
-      const response = refused(await send(bodyOf(call), named));
-      expect(JSON.parse(response.body).error.message).toContain(
-        "parent-slack-name",
-      );
-    }
-  });
-
-  // TEST_SCENARIO: a child launched with no connections of its own was granted the Account later, so it has no connections parent. Its launch parent still holds the Account with a limit, and the walk asks for that parent, so the child is refused a search.
-  it("holds a child that took no connections from its parent", async () => {
-    const { send } = await parentLimited(
-      [grantOf("child-slack", null, ALLOW_ALL)],
-      { child: "parent" },
-      { parent: [grantOf("parent-slack", [GENERAL])] },
-    );
-    const response = refused(
-      await send(bodyOf(toolCall("slack_search_public", 1)), {
-        connectionId: "child-slack",
-      }),
-    );
-    expect(JSON.parse(response.body).error.message).toContain(
-      "parent-slack-name",
-    );
-  });
-
-  // TEST_SCENARIO: Agents can be launched from Agents twenty deep. The walk follows the launch chain to its root, so a limit set twenty Agents above still holds.
-  it("finds the root's limit through a deep chain", async () => {
-    const depth = 20;
-    const parents: Record<string, string | null> = {};
-    for (let i = 1; i <= depth; i++)
-      parents[`a${i}`] = i === 1 ? "root" : `a${i - 1}`;
-    parents.root = null;
-    const inherited = await ancestorLimitedGrants(
-      `a${depth}`,
-      async (id) => (id === "root" ? [grantOf("root-slack", [GENERAL])] : []),
-      async (id) => parents[id] ?? null,
-    );
-    expect(inherited.map((grant) => grant.connection.id)).toEqual([
-      "root-slack",
-    ]);
-    const { send } = gateFor([
-      grantOf("child-slack", null, ALLOW_ALL),
-      ...inherited,
-    ]);
-    expect(
-      (
-        await send(bodyOf(toolCall("slack_search_public", 1)), {
-          connectionId: "child-slack",
-        })
-      ).kind,
-    ).toBe("refuse");
-    expect(
-      (
-        await send(
-          bodyOf(toolCall("slack_read_channel", 2, { channel_id: GENERAL })),
-          { connectionId: "child-slack" },
-        )
-      ).kind,
-    ).toBe("pass");
-  });
-
-  // TEST_SCENARIO: the chain goes on above the parent. A grandchild given an unlimited grant is still held to the limit its grandparent set, because the walk reads every ancestor and not only the one above.
-  it("holds a grandchild to a grandparent's limit", async () => {
-    const { send } = await parentLimited(
-      [grantOf("grandchild-slack", null, ALLOW_ALL)],
-      { child: "parent", parent: "grandparent" },
-      {
-        parent: [grantOf("parent-slack", null, ALLOW_ALL)],
-        grandparent: [grantOf("grandparent-slack", [GENERAL])],
-      },
-    );
-    expect(
-      (
-        await send(
-          bodyOf(toolCall("slack_read_channel", 1, { channel_id: RANDOM })),
-          { connectionId: "grandchild-slack" },
-        )
-      ).kind,
-    ).toBe("refuse");
-    expect(
-      (
-        await send(
-          bodyOf(toolCall("slack_read_channel", 2, { channel_id: GENERAL })),
-          { connectionId: "grandchild-slack" },
-        )
-      ).kind,
-    ).toBe("pass");
-  });
-
-  // TEST_SCENARIO: the ancestor limits a Connection of another host. A grant on another host limits nothing here, so every call of the child's own connection goes on to the gate's other checks.
-  it("does nothing for an ancestor's limit on another host", async () => {
-    const { send } = await parentLimited(
-      [grantOf("child-slack", null, ALLOW_ALL)],
-      { child: "parent" },
-      {
-        parent: [
-          grantOf("parent-slack", [GENERAL], null, OTHER_HOST, "custom-mcp"),
-        ],
-      },
-    );
-    expect(
-      (
-        await send(
-          bodyOf(toolCall("slack_read_channel", 1, { channel_id: RANDOM })),
-          { connectionId: "child-slack" },
-        )
-      ).kind,
-    ).toBe("pass");
-    expect((await send(bodyOf(toolCall("slack_search_public", 2)))).kind).toBe(
-      "pass",
-    );
-  });
-
+describe("where a channel limit applies", () => {
   // TEST_SCENARIO: the stored Connection names another host than its Slack Template does, such as a row rewritten by hand. The Template is what says where a channel limit applies, so the limit holds on both hosts and a search on the Template's host is refused.
   it("limits the Template's host as well as the stored one", async () => {
     const { send } = gateFor([
@@ -575,26 +427,6 @@ describe("an ancestor's channel limit at the gate", () => {
     expect(JSON.parse(response.body).error.message).toContain(
       "conn-slack-name",
     );
-  });
-
-  // TEST_SCENARIO: a request whose real host the gateway did not say is checked against every grant that limits the Agent. An ancestor's limit on a host where the Agent holds no grant of its own is not one of them, since its gateway mounts only its own.
-  it("counts an ancestor's limit only on the Agent's own host", async () => {
-    const inherited = await ancestorLimitedGrants(
-      "child",
-      async (id) =>
-        id === "parent" ? [grantOf("parent-slack", [GENERAL])] : [],
-      async (id) => (id === "child" ? "parent" : null),
-    );
-    expect(inherited[0]?.inherited).toBe(true);
-    expect(
-      heldToolAccess([...inherited], templateOf)?.connectionId,
-    ).toBeUndefined();
-    expect(
-      heldToolAccess(
-        [grantOf("child-slack", null, ALLOW_ALL), ...inherited],
-        templateOf,
-      )?.connectionId,
-    ).toBe("parent-slack");
   });
 });
 
@@ -622,19 +454,19 @@ describe("the release of a call that waited", () => {
 });
 
 describe("a channel limit on a host with no MCP grant of its own", () => {
-  // TEST_SCENARIO: the owner of a header-only Connection pointed it at the Slack host, so the child's gateway adds that header there while the parent limits the Slack Account. The parent's channel limit still holds for every request the child sends to that host, so a search is refused; a picked-channel read goes through and names the child's own Connection.
-  it("holds a header-only grant to an ancestor's limit on the same host", async () => {
+  // TEST_SCENARIO: the owner of a header-only Connection pointed it at the Slack host, so the Agent's gateway adds that header there while the Agent's Slack Account is limited. The channel limit still holds for every request the Agent sends to that host, so a search is refused; a picked-channel read goes through and names the header-only Connection the request addressed.
+  it("holds a header-only grant to a limit on the same host", async () => {
     const header = {
-      ...grantOf("child-header", null),
+      ...grantOf("header-only", null),
       connection: {
-        id: "child-header",
+        id: "header-only",
         ownerId: "user-1",
         templateId: "custom-header",
-        name: "child-header-name",
+        name: "header-only-name",
         inputs: {},
         auth: {
           kind: "header",
-          valueRef: { storeId: "test", path: "child-header", field: "value" },
+          valueRef: { storeId: "test", path: "header-only", field: "value" },
           headerName: "X-Api-Key",
           valueFormat: "{value}",
         },
@@ -648,24 +480,16 @@ describe("a channel limit on a host with no MCP grant of its own", () => {
         ],
       } as unknown as Connection,
     };
-    const inherited = await ancestorLimitedGrants(
-      "child",
-      async (id) =>
-        id === "parent" ? [grantOf("parent-slack", [GENERAL])] : [],
-      async (id) => (id === "child" ? "parent" : null),
-    );
-    const { send } = gateFor([header, ...inherited]);
+    const { send } = gateFor([header, grantOf("own-slack", [GENERAL])]);
     const response = refused(
       await send(bodyOf(toolCall("slack_search_public", 1))),
     );
-    expect(JSON.parse(response.body).error.message).toContain(
-      "parent-slack-name",
-    );
+    expect(JSON.parse(response.body).error.message).toContain("own-slack-name");
     expect(
       await send(
         bodyOf(toolCall("slack_read_channel", 2, { channel_id: GENERAL })),
       ),
-    ).toEqual({ kind: "pass", connectionIds: ["child-header"] });
+    ).toEqual({ kind: "pass", connectionIds: ["header-only"] });
   });
 
   // TEST_SCENARIO: the stored Connection no longer reads as an MCP server, or never did, but its grant carries a channel limit. The Template places the limit on its own MCP host, so the limit still holds rather than vanishing with the Connection's contributions.
@@ -765,16 +589,12 @@ describe("a channel limit on a host with no MCP grant of its own", () => {
 });
 
 describe("a channel limit through the egress gate", () => {
-  // TEST_SCENARIO: a child holds its own Slack Connection B, and its parent limits Connection A on the same host. A read of a picked channel is allowed end to end, and the gate names only the Connection the child holds, so the release does not ask for a grant of the parent's Connection.
-  it("allows a picked-channel read and names the child's own grant", async () => {
-    const inherited = await ancestorLimitedGrants(
-      "child",
-      async (id) =>
-        id === "parent" ? [grantOf("parent-slack", [GENERAL])] : [],
-      async (id) => (id === "child" ? "parent" : null),
-    );
-    const own = [grantOf("child-slack", null, ALLOW_ALL)];
-    const granted = [...own, ...inherited];
+  // TEST_SCENARIO: an Agent holds Slack Connection A limited to some channels and an unlimited Connection B on the same host, and the request names B. A read of a picked channel is allowed end to end, since A's limit lets it through and B's rule allows it.
+  it("allows a picked-channel read past a limit on the host", async () => {
+    const granted = [
+      grantOf("limited-slack", [GENERAL]),
+      grantOf("open-slack", null, ALLOW_ALL),
+    ];
     const repo = makeFakeApprovalsRepo();
     const bus = makeFakeApprovalsBus();
     const gate = createExtAuthzGate({
@@ -802,14 +622,13 @@ describe("a channel limit through the egress gate", () => {
       spend: { checkCall: async () => ({ verdict: "allow" as const }) },
       questions: { ask: async () => {} },
       platformAllowedAuthorities: [],
-      waitingRuleSpeaksFor: () => false,
       toolAccess: createToolAccessGate({
         connections: {
           forAgent: async () => ({
             limiting: (request) => toolAccessFor(granted, templateOf, request),
             held: () => heldToolAccess(granted, templateOf),
             granted: (connectionId) =>
-              own.some((grant) => grant.connection.id === connectionId),
+              granted.some((grant) => grant.connection.id === connectionId),
           }),
         },
       }),
@@ -817,14 +636,14 @@ describe("a channel limit through the egress gate", () => {
     });
     const send = (body: GatewayBody) =>
       gate.gateRequest({
-        agentId: "child",
+        agentId: "agent-1",
         host: HOST,
         port: 443,
         tls: true,
         method: "POST",
         path: "/mcp",
         body,
-        connectionId: "child-slack",
+        connectionId: "open-slack",
         tlsHost: HOST,
       });
     expect(

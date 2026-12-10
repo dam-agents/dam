@@ -57,6 +57,8 @@ Contract: quality-inspector `docs/profile-contract.md`; engine configuration: `e
     No screen says it except the sign-in page's tagline ("Run AI-driven experiments…"), which a check of that page reports until the tagline or the table changes.
   - *sandbox / sandboxes* only in the phrases the rename to agent (#3397) replaced: `your sandbox(es)`, `Delete`, `Stop`, `Update` and `Configure sandbox`, `Sandbox actions`, `temporary sandbox`.
     The machine sense stays right: the Environments section ("Sandboxes this agent creates"), the skills ("sandbox image"), the browser panel.
+  - *Invocation*, *temporary agent*, *kept sub-agent* and *delegation* stay whole, each with its plural where it has one.
+    *Driver* is matched only in *Driver SDK*, since the word alone is too common to match whole.
   - *image* is left out.
     Its picture sense ("pasted image") and its machine sense ("sandbox image", "runs a newer image") are both right on today's screens, and no phrase isolates the retired one, picking what to run.
   - *shell* is left out.

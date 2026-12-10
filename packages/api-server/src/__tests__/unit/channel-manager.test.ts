@@ -70,8 +70,6 @@ function fakeSlackWorker(): SlackWorker {
     settleOwnerRequest: vi.fn(async () => {}),
     ownerRequestSweep: vi.fn(async () => {}),
     ownerRequestAgentDeleted: vi.fn(async () => {}),
-    placeOwnerQuestion: vi.fn(async () => ({ placed: 0 })),
-    settleOwnerQuestion: vi.fn(async () => {}),
   };
 }
 

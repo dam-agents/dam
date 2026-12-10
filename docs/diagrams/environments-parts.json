@@ -1,6 +1,6 @@
 {
   "title": "An Environment and who reaches it",
-  "desc": "The Owning Agent reaches its Environment over SSH on the Environment Link, which their VM runner joins. Visitors and other agents reach an Environment's endpoints only through the api-server's gate, which checks who may open it and relays to a declared port. An agent's gateway adds its Agent Key to every request for the environments domain.",
+  "desc": "The parent reaches its Environment over SSH on the Environment Link, which their VM runner joins. Visitors and other agents reach an Environment's endpoints only through the api-server's gate, which checks who may open it and relays to a declared port. An agent's gateway adds its Agent Key to every request for the environments domain.",
   "zones": [
     {
       "label": "Platform",
@@ -66,7 +66,7 @@
       "col": 2,
       "row": 1,
       "kind": "workspace",
-      "title": "Owning Agent",
+      "title": "Parent agent",
       "text": [
         "Creates and controls it",
         "Opens it as itself"

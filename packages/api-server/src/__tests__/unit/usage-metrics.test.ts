@@ -453,26 +453,16 @@ describe("usage metrics", () => {
     );
   });
 
-  /** TEST_SCENARIO: delegation and the way in are plain volumes — one has no
-   *  bounded dimension worth carrying, the other only its choice. */
-  it("counts invocation spawns and entry-point choices", async () => {
+  /** TEST_SCENARIO: the way in is a plain volume, carrying only its choice. */
+  it("counts entry-point choices", async () => {
     start();
 
-    emit({
-      type: EventType.InvocationSpawned,
-      targetAgentId: "agent-2",
-      driverAgentId: "agent-1",
-      ownerSub: "user-1",
-    });
     emit({
       type: EventType.EntryPointChosen,
       actorSub: "user-1",
       choice: "sandbox",
     });
 
-    expect(await points("platform.invocation.spawn.total")).toEqual([
-      { attributes: {}, value: 1 },
-    ]);
     expect(
       await seriesOf(
         "platform.entry_point.choice.total",
@@ -680,12 +670,6 @@ describe("usage metrics", () => {
       relay: "acp",
     });
     emit({
-      type: EventType.InvocationSpawned,
-      targetAgentId: "agent-2",
-      driverAgentId: "agent-1",
-      ownerSub: "user-1",
-    });
-    emit({
       type: EventType.EntryPointChosen,
       actorSub: "user-1",
       choice: "sandbox",
@@ -735,7 +719,6 @@ describe("usage metrics", () => {
         "platform.relay.kind",
         "platform.relay.surface",
       ],
-      "platform.invocation.spawn.total": [],
       "platform.entry_point.choice.total": ["platform.entry_point.choice"],
       "platform.approval.resolution.total": ["platform.approval.resolution"],
       "platform.kb_share.publish.total": ["platform.kb_share.outcome"],

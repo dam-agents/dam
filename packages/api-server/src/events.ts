@@ -48,8 +48,6 @@ export enum EventType {
   ApprovalResolved = "ApprovalResolved",
   ApprovalRouteRaised = "ApprovalRouteRaised",
   ApprovalWaitChanged = "ApprovalWaitChanged",
-  OwnerQuestionAsked = "OwnerQuestionAsked",
-  OwnerQuestionClosed = "OwnerQuestionClosed",
   SpendLimitsChanged = "SpendLimitsChanged",
   SpendWorkStopped = "SpendWorkStopped",
   GatewayCallEnded = "GatewayCallEnded",
@@ -73,7 +71,6 @@ export enum EventType {
   SkillSetDeleted = "SkillSetDeleted",
   SkillSourceChanged = "SkillSourceChanged",
   StarterKitApplied = "StarterKitApplied",
-  InvocationSpawned = "InvocationSpawned",
   FeatureFlagChanged = "FeatureFlagChanged",
   ApiKeyChanged = "ApiKeyChanged",
   EntryPointChosen = "EntryPointChosen",
@@ -270,8 +267,6 @@ export type ApprovalRequested = {
   approvalId: string;
   agentId: string;
   ownerSub: string;
-  // UNIT_BOUNDARY_DESCRIPTION: the parent a scoped child's prompt surfaces on, when the request came from such a child.
-  forAgentId?: string;
   ownerRoute?: OwnerRoute;
 };
 
@@ -282,23 +277,6 @@ export type ApprovalRouteRaised = {
   agentId: string;
   ownerSub: string;
   ownerRoute: OwnerRoute;
-};
-
-// UNIT_BOUNDARY_DESCRIPTION: a sub-agent's run ended on a question for its owner, which waits for an answer until its deadline.
-export type OwnerQuestionAsked = {
-  type: EventType.OwnerQuestionAsked;
-  runId: string;
-  invocationId: string;
-  ownerSub: string;
-};
-
-// UNIT_BOUNDARY_DESCRIPTION: a sub-agent's question stopped waiting: its owner answered it (`owner`), its deadline gave it the sub-agent's default (`default`), or the sub-agent was stopped (`stopped`).
-export type OwnerQuestionClosed = {
-  type: EventType.OwnerQuestionClosed;
-  runId: string;
-  invocationId: string;
-  ownerSub: string;
-  closedBy: "owner" | "default" | "stopped";
 };
 
 // UNIT_BOUNDARY_DESCRIPTION: whether any held request still waits for a routed approval's answer. `waiting: false` comes when the last wait ended without a verdict (its client went away, or a "Don't wait" release); `waiting: true` when a request waits on it again. A verdict or an expiry sends `ApprovalResolved` instead.
@@ -317,7 +295,6 @@ export type ApprovalResolved = {
   agentId: string;
   ownerSub: string;
   resolution: ApprovalResolution;
-  forAgentId?: string;
   ownerRoute?: OwnerRoute;
 };
 
@@ -548,13 +525,6 @@ export type StarterKitApplied = {
   version: string;
 };
 
-export type InvocationSpawned = {
-  type: EventType.InvocationSpawned;
-  targetAgentId: string;
-  driverAgentId: string;
-  ownerSub: string;
-};
-
 export type FeatureFlagChanged = {
   type: EventType.FeatureFlagChanged;
   actorSub: string;
@@ -698,8 +668,6 @@ export type DomainEvent =
   | ApprovalResolved
   | ApprovalRouteRaised
   | ApprovalWaitChanged
-  | OwnerQuestionAsked
-  | OwnerQuestionClosed
   | SpendLimitsChanged
   | SpendWorkStopped
   | GatewayCallEnded
@@ -724,7 +692,6 @@ export type DomainEvent =
   | SkillSetDeleted
   | SkillSourceChanged
   | StarterKitApplied
-  | InvocationSpawned
   | FeatureFlagChanged
   | ApiKeyChanged
   | EntryPointChosen

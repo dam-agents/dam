@@ -69,15 +69,15 @@ describe("a held tool call", () => {
     expect(approvalDetail(approval)).toBe("create_issue on Issue Tracker");
   });
 
-  // TEST_SCENARIO: the chat shows a waiting tool call beside the network approvals, and one from a scoped child on its parent's page.
-  it("waits in the agent's chat", () => {
+  // TEST_SCENARIO: the chat shows a waiting tool call beside the network approvals. A sub-agent's call is its own and waits in the sub-agent's chat, never on its parent's page.
+  it("waits in the chat of the agent that called", () => {
     const own = toolCall();
     const child = toolCall(
       { id: "tc-child", agentId: "child-1" },
-      { key: "k2", forAgentId: "a-1" },
+      { key: "k2" },
     );
-    expect(egressApprovalsWaiting([own, child], "a-1", NOW)).toEqual([
-      own,
+    expect(egressApprovalsWaiting([own, child], "a-1", NOW)).toEqual([own]);
+    expect(egressApprovalsWaiting([own, child], "child-1", NOW)).toEqual([
       child,
     ]);
   });

@@ -1,6 +1,6 @@
 # Starter Kits
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 A **Starter Kit** is a proven way of working applied to a new Agent.
 It brings the connections, channels and schedules a job needs, optionally its own agent image, and an onboarding step that asks only for what the user alone can supply.
@@ -59,7 +59,7 @@ A kit may declare:
 - Knowledge base **share roots**, when what the kit creates publishes a [knowledge base](knowledge-bases.md).
 - An **onboarding** choice for the first session.
 
-The seed, install command and external skills are one setup definition, shared with spawning a sub-agent ([invocations](invocations.md)).
+The seed, install command and external skills are one setup definition.
 A kit that edits the agent's own settings files must take the same lock as the platform's writers ([runtime-delivery](runtime-delivery.md#the-agent-side)).
 
 ### Apply

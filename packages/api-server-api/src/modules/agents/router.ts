@@ -51,13 +51,7 @@ export const agentsRouter = t.router({
   list: onAgents({ permission: "agents:read" })
     .input(agentListInputSchema)
     .query(async ({ ctx, input }) => {
-      const [listed, targets] = await Promise.all([
-        ctx.agents.listWithAccess(input?.scope ?? "mine"),
-        ctx.invocationsQuery.listTargets(),
-      ]);
-      const driverByTarget = new Map(
-        targets.map((t) => [t.targetAgentId, t.driverAgentId]),
-      );
+      const listed = await ctx.agents.listWithAccess(input?.scope ?? "mine");
       const shown = new Set(
         listedAgents(
           listed.map((l) => l.agent),
@@ -66,9 +60,7 @@ export const agentsRouter = t.router({
       );
       return listed
         .filter((l) => shown.has(l.agent.id))
-        .map((l) =>
-          toListedAgentView(l, driverByTarget.get(l.agent.id) ?? null),
-        );
+        .map((l) => toListedAgentView(l));
     }),
 
   runtimeFleet: onAgents({ permission: "agents:read" }).query(({ ctx }) =>
@@ -82,13 +74,9 @@ export const agentsRouter = t.router({
     input: agentGetInputSchema,
     agent: (input) => agentRef(input.id),
   }).query(async ({ ctx, input }) => {
-    const [listed, targets] = await Promise.all([
-      ctx.agents.getWithAccess(input.id),
-      ctx.invocationsQuery.listTargets(),
-    ]);
+    const listed = await ctx.agents.getWithAccess(input.id);
     if (!listed) throw new TRPCError({ code: "NOT_FOUND" });
-    const driver = targets.find((t) => t.targetAgentId === listed.agent.id);
-    return toListedAgentView(listed, driver?.driverAgentId ?? null);
+    return toListedAgentView(listed);
   }),
 
   setEditors: onAgent({
@@ -232,10 +220,7 @@ export const agentsRouter = t.router({
     permission: "agents:manage",
     input: agentDeleteInputSchema,
     agent: (input) => input.id,
-  }).mutation(async ({ ctx, input }) => {
-    await ctx.connections.refuseKeyDeletingLimitHolder(input.id);
-    return ctx.agents.delete(input.id);
-  }),
+  }).mutation(({ ctx, input }) => ctx.agents.delete(input.id)),
 
   restart: onAgent({
     permission: "lifecycle:manage",

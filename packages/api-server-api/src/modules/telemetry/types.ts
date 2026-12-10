@@ -1,16 +1,12 @@
 import type { z } from "zod";
 import type {
   telemetryExportSignalSchema,
-  telemetryInvocationTurnsInputSchema,
   telemetryTurnInputSchema,
   telemetryTurnsInputSchema,
 } from "./schemas.js";
 
 export type TelemetryTurnsQuery = z.infer<typeof telemetryTurnsInputSchema>;
 export type TelemetryTurnQuery = z.infer<typeof telemetryTurnInputSchema>;
-export type TelemetryInvocationTurnsQuery = z.infer<
-  typeof telemetryInvocationTurnsInputSchema
->;
 export type TelemetryExportSignal = z.infer<typeof telemetryExportSignalSchema>;
 
 export type TurnGrouping = "prompt-id" | "time";
@@ -50,7 +46,6 @@ export interface TelemetrySpan {
   statusCode: string;
   statusMessage: string;
   agentId: string;
-  invocationId: string | null;
   attributes: Record<string, string>;
 }
 
@@ -62,7 +57,6 @@ export interface TelemetryLog {
   severity: string;
   service: string;
   agentId: string;
-  invocationId: string | null;
   attributes: Record<string, string>;
   attachedTo: string | null;
   attachedBy: LogAttachment;
@@ -95,21 +89,10 @@ export interface TelemetryTurn {
   turn: TurnDetail;
 }
 
-export interface TelemetryInvocationTurns {
-  available: true;
-  turns: Record<string, TurnSummary>;
-  truncatedIds?: readonly string[];
-}
-
 export type TelemetryTurnsResult = TelemetryTurns | TelemetryUnavailable;
-export type TelemetryInvocationTurnsResult =
-  TelemetryInvocationTurns | TelemetryUnavailable;
 export type TelemetryTurnResult = TelemetryTurn | TelemetryUnavailable;
 
 export interface TelemetryService {
   turns(query: TelemetryTurnsQuery): Promise<TelemetryTurnsResult>;
   turn(query: TelemetryTurnQuery): Promise<TelemetryTurnResult>;
-  invocationTurns(
-    query: TelemetryInvocationTurnsQuery,
-  ): Promise<TelemetryInvocationTurnsResult>;
 }

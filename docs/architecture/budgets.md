@@ -1,6 +1,6 @@
 # Per-user resource budgets
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 A **Budget** is a per-user pool of memory, CPU and storage that the user's agents share: the limits of their [VM runner](vm-runner.md).
 The cluster has a fixed compute pool, and without a pool per user the first users to start agents could starve everyone else.
@@ -60,7 +60,6 @@ The condition carries the controller's own sentence: how much of the owner's mem
 
 A parked Agent starts by itself once room frees, whatever woke it.
 A retry tick re-checks parked agents, so a controller restart or a runner roll that brings many agents back needs nobody to press Start again.
-An over-budget Invocation queues until room frees ([invocations](invocations.md)).
 If a parked Agent's activity window lapses, it becomes an ordinary sleeping Agent.
 
 Some waits read as a start in progress rather than a refusal.
@@ -81,7 +80,7 @@ The same rules bound the passes that free memory on their own, when an owner's m
 
 Four rules bound a reclaim:
 
-- **Unattended only.** An Agent with a session pin, an active Invocation, or a driver waiting on its result is never a candidate.
+- **Unattended only.** An Agent with a session pin is never a candidate.
   Neither is an Agent set never to hibernate.
   Candidates are probed like any hibernation, and only one that reports itself idle is taken.
 - **An idle floor.** Nothing is reclaimed that was used moments ago, with a shorter floor when a blocked start asks.

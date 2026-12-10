@@ -10,7 +10,6 @@ import { AgentRow } from "./agent-row.js";
 
 interface Props {
   agents: AgentView[];
-  temporaryCountByDriver: ReadonlyMap<string, number>;
   rowProps: ReturnType<typeof useAgentRows>["rowProps"];
   workingByAgent?: ReadonlyMap<string, boolean>;
 }
@@ -22,12 +21,7 @@ interface Props {
  * them.
  */
 
-export function SandboxList({
-  agents,
-  temporaryCountByDriver,
-  rowProps,
-  workingByAgent,
-}: Props) {
+export function SandboxList({ agents, rowProps, workingByAgent }: Props) {
   const selectAgent = useStore((s) => s.selectAgent);
   const [disabledOpen, setDisabledOpen] = useState(true);
   const enabled = agents.filter((agent) => !agent.disabled);
@@ -37,7 +31,6 @@ export function SandboxList({
       key={agent.id}
       {...rowProps(agent)}
       working={workingByAgent?.get(agent.id)}
-      temporaryCount={temporaryCountByDriver.get(agent.id)}
       onSelect={() => selectAgent(agent.id)}
     />
   );

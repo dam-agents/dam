@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: Whose rules an egress request falls under. An ordinary agent decides by its own; an Environment by its Owning Agent's, of the same owner, and the approval names the Environment; a child whose egress is its own by its own. An Environment whose Owning Agent is gone or belongs to someone else resolves to nothing, so the gate denies it.
+// TEST_OVERVIEW: Whose rules and approvals an egress request falls under: always the Agent that sent it. An ordinary agent decides by its own rules. An Environment is a sub-agent like any other, so it decides by its own rules too, under its own agent id and never its parent's, and the result names the Environment, by its name or its id when the row is gone, so an approval says where the request came from. An Environment whose parent is gone or belongs to someone else resolves to nothing, so the gate denies it.
 import { describe, expect, it } from "vitest";
 import {
   createEgressIdentityResolver,
@@ -7,44 +7,61 @@ import {
 
 function resolver(agents: AgentIdentity[], names: Record<string, string> = {}) {
   return createEgressIdentityResolver({
-    resolveRoot: async (id) => id,
     identityOf: async (id) => agents.find((a) => a.agentId === id) ?? null,
     environmentName: async (id) => names[id] ?? null,
   });
 }
 
 describe("the egress identity", () => {
-  // TEST_SCENARIO: an ordinary agent is its own identity; an Environment is its Owning Agent's, naming the Environment, or its id when the row is gone.
-  it("resolves an Environment to its Owning Agent", async () => {
+  // TEST_SCENARIO: an ordinary agent is its own identity. An Environment is its own identity as well, with its own agent id and its name, or its id when the row is gone.
+  it("resolves an Environment to its own agent id, naming it", async () => {
     const r = resolver(
       [
-        { owner: "alice", agentId: "agent-owning" },
-        { owner: "alice", agentId: "agent-env", environmentOf: "agent-owning" },
+        { owner: "alice", agentId: "agent-parent" },
+        { owner: "alice", agentId: "agent-env", environmentOf: "agent-parent" },
         {
           owner: "alice",
           agentId: "agent-gone-row",
-          environmentOf: "agent-owning",
+          environmentOf: "agent-parent",
         },
       ],
       { "agent-env": "pr-42" },
     );
 
-    expect(await r.resolve("agent-owning")).toEqual({
+    expect(await r.resolve("agent-parent")).toEqual({
       ownerSub: "alice",
-      agentId: "agent-owning",
+      agentId: "agent-parent",
     });
     expect(await r.resolve("agent-env")).toEqual({
       ownerSub: "alice",
-      agentId: "agent-owning",
+      agentId: "agent-env",
       environment: "pr-42",
     });
-    expect((await r.resolve("agent-gone-row"))?.environment).toBe(
-      "agent-gone-row",
-    );
+    expect(await r.resolve("agent-gone-row")).toEqual({
+      ownerSub: "alice",
+      agentId: "agent-gone-row",
+      environment: "agent-gone-row",
+    });
   });
 
-  // TEST_SCENARIO: an Environment whose Owning Agent is gone, or is someone else's, resolves to nothing.
-  it("resolves nothing across owners or without the Owning Agent", async () => {
+  // TEST_SCENARIO: the parent's rules are never the Environment's, so no Environment, of any name, resolves to its parent's id, and its requests never fall under the parent's rules or approvals.
+  it("never resolves an Environment to its parent's id", async () => {
+    const agents: AgentIdentity[] = [
+      { owner: "alice", agentId: "agent-parent" },
+      { owner: "alice", agentId: "agent-env-1", environmentOf: "agent-parent" },
+      { owner: "alice", agentId: "agent-env-2", environmentOf: "agent-parent" },
+    ];
+    const r = resolver(agents, { "agent-env-1": "pr-1" });
+
+    for (const env of ["agent-env-1", "agent-env-2"]) {
+      const identity = await r.resolve(env);
+      expect(identity?.agentId).toBe(env);
+      expect(identity?.agentId).not.toBe("agent-parent");
+    }
+  });
+
+  // TEST_SCENARIO: an Environment whose parent is gone, or is someone else's, resolves to nothing, and so does an id no Agent holds.
+  it("resolves nothing across owners or without the parent", async () => {
     const r = resolver([
       { owner: "bob", agentId: "agent-bobs" },
       { owner: "alice", agentId: "agent-env", environmentOf: "agent-bobs" },
@@ -54,42 +71,5 @@ describe("the egress identity", () => {
     expect(await r.resolve("agent-env")).toBeNull();
     expect(await r.resolve("agent-orphan")).toBeNull();
     expect(await r.resolve("agent-unknown")).toBeNull();
-  });
-
-  // TEST_SCENARIO: a child whose egress is its own, or whose nearest such ancestor is, falls under that child, not its root: an Environment no longer hops to its Owning Agent, and the result says how the child's rules widen and which parent shows its prompts.
-  it("stops at the nearest child with egress of its own", async () => {
-    const r = createEgressIdentityResolver({
-      resolveRoot: async () => "agent-root",
-      identityOf: async (id) =>
-        ({
-          "agent-root": { owner: "alice", agentId: "agent-root" },
-          "agent-env": {
-            owner: "alice",
-            agentId: "agent-env",
-            environmentOf: "agent-root",
-          },
-        })[id] ?? null,
-      environmentName: async () => "pr-42",
-      nearestOwnEgress: async (id) =>
-        id === "agent-env" || id === "agent-env-child"
-          ? {
-              agentId: "agent-env",
-              mode: "scoped",
-              parentAgentId: "agent-root",
-            }
-          : null,
-    });
-    const own = {
-      ownerSub: "alice",
-      agentId: "agent-env",
-      environment: "pr-42",
-      own: { mode: "scoped", parentAgentId: "agent-root" },
-    };
-    expect(await r.resolve("agent-env")).toEqual(own);
-    expect(await r.resolve("agent-env-child")).toEqual(own);
-    expect(await r.resolve("agent-root")).toEqual({
-      ownerSub: "alice",
-      agentId: "agent-root",
-    });
   });
 });

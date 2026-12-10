@@ -132,8 +132,7 @@ export function withoutAgent(
  * UNIT_BOUNDARY_DESCRIPTION: what the docked slot leaves to remember for the
  * Agent: the kind of an Agent's own panel (browser, changes, processes), or
  * nothing for an empty slot or a single item (a file, an artifact, a
- * process's output, a delegation), which may be gone when the person comes
- * back.
+ * process's output), which may be gone when the person comes back.
  */
 export function rememberedDock(dock: Dock | null): AgentDockKind | undefined {
   if (dock === null) return undefined;

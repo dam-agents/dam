@@ -114,10 +114,9 @@ type AgentSpec struct {
 	EnvironmentOf string `json:"environmentOf,omitempty"`
 
 	// LinkFrom names the Agent that launched this one: an Environment's owning
-	// Agent, or the driver of a sub-agent made through an Invocation. Set at
-	// create, never changed; the machine carries it as PLATFORM_LINK_FROM. It
-	// admits no link: a link between machines opens only on a ticket the
-	// api-server gives after its access decision.
+	// Agent. Set at create, never changed; the machine carries it as
+	// PLATFORM_LINK_FROM. It admits no link: a link between machines opens only
+	// on a ticket the api-server gives after its access decision.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="linkFrom cannot change"
 	LinkFrom string `json:"linkFrom,omitempty"`
@@ -175,15 +174,9 @@ type AgentSpec struct {
 	// +kubebuilder:validation:items:Pattern=`^(\*\.)?([a-zA-Z0-9]([-a-zA-Z0-9]{0,61}[a-zA-Z0-9])?)(\.[a-zA-Z0-9]([-a-zA-Z0-9]{0,61}[a-zA-Z0-9])?)*$`
 	L7Hosts []string `json:"l7Hosts,omitempty"`
 
-	// TelemetryAttributionID is the agent id stamped as the trusted telemetry
-	// attribution (`x-platform-agent-id`) instead of this agent's own id. Set
-	// by the api-server for Invocation targets to their root Driver, so a
-	// target's spend credits the agent that drove it rather than the
-	// short-lived target. When set, the gateway also stamps
-	// `x-platform-invocation-id` with this agent's own id, keeping child rows
-	// distinguishable after their attribution is merged. Never user-settable —
-	// a user-supplied value would forge attribution onto an agent the caller
-	// does not drive; it is service-only input, like the pre-minted id.
+	// TelemetryAttributionID is no longer read: the gateway always stamps the
+	// agent's own id as its telemetry attribution. The field stays declared so
+	// an Agent stored with it still validates against this CRD.
 	// +optional
 	TelemetryAttributionID string `json:"telemetryAttributionId,omitempty"`
 	// RequireConnectionAddress tells the platform to offer the agent a browser
@@ -416,11 +409,10 @@ type AgentStatus struct {
 	// pod's containers, for the pod currently backing this Agent. Published
 	// because a restart is otherwise invisible once the pod recovers: the
 	// readiness conditions report AgentPodReady=True again and the
-	// termination cause on that condition is cleared. The api-server's
-	// Invocation liveness sweep reads it to fail a one-shot target that
-	// crashed mid-turn, and it must not read pods to learn this — conditions
-	// and status are the whole of what it sees (see
-	// docs/architecture/platform-topology.md).
+	// termination cause on that condition is cleared. The api-server reads it
+	// to tell that a pod restarted, out of memory among other causes, and it
+	// must not read pods to learn this — conditions and status are the whole
+	// of what it sees (see docs/architecture/platform-topology.md).
 	//
 	// Counts container restarts within one pod, so it resets when the pod
 	// itself is replaced rather than restarted; the vm backend has no

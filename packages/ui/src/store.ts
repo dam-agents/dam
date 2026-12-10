@@ -15,10 +15,6 @@ import {
   createGettingStartedSlice,
   type GettingStartedSlice,
 } from "./modules/getting-started/store.js";
-import {
-  createOwnerQuestionsSlice,
-  type OwnerQuestionsSlice,
-} from "./modules/invocations/store.js";
 import { sidebarAgentAfterShown } from "./modules/platform/lib/sidebar-agent-view.js";
 import {
   createDialogSlice,
@@ -84,8 +80,7 @@ export type PlatformStore = DialogSlice &
   SidePanelSlice &
   AgentPanelsSlice &
   SpendSlice &
-  AgentSettingsSlice &
-  OwnerQuestionsSlice;
+  AgentSettingsSlice;
 
 export const useStore = create<PlatformStore>()((...a) => ({
   ...createDialogSlice(...a),
@@ -105,7 +100,6 @@ export const useStore = create<PlatformStore>()((...a) => ({
   ...createAgentPanelsSlice(...a),
   ...createSpendSlice(...a),
   ...createAgentSettingsSlice(...a),
-  ...createOwnerQuestionsSlice(...a),
 }));
 
 useStore.subscribe((state, prev) => {

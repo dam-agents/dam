@@ -9,7 +9,6 @@ import { useStore } from "../../../store.js";
 import { useAgentDisplayName } from "../../agents/api/queries.js";
 import { AgentNames } from "../../agents/components/agent-names.js";
 import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
-import { useRootDriver } from "../../agents/hooks/use-root-driver.js";
 import { useParentAgent } from "../../agents/hooks/use-sub-agents.js";
 import { useProviderConnections } from "../../sessions/api/session-pair.js";
 import type { ProviderConnectionRef } from "../../sessions/lib/session-pair-options.js";
@@ -33,26 +32,12 @@ import { AgentLimitCoverageNote } from "./agent-limit-coverage-note.js";
 import { DailyLimitCard, DailyLimitCardPending } from "./daily-limit-card.js";
 import { DailyLimitMeter } from "./daily-limit-meter.js";
 import { LimitRowList } from "./limit-row.js";
-import { RootDriverSpendNote } from "./root-driver-spend-note.js";
 import { SpendLimitButton } from "./spend-limit-button.js";
 
 export const AGENT_LIMITS_ID = "agent-limits";
 
-export function AgentSpendLimitCard({ agentId }: { agentId: string }) {
-  const root = useRootDriver(agentId);
-  if (root === undefined) return <DailyLimitCardPending failed={false} />;
-  if (root) {
-    return (
-      <DailyLimitCard>
-        <RootDriverSpendNote root={root} />
-      </DailyLimitCard>
-    );
-  }
-  return <DriverSpendLimitCard agentId={agentId} />;
-}
-
 /** UNIT_BOUNDARY_DESCRIPTION: the daily limit of one agent, with its spend today. A sub-agent has a limit of its own that counts its own calls, and one line names its parent, whose limits count its spend too. */
-function DriverSpendLimitCard({ agentId }: { agentId: string }) {
+export function AgentSpendLimitCard({ agentId }: { agentId: string }) {
   const { data: status, isError } = useAgentSpendStatus(agentId);
   const { granted, loaded, failed } = useProviderConnections(agentId);
   const parent = useParentAgent(agentId);
@@ -61,7 +46,7 @@ function DriverSpendLimitCard({ agentId }: { agentId: string }) {
     return <DailyLimitCardPending help={help} failed={isError} />;
   }
   return (
-    <DriverSpendLimitBody
+    <AgentSpendLimitBody
       agentId={agentId}
       parent={parent}
       help={help}
@@ -83,7 +68,7 @@ interface BodyProps {
   coverageKnown: boolean;
 }
 
-function DriverSpendLimitBody({
+function AgentSpendLimitBody({
   agentId,
   parent,
   help,

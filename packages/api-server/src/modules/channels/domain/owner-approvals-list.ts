@@ -1,4 +1,3 @@
-import { questionCard, type OwnerQuestionView } from "./owner-question-card.js";
 import {
   SLACK_MAX_BLOCKS,
   cut,
@@ -12,9 +11,7 @@ import {
 const LIST_ARGUMENTS_MAX = 500;
 
 export type ApprovalsListEntry =
-  | { kind: "host"; rows: CardRow[] }
-  | { kind: "request"; row: CardRow }
-  | { kind: "question"; view: OwnerQuestionView };
+  { kind: "host"; rows: CardRow[] } | { kind: "request"; row: CardRow };
 
 export interface ApprovalsListAgent {
   name: string;
@@ -27,9 +24,7 @@ function requestsOf(entry: ApprovalsListEntry): number {
 
 function entryBlocks(entry: ApprovalsListEntry, appUrl: string): SlackBlock[] {
   if (entry.kind === "host") return hostRow(entry.rows, appUrl);
-  if (entry.kind === "request")
-    return rowBlocks(entry.row, appUrl, LIST_ARGUMENTS_MAX);
-  return questionCard(entry.view, { inList: true }).blocks;
+  return rowBlocks(entry.row, appUrl, LIST_ARGUMENTS_MAX);
 }
 
 function waitLine(count: number): string {
@@ -39,7 +34,7 @@ function waitLine(count: number): string {
     : `${String(count)} requests wait for you.`;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the private list `/<command> approvals` answers with: how many requests wait for the caller, then each agent of theirs with its requests, newest first, in the form its card gives it: a network host or the web searches as one row, an MCP call, a sub-agent's launch rule or question with its buttons or form, and any other type as a summary with "Open in app". The list stops before Slack's limit of 50 blocks a message and says how many requests more wait in the app. With the cards off, it says how to turn them back on.
+// UNIT_BOUNDARY_DESCRIPTION: the private list `/<command> approvals` answers with: how many requests wait for the caller, then each agent of theirs with its requests, newest first, in the form its card gives it: a network host or the web searches as one row, an MCP call, a child's launch rule with its buttons, and any other type as a summary with "Open in app". The list stops before Slack's limit of 50 blocks a message and says how many requests more wait in the app. With the cards off, it says how to turn them back on.
 export function approvalsList(input: {
   agents: readonly ApprovalsListAgent[];
   appUrl: string;

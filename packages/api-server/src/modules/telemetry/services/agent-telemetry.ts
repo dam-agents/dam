@@ -74,9 +74,8 @@ export type AgentMetricsResult =
       sessionCount: number;
       byModel: Priced<AgentSpend["byModel"][number]>[];
       totalsCover: string;
-      sessions?: (Omit<SpendSessionRow, "amounts" | "subAgentAmounts"> & {
+      sessions?: (Omit<SpendSessionRow, "amounts"> & {
         amounts: Priced<SpendAmount>[];
-        subAgentAmounts: Priced<SpendAmount>[];
       })[];
       calls?: MeasuredCall[];
       subAgents?: (Omit<SubAgentSpendRow, "agentId" | "amounts"> & {
@@ -110,8 +109,7 @@ const HOUR_MS = 3_600_000;
 const ROWS_CAPPED =
   "The rows below are only the most recent up to limit — truncated says whether more exist, so do not expect the rows to sum to the totals.";
 
-const SUB_AGENT_ROWS =
-  "Each sub-agent row is that sub-agent's own calls: a sub-agent that spawned its own has them as rows of their own.";
+const SUB_AGENT_ROWS = "Each sub-agent row is that sub-agent's own calls.";
 
 const CALL_ROWS =
   "The call rows come from this agent's own telemetry, each with the measured cost of its call when the gateway recorded one; the totals are the measured spend.";
@@ -144,9 +142,7 @@ function totalsCoverFor(
   const session =
     query.sessionId === undefined
       ? []
-      : [
-          `Narrowed to session ${query.sessionId} and the sub-agents spawned from it.`,
-        ];
+      : [`Narrowed to session ${query.sessionId}.`];
   const before = `Spend before ${spend.measuredSince} is not measured.`;
   const rows =
     query.granularity === "summary"
@@ -276,7 +272,6 @@ export function createAgentTelemetry(deps: {
           sessions: spend.sessions.rows.map((row) => ({
             ...row,
             amounts: row.amounts.map(priced),
-            subAgentAmounts: row.subAgentAmounts.map(priced),
           })),
           truncated: spend.sessions.truncated,
         };

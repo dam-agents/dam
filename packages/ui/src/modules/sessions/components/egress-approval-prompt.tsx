@@ -10,7 +10,6 @@ import { OwnerConnectionsNote } from "../../agents/components/owner-connections-
 import { useApprovalsForAgent } from "../../approvals/api/queries.js";
 import { ApprovalActionsMenu } from "../../approvals/components/approval-actions-menu.js";
 import { ApprovalDetailText } from "../../approvals/components/approval-detail-text.js";
-import { ChildRuleRows } from "../../approvals/components/child-rule-rows.js";
 import {
   type ToolCallAnswer,
   ToolCallAnswered,
@@ -26,7 +25,6 @@ import { egressApprovalsWaiting } from "../../approvals/lib/waiting-egress.js";
 import {
   approvalPromptTitle,
   approvalReason,
-  childRulesGroupCopy,
 } from "../../home/lib/approval-copy.js";
 import { ChatColumn } from "./chat-column.js";
 
@@ -89,14 +87,13 @@ function ChatToolCallCard({
 }) {
   const approval = group[0]!;
   const caller = useAgent(approval.agentId);
-  const parent = useAgent(payload.forAgentId ?? null);
   return (
     <div data-testid="chat-egress-approval" className={CARD_FRAME}>
       <ToolCallApproval
         approval={approval}
         payload={payload}
         ids={group.map((a) => a.id)}
-        agentName={caller?.name ?? parent?.name ?? "The agent"}
+        agentName={caller?.name ?? "The agent"}
         onAnswered={onAnswered}
       />
       <OwnerConnectionsNote agentId={approval.agentId} />
@@ -128,26 +125,19 @@ function EgressApprovalCard({
       approval,
       group.map((a) => a.id),
     );
-  const grouped = childRulesGroupCopy(group);
-  const reason = grouped?.reason ?? approvalReason(approval);
+  const reason = approvalReason(approval);
   return (
     <div data-testid="chat-egress-approval" className={CARD_FRAME}>
       <div className="flex items-start gap-2 text-sm font-semibold text-foreground">
         <span className="h-2 w-2 rounded-full bg-warning shrink-0 mt-1.5" />
         <span className="min-w-0">{approvalPromptTitle(approval)}</span>
       </div>
-      {grouped ? (
-        <div className="pl-4">
-          <ChildRuleRows approvals={group} />
-        </div>
-      ) : (
-        <div className="pl-4 font-mono text-sm text-muted-foreground break-all">
-          <ApprovalDetailText approval={approval} />
-          {group.length > 1 && (
-            <span className="font-sans"> · {group.length} requests</span>
-          )}
-        </div>
-      )}
+      <div className="pl-4 font-mono text-sm text-muted-foreground break-all">
+        <ApprovalDetailText approval={approval} />
+        {group.length > 1 && (
+          <span className="font-sans"> · {group.length} requests</span>
+        )}
+      </div>
       {reason !== null && (
         <p
           data-testid="chat-egress-proposal-reason"

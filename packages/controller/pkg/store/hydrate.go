@@ -31,12 +31,10 @@ type agentRow struct {
 	NestedVirtualization  bool
 	RequireConnectionAddr bool
 	WebSearchControl      bool
-	TelemetryAttribution  *string
 	CPULimit              string
 	MemoryLimit           string
 	DiskSize              *string
 	DiskFloorBytes        *int64
-	Sweepable             bool
 	Generation            int64
 	CreatedAt             time.Time
 
@@ -44,7 +42,6 @@ type agentRow struct {
 	LastActivityAt       *time.Time
 	LastActivityToken    *string
 	SessionPinned        bool
-	InvocationPinned     bool
 	StopRequestedAt      *time.Time
 	DisabledAt           *time.Time
 	RollRev              string
@@ -80,9 +77,6 @@ func hydrate(namespace string, row agentRow, children agentChildren) *unstructur
 	if row.SessionPinned {
 		annotations[apiv1.AnnActiveSession] = "true"
 	}
-	if row.InvocationPinned {
-		annotations[apiv1.AnnInvocationsActive] = "true"
-	}
 	putTime(annotations, apiv1.AnnStopRequested, row.StopRequestedAt)
 	putTime(annotations, apiv1.AnnDisabled, row.DisabledAt)
 	// UNIT_BOUNDARY_DESCRIPTION: The reclaim mark applies only to the activity it was stamped for, and a
@@ -93,9 +87,6 @@ func hydrate(namespace string, row agentRow, children agentChildren) *unstructur
 	}
 	if row.RollRev != "" {
 		annotations[apiv1.AnnRollRev] = row.RollRev
-	}
-	if row.Sweepable {
-		annotations[apiv1.AnnSweepable] = "true"
 	}
 	putTime(annotations, apiv1.AnnMachineUp, row.MachineUpAt)
 	putTime(annotations, apiv1.AnnMachineDown, row.MachineDownAt)
@@ -113,7 +104,6 @@ func hydrate(namespace string, row agentRow, children agentChildren) *unstructur
 	putSpec(spec, "harness", row.Harness)
 	putSpec(spec, "imagePullSecretRef", row.ImagePullSecretRef)
 	putSpec(spec, "secretRef", row.SecretRef)
-	putSpec(spec, "telemetryAttributionId", row.TelemetryAttribution)
 	putSpec(spec, "environmentOf", row.EnvironmentOf)
 	putSpec(spec, "linkFrom", row.LinkFrom)
 	if row.HibernationTimeoutNs != nil {

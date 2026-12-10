@@ -6,7 +6,10 @@ import {
   groupBy,
 } from "../../modules/approvals/lib/group-approvals.js";
 import { egressApprovalsWaiting } from "../../modules/approvals/lib/waiting-egress.js";
-import { approvalDetail } from "../../modules/home/lib/approval-copy.js";
+import {
+  approvalDetail,
+  approvalSubjectName,
+} from "../../modules/home/lib/approval-copy.js";
 import { approvalToastChanges } from "../../modules/home/lib/approval-toasts.js";
 
 // TEST_OVERVIEW: the web chat shows an agent's waiting network approvals in whichever conversation of that agent is open. A held request has no session of its own, and a retry joins the approval an earlier request opened, so the chat reads the approvals the api-server holds rather than the in-session frame. Answering one removes it from that list, and its toast goes with it.
@@ -105,17 +108,17 @@ describe("approvalDetail", () => {
     expect(approvalDetail(egress())).toBe("GET s3.example.com/bucket");
   });
 
-  // TEST_SCENARIO: a request from one of the agent's Environments shows on the agent's card and names the Environment it came from, so the owner knows what asked.
+  // TEST_SCENARIO: a request from an Environment is filed under the Environment's own agent id, and its detail line still names the Environment it came from, so the owner knows what asked.
   it("names the Environment a request came from", () => {
     expect(
       approvalDetail(
         egress({
+          agentId: "agent-env",
           payload: {
             kind: "ext_authz",
             host: "registry.npmjs.org",
             method: "*",
             path: "*",
-            viaAgentId: "agent-env",
             viaEnvironment: "pr-42",
           },
         }),
@@ -123,41 +126,50 @@ describe("approvalDetail", () => {
     ).toBe("registry.npmjs.org (any path), from its Environment pr-42");
   });
 
-  // TEST_SCENARIO: a driver asks for a rule on its sub-agent or Environment. The card's request line names only what would be reached, in words that read the same for every kind: the host, with its method and path when the rule names them, or what a wildcard covers. The sentence under it, from the server, says who asks and for which child.
-  it("names what a child's rule would reach", () => {
-    const proposal = (
-      host: string,
-      extra: { widerThanDriver?: true; method?: string; path?: string } = {},
-    ) =>
-      egress({
-        type: "egress_proposal",
-        agentId: "sub-1",
-        payload: {
-          kind: "egress_proposal",
-          host,
-          method: extra.method ?? "*",
-          path: extra.path ?? "*",
-          reason: "",
-          forAgentId: "a-1",
-          ...(extra.widerThanDriver && { widerThanDriver: true }),
-        },
-      });
-    expect(
-      approvalDetail(proposal("pypi.org", { widerThanDriver: true })),
-    ).toBe("pypi.org");
+  // TEST_SCENARIO: a sub-agent proposes a rule for itself. The proposal is its own, under its own agent id, and its card shows the rule it would write, like any agent's proposal.
+  it("shows a sub-agent's proposal as the rule it would write", () => {
     expect(
       approvalDetail(
-        proposal("pypi.org", {
-          widerThanDriver: true,
-          method: "GET",
-          path: "/simple/*",
+        egress({
+          type: "egress_proposal",
+          agentId: "sub-1",
+          payload: {
+            kind: "egress_proposal",
+            host: "pypi.org",
+            method: "GET",
+            path: "/simple/*",
+            reason: "",
+          },
         }),
       ),
     ).toBe("GET pypi.org/simple/*");
-    expect(approvalDetail(proposal("*.github.com"))).toBe(
-      "Every subdomain of github.com",
+  });
+});
+
+describe("approvalSubjectName", () => {
+  // TEST_SCENARIO: an Environment is in no agent list, so a card that names the agent asking names the Environment from its request, and an agent the list holds by its own name.
+  it("names a listed agent by its name and an Environment by the request", () => {
+    const names = new Map([["a-1", "Builder"]]);
+    const nameOf = (id: string) => names.get(id);
+    expect(approvalSubjectName(egress(), nameOf)).toBe("Builder");
+    expect(
+      approvalSubjectName(
+        egress({
+          agentId: "agent-env",
+          payload: {
+            kind: "ext_authz",
+            host: "registry.npmjs.org",
+            method: "*",
+            path: "*",
+            viaEnvironment: "pr-42",
+          },
+        }),
+        nameOf,
+      ),
+    ).toBe("Environment pr-42");
+    expect(approvalSubjectName(egress({ agentId: "gone" }), nameOf)).toBe(
+      undefined,
     );
-    expect(approvalDetail(proposal("*"))).toBe("Any host");
   });
 });
 

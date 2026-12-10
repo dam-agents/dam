@@ -4,7 +4,6 @@ import type {
   CostReviewOffer,
   DefaultModelNotice,
   OutageAlertNotice,
-  OwnerQuestionNotice,
   SecurityCheckReport,
 } from "api-server-api";
 import type { Db } from "db";
@@ -33,7 +32,6 @@ export function composeAttentionService(deps: {
   defaultModelNotices: () => Promise<DefaultModelNotice[]>;
   outageAlerts: () => Promise<OutageAlertNotice[]>;
   costReviews: () => Promise<CostReviewOffer[]>;
-  ownerQuestions: () => Promise<OwnerQuestionNotice[]>;
   securityCheck: () => Promise<SecurityCheckReport | null>;
 }): AttentionService {
   return createAttentionService({
@@ -46,7 +44,6 @@ export function composeAttentionService(deps: {
     defaultModelNotices: deps.defaultModelNotices,
     outageAlerts: deps.outageAlerts,
     costReviews: deps.costReviews,
-    ownerQuestions: deps.ownerQuestions,
     securityCheck: deps.securityCheck,
     log: (message) => process.stderr.write(`${message}\n`),
   });

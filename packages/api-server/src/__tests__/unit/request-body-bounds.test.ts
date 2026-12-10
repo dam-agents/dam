@@ -160,7 +160,6 @@ describe("request body bounds", () => {
         metadata: { labels: { [LABEL_OWNER]: "owner" } },
       }),
       hello: {} as never,
-      invocationScripts: {} as never,
       spendCalls: {} as never,
       sessionDirectory: {} as never,
       artifactTouchesFor: () => ({}) as never,

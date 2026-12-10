@@ -300,10 +300,10 @@ describe("applyUpdate — turn boundaries", () => {
   });
 
   /**
-   * TEST_SCENARIO: A follow-up chat's first prompt reaches the harness with the
-   * sub-agent's copy in front of the typed text. A reload from the harness's
-   * own history replays that prompt whole; the bubble must still show only
-   * what the user typed, whatever markup the escaped label holds.
+   * TEST_SCENARIO: An older follow-up chat's first prompt is stored with a
+   * `<continued-from>` copy in front of the typed text. A reload from the
+   * harness's own history replays that prompt whole; the bubble must still
+   * show only what the user typed, whatever markup the escaped label holds.
    */
   test("a follow-up chat's copied block never shows in the first bubble", () => {
     const out = applyUpdate([], {

@@ -15,7 +15,7 @@ import {
 import { DEFAULT_DB_POOL_MAX } from "db";
 import { z } from "zod";
 import { getLogger } from "./core/logger.js";
-import { durationToMinutesStrict, goDurationMsStrict } from "./duration.js";
+import { durationToMinutesStrict } from "./duration.js";
 
 const DEFAULT_DELIVERY_CONCURRENCY = 256;
 const DEFAULT_WEB_SEARCH_PRICE_DOLLARS = 0.008;
@@ -357,7 +357,6 @@ const configSchema = z.object({
   keycloakOperatorRole: z.string().optional(),
   agentHome: z.string().default("/home/agent"),
   agentIdleTimeoutMinutes: z.number().int().min(0),
-  agentIdleTimeoutMs: z.number().int().min(0),
   outageAlertDelayMinutes: z.number().int().min(0),
   agentDefaultCpuLimit: positiveQuantitySchema.default("1"),
   agentDefaultMemoryLimit: positiveQuantitySchema.default("1Gi"),
@@ -389,7 +388,6 @@ const configSchema = z.object({
     .refine((u) => u.includes("{host}"), "must name {host}")
     .nullable()
     .default(null),
-  environmentsMaxPerAgent: z.coerce.number().int().positive().default(5),
   subAgentsMaxPerAgent: z.coerce.number().int().positive().default(10),
   environmentExpiryMaxDays: z.coerce.number().int().positive().default(30),
   environmentIdleTimeoutMinutes: z.number().int().positive(),
@@ -600,7 +598,6 @@ export function loadConfig(): Config {
     keycloakOperatorRole: process.env.KEYCLOAK_OPERATOR_ROLE,
     agentHome: process.env.AGENT_HOME,
     agentIdleTimeoutMinutes: durationToMinutesStrict(agentIdleTimeout),
-    agentIdleTimeoutMs: goDurationMsStrict(agentIdleTimeout),
     outageAlertDelayMinutes: durationToMinutesStrict(
       process.env.OUTAGE_ALERT_DELAY ?? "15m",
     ),
@@ -634,7 +631,6 @@ export function loadConfig(): Config {
     onceScheduleAgentMaxOpen: process.env.ONCE_SCHEDULE_AGENT_MAX_OPEN,
     onceScheduleAgentMaxPerHour: process.env.ONCE_SCHEDULE_AGENT_MAX_PER_HOUR,
     environmentsUrl: process.env.ENVIRONMENTS_URL || null,
-    environmentsMaxPerAgent: process.env.ENVIRONMENTS_MAX_PER_AGENT,
     subAgentsMaxPerAgent: process.env.SUB_AGENTS_MAX_PER_AGENT,
     environmentExpiryMaxDays: process.env.ENVIRONMENT_EXPIRY_MAX_DAYS,
     environmentIdleTimeoutMinutes: durationToMinutesStrict(

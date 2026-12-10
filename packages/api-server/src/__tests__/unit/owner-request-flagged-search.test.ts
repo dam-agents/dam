@@ -39,8 +39,6 @@ function searchView(
     refusedIn: null,
     timesToday: 1,
     restart: { path: false, host: false },
-    cardAgentId: "agent-1",
-    launch: null,
     prompt: null,
     ...overrides,
   };

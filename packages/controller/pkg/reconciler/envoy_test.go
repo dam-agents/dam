@@ -415,14 +415,10 @@ func TestRenderEnvoyBootstrap_TelemetryStampsTrustedAgentID(t *testing.T) {
 	assert.Contains(t, got, "value: inst-1")
 	assert.Contains(t, got, "OVERWRITE_IF_EXISTS_OR_ADD")
 
-	assert.NotContains(t, got, "key: x-platform-invocation-id",
-		"invocation id must not be stamped without an override")
-
 	chainYAML, err := yaml.Marshal(chain)
 	require.NoError(t, err)
-	assert.Contains(t, string(chainYAML), "request_headers_to_remove")
-	assert.Contains(t, string(chainYAML), "x-platform-invocation-id",
-		"the collector chain strips a smuggled invocation id; the outer listener never sees it")
+	assert.Contains(t, string(chainYAML), "x-platform-agent-id",
+		"the collector chain stamps the agent id on what reaches the collector")
 	assert.NotContains(t, string(chainYAML), "ext_authz")
 	assert.NotContains(t, string(chainYAML), "credential_injector")
 
@@ -448,35 +444,6 @@ func TestRenderEnvoyBootstrap_TelemetryDisabledNoCollectorChain(t *testing.T) {
 	assert.NotContains(t, got, "otel_collector")
 	assert.Equal(t, 1, strings.Count(got, "x-platform-agent-id"),
 		"with telemetry off the header may appear only in the strip, never in a stamp")
-}
-
-func TestRenderEnvoyBootstrap_TelemetryAttributionOverride(t *testing.T) {
-	got, err := renderEnvoyBootstrap("target-1", "driver-root", telemetryTestCfg(), nil, false)
-	require.NoError(t, err)
-
-	assert.Contains(t, got, "key: x-platform-agent-id")
-	assert.Contains(t, got, "value: driver-root")
-
-	assert.Contains(t, got, "key: x-platform-invocation-id")
-	assert.Contains(t, got, "value: target-1")
-	assert.Contains(t, got, "OVERWRITE_IF_EXISTS_OR_ADD")
-
-	doc := mustParseBootstrap(t, got)
-	chain := filterChainNamed(t, doc, "terminate_otel_collector")
-	require.NotNil(t, chain)
-	chainYAML, err := yaml.Marshal(chain)
-	require.NoError(t, err)
-	assert.NotContains(t, string(chainYAML), "request_headers_to_remove")
-}
-
-func TestRenderEnvoyBootstrap_TelemetryAttributionOverrideEqualToInstanceIsNoop(t *testing.T) {
-	got, err := renderEnvoyBootstrap("inst-1", "inst-1", telemetryTestCfg(), nil, false)
-	require.NoError(t, err)
-	assert.Contains(t, got, "value: inst-1")
-	assert.NotContains(t, got, "key: x-platform-invocation-id")
-	chainYAML, err := yaml.Marshal(filterChainNamed(t, mustParseBootstrap(t, got), "terminate_otel_collector"))
-	require.NoError(t, err)
-	assert.Contains(t, string(chainYAML), "request_headers_to_remove")
 }
 
 func hasVolumeNamed(vols []corev1.Volume, name string) bool {
@@ -549,41 +516,18 @@ func TestRenderEnvoyBootstrap_OuterListenerStampsAttributionOnAllEgress(t *testi
 		"append_action": "OVERWRITE_IF_EXISTS_OR_ADD",
 	}}, rc["request_headers_to_add"],
 		"every request the gateway forwards carries the gateway's own agent id")
-	assert.Equal(t, []any{"x-platform-invocation-id", "x-platform-session", "x-platform-harness", "x-platform-call"}, rc["request_headers_to_remove"],
-		"a non-target may not smuggle an invocation id on any route, and the router's stamps never reach a plain-http host")
-}
-
-// TEST_SCENARIO: an Invocation target attributes to its root Driver, so the id the gateway stamps is the Driver's and the target's own id rides alongside it. The outer listener must carry that same pairing, not the plain non-target stamp.
-func TestRenderEnvoyBootstrap_OuterListenerStampsInvocationIDForTarget(t *testing.T) {
-	got, err := renderEnvoyBootstrap("target-1", "driver-root", telemetryTestCfg(), nil, false)
-	require.NoError(t, err)
-	rc := outerRouteConfig(t, mustParseBootstrap(t, got))
-	require.NotNil(t, rc)
-	assert.Equal(t, []any{
-		map[string]any{
-			"header":        map[string]any{"key": "x-platform-agent-id", "value": "driver-root"},
-			"append_action": "OVERWRITE_IF_EXISTS_OR_ADD",
-		},
-		map[string]any{
-			"header":        map[string]any{"key": "x-platform-invocation-id", "value": "target-1"},
-			"append_action": "OVERWRITE_IF_EXISTS_OR_ADD",
-		},
-	}, rc["request_headers_to_add"])
 	assert.Equal(t, []any{"x-platform-session", "x-platform-harness", "x-platform-call"}, rc["request_headers_to_remove"],
-		"a target stamps its invocation id rather than removing it")
+		"the router's stamps never reach a plain-http host")
 }
 
 // TEST_SCENARIO: two places now apply the attribution stamp, and a stamp that differed between them would attribute the same agent's telemetry two ways depending on the route it took. They are rendered from one helper, and this pins that they agree.
 func TestRenderEnvoyBootstrap_OuterListenerAndCollectorChainStampAlike(t *testing.T) {
-	for _, ids := range [][2]string{{"inst-1", ""}, {"target-1", "driver-root"}} {
-		got, err := renderEnvoyBootstrap(ids[0], ids[1], telemetryTestCfg(), nil, false)
-		require.NoError(t, err)
-		doc := mustParseBootstrap(t, got)
-		rc := outerRouteConfig(t, doc)
-		route := collectorChainRoute(t, doc)
-		assert.Equal(t, route["request_headers_to_add"], rc["request_headers_to_add"], ids[0])
-		assert.Subset(t, rc["request_headers_to_remove"], route["request_headers_to_remove"], ids[0])
-	}
+	got := renderBootstrap(t, "inst-1", telemetryTestCfg())
+	doc := mustParseBootstrap(t, got)
+	rc := outerRouteConfig(t, doc)
+	route := collectorChainRoute(t, doc)
+	assert.Equal(t, route["request_headers_to_add"], rc["request_headers_to_add"])
+	assert.NotContains(t, route, "request_headers_to_remove", "the stamp overwrites the header, so the collector chain needs no strip")
 }
 
 // TEST_SCENARIO: with no telemetry backend there is no collector to attribute to, so the gateway has no reason to disclose the agent's id to every plaintext host it calls — it removes the headers instead of stamping them, and still forwards none the agent set.
@@ -593,7 +537,7 @@ func TestRenderEnvoyBootstrap_OuterListenerStripsAttributionWithoutTelemetry(t *
 	require.NotNil(t, rc)
 	assert.NotContains(t, rc, "request_headers_to_add",
 		"nothing to attribute to, so nothing is disclosed")
-	assert.Equal(t, []any{"x-platform-agent-id", "x-platform-invocation-id", "x-platform-session", "x-platform-harness", "x-platform-call"},
+	assert.Equal(t, []any{"x-platform-agent-id", "x-platform-session", "x-platform-harness", "x-platform-call"},
 		rc["request_headers_to_remove"])
 }
 
@@ -645,18 +589,15 @@ func TestRenderEnvoyBootstrap_GatewayOTLPPathForwardsToTheCollector(t *testing.T
 	assert.Less(t, otlpAt, fallthroughAt, "the OTLP path must match before the open forward")
 }
 
-// TEST_SCENARIO: the OTLP path is on the outer listener, so the route config's own stamp is what attributes it, the same stamp every other route out gets. A target's export must arrive under its Driver's id with its own invocation id, and a non-target's must not carry an invocation id it set itself.
+// TEST_SCENARIO: the OTLP path is on the outer listener, so the route config's own stamp is what attributes it, the same stamp every other route out gets. An export must arrive under the agent's own id.
 func TestRenderEnvoyBootstrap_GatewayOTLPPathCarriesTheAttributionStamp(t *testing.T) {
-	for _, ids := range [][2]string{{"inst-1", ""}, {"target-1", "driver-root"}} {
-		got, err := renderEnvoyBootstrap(ids[0], ids[1], telemetryTestCfg(), nil, false)
-		require.NoError(t, err)
-		doc := mustParseBootstrap(t, got)
-		route := outerRouteWithPrefix(t, doc, "/__platform_otlp/")
-		require.NotNil(t, route)
-		assert.NotContains(t, route, "request_headers_to_add", "a route-level stamp would replace the route config's, not add to it")
-		assert.NotContains(t, route, "request_headers_to_remove")
-		assert.Equal(t, collectorChainRoute(t, doc)["request_headers_to_add"], outerRouteConfig(t, doc)["request_headers_to_add"], ids[0])
-	}
+	got := renderBootstrap(t, "inst-1", telemetryTestCfg())
+	doc := mustParseBootstrap(t, got)
+	route := outerRouteWithPrefix(t, doc, "/__platform_otlp/")
+	require.NotNil(t, route)
+	assert.NotContains(t, route, "request_headers_to_add", "a route-level stamp would replace the route config's, not add to it")
+	assert.NotContains(t, route, "request_headers_to_remove")
+	assert.Equal(t, collectorChainRoute(t, doc)["request_headers_to_add"], outerRouteConfig(t, doc)["request_headers_to_add"])
 }
 
 // TEST_SCENARIO: with no telemetry backend there is no collector cluster to forward to, and an agent's request to the reserved path is an ordinary plain request, held to the egress check like any other.
@@ -1338,7 +1279,7 @@ func TestEnvoyContainer_PinsWorkerConcurrency(t *testing.T) {
 }
 
 func TestRenderEnvoyBootstrap_HTTPProtocol(t *testing.T) {
-	got, err := renderEnvoyBootstrap("agent-7", "", otelCfgEnv(map[string]string{
+	got, err := renderEnvoyBootstrap("agent-7", otelCfgEnv(map[string]string{
 		"OTEL_EXPORTER_OTLP_ENDPOINT": "http://otel.platform.svc:4318",
 		"OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
 	}), nil, false)
@@ -1372,7 +1313,7 @@ func otelTracerBlock(s string) string {
 }
 
 func TestRenderEnvoyBootstrap_SamplingFromEnv(t *testing.T) {
-	got, err := renderEnvoyBootstrap("agent-7", "", otelCfgEnv(map[string]string{
+	got, err := renderEnvoyBootstrap("agent-7", otelCfgEnv(map[string]string{
 		"OTEL_EXPORTER_OTLP_ENDPOINT": testOTLPEndpoint,
 		"OTEL_TRACES_SAMPLER":         "parentbased_traceidratio",
 		"OTEL_TRACES_SAMPLER_ARG":     "0.1",
@@ -1708,13 +1649,13 @@ func TestRenderEnvoyBootstrap_AConnectionsOwnCAStillWinsOverExtraCAs(t *testing.
 func TestBuildEnvoyBootstrapConfigMap_CarriesTheTrustBundleOnlyWhenConfigured(t *testing.T) {
 	owner := metav1.OwnerReference{APIVersion: "v1", Kind: "ConfigMap", Name: "owner", UID: "uid"}
 
-	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", "", bootstrapTestCfg, owner, nil, nil, gatewayChoices{})
+	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", bootstrapTestCfg, owner, nil, nil, gatewayChoices{})
 	require.NoError(t, err)
 	assert.NotContains(t, cm.Data, envoyUpstreamCAKey)
 
 	cfg := *bootstrapTestCfg
 	cfg.GatewayUpstreamTrustBundle = "-----BEGIN CERTIFICATE-----\nbundle\n-----END CERTIFICATE-----\n"
-	cm, err = BuildEnvoyBootstrapConfigMap("inst-1", "", &cfg, owner, nil, nil, gatewayChoices{})
+	cm, err = BuildEnvoyBootstrapConfigMap("inst-1", &cfg, owner, nil, nil, gatewayChoices{})
 	require.NoError(t, err)
 	assert.Equal(t, cfg.GatewayUpstreamTrustBundle, cm.Data[envoyUpstreamCAKey])
 }

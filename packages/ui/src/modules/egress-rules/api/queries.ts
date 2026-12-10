@@ -40,15 +40,6 @@ export function usePlatformRule(agentId: string | null) {
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether the agent's sub-agents and Environments may have network access of their own, wider than its own rules, or the toggle is not offered.
-export function useChildEgress(agentId: string | null) {
-  return useQuery(
-    trpc.egressRules.childEgress.queryOptions(
-      agentId ? { agentId } : skipToken,
-    ),
-  );
-}
-
 export function useWebSearchState(agentId: string | null) {
   return useQuery({
     ...trpc.webSearch.state.queryOptions(agentId ? { agentId } : skipToken),

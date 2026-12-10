@@ -5,7 +5,6 @@ import { EntryPointButtons } from "../../agents/components/entry-point-buttons.j
 import { SandboxList } from "../../agents/components/sandbox-list.js";
 import { WelcomeEntryPoints } from "../../agents/components/welcome-entry-points.js";
 import { useAgentRows } from "../../agents/hooks/use-agent-rows.js";
-import { splitTemporarySandboxes } from "../../agents/utils/temporary-sandboxes.js";
 import { ResourcesCard } from "../../budgets/components/resources-card.js";
 import { SpendWidget } from "../../spend/components/spend-widget.js";
 import { useFeed } from "../api/queries.js";
@@ -17,8 +16,6 @@ export function HomeView() {
   const { workingByAgent } = useFeed();
 
   const allAgents = agentsData?.list ?? [];
-  const { visible, temporaryCountByDriver } =
-    splitTemporarySandboxes(allAgents);
 
   if (!initialLoaded) {
     return (
@@ -35,7 +32,7 @@ export function HomeView() {
     );
   }
 
-  if (visible.length === 0) {
+  if (allAgents.length === 0) {
     return (
       <div>
         <PageHeader title="Home" />
@@ -57,8 +54,7 @@ export function HomeView() {
         </div>
       </div>
       <SandboxList
-        agents={visible}
-        temporaryCountByDriver={temporaryCountByDriver}
+        agents={allAgents}
         rowProps={rowProps}
         workingByAgent={workingByAgent}
       />

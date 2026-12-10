@@ -16,7 +16,6 @@ const h = vi.hoisted(() => ({
     sessionId: null as string | null,
     drafts: {},
     migrateDraft: () => {},
-    setContinuedFrom: () => {},
     setHarnessForks: () => {},
     setSessionSteering: () => {},
     setSessionId: (id: string) => {

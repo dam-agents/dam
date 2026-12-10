@@ -11,6 +11,4 @@ export type {
   ScriptedMockService,
   ScriptFile,
   SetScriptInput,
-  SpawnInvocationInput,
-  SpawnInvocationResult,
 } from "./modules/scripted-mock/types.js";

@@ -23,7 +23,7 @@ It counts the calls, the failed calls, the agents with calls and the agents with
 
 A failed call is one whose status says the provider is down or overloaded.
 A call that the gate refused, or that the harness closed before any answer, does not count.
-An agent here is the payer, so the sub-agents of one root driver count as one agent.
+An agent here is the payer, so a parent and its sub-agents count as one agent.
 
 ### Detection
 

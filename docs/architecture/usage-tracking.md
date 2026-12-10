@@ -1,6 +1,6 @@
 # Usage tracking
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 **Usage tracking** records what people do on the platform as **Activity Events** in Postgres, and shapes them into SQL views.
 It answers operator questions, such as turns per Agent or schedule fires, and adoption questions, such as who comes back each week.
@@ -29,7 +29,7 @@ Usage sagas subscribe and write one Activity Event per interaction, with its act
 The generated [activity events](../activity-events.md) page lists every event and where it fires.
 Other sagas keep a few projections beside the log:
 
-- the **Agent Mirror**, which records each Agent, its owner, its Starter Kit and the Agent that spawned it, and outlives the Agent's deletion;
+- the **Agent Mirror**, which records each Agent, its owner and its Starter Kit, and outlives the Agent's deletion;
 - the actor roles, which record whether a user carries the core-team role and when they first signed in;
 - the links between a Slack or Telegram user and the platform user they linked to, both sides hashed.
 

@@ -10,7 +10,6 @@ import { useStore } from "../../../store.js";
 import { useAttention } from "../../home/api/queries.js";
 import { useDefaultModelNotices } from "../../home/hooks/use-default-model-notices.js";
 import { useOutageAlerts } from "../../home/hooks/use-outage-alerts.js";
-import { useOwnerQuestionNotices } from "../../home/hooks/use-owner-question-notices.js";
 import { useSecurityCheckNotices } from "../../home/hooks/use-security-check-notices.js";
 import { useWaitingApprovals } from "../../home/hooks/use-waiting-approvals.js";
 
@@ -33,7 +32,6 @@ export function ApprovalsBellButton({
     useWaitingApprovals().length +
     useDefaultModelNotices().waiting.length +
     useOutageAlerts().waiting.length +
-    useOwnerQuestionNotices().waiting.length +
     useSecurityCheckNotices().waiting.length +
     ((attention?.costReviews.length ?? 0) > 0 ? 1 : 0);
   const label =

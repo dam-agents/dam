@@ -10,8 +10,6 @@ import {
   egressPlatformRuleInputSchema,
   egressRuleRevokeInputSchema,
   egressRuleUpdateInputSchema,
-  egressChildEgressInputSchema,
-  egressSetChildEgressInputSchema,
   egressCopyInputSchema,
 } from "./schemas.js";
 import type { AgentRef } from "../access/targets.js";
@@ -93,22 +91,6 @@ export const egressRulesRouter = t.router({
     agent: (input) => agentRef(input.agentId),
   }).mutation(({ ctx, input }) => {
     return ctx.egressRules.restorePlatformRule(input.agentId);
-  }),
-
-  childEgress: onAgent({
-    permission: "egressRules:read",
-    input: egressChildEgressInputSchema,
-    agent: (input) => agentRef(input.agentId),
-  }).query(({ ctx, input }) => {
-    return ctx.egressRules.childEgress(input.agentId);
-  }),
-
-  setChildEgress: onAgent({
-    permission: "egressRules:manage",
-    input: egressSetChildEgressInputSchema,
-    agent: (input) => agentRef(input.agentId),
-  }).mutation(({ ctx, input }) => {
-    return ctx.egressRules.setChildEgress(input.agentId, input.on);
   }),
 
   copy: onAgent({

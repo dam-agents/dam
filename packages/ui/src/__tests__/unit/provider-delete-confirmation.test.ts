@@ -116,9 +116,6 @@ vi.mock("../../modules/agents/hooks/use-sub-agents.js", () => ({
 vi.mock("../../modules/agents/api/mutations.js", () => ({
   useChangeAgentConnections: () => ({ mutate: vi.fn() }),
 }));
-vi.mock("../../modules/agents/hooks/use-root-driver.js", () => ({
-  useRootDriver: () => null,
-}));
 vi.mock("../../modules/sessions/hooks/use-provider-usage.js", () => ({
   useProviderUsage: () => () => ({
     defaults: [],

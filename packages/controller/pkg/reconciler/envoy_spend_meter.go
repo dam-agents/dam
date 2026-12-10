@@ -132,7 +132,7 @@ func luaSpendMeterParams(p bootstrapParams, c envoyHostChain) string {
 		"local LITELLM_PROVIDERS = " + luaStringSet(liteLLMProviderTemplates) + "\n" +
 		"local ADDRESSED_PATH = " + strconv.Quote(luaAddressedPathPattern()) + "\n" +
 		"local UNRECOGNIZED = " + strconv.Quote(spendDialectUnrecognized) + "\n" +
-		"local PAYER = " + strconv.Quote(p.PayerID()) + "\n" +
+		"local PAYER = " + strconv.Quote(p.InstanceID) + "\n" +
 		"local CONNECTIONS = " + luaStringMap(templates) + "\n" +
 		"local OTHER_CONNECTIONS = " + luaStringSet(others) + "\n" +
 		"local DEFAULT_CONN = " + strconv.Quote(defaultConn) + "\n" +

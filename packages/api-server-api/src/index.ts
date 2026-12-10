@@ -38,58 +38,6 @@ export {
 } from "./modules/channels/shared-conversations.js";
 
 export {
-  childConnectionsSchema,
-  type ChildConnections,
-  childEgressSchema,
-  childEgressRuleSchema,
-  OWNER_EGRESS_NOTE,
-  EGRESS_ANSWERS_NOTE,
-  type ChildEgress,
-  type ChildEgressRule,
-  spawnInvocationRequestSchema,
-  spawnScriptInvocationRequestSchema,
-  stopReasonSchema,
-  stopInvocationRequestSchema,
-  ownerQuestionInputSchema,
-  invocationOutputStreamSchema,
-  INVOCATION_OUTPUT_STREAMS,
-  DEFAULT_INVOCATION_TTL_MS,
-  MIN_INVOCATION_TTL_MS,
-  MAX_INVOCATION_TTL_MS,
-} from "./modules/invocations/schemas.js";
-export { delegationTitle } from "./modules/invocations/delegation-title.js";
-export {
-  MAX_SCRIPT_OUTPUT_BYTES,
-  SCRIPT_FAILURE_MAX_CHARS,
-  type InvocationScriptReports,
-  type ScriptReportInput,
-} from "./modules/invocations/harness.js";
-export type {
-  SpawnInvocationRequest,
-  SpawnScriptInvocationRequest,
-  SpawnInvocationResponse,
-  StopInvocationRequest,
-  StopInvocationResponse,
-  SetEgressResponse,
-  EgressWaiting,
-  InvocationOutput,
-  InvocationOutputBlob,
-  InvocationOutputLink,
-  InvocationOutputStream,
-  InvocationView,
-  InvocationStatus,
-  InvocationsControlService,
-  InvocationHarnessConfig,
-  InvocationsQueryService,
-  KeptSubAgent,
-  DelegationAnswer,
-  DelegationNode,
-  DelegationStopped,
-  OwnerQuestion,
-  OwnerQuestionInput,
-} from "./modules/invocations/types.js";
-
-export {
   ANTHROPIC_OAUTH_BETA,
   ANTHROPIC_OAUTH_TEMPLATE,
   createModelDiscovery,
@@ -178,6 +126,9 @@ export type {
   AgentState,
   AgentsService,
   AgentCreateInput,
+  EnvironmentAgentCreateError,
+  EnvironmentAgentCreateInput,
+  EnvironmentAgentCreateResult,
   AgentDefaultProvider,
   AgentStart,
   AgentUpdateInput,
@@ -201,8 +152,6 @@ export type {
   RuntimeFleetAgent,
   AgentAccess,
   AgentWithAccess,
-  ChildInheritance,
-  ChildEgressRuleSeed,
   LinkTicket,
   LinkTicketResult,
   MachineLinksService,
@@ -858,12 +807,10 @@ export type {
   OutageAlertAffectedBy,
   OutageAlertAgent,
   OutageAlertNotice,
-  OwnerQuestionNotice,
 } from "./modules/attention/types.js";
 export {
   ATTENTION_FEED_LIMIT,
   ATTENTION_PAGE_LIMIT,
-  ownerQuestionNoticeKey,
 } from "./modules/attention/types.js";
 export type {
   CostReviewOffer,
@@ -1000,12 +947,10 @@ export type {
   EgressRuleUpdateInput,
   EgressRulesService,
   PlatformRuleState,
-  ChildEgressState,
   EgressHostCopy,
 } from "./modules/egress-rules/types.js";
 export {
   PLATFORM_ENVIRONMENTS_SOURCE,
-  CHILD_DRIVER_SOURCE,
   isWildcardEgressRule,
   wildcardHostNarrowingError,
   wildcardHostReach,
@@ -1080,8 +1025,6 @@ export {
   platformUndeliveredMetaSchema,
   platformSupersededMetaSchema,
   platformContinuedFromSchema,
-  CONTINUED_FROM_LABEL_MAX,
-  CONTINUED_FROM_TEXT_MAX,
   capInlineImages,
   platformQueueMetaSchema,
   platformQueueChangedParamsSchema,
@@ -1259,7 +1202,6 @@ export type {
   TelemetryService,
   TelemetryTurnsQuery,
   TelemetryTurnQuery,
-  TelemetryInvocationTurnsQuery,
   TelemetryExportSignal,
   TurnSummary,
   TurnGrouping,
@@ -1269,7 +1211,6 @@ export type {
   LogAttachment,
   TelemetryTurnsResult,
   TelemetryTurnResult,
-  TelemetryInvocationTurnsResult,
 } from "./modules/telemetry/types.js";
 
 export {
@@ -1333,6 +1274,7 @@ export type {
   AgentEnvironmentMembersView,
   AgentEnvironmentView,
   EnvironmentAgentLookup,
+  EnvironmentConnections,
   EnvironmentEndpoint,
   EnvironmentMemberAgent,
   EnvironmentView,
@@ -1342,6 +1284,7 @@ export type {
 export {
   ENVIRONMENT_EXPIRY_DEFAULT_DAYS,
   ENVIRONMENT_EXPIRY_MAX_DAYS,
+  environmentConnectionsSchema,
   environmentEndpointNameSchema,
   environmentEndpointsSchema,
   environmentNameSchema,

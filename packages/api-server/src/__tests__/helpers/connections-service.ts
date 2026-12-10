@@ -156,10 +156,7 @@ export function serviceHarness(opts: {
   ownerId?: string;
   signedIn?: boolean;
   isOwnedAgent?: (agentId: string) => Promise<boolean>;
-  mirroredChildren?: (agentId: string) => Promise<string[]>;
-  connectionChildren?: (agentId: string) => Promise<string[]>;
   parentOf?: (agentId: string) => Promise<string | null>;
-  launchParentOf?: (agentId: string) => Promise<string | null>;
   grantCheck?: GrantCheck;
   store?: ConnectionsStore;
   lock?: XactLock;
@@ -220,7 +217,6 @@ export function serviceHarness(opts: {
   const svc = createConnectionsService({
     signedIn: opts.signedIn ?? true,
     parentOf: opts.parentOf ?? noConnectionsParent,
-    launchParentOf: opts.launchParentOf ?? noConnectionsParent,
     grantCheck: opts.grantCheck ?? ownerGrantCheck(opts.ownerId ?? "owner"),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: opts.isOwnedAgent ?? (async () => true),
@@ -266,17 +262,6 @@ export function serviceHarness(opts: {
       delete: async (id) => {
         rows.delete(id);
         for (const g of grants) if (g.startsWith(`${id}|`)) grants.delete(g);
-      },
-      deleteUnlessChannelLimited: async (id, ownerId) => {
-        if (rows.get(id)?.ownerId !== ownerId) return false;
-        const limited = agentsOf(id).some(
-          (agentId) =>
-            (grantChannels.get(grantKey(id, agentId)) ?? null) !== null,
-        );
-        if (limited) return false;
-        rows.delete(id);
-        for (const g of grants) if (g.startsWith(`${id}|`)) grants.delete(g);
-        return true;
       },
       grant: async (c, a, toolAccess, own) => {
         if (opts.grantSetFails?.(c)) throw new Error("grant failed");
@@ -354,19 +339,6 @@ export function serviceHarness(opts: {
               grantScopes.get(grantKey(connectionId, agentId))?.derivedKey ??
               null,
           })),
-      limitedGrantHolders: async (connectionIds) => {
-        const holders = new Map<string, Set<string>>();
-        for (const key of grants) {
-          const [connectionId, agentId] = key.split("|");
-          if (!connectionId || !agentId) continue;
-          if (!connectionIds.includes(connectionId)) continue;
-          if ((grantChannels.get(key) ?? null) === null) continue;
-          const set = holders.get(connectionId) ?? new Set<string>();
-          set.add(agentId);
-          holders.set(connectionId, set);
-        }
-        return holders;
-      },
       listGrantKeys: async (c) => [
         ...new Set(
           [...grantScopes]
@@ -417,12 +389,6 @@ export function serviceHarness(opts: {
     resolveKbShare: unused(),
     curveBenderDeploymentKey: opts.curveBenderDeploymentKey ?? null,
     ...(opts.damKey ? { damKey: opts.damKey } : {}),
-    ...(opts.mirroredChildren
-      ? { mirroredChildren: opts.mirroredChildren }
-      : {}),
-    ...(opts.connectionChildren
-      ? { connectionChildren: opts.connectionChildren }
-      : {}),
     mcpToolLister: opts.mcpToolLister ?? fakeMcpToolLister(),
     slackChannelLister: opts.slackChannelLister ?? fakeSlackChannelLister(),
   });

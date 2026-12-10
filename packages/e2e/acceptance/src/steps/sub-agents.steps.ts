@@ -73,6 +73,14 @@ Given(
 );
 
 Given(
+  "{word} has an agent called {string} with a running sub-agent called {string}",
+  async ({ setup }, persona: Persona, name: string, sub: string) => {
+    await setup.agent(persona, name);
+    await setup.subAgent(name, sub, { running: true });
+  },
+);
+
+Given(
   "{string} has a sub-agent called {string}",
   async ({ setup }, parent: string, sub: string) => setup.subAgent(parent, sub),
 );

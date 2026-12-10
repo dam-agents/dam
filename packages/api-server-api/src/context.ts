@@ -38,10 +38,6 @@ import type { WebSearchService } from "./modules/web-search/types.js";
 import type { EnvironmentsService } from "./modules/environments/types.js";
 import type { LiveEventsService } from "./modules/events/types.js";
 import type { ProviderStatusService } from "./modules/provider-status/types.js";
-import type {
-  InvocationsControlService,
-  InvocationsQueryService,
-} from "./modules/invocations/types.js";
 import type { KbSharesService } from "./modules/kb-shares/types.js";
 import type { Links } from "./modules/links/types.js";
 import type { FilesService } from "./modules/files/router.js";
@@ -82,8 +78,6 @@ export interface ApiContext {
   securityChecks: SecurityChecksService;
   egressRules: EgressRulesService;
   webSearch: WebSearchService;
-  invocationsQuery: InvocationsQueryService;
-  invocationsControl: InvocationsControlService;
   environments: EnvironmentsService;
   starterKits: StarterKitsService;
   kbShares: KbSharesService;

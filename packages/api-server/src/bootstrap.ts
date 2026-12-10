@@ -7,16 +7,12 @@ import { composeLoginTestimonialsModule } from "./modules/login-testimonials/ind
 import { sweepTestimonialPhotos } from "./modules/login-testimonials/infrastructure/testimonial-photos.js";
 import {
   agentChatFormPreferences,
-  agentChildEgressGrants,
   agentCostReviews,
   agentEnv,
-  agentInheritance,
   assistantSchedules,
   channels,
   controlAgents,
   createDb,
-  inArray,
-  invocations,
   runMigrations,
   sessionPins as sessionPinsTable,
   sidebarAgentOrder,
@@ -25,11 +21,7 @@ import {
   telegramConversations,
   webSearchRules,
 } from "db";
-import {
-  type TriggerEventPayload,
-  type InvocationCancelEventPayload,
-  workspaceMutationEventKinds,
-} from "agent-runtime-api";
+import { type TriggerEventPayload } from "agent-runtime-api";
 import {
   ChannelType,
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
@@ -91,19 +83,11 @@ import {
   AGENTS_PLURAL,
   ANN_STARTER_KIT,
   ANN_STARTER_KIT_ONBOARDED,
-  INVOCATIONS_ACTIVE_KEY,
   LAST_ACTIVITY_KEY,
   LABEL_OWNER,
 } from "./modules/agents/infrastructure/labels.js";
 import {
-  childrenMirroringConnections,
-  childrenTakingConnections,
-  connectionsParentOf,
   storedParentOf,
-  launchParentOf,
-  nearestOwnEgress,
-  childEgressGrants,
-  ownEgressAgentIds,
   composeAgentEditors,
   composeAgentResources,
   composeParentPayer,
@@ -125,11 +109,9 @@ import {
   setSlackChannelAmbient,
   setSlackChannelHistory,
   setSlackChannelDefault,
-  createAgentSweep,
   createImageUpdate,
   createIdleOverrideSweep,
   agentServiceIsIdle,
-  startWaitOf,
 } from "./modules/agents/index.js";
 import {
   composePrStateResolver,
@@ -221,10 +203,7 @@ import {
   createOwnerRequestCardsRepository,
   ownerRequestsAudience,
 } from "./modules/channels/infrastructure/owner-request-cards-repository.js";
-import type {
-  OwnerQuestionPortsForSlack,
-  OwnerRequestPortsForSlack,
-} from "./modules/channels/infrastructure/slack-owner-requests.js";
+import type { OwnerRequestPortsForSlack } from "./modules/channels/infrastructure/slack-owner-requests.js";
 import { startOwnerRequestCardsSaga } from "./modules/channels/sagas/owner-request-cards.js";
 import { createSlackAppTokenService } from "./modules/channels/services/slack-app-token-service.js";
 import { slackAppTokenSource } from "./modules/channels/services/slack-app-token-source.js";
@@ -243,7 +222,6 @@ import {
 } from "./modules/runtime-delivery/index.js";
 import {
   createHarnessConfigSnapshotWriter,
-  harnessConfigSupportOf,
   composeConvertingFirePair,
   composeDefaultConverter,
   composeFirePair,
@@ -370,29 +348,6 @@ import {
   parseKitRef,
 } from "./modules/starter-kits/index.js";
 import {
-  composeInvocationLivenessSweep,
-  composeSubAgentOutcomeDelivery,
-  composeQuestionDeadlines,
-  composeOwnerQuestionPorts,
-  createInvocationsRepository,
-  type OwnerQuestionPorts,
-  createDriverResolutionAdapter,
-  createSpawnSessionsAdapter,
-  createInvocationTasksAdapter,
-  createInvocationStartAdapter,
-  createInvocationEgressHoldAdapter,
-  createInvocationsCleanupHook,
-  createDelegationFramesClient,
-  createInvocationSetupFailure,
-  createInvocationCancelOutcome,
-  composeScriptOutputs,
-  runtimeRunsScripts,
-  HARNESS_CONFIG_STEP,
-  composeInvocationPinReconciler,
-  listInvocationAgentIds,
-  recordEgressAnswerAdapter,
-} from "./modules/invocations/index.js";
-import {
   composeEnvironmentGate,
   composeEnvironments,
   createEgressIdentityResolver,
@@ -405,9 +360,6 @@ import {
   composeApprovalsSystem,
   composeEgressProposals,
   composeOutsidePostRequests,
-  composeChildEgressRequests,
-  childEgressWaiting,
-  startChildEgressAnsweredSaga,
   composeSpendLimitQuestions,
   composeToolApprovalReports,
   createApprovalsCleanupHook,
@@ -429,12 +381,10 @@ import { composeOutageAlerts } from "./modules/outage-alerts/index.js";
 import { startSpendAlerts } from "./modules/spend-alerts/index.js";
 import {
   createEgressRuleMatchAdapter,
-  ruleSpeaksFor,
   createEgressRulesCleanupHook,
   createK8sAgentL7Source,
   createL7PromotionReconcile,
   createPresetSeederAdapter,
-  createChildEgressSeederAdapter,
   listEgressRuleAgentIds,
   markTrustedRowsTakenOverAdapter,
   createEgressRuleWriterAdapter,
@@ -848,10 +798,6 @@ export async function bootstrap() {
   const agentsRepo = readsRows(config.agentStore)
     ? createControlAgentsRepository(db, agentStateCache)
     : createAgentsRepository(k8sClient, agentStateCache);
-  const delegationFrames = createDelegationFramesClient({
-    namespace: config.namespace,
-    isReady: (agentId) => agentsRepo.isReady(agentId),
-  });
   const liveAgentsRepo = readsRows(config.agentStore)
     ? agentsRepo
     : createAgentsRepository(k8sClient, createLiveAgentStateCache(k8sClient));
@@ -1091,16 +1037,11 @@ export async function bootstrap() {
     readsRows(config.agentStore)
       ? {
           l7Hosts: createControlAgentL7HostsPort(db),
-          listAgentL7State: async () => {
-            const own = await ownEgressAgentIds(db)();
-            return (await readAgentRows(db)).map((row) => ({
+          listAgentL7State: async () =>
+            (await readAgentRows(db)).map((row) => ({
               agentId: row.agent.id,
               current: row.hosts,
-              ...(row.agent.environmentOf && !own.has(row.agent.id)
-                ? { environmentOf: row.agent.environmentOf }
-                : {}),
-            }));
-          },
+            })),
         }
       : createK8sAgentL7Source(k8sClient),
     (m) => getLogger().info(`[l7-reconcile] ${m}`),
@@ -1164,11 +1105,7 @@ export async function bootstrap() {
     resolveAgentName,
     resolveWebSearchControl,
     platformWebSearch: config.webSearchApiKey !== null,
-    resolveEvent: async (agentId, event) => {
-      const paired = await resolveInitializationPair(agentId, event);
-      const released = paired && (await holdForEgress(agentId, paired));
-      return released && resolveInvocationStart(agentId, released);
-    },
+    resolveEvent: (agentId, event) => resolveInitializationPair(agentId, event),
     deliveryConcurrency: config.runtimeDeliveryConcurrency,
   });
   deliverOnReady = async (agentId) => {
@@ -1213,27 +1150,6 @@ export async function bootstrap() {
     resolvePair: firePair,
   });
   let convertDefault: (agentId: string) => Promise<unknown> = async () => {};
-  const resolveInvocationStart = createInvocationStartAdapter(db, (msg) =>
-    getLogger().warn(msg),
-  );
-  const egressWaitingOf = childEgressWaiting(db);
-  const holdForEgress = createInvocationEgressHoldAdapter(db, egressWaitingOf);
-  /* UNIT_BOUNDARY_DESCRIPTION: why a sub-agent has not started, for its driver and for the reason it fails with if it never does: its owner's memory is full, or a network rule its driver set at launch waits for the owner. */
-  const startWaitReason = async (agentId: string): Promise<string | null> => {
-    const wait = startWaitOf(agentsRepo.peekCached(agentId));
-    if (wait) return wait;
-    const waiting = await egressWaitingOf(agentId);
-    return waiting.length > 0
-      ? `It waits for your owner to answer the network rules you set for it: ${[...new Set(waiting.map((w) => w.host))].join(", ")}.`
-      : null;
-  };
-  startChildEgressAnsweredSaga((childId) => {
-    void runtimeDelivery.queue.enqueue(childId).catch((err: unknown) => {
-      getLogger().warn(
-        `[invocation-egress-hold] ${childId}: redelivery after the owner's answer not queued: ${formatError(err)}`,
-      );
-    });
-  });
   const resolveInitializationPair = createInitializationPairResolver({
     firePair: async (agentId, preferred) => {
       await convertDefault(agentId);
@@ -1411,10 +1327,7 @@ export async function bootstrap() {
       ownerId,
       signedIn: false,
       db,
-      mirroredChildren: childrenMirroringConnections(db),
-      connectionChildren: childrenTakingConnections(db),
-      parentOf: connectionsParentOf(db),
-      launchParentOf: launchParentOf(db),
+      parentOf: storedParentOf(db),
       grantCheck: {
         principal: { kind: "user", id: ownerId },
         parentOf: storedParentOf(db),
@@ -1921,17 +1834,14 @@ export async function bootstrap() {
     ? createPostgresState({ url: chatSdkDatabaseUrl, keyPrefix: "chat-sdk" })
     : undefined;
 
-  const invocationDriverResolution = createDriverResolutionAdapter(db);
-  /* UNIT_BOUNDARY_DESCRIPTION: who pays for an Agent's model calls: a sub-agent pays as its parent, a child the older tools launched as the root of its chain, any other Agent as itself. A sub-agent's parent is never such a child, so one step is the whole way. */
+  /* UNIT_BOUNDARY_DESCRIPTION: who pays for an Agent's model calls: a sub-agent pays as its parent, any other Agent as itself. A sub-agent's parent is never a sub-agent, so one step is the whole way. */
   const parentPayerOf = composeParentPayer({
     db,
     ownerOf: async (agentId) =>
       (await agentsRepo.resolveIdentity(agentId))?.owner ?? null,
   });
   const payerOf = async (agentId: string) =>
-    (await parentPayerOf(agentId)) ??
-    (await invocationDriverResolution.resolveRoot(agentId)) ??
-    agentId;
+    (await parentPayerOf(agentId)) ?? agentId;
 
   const assistantsRepo = createAssistantsRepository(db);
   const { sessionDirectory, retentionTick: sessionDirectoryRetentionTick } =
@@ -1968,9 +1878,7 @@ export async function bootstrap() {
           ]),
         ),
     },
-    invocationTasks: createInvocationTasksAdapter(db),
     sessions: sessionDirectory,
-    subAgents: createSpawnSessionsAdapter(db),
     pricedConnections: createPricedConnections({ db, secretStore }),
     fetchImpl: outboundFetch,
   });
@@ -2290,17 +2198,6 @@ export async function bootstrap() {
 
   let ownerRequestPorts: OwnerRequestPorts | null = null;
   let heldPrompts: HeldPrompts | null = null;
-  let ownerQuestionPorts: OwnerQuestionPorts | null = null;
-  const slackOwnerQuestionPorts: OwnerQuestionPortsForSlack = {
-    view: async (runId) =>
-      ownerQuestionPorts ? ownerQuestionPorts.view(runId) : null,
-    open: async (limit) =>
-      ownerQuestionPorts ? ownerQuestionPorts.open(limit) : [],
-    waitingFor: async (ownerSub) =>
-      ownerQuestionPorts ? ownerQuestionPorts.waitingFor(ownerSub) : [],
-    answer: async (input) =>
-      ownerQuestionPorts ? ownerQuestionPorts.answer(input) : "not-actionable",
-  };
   const slackOwnerRequestPorts: OwnerRequestPortsForSlack = {
     view: async (id) => (ownerRequestPorts ? ownerRequestPorts.view(id) : null),
     refuseUnreachable: async (id) =>
@@ -2321,7 +2218,6 @@ export async function bootstrap() {
     decide: async ({ requestId, answer, ownerSub, slackUserId, teamId }) => {
       const { service } = composeApprovalsService({
         db,
-        refuseUndecidable: platformRefuseUndecidable(ownerSub),
         ownerSub,
         actor: ownerSub,
         actorEmail: null,
@@ -2338,7 +2234,6 @@ export async function bootstrap() {
         ),
         webSearchRuleWriter: createWebSearchRuleWriter(db),
         wrapperFrameSender,
-        childEgressAnswered: recordEgressAnswerAdapter(db),
       });
       try {
         const outcome = await match(answer)
@@ -2369,7 +2264,6 @@ export async function bootstrap() {
         ownerRequests: slackOwnerRequestPorts,
         ownerRequestHoldMs: config.approvalHoldSeconds * 1000,
         ownerActive: (ownerSub) => ownerActivity.isActive(ownerSub),
-        ownerQuestions: slackOwnerQuestionPorts,
         makeAcpClient,
         channelPair,
         createGateway: slackGatewayFactory,
@@ -2629,29 +2523,6 @@ export async function bootstrap() {
   const presetSeeder = createPresetSeederAdapter(db, trustedHosts);
   let egressIdentity: ReturnType<typeof createEgressIdentityResolver> | null =
     null;
-  const subAgentTitles = createInvocationTasksAdapter(db);
-  const childEgressSeeder = createChildEgressSeederAdapter(
-    db,
-    createL7HostsPortFor({ authority: config.agentStore, k8s: k8sClient, db }),
-    async (agentId) =>
-      (await egressIdentity?.resolve(agentId))?.agentId ?? null,
-    (driverId) => childEgressGrants(db).isGrantedFor(driverId),
-    composeChildEgressRequests({
-      db,
-      ownerOf: resolveAgentOwner,
-      nameOf: async (agentId) => {
-        const owner = await resolveAgentOwner(agentId);
-        const task = owner
-          ? (await subAgentTitles.tasksOf(owner, [agentId])).get(agentId)
-          : undefined;
-        return task?.name || (await resolveAgentName(agentId));
-      },
-      isEnvironment: async (agentId) =>
-        Boolean(
-          (await agentsRepo.get(agentId).catch(() => null))?.spec.environmentOf,
-        ),
-    }),
-  );
   await markTrustedRowsTakenOverAdapter(db, trustedHosts)
     .then((marked) => {
       if (marked > 0)
@@ -2686,16 +2557,11 @@ export async function bootstrap() {
     db,
     bus: redisBus,
     identityResolver: (egressIdentity = createEgressIdentityResolver({
-      resolveRoot: (agentId) => invocationDriverResolution.resolveRoot(agentId),
       identityOf: (agentId) => agentsRepo.resolveIdentity(agentId),
       environmentName: environmentNameLookup(db),
-      nearestOwnEgress: nearestOwnEgress(db),
     })),
     ruleMatcher: createEgressRuleMatchAdapter(db),
-    waitingRuleSpeaksFor: ruleSpeaksFor,
     promotionRulesOf: createPromotionRulesReader(db),
-    spawnDeadlineOf: async (agentId) =>
-      (await createInvocationsRepository(db).get(agentId))?.expiresAt ?? null,
     sessionCategoryOf: async (agentId, sessionId) =>
       (await sessionDirectory.categorize([agentId], [sessionId])).get(
         sessionId,
@@ -2704,7 +2570,6 @@ export async function bootstrap() {
     toolAccessConnections: createToolAccessConnections(
       db,
       connectionsBoot.templates,
-      launchParentOf(db),
     ),
     toolCallLabels: createToolCallLabels({ db, secretStore }),
     attendance: turnAttendance,
@@ -2741,8 +2606,6 @@ export async function bootstrap() {
     waitChanged: (approvalId) =>
       channelManager.ownerRequestWaitChanged(approvalId),
     settle: (approvalId) => channelManager.settleOwnerRequest(approvalId),
-    placeQuestion: (runId) => channelManager.placeOwnerQuestion(runId),
-    settleQuestion: (runId) => channelManager.settleOwnerQuestion(runId),
   });
   if (ownerRequestsAvailable)
     await periodicJobs.register("owner-request-sweep", 30_000, () =>
@@ -2882,11 +2745,13 @@ export async function bootstrap() {
                 id: a.id,
                 owner: a.owner,
                 environmentOf: a.spec.environmentOf,
+                linkFrom: a.spec.linkFrom,
                 createdAt: new Date(a.createdAt ?? 0),
               },
             ]
           : [],
       ),
+    withParent: composeStoredParents(db),
     runtimeMutator: runtimeDelivery.runtimeMutator,
     editorsOf: composeAgentEditors(db).editorsOf,
     describeAgent: async (agentId) => {
@@ -2902,19 +2767,10 @@ export async function bootstrap() {
     },
     config: {
       urlTemplate: config.environmentsUrl,
-      maxPerAgent: config.environmentsMaxPerAgent,
       expiryMaxDays: config.environmentExpiryMaxDays,
       idleTimeoutDefaultMin: config.environmentIdleTimeoutMinutes,
       idleTimeoutMaxMin: config.environmentIdleTimeoutMaxMinutes,
     },
-  });
-
-  const scriptOutputs = composeScriptOutputs({
-    db,
-    agentsFor: (owner) => harnessAgentsServiceFor(owner),
-    frames: delegationFrames,
-    store: artifacts,
-    runtimeMutator: runtimeDelivery.runtimeMutator,
   });
 
   const agentCleanupSources: AgentCleanupSource[] = [
@@ -3003,18 +2859,6 @@ export async function bootstrap() {
     ),
     tableAgentCleanup(
       db,
-      "agent-inheritance",
-      agentInheritance,
-      agentInheritance.agentId,
-    ),
-    tableAgentCleanup(
-      db,
-      "child-egress-grants",
-      agentChildEgressGrants,
-      agentChildEgressGrants.agentId,
-    ),
-    tableAgentCleanup(
-      db,
       "cost-reviews",
       agentCostReviews,
       agentCostReviews.agentId,
@@ -3054,17 +2898,6 @@ export async function bootstrap() {
       listAgentIds: () => runtimeDelivery.outboxRepo.listAgentIds(),
       cleanup: (agentId: string) =>
         runtimeDelivery.outboxRepo.deleteForAgent(agentId),
-    },
-    {
-      name: "invocations",
-      listAgentIds: () => listInvocationAgentIds(db),
-      cleanup: createInvocationsCleanupHook({
-        db,
-        agentsFor: (owner) => harnessAgentsServiceFor(owner),
-        frames: delegationFrames,
-        outputs: scriptOutputs,
-        runtimeMutator: runtimeDelivery.runtimeMutator,
-      }),
     },
     {
       name: "api-keys",
@@ -3195,13 +3028,9 @@ export async function bootstrap() {
   const wakeAgentFor = async (agentId: string) => {
     await agentsRepo.wakeIfHibernated(agentId);
   };
-  const harnessAgentsServiceFor = (
-    owner: string,
-    as?: { actor: string; actorKind: "user" | "system" },
-  ) =>
+  const harnessAgentsServiceFor = (owner: string) =>
     composeAgentsModule({
-      ...as,
-      refuseUndecidable: platformRefuseUndecidable(as?.actor ?? owner),
+      refuseUndecidable: platformRefuseUndecidable(owner),
       clearDmOptOut: slackDmBridges.clearOptOut,
       api,
       readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
@@ -3222,7 +3051,6 @@ export async function bootstrap() {
       db,
       readTemplateSpec: templatesRepo.readSpec,
       presetSeeder,
-      childEgress: childEgressSeeder,
       cleanupHooks: agentCleanupHooks,
       runtimeMutator: runtimeDelivery.runtimeMutator,
       contributionsProgress: contributionsProgressPort,
@@ -3237,148 +3065,11 @@ export async function bootstrap() {
     runtimeDelivery.agentsRuntimeRepo
       .get(agentId)
       .then((r) => r?.runtimeCapabilities ?? null);
-  const readHarnessConfigSupport = async (agentId: string) =>
-    harnessConfigSupportOf(await readAgentCapabilities(agentId));
 
-  const invocationLivenessSweep = composeInvocationLivenessSweep({
-    db,
-    runtimeMutator: runtimeDelivery.runtimeMutator,
-    agentsFor: harnessAgentsServiceFor,
-    readHarnessConfigSupport,
-    runsScripts: async (agentId) => {
-      const capabilities = await readAgentCapabilities(agentId);
-      return capabilities == null ? null : runtimeRunsScripts(capabilities);
-    },
-    outputs: scriptOutputs,
-    readTargetRestart: async (agentId) => {
-      const agent = await agentsRepo.get(agentId);
-      return agent
-        ? {
-            podRestarts: agent.podRestarts,
-            podRestartReason: agent.podRestartReason,
-          }
-        : null;
-    },
-    readStartWait: startWaitReason,
-    hasAgent: async (agentId) => (await agentsRepo.get(agentId)) !== null,
-    batchSize: 200,
-    frames: delegationFrames,
-    openCalls: spend.openCalls,
-  });
-  const invocationPinReconciler = composeInvocationPinReconciler({
-    db,
-    listPinnedAgentIds: () =>
-      agentsRepo.listAgentIdsWithAnnotation(INVOCATIONS_ACTIVE_KEY, "true"),
-    readPin: (agentId) => agentsRepo.readInvocationPin(agentId),
-    release: (agentId, version) =>
-      agentsRepo.releaseInvocationPin(agentId, version),
-  });
-  await periodicJobs.register("invocation-pin-reconcile", 60_000, () =>
-    invocationPinReconciler.tick(),
-  );
-
-  const invocationSetupFailure = createInvocationSetupFailure({
-    db,
-    agentsFor: harnessAgentsServiceFor,
-    frames: delegationFrames,
-    runtimeMutator: runtimeDelivery.runtimeMutator,
-  });
-  const invocationCancelOutcome = createInvocationCancelOutcome(db);
-  for (const kind of workspaceMutationEventKinds)
-    runtimeDelivery.registerEventOutcomeHandler(kind, async (event, input) => {
-      if (input.outcome === "ok") return;
-      await invocationSetupFailure(
-        event.agentId,
-        kind === "workspace-seed" ? "seed" : "install",
-        input.detail ?? input.outcome,
-      );
-    });
   runtimeDelivery.registerEventOutcomeHandler(
     "kit-seed",
     createKitSeedOutcome({ stampSeed: createSeedStamp(agentsRepo) }),
   );
-  runtimeDelivery.registerEventOutcomeHandler(
-    "harness-config",
-    async (event, input) => {
-      if (input.outcome === "ok") return;
-      await invocationSetupFailure(
-        event.agentId,
-        HARNESS_CONFIG_STEP,
-        input.detail ?? input.outcome,
-      );
-    },
-  );
-  runtimeDelivery.registerEventOutcomeHandler(
-    "trigger",
-    async (event, input) => {
-      const { invocation } = event.payload as Partial<TriggerEventPayload>;
-      if (input.outcome !== "failed" || !invocation) return;
-      await invocationSetupFailure(
-        event.agentId,
-        "run",
-        input.detail ?? input.outcome,
-        event.id,
-        input.sessionId,
-      );
-    },
-  );
-  runtimeDelivery.registerEventOutcomeHandler(
-    "invocation-cancel",
-    async (event, input) => {
-      const { run } = event.payload as Partial<InvocationCancelEventPayload>;
-      if (!run) return;
-      await invocationCancelOutcome(
-        run,
-        input.outcome === "ok",
-        input.sessionId,
-      );
-    },
-  );
-  await periodicJobs.register("invocation-liveness-sweep", 60_000, () =>
-    invocationLivenessSweep.tick(),
-  );
-  const subAgentOutcomes = composeSubAgentOutcomeDelivery({
-    db,
-    pairFields: outcomePairFields,
-    bump: (agentId, events) =>
-      runtimeDelivery.runtimeMutator.bump(agentId, events),
-    enqueue: (agentId) =>
-      runtimeDelivery.runtimeMutator.enqueueAfterCommit(agentId),
-    wakeUnlessStopped: (agentId) => agentsRepo.wakeUnlessStopped(agentId),
-    log: (msg) => {
-      process.stderr.write(`${msg}\n`);
-    },
-  });
-  await periodicJobs.register("sub-agent-outcome-delivery", 10_000, () =>
-    subAgentOutcomes.deliver(),
-  );
-  await periodicJobs.register("sub-agent-outcome-wake-retry", 3_600_000, () =>
-    subAgentOutcomes.retry(),
-  );
-  ownerQuestionPorts = composeOwnerQuestionPorts({
-    db,
-    agentsFor: harnessAgentsServiceFor,
-    frames: delegationFrames,
-    runtimeMutator: runtimeDelivery.runtimeMutator,
-    wakeAgent: wakeAgentFor,
-  });
-  const questionDeadlines = composeQuestionDeadlines({
-    db,
-    runtimeMutator: runtimeDelivery.runtimeMutator,
-    wakeAgent: wakeAgentFor,
-    batchSize: 100,
-  });
-  await periodicJobs.register("sub-agent-question-deadlines", 30_000, () =>
-    questionDeadlines(),
-  );
-
-  const agentSweep = createAgentSweep({
-    listAgents: () => liveAgentsRepo.list(),
-    getAgent: (id) => liveAgentsRepo.getLive(id, undefined),
-    agentsFor: harnessAgentsServiceFor,
-    idleTimeoutMs: config.agentIdleTimeoutMs,
-  });
-  await periodicJobs.register("agent-sweep", 60_000, () => agentSweep.tick());
   await periodicJobs.register("environment-expiry", 5 * 60_000, () =>
     environments.sweepExpired(),
   );
@@ -3397,15 +3088,6 @@ export async function bootstrap() {
 
   const idleOverrideSweep = createIdleOverrideSweep({
     listAgents: () => agentsRepo.list(),
-    invocationIds: async (ids) =>
-      new Set(
-        (
-          await db
-            .select({ id: invocations.id })
-            .from(invocations)
-            .where(inArray(invocations.id, ids))
-        ).map((row) => row.id),
-      ),
     clear: (id) =>
       agentsRepo.updateSpec(id, undefined, { hibernationTimeout: null }),
   });
@@ -3474,7 +3156,6 @@ export async function bootstrap() {
     approvalsRelay,
     wrapperFrameSender,
     presetSeeder,
-    childEgressSeeder,
     platformAccess: agentKeys.access,
     trustedHosts,
     agentCleanupHooks,
@@ -3505,7 +3186,6 @@ export async function bootstrap() {
     isTermsAccepted,
     e2e: e2eService,
     artifacts,
-    delegationFrames,
     liveEvents: liveEventsModule.liveEvents,
     userDirectory,
     k8sClient,
@@ -3606,8 +3286,6 @@ export async function bootstrap() {
       : {}),
     satellitesBoot,
     secretStore,
-    spendHold,
-    openCalls: spend.openCalls,
     spendStatusFor: async (agentId: string, owner: string) =>
       spend
         .forOwner({
@@ -3633,17 +3311,12 @@ export async function bootstrap() {
     runtimeMutator: runtimeDelivery.runtimeMutator,
     runtimeProgress: contributionsProgressPort,
     artifacts,
-    delegationFrames,
-    k8sClient,
     agentsRepo,
     templatesRepo,
-    harnessCatalog,
-    firePair,
     artifactLibraryFor,
     agentsServiceFor: harnessAgentsServiceFor,
     environmentsFor: environments.environmentsFor,
     servesEnvironments: environmentsDomainOf(config.environmentsUrl) !== null,
-    connectionsServiceFor,
     caseStudySubmissions: caseStudies.submissions,
     caseStudyInspection: caseStudies.inspection,
     carriesInspectorRole: carriesInspectorRole(db, subPseudonymizer),
@@ -3652,10 +3325,6 @@ export async function bootstrap() {
       spend: spend.agentSpend,
     }),
     spendCalls: spend.agentSpend,
-    wakeAgent: wakeAgentFor,
-    readHarnessConfigSupport,
-    scriptOutputs,
-    childEgressSeeder,
     sessionMessages: runtimeDelivery.sessionMessages,
     markOnboardingComplete: (agentId: string, owner: string) =>
       createOnboardingMarker({

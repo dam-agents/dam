@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: An Environment holds no connections. A grant or removal on one is refused for every caller — an API key, which an agent or a script may hold, and the owner's own session alike — before the connections service is reached, so an Owning Agent cannot pass its own connections to the software it runs; the same callers still manage an ordinary agent's connections.
+// TEST_OVERVIEW: An Environment is a sub-agent, and its connections are managed as any sub-agent's: a grant or removal on one reaches the connections service, whose grant check holds it to what its parent holds, for an API key and the owner's session alike. No caller is refused at the router for it being an Environment.
 import { describe, expect, it, vi } from "vitest";
 import { KEY_PERMISSIONS, type Authenticated } from "api-server-api";
 import { appRouter } from "api-server-api/router";
@@ -30,38 +30,28 @@ function setup(user: Authenticated) {
 }
 
 describe("connection grants on an Environment", () => {
-  // TEST_SCENARIO: neither an API key nor the owner's session can grant or remove a connection on an Environment, and the service is never reached.
+  // TEST_SCENARIO: an API key and the owner's session both reach the connections service for an Environment, the same as for its parent, so the one grant check decides.
   it.each([
     ["an API key", "key-1"],
     ["the owner's session", undefined],
-  ])("refuses %s for an Environment", async (_who, keyId) => {
+  ])("passes %s on to the service", async (_who, keyId) => {
     const { caller, connections } = setup(owner(keyId));
 
-    await expect(
-      caller.connections.setAgentConnections({
-        agentId: "agent-env",
-        connectionIds: ["conn-1"],
-      }),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(
-      caller.connections.updateAgentConnections({
-        agentId: "agent-env",
-        grant: ["conn-1"],
-        revoke: [],
-      }),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(connections.setAgentConnections).not.toHaveBeenCalled();
-    expect(connections.updateAgentConnections).not.toHaveBeenCalled();
-  });
-
-  // TEST_SCENARIO: an API key still manages an ordinary agent's connections as before.
-  it("keeps keys managing ordinary agents", async () => {
-    const withKey = setup(owner("key-1"));
-    await withKey.caller.connections.updateAgentConnections({
-      agentId: "agent-owning",
+    await caller.connections.setAgentConnections({
+      agentId: "agent-env",
+      connectionIds: ["conn-1"],
+    });
+    await caller.connections.updateAgentConnections({
+      agentId: "agent-env",
       grant: ["conn-1"],
       revoke: [],
     });
-    expect(withKey.connections.updateAgentConnections).toHaveBeenCalled();
+    expect(connections.setAgentConnections).toHaveBeenCalledWith("agent-env", [
+      "conn-1",
+    ]);
+    expect(connections.updateAgentConnections).toHaveBeenCalledWith(
+      "agent-env",
+      { grant: ["conn-1"], revoke: [] },
+    );
   });
 });

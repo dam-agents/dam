@@ -11,6 +11,7 @@ import { describeFailure, runOnce } from "../core/run-once.js";
 import {
   type BrowserAction,
   type BrowserDomainError,
+  type BrowserInUse,
   type BrowserService,
   type BrowserSnapshot,
   type BrowserState,
@@ -33,6 +34,7 @@ import {
   startDisplaySupervisor,
   type DisplaySupervisor,
 } from "./browser-display.js";
+import { createInUseWatch, readPageOpen } from "./browser-in-use.js";
 
 export const BROWSER_SESSION = "default";
 
@@ -240,7 +242,9 @@ export function createCommandQueue(run: BrowserCommand): {
  * against the same Chromium, not counted as a failure. Only an outright
  * failure, or a minute without an answer, stops it (its daemon, its Chromium
  * and the profile's singleton locks) and launches it again, since killing a
- * busy browser loses the user's page. Everything is refused, before anything
+ * busy browser loses the user's page. Whether a page is open is read apart
+ * from all this (browser-in-use), from the running browser's own tab list, so
+ * asking it launches nothing and holds no viewer. Everything is refused, before anything
  * starts, on an agent that does not require named connections — the panel's
  * user would otherwise browse with the agent's injected credentials — and on
  * an image without the display stack.
@@ -258,6 +262,8 @@ export function createBrowserPreview(deps: {
   displayStreamUrl?: string;
   displayRetryMs?: number;
   watch?: WatchPages;
+  readPageOpen?: () => Promise<boolean>;
+  inUsePollMs?: number;
   log: (msg: string) => void;
 }): BrowserPreview {
   const commands = createCommandQueue(deps.run);
@@ -278,6 +284,11 @@ export function createBrowserPreview(deps: {
   const displayStreamUrl = deps.displayStreamUrl ?? DISPLAY_STREAM_URL;
   const displayRetryMs = deps.displayRetryMs ?? DISPLAY_RETRY_MS;
   const watch = deps.watch ?? watchPages;
+  const inUseWatch = createInUseWatch({
+    read: deps.readPageOpen ?? (() => readPageOpen(deps.profileDir)),
+    pollMs: deps.inUsePollMs,
+    log: deps.log,
+  });
 
   const viewers = new Set<(snapshot: BrowserSnapshot) => void>();
   let state: BrowserState = "starting";
@@ -535,11 +546,30 @@ export function createBrowserPreview(deps: {
     }
   };
 
-  async function selectForAgent(tab: string | null): Promise<void> {
-    if (!tab) return;
-    await exec(["tab", tab]).catch((e: Error) =>
-      deps.log(`tab ${tab}: ${e.message.split("\n")[0]}`),
-    );
+  /* UNIT_BOUNDARY_DESCRIPTION: agent-browser is told the tab the panel brought to the front, so the agent's next command acts on it. Its `tab` command is slow and brings its tab to the front when it ends, so only the latest select is passed on: one a newer select replaced is never run, and when a newer select arrives while one runs, the tab the panel shows is brought back at once over CDP before agent-browser is told the new one. A select answers once agent-browser holds the latest tab. */
+  let agentTabWanted: string | null = null;
+  let agentTabSync: Promise<void> | null = null;
+  function selectForAgent(tab: string | null): Promise<void> {
+    if (!tab) return Promise.resolve();
+    agentTabWanted = tab;
+    agentTabSync ??= (async () => {
+      let told: string | null = null;
+      while (agentTabWanted && agentTabWanted !== told) {
+        const next: string = agentTabWanted;
+        await exec(["tab", next]).catch((e: Error) =>
+          deps.log(`tab ${next}: ${e.message.split("\n")[0]}`),
+        );
+        told = next;
+        const wanted = agentTabWanted;
+        if (wanted !== next && page)
+          await page
+            .select(wanted)
+            .catch((e: Error) => deps.log(`tab ${wanted}: ${e.message}`));
+      }
+    })().finally(() => {
+      agentTabSync = null;
+    });
+    return agentTabSync;
   }
 
   async function navigate(
@@ -737,8 +767,17 @@ export function createBrowserPreview(deps: {
     dial();
   }
 
+  function inUse(
+    signal?: AbortSignal,
+  ): Result<AsyncIterable<BrowserInUse>, BrowserDomainError> {
+    const refused = refusal();
+    if (refused) return err(refused);
+    return ok(inUseWatch.watch(signal));
+  }
+
   return {
     watch: watchBrowser,
+    inUse,
     navigate,
     act,
     selectTab,
@@ -748,6 +787,7 @@ export function createBrowserPreview(deps: {
     viewers: () => viewers.size,
     close() {
       closed = true;
+      inUseWatch.close();
       if (retryTimer) clearTimeout(retryTimer);
       stopTimers();
       page?.close();

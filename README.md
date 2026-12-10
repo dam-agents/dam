@@ -67,7 +67,7 @@ The hosted deployment includes IBM internal model endpoints and integrations not
 - **Persistent workspaces:** Files, memory, and context survive beyond individual sessions.
 - **Any harness, any model:** Claude Code, Codex, Pi Agent, Bob, GitHub Copilot, and other ACP-compatible runtimes.
 - **Built for teams:** Shared agents accessible through Slack, Telegram, web UI, and CLI.
-- **Automate and coordinate:** Scheduled workflows and subagents that can split work across harnesses and models.
+- **Automate and coordinate:** Scheduled workflows and sub-agents that can split work across harnesses and models.
 - **Understand costs:** Usage, budgets, and activity visibility by user, agent, harness, and model.
 
 ## What you can build
@@ -84,7 +84,7 @@ The hosted deployment includes IBM internal model endpoints and integrations not
 | Harnesses and models  | Pluggable agent runtimes and inference endpoints                              |
 | Security              | MicroVM isolation, credential injection, network controls, optional approvals |
 | Workspaces and memory | Persistent files and context                                                  |
-| Orchestration         | Schedules, subagents, and multi-agent workflows                               |
+| Orchestration         | Schedules, sub-agents, and multi-agent workflows                              |
 | Channels              | Slack, Telegram, web UI, and CLI                                              |
 | Skills and artifacts  | Reusable workflows and shareable results                                      |
 | Cost visibility       | Usage, budgets, and activity history                                          |

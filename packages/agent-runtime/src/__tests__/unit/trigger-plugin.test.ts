@@ -2,7 +2,6 @@ import { SessionMode, SessionType } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 import type { EventContext, EventReportInput } from "agent-runtime-api";
 import {
-  NoSessionModelError,
   PromptRefusedError,
   type TriggerSessionDriver,
 } from "../../modules/acp/index.js";
@@ -407,51 +406,6 @@ describe("trigger plugin one-time tasks", () => {
       },
     });
     expect(calls[0]?.resumeSessionId).toBeUndefined();
-  });
-  /** TEST_SCENARIO: A fresh invocation is refused because no model its
-   * provider lists can run it. That refusal is permanent, so the driver is
-   * asked once: retrying would open a session per attempt and report two more
-   * failures for one run. */
-  it("starts an invocation once when its model is refused", async () => {
-    vi.useFakeTimers();
-    try {
-      let starts = 0;
-      const reports: EventReportInput[] = [];
-      const driver: TriggerSessionDriver = {
-        cancel: async () => true,
-        async start() {
-          starts += 1;
-          throw new NoSessionModelError(
-            "not run: the provider rejected the key this agent uses",
-          );
-        },
-      };
-      const handler = createTriggerPlugin({
-        driver,
-        stateStore: {
-          getSessionForSchedule: () => undefined,
-          setSessionForSchedule: vi.fn(),
-          clearSessionForSchedule: vi.fn(),
-        },
-        runPrecheck: allows,
-        log: () => {},
-        reporter: { report: async (input) => void reports.push(input) },
-      }).bindEvent!("trigger", { impl: "trigger" });
-
-      await handler(
-        { scheduleId: "sch-1", task: "do it", invocation: true },
-        ctx,
-      );
-      await vi.advanceTimersByTimeAsync(20_000);
-
-      expect(starts).toBe(1);
-      expect(reports[0]).toMatchObject({
-        eventId: "evt-1:1",
-        outcome: "failed",
-      });
-    } finally {
-      vi.useRealTimers();
-    }
   });
   /** TEST_SCENARIO: A scheduled fire whose prompt the runtime refuses, as a
    * full queue does, never took a turn: the fire reports the refusal as its

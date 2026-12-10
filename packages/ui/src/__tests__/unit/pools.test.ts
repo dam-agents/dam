@@ -279,7 +279,6 @@ describe("agent usage", () => {
     unsupportedContributionKinds: [],
     workspaceFailures: [],
     channels: [],
-    spawnedBy: null,
     environmentOf: null,
     access: { role: "owner", editors: [], permissions: [...ROLES.owner] },
   };

@@ -1,7 +1,3 @@
-import type {
-  SpawnInvocationInput,
-  SpawnInvocationResult,
-} from "mock-agent-api";
 import type { JsonRpcFrame } from "../domain/frames.js";
 
 export interface AcpChannel {
@@ -15,10 +11,6 @@ export interface WorkspaceWriter {
 
 export interface SlackReplyPoster {
   (args: { text: string; threadTs?: string }): Promise<void>;
-}
-
-export interface HarnessSpawn {
-  (input: SpawnInvocationInput): Promise<SpawnInvocationResult>;
 }
 
 export interface ProcessRunner {

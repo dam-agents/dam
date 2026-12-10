@@ -6,8 +6,8 @@
 #   slackAppToken: "xapp-..."
 #
 # Raise the per-user compute ceiling (summed limits across your running agents).
-# The chart default is 8 CPU / 16Gi. A driver agent plus a couple of concurrent
-# Invocation targets can exceed that, so bump it if you run wide fan-outs:
+# The chart default is 8 CPU / 16Gi. An agent plus a couple of its sub-agents
+# running at once can exceed that, so bump it if you run several:
 # controller:
 #   userBudgets:
 #     defaultCpu: "12"

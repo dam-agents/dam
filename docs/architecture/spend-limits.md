@@ -53,7 +53,7 @@ A call that had a real price keeps it.
 ### The ledger
 
 A call counts for its payer and the payer's owner, on the UTC day the call started.
-The api-server decides the payer: the agent itself, its parent for a [sub-agent](sub-agents.md), or its root driver for an Invocation target.
+The api-server decides the payer: its parent for a [sub-agent](sub-agents.md), and the agent itself for any other agent.
 A sub-agent's call counts for the sub-agent too.
 Postgres keeps a daily rollup and a row per call, and both outlive the agent.
 No limit reads the call rows; they serve the cost of each turn and call.
@@ -116,7 +116,6 @@ The api-server checks the work's payer before the work starts:
 
 - a recurring schedule fire is held, and its next occurrence runs as usual;
 - a one-time fire waits until the next UTC midnight, or until the owner sets or continues a limit;
-- a sub-agent spawn is refused before anything is created;
 - a channel turn does not start, and whoever waits is told why and when the agent answers again;
 - a viewer's prompt on a shared interactive page does not wake the agent.
 
@@ -146,6 +145,6 @@ It has no tool to set, clear or continue a limit.
 - [credential-gateway](credential-gateway.md): the gateway that carries the meter and the check.
 - [metrics](metrics.md): per-call telemetry, the Session directory and an agent's own cost read.
 - [provider-status](provider-status.md): outages, counted from the same spend records.
-- [invocations](invocations.md): sub-agents and their root driver.
+- [sub-agents](sub-agents.md): the sub-agents a parent pays for.
 - [schedules](schedules.md) and [channels](channels.md): unattended work a limit holds.
 - [budgets](budgets.md): the compute pool, which bounds memory and CPU rather than spend.

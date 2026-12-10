@@ -16,14 +16,9 @@ import {
   createSlackOwnerRequests,
   OWNER_REQUESTS_OFF,
   type AddressedTurnThread,
-  type OwnerQuestionPortsForSlack,
   type OwnerRequestPortsForSlack,
   type OwnerRequestsOptIn,
 } from "./slack-owner-requests.js";
-import {
-  OWNER_QUESTION_SEND_ACTION,
-  questionOfValue,
-} from "../domain/owner-question-card.js";
 import {
   answerOfAction,
   buttonTargetOfValue,
@@ -1205,8 +1200,6 @@ export interface SlackWorker extends ChannelWorker, AddressedWorker {
   settleOwnerRequest(approvalId: string): Promise<void>;
   ownerRequestSweep(): Promise<void>;
   ownerRequestAgentDeleted(agentId: string): Promise<void>;
-  placeOwnerQuestion(runId: string): Promise<{ placed: number }>;
-  settleOwnerQuestion(runId: string): Promise<void>;
   conversationStanding(
     slackChannelId: string,
     teamId: SlackWorkspace,
@@ -1848,7 +1841,6 @@ export type SlackWorkerDeps = {
   ownerRequests?: OwnerRequestPortsForSlack;
   ownerRequestHoldMs?: number;
   ownerActive?: (ownerSub: string) => Promise<boolean>;
-  ownerQuestions?: OwnerQuestionPortsForSlack;
   workspaceFiles: AgentWorkspaceFilesFactory;
   listWorkspaces: () => Promise<SlackWorkspace[]>;
   emit?: (event: DomainEvent) => void;
@@ -6552,20 +6544,6 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if (!event.ephemeral) await handleDontWait(event);
       return;
     }
-    if (event.actionId === OWNER_QUESTION_SEND_ACTION) {
-      const runId = questionOfValue(event.value);
-      if (!runId) return;
-      await ownerRequestCards?.answerQuestion({
-        runId,
-        fields: event.post?.fields,
-        slackUserId: event.userId,
-        teamId: event.teamId,
-        inList: event.ephemeral,
-        reply,
-      });
-      if (event.ephemeral) await refreshApprovalsList(event, replace);
-      return;
-    }
     const ownerAnswer = answerOfAction(event.actionId);
     if (ownerAnswer !== null) {
       const target = buttonTargetOfValue(event.value);
@@ -10184,7 +10162,6 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         ownerActive: deps.ownerActive ?? (async () => false),
         networkSettingsUrl: (agentId) =>
           agentPageUrl(uiBaseUrl, agentId, "network"),
-        ...(deps.ownerQuestions ? { questions: deps.ownerQuestions } : {}),
         appUrl: `${uiBaseUrl}/`,
         commandName: brandShort,
       })
@@ -10249,16 +10226,6 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
 
     async settleOwnerRequest(approvalId) {
       await ownerRequestCards?.settle(approvalId);
-    },
-
-    async placeOwnerQuestion(runId) {
-      return ownerRequestCards
-        ? ownerRequestCards.placeQuestion(runId)
-        : { placed: 0 };
-    },
-
-    async settleOwnerQuestion(runId) {
-      await ownerRequestCards?.settleQuestion(runId);
     },
 
     async ownerRequestSweep() {

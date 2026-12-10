@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { watchWithRetry } from "../../../lib/watch-retry.js";
 import { agentTrpc } from "../../agents/agent-trpc.js";
 import { createTabTarget } from "../lib/tab-target.js";
-import { closeTabLocally, selectTabLocally } from "../lib/tabs.js";
+import { closeTabLocally, planShow, selectTabLocally } from "../lib/tabs.js";
 
 const ERROR_SHOWN_MS = 6_000;
 
@@ -44,7 +44,11 @@ type Client = ReturnType<typeof agentTrpc>;
  * to report tabs reports none, and is sent no tab. A select or close shows at
  * once, and one the runtime refuses falls back to the tabs it last reported.
  * After a new tab, an address or toolbar action acts on the new tab, never on
- * the one shown before (tab-target). An address asked for before the watch is live is sent once it is, as
+ * the one shown before (tab-target). An address the chat asks to show goes to
+ * the tab that already shows it, else a blank tab in front, else a new tab
+ * (planShow), decided from the tabs the runtime reports once its browser is
+ * ready: while it starts, the runtime drops tab actions, and would then bring
+ * back the tab Chromium had in front. An address asked for before the watch is live is sent once it is, as
  * the agent may still be waking. `connects` counts each time the watch
  * goes live, which the stream page uses to check its token. An agent that does
  * not offer the panel is told apart from one that cannot be reached, and is
@@ -62,6 +66,7 @@ export function useBrowserControl(agentId: string) {
   const [connects, setConnects] = useState(0);
   const live = useRef(false);
   const pendingUrl = useRef<string | null>(null);
+  const pendingShow = useRef<{ url: string; reload: boolean } | null>(null);
   const reported = useRef<BrowserSnapshot | null>(null);
   const shownTab = useRef<string | undefined>(undefined);
   shownTab.current = (snapshot.tabs && snapshot.activeTab) || undefined;
@@ -132,6 +137,38 @@ export function useBrowserControl(agentId: string) {
     });
   };
 
+  const selectTab = (tab: string) => {
+    tabTarget.clear();
+    setSnapshot((s) => selectTabLocally(s, tab));
+    run((client) =>
+      client.browser.selectTab.mutate({ tab }).catch(showReported),
+    );
+  };
+
+  const applyShow = useRef<
+    (current: BrowserSnapshot, url: string, reload: boolean) => void
+  >(() => undefined);
+  applyShow.current = (current, url, reload) => {
+    const plan = planShow(current, url, reload);
+    if (plan.kind === "select") {
+      if (plan.tab !== current.activeTab) selectTab(plan.tab);
+      if (plan.reload)
+        run((client) => client.browser.reload.mutate({ tab: plan.tab }));
+      return;
+    }
+    if (plan.kind === "new-tab") newTab();
+    navigate(url);
+  };
+
+  const show = useCallback((url: string, reload: boolean) => {
+    const current = reported.current;
+    if (!live.current || current?.state !== "ready") {
+      pendingShow.current = { url, reload };
+      return;
+    }
+    applyShow.current(current, url, reload);
+  }, []);
+
   useEffect(() => {
     live.current = false;
     setConnection("connecting");
@@ -153,6 +190,11 @@ export function useBrowserControl(agentId: string) {
           reported.current = parsed.data;
           tabTarget.reported(parsed.data.activeTab);
           setSnapshot(parsed.data);
+          const asked = pendingShow.current;
+          if (asked && parsed.data.state === "ready") {
+            pendingShow.current = null;
+            applyShow.current(parsed.data, asked.url, asked.reload);
+          }
         },
         onError: (e) => {
           live.current = false;
@@ -181,13 +223,8 @@ export function useBrowserControl(agentId: string) {
     stop: () => onShownTab((client, i) => client.browser.stop.mutate(i)),
     back: () => onShownTab((client, i) => client.browser.back.mutate(i)),
     forward: () => onShownTab((client, i) => client.browser.forward.mutate(i)),
-    selectTab: (tab: string) => {
-      tabTarget.clear();
-      setSnapshot((s) => selectTabLocally(s, tab));
-      run((client) =>
-        client.browser.selectTab.mutate({ tab }).catch(showReported),
-      );
-    },
+    selectTab,
+    show,
     closeTab: (tab: string) => {
       tabTarget.clear();
       setSnapshot((s) => closeTabLocally(s, tab));

@@ -20,12 +20,8 @@ import {
   createConnectionRulesSync,
   type ConnectionRulesSync,
 } from "./services/connection-rules-sync.js";
-import {
-  createChildEgressSeeder,
-  type OwnerEgressPort,
-} from "./services/child-egress-seeder.js";
 import { createEgressRuleWriter } from "./services/egress-rule-writer.js";
-import { reachesPastDriver } from "./domain/driver-reach.js";
+import { reachesPastAgent } from "./domain/agent-reach.js";
 import { createAgentL7HostsPort } from "./infrastructure/k8s-agent-l7-hosts-port.js";
 import type { AgentL7HostsPort } from "./infrastructure/k8s-agent-l7-hosts-port.js";
 import { reconcileL7Promotions } from "./services/l7-promotion-reconcile.js";
@@ -82,8 +78,6 @@ export function createHostCopyAdapter(
     });
 }
 
-export { ruleSpeaksFor } from "./domain/rule-speaks-for.js";
-
 export function createEgressRuleMatchAdapter(db: Db) {
   const repo = createEgressRulesRepository(db);
   return {
@@ -134,25 +128,6 @@ export function createEgressRuleWriterAdapter(
   });
 }
 
-export function createChildEgressSeederAdapter(
-  db: Db,
-  l7Hosts: AgentL7HostsPort,
-  rulesOwnerOf: (agentId: string) => Promise<string | null>,
-  ownEgressGranted: (driverId: string) => Promise<boolean>,
-  ownerEgress: OwnerEgressPort,
-) {
-  return createChildEgressSeeder({
-    ownerEgress,
-    ownEgressGranted,
-    repo: createEgressRulesRepository(db),
-    writer: createEgressRuleWriter({
-      repo: createEgressRulesRepository(db),
-      l7Hosts,
-    }),
-    rulesOwnerOf,
-  });
-}
-
 export function createKitRulesSeederAdapter(db: Db, l7Hosts: AgentL7HostsPort) {
   return createKitRulesSeeder({
     repo: createEgressRulesRepository(db),
@@ -180,7 +155,7 @@ export function markTrustedRowsTakenOverAdapter(
 
 export interface AgentL7Source {
   listAgentL7State: () => Promise<
-    Array<{ agentId: string; current: string[]; environmentOf?: string }>
+    Array<{ agentId: string; current: string[] }>
   >;
   l7Hosts: AgentL7HostsPort;
 }
@@ -193,19 +168,8 @@ export function createK8sAgentL7Source(k8sClient: K8sClient): AgentL7Source {
       return agents.flatMap((a) => {
         const id = a.metadata?.name;
         if (!id) return [];
-        const spec = (a.spec ?? {}) as {
-          l7Hosts?: string[];
-          environmentOf?: string;
-        };
-        return [
-          {
-            agentId: id,
-            current: spec.l7Hosts ?? [],
-            ...(spec.environmentOf
-              ? { environmentOf: spec.environmentOf }
-              : {}),
-          },
-        ];
+        const spec = (a.spec ?? {}) as { l7Hosts?: string[] };
+        return [{ agentId: id, current: spec.l7Hosts ?? [] }];
       });
     },
   };
@@ -248,7 +212,7 @@ export function composeBoundaryReach(
   return async (agentId) => {
     const rules = await repo.listForAgent(agentId);
     return (allow) =>
-      !allow.host.trim().startsWith("*") && !reachesPastDriver(allow, rules);
+      !allow.host.trim().startsWith("*") && !reachesPastAgent(allow, rules);
   };
 }
 

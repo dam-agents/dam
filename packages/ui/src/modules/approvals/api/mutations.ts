@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 
 import { trpc } from "../../../trpc.js";
 
-// UNIT_BOUNDARY_DESCRIPTION: a verdict can write a network rule, and approving a rule for all of an agent's sub-agents and Environments also turns on that agent's switch for their network access, so the agent's rules and that switch are read again too, not left at their cached value.
+// UNIT_BOUNDARY_DESCRIPTION: a verdict can write a network rule, and approving a rule for all of an agent's Environments also turns on that agent's switch for their network access, so the agent's rules and that switch are read again too, not left at their cached value.
 const AFTER_VERDICT = [trpc.approvals.pathKey(), trpc.egressRules.pathKey()];
 
 // UNIT_BOUNDARY_DESCRIPTION: an always or never answer to a held web search writes the agent's web search rule, so the rule shown in its network settings is read again too.
@@ -38,16 +38,6 @@ export function useApproveHost() {
     meta: {
       invalidates: AFTER_VERDICT,
       errorToast: "Couldn't allow host",
-    },
-  });
-}
-
-export function useApproveForChildren() {
-  return useMutation({
-    ...trpc.approvals.approveForChildren.mutationOptions(),
-    meta: {
-      invalidates: AFTER_VERDICT,
-      errorToast: "Couldn't allow",
     },
   });
 }

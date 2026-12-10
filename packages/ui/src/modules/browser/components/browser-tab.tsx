@@ -34,10 +34,10 @@ export function BrowserTab({
       data-tab-id={tab.id}
       data-active={active || undefined}
       className={cn(
-        "group relative flex h-7 flex-1 basis-0 items-center rounded-md border text-xs transition-[background-color,color] duration-200 ease-out motion-reduce:transition-none",
+        "group relative flex h-8 max-w-44 min-w-16 flex-none items-center rounded-md text-sm transition-[background-color,color] duration-200 ease-out motion-reduce:transition-none",
         active
-          ? "min-w-[min(176px,100%)] border-border bg-background font-medium text-foreground shadow-xs"
-          : "min-w-[64px] border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
+          ? "bg-muted text-foreground"
+          : "text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >
       <Tooltip
@@ -59,23 +59,25 @@ export function BrowserTab({
           onClick={onSelect}
           onAuxClick={(e) => e.button === 1 && onClose()}
           onKeyDown={onKeyDown}
-          className="flex min-w-0 flex-1 items-center justify-center gap-1.5 self-stretch rounded-md px-2 group-focus-within:px-6 group-hover:px-6 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 items-center justify-center gap-1.5 self-stretch rounded-md px-3 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           {tab.loading && <Spinner size={12} label="Loading" />}
           <span className="truncate">{label}</span>
         </button>
       </Tooltip>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        aria-label={`Close tab ${label}`}
-        tooltip="Close tab"
-        tabIndex={-1}
-        onClick={onClose}
-        className="absolute left-0.5 h-5 w-5 text-muted-foreground opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
-      >
-        <Close size={12} />
-      </Button>
+      <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center rounded-r-md bg-gradient-to-l from-muted from-70% to-transparent pr-1 pl-4 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-focus-visible:opacity-100">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={`Close tab ${label}`}
+          tooltip="Close tab"
+          tabIndex={-1}
+          onClick={onClose}
+          className="pointer-events-auto h-6 w-6 text-muted-foreground hover:text-foreground"
+        >
+          <Close size={16} />
+        </Button>
+      </span>
     </div>
   );
 }

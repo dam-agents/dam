@@ -53,7 +53,7 @@ describe("an agent's web search control", () => {
     },
   );
 
-  // TEST_SCENARIO: a child of an agent with control on is created with control on; a child of an agent without it is not.
+  // TEST_SCENARIO: a sub-agent of an agent with control on is created with control on; a sub-agent of an agent without it is not.
   it.each([
     [true, true],
     [false, false],
@@ -65,12 +65,7 @@ describe("an agent's web search control", () => {
       );
       await agents.create({
         ...create,
-        linkFrom: "parent-1",
-        inheritance: {
-          parentAgentId: "parent-1",
-          connectionsFrom: "none",
-          egressFrom: "parent",
-        },
+        parentAgentId: "parent-1",
       });
       expect(persist.mock.calls[0]![0].webSearchControl === true).toBe(child);
     },

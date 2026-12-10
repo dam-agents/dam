@@ -1,6 +1,6 @@
 # Metrics (spend read path)
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 The **metrics** subsystem reads per-call model telemetry from the telemetry store that [observability](observability.md) fills.
 It backs the recent-call detail in `dam metrics` and an agent's own read of its runs: numbers, logs and spans.
@@ -41,8 +41,8 @@ That pinning rests on the gateway's identity, which the agent cannot forge.
 The cost figures come from Metered Spend and answer on every deployment.
 The per-call rows, the logs and the spans come from the telemetry store.
 
-A root driver reads its own delegation tree, with a row per sub-agent, and a sub-agent reads the calls it made itself.
-Every read takes an optional Session, and the cost figures then cover that Session and the sub-agents spawned from it.
+A parent reads what it pays for, with a row per sub-agent, and a sub-agent reads the calls it made itself.
+Every read takes an optional Session, and the cost figures then cover that Session.
 Every read has a bounded window and page size, so no call scans the whole retention.
 A capped list carries a flag that says so, and rows come with a note that they do not sum to the totals.
 A session that a span read cannot resolve is reported as unresolved, not as empty.

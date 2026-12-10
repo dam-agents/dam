@@ -106,7 +106,7 @@ A runtime procedure the server does not list needs `terminal:manage`, the permis
 A socket to an Agent (chat, runtime, browser) is decided when it opens, and its every runtime call is screened.
 It is decided again every minute; a refusal or a failed decision closes it.
 A link between two machines opens on a ticket this decision gives an Agent for `terminal:manage`, and is decided again the same way ([sub-agents](sub-agents.md#entering-a-sub-agents-machine)).
-The [Environment gate](environments.md) asks the same decision for `environments:read` on the Owning Agent, so the owner and the Agent's editors open its Environments by their role.
+The [Environment gate](environments.md) asks the same decision for `environments:read` on the Environment's parent, so the owner and the Agent's editors open its Environments by their role.
 
 ### Not found and forbidden
 
@@ -136,7 +136,6 @@ So is every allowed change made through a role other than `owner`, naming the ro
 
 ## Known limits
 
-- A child an Agent launched with the older tools ([invocations](invocations.md), [environments](environments.md)) has no stored parent, so its Driver has no role on it.
 - A subscription is decided when it starts; it keeps running after a role is taken away until it is closed.
 - The usage and case-study inspectors and the Slack installer are gated by identity-provider roles, outside this model.
 

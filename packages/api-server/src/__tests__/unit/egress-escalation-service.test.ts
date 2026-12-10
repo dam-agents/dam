@@ -102,13 +102,6 @@ function world() {
         },
         state: async () => ({ state: "unavailable" as const }),
       },
-      childEgress: {
-        available: async () => true,
-        isGranted: async () => false,
-        set: async (agentId: string) => {
-          rows.push(row(agentId, { host: "child-egress.test" }));
-        },
-      },
     });
   };
   const hold = (agentId: string, over: Partial<EgressRuleRow> = {}) => {
@@ -262,10 +255,6 @@ describe("every other write is the owner's", () => {
     ],
     ["a network preset", () => (svc) => svc.applyPreset(TESTER, "all")],
     ["the platform's own rule", () => (svc) => svc.restorePlatformRule(TESTER)],
-    [
-      "network access for the older tools' children",
-      () => (svc) => svc.setChildEgress(TESTER, true),
-    ],
   ];
 
   // TEST_SCENARIO: builder holds egressRules:manage on tester, yet each owner's write on tester is refused, and tester's rules stay as they were

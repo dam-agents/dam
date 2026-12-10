@@ -108,7 +108,6 @@ describe("a held web search", () => {
         query,
         key: "query:k1",
         flagged,
-        forAgentId: "parent-1",
       },
     });
     expect(approvalReason(messages)).toContain("looks like it holds");
@@ -145,21 +144,16 @@ describe("a held web search", () => {
     expect(approvalDetail(approval)).toBe("The model chooses the query");
   });
 
-  // TEST_SCENARIO: the chat shows a waiting search beside the network approvals, and one from a scoped child on its parent's page.
-  it("waits in the agent's chat", () => {
+  // TEST_SCENARIO: the chat shows a waiting search beside the network approvals. A sub-agent's search is its own and waits in the sub-agent's chat, never on its parent's page.
+  it("waits in the chat of the agent that searched", () => {
     const own = search();
     const child = search({
       id: "ws-child",
       agentId: "child-1",
-      payload: {
-        kind: "web_search",
-        query: "q",
-        key: "query:k2",
-        forAgentId: "a-1",
-      },
+      payload: { kind: "web_search", query: "q", key: "query:k2" },
     });
-    expect(egressApprovalsWaiting([own, child], "a-1", NOW)).toEqual([
-      own,
+    expect(egressApprovalsWaiting([own, child], "a-1", NOW)).toEqual([own]);
+    expect(egressApprovalsWaiting([own, child], "child-1", NOW)).toEqual([
       child,
     ]);
   });

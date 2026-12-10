@@ -15,7 +15,6 @@ const URL_ = `http://harness/api/agents/${AGENT}/mcp`;
 
 function replica(
   environmentCapabilities: MountMcpDeps["environmentCapabilities"] = async () => ({
-    keptSubAgents: false,
     environments: null,
   }),
 ) {
@@ -36,9 +35,6 @@ function replica(
     composeSkills: () => ({}),
     schedulesServiceFor: () => ({}),
     artifactLibraryFor: () => ({}),
-    invocationsServiceFor: () => ({}),
-    driverOpsFor: () => ({}),
-    subAgentAwaitsFor: () => ({}),
     carriesInspectorRole: async () => false,
     readsChannelHistory: async () => false,
     chatFormPreferences: async () => null,
@@ -107,8 +103,8 @@ describe("per-agent MCP endpoint — stateless across replicas", () => {
     );
   });
 
-  // TEST_SCENARIO: each verified request reads the Environments flag once; a failed flag read withholds both surfaces while a failed agent lookup preserves keptSubAgents.
-  it("reads the Environments flag once per request and degrades flag vs agent failures separately", async () => {
+  // TEST_SCENARIO: each verified request reads the Environments flag once; a failed flag read and a failed agent lookup each withhold the Environment tools, and the agent's other tools stay.
+  it("reads the Environments flag once per request and withholds the Environment tools on a failed read", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     const flag = vi.fn(async () => true);
     const fail = async () => Promise.reject(new Error("db"));
@@ -129,14 +125,14 @@ describe("per-agent MCP endpoint — stateless across replicas", () => {
     };
     try {
       expect(await tools(flag)).toEqual(
-        expect.arrayContaining(["run_subagent", "create_environment"]),
+        expect.arrayContaining(["reply", "create_environment"]),
       );
       expect(flag).toHaveBeenCalledTimes(1);
       const flagErr = await tools(fail);
-      expect(flagErr).not.toContain("run_subagent");
+      expect(flagErr).toContain("reply");
       expect(flagErr).not.toContain("list_environments");
       const agentErr = await tools(async () => true, fail);
-      expect(agentErr).toContain("run_subagent");
+      expect(agentErr).toContain("reply");
       expect(agentErr).not.toContain("create_environment");
     } finally {
       spy.mockRestore();

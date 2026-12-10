@@ -15,7 +15,7 @@ export const SUBAGENT_MODEL_SETTING = "subagentModel";
 /** UNIT_BOUNDARY_DESCRIPTION: the harness's own subagents' reasoning effort, which the router writes over the effort a call marked as a subagent's carries. */
 export const SUBAGENT_EFFORT_SETTING = "subagentEffort";
 
-/** UNIT_BOUNDARY_DESCRIPTION: a setting of the harness's own subagents, which one subagent choice drives beside the platform sub-agent it spawns (D193B). */
+/** UNIT_BOUNDARY_DESCRIPTION: a setting of the harness's own subagents, which the subagent choice drives (D193B). */
 export const isNativeSubagentSetting = (id: string): boolean =>
   id === SUBAGENT_MODEL_SETTING || id === SUBAGENT_EFFORT_SETTING;
 
@@ -195,19 +195,20 @@ export const PLATFORM_SUBAGENT_PREFIX = "platformSubagent.";
 export const isPlatformSubagentSetting = (id: string): boolean =>
   id.startsWith(PLATFORM_SUBAGENT_PREFIX);
 
-/** UNIT_BOUNDARY_DESCRIPTION: the platform sub-agent's reasoning effort, which the harness's own subagents take as `subagentEffort` so one choice drives both (D193B). */
+/** UNIT_BOUNDARY_DESCRIPTION: the subagent choice's reasoning effort, which the harness's own subagents take as `subagentEffort` (D193B). */
 export const SUBAGENT_EFFORT_SLOT = `${PLATFORM_SUBAGENT_PREFIX}effort`;
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: one subagent choice drives both kinds of subagent
- * (D193B), the rule every reader applies. With no effective platform sub-agent
- * the primary's settings are the answer as they stand, so an old record or an
- * own native pick survives; with one, the platform keys are the slot, and the
- * harness's own subagents take its model, and its effort, only where the model
- * runs on the primary's own provider (which the caller answers with the
- * harness's own listing) and the harness offers that setting. A slot never
- * holds a native key: storage keeps platform keys only. `primarySettings` is
- * the primary's alone, the platform keys split off first.
+ * UNIT_BOUNDARY_DESCRIPTION: the subagent choice drives the harness's own
+ * subagents (D193B), the rule every reader applies. With no subagent choice in
+ * effect the primary's settings are the answer as they stand, so an old record
+ * or an own native pick survives; with one, the `platformSubagent.` keys are
+ * the slot, and the harness's own subagents take its model, and its effort,
+ * only where the model runs on the primary's own provider (which the caller
+ * answers with the harness's own listing) and the harness offers that
+ * setting. A slot never holds a native key: storage keeps `platformSubagent.`
+ * keys only. `primarySettings` is the primary's alone, the
+ * `platformSubagent.` keys split off first.
  */
 export function effectiveSubagentSettings(
   capability: HarnessCapability | undefined,
@@ -252,10 +253,10 @@ export interface ProfileSubagent {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: the platform sub-agent a profile lends a slot that
- * holds none of its own, platform keys only (D193B): its own harness, its
- * sub-agent's model, and the effort it keeps as the native `subagentEffort`, so
- * one choice drives both kinds of subagent. Null is a profile that names none.
+ * UNIT_BOUNDARY_DESCRIPTION: the subagent choice a profile lends a slot that
+ * holds none of its own, `platformSubagent.` keys only (D193B): its own
+ * harness, its subagent's model, and the effort it keeps as the native
+ * `subagentEffort`. Null is a profile that names none.
  */
 export function lentSubagentOfProfile(
   profile: ProfileSubagent,
@@ -269,15 +270,15 @@ export function lentSubagentOfProfile(
   };
 }
 
-export interface SubAgentHarnessConfig {
+interface SubAgentHarnessConfig {
   model?: string;
   mode?: string;
   configOptions?: Record<string, string>;
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: a session's platform sub-agent choice is kept in
- * its settings record under `platformSubagent.<id>`: the harness, its model,
+ * UNIT_BOUNDARY_DESCRIPTION: a session's subagent choice is kept in its
+ * settings record under `platformSubagent.<id>`: the harness, its model,
  * its mode, and any other id as one of that harness's config options. The
  * record is the one the saved pair and schedules already carry, so the choice
  * travels with them.
@@ -306,13 +307,11 @@ export function platformSubagentChoice(
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: the platform sub-agent choice is checked against
- * the chosen harness's catalog: a value it does not offer, one a person must
- * approve (an unattended sub-agent would wait on it until its deadline), or
+ * UNIT_BOUNDARY_DESCRIPTION: the subagent choice is checked against the chosen
+ * harness's catalog: a value it does not offer, one a person must approve, or
  * one the chosen model's constraints exclude is refused. The model itself is
- * checked at spawn, against the catalog the sub-agent's harness lists. A
- * harness the agent no longer carries is not refused here, or it would block
- * every later change to the session's other settings; the spawn refuses it.
+ * not checked here. A harness the agent no longer carries is not refused, or
+ * it would block every later change to the session's other settings.
  */
 export function platformSubagentSettingsError(
   settings: Readonly<Record<string, string>>,
@@ -320,8 +319,7 @@ export function platformSubagentSettingsError(
 ): string | undefined {
   const choice = platformSubagentChoice(settings);
   if (!choice) return undefined;
-  if (choice.harness === null)
-    return "Platform sub-agent settings need a harness";
+  if (choice.harness === null) return "Subagent settings need a harness";
   const catalog = catalogOf(choice.harness);
   if (!catalog) return undefined;
   const values = [
@@ -333,10 +331,9 @@ export function platformSubagentSettingsError(
       (o) => o.id === id && o.category !== "model" && !o.subagents,
     );
     const offered = option?.choices.find((c) => c.value === value);
-    if (!offered)
-      return `Unsupported platform sub-agent setting: ${id}=${value}`;
+    if (!offered) return `Unsupported subagent setting: ${id}=${value}`;
     if (offered.needsApproval)
-      return `A platform sub-agent runs unattended, so ${id}=${value} asks for approvals nobody is there to give`;
+      return `A subagent setting asks for no approvals, and ${id}=${value} does`;
     const allowed = modelConstraintsFor(catalog, choice.model)?.[id];
     if (allowed && !allowed.includes(value))
       return `The ${id} setting is not available for ${choice.model}`;
