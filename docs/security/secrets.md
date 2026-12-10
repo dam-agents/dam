@@ -1,6 +1,6 @@
 # Secrets
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 ## Storage
 
@@ -52,6 +52,8 @@ Removing it from the code does not make it safe, because it stays in the history
 A value that only looks like a credential (a test fixture, an example in a page) is recorded as false, for the scanner that reported it:
 
 - gitleaks: a `gitleaks:allow` comment on its line.
+  A file that cannot hold a comment, a JSON file for one, takes a line `file:rule:line` in `.gitleaksignore` instead.
+  Leave the commit hash out of that line: a squash merge gives the commit another hash, and the check would fail on `main`.
 - Detect Secrets: `mise run secrets:baseline` adds the finding to the baseline, and `mise run secrets:audit` asks about each finding without an audit.
   Answer for the value you read, then commit `.secrets.baseline`.
   A `pragma: allowlist secret` comment on the line keeps the finding out of the baseline instead.

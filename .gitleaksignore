@@ -2,11 +2,18 @@
 # added. Each one was reviewed: test fixtures, example values of a contract,
 # identifiers in a minified bundle. None is a credential.
 # A new false finding takes a `gitleaks:allow` comment on its line instead.
+# In a file that cannot hold a comment it takes a line `file:rule:line` here,
+# without a commit: a squash merge gives the commit another hash.
 0cce8e3595ec4e2563cfaaf277b3759ea6d640c9:packages/vm-runner/contract/usage-capability.json:generic-api-key:2
 3040c4b18d7b693508554d6c07220829f2e46a95:packages/api-server/src/modules/connections/compose.ts:generic-api-key:78
 4dc97a98853cd8d9a1ba96848d26e967fd138642:packages/api-server/src/__tests__/helpers/test-cluster-cert.ts:private-key:23
 5dadd77586e84b8faa160167db68b23bac395667:packages/controller/pkg/vmrunner/server_test.go:generic-api-key:628
 614edf231a83722cf9efe6558f4c5de61f63c719:packages/api-server/src/__tests__/unit/cluster-ca-probe.test.ts:private-key:29
+637ef8b75b2ec2122fbfa9457f5be3c1b0dda72d:packages/vm-runner/contract/link-ticket.json:generic-api-key:19
+637ef8b75b2ec2122fbfa9457f5be3c1b0dda72d:packages/vm-runner/contract/link-ticket.json:generic-api-key:2
+637ef8b75b2ec2122fbfa9457f5be3c1b0dda72d:packages/vm-runner/contract/link-ticket.json:generic-api-key:3
+637ef8b75b2ec2122fbfa9457f5be3c1b0dda72d:packages/vm-runner/contract/link-ticket.json:generic-api-key:8
+637ef8b75b2ec2122fbfa9457f5be3c1b0dda72d:packages/vm-runner/src/api.rs:generic-api-key:443
 876c73fb75ed6015e514c2180c8ea1e148e8d4e0:packages/api-server/src/__tests__/unit/satellite-file-transfer.test.ts:generic-api-key:34
 9a2c3220cd347027fb375c3e6db7e89bcac5105d:packages/vm-runner/contract/seed-capability.json:generic-api-key:2
 9ab70fad0500621a1178a0cc20bd0145e34d82b0:packages/api-server/src/__tests__/unit/kb-shares-service.test.ts:generic-api-key:27
