@@ -245,8 +245,8 @@ export function ChatInput({
     apply: applyCommand,
   });
 
-  const [heldSendFor, setHeldSendFor] = useState<string | null>(null);
-  const waiting = sendWaits ?? (loadingSession ? "opening" : null);
+  /* UNIT_BOUNDARY_DESCRIPTION: a send goes out at once, also while the session opens: the runtime holds a prompt for a session it is still loading and runs it once the history is in, and the send's record keeps it across a reload until the runtime confirms it. Only a dropped channel keeps the message in the draft, since a send held across a reconnect could go out after a Stop. */
+  const waiting = sendWaits === "reconnecting" ? "reconnecting" : null;
   const send = useCallback(() => {
     if (!key || blockedReason || waiting === "reconnecting") return;
     const current = useStore.getState().drafts[key] ?? EMPTY_DRAFT;
@@ -254,40 +254,10 @@ export function ChatInput({
     const files =
       current.attachments.length > 0 ? current.attachments : undefined;
     if (!text && !files) return;
-    if (waiting === "opening") {
-      setHeldSendFor(key);
-      return;
-    }
     promptHistory.reset();
     clearDraftContent(key);
     onSend(text, files);
   }, [key, waiting, blockedReason, clearDraftContent, onSend, promptHistory]);
-
-  /* UNIT_BOUNDARY_DESCRIPTION: a send typed while the session opens (its
-   * conversation loading, or the agent's channel not open yet) waits for it and
-   * goes out once the conversation is open and the channel is live, so a message
-   * to a waking agent is never dropped and the box takes typing at once. Any
-   * other end leaves it in the draft, unsent: the person moved to another
-   * conversation, the load failed, the composer is blocked, or the channel
-   * dropped, since a send held across a reconnect could go out after a Stop. */
-  const sessionError = useStore((s) => s.sessionError);
-  useEffect(() => {
-    if (heldSendFor === null) return;
-    const failed =
-      sessionError !== null && sessionError.sessionId === sessionId;
-    if (
-      heldSendFor !== key ||
-      waiting === "reconnecting" ||
-      blockedReason ||
-      failed
-    ) {
-      setHeldSendFor(null);
-      return;
-    }
-    if (waiting === "opening") return;
-    setHeldSendFor(null);
-    send();
-  }, [heldSendFor, waiting, blockedReason, sessionError, sessionId, key, send]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (commandMenu.onKeyDown(e)) {
@@ -358,11 +328,6 @@ export function ChatInput({
                   onRemove={() => removeAttachment(i)}
                 />
               ))}
-            </div>
-          )}
-          {heldSendFor !== null && (
-            <div className="px-3 pt-3 text-2xs text-muted-foreground">
-              Sending as soon as this conversation opens…
             </div>
           )}
           {waiting === "reconnecting" && hasContent && (

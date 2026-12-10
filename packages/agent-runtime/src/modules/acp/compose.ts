@@ -46,10 +46,15 @@ import {
 } from "./infrastructure/session-metadata-store.js";
 import {
   createAcpRuntime,
+  DEFAULT_LOG_BYTES_CAP,
+  DEFAULT_REPLAY_TAIL_EVENTS,
   hasSessionCapability,
   sessionListAnswer,
   type ReportableTurn,
 } from "./services/acp-runtime/acp-runtime.js";
+import { createSessionTranscript } from "./services/acp-runtime/session-transcript.js";
+import { createSessionController } from "./services/session-controller.js";
+import { createPromptQueueStore } from "./services/prompt-queue-store.js";
 import {
   modeSettingOf,
   sessionSettingFrames,
@@ -309,6 +314,7 @@ function historyProviderOf(
 }
 
 const HISTORY_READ_PAGE_BYTES = 2 * 1024 * 1024;
+const IDLE_SWEEP_MS = 10 * 60 * 1000;
 
 export function composeAcp(opts: ComposeAcpOptions): {
   runtime: LeaseRouter;
@@ -396,6 +402,11 @@ export function composeAcp(opts: ComposeAcpOptions): {
         fetch: (sessionId) =>
           historyProviders.get(harnessOfSession(sessionId))?.fetch(sessionId) ??
           Promise.resolve(null),
+        missingAfter: (sessionId, after, missingOpts) =>
+          historyProviders
+            .get(harnessOfSession(sessionId))
+            ?.missingAfter?.(sessionId, after, missingOpts) ??
+          Promise.resolve(null),
       }
     : undefined;
   const runResults = createRunResultStore(opts.stateBackend);
@@ -403,8 +414,27 @@ export function composeAcp(opts: ComposeAcpOptions): {
     dir: join(opts.agentHome, ".platform", "replay"),
     log: opts.log,
   });
+  /* UNIT_BOUNDARY_DESCRIPTION: the agent's one Session Transcript, beside its one Replay Log store: every lease runtime writes and serves each Session through it, so a Session has one log and one file writer whichever lease runs it, and it keeps in memory every Session that a lease shows, holds open or has work for. */
+  const transcript = createSessionTranscript({
+    logBytesCap: DEFAULT_LOG_BYTES_CAP,
+    replayTailEvents: DEFAULT_REPLAY_TAIL_EVENTS,
+    engagedChannelsFor: (sessionId) => runtime.engagedChannelsFor(sessionId),
+    pinned: (sessionId) => runtime.holdsSession(sessionId),
+    files: replayLogs,
+    onChange: (sessionId, holds) =>
+      controller.transcriptChanged(sessionId, holds),
+    log: opts.log,
+  });
+  const queues = createPromptQueueStore();
+  const controller = createSessionController({
+    holds: (sessionId) => transcript.metadataOf(sessionId).cached,
+    deleted: (sessionId) => sessionMetadata.isTombstoned(sessionId),
+    log: opts.log,
+  });
+  setInterval(() => transcript.evictIdle(), IDLE_SWEEP_MS).unref();
   const servedSteers = createServedSteers();
   const runtime = createLeaseRouter({
+    queues,
     servedSteers,
     sessionDefaults: createSessionDefaultsStore(opts.stateBackend),
     defaultHarness: opts.defaultHarness,
@@ -511,6 +541,18 @@ export function composeAcp(opts: ComposeAcpOptions): {
         activeTurns,
         runResults,
         replayLogs,
+        transcript,
+        controller,
+        queues,
+        owns: scoped.owns,
+        originOf: scoped.originOf,
+        channelFor: scoped.channelFor,
+        unattended: (sessionId) => {
+          const meta = sessionMetadata.get(sessionId)?.meta;
+          return (
+            UNATTENDED_TYPES.has(meta?.type ?? "") || Boolean(meta?.scheduleId)
+          );
+        },
         servedSteers,
         ...(opts.beforeSpawn && { beforeSpawn: opts.beforeSpawn }),
         ...(opts.spawnWorkTimeoutMs !== undefined && {
@@ -639,6 +681,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
       unstored: (sessionId) =>
         sessionMetadata.get(sessionId)?.unstored === true,
       onSource: () => {},
+      log: opts.log,
     }),
     ...(terminalSessionPins ? { terminalSessionPins } : {}),
   });

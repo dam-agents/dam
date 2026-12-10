@@ -6,6 +6,7 @@ import type { ClientChannel } from "../../infrastructure/client-channel.js";
 import { withPlatform } from "../../domain/platform-meta.js";
 import { continuesRun } from "../../domain/replay-merge.js";
 import type { ReplayLogs } from "../../infrastructure/replay-log-store.js";
+import type { PlatformLineAddress } from "api-server-api";
 
 interface LogEntry {
   seq: number;
@@ -24,10 +25,11 @@ interface SessionLog {
   truncated: boolean;
   before: string | null;
   metadata: CachedMetadata;
-  persist: "all" | "live";
+  persist: "all" | "live" | "none";
   replayPositions: readonly { position: number; line: string }[];
   replayAt: number;
   spilled: boolean;
+  usedAt: number;
 }
 
 export type FillSource = "file" | "whole";
@@ -41,6 +43,13 @@ export interface ReplayClip {
 }
 
 export type PageReplay = { ok: true; clip: ReplayClip } | { ok: false };
+
+export type LineAddress = PlatformLineAddress;
+
+export type SinceCatchUp =
+  | { kind: "replayed"; address: LineAddress | null }
+  | { kind: "epoch" }
+  | { kind: "before"; firstPosition: number | null };
 
 export interface ReplayOpts {
   tail?: boolean;
@@ -67,6 +76,26 @@ export interface SessionTranscript {
     opts?: { replayFor?: string },
   ): PageReplay;
   advanceToTail(channel: ClientChannel, sessionId: string): void;
+  catchUpSince(
+    channel: ClientChannel,
+    sessionId: string,
+    since: LineAddress,
+    opts?: { replayFor?: string },
+  ): SinceCatchUp;
+  catchUpAll(
+    channel: ClientChannel,
+    sessionId: string,
+    opts?: { replayFor?: string },
+  ): LineAddress | null;
+  replayFileLines(
+    channel: ClientChannel,
+    epoch: string,
+    lines: readonly { position: number; line: string }[],
+    opts?: { replayFor?: string },
+  ): void;
+  lastAddress(sessionId: string): LineAddress | null;
+  firstPosition(sessionId: string): number | null;
+  wantOwnEchoes(channel: ClientChannel): void;
   continuesBefore(sessionId: string, before: string): void;
   historyStart(sessionId: string): string | null;
   historyBefore(sessionId: string, cursor: string): string | null;
@@ -97,8 +126,9 @@ export interface SessionTranscript {
     epoch?: string,
   ): void;
   forget(sessionId: string): void;
+  release(sessionId: string): void;
+  evictIdle(): void;
   discard(sessionId: string): void;
-  sessionCount(): number;
   dropChannel(channel: ClientChannel): void;
   clear(): void;
 }
@@ -108,7 +138,16 @@ export interface SessionTranscriptDeps {
   replayTailEvents: number;
   engagedChannelsFor: (sessionId: string) => Iterable<ClientChannel>;
   files?: ReplayLogs;
+  budgetBytes?: number;
+  idleMs?: number;
+  now?: () => number;
+  pinned?: (sessionId: string) => boolean;
+  onChange?: (sessionId: string, holds: boolean) => void;
+  log?: (msg: string) => void;
 }
+
+export const DEFAULT_TRANSCRIPT_BUDGET_BYTES = 128 * 1024 * 1024;
+export const DEFAULT_TRANSCRIPT_IDLE_MS = 24 * 60 * 60 * 1000;
 
 function encodePageCursor(generation: string, seq: number): string {
   return Buffer.from(`${generation}:${seq}`, "utf8").toString("base64url");
@@ -161,7 +200,7 @@ function stripBinary(line: string): string {
 
 function withPlatformMeta(
   line: string,
-  patch: Record<string, string | undefined>,
+  patch: Record<string, unknown>,
 ): string {
   if (Object.values(patch).every((value) => value === undefined)) return line;
   let frame: unknown;
@@ -209,17 +248,42 @@ function withPlatformMeta(
  * eviction drops the log's start and with it the continuity. When a replay carries a
  * replayFor token, every replayed frame is stamped with it, letting the
  * requesting client tell its replay apart from live fan-out on the same
- * connection. Every live entry is stamped with the wall-clock time it was
+ * connection. The echo of a prompt skips the connection that sent it, which
+ * shows its own copy, unless that connection asked for its own echoes: then
+ * it gets the echo marked ownEcho, to keep the line without drawing it
+ * twice. Every live entry is stamped with the wall-clock time it was
  * appended; a replayed entry keeps whatever time its source supplied and is
  * never given one here. With a files store, every logged line, its inline bytes
  * included, also goes to the session's replay log, which starts over
  * under the log's generation whenever the log is (re)built, since a fill
- * replays the whole history again.
+ * replays the whole history again. A log filled from its file writes every
+ * replayed line the file does not hold yet, such as the messages a repair
+ * found missing or a live line that arrived while the fill was served; the
+ * file's own lines are matched in their order, one after the other, and not
+ * written again. A
+ * line for a session with no log, which arrives when a session was closed
+ * while its harness still sent, never starts the session's file over: that
+ * log keeps its lines in memory, and the next fill from the file repairs what
+ * the file missed. A fill that finds such a log, never filled itself, takes
+ * its place, so the session reopens from its file and writes to it again.
+ * There is one transcript per agent, shared by every harness lease, so a
+ * session has one log and its file one writer, whichever lease runs it. A
+ * session's log stays in memory after its harness closes it and goes only
+ * when the logs together pass the memory budget: then the least recently used
+ * session that no channel shows and no lease holds is dropped whole, and its
+ * next load reads its file again. Such a session also goes once nobody used it
+ * for a day, budget or not, and an unattended one, a schedule's or a channel's,
+ * goes as soon as its harness closes it, so the many of them never push a
+ * person's chats out.
  */
 export function createSessionTranscript(
   deps: SessionTranscriptDeps,
 ): SessionTranscript {
   const sessionLogs = new Map<string, SessionLog>();
+  const budgetBytes = deps.budgetBytes ?? DEFAULT_TRANSCRIPT_BUDGET_BYTES;
+  const idleMs = deps.idleMs ?? DEFAULT_TRANSCRIPT_IDLE_MS;
+  const now = deps.now ?? Date.now;
+  let heldBytes = 0;
   const pendingSources = new Map<
     string,
     {
@@ -247,6 +311,7 @@ export function createSessionTranscript(
         replayPositions: [],
         replayAt: 0,
         spilled: false,
+        usedAt: now(),
       };
       sessionLogs.set(sessionId, log);
       const pending = pendingSources.get(sessionId);
@@ -259,7 +324,14 @@ export function createSessionTranscript(
       if (source === "file") {
         log.persist = "live";
         log.fileEpoch = pending!.epoch ?? null;
-        deps.files?.resume(sessionId, pending!.epoch);
+        const last = pending!.positions.at(-1);
+        deps.files?.resume(
+          sessionId,
+          pending!.epoch,
+          last && last.position + Buffer.byteLength(last.line) + 1,
+        );
+      } else if (source === undefined && deps.files?.hasFile(sessionId)) {
+        log.persist = "none";
       } else if (deps.files) {
         log.fileEpoch = log.generation;
         deps.files.start(sessionId, log.generation);
@@ -268,12 +340,75 @@ export function createSessionTranscript(
     return log;
   }
 
+  function touch(sessionId: string, log: SessionLog): void {
+    log.usedAt = now();
+    sessionLogs.delete(sessionId);
+    sessionLogs.set(sessionId, log);
+  }
+
+  function held(sessionId: string): boolean {
+    for (const channel of deps.engagedChannelsFor(sessionId))
+      if (channel.isOpen()) return true;
+    return deps.pinned?.(sessionId) ?? false;
+  }
+
+  function evictOverBudget(writing: string): void {
+    if (heldBytes <= budgetBytes) return;
+    for (const [sessionId, log] of [...sessionLogs]) {
+      if (heldBytes <= budgetBytes) return;
+      if (sessionId === writing || !log.metadata.cached || held(sessionId))
+        continue;
+      forget(sessionId);
+    }
+  }
+
+  function evictIdle(): void {
+    const unusedSince = now() - idleMs;
+    for (const [sessionId, log] of [...sessionLogs]) {
+      if (log.usedAt > unusedSince) return;
+      if (!log.metadata.cached || held(sessionId)) continue;
+      forget(sessionId);
+    }
+  }
+
+  function dropLog(sessionId: string): boolean {
+    const log = sessionLogs.get(sessionId);
+    if (log) heldBytes -= log.totalBytes;
+    sessionLogs.delete(sessionId);
+    pendingSources.delete(sessionId);
+    for (const cursors of channelCursors.values()) cursors.delete(sessionId);
+    if (log?.metadata.cached) deps.onChange?.(sessionId, false);
+    return log !== undefined;
+  }
+
+  function loggable(sessionId: string): boolean {
+    if (sessionLogs.has(sessionId) || pendingSources.has(sessionId))
+      return true;
+    deps.log?.(
+      `dropped a line for ${sessionId}: no load brought the session into memory`,
+    );
+    return false;
+  }
+
+  function forget(sessionId: string): void {
+    if (dropLog(sessionId)) void deps.files?.close(sessionId);
+  }
+
+  function fileLineOf(log: SessionLog, line: string): number | undefined {
+    const next = log.replayPositions[log.replayAt];
+    if (next?.line !== line) return undefined;
+    log.replayAt += 1;
+    return next.position;
+  }
+
   function appendToLog(
     sessionId: string,
     line: string,
     replayed = false,
-  ): number {
+  ): LogEntry {
     const log = getOrCreateLog(sessionId);
+    touch(sessionId, log);
+    const heldBefore = log.totalBytes;
     const bytes = line.length;
     const seq = log.nextSeq++;
     const entry: LogEntry = {
@@ -282,11 +417,11 @@ export function createSessionTranscript(
       bytes,
       binary: INLINE_BINARY_RE.test(line),
     };
-    if (replayed && log.persist === "live") {
-      const next = log.replayPositions[log.replayAt++];
-      if (next?.line === line) entry.filePos = next.position;
-      else log.replayPositions = [];
-    } else {
+    const inFile =
+      replayed && log.persist === "live" ? fileLineOf(log, line) : undefined;
+    if (inFile !== undefined) {
+      entry.filePos = inFile;
+    } else if (log.persist !== "none") {
       deps.files?.append(
         sessionId,
         line,
@@ -329,7 +464,57 @@ export function createSessionTranscript(
         log.spilled = false;
       }
     }
-    return seq;
+    heldBytes += log.totalBytes - heldBefore;
+    evictOverBudget(sessionId);
+    return entry;
+  }
+
+  function addressOf(
+    log: SessionLog,
+    entry: LogEntry,
+  ): LineAddress | undefined {
+    return log.fileEpoch !== null && entry.filePos !== undefined
+      ? { epoch: log.fileEpoch, position: entry.filePos }
+      : undefined;
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the address up to which every line is whole: the last addressed entry before the first one with no address yet. A queue record written while a reply streams gets its address before the reply does, so the newest address alone could claim a reply that is not whole yet. */
+  function lastAddressOf(log: SessionLog): LineAddress | null {
+    let last: LineAddress | null = null;
+    for (const entry of log.entries) {
+      const address = addressOf(log, entry);
+      if (!address) break;
+      last = address;
+    }
+    return last;
+  }
+
+  function stamped(
+    log: SessionLog,
+    entry: LogEntry,
+    replayFor: string | undefined,
+  ): string {
+    return withPlatformMeta(rewriteAuthError(entry.line), {
+      replayFor,
+      address: addressOf(log, entry),
+    });
+  }
+
+  function replayEntries(
+    channel: ClientChannel,
+    sessionId: string,
+    log: SessionLog,
+    from: number,
+    replayFor: string | undefined,
+  ): void {
+    let lastSeq: number | null = null;
+    for (const entry of log.entries.slice(from)) {
+      if (!channel.isOpen()) break;
+      channel.send(stamped(log, entry, replayFor));
+      lastSeq = entry.seq;
+    }
+    const tail = log.entries.at(-1)?.seq ?? 0;
+    setCursor(channel, sessionId, lastSeq ?? tail);
   }
 
   function floorOf(sessionId: string, log: SessionLog): string | null {
@@ -385,24 +570,33 @@ export function createSessionTranscript(
     map.set(sessionId, seq);
   }
 
+  const ownEchoChannels = new WeakSet<ClientChannel>();
+
   function fanOut(
     sessionId: string,
     line: string,
     shouldSend: (channel: ClientChannel) => boolean,
     replayed = false,
-  ): void {
-    const seq = appendToLog(sessionId, line, replayed);
-    const out = rewriteAuthError(line);
+  ): string {
+    const entry = appendToLog(sessionId, line, replayed);
+    const seq = entry.seq;
+    const log = sessionLogs.get(sessionId);
+    const address = log && addressOf(log, entry);
+    const out = rewriteAuthError(
+      address ? withPlatformMeta(line, { address }) : line,
+    );
     for (const channel of deps.engagedChannelsFor(sessionId)) {
       if (!channel.isOpen()) continue;
       if (cursorFor(channel, sessionId) >= seq) continue;
       if (shouldSend(channel)) channel.send(out);
       setCursor(channel, sessionId, seq);
     }
+    return out;
   }
 
   return {
     append(sessionId, line, turnId) {
+      if (!loggable(sessionId)) return;
       fanOut(
         sessionId,
         withPlatformMeta(line, {
@@ -414,11 +608,22 @@ export function createSessionTranscript(
     },
 
     appendEcho(sessionId, line, originator) {
-      fanOut(
+      if (!loggable(sessionId)) return;
+      const out = fanOut(
         sessionId,
         withPlatformMeta(line, { at: new Date().toISOString() }),
         (channel) => channel !== originator,
       );
+      if (
+        originator !== null &&
+        ownEchoChannels.has(originator) &&
+        originator.isOpen()
+      )
+        originator.send(withPlatformMeta(out, { ownEcho: true }));
+    },
+
+    wantOwnEchoes(channel) {
+      ownEchoChannels.add(channel);
     },
 
     appendReplay(sessionId, line) {
@@ -426,6 +631,8 @@ export function createSessionTranscript(
     },
 
     fillSource(sessionId, source, positions = [], older = false, epoch) {
+      const log = sessionLogs.get(sessionId);
+      if (log?.persist === "none" && !log.metadata.cached) dropLog(sessionId);
       if (!sessionLogs.has(sessionId))
         pendingSources.set(sessionId, { source, positions, older, epoch });
     },
@@ -433,6 +640,7 @@ export function createSessionTranscript(
     catchUp(channel, sessionId, opts) {
       const log = sessionLogs.get(sessionId);
       if (!log) return { clipped: false };
+      touch(sessionId, log);
       const current = cursorFor(channel, sessionId);
       let pending = log.entries.filter((entry) => entry.seq > current);
       const start =
@@ -444,11 +652,7 @@ export function createSessionTranscript(
       let lastSeq = current;
       for (const entry of pending) {
         if (!channel.isOpen()) break;
-        channel.send(
-          withPlatformMeta(rewriteAuthError(entry.line), {
-            replayFor: opts?.replayFor,
-          }),
-        );
+        channel.send(stamped(log, entry, opts?.replayFor));
         lastSeq = entry.seq;
       }
       if (lastSeq !== current) setCursor(channel, sessionId, lastSeq);
@@ -468,6 +672,7 @@ export function createSessionTranscript(
       if (!log || !decoded || decoded.generation !== log.generation) {
         return { ok: false };
       }
+      touch(sessionId, log);
       const older = log.entries.filter((entry) => entry.seq < decoded.seq);
       const page = older.slice(tailStart(older, deps.replayTailEvents));
       const first = page[0];
@@ -475,11 +680,7 @@ export function createSessionTranscript(
         return { ok: true, clip: olderThanLog(sessionId, log) };
       for (const entry of page) {
         if (!channel.isOpen()) break;
-        channel.send(
-          withPlatformMeta(rewriteAuthError(entry.line), {
-            replayFor: opts?.replayFor,
-          }),
-        );
+        channel.send(stamped(log, entry, opts?.replayFor));
       }
       if (older.length > page.length) {
         return {
@@ -534,6 +735,56 @@ export function createSessionTranscript(
       }
     },
 
+    catchUpSince(channel, sessionId, since, opts) {
+      const log = sessionLogs.get(sessionId);
+      if (!log || log.fileEpoch === null || log.fileEpoch !== since.epoch)
+        return { kind: "epoch" };
+      touch(sessionId, log);
+      const first = log.entries.find((entry) => entry.filePos !== undefined);
+      if (first === undefined || first.filePos! > since.position)
+        return { kind: "before", firstPosition: first?.filePos ?? null };
+      let held = -1;
+      log.entries.forEach((entry, i) => {
+        if (entry.filePos !== undefined && entry.filePos <= since.position)
+          held = i;
+      });
+      const from = held + 1;
+      replayEntries(channel, sessionId, log, from, opts?.replayFor);
+      return { kind: "replayed", address: lastAddressOf(log) ?? since };
+    },
+
+    catchUpAll(channel, sessionId, opts) {
+      const log = sessionLogs.get(sessionId);
+      if (!log) return null;
+      touch(sessionId, log);
+      replayEntries(channel, sessionId, log, 0, opts?.replayFor);
+      return lastAddressOf(log);
+    },
+
+    replayFileLines(channel, epoch, lines, opts) {
+      for (const { position, line } of lines) {
+        if (!channel.isOpen()) break;
+        channel.send(
+          withPlatformMeta(rewriteAuthError(line), {
+            replayFor: opts?.replayFor,
+            address: { epoch, position },
+          }),
+        );
+      }
+    },
+
+    firstPosition(sessionId) {
+      const first = sessionLogs
+        .get(sessionId)
+        ?.entries.find((entry) => entry.filePos !== undefined);
+      return first?.filePos ?? null;
+    },
+
+    lastAddress(sessionId) {
+      const log = sessionLogs.get(sessionId);
+      return log ? lastAddressOf(log) : null;
+    },
+
     advanceToTail(channel, sessionId) {
       const entries = sessionLogs.get(sessionId)?.entries ?? [];
       const lastSeq = entries.length > 0 ? entries[entries.length - 1].seq : 0;
@@ -545,7 +796,9 @@ export function createSessionTranscript(
       const synthetic = opts?.synthetic ?? false;
       const replaceable = !log.metadata.cached || log.metadata.synthetic;
       if (replaceable && !(log.metadata.cached && synthetic)) {
+        const first = !log.metadata.cached;
         log.metadata = { cached: true, value: result, synthetic };
+        if (first) deps.onChange?.(sessionId, true);
       }
     },
 
@@ -574,17 +827,16 @@ export function createSessionTranscript(
       return written;
     },
 
-    forget(sessionId) {
-      sessionLogs.delete(sessionId);
-      pendingSources.delete(sessionId);
-      for (const cursors of channelCursors.values()) cursors.delete(sessionId);
-      void deps.files?.close(sessionId);
+    forget,
+
+    release(sessionId) {
+      if (!held(sessionId)) forget(sessionId);
     },
 
+    evictIdle,
+
     discard(sessionId) {
-      sessionLogs.delete(sessionId);
-      pendingSources.delete(sessionId);
-      for (const cursors of channelCursors.values()) cursors.delete(sessionId);
+      dropLog(sessionId);
       void deps.files?.remove(sessionId);
     },
 
@@ -592,15 +844,16 @@ export function createSessionTranscript(
       channelCursors.delete(channel);
     },
 
-    sessionCount() {
-      return sessionLogs.size;
-    },
-
     clear() {
+      const sessions = [...sessionLogs.keys()];
+      for (const sessionId of sessions)
+        if (sessionLogs.get(sessionId)?.metadata.cached)
+          deps.onChange?.(sessionId, false);
       sessionLogs.clear();
+      heldBytes = 0;
       pendingSources.clear();
       channelCursors.clear();
-      void deps.files?.closeAll();
+      for (const sessionId of sessions) void deps.files?.close(sessionId);
     },
   };
 }

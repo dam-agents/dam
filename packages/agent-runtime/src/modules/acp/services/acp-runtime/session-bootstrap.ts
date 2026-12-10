@@ -14,7 +14,13 @@ import type {
   QueuedPrompt,
   SessionSteering,
 } from "api-server-api";
-import type { ReplayClip, SessionTranscript } from "./session-transcript.js";
+import type {
+  LineAddress,
+  ReplayClip,
+  SessionTranscript,
+} from "./session-transcript.js";
+import type { ReplayLogs } from "../../infrastructure/replay-log-store.js";
+import type { PlatformCatchUpMeta } from "api-server-api";
 
 type WaiterKind = "load" | "resume";
 
@@ -31,7 +37,10 @@ interface Waiter {
   originalId: JsonRpcId;
   tail: boolean;
   loadToken?: string;
+  since?: LineAddress;
 }
+
+const SINCE_READ_BYTES = 16 * 1024 * 1024;
 
 type HistorySource = "memory" | "file" | "provider" | "harness";
 
@@ -60,7 +69,7 @@ export interface SessionBootstrap {
     channel: ClientChannel,
     originalId: JsonRpcId,
     sessionId: string,
-    opts?: { tail?: boolean; loadToken?: string },
+    opts?: { tail?: boolean; loadToken?: string; since?: LineAddress },
   ): void;
   requestPage(
     channel: ClientChannel,
@@ -113,6 +122,9 @@ export interface SessionBootstrapDeps {
   turnSenderOf(sessionId: string): Sender | undefined;
   continuedFromOf(sessionId: string): PlatformContinuedFrom | null;
   onLoadOrphaned(sessionId: string, outboundId: number): void;
+  onFillStarted?(sessionId: string): void;
+  files?: ReplayLogs;
+  onFillEnded?(sessionId: string, filled: boolean): void;
   mcpServersFor(sessionId: string): unknown[];
 }
 
@@ -200,8 +212,9 @@ export function createSessionBootstrap(
     attribution: Attribution,
     capabilities: SessionCapabilities,
     history: ServedHistory | null = null,
+    catchUp: PlatformCatchUpMeta = {},
   ): unknown {
-    const extras: Record<string, unknown> = { ...capabilities };
+    const extras: Record<string, unknown> = { ...capabilities, ...catchUp };
     if (history !== null) extras.history = history;
     if (clip.clipped)
       extras.clipped = clip.older !== undefined ? { older: clip.older } : {};
@@ -256,6 +269,7 @@ export function createSessionBootstrap(
     loadToken?: string,
     olderSent = false,
     served: ServedHistory = { source: "memory", readMs: 0 },
+    since?: LineAddress,
   ): void {
     const metadata = deps.transcript.metadataOf(sessionId);
     if (!metadata.cached) {
@@ -264,14 +278,43 @@ export function createSessionBootstrap(
       );
     }
     let clip: ReplayClip = { clipped: false };
+    let catchUp: PlatformCatchUpMeta = {};
+    const fromTail = (fallback: PlatformCatchUpMeta) => {
+      clip = deps.transcript.catchUp(channel, sessionId, {
+        tail: since !== undefined ? true : tail,
+        replayFor: loadToken,
+      });
+      if (olderSent) clip = { clipped: false };
+      deps.engage(channel, sessionId);
+      const address = deps.transcript.lastAddress(sessionId);
+      catchUp = { ...fallback, ...(address && { address }) };
+    };
+    let later: number | null = null;
     match(kind)
       .with("load", () => {
-        clip = deps.transcript.catchUp(channel, sessionId, {
-          tail,
+        if (since === undefined) {
+          fromTail({});
+          return;
+        }
+        const result = deps.transcript.catchUpSince(channel, sessionId, since, {
           replayFor: loadToken,
         });
-        if (olderSent) clip = { clipped: false };
-        deps.engage(channel, sessionId);
+        if (result.kind === "replayed") {
+          deps.engage(channel, sessionId);
+          catchUp = result.address ? { address: result.address } : {};
+          return;
+        }
+        if (
+          result.kind === "before" &&
+          result.firstPosition !== null &&
+          deps.files
+        ) {
+          later = result.firstPosition;
+          return;
+        }
+        fromTail(
+          result.kind === "epoch" ? { epochChanged: true } : { gap: true },
+        );
       })
       .with("resume", () => {
         deps.engage(channel, sessionId);
@@ -280,6 +323,117 @@ export function createSessionBootstrap(
       .exhaustive((unexpected) => {
         deps.log(`unexpected waiter kind: ${String(unexpected)}`);
       });
+    if (later !== null && since !== undefined && deps.files) {
+      catchUpFromFile(
+        channel,
+        originalId,
+        sessionId,
+        since,
+        later,
+        loadToken,
+        served,
+        deps.files,
+      );
+      return;
+    }
+    answerLoad(kind, channel, originalId, sessionId, clip, served, catchUp);
+  }
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a load whose `since` is older than the
+   * Session's memory reaches back: the lines after the address are read
+   * forward from the Replay Log up to where memory starts, sent, and memory
+   * follows, so the client gets exactly what follows its last line. A read
+   * that fails, that finds another epoch, or that would pass 16 MB answers
+   * with the newest tail instead and says `gap`, since that tail does not
+   * continue the client's copy; so does one whose memory lost its oldest
+   * lines while the file was read. A Session that left memory meanwhile is
+   * loaded again and then caught up the same way.
+   */
+  function catchUpFromFile(
+    channel: ClientChannel,
+    originalId: JsonRpcId,
+    sessionId: string,
+    since: LineAddress,
+    until: number,
+    loadToken: string | undefined,
+    served: ServedHistory,
+    files: ReplayLogs,
+  ): void {
+    void files
+      .readAfter(sessionId, since.position, {
+        maxLines: Number.MAX_SAFE_INTEGER,
+        maxBytes: SINCE_READ_BYTES,
+        until,
+      })
+      .catch(() => null)
+      .then((read) => {
+        if (!channel.isOpen()) return;
+        if (!deps.transcript.metadataOf(sessionId).cached) {
+          park(sessionId, {
+            kind: "load",
+            channel,
+            originalId,
+            tail: true,
+            loadToken,
+            since,
+          });
+          return;
+        }
+        const bytes = (read?.lines ?? []).reduce(
+          (sum, { line }) => sum + Buffer.byteLength(line) + 1,
+          0,
+        );
+        const start = deps.transcript.firstPosition(sessionId);
+        if (
+          read === null ||
+          read.epoch !== since.epoch ||
+          bytes >= SINCE_READ_BYTES ||
+          start === null ||
+          start > until
+        ) {
+          const clip = deps.transcript.catchUp(channel, sessionId, {
+            tail: true,
+            replayFor: loadToken,
+          });
+          deps.engage(channel, sessionId);
+          const address = deps.transcript.lastAddress(sessionId);
+          answerLoad("load", channel, originalId, sessionId, clip, served, {
+            gap: true,
+            ...(address && { address }),
+          });
+          return;
+        }
+        deps.transcript.replayFileLines(channel, read.epoch, read.lines, {
+          replayFor: loadToken,
+        });
+        const address = deps.transcript.catchUpAll(channel, sessionId, {
+          replayFor: loadToken,
+        });
+        deps.engage(channel, sessionId);
+        answerLoad(
+          "load",
+          channel,
+          originalId,
+          sessionId,
+          { clipped: false },
+          served,
+          address ? { address } : {},
+        );
+      });
+  }
+
+  function answerLoad(
+    kind: WaiterKind,
+    channel: ClientChannel,
+    originalId: JsonRpcId,
+    sessionId: string,
+    clip: ReplayClip,
+    served: ServedHistory,
+    catchUp: PlatformCatchUpMeta,
+  ): void {
+    const metadata = deps.transcript.metadataOf(sessionId);
+    if (!metadata.cached) return;
     const response = JSON.stringify({
       jsonrpc: "2.0",
       id: originalId,
@@ -295,6 +449,7 @@ export function createSessionBootstrap(
         kind === "load" ? deps.attributionOf(sessionId) : NO_ATTRIBUTION,
         deps.capabilities(),
         kind === "load" ? served : null,
+        kind === "load" ? catchUp : {},
       ),
     });
     if (channel.isOpen()) channel.send(rewriteAuthError(response));
@@ -366,6 +521,7 @@ export function createSessionBootstrap(
       source: deps.transcript.servedFromFile(sessionId) ? "file" : "provider",
       readMs: Date.now() - boot.startedAt,
     };
+    deps.onFillEnded?.(sessionId, true);
     for (const done of boot.fills) done(true);
     onceWritten(written, () => {
       for (const waiter of boot.waiters) {
@@ -379,6 +535,7 @@ export function createSessionBootstrap(
           waiter.loadToken,
           false,
           history,
+          waiter.since,
         );
       }
     });
@@ -388,6 +545,7 @@ export function createSessionBootstrap(
     if (bootstrapBySession.get(sessionId) !== state) return;
     bootstrapBySession.delete(sessionId);
     deps.log(`cold fill of ${sessionId} timed out`);
+    deps.onFillEnded?.(sessionId, false);
     for (const done of state.fills) done(false);
     for (const waiter of state.waiters) {
       if (!waiter.channel.isOpen()) continue;
@@ -435,6 +593,7 @@ export function createSessionBootstrap(
       ),
     };
     bootstrapBySession.set(sessionId, state);
+    deps.onFillStarted?.(sessionId);
     const provider = deps.historyProvider;
     if (!provider) {
       startHarnessLoad(sessionId, state);
@@ -578,7 +737,11 @@ export function createSessionBootstrap(
 
     requestLoad(channel, originalId, sessionId, opts) {
       const tail = opts?.tail ?? false;
-      const before = tail ? null : deps.transcript.historyStart(sessionId);
+      const since = opts?.since;
+      const before =
+        tail || since !== undefined
+          ? null
+          : deps.transcript.historyStart(sessionId);
       if (
         before !== null &&
         deps.historyProvider?.window &&
@@ -595,6 +758,9 @@ export function createSessionBootstrap(
           sessionId,
           tail,
           opts?.loadToken,
+          false,
+          undefined,
+          since,
         );
         return;
       }
@@ -604,6 +770,7 @@ export function createSessionBootstrap(
         originalId,
         tail,
         loadToken: opts?.loadToken,
+        ...(since !== undefined && { since }),
       });
     },
 
@@ -666,6 +833,7 @@ export function createSessionBootstrap(
       bootstrapBySession.delete(sessionId);
       const loadFailed = !deps.transcript.metadataOf(sessionId).cached;
       const failure = loadFailed ? withUnstoredData(sessionId, frame) : frame;
+      deps.onFillEnded?.(sessionId, !loadFailed);
       for (const done of boot.fills) done(!loadFailed);
       if (loadFailed) {
         for (const waiter of boot.waiters) {
@@ -695,6 +863,7 @@ export function createSessionBootstrap(
             waiter.loadToken,
             false,
             history,
+            waiter.since,
           );
         }
       });
@@ -716,8 +885,9 @@ export function createSessionBootstrap(
     },
 
     clear() {
-      for (const state of bootstrapBySession.values()) {
+      for (const [sessionId, state] of bootstrapBySession) {
         clearTimeout(state.deadline);
+        deps.onFillEnded?.(sessionId, false);
         for (const done of state.fills) done(false);
       }
       bootstrapBySession.clear();

@@ -1,4 +1,5 @@
-import { mkdir, open, rm, type FileHandle } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, open, rm, stat, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
@@ -9,7 +10,8 @@ import {
 
 type OnWritten = (position: number) => void;
 
-const FORMAT_VERSION = 1;
+/* UNIT_BOUNDARY_DESCRIPTION: the Replay Log's format version. Files of an earlier version read as absent, so each such session's next open rebuilds its log whole from the harness's own history, once. Version 1 files could have missed lines a harness lease closed the file under; version 2 is written by the agent's one Session Transcript. */
+const FORMAT_VERSION = 2;
 const READ_CHUNK_BYTES = 64 * 1024;
 const HEADER_MAX_BYTES = 4 * 1024;
 const DEFAULT_MAX_QUEUED_BYTES = 4 * 1024 * 1024;
@@ -51,14 +53,21 @@ export interface ReplayReadLimits {
  * served, and a file reopened to append is first cut back to its last whole
  * line, so a write a crash cut off is never glued to the next one. A file whose
  * header does not parse, or whose version is unknown, reads as absent. A remove, or a failed write, stops all writes to the file
- * until the session's file is started again. A file resumed after the session
- * was read from it must still be that file, with the epoch the read saw:
- * one gone or started over meanwhile is dropped, since appending to it would
- * leave a file that holds only part of the history.
+ * until the session's file is started again. A line written to a file that was
+ * closed and not reopened counts as a failed write, never as a skipped one, so
+ * the file is dropped and logged rather than silently left behind its session.
+ * One Session Transcript per agent writes every file, so a file has one writer.
+ * A line's position is planned when its write is queued, not when the write
+ * lands: the caller learns it at once, and a write that would land elsewhere
+ * fails the file. A file resumed after the session was read from it must
+ * still be that file, with the epoch the read saw and, when the caller names
+ * it, the end the read saw: one gone, started over or grown meanwhile is
+ * dropped, since appending to it would leave a file that holds only part of
+ * the history.
  */
 export interface ReplayLogs {
   start(sessionId: string, epoch: string): void;
-  resume(sessionId: string, epoch?: string): void;
+  resume(sessionId: string, epoch?: string, end?: number): void;
   append(
     sessionId: string,
     line: string,
@@ -66,9 +75,12 @@ export interface ReplayLogs {
     replayed?: boolean,
   ): void;
   flush(sessionId: string, opts?: { sync?: boolean }): Promise<void>;
+  written(sessionId: string): Promise<void>;
   close(sessionId: string): Promise<void>;
   closeAll(): Promise<void>;
   isWritable(sessionId: string): boolean;
+  hasFile(sessionId: string): boolean;
+  lastWrittenAt(sessionId: string): Promise<string | null>;
   remove(sessionId: string): Promise<void>;
   readTail(
     sessionId: string,
@@ -80,6 +92,14 @@ export interface ReplayLogs {
     position: number,
     limits: ReplayReadLimits,
   ): Promise<ReplayRead | null>;
+  readAfter(
+    sessionId: string,
+    position: number,
+    limits: ReplayReadLimits & {
+      until?: number;
+      keep?: (line: string) => boolean;
+    },
+  ): Promise<ReplayRead | null>;
 }
 
 interface FileState {
@@ -87,8 +107,11 @@ interface FileState {
   queue: Promise<void>;
   handle: FileHandle | null;
   size: number;
+  planned: number | null;
+  unplannedBytes: number;
   queuedBytes: number;
   writable: boolean;
+  removed?: boolean;
 }
 
 export function createReplayLogStore(opts: {
@@ -110,6 +133,8 @@ export function createReplayLogStore(opts: {
         queue: Promise.resolve(),
         handle: null,
         size: 0,
+        planned: null,
+        unplannedBytes: 0,
         queuedBytes: 0,
         writable: false,
       };
@@ -163,21 +188,39 @@ export function createReplayLogStore(opts: {
       return;
     }
     state.queuedBytes += bytes;
+    const length = Buffer.byteLength(data);
+    const at = state.planned;
+    if (at === null) {
+      state.unplannedBytes += length;
+    } else {
+      assignPositions(lines, at);
+      state.planned = at + length;
+    }
     void enqueue(sessionId, state, async () => {
       try {
-        if (!state.writable || !state.handle) return;
-        const at = state.size;
+        if (!state.writable) return;
+        if (!state.handle)
+          throw new Error("its file was closed while lines were still written");
+        if (at !== null && state.size !== at)
+          throw new Error(
+            `its lines were planned at ${String(at)} but the file ends at ${String(state.size)}`,
+          );
+        const from = state.size;
         await state.handle.write(data);
-        let position = at;
-        for (const { line, tags } of lines) {
-          for (const onWritten of tags) onWritten(position);
-          position += Buffer.byteLength(line) + 1;
-        }
-        state.size = position;
+        if (at === null) assignPositions(lines, from);
+        state.size = from + length;
       } finally {
         state.queuedBytes -= bytes;
       }
     });
+  }
+
+  function assignPositions(lines: MergedLine<OnWritten>[], from: number): void {
+    let position = from;
+    for (const { line, tags } of lines) {
+      for (const onWritten of tags) onWritten(position);
+      position += Buffer.byteLength(line) + 1;
+    }
   }
 
   async function wholeLinesEnd(handle: FileHandle): Promise<number> {
@@ -290,6 +333,75 @@ export function createReplayLogStore(opts: {
     }
   }
 
+  async function readForwards(
+    sessionId: string,
+    after: number,
+    limits: ReplayReadLimits & {
+      until?: number;
+      keep?: (line: string) => boolean;
+    },
+  ): Promise<ReplayRead | null> {
+    const path = pathOf(sessionId);
+    if (!path) return null;
+    await states.get(sessionId)?.queue;
+    let handle: FileHandle;
+    try {
+      handle = await open(path, "r");
+    } catch {
+      return null;
+    }
+    try {
+      const header = await readHeader(handle);
+      if (!header) return null;
+      const size = (await handle.stat()).size;
+      const end = Math.min(limits.until ?? size, size);
+      const skipFirst = after >= header.end;
+      let cursor = Math.max(after, header.end);
+      let bytesRead = header.bytes;
+      let carry = Buffer.alloc(0);
+      let carryAt = cursor;
+      let skipping = skipFirst;
+      const lines: ReplayLine[] = [];
+      let lineBytes = 0;
+      const full = () =>
+        lines.length >= limits.maxLines ||
+        (lines.length > 0 && lineBytes >= limits.maxBytes);
+      while (cursor < end && !full()) {
+        const length = Math.min(READ_CHUNK_BYTES, end - cursor);
+        const chunk = Buffer.alloc(length);
+        const { bytesRead: got } = await handle.read(chunk, 0, length, cursor);
+        if (got === 0) break;
+        bytesRead += got;
+        const buf = Buffer.concat([carry, chunk.subarray(0, got)]);
+        let start = 0;
+        for (let i = 0; i < buf.length && !full(); i++) {
+          if (buf[i] !== 0x0a) continue;
+          if (skipping) skipping = false;
+          else {
+            const line = buf.subarray(start, i).toString("utf8");
+            if (limits.keep === undefined || limits.keep(line)) {
+              lines.push({ position: carryAt + start, line });
+              lineBytes += i + 1 - start;
+            }
+          }
+          start = i + 1;
+        }
+        carry = Buffer.from(buf.subarray(start));
+        carryAt += start;
+        cursor += got;
+      }
+      return {
+        epoch: header.epoch,
+        lines,
+        firstPosition: lines[0]?.position ?? end,
+        atStart: !skipFirst,
+        bytesRead,
+      };
+    } finally {
+      await handle.close().catch(() => {});
+    }
+  }
+
   async function close(sessionId: string): Promise<void> {
     const state = states.get(sessionId);
     if (!state) return;
@@ -304,10 +416,13 @@ export function createReplayLogStore(opts: {
     start(sessionId, epoch) {
       const path = pathOf(sessionId);
       const state = stateOf(sessionId);
+      state.removed = false;
       state.merger = createReplayMerger<OnWritten>();
       state.writable = path !== null;
       if (!path) return;
       const header = `${JSON.stringify({ v: FORMAT_VERSION, epoch, sessionId })}\n`;
+      state.planned = Buffer.byteLength(header);
+      state.unplannedBytes = 0;
       void enqueue(sessionId, state, async () => {
         await releaseHandle(state);
         await mkdir(opts.dir, { recursive: true });
@@ -317,12 +432,14 @@ export function createReplayLogStore(opts: {
       });
     },
 
-    resume(sessionId, epoch) {
+    resume(sessionId, epoch, end) {
       const path = pathOf(sessionId);
       const state = stateOf(sessionId);
       state.merger = createReplayMerger<OnWritten>();
       state.writable = path !== null;
       if (!path) return;
+      state.planned = end ?? null;
+      state.unplannedBytes = 0;
       void enqueue(sessionId, state, async () => {
         await releaseHandle(state);
         const probe = await open(path, "r+").catch(() => null);
@@ -332,12 +449,17 @@ export function createReplayLogStore(opts: {
           const header = probe ? await readHeader(probe) : null;
           same = header !== null && (epoch ?? header.epoch) === header.epoch;
           size = probe && same ? await wholeLinesEnd(probe) : 0;
+          if (end !== undefined && size !== end) same = false;
         } finally {
           await probe?.close().catch(() => {});
         }
         if (same) {
           state.handle = await open(path, "a");
           state.size = size;
+          if (state.planned === null) {
+            state.planned = size + state.unplannedBytes;
+            state.unplannedBytes = 0;
+          }
           return;
         }
         state.writable = false;
@@ -369,10 +491,30 @@ export function createReplayLogStore(opts: {
       });
     },
 
+    written(sessionId) {
+      return states.get(sessionId)?.queue ?? Promise.resolve();
+    },
+
     close,
 
     isWritable(sessionId) {
       return states.get(sessionId)?.writable === true;
+    },
+
+    hasFile(sessionId) {
+      const path = pathOf(sessionId);
+      return (
+        path !== null &&
+        states.get(sessionId)?.removed !== true &&
+        existsSync(path)
+      );
+    },
+
+    async lastWrittenAt(sessionId) {
+      const path = pathOf(sessionId);
+      if (!path) return null;
+      const info = await stat(path).catch(() => null);
+      return info ? info.mtime.toISOString() : null;
     },
 
     async closeAll() {
@@ -382,6 +524,7 @@ export function createReplayLogStore(opts: {
     async remove(sessionId) {
       const state = stateOf(sessionId);
       state.writable = false;
+      state.removed = true;
       state.merger = createReplayMerger<OnWritten>();
       const path = pathOf(sessionId);
       await enqueue(sessionId, state, async () => {
@@ -396,6 +539,10 @@ export function createReplayLogStore(opts: {
 
     readBefore(sessionId, position, limits) {
       return readBackwards(sessionId, position, limits);
+    },
+
+    readAfter(sessionId, position, limits) {
+      return readForwards(sessionId, position, limits);
     },
 
     readAll(sessionId) {

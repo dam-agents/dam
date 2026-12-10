@@ -51,6 +51,9 @@ import {
   automaticModelOf,
   modelUsableOn,
 } from "../../../domain/catalog-model.js";
+import { createPromptQueueStore } from "../../prompt-queue-store.js";
+import { createSessionController } from "../../session-controller.js";
+import { createSessionTranscript } from "../session-transcript.js";
 import {
   createLeaseRouter,
   PROVIDER_REMOVED_REASON,
@@ -138,7 +141,21 @@ function createLeaseWorld(opts: {
     keepPolicy: keepsEveryTask,
   });
   const undelivered = createInMemoryUndeliveredStore();
+  const queues = createPromptQueueStore();
+  const transcript = createSessionTranscript({
+    logBytesCap: 2 * 1024 * 1024,
+    replayTailEvents: 200,
+    engagedChannelsFor: (sessionId) => router.engagedChannelsFor(sessionId),
+    pinned: (sessionId) => router.holdsSession(sessionId),
+    onChange: (sessionId, holds) =>
+      controller.transcriptChanged(sessionId, holds),
+  });
+  const controller = createSessionController({
+    holds: (sessionId) => transcript.metadataOf(sessionId).cached,
+    deleted: (sessionId) => metadata.store.isTombstoned(sessionId),
+  });
   const router = createLeaseRouter({
+    queues,
     defaultHarness: "claude-code",
     harnessKnown: (h) => ["claude-code", "codex", "pi"].includes(h),
     providerAliases: granted,
@@ -201,6 +218,12 @@ function createLeaseWorld(opts: {
     createRuntime: (pair, scoped) =>
       createAcpRuntime({
         agentRequests: scoped.agentRequests,
+        queues,
+        transcript,
+        controller,
+        owns: scoped.owns,
+        originOf: scoped.originOf,
+        channelFor: scoped.channelFor,
         workingDir: "/workspace",
         idleReapDelayMs: IDLE_REAP_DELAY_MS,
         onArtifactTouch: () => {},
@@ -240,7 +263,7 @@ function createLeaseWorld(opts: {
         ...(opts.beforeSpawn && { beforeSpawn: opts.beforeSpawn }),
         spawnAgent: () => {
           scoped.harnessSpawned();
-          const { harness, process } = createHarness();
+          const { harness, process } = createHarness({ answersLoads: true });
           const spawnedAs = key(scoped.pair());
           const list = harnesses.get(spawnedAs) ?? [];
           list.push(harness);
@@ -1590,6 +1613,35 @@ describe("acp-runtime: one harness process per harness", () => {
    * its transcript on the process it started on: resolving another model for
    * it must not write to its metadata while the turn runs, so the change lands
    * once the turn ends. */
+  // TEST_SCENARIO: a prompt waits for its settings on one lease when the person pins a model another lease serves; the queue is the agent's, so the prompt is neither dropped nor undelivered, and it runs on the new lease once the harness there opened the Session.
+  it("keeps a waiting prompt when its Session moves to another lease", () => {
+    const world = createLeaseWorld({
+      providers: ["conn-bedrock", "conn-a"],
+    });
+    world.metadata.store.set("s", {
+      mode: "chat",
+      harness: "claude-code",
+      model: "bedrock/opus",
+    });
+    const client = world.connect();
+    client.send(frames.prompt(1, "s", "first"));
+    const native = world.harness("claude-code/native-conn-bedrock");
+    expect(promptTextsOf(native)).toEqual([]);
+
+    client.send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: PIN_MODEL_METHOD,
+      params: { sessionId: "s", model: "ibm/aws/claude-sonnet-4-6" },
+    });
+    const routed = world.harness("claude-code");
+    routed.replyToSession("session/set_config_option", "s", {});
+
+    expect(promptTextsOf(routed)).toEqual(["first"]);
+    expect(promptTextsOf(native)).toEqual([]);
+    expect(client.reply(1)?.error).toBeUndefined();
+  });
+
   it("does not move a running session off the process its turn runs on", async () => {
     vi.useFakeTimers();
     const catalog = catalogFor(
