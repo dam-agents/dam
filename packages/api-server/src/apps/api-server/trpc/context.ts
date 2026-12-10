@@ -15,6 +15,7 @@ import {
   connectionsParentOf,
   launchParentOf,
   composeAgentResources,
+  composeSubAgentsOf,
   composeAgentsModule,
   connectionGrantProvisioner,
   inheritanceOf,
@@ -206,6 +207,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     starterKitsRepo,
     kitUpstream,
     linkedKits,
+    featuredKits,
     firePair,
     connectionsBoot,
     apiKeysModule,
@@ -230,6 +232,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
   const artifactOwners = createArtifactOwnerLookup(db);
   const enforcement = createEnforcement({
     agentResource,
+    subAgentsOf: composeSubAgentsOf(db),
     resourcesOf: createResourceResolver({
       agent: agentResource,
       schedule: (id) => schedulesBoot.repo.getById(id),
@@ -532,6 +535,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           outboxRepo.readEventReport(agentId, eventId),
       }),
       linkedKits,
+      featured: featuredKits,
       chatFormPreferences: readChatFormPreferences,
     });
     const isAgentOwnedBy = async (agentId: string, ownerSub: string) =>

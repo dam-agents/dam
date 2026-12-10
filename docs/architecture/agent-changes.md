@@ -1,6 +1,6 @@
 # Agent changes
 
-Last verified: 2026-12-02
+Last verified: 2026-12-09
 
 An agent often works in more than one git repository in one Session: its main checkout, worktrees, clones of other repositories and temporary clones.
 The **Changes Panel** shows the git state of all of them, the way a pull request shows a diff.
@@ -57,7 +57,6 @@ The runtime reads each file once its process has exited, keeps the command, the 
 The trace can hold a commit message or a credential passed on the command line, and the runtime never logs or keeps any of it.
 
 The trace names the Session through an environment variable.
-A terminal Session's processes carry the platform's own Session id.
 A chat harness sets its own id on its shell commands, and each harness's runtime manifest names that variable, so a new harness needs no runtime change.
 For a harness that sets none, a command links to the only Session running a turn, and to nobody when several are.
 

@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the ACP relay pings its chat client every 30 seconds from the moment the client connects, as the terminal and browser relays do. A quiet chat socket then carries traffic, and a client that leaves a ping unanswered is terminated, which releases its session presence so the agent can hibernate.
+// TEST_OVERVIEW: the ACP relay pings its chat client every 30 seconds from the moment the client connects, as the browser relay does. A quiet chat socket then carries traffic, and a client that leaves a ping unanswered is terminated, which releases its session presence so the agent can hibernate.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 import { WebSocket } from "ws";

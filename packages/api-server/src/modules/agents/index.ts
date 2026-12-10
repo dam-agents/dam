@@ -1,6 +1,10 @@
 export {
   composeAgentEditors,
   composeAgentResources,
+  composeSubAgentsOf,
+  composeParentPayer,
+  composeParentRowsCleanup,
+  composeStoredParents,
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,

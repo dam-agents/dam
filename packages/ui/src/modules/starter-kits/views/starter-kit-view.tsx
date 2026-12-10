@@ -507,7 +507,7 @@ function KitDetail({
       >
         {kit.publisher && (
           <div className="mt-1.5">
-            <KitPublisher publisher={kit.publisher} surface="header" />
+            <KitPublisher publisher={kit.publisher} />
           </div>
         )}
         <div className="mt-2 flex flex-wrap items-center gap-2">

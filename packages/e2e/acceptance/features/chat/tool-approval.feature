@@ -8,3 +8,4 @@ Feature: Tool approval
   Rule: A change to an agent's tool approval reaches a running session with its next prompt
   Rule: A channel turn or a schedule fire never waits on a person, even on an agent set to ask
   Rule: A session on a harness with one way to run tools, or none, offers no choice of tool approval
+  Rule: A sub-agent starts on its parent's tool approval

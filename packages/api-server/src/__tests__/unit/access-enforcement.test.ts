@@ -52,6 +52,7 @@ const SCHEDULES = new Map([
 
 const { decide, permissionsOn } = createEnforcement({
   agentResource: async (id) => AGENTS.get(id) ?? null,
+  subAgentsOf: async () => [],
   resourcesOf: createResourceResolver({
     agent: async (id) => AGENTS.get(id) ?? null,
     schedule: async (id) => SCHEDULES.get(id) ?? null,
@@ -227,7 +228,7 @@ describe("what the enforcement point refuses", () => {
       await refusal(
         decide(
           signedIn("ben", "ben@example.test"),
-          "agents:manage",
+          "editors:manage",
           onAgent("triage"),
           mutation,
         ),

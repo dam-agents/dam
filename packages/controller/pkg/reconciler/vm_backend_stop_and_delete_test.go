@@ -138,6 +138,31 @@ func (b *hookedBackend) Get(ctx context.Context, name string) (*unstructured.Uns
 	return u, err
 }
 
+// TEST_SCENARIO: the Agent is replaced under its name while its start prepares the machine, after the start read it live to count it. The start reads it again right before the runner call, so the old Agent's spec never reaches the runner under the new one's name.
+func TestAReplacementDuringAStartGetsNoOldMachine(t *testing.T) {
+	ctx := context.Background()
+	agent := vmAgentCR()
+	r, node, _ := setupVMReconciler(t, agent)
+	var leafRead atomic.Bool
+	r.client.(*fake.Clientset).PrependReactor("get", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if a.(k8stesting.GetAction).GetName() == EnvoyLeafSecretName("my-agent") {
+			leafRead.Store(true)
+		}
+		return false, nil, nil
+	})
+	var liveReads atomic.Int32
+	r.backend = &hookedBackend{AgentBackend: r.backend, armed: func() bool { return leafRead.Load() && liveReads.Add(1) == 1 }, after: func() {
+		require.NoError(t, r.dynamic.Resource(AgentsGVR).Namespace("test-agents").Delete(ctx, "my-agent", metav1.DeleteOptions{}))
+		recreated := vmAgentCR()
+		recreated.UID, recreated.Labels = "agent-uid-2", agent.Labels
+		createAgents(t, r, recreated)
+	}}
+
+	require.NoError(t, r.Reconcile(ctx, agent))
+	require.Equal(t, int32(2), liveReads.Load(), "the start read the Agent live again after the replacement")
+	assert.NotContains(t, node.specs, "my-agent", "the old Agent's start reached the runner under the new one's name")
+}
+
 // TEST_SCENARIO: the Agent is deleted after the reconcile building its start read it live, and the delete queue's cleanup runs before that start reaches the runner. The cleanup waits for the start, then removes the machine it made, so nothing is left running.
 func TestADeleteDuringAStartLeavesNoMachine(t *testing.T) {
 	ctx := context.Background()
@@ -151,7 +176,10 @@ func TestADeleteDuringAStartLeavesNoMachine(t *testing.T) {
 		return false, nil, nil
 	})
 	deleted, read := make(chan error, 1), make(chan struct{})
-	hooked := &hookedBackend{AgentBackend: r.backend, armed: leafRead.Load, read: read, after: func() {
+	// TEST_SCENARIO: the start reads the Agent live twice under the owner's lock, before it counts the machine and before the runner call; the delete lands after the second.
+	var liveReads atomic.Int32
+	armed := func() bool { return leafRead.Load() && liveReads.Add(1) == 2 }
+	hooked := &hookedBackend{AgentBackend: r.backend, armed: armed, read: read, after: func() {
 		go func() {
 			cli := r.dynamic.Resource(AgentsGVR).Namespace("test-agents")
 			if err := cli.Delete(ctx, "my-agent", metav1.DeleteOptions{}); err != nil {
@@ -465,8 +493,8 @@ func TestOrphanSweepDeletesAMachineNoAgentOfThisOwnerClaims(t *testing.T) {
 		"the machine whose Agent belongs to another owner is collected, and this owner's own machine is left alone")
 }
 
-// TEST_SCENARIO: the drift pass visits a settled hibernated agent only every sixth pass, so only an agent this controller's own reconcile put to sleep counts as settled: one not reconciled since the controller started, or one whose machine should run, is visited every pass, as is one whose last reconcile failed, since some of a running agent's checks have no other timer.
-func TestOnlyAnAgentItsOwnReconcilePutToSleepIsSettledAsleep(t *testing.T) {
+// TEST_SCENARIO: the drift pass visits a settled agent only every sixth pass, so only an agent this controller's own reconcile put to sleep counts as settled asleep: one not reconciled since the controller started is visited every pass, as is one whose last reconcile failed.
+func TestOnlyAnAgentItsOwnReconcilePutToSleepIsSettled(t *testing.T) {
 	ctx := context.Background()
 	agent := vmAgentCR()
 	hibernateTheAgent(t, agent)
@@ -474,17 +502,32 @@ func TestOnlyAnAgentItsOwnReconcilePutToSleepIsSettledAsleep(t *testing.T) {
 	scaleGateway(t, r, 0)
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateAbsent})
 	startAgentCache(t, r)
-	assert.False(t, r.SettledAsleep("my-agent"), "an agent not reconciled yet is not settled")
+	assert.False(t, r.Settled("my-agent"), "an agent not reconciled yet is not settled")
 
 	require.NoError(t, r.Reconcile(ctx, agent))
 	require.Equal(t, apiv1.ReasonHibernated, requireCondition(t, r, "my-agent", apiv1.ConditionAgentPodReady).Reason)
-	assert.Eventually(t, func() bool { return r.SettledAsleep("my-agent") }, 5*time.Second, 10*time.Millisecond)
+	assert.Eventually(t, func() bool { return r.Settled("my-agent") }, 5*time.Second, 10*time.Millisecond)
 	require.Error(t, r.setError(ctx, "my-agent", "a wake failed before it decided anything"))
-	assert.Eventually(t, func() bool { return !r.SettledAsleep("my-agent") }, 5*time.Second, 10*time.Millisecond, "an agent whose last reconcile failed is visited every pass")
+	assert.Eventually(t, func() bool { return !r.Settled("my-agent") }, 5*time.Second, 10*time.Millisecond, "an agent whose last reconcile failed is visited every pass")
+}
 
-	awake := vmAgentCR()
-	r, _, _ = setupVMReconciler(t, awake)
+// TEST_SCENARIO: a running agent is settled once its own reconcile wrote it ready, since every check that used to need the drift pass now has a timer of its own; while its machine boots or fails it reads not-ready and is visited every pass.
+func TestARunningAgentIsSettledOnlyOnceItReadsReady(t *testing.T) {
+	ready := vmAgentCR()
+	ready.Name = "running-ready"
+	ready.Status.Conditions = []metav1.Condition{
+		{Type: apiv1.ConditionReconciled, Status: metav1.ConditionTrue, Reason: "Reconciled"},
+		{Type: apiv1.ConditionReady, Status: metav1.ConditionTrue, Reason: "AllPodsReady"},
+	}
+	booting := ready.DeepCopy()
+	booting.Name = "running-booting"
+	booting.Status.Conditions[1] = metav1.Condition{Type: apiv1.ConditionReady, Status: metav1.ConditionFalse, Reason: "PodsNotReady"}
+	r, _, _ := setupVMReconciler(t, vmAgentCR())
+	createAgents(t, r, ready, booting)
 	startAgentCache(t, r)
-	require.NoError(t, r.Reconcile(ctx, awake))
-	assert.Never(t, func() bool { return r.SettledAsleep("my-agent") }, 200*time.Millisecond, 10*time.Millisecond, "an agent whose machine should run is visited every pass")
+	r.vmRunning.Store("running-ready", true)
+	r.vmRunning.Store("running-booting", true)
+
+	assert.True(t, r.Settled("running-ready"), "a running agent that reads ready has nothing left to converge")
+	assert.False(t, r.Settled("running-booting"), "a running agent still booting or failing is visited every pass")
 }

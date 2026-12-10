@@ -4616,7 +4616,6 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
             args.teamId,
           )
       : null;
-    let coldNoticePosted = false;
     let delivery: Promise<TurnDelivery>;
     const deliverFiles = () =>
       (delivery ??= deliverTurnFiles({
@@ -4713,16 +4712,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
               onReady: () => {
                 restartsAtStart = readRestarts(instanceName);
               },
-              onWaking: () => {
-                presenter?.setWaking();
-                if (coldNoticePosted) return;
-                coldNoticePosted = true;
-                ephemeralToSender(
-                  agentName
-                    ? `Waking *${agentName.replace(/[*<>&]/g, "")}*…`
-                    : "Waking the agent…",
-                );
-              },
+              /* UNIT_BOUNDARY_DESCRIPTION: a wake shows only in the working
+               * status, which clears when the turn ends. Slack cannot delete
+               * an ephemeral notice the app posted, so a "Waking…" notice
+               * would stay in the thread after the reply. */
+              onWaking: () => presenter?.setWaking(),
               onImagesDropped: () =>
                 ephemeralToSender(
                   "This agent can't process images yet — answering text only.",

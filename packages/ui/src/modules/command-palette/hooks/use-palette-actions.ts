@@ -1,4 +1,4 @@
-import { SessionMode, type SessionView } from "api-server-api";
+import type { SessionView } from "api-server-api";
 
 import { useCopy } from "@/hooks/use-copy";
 import { emitToast } from "@/lib/toast";
@@ -50,8 +50,6 @@ export function usePaletteActions({
   const setMobileScreen = useStore((s) => s.setMobileScreen);
   const setChecklistExpanded = useStore((s) => s.setChecklistExpanded);
   const openChecklist = useOpenChecklist();
-  const openAgentSession = useStore((s) => s.openAgentSession);
-  const setNextTerminalLaunch = useStore((s) => s.setNextTerminalLaunch);
   const setOpenBrowser = useStore((s) => s.setOpenBrowser);
   const deleteSession = useStore((s) => s.deleteSession);
   const openSession = useOpenSession();
@@ -91,15 +89,6 @@ export function usePaletteActions({
     setChecklistOpen: (open) =>
       open ? openChecklist() : setChecklistExpanded(false),
     newSession: startSession,
-    newTerminal: (agentId) => {
-      setNextTerminalLaunch(agentId, null);
-      openAgentSession(
-        agentId,
-        crypto.randomUUID(),
-        SessionMode.Terminal,
-        true,
-      );
-    },
     openSession: (s) => openSession(s.agentId, s.sessionId, s.mode),
     configure: openAgentSettings,
     toggleBrowser: (agentId, open) =>

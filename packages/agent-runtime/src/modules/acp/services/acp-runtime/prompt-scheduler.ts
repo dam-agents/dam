@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 
 import type { JsonRpcId } from "api-server-api";
 import type { ClientChannel } from "../../infrastructure/client-channel.js";
+import type { QueueMap } from "../prompt-queue-store.js";
 
 const PROMPT_QUEUE_CAP = 32;
 const DEFAULT_STEER_WAIT_MS = 60 * 1000;
@@ -58,6 +59,8 @@ export interface PromptSubmission {
   modeRole?: ModeRole;
   sender?: Sender;
   steerOnly?: SteerOnly;
+  origin?: unknown;
+  boundTo?: object;
 }
 
 /**
@@ -99,6 +102,7 @@ export interface PromptScheduler {
   onPromptResponse(
     sessionId: string,
     outboundId: number,
+    opts?: { deferNext?: boolean },
   ): {
     turnEnded: boolean;
     promptId: string | null;
@@ -106,6 +110,7 @@ export interface PromptScheduler {
     runPrompt: boolean;
     steered: PromptSubmission[];
   };
+  startNext(sessionId: string): void;
   activeTurnId(sessionId: string): string | null;
   hasTurnInFlight(sessionId: string): boolean;
   turnStartedAt(sessionId: string): number | null;
@@ -168,6 +173,9 @@ export interface PromptSchedulerDeps {
   ) => void;
   atSteerPoint?: (sessionId: string) => boolean;
   steerWaitMs?: number;
+  queues?: QueueMap;
+  bind?: (entry: PromptSubmission) => void;
+  whenLogged?: (sessionId: string, send: () => void) => void;
 }
 
 /**
@@ -257,7 +265,7 @@ export function createPromptScheduler(
   >();
   const steering = new Map<string, PromptSubmission[]>();
   const steerTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  const queues = new Map<string, PromptSubmission[]>();
+  const queues: QueueMap = deps.queues ?? new Map<string, PromptSubmission[]>();
   const pendingSettings = new Map<string, PromptSubmission[]>();
   const settingsInFlight = new Map<string, PromptSubmission>();
   const steerWaitMs = deps.steerWaitMs ?? DEFAULT_STEER_WAIT_MS;
@@ -406,17 +414,21 @@ export function createPromptScheduler(
     steered = false,
   ): void {
     if (entry.promptId === null || entry.steerOnly !== undefined) return;
-    sendToChannel(
-      entry.channel,
-      JSON.stringify(
-        buildPlatformPromptAcceptedNotification({
-          sessionId: entry.sessionId,
-          promptId: entry.promptId,
-          queued,
-          ...(steered && { steered: true }),
-        }),
-      ),
-    );
+    const promptId = entry.promptId;
+    const announce = () =>
+      sendToChannel(
+        entry.channel,
+        JSON.stringify(
+          buildPlatformPromptAcceptedNotification({
+            sessionId: entry.sessionId,
+            promptId,
+            queued,
+            ...(steered && { steered: true }),
+          }),
+        ),
+      );
+    if (queued && deps.whenLogged) deps.whenLogged(entry.sessionId, announce);
+    else announce();
   }
 
   function enqueue(entry: PromptSubmission, atHead: boolean): void {
@@ -517,10 +529,18 @@ export function createPromptScheduler(
     deps.onQueueChanged?.(sessionId);
     const steer = deps.steer;
     if (steer === undefined) return;
+    for (const member of batch) deps.bind?.(member);
     steer(entry, batch).then(
       (outcome) => settleSteer(sessionId, batch, outcome),
       () => settleSteer(sessionId, batch, "refused"),
     );
+  }
+
+  function startNext(sessionId: string): void {
+    if (activeTurns.has(sessionId)) return;
+    if (queues.get(sessionId)?.length || pendingSettings.has(sessionId))
+      maybeStartNext(sessionId);
+    else queues.delete(sessionId);
   }
 
   function steerFromQueue(sessionId: string): void {
@@ -577,6 +597,7 @@ export function createPromptScheduler(
   }
 
   function start(entry: PromptSubmission): boolean {
+    deps.bind?.(entry);
     if (!deps.sendToAgent(entry.frame)) return false;
     activeTurns.set(entry.sessionId, {
       outboundId: entry.outboundId,
@@ -784,7 +805,7 @@ export function createPromptScheduler(
       maybeStartNext(sessionId);
     },
 
-    onPromptResponse(sessionId, outboundId) {
+    onPromptResponse(sessionId, outboundId, opts) {
       const active = activeTurns.get(sessionId);
       if (active === undefined || active.outboundId !== outboundId) {
         return {
@@ -799,9 +820,7 @@ export function createPromptScheduler(
       clearSteerTimer(sessionId);
       deps.onTurnEnded?.(sessionId);
       answerStrandedSteers(sessionId);
-      if (queues.get(sessionId)?.length || pendingSettings.has(sessionId))
-        maybeStartNext(sessionId);
-      else queues.delete(sessionId);
+      if (opts?.deferNext !== true) startNext(sessionId);
       return {
         turnEnded: true,
         promptId: active.promptId,
@@ -810,6 +829,8 @@ export function createPromptScheduler(
         steered: active.steered,
       };
     },
+
+    startNext,
 
     activeTurnId(sessionId) {
       return activeTurns.get(sessionId)?.turnId ?? null;

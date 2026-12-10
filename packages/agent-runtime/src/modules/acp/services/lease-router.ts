@@ -8,6 +8,7 @@ import {
   parseFrame,
   type JsonRpcFrame,
 } from "api-server-api";
+import type { PromptQueueStore } from "./prompt-queue-store.js";
 import type { ClientChannel } from "../infrastructure/client-channel.js";
 import type { SessionDefaultsStore } from "../infrastructure/session-defaults-store.js";
 import type {
@@ -116,8 +117,12 @@ export interface LeaseRouterDeps {
       onHarnessExited: () => void;
       harnessSpawned: () => void;
       agentRequests: AgentRequestObserver;
+      owns: (sessionId: string) => boolean;
+      originOf: (channel: ClientChannel) => unknown;
+      channelFor: (origin: unknown) => ClientChannel | null;
     },
   ) => AcpRuntime;
+  queues?: PromptQueueStore;
   idleCheckMs?: number;
   leaseIdleMs?: number;
   log: (msg: string) => void;
@@ -206,6 +211,7 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
   const leases = new Map<string, Lease>();
   const attachments = new Map<ClientChannel, Attachment>();
   const movedSessions = new Set<string>();
+  const originOfChannel = new WeakMap<ClientChannel, ClientChannel>();
   const pendingRestartListeners: (() => void)[] = [];
   const catalogChange = deps.onCatalogChange?.(releaseOnChange);
   const leaseIdleMs = deps.leaseIdleMs ?? DEFAULT_LEASE_IDLE_MS;
@@ -258,6 +264,14 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
         lease.process = nextProcess++;
       },
       agentRequests: unwatchedRequestsOf(() => self!, deps.agentRequests),
+      owns: (sessionId) => leaseOfSession(sessionId) === self,
+      originOf: (channel) => originOfChannel.get(channel),
+      channelFor: (origin) => {
+        const real = origin as ClientChannel;
+        return self && attachments.has(real) && real.isOpen()
+          ? channelOn(real, self)
+          : null;
+      },
     });
     const lease: Lease = {
       key,
@@ -479,6 +493,7 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     if (existing) return existing;
     const attachment = attachments.get(real)!;
     const v = virtualChannel(real, lease);
+    originOfChannel.set(v, real);
     lease.channels.set(real, v);
     lease.runtime.attach(v, {
       viewer: attachment.viewer,
@@ -1211,6 +1226,15 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     )
       return;
     from.runtime.releaseSession(sessionId);
+    if ((deps.queues?.entries(sessionId).length ?? 0) === 0) return;
+    const to = leaseFor(leasePairOf(sessionChoice(sessionId, false)));
+    for (const entry of deps.queues?.entries(sessionId) ?? []) {
+      const real = entry.origin as ClientChannel | undefined;
+      if (real && attachments.has(real) && real.isOpen()) channelOn(real, to);
+    }
+    movedSessions.delete(sessionId);
+    to.runtime.markSessionCold(sessionId);
+    to.runtime.resumeQueue(sessionId);
   }
 
   function configure(
@@ -1429,12 +1453,28 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       leaseOfSession(sessionId)?.runtime.releaseSession(sessionId);
     },
 
+    resumeQueue(sessionId) {
+      leaseOfSession(sessionId)?.runtime.resumeQueue(sessionId);
+    },
+
     syncSessionSettings(sessionId) {
       leaseOfSession(sessionId)?.runtime.syncSessionSettings(sessionId);
     },
 
     holdsSessions() {
       return [...leases.values()].some((l) => l.runtime.holdsSessions());
+    },
+
+    engagedChannelsFor(sessionId) {
+      return [...leases.values()].flatMap((l) =>
+        l.runtime.engagedChannelsFor(sessionId),
+      );
+    },
+
+    holdsSession(sessionId) {
+      return [...leases.values()].some((l) =>
+        l.runtime.holdsSession(sessionId),
+      );
     },
 
     refreshEnv(opts) {

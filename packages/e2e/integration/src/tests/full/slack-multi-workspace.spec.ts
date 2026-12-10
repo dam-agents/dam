@@ -13,7 +13,9 @@ const channelInOriginal = "C-E2E-WS-ORIGINAL";
 const unseenChannel = "C-E2E-WS-UNSEEN";
 const strangerSlackUserId = "U-E2E-WS-STRANGER";
 
-const ts = "1700000950.000100";
+const firstTs = "1700000950.000100";
+const reauthorizedTs = "1700000951.000100";
+const originalTs = "1700000952.000100";
 
 test("an agent in a second Slack workspace is answered with that workspace's credential (#3516)", async () => {
   test.setTimeout(360_000);
@@ -66,7 +68,7 @@ test("an agent in a second Slack workspace is answered with that workspace's cre
     await api.e2e.slackFireMention.mutate({
       user: strangerSlackUserId,
       channel: channelInSecond,
-      ts,
+      ts: firstTs,
       text: "hello from the second workspace",
       teamId: secondTeamId,
     });
@@ -89,7 +91,7 @@ test("an agent in a second Slack workspace is answered with that workspace's cre
     await api.e2e.slackFireMention.mutate({
       user: strangerSlackUserId,
       channel: channelInSecond,
-      ts,
+      ts: reauthorizedTs,
       text: "hello after re-authorizing",
       teamId: secondTeamId,
     });
@@ -106,7 +108,7 @@ test("an agent in a second Slack workspace is answered with that workspace's cre
     await api.e2e.slackFireMention.mutate({
       user: strangerSlackUserId,
       channel: channelInOriginal,
-      ts,
+      ts: originalTs,
       text: "hello from the original workspace",
     });
 

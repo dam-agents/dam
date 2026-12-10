@@ -52,7 +52,7 @@ When you are a DAM agent yourself, and `DAM_SERVER` and `DAM_TOKEN` are set in y
 `DAM_TOKEN` is a placeholder that your machine's network gateway swaps for a real credential on the way out: it works, and it is not a secret you can see.
 Never run `dam auth login` there.
 
-By default that credential is a key of your own, and the platform refuses every command made with it: as yourself you can do nothing on DAM with the CLI.
+By default that credential is a key of your own: as yourself you act on yourself and on your [sub-agents](#sub-agents), and the platform refuses a command about anything else.
 When a command is refused, tell the user what you could not do; never look for another credential.
 When the user who owns you has let you act as them, every command acts as that user, yourself included: `dam run`, `dam session show --follow` and `dam file get` work from inside an agent as they do from the user's machine.
 To prompt yourself or another of the user's agents, use `dam run <agent> -p "<prompt>" --json`; a sleeping agent wakes for it.
@@ -193,7 +193,7 @@ Your shell has no terminal attached, and the CLI behaves accordingly:
   `dam network create`, `dam network update` and `dam network revoke` when the change restarts the agent's network gateway, and `dam network apply-preset --preset all`.
   The deletes and disconnects among them also wait for the answer hard rule 3 makes you ask; the rest run when the user asks.
   `dam terms accept` needs `--yes` too, and only after the user accepts (hard rule 4).
-- `dam chat <agent>` attaches to the agent's interactive session; it needs a terminal, so offer the command to the user instead.
+- `dam chat <agent>` opens a chat with the agent in the user's own terminal; it needs one, so offer the command to the user instead.
   `dam run` is the way in that needs none.
 - A prompt the CLI would show a person becomes an error that names the flag to pass.
 
@@ -234,6 +234,32 @@ dam agent create my-agent --wait --json
   If `dam connection list --providers` lists none, the user connects one first ([Secrets](#secrets)); `dam connection templates --providers` lists the kinds there are.
   To change the providers or the default model later, see [Models and harnesses](#models-and-harnesses).
 - `--wait` returns once the agent is running, and stops early on an error or when there is no room to start it.
+
+### Sub-agents
+
+A sub-agent is an agent made under another one, its parent, to hand work to.
+
+```sh
+dam agent create tester --parent builder --description "Runs the tests" --wait --json
+dam agent list
+dam agent update tester --name checker
+dam agent delete tester --yes
+```
+
+- `--parent <agent>` names the parent, by name or id.
+  When you are a DAM agent, you make sub-agents only under yourself: pass `--parent "$PLATFORM_AGENT_ID"`.
+- With `--parent`, the create takes `--description`, the avatar flags, `--harness`, `--model`, `--wait`, `--timeout` and `--json`, and refuses every other flag.
+  The sub-agent runs on its parent's template.
+  It starts with one model provider its parent holds, and with DAM's own connection when its parent holds it.
+  It holds no other connection of its parent's and no network rule; only the owner gives it more.
+- Sub-agents are one level deep: a sub-agent makes none.
+  An agent holds at most ten, unless the operator changed the limit; the refusal says so.
+- `dam agent list` shows a PARENT column when one of the agents listed is a sub-agent.
+  An agent lists itself and its own sub-agents.
+- A parent, its owner and its editors rename and delete a sub-agent.
+  An agent never renames or deletes itself, its parent or another sub-agent of its parent.
+- Deleting an agent deletes its sub-agents: name them when you ask the user whether to go ahead (hard rule 3).
+- A sub-agent's model calls count toward its parent's spend limit.
 
 ### Starter kits
 

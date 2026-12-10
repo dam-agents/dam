@@ -10,6 +10,7 @@ import type {
   AgentCreateInput,
   AgentsService,
   ConnectionsService,
+  FeaturedKitAddress,
   SchedulesService,
   SessionPair,
   SkillsService,
@@ -145,6 +146,7 @@ export interface StarterKitsServiceDeps {
   kitSeed: KitSeedDelivery;
   kitSeedWait?: KitSeedWait;
   linkedKits: LinkedKits;
+  featured: readonly FeaturedKitAddress[];
 }
 
 function withSeedStamp(
@@ -452,6 +454,10 @@ export function createStarterKitsService(
 
     async list() {
       return (await deps.repo.list()).map(toView);
+    },
+
+    async featured() {
+      return [...deps.featured];
     },
 
     async get(catalog, id) {

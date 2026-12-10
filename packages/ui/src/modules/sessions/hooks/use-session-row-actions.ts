@@ -1,20 +1,16 @@
 import { TELEMETRY_MAX_SINCE_HOURS } from "api-server-api";
 
-import { emitToast } from "../../../lib/toast.js";
 import { useStore } from "../../../store.js";
 import type { SessionView } from "../../../types.js";
 import { useActWhenAwake } from "../../agents/hooks/use-act-when-awake.js";
 import { useInstallCapabilities } from "../../features/api/queries.js";
 import { downloadTelemetryExport } from "../../telemetry/api/download-export.js";
-import { reloadAgentSessionHistory } from "../api/acp-session-ops.js";
 import { forgetSessionPin } from "../api/session-pins.js";
-import { sessionCache } from "../lib/session-cache.js";
 import { useConfirmDeleteSession } from "./use-confirm-delete-session.js";
 
 export interface SessionRowActions {
   rename: (session: SessionView) => void;
   delete: (session: SessionView) => Promise<void>;
-  reloadHistory: (session: SessionView) => void;
   exportTimeline: ((session: SessionView) => void) | undefined;
 }
 
@@ -47,21 +43,6 @@ export function useSessionRowActions(
             forgetSessionPin({ agentId, sessionId: session.sessionId });
         });
     },
-    reloadHistory: (session) =>
-      actWhenAwake(`reload:${session.sessionId}`, async () => {
-        try {
-          await reloadAgentSessionHistory(agentId, session.sessionId);
-        } catch (e) {
-          emitToast({
-            kind: "error",
-            message:
-              e instanceof Error ? e.message : "Could not reload history",
-          });
-          return;
-        }
-        sessionCache.forget(agentId, session.sessionId);
-        useStore.getState().requestHistoryReload(session.sessionId);
-      }),
     exportTimeline: telemetryEnabled
       ? (session) =>
           void downloadTelemetryExport({

@@ -1,6 +1,6 @@
 # Credential gateway
 
-Last verified: 2026-12-08
+Last verified: 2026-12-09
 
 The **credential gateway** is the Envoy proxy in each Agent's gateway pod.
 Every request the agent makes leaves through it.
@@ -16,7 +16,6 @@ This page owns that path; the trust model it enforces is on [security-and-creden
 ## How it works
 
 The controller renders each gateway's Envoy configuration and a TLS leaf certificate for the hosts it intercepts.
-The machine trusts the public half of the platform CA that issues the leaf.
 
 A request goes through these steps:
 
@@ -30,7 +29,7 @@ A request goes through these steps:
 5. Any other server name passes through as plain TCP, checked on its name alone.
    The gateway dials the site only after the check allows it, so a denied request never reaches the site.
 
-Whatever chain forwards it, the gateway pod's egress NetworkPolicy bounds where the dial may land ([security-and-credentials](security-and-credentials.md#the-egress-gate)).
+Whatever chain forwards it, the gateway pod's NetworkPolicy bounds where the dial may land ([security-and-credentials](security-and-credentials.md#the-egress-gate)).
 
 ### How long a held request waits
 
@@ -38,7 +37,6 @@ On a gateway of the agent's own, a [held](slack-owner-requests.md#how-long-a-req
 That gateway keeps the CONNECT tunnel for the hold, and the site's address for one hold after its last connection.
 So a late answer fails for a site reached shortly before.
 Other chains keep the gateway's idle limit, so a held plain-HTTP, path-rule or MCP request can end first.
-An `envoyImage` older than Envoy 1.37 makes every gateway refuse its configuration.
 
 ### Promoting a host for rules
 
@@ -72,7 +70,6 @@ A failed gateway leaves the machine running, so the web app shows the failure as
 
 A credential rewritten in place, such as a refreshed OAuth token, needs no restart.
 Envoy watches its mounted files and swaps the new value in.
-The controller stamps the gateway pod so the kubelet syncs a rewritten Secret at once, without a restart.
 
 ## The Agent Key chain
 
@@ -132,6 +129,9 @@ The gateway's files and credentials reach the pod as one volume, so a listener a
 Only a template change, such as a new image, restarts the owner gateway, paced across owners like runner rolls.
 
 An owner gateway keeps Envoy's default address cache, fixed at start, so a held plain-TCP request there fails when the owner answers late.
+
+An owner gateway runs only while one of its agents is up, and a wake scales it up before the machine starts.
+A new pod reads every file as it starts, so a gateway at zero owes no credential repair.
 
 ## Guarantees
 

@@ -1,6 +1,6 @@
 # Harness configuration
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 **Harness configuration** is how an agent's harnesses get their model and settings.
 Each session picks its harness, its model per turn, and settings such as mode and effort; the agent keeps defaults for sessions that pick nothing.
@@ -54,8 +54,6 @@ Before a session starts, a picker picks harness, model and provider in turn.
 A provider the agent does not hold connects when it is picked.
 Loading, unavailable and empty listings are shown as such, with a retry; a failed listing never falls back to a static list.
 
-A web terminal starts from a menu of the harnesses the agent carries, and its own screen switches the model, so a terminal keeps a pair of its own.
-
 ### The Model Catalog
 
 `agent-runtime` keeps one Model Catalog per agent.
@@ -67,6 +65,7 @@ It also remembers in memory why it failed (a rejected or denied key, or an unrea
 
 A harness reads its model names and context windows only when it starts, so a new harness waits a bounded time until every granted Connection has a list.
 A list kept from the previous boot counts, so a wake whose kept lists cover every Connection starts at once.
+A Connection the wait gave up on holds no later harness until its environment or key changes, so a key that never lists costs one wait.
 
 Each harness sees the models whose provider speaks one of its API dialects and supplies the harness's authentication and endpoint, so a subscription Connection is offered only to Claude Code.
 

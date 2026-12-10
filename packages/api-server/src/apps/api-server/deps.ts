@@ -1,4 +1,4 @@
-import type { ChildInheritance } from "api-server-api";
+import type { ChildInheritance, FeaturedKitAddress } from "api-server-api";
 import type { AgentAccess } from "../../modules/agent-keys/index.js";
 import type { CoreV1Api } from "@kubernetes/client-node";
 import type { EnvironmentGate } from "../../modules/environments/index.js";
@@ -181,6 +181,7 @@ export interface ApiServerDeps {
   starterKitsRepo: StarterKitsRepository;
   kitUpstream: KitUpstream;
   linkedKits: LinkedKits;
+  featuredKits: readonly FeaturedKitAddress[];
   apiKeysModule: ReturnType<typeof composeApiKeysModule>;
   satellitesBoot: SatellitesComposition;
   auth: ReturnType<typeof createAuth>;

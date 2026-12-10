@@ -132,6 +132,17 @@ interface Setup {
   flag(persona: Persona, feature: "chat-network-approvals"): Promise<void>;
   grant(persona: Persona, connection: string, agent: string): Promise<void>;
   agent(persona: Persona, name: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a sub-agent its owner makes under an agent of the example, through the one call that makes sub-agents. A running one is waited for, since an example that scripts it or writes to it needs its machine up. */
+  subAgent(
+    parent: string,
+    name: string,
+    state?: { running: boolean },
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the command a running agent of the example runs on every turn from now on, as `runningAgent` sets it for an agent it takes; a function of the agent's own id when the command names the agent itself. */
+  script(
+    agent: string,
+    shell: string | ((self: string) => string),
+  ): Promise<void>;
   sleep(agent: string): Promise<void>;
   knowledgeBase(persona: Persona, name: string, folder: string): Promise<void>;
   freshBrowser(agent: string): Promise<void>;
@@ -509,6 +520,48 @@ export const test = base.extend<
           name: made.name,
           id: made.id,
         });
+      },
+      subAgent: async (parent, name, { running } = { running: false }) => {
+        const above = world.agent(parent);
+        const owner = await cast.person(above.owner);
+        const made = await owner.api.agents.createSubAgent.mutate({
+          parentId: above.id,
+          name: world.unique(name),
+        });
+        world.agents.set(name, {
+          owner: above.owner,
+          name: made.name,
+          id: made.id,
+        });
+        world.made.push({ kind: "agent", owner: above.owner, id: made.id });
+        world.note({
+          step: "sub-agent made",
+          parent: above.name,
+          name: made.name,
+          id: made.id,
+        });
+        if (!running) return;
+        const why = await untilRunning(owner, made.id, makeRoomFor(made.id));
+        if (why)
+          throw new Error(
+            `the sub-agent ${made.name} did not start; the platform says ${JSON.stringify(why)}`,
+          );
+      },
+      script: async (agent, shell) => {
+        const record = world.agent(agent);
+        const owner = await cast.person(record.owner);
+        await setAndVerifyEnv(
+          world,
+          owner,
+          record.id,
+          new Map([
+            [
+              mockShellEnv,
+              typeof shell === "function" ? shell(record.id) : shell,
+            ],
+          ]),
+          agent,
+        );
       },
       session: async (persona, agent, text) => {
         const owner = await cast.person(persona);

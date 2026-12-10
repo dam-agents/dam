@@ -104,6 +104,9 @@ import {
   ownEgressAgentIds,
   composeAgentEditors,
   composeAgentResources,
+  composeParentPayer,
+  composeParentRowsCleanup,
+  composeStoredParents,
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,
@@ -361,6 +364,7 @@ import {
   createKitSeedOutcome,
   createResolvedCatalogRepository,
   parseCatalogSeeds,
+  parseFeaturedKits,
   parseKitRef,
 } from "./modules/starter-kits/index.js";
 import {
@@ -872,11 +876,16 @@ export async function bootstrap() {
     scanSkills: scanKitSkills,
     sourceForEntry: kitSourceForEntry,
   });
+  const catalogSeeds = parseCatalogSeeds(
+    config.starterKitsCatalogs,
+    kitGitHosts,
+  );
+  const featuredKits = parseFeaturedKits(
+    config.starterKitsFeatured,
+    catalogSeeds.map((c) => c.name),
+  );
   const starterKitsRefresh = createCatalogRefresh({
-    catalogs: parseCatalogSeeds(
-      config.starterKitsCatalogs,
-      kitGitHosts,
-    ).flatMap((c) => {
+    catalogs: catalogSeeds.flatMap((c) => {
       const located = createCatalogSourceFromLocator(
         kitGitHosts,
         c.locator,
@@ -1495,6 +1504,7 @@ export async function bootstrap() {
         "agent-keys: Agents checked for their Environments access",
       );
   });
+  const storedParents = composeStoredParents(db);
   const attachFirstProviderSub = startAttachFirstProviderSaga(
     async (owner, connectionId) =>
       attachProviderToBareAgents(
@@ -1502,6 +1512,7 @@ export async function bootstrap() {
         harnessCatalog,
         await agentsRepo.list(owner),
         connectionId,
+        storedParents,
       ),
   );
   sweepManagedConnections(
@@ -1681,6 +1692,8 @@ export async function bootstrap() {
     grant: async (agentId) => {
       const owner = (await agentsRepo.get(agentId))?.owner;
       if (!owner) return false;
+      /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent gets no provider by itself: it holds what its parent held when it was made, and what the owner grants it by name. */
+      if ((await storedParents([agentId])).has(agentId)) return false;
       const connections = connectionsServiceFor(owner);
       await connections.reconcileManagedConnections();
       const shared = (await connections.listConnections()).find(
@@ -1892,8 +1905,16 @@ export async function bootstrap() {
     : undefined;
 
   const invocationDriverResolution = createDriverResolutionAdapter(db);
+  /* UNIT_BOUNDARY_DESCRIPTION: who pays for an Agent's model calls: a sub-agent pays as its parent, a child the older tools launched as the root of its chain, any other Agent as itself. A sub-agent's parent is never such a child, so one step is the whole way. */
+  const parentPayerOf = composeParentPayer({
+    db,
+    ownerOf: async (agentId) =>
+      (await agentsRepo.resolveIdentity(agentId))?.owner ?? null,
+  });
   const payerOf = async (agentId: string) =>
-    (await invocationDriverResolution.resolveRoot(agentId)) ?? agentId;
+    (await parentPayerOf(agentId)) ??
+    (await invocationDriverResolution.resolveRoot(agentId)) ??
+    agentId;
 
   const assistantsRepo = createAssistantsRepository(db);
   const { sessionDirectory, retentionTick: sessionDirectoryRetentionTick } =
@@ -3002,6 +3023,7 @@ export async function bootstrap() {
       listAgentIds: agentEditors.listAgentIds,
       cleanup: agentEditors.cleanup,
     },
+    composeParentRowsCleanup(db),
     tableAgentCleanup(db, "agent-env", agentEnv, agentEnv.agentId),
     {
       name: "schedules",
@@ -3474,6 +3496,7 @@ export async function bootstrap() {
     starterKitsRepo: resolvedCatalog,
     kitUpstream,
     linkedKits,
+    featuredKits,
     firePair,
     runBoundary,
     apiKeysModule,

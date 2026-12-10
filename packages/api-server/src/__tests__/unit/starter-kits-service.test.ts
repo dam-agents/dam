@@ -279,6 +279,7 @@ function makeHarness(
     kitClaim: { claim: async () => true, release: async () => {} },
     kitSeed: NO_KIT_SEED,
     linkedKits,
+    featured: [],
     sessionPair: async () => undefined,
     runtimeMutator: {
       async bump(agentId, events) {
@@ -837,6 +838,7 @@ describe("starter kits: apply", () => {
       kitClaim: { claim: async () => true, release: async () => {} },
       kitSeed: NO_KIT_SEED,
       linkedKits: NO_LINKS,
+      featured: [],
       sessionPair: async () => undefined,
       runtimeMutator: {
         bump: async () => 1,
@@ -965,6 +967,7 @@ describe("starter kits: apply", () => {
       kitClaim: { claim: async () => true, release: async () => {} },
       kitSeed: NO_KIT_SEED,
       linkedKits: NO_LINKS,
+      featured: [],
       sessionPair: async () => undefined,
       runtimeMutator: {
         bump: async () => 1,
@@ -1076,6 +1079,7 @@ describe("starter kits: onboarding turn", () => {
       kitClaim: { claim: async () => true, release: async () => {} },
       kitSeed: NO_KIT_SEED,
       linkedKits: NO_LINKS,
+      featured: [],
       sessionPair: async () => undefined,
       runtimeMutator: {
         bump: async () => {

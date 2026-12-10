@@ -74,8 +74,8 @@ export function toAgentView(agent: Agent, spawnedBy: string | null = null) {
 }
 
 export function toListedAgentView(
-  { agent, access }: AgentWithAccess,
+  { agent, access, parentId }: AgentWithAccess,
   spawnedBy: string | null = null,
 ) {
-  return { ...toAgentView(agent, spawnedBy), access };
+  return { ...toAgentView(agent, spawnedBy), access, parentId };
 }

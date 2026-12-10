@@ -60,9 +60,9 @@ When(
 );
 
 When(
-  "{word} makes an agent from the Generalist starter kit, known here as {string}",
+  "{word} makes a general agent, known here as {string}",
   async ({ driver, person }, persona: Persona, alias: string) =>
-    driver.agents.makeFromGeneralist(await person(persona), alias),
+    driver.agents.makeGeneralAgent(await person(persona), alias),
 );
 
 When(

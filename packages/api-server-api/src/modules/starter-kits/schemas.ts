@@ -29,6 +29,7 @@ export const starterKitCategorySchema = z.enum([
   "software",
   "productivity",
   "research",
+  "other",
 ]);
 
 export const starterKitConnectionRequirementSchema = z.object({

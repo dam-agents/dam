@@ -38,6 +38,7 @@ The controller makes the cold start short:
 - The pod prefers the node the runner last ran on, whose [image cache](vm-image-cache.md) already holds the owner's images.
   The pod's own topology spread replaces the scheduler's default one, so a node's zone labels do not change where it goes.
   A runner that is up takes it at its next wake from zero or roll.
+- Gateway pods prefer the node with the fewest gateways, so a node that cannot start pods holds up fewer wakes.
 - The controller dials the ready pod's own address, because the mesh can keep answering the Service's name with a pod that is gone.
   The certificate it checks still names the Service.
 - When the pod is ready, the Agents that should run are reconciled before the sleeping ones.

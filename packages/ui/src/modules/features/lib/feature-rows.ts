@@ -28,7 +28,7 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
     hermes: {
       label: "Hermes harness",
       description:
-        "Offer Nous Research's Hermes Agent beside the other harnesses when you start a session, open a terminal or pick an agent's defaults, on agents whose image carries it.",
+        "Offer Nous Research's Hermes Agent beside the other harnesses when you start a session or pick an agent's defaults, on agents whose image carries it.",
     },
     "github-enterprise-hosts": {
       label: "GitHub Enterprise hosts",

@@ -11,10 +11,9 @@ function letterOf(event: KeyboardEvent): string {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the command palette's only entry point, Cmd-K
  * or Cmd-Shift-P on a Mac and Ctrl-K or Ctrl-Shift-P elsewhere. It listens in
- * the capture phase, so a focused editor or composer cannot swallow it. Ctrl-K
- * inside the web terminal stays the shell's kill-line; Ctrl-Shift-P still
- * opens the palette there. On a layout whose keys type non-Latin letters,
- * the key in the K or P position counts.
+ * the capture phase, so a focused editor or composer cannot swallow it. On a
+ * layout whose keys type non-Latin letters, the key in the K or P position
+ * counts.
  */
 export function usePaletteHotkey(toggle: () => void) {
   useEffect(() => {
@@ -29,13 +28,6 @@ export function usePaletteHotkey(toggle: () => void) {
         (letter === "k" && !event.shiftKey) ||
         (letter === "p" && event.shiftKey);
       if (!palette) return;
-      if (
-        !MAC &&
-        letter === "k" &&
-        event.target instanceof Element &&
-        event.target.closest(".xterm")
-      )
-        return;
       event.preventDefault();
       event.stopPropagation();
       toggle();

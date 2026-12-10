@@ -1,22 +1,13 @@
-import { randomUUID } from "node:crypto";
-import { SessionMode, SessionType, type SessionView } from "api-server-api";
+import { SessionType, type SessionView } from "api-server-api";
 import { err, ok, type Result } from "../../../result.js";
 import type { AuthRequiredError, TransportError } from "../../shared/errors.js";
 import type { AcpSessionClient } from "../infrastructure/acp-session-client.js";
 import { errorMessage } from "../../shared/error-message.js";
-import { terminalPath } from "../domain/terminal-path.js";
 
-export type TerminalStrategy =
+export type ChatStrategy =
   | { kind: "new" }
   | { kind: "continue" }
   | { kind: "resume"; sessionId: string };
-
-export type SessionResolution =
-  | { kind: "ready"; sessionId: string; terminalPath: string }
-  | { kind: "confirm-mode-switch"; sessionId: string; currentMode: SessionMode }
-  | { kind: "no-terminal-session" }
-  | { kind: "multiple-terminal-sessions"; sessionIds: string[] }
-  | { kind: "session-not-found"; sessionId: string };
 
 export interface SessionsPort {
   list(
@@ -24,11 +15,9 @@ export interface SessionsPort {
   ): Promise<
     Result<readonly SessionView[], TransportError | AuthRequiredError>
   >;
-  resolveTerminal(
+  latestChat(
     agentId: string,
-    strategy: TerminalStrategy,
-    opts?: { reset?: boolean; force?: boolean },
-  ): Promise<Result<SessionResolution, TransportError | AuthRequiredError>>;
+  ): Promise<Result<string | null, TransportError | AuthRequiredError>>;
 }
 
 function transportError(e: unknown): TransportError {
@@ -37,6 +26,8 @@ function transportError(e: unknown): TransportError {
     reason: errorMessage(e),
   };
 }
+
+const activityOf = (s: SessionView): string => s.updatedAt ?? s.createdAt;
 
 export function createSessionsPort(deps: {
   acp: AcpSessionClient;
@@ -50,60 +41,17 @@ export function createSessionsPort(deps: {
       }
     },
 
-    async resolveTerminal(agentId, strategy, opts) {
-      const ready = (sid: string): SessionResolution => ({
-        kind: "ready",
-        sessionId: sid,
-        terminalPath: terminalPath(
-          agentId,
-          sid,
-          opts?.reset ? "reset" : "attach",
-        ),
-      });
-
+    async latestChat(agentId) {
       try {
-        if (strategy.kind === "new") return ok(ready(randomUUID()));
-
-        const regular = (await deps.acp.list(agentId)).filter(
+        const chats = (await deps.acp.list(agentId)).filter(
           (s) => s.type === SessionType.Regular,
         );
-
-        if (strategy.kind === "continue") {
-          const terminals = regular.filter(
-            (s) => s.mode === SessionMode.Terminal,
-          );
-          if (terminals.length === 0)
-            return ok<SessionResolution>({ kind: "no-terminal-session" });
-          if (terminals.length > 1)
-            return ok<SessionResolution>({
-              kind: "multiple-terminal-sessions",
-              sessionIds: terminals.map((s) => s.sessionId),
-            });
-          return ok(ready(terminals[0]!.sessionId));
-        }
-
-        const target = regular.find((s) => s.sessionId === strategy.sessionId);
-        if (!target)
-          return ok<SessionResolution>({
-            kind: "session-not-found",
-            sessionId: strategy.sessionId,
-          });
-
-        if (target.mode === SessionMode.Chat) {
-          if (!opts?.force)
-            return ok<SessionResolution>({
-              kind: "confirm-mode-switch",
-              sessionId: target.sessionId,
-              currentMode: SessionMode.Chat,
-            });
-          await deps.acp.setMode(
-            agentId,
-            target.sessionId,
-            SessionMode.Terminal,
-          );
-        }
-
-        return ok(ready(target.sessionId));
+        const latest = chats.reduce<SessionView | null>(
+          (best, s) =>
+            best === null || activityOf(s) > activityOf(best) ? s : best,
+          null,
+        );
+        return ok(latest?.sessionId ?? null);
       } catch (e) {
         return err(transportError(e));
       }

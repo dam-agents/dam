@@ -20,8 +20,8 @@ interface Watch {
  * survives; one that reads nothing for the whole window is gone, and `stalled`
  * closes the relay. No frame is dropped on its own: every frame is either
  * forwarded or the whole relay closes with 1013. A stalled socket therefore
- * holds the mark plus what its producer sends during the window — for a chat,
- * a terminal or a display stream, tens of MiB — and a replica's memory stays
+ * holds the mark plus what its producer sends during the window — for a chat
+ * or a display stream, tens of MiB — and a replica's memory stays
  * bounded by the sockets it serves instead of growing with a peer that never
  * reads.
  */

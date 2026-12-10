@@ -18,9 +18,10 @@ export interface SessionDriver {
 export interface AgentsDriver {
   lookAt(person: Person): Promise<void>;
   expectListed(person: Person, name: string, listed: boolean): Promise<void>;
-  makeFromGeneralist(person: Person, alias: string): Promise<void>;
+  makeGeneralAgent(person: Person, alias: string): Promise<void>;
   remove(person: Person, name: string): Promise<void>;
   make(person: Person, name: string): Promise<void>;
+  makeSubAgent(person: Person, name: string, parent: string): Promise<void>;
   expectProvider(
     person: Person,
     agentName: string,

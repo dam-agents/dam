@@ -11,6 +11,7 @@ export {
   type ResolvedCatalogRepository,
 } from "./infrastructure/resolved-catalog-repository.js";
 export { parseCatalogSeeds } from "./infrastructure/catalog-seeds.js";
+export { parseFeaturedKits } from "./infrastructure/featured-kits.js";
 export {
   createCatalogSourceFromLocator,
   createGitCatalogSource,

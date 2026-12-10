@@ -22,7 +22,7 @@ description: >-
   its output lands, and every run and outward surface this kit creates (the monitor,
   a dashboard, a channel). This is the catalog's promise; a new run or surface
   updates it in the same commit.
-# TODO(creator): pick the category that fits: knowledge | software | productivity | research
+# TODO(creator): pick the category that fits: knowledge | software | productivity | research | other
 category: software
 
 # TODO(creator): uncomment and fill what the catalog card should show.

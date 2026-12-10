@@ -14,17 +14,22 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * `agent` and `parentAgent` are the most an Agent's key may ever be allowed,
  * on itself and on its sub-agents. Whatever can make an Agent act can use its
  * key, so neither includes a permission that gives any Agent more to reach: a
- * host, a secret, a Connection, a machine, money, a person who can make it
- * act, a looser rule, or speaking as the owner. Each `manage` in them changes
- * the Agent's own work only.
+ * host, a secret, a Connection, money, a person who can make it act, a looser
+ * rule, or speaking as the owner. Each `manage` in them changes the Agent's
+ * own work only, but one: `agents:manage`, held by an Agent on itself, makes,
+ * renames and deletes its sub-agents. A sub-agent is a machine, so
+ * the service that makes one bounds them: a limit per Agent, one level, and
+ * a new sub-agent holding nothing its parent does not. An Agent holds
+ * `agents:manage` on nothing that holds it, so it never renames or deletes
+ * itself, its parent or a sibling.
  *
  * `editor` works with the Agent as its owner does: it reads everything an
  * Agent may read of itself, talks to it, changes its files, starts and stops
- * it, answers and stops its sub-agents, and manages its work. It includes
+ * it, makes and deletes its sub-agents, and manages its work. It includes
  * nothing that changes what the Agent holds or who reaches it, which stays
  * with the owner: its name, Connections, network rules and approvals,
  * channels, editors, Environment members, settings, environment variables,
- * terminal, spend limits and published skills. An editor who talks to the
+ * full control of its machine, spend limits and published skills. An editor who talks to the
  * Agent makes it act with what the owner gave it, so naming an editor
  * trusts them with that.
  */
@@ -33,7 +38,7 @@ export type Role = "owner" | "editor" | "agent" | "parentAgent" | "admin";
 export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
   owner: ALL_PERMISSIONS.filter((p) => p !== "install:manage"),
   editor: [
-    "agents:read",
+    "agents:manage",
     "artifacts:manage",
     "backgroundWork:read",
     "caseStudies:read",
@@ -59,7 +64,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "telemetry:read",
   ],
   agent: [
-    "agents:read",
+    "agents:manage",
     "artifacts:manage",
     "backgroundWork:read",
     "caseStudies:read",

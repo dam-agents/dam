@@ -1,6 +1,6 @@
 # Home feed
 
-Last verified: 2026-12-07
+Last verified: 2026-12-09
 
 Home answers one question: what has happened since you last looked, and what still needs you.
 It is the first surface a user sees, and the only one that spans every Agent they own, including the ones that are asleep.
@@ -109,10 +109,6 @@ The seen watermark is the Agent's.
 The agent-runtime stamps it while a viewer is attached to a Session, and machine-driven channels do not count as viewers.
 The watcher copies it into the record, so a sleeping Agent can still answer.
 Dismissal is the user's own watermark, stored per user.
-
-A terminal Session admits one viewer at a time, so either a client is attached or none is.
-Output a terminal prints while it is torn down, such as a repaint after the viewer leaves, counts as no activity.
-Otherwise closing a terminal would mark it unread.
 
 ### Lifetime
 

@@ -1,6 +1,6 @@
 # Spend limits
 
-Last verified: 2026-12-07
+Last verified: 2026-12-08
 
 DAM measures what each model call costs in the agent's own gateway, for every harness and provider.
 That number is **Metered Spend**: the agent cannot change it, because the meter runs only in parts the agent does not control.
@@ -53,7 +53,7 @@ A call that had a real price keeps it, so a later price change alters neither th
 ### The ledger
 
 A call counts for its payer and the payer's owner, on the UTC day the call started.
-The payer is the agent itself, or, for a sub-agent, its root driver.
+The payer is the agent itself, its parent for a [sub-agent](sub-agents.md), or its root driver for an Invocation target.
 Postgres keeps a daily rollup and a row per call, and both outlive the agent, so a deleted agent's spend still counts for its owner.
 The call rows, kept for a while, serve the cost of each turn and call; no limit reads them.
 Redis keeps the day's totals per payer, owner and Connection for the check.
@@ -81,7 +81,6 @@ The dollar limits and the ceiling count only metered dollar spend on paid provid
 So the Claude subscription and Bob are limited only by their Connection limits.
 Only the owner sets, removes or continues a limit, from an unrestricted login.
 An agent, and an API key bound to an agent, cannot.
-A sub-agent takes no limit of its own, because its calls count for its root driver.
 
 The **Spend Ceiling** is the operator's hard daily dollar maximum for one user, over all the user's agents.
 A platform operator sets it per user with `dam spend ceiling` or in the Operator tab of Settings.
@@ -131,7 +130,7 @@ An agent reads its own limits and spend through a platform tool, and has no tool
 
 - Metered Spend is measured in the `gateway` and priced in the api-server; the agent can change neither.
 - A spend record is tied to its agent by an address only that agent's gateway reaches.
-- A sub-agent's calls count for its root driver, and no limit is set on a sub-agent.
+- A sub-agent's calls count for its payer, and no limit is set on a sub-agent.
 - Only the owner sets, removes or continues a limit; an agent never can.
 - Only a platform operator sets a Spend Ceiling, and "continue" never lifts it.
 - When the user's ceiling cannot be read, the check refuses the call.

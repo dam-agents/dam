@@ -21,7 +21,6 @@ import {
 } from "../../acp/session-projection.js";
 import { buildPromptBlocks } from "../../acp/utils.js";
 import { untilAgentOperable } from "../../agents/api/queries.js";
-import { LEFT_BEFORE_START } from "../../agents/lib/agent-start.js";
 import { acpSessionsKeys } from "../api/keys.js";
 import { optimisticInsertSession } from "../api/queries.js";
 import { harnessOfSession } from "../api/session-pair.js";
@@ -30,8 +29,11 @@ import type { PromptDelivery } from "../lib/prompt-delivery.js";
 import { classifySendOutcome } from "../lib/send-outcome.js";
 import { holdQueuedPrompts, mergeHeldIntoDraft } from "../lib/stop-queue.js";
 import {
+  forgetSending,
   forgetUndelivered,
+  readUndelivered,
   rememberUndelivered,
+  SENDING_REASON,
   undeliveredRecordOf,
 } from "../lib/undelivered-store.js";
 import type {
@@ -46,11 +48,19 @@ type PromptInitiator = "user" | "system";
 // UNIT_BOUNDARY_DESCRIPTION: Stop leaves the reply to the turn's end, which the harness sends once it has flushed what it was streaming; past this wait the reply is closed locally, for a turn that never reports an end.
 const STOP_SETTLE_MS = 10_000;
 
+const sendsInFlight = new Set<string>();
+
+/* UNIT_BOUNDARY_DESCRIPTION: a send this tab still carries, from its click until its turn's answer, so a load that finds its record still sending leaves it alone: only a record left from before a reload is sent again. */
+export function sendInFlight(promptId: string): boolean {
+  return sendsInFlight.has(promptId);
+}
+
 export interface SendPromptOptions {
   hidden?: boolean;
   initiator?: PromptInitiator;
   retryOf?: string;
   blocks?: PromptBlock[];
+  promptId?: string;
 }
 
 interface UseAcpPromptOptions {
@@ -164,15 +174,17 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
       if (text) userParts.push({ kind: "text", text });
 
       const aId = crypto.randomUUID();
-      const promptId = crypto.randomUUID();
+      const promptId = sendOpts?.promptId ?? crypto.randomUUID();
+      if (sendsInFlight.has(promptId)) return;
       const uId = promptId;
       let reported = false;
+      let recordKey = draftKey(selectedAgent, intendedSessionId);
       const dropBubble = () =>
         setMessages((p) => p.filter((m) => m.id !== aId));
       const recordUndeliveredLocally = (reason: string) => {
         if (hidden) return;
         rememberUndelivered(
-          draftKey(selectedAgent, intendedSessionId),
+          recordKey,
           undeliveredRecordOf({
             id: uId,
             text,
@@ -280,7 +292,7 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
         ...(hidden ? {} : { retryWith: retryPayload }),
       };
       if (retryOf !== undefined) {
-        forgetUndelivered(draftKey(selectedAgent, intendedSessionId), retryOf);
+        forgetUndelivered(recordKey, retryOf);
       }
       setMessages((p) => [
         ...p.filter((m) => m.id !== retryOf),
@@ -302,7 +314,7 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
       const recoverDelivery = () => {
         if (!reported) return;
         reported = false;
-        forgetUndelivered(draftKey(selectedAgent, intendedSessionId), uId);
+        forgetUndelivered(recordKey, uId);
         setMessages((p) => {
           const at = p.findIndex((m) => m.id === uId && m.error);
           if (at === -1 || p.some((m) => m.id === aId)) return p;
@@ -314,15 +326,13 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
           ];
         });
       };
-      if (hold) recordUndeliveredLocally(LEFT_BEFORE_START);
+      recordUndeliveredLocally(SENDING_REASON);
 
+      sendsInFlight.add(promptId);
       let aside: AsideSession | null = null;
       let detached = false;
       try {
-        if (hold) {
-          await hold;
-          forgetUndelivered(draftKey(selectedAgent, intendedSessionId), uId);
-        }
+        if (hold) await hold;
         delivery.beginSend(promptId, failDelivery, {
           waking,
           recover: recoverDelivery,
@@ -348,6 +358,11 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
         } else {
           started = await beginSession();
           startedRef.current = started;
+          const startedKey = draftKey(selectedAgent, started.sessionId);
+          const record = readUndelivered(recordKey).find((r) => r.id === uId);
+          forgetUndelivered(recordKey, uId);
+          recordKey = startedKey;
+          if (record) rememberUndelivered(recordKey, record);
           ({ connection, sessionId, isOpen } = started);
         }
 
@@ -383,7 +398,14 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
           detached = !started.settle(canKeepConnection(selectedAgent, aId));
           if (detached) startedRef.current = null;
         }
-        await turn;
+        const answer = (await turn) as {
+          _meta?: { platform?: { duplicate?: unknown } };
+        } | null;
+        forgetSending(recordKey, uId);
+        if (answer?._meta?.platform?.duplicate === true) {
+          setMessages((p) => p.filter((m) => m.id !== uId && m.id !== aId));
+          return;
+        }
 
         finalizeBubble();
       } catch (err: unknown) {
@@ -424,6 +446,7 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
           failUserMessage(outcome.message);
         }
       } finally {
+        sendsInFlight.delete(promptId);
         delivery.endSend(promptId);
         aside?.close();
         if (startedRef.current === started) startedRef.current = null;

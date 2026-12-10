@@ -19,16 +19,14 @@ const kits = vi.hoisted(() => ({
 
 vi.mock("../../store.js", () => ({
   useStore: (select: (s: Record<string, unknown>) => unknown) =>
-    select({ navigateToStarterKit }),
+    select({ navigateToStarterKit, kitSource: "team", setKitSource: vi.fn() }),
 }));
 vi.mock("../../modules/starter-kits/api/queries.js", () => ({
   useStarterKits: () => kits.state,
+  useFeaturedKits: () => [],
 }));
 vi.mock("../../modules/connections/api/queries.js", () => ({
   useConnectionTemplates: () => ({ data: [] }),
-}));
-vi.mock("../../modules/agents/hooks/use-create-default-agent.js", () => ({
-  useCreateDefaultAgent: () => ({ create: vi.fn(), ready: true }),
 }));
 
 let container: HTMLDivElement;

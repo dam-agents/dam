@@ -25,11 +25,11 @@ Feature: An owner's agents
       Then Ben sees an agent called "notes"
       And Ben does not see an agent called "helper"
 
-  Rule: The Generalist makes a plain agent at once
+  Rule: A general agent is made at once, with no setup
 
     @ui
-    Example: Ada makes an agent from the Generalist
-      When Ada makes an agent from the Generalist starter kit, known here as "first"
+    Example: Ada makes a general agent
+      When Ada makes a general agent, known here as "first"
       Then Ada sees an agent called "first"
 
   Rule: An owner deletes an agent

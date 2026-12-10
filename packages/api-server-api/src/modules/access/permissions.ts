@@ -18,7 +18,7 @@ function permissionTable<Name extends PermissionName>(
 export const PERMISSIONS = permissionTable({
   "agents:manage": {
     about:
-      "make Agents, change their name, description and avatar, and delete them",
+      "make, rename and delete the Agents something holds: on an account, its Agents; on an Agent, its sub-agents",
   },
   "agents:read": {
     about:
@@ -162,7 +162,9 @@ export const PERMISSIONS = permissionTable({
   "spendLimits:manage": { about: "how much an Agent may spend" },
   "telegramChats:read": { about: "the Telegram chats an Agent is in" },
   "telemetry:read": { about: "an Agent's logs and turns" },
-  "terminal:manage": { about: "open a terminal on an Agent" },
+  "terminal:manage": {
+    about: "control an Agent's machine through any runtime call",
+  },
 });
 
 export type Permission = keyof typeof PERMISSIONS;

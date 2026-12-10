@@ -1126,6 +1126,25 @@ export const agentInheritance = pgTable(
   (table) => [index("agent_inheritance_parent_idx").on(table.parentAgentId)],
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: which Agent is whose sub-agent: one row per sub-agent, naming its parent, written before the sub-agent exists and never changed. The key allows one parent at most. The table's own guard, in the migration that makes it, refuses any update, a parent that is itself a sub-agent, and a sub-agent that already is a parent, so sub-agents are one level deep whichever code writes here. The role `parentAgent` and the reach of the parent's editors come from this row alone, never from a launch link or an inheritance record. */
+export const agentParents = pgTable(
+  "agent_parents",
+  {
+    agentId: text("agent_id").primaryKey(),
+    parentAgentId: text("parent_agent_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("agent_parents_parent_idx").on(table.parentAgentId),
+    check(
+      "agent_parents_not_its_own_parent",
+      sql`${table.agentId} <> ${table.parentAgentId}`,
+    ),
+  ],
+);
+
 export const connectionGrants = pgTable(
   "connection_grants",
   {

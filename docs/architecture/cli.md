@@ -63,7 +63,7 @@ An owner's Agent names are unique, so a name matches one Agent or none.
 
 The commands cover what the web UI does, in groups that each belong to a subsystem's page:
 
-- Agents: create, update, restart, disable, enable and delete, their providers and models, their name and avatar ([agent-lifecycle](agent-lifecycle.md), [harness-config](harness-config.md)).
+- Agents: create, update, restart, disable, enable and delete, their providers and models, their name and avatar, their [sub-agents](sub-agents.md) ([agent-lifecycle](agent-lifecycle.md), [harness-config](harness-config.md)).
 - [Starter kits](starter-kits.md): apply a kit and take or skip its updates.
 - Sessions, telemetry and [metrics](metrics.md): an Agent's Sessions, their turns and their spend.
 - Files: upload folders into an Agent's workspace, and get, put and list single files.
@@ -80,12 +80,17 @@ The CLI follows a few conventions across groups:
 - Destructive commands confirm on a terminal, and refuse without one unless told to go ahead.
 - Where the CLI and the UI must show or compute the same thing, both use one helper in the contract package.
 
-### Terminal attach
+### Chat from the terminal
 
-The CLI can attach the local terminal to a running Agent's harness, using the same terminal protocol as the UI's terminal mode.
-Keystrokes, Ctrl+C included, pass through to the harness, and closing the terminal is how the user leaves.
-Sessions belong to the Agent, so the CLI lists them over the same relay the UI uses and picks the Session itself.
-After a dropped connection it reconnects to the same Session.
+`dam chat` is a chat Session from the user's own terminal, spoken over the Agent's chat relay as the web chat speaks it.
+It starts nothing on the machine but the Agent's harness, and reaches no shell there.
+A new chat is a regular chat Session, made on its first prompt, so the UI lists it with the other chats and either side can continue it.
+The reply streams in, and each tool call shows as one line.
+A chat form the Agent draws for the web chat shows as one line that points there, and a form's answer as one line too.
+A permission request on the Session is asked at the prompt; one answered elsewhere leaves the prompt once its tool call moves on.
+Ctrl+C stops a running turn, and Ctrl+C at an empty prompt or Ctrl+D leaves without stopping anything.
+A permission request left open then waits for the owner, as any other does.
+After a dropped connection it reconnects to the same Session, shows what the Agent did in between, and sends again a prompt the Agent never received.
 
 ### Headless runs
 
@@ -124,8 +129,7 @@ A task the CLI cannot do is a gap in its parity with the web UI, closed in the C
 ## Trust boundary
 
 The CLI runs on the user's machine.
-It keeps its state only in its own config and state directories, and calls only the configured server.
-The version and update commands also ask the npm registry for the latest CLI.
+It keeps its state only in its own config and state directories, and calls only the configured server and npm.
 There is no telemetry: the CLI sends nothing about the user anywhere else.
 
 ## Guarantees
@@ -139,7 +143,7 @@ There is no telemetry: the CLI sends nothing about the user anywhere else.
 ## Related
 
 - [security-and-credentials](security-and-credentials.md): Keycloak, API keys and the Terms gate.
-- [sessions](sessions.md): Sessions, the relays and terminal reconnects.
+- [sessions](sessions.md): Sessions and the relays.
 - [satellites](satellites.md): the worker the CLI runs.
 - [connection-presets](connection-presets.md#platform-preset-this-install-itself): the DAM Connection.
 - [credential-gateway](credential-gateway.md): how a placeholder becomes a credential.
