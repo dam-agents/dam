@@ -29,7 +29,6 @@ import {
 } from "./services/approvals-service.js";
 import {
   createWebSearchGate,
-  type ModelCallBody,
   type ScheduledSessions,
   type WebSearchControl,
   type WebSearchRules,
@@ -176,6 +175,7 @@ interface ComposeApprovalsSystemDeps {
 
 export { turnReleaseChannelOf } from "./services/held-verdict.js";
 export type { OwnerRequestPorts } from "./services/owner-request-ports.js";
+export type { GatewayBody } from "./domain/check-body.js";
 export type {
   HeldPromptOutcome,
   HeldPromptRequest,
@@ -400,7 +400,6 @@ export type {
   ApprovalsRelayService,
   ExtAuthzDecision,
   WebSearchRuleWriter,
-  ModelCallBody,
   ExtAuthzGate,
   SpendLimitQuestions,
   WrapperFrameSender,
