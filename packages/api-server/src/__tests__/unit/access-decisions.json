@@ -2,6 +2,8 @@
   "agents:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on itself",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],
@@ -44,6 +46,13 @@
   "assistant:manage": [
     "Ada, signed in, on her Agent",
     "Ada, signed in, on her account"
+  ],
+  "availability:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account"
   ],
   "backgroundWork:read": [
     "Ada, signed in, on her Agent",
@@ -106,6 +115,7 @@
   "connections:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],
@@ -154,6 +164,7 @@
   "egressRules:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],
@@ -211,6 +222,7 @@
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],
@@ -239,9 +251,7 @@
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],
-  "install:manage": [
-    "Kim, signed in, a platform operator, on the install"
-  ],
+  "install:manage": ["Kim, signed in, a platform operator, on the install"],
   "invocations:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
@@ -291,6 +301,7 @@
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],
@@ -385,6 +396,7 @@
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ben, signed in, an editor of the Agent",
+    "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],
@@ -432,6 +444,7 @@
   "spendLimits:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ],
@@ -456,6 +469,7 @@
   "terminal:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
+    "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
     "Ada's key with every scope a key may hold, on her account"
   ]

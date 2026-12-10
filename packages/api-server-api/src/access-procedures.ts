@@ -6,7 +6,7 @@ import { t } from "./trpc.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: How a procedure declares its access: the one
- * permission it needs and the resource that permission applies to. These four
+ * permission it needs and the resource that permission applies to. These five
  * are the only way a procedure reaches the services: each hands the request
  * to the one enforcement point (`ctx.enforce`), which finds the resource,
  * decides, records the decision, and gives the procedure the services of what
@@ -46,6 +46,23 @@ export function onAgent<TSchema extends z.ZodType>(rule: {
         const agent = rule.agent(input);
         return agent === null ? { on: "agents" } : { on: "agent", agent };
       }),
+    );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: A procedure that renames or deletes one Agent. It is decided on what holds that Agent, its parent for a sub-agent, else its account, and never on the Agent, so no Agent renames or deletes itself. */
+export function onHolderOf<TSchema extends z.ZodType>(rule: {
+  permission: Permission;
+  input: TSchema;
+  agent: (input: z.output<TSchema>) => string;
+}) {
+  return t.procedure
+    .meta({ permission: rule.permission, on: "holder" })
+    .input(rule.input)
+    .use(
+      enforced<z.output<TSchema>>(rule.permission, (input) => ({
+        on: "holder",
+        agentId: rule.agent(input),
+      })),
     );
 }
 

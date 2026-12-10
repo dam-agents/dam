@@ -266,6 +266,7 @@ describe("agent usage", () => {
     image: "registry.example/agents/default:old",
     requireConnectionAddress: false,
     webSearchControl: false,
+    restricted: false,
     whisper: true,
     grantedSecretIds: [],
     grantedConnectionIds: ["provider"],

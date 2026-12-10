@@ -405,6 +405,7 @@ async fn admission_after_a_hand_off_does_not_wait_on_silent_guests() {
             runtime: None,
             cgroup_dir: None,
             measure_storage: Arc::new(|| None),
+            ticket_key: Arc::new(|| crate::capability::ticket_key(b"test")),
         },
         h.fake.clone(),
     )

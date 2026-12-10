@@ -17,6 +17,7 @@ import {
 import { NoDefaultModelError } from "./domain/no-default-model.js";
 import { createSessionPairRepo } from "./infrastructure/session-pair-repo.js";
 import { createStartPairWriter } from "./infrastructure/start-pair-writer.js";
+import { createToolApprovalCopier } from "./infrastructure/tool-approval-copier.js";
 import { createStartPair, type StartPair } from "./services/start-pair.js";
 import {
   createSessionChoicesValidator,
@@ -210,6 +211,7 @@ export function composeSharedCurveBender(deps: {
   resolveProfileOn?: (executor: Db | DbTx) => ProfileResolver;
   boundary: RunBoundary;
   runtimeMutator: RuntimeMutator;
+  isSubAgent: (agentId: string) => Promise<boolean>;
   grant: (agentId: string) => Promise<boolean>;
   log: (msg: string) => void;
 }): { grant: (agentId: string) => Promise<void>; helloSaga: Subscription } {
@@ -232,6 +234,7 @@ export function composeSharedCurveBender(deps: {
     ownerCatalog: deps.ownerCatalog,
     grantedProviders: (agentId) => pairRepo.grantedProviders(agentId),
     chatDefault: (agentId) => pairRepo.read(agentId, "chat"),
+    isSubAgent: deps.isSubAgent,
     grant: deps.grant,
     publishDefaults,
     log: deps.log,
@@ -283,4 +286,13 @@ export function composeStartPair(deps: {
     ownerCatalog: deps.ownerCatalog,
     write: createStartPairWriter(deps.db, deps.subPseudonymizer, deps.owner),
   });
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the copy of a parent's own tool approval onto a new sub-agent of this owner. */
+export function composeToolApprovalCopy(deps: {
+  db: Db;
+  subPseudonymizer: SubPseudonymizer;
+  owner: string;
+}): (fromAgentId: string, toAgentId: string) => Promise<void> {
+  return createToolApprovalCopier(deps.db, deps.subPseudonymizer, deps.owner);
 }

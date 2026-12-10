@@ -272,7 +272,7 @@ export type Reachability =
 export interface InvocationsService {
   spawn(input: SpawnInput): Promise<{ id: string }>;
   spawnScript(input: ScriptSpawnInput): Promise<{ id: string }>;
-  // UNIT_BOUNDARY_DESCRIPTION: a clean slate: the target boots with its setup and runs nothing, idle, until its driver starts a run in it; the driver can enter it over the link meanwhile. Not kept, it is removed once its spawn's time limit passes with no run.
+  // UNIT_BOUNDARY_DESCRIPTION: a clean slate: the target boots with its setup and runs nothing, idle, until its driver starts a run in it. Not kept, it is removed once its spawn's time limit passes with no run.
   spawnIdle(input: SpawnInput | ScriptSpawnBase): Promise<{ id: string }>;
   // UNIT_BOUNDARY_DESCRIPTION: starts a run in a target that is idle, or kept: a task (with the schema its result must match) or a script, on the same machine with its files, under a fresh time limit, beside any run still running there, refused for the same reasons a spawn is; its result goes to the caller that started it. A task continues one of the target's sessions or starts its own. Refused for a target that is not the driver's or is gone, for an unkept one that ran already, and for a session a run is still working in; a session whose last run is still being ended is waited for a while.
   runSubagent(
@@ -281,7 +281,7 @@ export interface InvocationsService {
     run: RunWork,
     caller: RunCaller,
   ): Promise<StartedRun>;
-  // UNIT_BOUNDARY_DESCRIPTION: wakes a sleeping sub-agent of the driver's, so it can be entered over the link; refused for one that is not the driver's, is gone, or whose machine is being stopped.
+  // UNIT_BOUNDARY_DESCRIPTION: wakes a sleeping sub-agent of the driver's ahead of a run; refused for one that is not the driver's, is gone, or whose machine is being stopped.
   wakeTarget(invocationId: string, driverAgentId: string): Promise<void>;
   // UNIT_BOUNDARY_DESCRIPTION: the driver's stop of a sub-agent of its own, which takes every sub-agent below it down too; nothing of it comes back to the driver as a turn. A kept sub-agent is stopped only with a reason, since it lives on and its user reads why its work was cut short. Refused for one that is not the driver's.
   stopTarget(

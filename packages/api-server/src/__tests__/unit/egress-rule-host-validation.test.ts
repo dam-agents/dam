@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { noHostCopy, signedInOwner } from "../helpers/escalation.js";
 import {
   childEgressSchema,
   egressRuleCreateInputSchema,
@@ -127,6 +128,8 @@ describe("egress-rules-service refuses to narrow a rule for every host", () => {
     };
     let written = false;
     const service = createEgressRulesService({
+      ...signedInOwner(),
+      copyHost: noHostCopy,
       repo: {
         getById: async () => rule,
         listForAgent: async () => [rule],

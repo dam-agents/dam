@@ -79,6 +79,17 @@ export function findActiveApiKeyByHash(db: Db) {
   };
 }
 
+export function findActiveApiKeyById(db: Db) {
+  return async (id: string): Promise<ApiKeyRow | null> => {
+    const rows = await db
+      .select()
+      .from(apiKeys)
+      .where(and(eq(apiKeys.id, id), isNull(apiKeys.revokedAt)))
+      .limit(1);
+    return rows[0] ? toRow(rows[0]) : null;
+  };
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: revokes an owner's live key. On a key the platform already revoked with a reason, it clears the reason, so the key leaves the owner's list; the key stays revoked. */
 export function revokeApiKey(db: Db) {
   return async (id: string, ownerSub: string): Promise<boolean> => {

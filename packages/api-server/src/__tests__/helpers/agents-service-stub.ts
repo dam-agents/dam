@@ -1,8 +1,37 @@
 import { vi } from "vitest";
+import { refuseUndecidableForSignedInOwner } from "./escalation.js";
 import { createAgentsService } from "../../modules/agents/services/agents-service.js";
 import { parseInfraAgent } from "../../modules/agents/infrastructure/agent-mappers.js";
 
 export type AgentsDeps = Parameters<typeof createAgentsService>[0];
+
+/* UNIT_BOUNDARY_DESCRIPTION: the table of parents held in memory, answering as the table and its guard do: one parent per sub-agent, one level in both directions, and the limit counted with the write. `rows` is the stored relationship, by the sub-agent's id. */
+export function memoryParents(
+  initial: Record<string, string> = {},
+): AgentsDeps["parents"] & { rows: Map<string, string> } {
+  const rows = new Map(Object.entries(initial));
+  const subAgentsOf = (parent: string) =>
+    [...rows].filter(([, p]) => p === parent).map(([child]) => child);
+  return {
+    rows,
+    parentOf: async (id) => rows.get(id) ?? null,
+    parentsOf: async (ids) =>
+      new Map(ids.flatMap((id) => (rows.has(id) ? [[id, rows.get(id)!]] : []))),
+    subAgentsOf: async (parent) => subAgentsOf(parent),
+    record: async (agentId, parentAgentId, limit) => {
+      if (subAgentsOf(parentAgentId).length >= limit) return "tooMany";
+      if (rows.has(parentAgentId) || subAgentsOf(agentId).length > 0)
+        return "nested";
+      rows.set(agentId, parentAgentId);
+      return "recorded";
+    },
+    forget: async (agentId) => {
+      for (const [child, parent] of [...rows])
+        if (child === agentId || parent === agentId) rows.delete(child);
+    },
+    namedAgentIds: async () => [...new Set([...rows].flat())],
+  };
+}
 
 export function unused<T extends object>(fields: Partial<T> = {}): T {
   return new Proxy(fields, {
@@ -46,6 +75,7 @@ export function stubAgentsService(
       }),
   );
   const agents = createAgentsService({
+    refuseUndecidable: refuseUndecidableForSignedInOwner(),
     owner: defaultOwner,
     actor: defaultOwner,
     repo: unused<AgentsDeps["repo"]>({
@@ -94,6 +124,8 @@ export function stubAgentsService(
     findSlackBindings: async () => [],
     onboardingChecklists: { readMany: async () => new Map() },
     editors: unused<AgentsDeps["editors"]>(),
+    parents: memoryParents(),
+    subAgentsMax: 10,
     viewer: null,
     resolveUserEmail: async () => null,
     ...extra,

@@ -15,6 +15,10 @@ export const starterKitsRouter = t.router({
     ctx.starterKits.list(),
   ),
 
+  featured: onAgents({ permission: "platform:read" }).query(({ ctx }) =>
+    ctx.starterKits.featured(),
+  ),
+
   get: onAgents({ permission: "platform:read" })
     .input(starterKitGetInputSchema)
     .query(async ({ ctx, input }) => {

@@ -124,3 +124,10 @@ agentStore:
   cutover:
     acknowledged: true
   previewReport: false
+
+# Two sub-agents per agent, not the chart's ten: no Example makes more than
+# two under one agent, so the limit's own Example starts three machines
+# instead of eleven (sub-agents.feature).
+apiServer:
+  subAgents:
+    maxPerAgent: 2

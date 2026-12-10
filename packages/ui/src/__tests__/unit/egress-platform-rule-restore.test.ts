@@ -37,6 +37,10 @@ vi.mock("../../modules/egress-rules/api/mutations.js", () => ({
 vi.mock("../../modules/connections/api/queries.js", () => ({
   useAgentPageConnections: () => ({ data: [] }),
 }));
+vi.mock("../../modules/agents/hooks/use-sub-agents.js", () => ({
+  useSubAgents: () => [],
+  useParentAgent: () => null,
+}));
 vi.mock("../../auth.js", () => ({
   getUser: () => ({ profile: { sub: "alice" } }),
 }));

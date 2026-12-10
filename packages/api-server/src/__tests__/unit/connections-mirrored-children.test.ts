@@ -7,6 +7,7 @@ import {
   fakeMcpToolLister,
   noConnectionsParent,
   unused,
+  ownerGrantCheck,
 } from "../helpers/connections-service.js";
 
 type ConnectionsDeps = Parameters<typeof createConnectionsService>[0];
@@ -51,6 +52,7 @@ function setup(
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: OWNER,
+    grantCheck: ownerGrantCheck(OWNER),
     repo: unused<ConnectionsDeps["repo"]>({
       listByOwner: async () => rows,
       get: async (id) => byId.get(id) ?? null,

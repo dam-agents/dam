@@ -352,7 +352,7 @@ const (
 	linkFromEnv                 = "PLATFORM_LINK_FROM"
 )
 
-// UNIT_BOUNDARY_DESCRIPTION: the one Agent that may open the link into this Agent's machine: the one its spec names, or, for an Environment created before linkFrom existed, its owning Agent.
+// UNIT_BOUNDARY_DESCRIPTION: the Agent that launched this one, as its machine's env carries it: the one its spec names, or, for an Environment created before linkFrom existed, its owning Agent. It is kept as it was written so no machine's env changes; nothing admits a link by it.
 func linkFrom(spec *apiv1.AgentSpec) string {
 	if spec.LinkFrom != "" {
 		return spec.LinkFrom

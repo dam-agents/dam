@@ -45,7 +45,8 @@ The price is that the browser gets no security data updates, so Safe Browsing's 
 
 ### Tabs
 
-The one browser has tabs, and the panel shows them in a tab bar once there are two or more.
+The one browser has tabs, and the panel shows them in a tab bar across its top, from the first tab on, with the new-tab button after the last one.
+The address row under it holds back, forward and the address, with reload inside the address box.
 The user selects, opens and closes tabs there.
 A tab the Agent or a page opens, selects or closes shows in the bar as Chromium reports it.
 
@@ -89,14 +90,26 @@ No Connection credential is added to browser traffic that names no Connection, o
 ### The Agent opens a page
 
 An Agent shows the user a page by opening it with agent-browser and writing a `platform://browser` link into its reply, as the `agent-browser` skill teaches.
-The chat renders that link as a button that opens the panel there.
+The chat renders that link as a **Browser Card**: the page's address, "Browser" under it, and a menu that restarts the browser or clears its data.
+The card opens the panel on the tab that shows that page, or a new one, and is selected while shown.
+On an Agent that does not offer the browser, or a disabled one, the card is muted and says why.
 A fresh link opens the panel by itself, once; a conversation opened later opens nothing.
 The link carries only an address, and the click is the user's.
+
+### When the chat offers it
+
+The agent menu lists Browser while the browser has a page open, a tab whose address is not blank, in every chat of the Agent ([chat-view](chat-view.md#the-agent-menu)).
+The runtime reads the running Chromium's tab list through the pid and DevTools port its launcher keeps.
+Asking launches nothing and holds no viewer, so a closed browser has no page open.
+A server in the machine that no tab shows does not count.
+The command palette's *toggle browser* opens the panel whatever is open, so a user can sign in before the Agent opens a site.
+A runtime too old to answer keeps Browser listed.
 
 ### Sign-ins and lifetime
 
 The browser's profile lives in the Agent's home, so sign-ins survive sleep and a closed panel.
-The Agent can use them, and the panel says so once.
+The Agent can use them, and the panel says so once, with a link to the Agent's settings, where they are cleared.
+While the browser starts again or the panel reconnects, the panel shows a spinner, not an error.
 "Clear browser data" stops the browser and deletes the profile, and "Restart browser" starts a fresh one on the same profile.
 
 The browser keeps running when the last panel closes, since the Agent may be using it.
@@ -117,6 +130,7 @@ Selkies streams VP8 alone, which is royalty-free and light to encode; the patent
 - The panel and its stream work only on an Agent that requires named connections.
 - Only http and https addresses open, from the toolbar or from a link.
 - The panel never wakes a sleeping Agent.
+- Asking whether the browser has a page open never starts it.
 - The tab on screen is always the active tab, shared by the user and the Agent.
 
 ## Limits

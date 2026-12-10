@@ -36,6 +36,21 @@ Given(
   ) => setup.rule(persona, agent, { method, ...ruleOf(pattern) }, "deny"),
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: the owner removes the rule that lets an agent reach all of a host, as the rule a connection brings for its host does. A host with no such rule fails the step, since the example would then show nothing. */
+Given(
+  "{word} has removed the rule for {string} from {string}",
+  async ({ person, world }, persona: Persona, host: string, agent: string) => {
+    const owner = await person(persona);
+    const agentId = world.agent(agent).id;
+    const rule = (await owner.api.egressRules.listForAgent.query({ agentId }))
+      .filter((r) => r.verdict === "allow" && r.host === host)
+      .find((r) => r.method === "*" && r.pathPattern === "*");
+    world.note({ step: "rule removed", agent, host, rule });
+    expect(rule, `${agent} has no rule for all of ${host}`).toBeDefined();
+    await owner.api.egressRules.revoke.mutate({ id: rule!.id });
+  },
+);
+
 Given(
   "{word} has network approvals in the chat turned on",
   async ({ setup }, persona: Persona) =>
@@ -128,6 +143,22 @@ Then(
       { method, ...ruleOf(pattern), verdict: "allow" },
       true,
     ),
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the rule may be written while an agent answers, so the read is repeated until the rule shows. */
+Then(
+  "{word} sees {string} allowed all requests to {string}",
+  async ({ driver, person }, persona: Persona, agent: string, host: string) => {
+    const someone = await person(persona);
+    await expect(() =>
+      driver.egress.expectRule(
+        someone,
+        agent,
+        { method: "*", host, pathPattern: "*", verdict: "allow" },
+        true,
+      ),
+    ).toPass({ timeout: 60_000 });
+  },
 );
 
 Then(

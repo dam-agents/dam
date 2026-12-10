@@ -46,6 +46,7 @@ export const agentRetryWorkspaceInputSchema = z.object({
   kind: z.enum(["workspace-seed", "workspace-command"]),
 });
 export const agentSleepInputSchema = idSchema;
+export const agentLinkTicketInputSchema = idSchema;
 export const agentSetDisabledInputSchema = idSchema.extend({
   disabled: z.boolean(),
 });
@@ -109,7 +110,27 @@ export const agentCreateInputSchema = z.object({
   storage: storageQuantitySchema.optional(),
   sweepable: z.boolean().optional(),
   lifetimeMs: z.number().int().min(0).optional(),
+  // UNIT_BOUNDARY_DESCRIPTION: the new Agent is a Restricted Agent. Only its creation can say so: no later call sets or clears it.
+  restricted: z.boolean().optional(),
 });
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: What making a sub-agent takes, for every caller:
+ * the parent, a name, a description, an avatar, a harness and a model, and
+ * nothing else. An Agent may make one with its own key, so this is its own
+ * closed list, never the owner's create input: an unknown field is refused,
+ * and a field added to the owner's create never reaches here. Everything
+ * else an Agent can hold is given afterwards, through the call and the
+ * permission that part already has.
+ */
+export const subAgentCreateInputSchema = z.strictObject({
+  parentId: z.string().min(1),
+  name: agentNameSchema,
+  description: z.string().optional(),
+  avatar: avatarSchema.optional(),
+  harness: harnessFamilySchema.optional(),
+  model: z.string().min(1).optional(),
+});
+
 export const agentPatchSchema = z.object({
   id: z.string().min(1),
   name: agentNameSchema.max(255).optional(),

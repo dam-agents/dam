@@ -173,6 +173,7 @@ export interface AgentView {
   requireConnectionAddress: boolean;
   whisper: boolean;
   webSearchControl: boolean;
+  restricted: boolean;
   grantedSecretIds: string[];
   grantedConnectionIds: string[];
   state: AgentState;
@@ -215,6 +216,8 @@ export interface AgentView {
   onboardingSteps?: OnboardingStep[];
   spawnedBy: string | null;
   environmentOf: string | null;
+  /** UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, sent with each Agent the list returns; null for an Agent that is no sub-agent. One Agent read alone carries none. */
+  parentId?: string | null;
   kind?: AgentKind;
   access: AgentAccess;
 }

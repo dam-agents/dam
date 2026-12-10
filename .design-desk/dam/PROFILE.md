@@ -25,9 +25,12 @@ Folder names in the code are internal: `sandboxes` is an agent's settings modal,
 - **An agent's chat** — the conversation, with the Files and Artifacts sections beside it, which start closed and open from the agent menu on the agent's name, and a composer whose + menu reaches the agent's skills, schedules and connections.
 - **An agent's settings** — its harness, model, connections, schedules, skills, login items and environments, in one modal over whatever is on screen, which *Agent settings* opens from the chat's agent menu and from the Agent actions ⋮ of a sidebar row or a Home card; there is no settings page.
 - **Artifacts** — the library of published work, with sharing.
-- **Starter kits** — ready setups an agent is created from, each tile and kit modal saying who publishes the kit: the platform team or a named user.
+- **Starter kits** — ready setups an agent is created from, under a banner of the kits the install features, on two tabs, the platform team's kits and the community's, under category headings; each card shows the kit's name, its short description and the connections it needs, a community card names its author, and the kit modal says who publishes the kit: the platform team or a named user.
 - **Settings** — providers, profiles, connections, API keys, usage, appearance.
 - **The left nav tree** — an Internal Feature, off by default: the sidebar shows each agent as a group of its own sessions in place of the Agents and Sessions lists.
+- **A restricted agent**: an Internal Feature, off by default.
+  The + of the Agents section and a starter kit's page offer one, a confirmation says what it does, and the agent then carries a *Restricted* badge beside its name in the chat and in its settings, and a lock in the left nav.
+  It is a mock that enforces nothing yet.
 
 ## Design rules the code does not state
 
@@ -62,7 +65,7 @@ The imports from `packages/ui/src/app.tsx` are the map; these paths are hints th
   Off, the default, it shows the lists above.
   On, the tree takes their place: one group for each agent, with its pinned sessions, its recent sessions and an "N more" line; its code is `modules/nav-tree/`.
 - The page column: its padding and the maximum width of the view you change.
-- The right side: the Approvals bell (`modules/sessions/components/approvals-bell-button.tsx`) and docked panel host (`modules/sessions/components/app-side-panel.tsx`).
+- The right side: the Notifications bell (`modules/sessions/components/approvals-bell-button.tsx`) and docked panel host (`modules/sessions/components/app-side-panel.tsx`).
 - An agent's settings: `modules/sandboxes/components/agent-configuration.tsx`, which the settings modal (`components/configure-agent-modal.tsx`, mounted by `components/agent-settings-host.tsx`) shows, its sections in `components/sandbox-section-nav.tsx`, and their derived counts in `hooks/use-section-summaries.ts`.
   Read the function behind a count ("4 enabled") and make sample data agree with it.
 - The chat: `modules/sessions/views/chat-view.tsx`, whose only layout is `modules/sessions/components/classic-chat-layout.tsx`.

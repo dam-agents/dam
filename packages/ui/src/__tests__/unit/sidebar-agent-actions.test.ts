@@ -33,11 +33,15 @@ const { SidebarAgentActions } =
 
 const OWNER = [
   "agents:manage",
+  "availability:manage",
   "channels:manage",
   "editors:manage",
   "lifecycle:manage",
   "sessions:manage",
 ] as const;
+
+/* UNIT_BOUNDARY_DESCRIPTION: what the server lists for an editor on the Agent they edit: the role's permissions without `agents:manage`, which is held on what holds an Agent. */
+const EDITS = ROLES.editor.filter((p) => p !== "agents:manage");
 
 function agentWith(
   role: "owner" | "editor",
@@ -154,12 +158,25 @@ describe("the Agent actions menu", () => {
     expect(management.disable).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: an Agent Editor, who works with the Agent as its owner does, sees Agent settings, Disable and Leave: no Rename, no messengers, no Add editors, no Delete, which are the owner's.
+  // TEST_SCENARIO: an Agent Editor, who works with the Agent as its owner does, sees Agent settings, Disable and Leave: no Rename, no messengers, no Add editors, no Delete, which are the owner's. The server lists `agents:manage` for an Agent only when the viewer holds it on what holds that Agent, so an editor's list for the Agent they edit is the role's without it.
   it("shows an Agent Editor only what they may do, and Leave", async () => {
     channels.value = { slack: true };
-    render(agentWith("editor", ROLES.editor));
+    render(agentWith("editor", EDITS));
     await openMenu();
     expect(labels()).toEqual(["Agent settings", "Disable", "Leave"]);
+  });
+
+  // TEST_SCENARIO: the same editor on a sub-agent of the Agent they edit. The parent holds the sub-agent and the editor manages what the parent holds, so the server lists `agents:manage` and the menu offers Rename and Delete.
+  it("offers an Agent Editor Rename and Delete on a sub-agent of the Agent they edit", async () => {
+    render(agentWith("editor", ROLES.editor));
+    await openMenu();
+    expect(labels()).toEqual([
+      "Rename",
+      "Agent settings",
+      "Disable",
+      "Delete",
+      "Leave",
+    ]);
   });
 
   // TEST_SCENARIO: choosing Agent settings leaves the focus off the menu's button, so a key pressed in the settings that open does not open the menu again.

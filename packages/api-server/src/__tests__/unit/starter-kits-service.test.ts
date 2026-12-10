@@ -102,6 +102,7 @@ function fakeAgent(id: string, extra: Partial<Agent> = {}): Agent {
     workspaceFailures: [],
     features: { liveUpdates: false },
     channels: [],
+    restricted: false,
     ...extra,
   };
 }
@@ -279,6 +280,7 @@ function makeHarness(
     kitClaim: { claim: async () => true, release: async () => {} },
     kitSeed: NO_KIT_SEED,
     linkedKits,
+    featured: [],
     sessionPair: async () => undefined,
     runtimeMutator: {
       async bump(agentId, events) {
@@ -837,6 +839,7 @@ describe("starter kits: apply", () => {
       kitClaim: { claim: async () => true, release: async () => {} },
       kitSeed: NO_KIT_SEED,
       linkedKits: NO_LINKS,
+      featured: [],
       sessionPair: async () => undefined,
       runtimeMutator: {
         bump: async () => 1,
@@ -965,6 +968,7 @@ describe("starter kits: apply", () => {
       kitClaim: { claim: async () => true, release: async () => {} },
       kitSeed: NO_KIT_SEED,
       linkedKits: NO_LINKS,
+      featured: [],
       sessionPair: async () => undefined,
       runtimeMutator: {
         bump: async () => 1,
@@ -1076,6 +1080,7 @@ describe("starter kits: onboarding turn", () => {
       kitClaim: { claim: async () => true, release: async () => {} },
       kitSeed: NO_KIT_SEED,
       linkedKits: NO_LINKS,
+      featured: [],
       sessionPair: async () => undefined,
       runtimeMutator: {
         bump: async () => {
@@ -1348,6 +1353,19 @@ describe("starter kits: egress preset", () => {
     const plain = makeHarness(LOADED);
     await plain.service.apply(APPLY);
     expect(plain.calls.created[0]).not.toHaveProperty("egressPreset");
+  });
+
+  // TEST_SCENARIO: a kit that needs full web access cannot make a Restricted Agent. The apply is refused and no agent is created, while a kit with narrower access carries the mark to the create.
+  it("refuses a restricted agent from a kit with full web access", async () => {
+    const open = makeHarness({ ...LOADED, kit: kit({ egressPreset: "all" }) });
+    await expect(
+      open.service.apply({ ...APPLY, restricted: true }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(open.calls.created).toHaveLength(0);
+
+    const narrow = makeHarness(LOADED);
+    await narrow.service.apply({ ...APPLY, restricted: true });
+    expect(narrow.calls.created[0]).toMatchObject({ restricted: true });
   });
 
   // TEST_SCENARIO: the kit's own egress rules land on the agent it just created, so the first session already runs under them.

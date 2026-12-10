@@ -7,7 +7,7 @@ import {
   type ToolAccessGateOutcome,
   type ToolAccessGateInput,
 } from "../../modules/approvals/services/tool-access-gate.js";
-import type { ModelCallBody } from "../../modules/approvals/services/web-search-gate.js";
+import type { GatewayBody } from "../../modules/approvals/domain/check-body.js";
 import {
   makeFakeApprovalsBus,
   makeFakeApprovalsRepo,
@@ -74,7 +74,7 @@ function grantOf(
   return { connection, toolAccess: access, channels };
 }
 
-function bodyOf(value: unknown): ModelCallBody {
+function bodyOf(value: unknown): GatewayBody {
   return {
     sent: true,
     partial: false,
@@ -114,7 +114,7 @@ function gateFor(
     },
   });
   const input = (
-    body: ModelCallBody | undefined,
+    body: GatewayBody | undefined,
     opts: Partial<ToolAccessGateInput> = {},
   ): ToolAccessGateInput => ({
     agentId: "agent-1",
@@ -131,7 +131,7 @@ function gateFor(
   });
   return {
     send: (
-      body: ModelCallBody | undefined,
+      body: GatewayBody | undefined,
       opts: Partial<ToolAccessGateInput> = {},
     ) => gate.check(input(body, opts)),
     stillHeld: (
@@ -815,7 +815,7 @@ describe("a channel limit through the egress gate", () => {
       }),
       toolCallLabels: noToolCallLabels,
     });
-    const send = (body: ModelCallBody) =>
+    const send = (body: GatewayBody) =>
       gate.gateRequest({
         agentId: "child",
         host: HOST,

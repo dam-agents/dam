@@ -233,14 +233,14 @@ describe("commands on a sign-in and its connections", () => {
       grantedAt: "2026-11-01T09:00:00Z",
       preferred: false,
     };
-    const setAgentConnections = vi.fn(async () => ok(undefined));
+    const updateAgentConnections = vi.fn(async () => ok(undefined));
     const agentGrants = vi
       .fn<NonNullable<ConnectionStubs["agentGrants"]>>()
       .mockResolvedValueOnce(ok([existing]))
       .mockResolvedValueOnce(ok([existing, held()]));
     const svc = {
       list: async () => ok([signIn]),
-      setAgentConnections,
+      updateAgentConnections,
       agentGrants,
     };
     const out = await run(buildGrantCommand(deps(svc, agents)), [
@@ -248,9 +248,10 @@ describe("commands on a sign-in and its connections", () => {
       "--connection",
       "conn-signin",
     ]);
-    expect(setAgentConnections).toHaveBeenCalledWith({
+    expect(updateAgentConnections).toHaveBeenCalledWith({
       agentId: SCOUT,
-      connectionIds: ["conn-existing", "conn-signin"],
+      grant: ["conn-signin"],
+      revoke: [],
     });
     expect(out).toContain(
       `What scout reaches on GitHub:\n  github (conn-signin): ${FULL_SIGN_IN}\n`,
@@ -302,19 +303,20 @@ describe("commands on a sign-in and its connections", () => {
 
   /** TEST_SCENARIO: while a connection an earlier release made from a sign-in is still there, the name the two share means that connection, and the sign-in is reached by its id. */
   it("grants the connection a shared name means", async () => {
-    const setAgentConnections = vi.fn(async () => ok(undefined));
+    const updateAgentConnections = vi.fn(async () => ok(undefined));
     const svc = {
       list: async () => ok([signIn, fullChild, docsChild]),
-      setAgentConnections,
+      updateAgentConnections,
     };
     await run(buildGrantCommand(deps(svc, agents)), [
       "scout",
       "--connection",
       "github",
     ]);
-    expect(setAgentConnections).toHaveBeenCalledWith({
+    expect(updateAgentConnections).toHaveBeenCalledWith({
       agentId: SCOUT,
-      connectionIds: ["conn-gh"],
+      grant: ["conn-gh"],
+      revoke: [],
     });
   });
 

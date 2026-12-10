@@ -1,3 +1,4 @@
+import type { RefuseUndecidable } from "../../core/escalation.js";
 import {
   createChildEgressRequests,
   type ChildEgressRequests,
@@ -29,7 +30,6 @@ import {
 } from "./services/approvals-service.js";
 import {
   createWebSearchGate,
-  type ModelCallBody,
   type ScheduledSessions,
   type WebSearchControl,
   type WebSearchRules,
@@ -98,6 +98,7 @@ import {
 
 interface ComposeApprovalsServiceDeps {
   db: Db;
+  refuseUndecidable: RefuseUndecidable;
   ownerSub: string;
   actor: string;
   actorEmail: string | null;
@@ -120,6 +121,7 @@ export function composeApprovalsService(deps: ComposeApprovalsServiceDeps): {
   const repo = createApprovalsRepository(deps.db);
   const service = createApprovalsService({
     repo,
+    refuseUndecidable: deps.refuseUndecidable,
     egressRuleWriter: deps.egressRuleWriter,
     webSearchRuleWriter: deps.webSearchRuleWriter,
     wrapperFrameSender: deps.wrapperFrameSender,
@@ -176,6 +178,7 @@ interface ComposeApprovalsSystemDeps {
 
 export { turnReleaseChannelOf } from "./services/held-verdict.js";
 export type { OwnerRequestPorts } from "./services/owner-request-ports.js";
+export type { GatewayBody } from "./domain/check-body.js";
 export type {
   HeldPromptOutcome,
   HeldPromptRequest,
@@ -400,7 +403,6 @@ export type {
   ApprovalsRelayService,
   ExtAuthzDecision,
   WebSearchRuleWriter,
-  ModelCallBody,
   ExtAuthzGate,
   SpendLimitQuestions,
   WrapperFrameSender,

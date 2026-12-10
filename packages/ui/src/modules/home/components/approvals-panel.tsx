@@ -8,7 +8,10 @@ import { useNow } from "@/hooks/use-now";
 import { timeAgo } from "../../../lib/format-time.js";
 import { useStore } from "../../../store.js";
 import { useDenyApprovals } from "../../approvals/hooks/use-deny-approvals.js";
-import { deniableApprovalIds } from "../../approvals/lib/deny-all.js";
+import {
+  deniableApprovalIds,
+  denyAllLabel,
+} from "../../approvals/lib/deny-all.js";
 import {
   approvalGroupKey,
   groupBy,
@@ -86,18 +89,19 @@ function useApprovals() {
 type ApprovalsView = ReturnType<typeof useApprovals>;
 
 function DenyAllButton({ view }: { view: ApprovalsView }) {
-  if (deniableApprovalIds(view.pending).length === 0) return null;
+  const count = deniableApprovalIds(view.pending).length;
+  if (count === 0) return null;
   return (
     <Button
       variant="link"
       size="inline"
       disabled={view.denying}
       onClick={() => void view.denyAll(view.pending)}
-      title="Denies every approval shown here, once each. Nothing is remembered, so an agent asks again if it tries again."
+      title="Denies each request shown here once. Spend limits stay. Nothing is remembered, so an agent asks again if it tries again."
       data-testid="deny-all-approvals"
       className="text-sm"
     >
-      Deny all
+      {denyAllLabel(count)}
     </Button>
   );
 }
@@ -207,7 +211,7 @@ function ApprovalsList({
         view.securityChecks.waiting.length === 0 &&
         view.costReviews.offers.length === 0 &&
         view.costReviews.startingAgentId === null && (
-          <EmptyState bordered={false}>No approvals waiting.</EmptyState>
+          <EmptyState bordered={false}>Nothing needs you right now.</EmptyState>
         )
       ) : (
         <div className="flex flex-col gap-1">
@@ -257,13 +261,13 @@ export function ApprovalsDrawer({ onClose }: { onClose: () => void }) {
   return (
     <SideDrawer
       side="right"
-      label="Approvals"
+      label="Notifications"
       closing={closing}
       onClose={requestClose}
       onClosed={onClose}
       className="max-w-[520px]"
     >
-      <SideDrawerHeader title="Approvals" onClose={requestClose}>
+      <SideDrawerHeader title="Notifications" onClose={requestClose}>
         <DenyAllButton view={view} />
       </SideDrawerHeader>
       <ApprovalsList view={view} onNavigate={onClose} />

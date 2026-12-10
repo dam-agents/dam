@@ -24,6 +24,7 @@ pub mod server;
 mod share;
 pub mod state;
 pub mod storage;
+mod ticket;
 
 pub use platform_init::guest;
 

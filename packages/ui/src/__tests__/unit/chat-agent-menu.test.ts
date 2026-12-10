@@ -222,7 +222,12 @@ describe("the agent menu", () => {
       access: {
         role: "owner",
         editors: [],
-        permissions: ["agents:manage", "editors:manage", "lifecycle:manage"],
+        permissions: [
+          "agents:manage",
+          "availability:manage",
+          "editors:manage",
+          "lifecycle:manage",
+        ],
       },
     } as unknown as AgentView;
     menu({ extras: false, agent: owner });

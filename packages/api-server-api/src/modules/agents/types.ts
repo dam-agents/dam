@@ -11,6 +11,7 @@ import type {
 } from "../starter-kits/types.js";
 import type {
   agentCreateInputSchema,
+  subAgentCreateInputSchema,
   agentKindSchema,
   agentPatchSchema,
 } from "./schemas.js";
@@ -211,6 +212,7 @@ export interface Agent {
   workspaceFailures: WorkspaceFailure[];
   channels: ChannelConfig[];
   kind?: AgentKind;
+  restricted: boolean;
   kbTemplateId?: string;
   kbShareRoots?: string[];
   starterKit?: string;
@@ -258,6 +260,8 @@ export type AgentCreateInput = z.infer<typeof agentCreateInputSchema> & {
   hibernationTimeoutMin?: number;
   linkFrom?: string;
   inheritance?: ChildInheritance;
+  /* UNIT_BOUNDARY_DESCRIPTION: the parent of a sub-agent being made. The create copies from it what the owner restricted on it, such as web search control, and the scope it holds its provider with. It writes no launch link and no inheritance record. Only the service that makes sub-agents sets it; no schema carries it. */
+  parentAgentId?: string;
   /* UNIT_BOUNDARY_DESCRIPTION: the home instructions this Agent starts with, in place of the template every other Agent gets — the assistant's standing behaviour, which tells it what the platform greeted its owner with. Only the provisioning that names it writes it, and only once. */
   instructions?: string;
   /* UNIT_BOUNDARY_DESCRIPTION: the platform Connection this create names is held with its owner's access, not as the Agent itself. Only the platform's own provisioning of the assistant sets it; the create's schema does not carry it, so no API caller can. */
@@ -318,6 +322,26 @@ export type SetAgentDisabledResult =
 
 export type WakeAgentResult =
   { ok: true; value: Agent } | { ok: false; error: WakeAgentError };
+
+/* UNIT_BOUNDARY_DESCRIPTION: a link ticket: the text a machine shows its VM runner to open one link into the machine the ticket names, and when it stops being good. It opens that one link, once, from the machine of the Agent it was given to. */
+export interface LinkTicket {
+  ticket: string;
+  expiresAt: string;
+}
+
+export type LinkTicketError = { type: "NoRunner" };
+
+export type LinkTicketResult =
+  { ok: true; value: LinkTicket } | { ok: false; error: LinkTicketError };
+
+/* UNIT_BOUNDARY_DESCRIPTION: gives link tickets for the machines of this account. It decides nothing: its caller is the one procedure that was allowed the link, which passes the Agent and the key authentication proved. No runner means the account has no machines to link, or its runner is from before tickets. */
+export interface MachineLinksService {
+  ticket: (link: {
+    dialer: string;
+    target: string;
+    key: string;
+  }) => Promise<LinkTicketResult>;
+}
 
 export type ConnectSlackError =
   | { type: "AgentNotFound" }
@@ -386,7 +410,7 @@ export interface RuntimeFleet {
   outdated: RuntimeFleetAgent[];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: how the viewer stands to an Agent, for the web app: their role there, the Editor List or the owner's email, and every permission the access decision allows them on it, so a control is shown exactly when the server would answer it. An Agent reading itself or its sub-agent reads no one's email. */
+/* UNIT_BOUNDARY_DESCRIPTION: how the viewer stands to an Agent, for the web app: their role there, the Editor List or the owner's email, and every permission the access decision allows them for a call that names it, so a control is shown exactly when the server would answer it. `agents:manage` is in the list when the viewer holds it on what holds the Agent, its parent or its account, where renaming and deleting it are decided. An Agent reading itself or its sub-agent reads no one's email. */
 export type AgentAccess =
   | { role: "owner"; editors: string[]; permissions: Permission[] }
   | {
@@ -400,7 +424,21 @@ export type AgentAccess =
 export interface AgentWithAccess {
   agent: Agent;
   access: AgentAccess;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent this one is a sub-agent of, from the stored parent relationship; null for an Agent the account holds. */
+  parentId: string | null;
 }
+
+export type SubAgentCreateInput = z.infer<typeof subAgentCreateInputSchema>;
+
+/* UNIT_BOUNDARY_DESCRIPTION: why a sub-agent was not made: its parent is itself a sub-agent, or an Environment; none of the model providers the parent holds runs the sub-agent's harness and model; or the parent already holds as many as the install allows. Nothing was made in any of these cases. */
+export type SubAgentCreateError =
+  | { type: "ParentNotFound" }
+  | { type: "ParentHoldsNone"; why: "subAgent" | "environment" }
+  | { type: "NoProvider"; harness: string | undefined }
+  | { type: "TooMany"; limit: number };
+
+export type SubAgentCreateResult =
+  { ok: true; value: Agent } | { ok: false; error: SubAgentCreateError };
 
 export type AgentListScope = "mine" | "all";
 
@@ -430,6 +468,8 @@ export interface AgentsService {
   isOwned: (id: string) => Promise<boolean>;
   backgroundWork: (id: string) => Promise<AgentBackgroundWork | null>;
   create: (input: AgentCreateInput) => Promise<Agent>;
+  /* UNIT_BOUNDARY_DESCRIPTION: makes a sub-agent of an Agent of this account. The parent is recorded before the sub-agent exists and never changes; the new Agent runs on its parent's template, holds one model provider and the platform's Connection as itself when its parent holds them, carries its parent's restrictions, and nothing else. */
+  createSubAgent: (input: SubAgentCreateInput) => Promise<SubAgentCreateResult>;
   update: (input: AgentUpdateInput) => Promise<Agent | null>;
   delete: (id: string) => Promise<void>;
   restart: (id: string) => Promise<boolean>;

@@ -1654,6 +1654,12 @@ apiServer:
     # -- Most one-time schedules an agent may create in a sliding hour.
     agentMaxPerHour: 30
 
+  # -- Sub-agents: agents an agent makes to hand work to, one level deep.
+  subAgents:
+    # -- Most sub-agents one agent may hold at once. One more is refused
+    # until one is deleted. The agent's owner is bound by it too.
+    maxPerAgent: 10
+
   # -- Prices of the model calls that the gateway meters, and the default
   # Spend Ceiling.
   spend:
@@ -2542,6 +2548,16 @@ starterKits:
       url: https://github.com/dam-agents/dam-starter-kits
       # ref: v1.4.0          # pin a branch, tag or commit
       # dir: catalogs/public # read catalog.yaml from a subdirectory
+  # Kits the Starter kits page features in its banner, in this order, each
+  # addressed as `<catalog>/<kit>`. An entry naming a catalog this install does
+  # not have is skipped with a warning at boot; a kit its catalog does not list
+  # is skipped in the UI. An entry that is not `<catalog>/<kit>` (e.g. a bare
+  # `llm-wiki`) stops the api-server from starting.
+  # Rendered as STARTER_KITS_FEATURED; empty = no banner.
+  featured:
+    - curated/llm-wiki
+    - curated/workstream-assistant
+    - curated/code-guardian
 
 # -- Platform-wide skill sources (shared catalog visible to all users).
 # Rendered into the api-server pod as SKILL_SOURCES_SEED. The same

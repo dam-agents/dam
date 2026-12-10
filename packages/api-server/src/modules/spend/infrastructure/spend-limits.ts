@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   and,
   eq,
+  inArray,
   isNull,
   or,
   sql,
@@ -14,8 +15,9 @@ import type { LimitScope, SpendLimit } from "../domain/limits.js";
 import type { SpendUnit } from "../domain/units.js";
 
 export interface SpendLimits {
+  /* UNIT_BOUNDARY_DESCRIPTION: the owner's limits for all agents together, and the limits set on the Agents named, with today's extensions. */
   applying(
-    who: { agentId: string | null; ownerSub: string },
+    who: { agentIds: readonly string[]; ownerSub: string },
     day: string,
   ): Promise<SpendLimit[]>;
   set(input: {
@@ -74,7 +76,7 @@ function scopeOf(row: {
 
 export function createSpendLimits(db: Db): SpendLimits {
   return {
-    async applying({ agentId, ownerSub }, day) {
+    async applying({ agentIds, ownerSub }, day) {
       const rows = await db
         .select({
           id: spendLimits.id,
@@ -97,11 +99,11 @@ export function createSpendLimits(db: Db): SpendLimits {
         .where(
           and(
             eq(spendLimits.ownerSub, ownerSub),
-            agentId === null
+            agentIds.length === 0
               ? isNull(spendLimits.agentId)
               : or(
                   isNull(spendLimits.agentId),
-                  eq(spendLimits.agentId, agentId),
+                  inArray(spendLimits.agentId, [...agentIds]),
                 ),
           ),
         );

@@ -86,6 +86,7 @@ function existingAgent(extra: Partial<Agent> = {}): Agent {
     workspaceFailures: [],
     features: { liveUpdates: false },
     channels: [],
+    restricted: false,
     ...extra,
   };
 }
@@ -307,6 +308,7 @@ function makeHarness(
         throw new Error("no linked kit in this test");
       },
     },
+    featured: [],
     sessionPair: async () => undefined,
     runtimeMutator: {
       bump: async (_id, events) => {

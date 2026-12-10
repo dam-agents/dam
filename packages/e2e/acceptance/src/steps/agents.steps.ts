@@ -23,6 +23,12 @@ Given(
     setup.agent(persona, name),
 );
 
+Given(
+  "{word} has the restricted agents feature turned {word}",
+  async ({ setup }, persona: Persona, state: string) =>
+    setup.flag(persona, "restricted-agents", state === "on"),
+);
+
 Given("{string} has gone to sleep", async ({ setup }, name: string) =>
   setup.sleep(name),
 );
@@ -60,9 +66,9 @@ When(
 );
 
 When(
-  "{word} makes an agent from the Generalist starter kit, known here as {string}",
+  "{word} makes a general agent, known here as {string}",
   async ({ driver, person }, persona: Persona, alias: string) =>
-    driver.agents.makeFromGeneralist(await person(persona), alias),
+    driver.agents.makeGeneralAgent(await person(persona), alias),
 );
 
 When(
@@ -143,4 +149,22 @@ Then(
   "{word} sees the settings of {string} over its chat, at its {word}",
   async ({ driver, person }, persona: Persona, name: string, section: string) =>
     driver.agents.expectSettingsOverChat(await person(persona), name, section),
+);
+
+When(
+  "{word} makes a restricted agent, known here as {string}",
+  async ({ driver, person }, persona: Persona, alias: string) =>
+    driver.agents.makeRestricted(await person(persona), alias),
+);
+
+Then(
+  "{word} sees {string} marked as restricted",
+  async ({ driver, person }, persona: Persona, name: string) =>
+    driver.agents.expectRestricted(await person(persona), name),
+);
+
+Then(
+  "{word} is offered no restricted agent",
+  async ({ driver, person }, persona: Persona) =>
+    driver.agents.expectNoRestrictedOffer(await person(persona)),
 );

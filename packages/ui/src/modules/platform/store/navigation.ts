@@ -2,6 +2,7 @@ import type { StateCreator } from "zustand";
 
 import { resolveReturnPathname } from "../../../lib/return-path.js";
 import type { PlatformStore } from "../../../store.js";
+import type { KitSource } from "../../starter-kits/lib/catalog-cards.js";
 import {
   parseRoute,
   routeToNavigationState,
@@ -23,6 +24,7 @@ export interface NavigationSlice {
   starterKitCatalog: string | null;
   starterKitId: string | null;
   kitBrowserOpen: boolean;
+  kitSource: KitSource;
   hydrateRoute: () => void;
   setView: (v: ParameterlessView) => void;
   navigateBack: () => void;
@@ -33,6 +35,7 @@ export interface NavigationSlice {
   setUsagePeriod: (period: string) => void;
   navigateToStarterKit: (catalog: string, kitId: string) => void;
   setKitBrowserOpen: (open: boolean) => void;
+  setKitSource: (source: KitSource) => void;
   mobileScreen: "files" | "chat";
   setMobileScreen: (screen: "files" | "chat") => void;
 }
@@ -90,6 +93,7 @@ export const createNavigationSlice: StateCreator<
 > = (set, get) => ({
   ...routeToNavigationState(parseRoute(initialPath(), window.location.search)),
   kitBrowserOpen: false,
+  kitSource: "team",
   hydrateRoute: () =>
     set(
       routeToNavigationState(
@@ -150,6 +154,7 @@ export const createNavigationSlice: StateCreator<
       });
     }),
   setKitBrowserOpen: (open) => set({ kitBrowserOpen: open }),
+  setKitSource: (source) => set({ kitSource: source }),
   mobileScreen: "chat",
   setMobileScreen: (screen) => set({ mobileScreen: screen }),
 });

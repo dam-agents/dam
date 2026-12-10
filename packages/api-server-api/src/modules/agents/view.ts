@@ -62,6 +62,7 @@ export function toAgentView(agent: Agent, spawnedBy: string | null = null) {
     workspaceFailures: agent.workspaceFailures,
     channels: agent.channels,
     kind: agent.kind,
+    restricted: agent.restricted,
     kbTemplateId: agent.kbTemplateId ?? null,
     ...(agent.kbShareRoots ? { kbShareRoots: agent.kbShareRoots } : {}),
     starterKit: agent.starterKit ?? null,
@@ -74,8 +75,8 @@ export function toAgentView(agent: Agent, spawnedBy: string | null = null) {
 }
 
 export function toListedAgentView(
-  { agent, access }: AgentWithAccess,
+  { agent, access, parentId }: AgentWithAccess,
   spawnedBy: string | null = null,
 ) {
-  return { ...toAgentView(agent, spawnedBy), access };
+  return { ...toAgentView(agent, spawnedBy), access, parentId };
 }

@@ -1,3 +1,4 @@
+import type { GrantCheck } from "./domain/grant-escalation.js";
 import type { Db } from "db";
 import {
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
@@ -425,6 +426,8 @@ export function composeConnectionsForOwner(opts: {
   parentOf: (agentId: string) => Promise<string | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent a child was launched from, whatever it took from it, for the rule that a key may pass a channel-limited Connection down its launch chain. */
   launchParentOf: (agentId: string) => Promise<string | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: who grants in this request, and what holds a grant to what its granting principal holds. */
+  grantCheck: GrantCheck;
 }): ConnectionsService & ManagedProviderConnections {
   const repo = createConnectionsRepository(opts.db);
   const derivedKeys = listDerivedKeys(opts.db);
@@ -474,6 +477,7 @@ export function composeConnectionsForOwner(opts: {
       : {}),
     parentOf: opts.parentOf,
     launchParentOf: opts.launchParentOf,
+    grantCheck: opts.grantCheck,
     templates: opts.templates,
     repo,
     secretStore: opts.secretStore,

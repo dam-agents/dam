@@ -1,6 +1,6 @@
 # VM host runner
 
-Last verified: 2026-12-02
+Last verified: 2026-12-09
 
 On a Mac, an install runs its agents on **one runner outside the cluster**, on the Mac's own hypervisor.
 The per-owner [runner pods](vm-runner.md) would need a hypervisor nested inside the cluster's VM, which boots guests several times slower and runs only on recent Apple chips.
@@ -22,6 +22,7 @@ A renewed certificate does not reach the Mac's copy, so the certificate is issue
 
 The controller builds no runner objects: no Deployment, claim, Service, NetworkPolicy, roll or memory resize.
 It writes only the usage Secret the api-server reads, so every owner's resource bars show the whole laptop.
+That Secret holds the runner's one ticket key, which signs the link tickets of every owner's machines; the access decision gives a ticket only inside one account.
 The runner refuses a machine that does not fit its memory, but nothing hibernates idle agents to make room.
 Each machine takes the install's `virtualization.runner.machineMemoryMiB` rather than a share of a pool ([vm-memory](vm-memory.md)).
 

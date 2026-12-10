@@ -16,8 +16,29 @@ pub fn verify_usage(token: &[u8], bearer: &str) -> bool {
         && crate::http::constant_time_eq(bearer.as_bytes(), mint_usage(token).as_bytes())
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the ticket key: what the controller gives the api-server so that it can give link tickets (crate::ticket) and close the links it no longer allows, without being able to create, change or delete a machine. Derived from the token under a label of its own, apart from the usage capability, so it is void once the token changes and neither one is the other.
+const TICKET_KEY_LABEL: &[u8] = b"vm-runner ticket key v1";
+
+pub fn ticket_key(token: &[u8]) -> [u8; 32] {
+    hmac_sha256(token, TICKET_KEY_LABEL)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the links capability: the bearer that lists the open links and closes them, and opens nothing else. The api-server derives it from the ticket key it holds. Closing a link only takes access away and the list names machine ids alone, so, like the usage capability, it carries no machine, nonce or expiry.
+const LINKS_PREFIX: &str = "linkscap1";
+const LINKS_SCOPE: &[u8] = b"links";
+
+pub fn mint_links(token: &[u8]) -> String {
+    let mac = hmac_sha256(&ticket_key(token), LINKS_SCOPE);
+    format!("{LINKS_PREFIX}.{}", hex::encode(mac))
+}
+
+pub fn verify_links(token: &[u8], bearer: &str) -> bool {
+    bearer.starts_with(LINKS_PREFIX)
+        && crate::http::constant_time_eq(bearer.as_bytes(), mint_links(token).as_bytes())
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: HMAC-SHA256 as RFC 2104 defines it, over the sha2 crate the runner already links, rather than a new dependency for twenty lines. Pinned to RFC 4231's test vectors below.
-fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+pub(crate) fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
     const BLOCK: usize = 64;
     let mut block = [0u8; BLOCK];
     if key.len() > BLOCK {
@@ -71,5 +92,24 @@ mod tests {
         assert_eq!(mint_usage(token.as_bytes()), capability);
         assert!(verify_usage(token.as_bytes(), capability));
         assert!(!verify_usage(b"other", capability));
+    }
+
+    // TEST_SCENARIO: the ticket key is derived in Go and used in TypeScript, and the links capability is derived from it in TypeScript, all held together only by the shared document; the runner derives the same from its token, the capability opens under that token alone, and the usage capability is not it.
+    #[test]
+    fn a_ticket_key_and_links_capability_are_what_the_contract_says() {
+        let path = format!("{}/contract/link-ticket.json", env!("CARGO_MANIFEST_DIR"));
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let token = fixture["token"].as_str().unwrap().as_bytes();
+        let links = fixture["linksCapability"].as_str().unwrap();
+        assert_eq!(
+            hex::encode(ticket_key(token)),
+            fixture["ticketKey"].as_str().unwrap()
+        );
+        assert_eq!(mint_links(token), links);
+        assert!(verify_links(token, links));
+        assert!(!verify_links(b"other", links));
+        assert!(!verify_links(token, &mint_usage(token)));
+        assert!(!verify_usage(token, links));
     }
 }

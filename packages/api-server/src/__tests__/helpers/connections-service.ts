@@ -13,6 +13,7 @@ import type { SecretStore } from "../../modules/secret-store/index.js";
 import type { XactLock } from "../../core/xact-lock.js";
 import type { ProviderModelCatalog } from "../../modules/connections/services/provider-model-catalog.js";
 import type { DamKeyPort } from "../../modules/connections/domain/dam-connection.js";
+import type { GrantCheck } from "../../modules/connections/domain/grant-escalation.js";
 import type {
   McpToolLister,
   McpToolListOutcome,
@@ -50,6 +51,13 @@ export function keyedMutex(): XactLock {
 
 /** UNIT_BOUNDARY_DESCRIPTION: the launching parent of every Agent in a suite with no child Agents: none, so each new grant takes the starting access. */
 export const noConnectionsParent = async (): Promise<string | null> => null;
+
+// TEST_OVERVIEW: the grant check of a suite whose owner acts in person: no Agent has a stored parent, and every host is reached.
+export const ownerGrantCheck = (ownerId = "owner"): GrantCheck => ({
+  principal: { kind: "user", id: ownerId },
+  parentOf: async () => null,
+  reaches: async () => () => true,
+});
 
 export interface FakeMcpToolLister extends McpToolLister {
   calls: { url: string; headers: Record<string, string> }[];
@@ -152,6 +160,7 @@ export function serviceHarness(opts: {
   connectionChildren?: (agentId: string) => Promise<string[]>;
   parentOf?: (agentId: string) => Promise<string | null>;
   launchParentOf?: (agentId: string) => Promise<string | null>;
+  grantCheck?: GrantCheck;
   store?: ConnectionsStore;
   lock?: XactLock;
   brandName: string;
@@ -167,6 +176,9 @@ export function serviceHarness(opts: {
     ownedSourceIds: ReadonlySet<string>,
   ) => Promise<void>;
   fanOutProject?: (agentId: string, connectionIds: string[]) => Promise<void>;
+  fanOutSync?: (
+    input: Parameters<FanOutPort["syncEgressHosts"]>[0],
+  ) => Promise<void>;
   fanOutPublish?: (agentId: string) => Promise<void>;
   fanOutEvent?: (
     agentId: string,
@@ -209,6 +221,7 @@ export function serviceHarness(opts: {
     signedIn: opts.signedIn ?? true,
     parentOf: opts.parentOf ?? noConnectionsParent,
     launchParentOf: opts.launchParentOf ?? noConnectionsParent,
+    grantCheck: opts.grantCheck ?? ownerGrantCheck(opts.ownerId ?? "owner"),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: opts.isOwnedAgent ?? (async () => true),
     ownerId: opts.ownerId ?? "owner",
@@ -377,6 +390,7 @@ export function serviceHarness(opts: {
         syncEgressHosts: async (input) => {
           if (opts.fanOutApply)
             await opts.fanOutApply(input.agentId, input.ownedSourceIds);
+          if (opts.fanOutSync) await opts.fanOutSync(input);
         },
       }),
       runtimeMutator: unused<RuntimeMutator>({

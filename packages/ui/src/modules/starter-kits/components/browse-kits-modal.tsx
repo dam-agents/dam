@@ -1,24 +1,21 @@
-import { useMemo, useState } from "react";
+import type { StarterKitView } from "api-server-api";
+import { useId, useMemo, useRef, useState } from "react";
 
-import { HARNESS_ICONS, HARNESS_ORDER } from "@/components/harness-icons";
 import { DialogBody, DialogHeader, Modal } from "@/components/modal";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 
 import { ListSkeleton } from "../../../components/list-skeleton.js";
 import { useStore } from "../../../store.js";
-import { useCreateDefaultAgent } from "../../agents/hooks/use-create-default-agent.js";
 import { useConnectionTemplates } from "../../connections/api/queries.js";
-import { useStarterKits } from "../api/queries.js";
-import { CATEGORY_LABEL } from "../lib/catalog-cards.js";
-import { KitCard, KitFilterBar, useKitFilter } from "./kit-browser.js";
+import { useFeaturedKits, useStarterKits } from "../api/queries.js";
+import { useKitFilter } from "../hooks/use-kit-filter.js";
+import type { KitSource } from "../lib/catalog-cards.js";
+import { FeaturedKitsBanner } from "./featured-kits-banner.js";
+import { KitFilterBar, KitSourceTabs } from "./kit-browser.js";
+import { KitCard } from "./kit-card.js";
+import { KitCatalogEmpty, KitCategoryGroups } from "./kit-catalog-panel.js";
 import { KitLinkButton, KitLinkDialog } from "./kit-link-import.js";
-
-const DEFAULT_KIT = {
-  name: "The Generalist",
-  text: "One click, no setup. Use it as-is or customize it later by adding connections, channels, schedules, and more.",
-};
 
 export function BrowseKitsModal() {
   const setKitBrowserOpen = useStore((s) => s.setKitBrowserOpen);
@@ -39,26 +36,42 @@ export function BrowseKitsModal() {
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The starter kit catalog: search and the
- * "Import from link" button, category tabs, the Generalist card and one card
- * per kit. The Starter kits page and the
- * Browse starter kits dialog both show it.
+ * "Import from link" button, the install's featured kits while nothing is
+ * searched, a tab for the team's kits and one for the
+ * community's, and the selected tab's kits under category headings. The
+ * Starter kits page and the Browse starter kits dialog both show it, and the
+ * store keeps the selected tab, so the dialog that the kit page's Back opens
+ * shows the tab the kit was picked from.
  */
 export function StarterKitCatalog({ onOpenKit }: { onOpenKit?: () => void }) {
   const navigateToStarterKit = useStore((s) => s.navigateToStarterKit);
-  const defaultAgent = useCreateDefaultAgent();
   const kits = useStarterKits();
+  const featured = useFeaturedKits();
   const templates = useConnectionTemplates();
   const templateById = useMemo(
     () => new Map((templates.data ?? []).map((t) => [t.id, t])),
     [templates.data],
   );
   const all = useMemo(() => kits.data ?? [], [kits.data]);
-  const { query, setQuery, filter, setFilter, shown, tabs } = useKitFilter(all);
-  const showDefault =
-    filter === "all" &&
-    `${DEFAULT_KIT.name} ${DEFAULT_KIT.text}`
-      .toLowerCase()
-      .includes(query.trim().toLowerCase());
+  const source = useStore((s) => s.kitSource);
+  const setSource = useStore((s) => s.setKitSource);
+  const { query, setQuery, matched } = useKitFilter(all);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const seeOther = (other: KitSource) => {
+    setSource(other);
+    searchRef.current?.focus();
+  };
+  const shown = matched[source];
+  const counts = {
+    team: matched.team.length,
+    community: matched.community.length,
+  };
+  const openKit = (kit: StarterKitView) => {
+    onOpenKit?.();
+    navigateToStarterKit(kit.catalog, kit.id);
+  };
+  const panelIdPrefix = useId();
+  const panelId = (kitSource: KitSource) => `${panelIdPrefix}-${kitSource}`;
 
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
   const importFromLink = (
@@ -94,79 +107,46 @@ export function StarterKitCatalog({ onOpenKit }: { onOpenKit?: () => void }) {
           <KitFilterBar
             query={query}
             onQueryChange={setQuery}
-            filter={filter}
-            onFilterChange={setFilter}
-            tabs={tabs}
+            inputRef={searchRef}
             action={importFromLink}
           />
-          {shown.length === 0 && !showDefault ? (
-            <div className="flex flex-wrap items-center gap-2 py-8 text-sm text-muted-foreground">
-              <p>
-                No starter kits
-                {filter !== "all" && ` in ${CATEGORY_LABEL[filter]}`} match
-                &quot;{query}&quot;
-              </p>
-              {filter !== "all" && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setFilter("all")}
-                >
-                  Show all
-                </Button>
-              )}
-            </div>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {showDefault && (
-                <button
-                  type="button"
-                  onClick={() => void defaultAgent.create()}
-                  disabled={!defaultAgent.ready}
-                  data-testid="default-agent-card"
-                  className="flex flex-col gap-2 rounded-lg border border-border bg-card p-4 text-left transition-colors hover:border-foreground/20 disabled:opacity-60"
-                >
-                  <h3 className="text-base font-semibold text-foreground">
-                    {DEFAULT_KIT.name}
-                  </h3>
-                  <p className="flex-1 text-sm text-muted-foreground">
-                    {DEFAULT_KIT.text}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {HARNESS_ORDER.map((harness) => {
-                      const { Icon, label, fg } = HARNESS_ICONS[harness];
-                      return (
-                        <Badge
-                          key={harness}
-                          variant="muted"
-                          size="sm"
-                          className="gap-1.5"
-                        >
-                          <Icon
-                            aria-hidden="true"
-                            className={`size-3.5 ${fg}`}
-                          />
-                          {label}
-                        </Badge>
-                      );
-                    })}
-                  </div>
-                </button>
-              )}
-              {shown.map((kit) => (
-                <KitCard
-                  key={`${kit.catalog}/${kit.id}`}
-                  kit={kit}
-                  templates={templates.data ?? []}
-                  templateById={templateById}
-                  onOpen={() => {
-                    onOpenKit?.();
-                    navigateToStarterKit(kit.catalog, kit.id);
-                  }}
-                />
-              ))}
-            </div>
+          {query.trim() === "" && featured.length > 0 && (
+            <FeaturedKitsBanner kits={featured} onOpen={openKit} />
           )}
+          <KitSourceTabs
+            value={source}
+            onValueChange={setSource}
+            counts={counts}
+            panelId={panelId}
+          />
+          <div
+            role="tabpanel"
+            id={panelId(source)}
+            aria-labelledby={`${panelId(source)}-tab`}
+            className="pt-6"
+          >
+            {shown.length === 0 ? (
+              <KitCatalogEmpty
+                source={source}
+                query={query}
+                counts={counts}
+                onSeeOther={seeOther}
+              />
+            ) : (
+              <KitCategoryGroups
+                kits={shown}
+                renderKit={(kit) => (
+                  <KitCard
+                    key={`${kit.catalog}/${kit.id}`}
+                    kit={kit}
+                    templates={templates.data ?? []}
+                    templateById={templateById}
+                    onOpen={() => openKit(kit)}
+                  />
+                )}
+              />
+            )}
+          </div>
         </>
       )}
       {linkDialogOpen && (

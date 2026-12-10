@@ -13,6 +13,9 @@ function serviceReturning(states: AgentView["state"][]): AgentService {
     deleteAgent: vi.fn(),
     restart: vi.fn(),
     setDisabled: vi.fn(),
+    sleep: vi.fn(),
+    linkTicket: vi.fn(),
+    wake: vi.fn(),
     updateIdentity: vi.fn(),
     unlockedCharacters: vi.fn(),
     get: vi.fn(async () => {

@@ -238,7 +238,7 @@ describe("global commands", () => {
       input({ pendingApprovals: pending, approvalsOpen: true }),
     );
     expect(names).toContain("approvals: deny all");
-    expect(names).toContain("approvals: close panel");
+    expect(names).toContain("notifications: close panel");
   });
 
   // TEST_SCENARIO: while the Get started checklist has tasks left, the palette opens it from its pill, or closes it when open; once every task is done it offers nothing.

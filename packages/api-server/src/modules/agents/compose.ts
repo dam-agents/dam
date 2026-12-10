@@ -1,6 +1,8 @@
 import { getLogger } from "../../core/logger.js";
+import type { RefuseUndecidable } from "../../core/escalation.js";
 import {
   PROVIDER_TEMPLATE_IDS,
+  providerTypeForTemplateId,
   type AgentDefaultProvider,
   type HarnessCatalog,
   type ProviderPresetType,
@@ -31,7 +33,12 @@ import { createAgentEnvRepository } from "./infrastructure/agent-env-repository.
 import { createInheritanceRepository } from "./infrastructure/inheritance-repository.js";
 import { createChildEgressGrantsRepository } from "./infrastructure/child-egress-grants-repository.js";
 import { createAgentEditorsRepository } from "./infrastructure/agent-editors-repository.js";
+import { createAgentParentsRepository } from "./infrastructure/agent-parents-repository.js";
 import { agentResource } from "./domain/agent-resource.js";
+import {
+  parentFactsReader,
+  parentPayerReader,
+} from "./services/parent-facts.js";
 import type { AgentResource, Authenticated } from "api-server-api";
 import {
   createAgentsService,
@@ -83,6 +90,8 @@ type AgentsServiceDeps = Parameters<typeof createAgentsService>[0];
 export interface AgentsInstallSettings {
   defaultHarness: string;
   telemetry: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: the most sub-agents one Agent may hold on this install. */
+  subAgentsMax: number;
 }
 
 export function composeAgentsModule(deps: {
@@ -117,7 +126,10 @@ export function composeAgentsModule(deps: {
   childEgress?: AgentsServiceDeps["childEgress"];
   newAgentDefault?: AgentsServiceDeps["newAgentDefault"];
   startPair?: AgentsServiceDeps["startPair"];
+  copyToolApproval?: AgentsServiceDeps["copyToolApproval"];
   viewer: Authenticated | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: the one check of a write only the owner makes; it refuses an Agent, and a person's API key on a sub-agent. */
+  refuseUndecidable: RefuseUndecidable;
   actor?: string;
   actorKind?: "user" | "system";
   resolveUserEmail: (sub: string) => Promise<string | null>;
@@ -139,6 +151,7 @@ export function composeAgentsModule(deps: {
   return {
     agents: createAgentsService({
       repo,
+      refuseUndecidable: deps.refuseUndecidable,
       agentEnvRepo,
       agentIdleTimeoutMinutes: deps.agentIdleTimeoutMinutes,
       agentDefaultLimits: deps.agentDefaultLimits,
@@ -164,6 +177,7 @@ export function composeAgentsModule(deps: {
       childEgress: deps.childEgress,
       newAgentDefault: deps.newAgentDefault,
       startPair: deps.startPair,
+      copyToolApproval: deps.copyToolApproval,
       listChannelsByOwner: listChannelsByOwner(deps.db, owner),
       listChannelsByAgent: (agentId, agentOwner) =>
         listChannelsByAgent(deps.db, agentOwner)(agentId),
@@ -190,6 +204,8 @@ export function composeAgentsModule(deps: {
       resolveSlackConversationLabels: deps.resolveSlackConversationLabels,
       readSlackLoopGuardDrops: deps.readSlackLoopGuardDrops,
       editors: createAgentEditorsRepository(deps.db),
+      parents: createAgentParentsRepository(deps.db),
+      subAgentsMax: deps.install.subAgentsMax,
       viewer: deps.viewer,
       resolveUserEmail: deps.resolveUserEmail,
     }),
@@ -262,6 +278,7 @@ type ProvisionerConnections = Pick<
   | "ensureDamConnection"
   | "defaultProviderConnections"
   | "listConnections"
+  | "getAgentConnections"
 >;
 
 type ProviderOrderSource = Exclude<AgentDefaultProvider["source"], "profile">;
@@ -375,6 +392,27 @@ export function connectionGrantProvisioner(
         ),
       );
     },
+    async heldBy(agentId) {
+      const { connections: grants } =
+        await connections.getAgentConnections(agentId);
+      return {
+        connectionIds: grants.map((g) => g.connectionId),
+        providers: grants.flatMap((g) => {
+          const type = g.connection
+            ? providerTypeForTemplateId(g.connection.templateId)
+            : null;
+          return type && g.connection?.provider
+            ? [
+                {
+                  connectionId: g.connectionId,
+                  type,
+                  harnesses: g.connection.provider.harnesses,
+                },
+              ]
+            : [];
+        }),
+      };
+    },
   };
 }
 
@@ -386,8 +424,8 @@ export function connectionGrantProvisioner(
  * providers created together all exist before this runs: the default is read
  * as of this connection, and the ones created after it are cut off. An agent
  * whose default holds an older provider was detached on purpose and is left
- * without one, and an Environment never gets one: only its owner grants it a
- * connection, in the app. One agent failing does not keep the provider from
+ * without one, and an Environment or a sub-agent never gets one: only its
+ * owner grants it a connection, by name. One agent failing does not keep the provider from
  * the rest.
  */
 export async function attachProviderToBareAgents(
@@ -399,10 +437,12 @@ export async function attachProviderToBareAgents(
     spec: Pick<InfraAgent["spec"], "harness" | "environmentOf">;
   }[],
   connectionId: string,
+  withParent: (agentIds: readonly string[]) => Promise<ReadonlySet<string>>,
 ): Promise<void> {
   const failed: unknown[] = [];
+  const subAgents = await withParent(agents.map((a) => a.id));
   for (const agent of agents) {
-    if (agent.spec.environmentOf) continue;
+    if (agent.spec.environmentOf || subAgents.has(agent.id)) continue;
     try {
       const { connections: grants } = await connections.getAgentConnections(
         agent.id,
@@ -456,11 +496,69 @@ export function composeAgentResources(deps: {
   repo: AgentsRepository;
 }): (agentId: string) => Promise<AgentResource | null> {
   const editors = createAgentEditorsRepository(deps.db);
+  const parentFacts = parentFactsReader({
+    parents: createAgentParentsRepository(deps.db),
+    repo: deps.repo,
+    editors,
+  });
   return async (agentId) => {
     const infra = await deps.repo.get(agentId);
     if (!infra) return null;
-    return agentResource(infra, await editors.list(agentId));
+    return agentResource(
+      infra,
+      await editors.list(agentId),
+      await parentFacts(infra),
+    );
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the sub-agents of an Agent, by the stored parent relationship, for the enforcement point to let a call across Agents reach them. */
+export function composeSubAgentsOf(
+  db: Db,
+): (parentAgentId: string) => Promise<string[]> {
+  const parents = createAgentParentsRepository(db);
+  return (parentAgentId) => parents.subAgentsOf(parentAgentId);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the Agent a sub-agent's model calls are paid as: its parent, so a parent's spend limit bounds everything its sub-agents spend. Null for an Agent the account holds. */
+export function composeParentPayer(deps: {
+  db: Db;
+  ownerOf: (agentId: string) => Promise<string | null>;
+}): (agentId: string) => Promise<string | null> {
+  return parentPayerReader({
+    parents: createAgentParentsRepository(deps.db),
+    ownerOf: deps.ownerOf,
+  });
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: What goes with a deleted Agent in the table of
+ * parents: every row that names it, as sub-agent or as parent, is forgotten.
+ * It runs on each delete and from the sweep for Agents that went some other
+ * way. It deletes no Agent: the Agents service deletes a parent's sub-agents
+ * before the parent, inside the parent's own account, so a row that names a
+ * parent in another account never deletes anything.
+ */
+export function composeParentRowsCleanup(db: Db): {
+  name: string;
+  listAgentIds: () => Promise<string[]>;
+  cleanup: (agentId: string) => Promise<void>;
+} {
+  const parents = createAgentParentsRepository(db);
+  return {
+    name: "sub-agents",
+    listAgentIds: () => parents.namedAgentIds(),
+    cleanup: (agentId) => parents.forget(agentId),
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: which of some Agents have a stored parent. A path that grants an Agent something by itself, such as a provider just connected, asks it first and grants a sub-agent nothing: a sub-agent holds only what its parent held when it was made, and what the owner grants it by name. */
+export function composeStoredParents(
+  db: Db,
+): (agentIds: readonly string[]) => Promise<ReadonlySet<string>> {
+  const parents = createAgentParentsRepository(db);
+  return async (agentIds) =>
+    new Set((await parents.parentsOf(agentIds)).keys());
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the children whose connections mirror an Agent's, for the connections module to keep them in step, and the cleanup that drops a deleted Agent's inheritance record.
@@ -479,12 +577,23 @@ export function childrenTakingConnections(
   return (parentAgentId) => repo.childrenTakingConnections(parentAgentId);
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from, for `parent` and `subset` alike, or null for an Agent that took none from a parent, for the connections module to copy that parent's tool access onto the child's new grants.
+// UNIT_BOUNDARY_DESCRIPTION: the Agent a child took its connections from, for `parent` and `subset` alike, or the stored parent of a sub-agent, or null for an Agent with neither. The connections module copies that parent's tool access onto the child's new grants, and never lets such a child act as its owner on the platform.
 export function connectionsParentOf(
   db: Db,
 ): (agentId: string) => Promise<string | null> {
   const repo = createInheritanceRepository(db);
-  return (agentId) => repo.connectionsParentOf(agentId);
+  const storedParent = storedParentOf(db);
+  return async (agentId) =>
+    (await repo.connectionsParentOf(agentId)) ?? (await storedParent(agentId));
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, or null for every other Agent. A grant to a sub-agent that is not the owner's, signed in, is held to what this parent holds. The row is not checked against the parent's account here: a parent in another account holds none of this account's Connections, so such a row grants nothing. */
+export function storedParentOf(
+  db: Db,
+): (agentId: string) => Promise<string | null> {
+  const parents = createAgentParentsRepository(db);
+  return async (agentId) =>
+    (await parents.parentsOf([agentId])).get(agentId) ?? null;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the Agent a child was launched from, whatever it took from it, or null for a root Agent, for the egress gate to hold the child to its ancestors' channel limits.

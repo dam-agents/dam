@@ -1,4 +1,5 @@
 // TEST_OVERVIEW: Agent-management API keys can create with a known provider without listing credentials; invalid providers fail before any agent or registry credential is persisted.
+import { refuseUndecidableForSignedInOwner } from "../helpers/escalation.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   type ApiContext,
@@ -29,7 +30,10 @@ import { callerContext, userKeyCaller } from "../helpers/caller-context.js";
 import {
   fakeMcpToolLister,
   noConnectionsParent,
+  ownerGrantCheck,
 } from "../helpers/connections-service.js";
+
+import { memoryParents } from "../helpers/agents-service-stub.js";
 
 type AgentsDeps = Parameters<typeof createAgentsService>[0];
 type ConnectionsDeps = Parameters<typeof createConnectionsService>[0];
@@ -100,6 +104,7 @@ function setup(
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: "owner-1",
+    grantCheck: ownerGrantCheck("owner-1"),
     repo: unused<ConnectionsDeps["repo"]>({
       get: async (id: string, owner: string) =>
         rows.find((c) => c.id === id && c.ownerId === owner) ?? null,
@@ -195,6 +200,7 @@ function setup(
   const save = vi.fn(async (_agentId: string, _pair: unknown) => {});
   const caller = userKeyCaller(["agents:manage"]);
   const agents = createAgentsService({
+    refuseUndecidable: refuseUndecidableForSignedInOwner(),
     defaultHarness: "claude-code",
     owner: "owner-1",
     actor: "owner-1",
@@ -227,6 +233,7 @@ function setup(
       platformConnection: async () => null,
       accounts: async () => [],
       providerHarnesses,
+      heldBy: async () => ({ connectionIds: [], providers: [] }),
     },
     newAgentDefault,
     startPair: { pick, check, save },
@@ -243,6 +250,8 @@ function setup(
     findSlackBindings: async () => [],
     onboardingChecklists: { readMany: async () => new Map() },
     editors: unused<AgentsDeps["editors"]>(),
+    parents: memoryParents(),
+    subAgentsMax: 10,
     viewer: caller,
     resolveUserEmail: async () => null,
   });
@@ -961,6 +970,7 @@ describe("attachProviderToBareAgents", () => {
       bare: [],
       held: [owned[0]!.id],
       environment: [],
+      "sub-agent": [],
     };
     const granted: string[] = [];
     const deps = {
@@ -982,12 +992,14 @@ describe("attachProviderToBareAgents", () => {
       { id: "bare", spec: {} },
       { id: "held", spec: {} },
       { id: "environment", spec: { environmentOf: "bare" } },
+      { id: "sub-agent", spec: {} },
     ];
     await attachProviderToBareAgents(
       deps,
       { harnesses: [] },
       agents,
       connectionId,
+      async (ids) => new Set(ids.filter((id) => id === "sub-agent")),
     );
     return granted;
   };
@@ -996,8 +1008,9 @@ describe("attachProviderToBareAgents", () => {
   /** TEST_SCENARIO: A user's first agent is created before they connect a
    * provider, so it holds none. Connecting one gives it to that agent, so its
    * first message has a model key; an agent that already holds a provider is
-   * left as it is, and an Environment, which holds none either, never gets
-   * the owner's provider. */
+   * left as it is, and an Environment or a sub-agent, which holds none
+   * either, never gets the owner's provider: a sub-agent holds only what its
+   * parent held when it was made, or what its owner grants it by name. */
   it("gives the owner's first provider to agents that hold none", async () => {
     expect(await attach([old], "old")).toEqual(["bare"]);
   });

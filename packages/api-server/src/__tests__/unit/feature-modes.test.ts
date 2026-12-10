@@ -29,6 +29,7 @@ describe("feature modes", () => {
         "one-time-tasks": "user",
         "security-check": "user",
         "nav-tree": "user",
+        "restricted-agents": "user",
         "slack-owner-requests": "user",
       },
     });
@@ -57,6 +58,7 @@ describe("feature modes", () => {
         "one-time-tasks": "user",
         "security-check": "user",
         "nav-tree": "user",
+        "restricted-agents": "user",
         "slack-owner-requests": "user",
       },
     });

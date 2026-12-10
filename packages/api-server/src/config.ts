@@ -389,6 +389,7 @@ const configSchema = z.object({
     .nullable()
     .default(null),
   environmentsMaxPerAgent: z.coerce.number().int().positive().default(5),
+  subAgentsMaxPerAgent: z.coerce.number().int().positive().default(10),
   environmentExpiryMaxDays: z.coerce.number().int().positive().default(30),
   environmentIdleTimeoutMinutes: z.number().int().positive(),
   environmentIdleTimeoutMaxMinutes: z.number().int().positive(),
@@ -410,6 +411,7 @@ const configSchema = z.object({
     .nullable()
     .default(null),
   starterKitsCatalogs: z.string().default(""),
+  starterKitsFeatured: z.string().default(""),
   githubEnterpriseHost: z.string().default(""),
   githubEnterpriseToken: z.string().default(""),
   maxImportBundleBytes: z.coerce
@@ -501,6 +503,7 @@ export function agentsInstallSettings(config: Config) {
       (h) => h.telemetryEnv.length > 0,
     ),
     agentDefaultStorageSize: config.agentDefaultStorageSize,
+    subAgentsMax: config.subAgentsMaxPerAgent,
   };
 }
 
@@ -630,6 +633,7 @@ export function loadConfig(): Config {
     onceScheduleAgentMaxPerHour: process.env.ONCE_SCHEDULE_AGENT_MAX_PER_HOUR,
     environmentsUrl: process.env.ENVIRONMENTS_URL || null,
     environmentsMaxPerAgent: process.env.ENVIRONMENTS_MAX_PER_AGENT,
+    subAgentsMaxPerAgent: process.env.SUB_AGENTS_MAX_PER_AGENT,
     environmentExpiryMaxDays: process.env.ENVIRONMENT_EXPIRY_MAX_DAYS,
     environmentIdleTimeoutMinutes: durationToMinutesStrict(
       process.env.ENVIRONMENT_IDLE_TIMEOUT ?? "60m",
@@ -648,6 +652,7 @@ export function loadConfig(): Config {
     webSearchPricePerSearch: process.env.WEB_SEARCH_PRICE_PER_SEARCH,
     spendDefaultUserCeilingMicros: process.env.SPEND_DEFAULT_USER_CEILING_USD,
     starterKitsCatalogs: process.env.STARTER_KITS_CATALOGS,
+    starterKitsFeatured: process.env.STARTER_KITS_FEATURED,
     githubEnterpriseHost: process.env.GITHUB_ENTERPRISE_HOST,
     githubEnterpriseToken: process.env.GITHUB_ENTERPRISE_TOKEN,
     maxImportBundleBytes: process.env.MAX_IMPORT_BUNDLE_BYTES,

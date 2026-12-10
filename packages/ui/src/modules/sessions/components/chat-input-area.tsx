@@ -31,7 +31,7 @@ export function ChatInputArea(
   const agentId = useStore((s) => s.selectedAgent);
   const sessionId = useStore((s) => s.sessionId);
   const questions = useOwnerQuestionQueue(agentId, sessionId);
-  /* UNIT_BOUNDARY_DESCRIPTION: a waiting network approval shows above the message box only with the chat-network-approvals feature on; without it, it waits in the approvals list and the notifications alone, as before the feature. */
+  /* UNIT_BOUNDARY_DESCRIPTION: a waiting network approval shows above the message box only with the chat-network-approvals feature on; without it, it waits in Notifications, behind the bell, as before the feature. */
   const chatApprovals = useFeatures().data?.["chat-network-approvals"] ?? false;
 
   const appendVerdict = useCallback(

@@ -1,12 +1,12 @@
 # Home feed
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 Home answers one question: what has happened since you last looked, and what still needs you.
 It is the first surface a user sees, and the only one that spans every Agent they own, including the ones that are asleep.
 Two surfaces read it.
 The [sidebar](sidebar.md) lists the Sessions of every Agent.
-The **approvals bell** lists what waits on the user's decision, and opens Approvals as a drawer over the page.
+The **bell** lists what waits on the user's decision, and opens the **Notifications** drawer over the page.
 
 ## How it works
 

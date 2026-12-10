@@ -4,7 +4,7 @@ import type { Connection, GrantToolAccess, ToolMode } from "api-server-api";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
 import type { MatchedEgressRule } from "../../modules/approvals/services/ext-authz-gate.js";
 import { createToolAccessGate } from "../../modules/approvals/services/tool-access-gate.js";
-import type { ModelCallBody } from "../../modules/approvals/services/web-search-gate.js";
+import type { GatewayBody } from "../../modules/approvals/domain/check-body.js";
 import {
   heldToolAccess,
   toolAccessFor,
@@ -85,7 +85,7 @@ function grantOf(
   return { connection, toolAccess: opts.access ?? null, channels: null };
 }
 
-function bodyOf(value: unknown): ModelCallBody {
+function bodyOf(value: unknown): GatewayBody {
   return {
     sent: true,
     partial: false,
@@ -185,7 +185,7 @@ function world(
     toolCallLabels: opts.labels ?? noToolCallLabels,
   });
   const send = (
-    body: ModelCallBody | undefined,
+    body: GatewayBody | undefined,
     opts: {
       agentId?: string;
       connectionId?: string | null;
@@ -380,7 +380,7 @@ describe("a grant that follows a read-only Connection at the gate", () => {
     expect(
       refusalOf(
         await send(
-          { ...bodyOf(toolCall("notes_read")), partial: true } as ModelCallBody,
+          { ...bodyOf(toolCall("notes_read")), partial: true } as GatewayBody,
           named,
         ),
       ).status,

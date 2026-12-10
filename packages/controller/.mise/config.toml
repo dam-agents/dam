@@ -22,10 +22,11 @@ set -euo pipefail
 # The api-server owns the tables, so its own reconcile makes the grants the
 # controller is checked against. It leaves the role behind for this run.
 (cd "{{env.PLATFORM_REPO_ROOT}}/packages/api-server" && \
+  TEST_DATABASE_SERVER_URL= \
   CONTROL_GRANTS_KEEP_ROLE=1 \
   CONTROL_GRANTS_DATABASE_URL="$AGENT_STORE_DATABASE_URL" \
   CONTROL_GRANTS_ADMIN_DATABASE_URL="$AGENT_STORE_ADMIN_DATABASE_URL" \
-  pnpm exec tsx scripts/control-grants-check.ts >/dev/null)
+  pnpm exec vitest run --config vitest.db.config.ts src/__tests__/db/control-grants.test.ts)
 AGENT_STORE_DATABASE_URL="$AGENT_STORE_DATABASE_URL" \
 AGENT_STORE_CONTROLLER_URL="$AGENT_STORE_CONTROLLER_URL" \
   go test ./pkg/store/ -run TestPostgres -count=1 "$@"

@@ -290,9 +290,6 @@ function AgentSessionList({
         })}
       onRename={() => sessionActions.rename(s)}
       onDelete={() => void sessionActions.delete(s)}
-      {...(s.mode !== SessionMode.Terminal && {
-        onReloadHistory: () => sessionActions.reloadHistory(s),
-      })}
       {...(sessionActions.exportTimeline && {
         onExportTimeline: () => sessionActions.exportTimeline?.(s),
       })}

@@ -53,8 +53,8 @@ export function apiAgents(world: World): AgentsDriver {
         person.api.agents.restart.mutate({ id: world.agent(name).id }),
       );
     },
-    async makeFromGeneralist() {
-      test.skip(true, "the Generalist starter kit is a card of the web UI");
+    async makeGeneralAgent() {
+      test.skip(true, "a general agent is made from the web UI's sidebar");
     },
     async make(person, name) {
       const made = await person.api.agents.create.mutate({
@@ -68,6 +68,46 @@ export function apiAgents(world: World): AgentsDriver {
       });
       world.made.push({ kind: "agent", owner: person.persona, id: made.id });
       world.note({ step: "agent made", name: made.name, id: made.id });
+    },
+    async makeSubAgent(person, name, parent) {
+      const made = await person.api.agents.createSubAgent.mutate({
+        parentId: world.agent(parent).id,
+        name: world.unique(name),
+      });
+      world.agents.set(name, {
+        owner: world.agent(parent).owner,
+        name: made.name,
+        id: made.id,
+      });
+      world.made.push({
+        kind: "agent",
+        owner: world.agent(parent).owner,
+        id: made.id,
+      });
+      world.note({ step: "sub-agent made", name: made.name, id: made.id });
+    },
+    async makeRestricted(person, alias) {
+      const made = await person.api.agents.create.mutate({
+        name: world.unique(alias),
+        templateId: mockTemplateId,
+        restricted: true,
+      });
+      world.agents.set(alias, {
+        owner: person.persona,
+        name: made.name,
+        id: made.id,
+      });
+      world.made.push({ kind: "agent", owner: person.persona, id: made.id });
+      world.note({ step: "restricted agent made", id: made.id });
+    },
+    async expectRestricted(person, name) {
+      const agent = await person.api.agents.get.query({
+        id: world.agent(name).id,
+      });
+      expect(agent.restricted).toBe(true);
+    },
+    async expectNoRestrictedOffer() {
+      test.skip(true, "the offer of a restricted agent is the web UI's");
     },
     async expectProvider(person, agentName, templateId) {
       const { connections } =

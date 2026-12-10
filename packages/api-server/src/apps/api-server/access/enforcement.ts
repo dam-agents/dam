@@ -3,6 +3,7 @@ import {
   accountOfUser,
   authorize,
   denialError,
+  rolesOn,
   type AccountResource,
   type AgentRef,
   type AgentResource,
@@ -24,10 +25,13 @@ import { securityLog } from "../../../core/security-log.js";
  * and file proxy asks it before any service of the request exists: it finds
  * the resources the call names, asks the one access decision for the
  * permission on each, records the decision, and answers what the request is
- * allowed, or throws the denial. A call that names a record that does not
- * exist, one the caller holds no role on, or records of two accounts is told
+ * allowed, or throws the denial. Making, renaming and deleting an Agent are
+ * decided on what holds it, never on the Agent. A call that names a record
+ * that does not exist, one the caller holds no role on, or records of two accounts is told
  * "not found", the same answer for each, so a denial never shows that
- * someone else's record is there. A request reaches every Agent of the
+ * someone else's record is there. One refusal is plain instead: a caller
+ * that holds a role on an Agent, and none on what holds it, is told it may
+ * not rename or delete that Agent, which it already sees. A request reaches every Agent of the
  * account it acts in only through the owner's role on it; through any other
  * role it reaches only the Agents it named.
  */
@@ -55,26 +59,62 @@ const INSTALL: Resource = { kind: "install" };
 export function createEnforcement(deps: {
   resourcesOf: (ref: AgentRef) => Promise<readonly Resource[] | null>;
   agentResource: (agentId: string) => Promise<AgentResource | null>;
+  subAgentsOf: (agentId: string) => Promise<readonly string[]>;
 }): Enforcement {
-  /* UNIT_BOUNDARY_DESCRIPTION: what a call across Agents names: for a user, their account; for an Agent, itself. Sub-agents join this list once a stored relationship names them. */
+  /* UNIT_BOUNDARY_DESCRIPTION: what a call across Agents names: for a user, their account; for an Agent, itself, and each of its sub-agents the same decision allows the permission on. The Agent itself is decided like any resource, so a permission it lacks on itself denies the call. A sub-agent it lacks the permission on is left out, since such a call asks for whatever the caller reaches: an Agent that makes a sub-agent keeps every call it could make before. */
   const acrossAgents = async (
-    principal: Principal,
+    caller: Authenticated,
+    permission: Permission,
   ): Promise<readonly Resource[] | null> => {
+    const { principal } = caller;
     if (principal.kind === "user") return [ownAccountOf(principal)];
     const itself = await deps.agentResource(principal.id);
-    return itself === null ? null : [itself];
+    if (itself === null) return null;
+    const subAgents = await Promise.all(
+      (await deps.subAgentsOf(principal.id)).map(deps.agentResource),
+    );
+    return [
+      itself,
+      ...subAgents.filter(
+        (agent) =>
+          agent !== null && authorize(caller, permission, agent).allowed,
+      ),
+    ] as readonly Resource[];
+  };
+
+  /* UNIT_BOUNDARY_DESCRIPTION: what holds an Agent: its parent, for a sub-agent, else its account. Renaming and deleting an Agent are decided here, so an Agent is never decided on itself for them. The parent is the one the Agent's own resource names, which counts only while it exists inside the Agent's account: a sub-agent whose parent is gone is held by its account, where only its owner has a role. A parent that goes between the two reads answers nothing. */
+  const holderOf = async (
+    agentId: string,
+  ): Promise<readonly Resource[] | null> => {
+    const agent = await deps.agentResource(agentId);
+    if (agent === null) return null;
+    if (agent.parent === null) return [agent.account];
+    const parent = await deps.agentResource(agent.parent);
+    return parent === null || parent.account.id !== agent.account.id
+      ? null
+      : [parent];
   };
 
   const named = (
-    principal: Principal,
+    caller: Authenticated,
+    permission: Permission,
     target: Target,
   ): Promise<readonly Resource[] | null> =>
     match(target)
       .with({ on: "install" }, () => Promise.resolve([INSTALL]))
-      .with({ on: "account" }, () => Promise.resolve([ownAccountOf(principal)]))
-      .with({ on: "agents" }, () => acrossAgents(principal))
+      .with({ on: "account" }, () =>
+        Promise.resolve([ownAccountOf(caller.principal)]),
+      )
+      .with({ on: "agents" }, () => acrossAgents(caller, permission))
       .with({ on: "agent" }, ({ agent }) => deps.resourcesOf(agent))
+      .with({ on: "holder" }, ({ agentId }) => holderOf(agentId))
       .exhaustive();
+
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the caller holds some role on an Agent, and so already knows it is there. */
+  const sees = async (caller: Authenticated, agentId: string) => {
+    const agent = await deps.agentResource(agentId);
+    return agent !== null && rolesOn(caller.principal, agent).length > 0;
+  };
 
   const permissionsOn: PermissionsOn = async (caller, agentId, among) => {
     const agent = await deps.agentResource(agentId);
@@ -83,7 +123,7 @@ export function createEnforcement(deps: {
   };
 
   const decide: Decide = async (caller, permission, target, call) => {
-    const resources = await named(caller.principal, target);
+    const resources = await named(caller, permission, target);
     const decided = (resources ?? []).map((resource) => ({
       resource,
       decision: authorize(caller, permission, resource),
@@ -94,12 +134,19 @@ export function createEnforcement(deps: {
     };
     const [first] = decided;
     if (first === undefined) return notFound("missing");
-    if (target.on === "agent") {
-      if (!holdsRoleOnEach(decided)) return notFound("noRole");
+    if (target.on === "agent" || target.on === "holder") {
+      if (!holdsRoleOnEach(decided)) {
+        if (target.on === "holder" && (await sees(caller, target.agentId)))
+          return refusedByHolder(caller, permission, call, first.decision);
+        return notFound("noRole");
+      }
       if (!inOneAccount(caller.principal, decided))
         return notFound("twoAccounts");
     }
-    return allowedOrThrown(caller, permission, call, first, decided);
+    const access = allowedOrThrown(caller, permission, call, first, decided);
+    return target.on === "holder"
+      ? reachingHeld(access, target.agentId)
+      : access;
   };
 
   return { decide, permissionsOn };
@@ -108,6 +155,27 @@ export function createEnforcement(deps: {
 interface Decided {
   resource: Resource;
   decision: Decision;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a call decided on what holds an Agent acts on the Agent it named, so the request reaches that Agent too, beside its holder. */
+function reachingHeld(access: RequestAccess, agentId: string): RequestAccess {
+  return access.agents === "*" || access.agents.includes(agentId)
+    ? access
+    : { ...access, agents: [...access.agents, agentId] };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the refusal for a caller that holds a role on the Agent it named and none on what holds it: an Agent asked to rename or delete itself, or an editor asked to delete the Agent they edit. It is refused in plain words, since "not found" would hide nothing from a caller that sees the Agent, and would read as "already deleted". The record names the holder the caller has no role on. */
+function refusedByHolder(
+  caller: Authenticated,
+  permission: Permission,
+  call: Call,
+  onHolder: Decision,
+): never {
+  if (!onHolder.allowed) record(caller, call, { denial: onHolder.denial });
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message: `"${permission}" on this agent belongs to what holds it: its parent, or its owner.`,
+  });
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: why a call was told "not found": nothing it named exists, the caller holds no role on a record it named, or the records it named are in two accounts. The caller reads the same answer for each; only the security record tells them apart. */

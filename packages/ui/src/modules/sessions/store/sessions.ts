@@ -85,6 +85,7 @@ export interface SessionsSlice {
   messages: Message[];
   runStarts: string[];
   lastOutputAt: string | null;
+  turnRunning: boolean;
   attribution: SessionAttribution;
   continuedFrom: PlatformContinuedFrom | null;
   queuedPrompts: QueuedPrompt[];
@@ -92,7 +93,6 @@ export interface SessionsSlice {
   harnessForks: boolean;
   sessionSteering: SessionSteering | null;
   rewriting: Rewriting | null;
-  historyReloadRequest: { sessionId: string; seq: number } | null;
   rewritePending: PendingRewrite | null;
   nextSessionPair: Record<string, SessionPair>;
   sessionError: SessionError | null;
@@ -119,6 +119,7 @@ export interface SessionsSlice {
   setMessages: (updater: Message[] | ((prev: Message[]) => Message[])) => void;
   setRunStarts: (list: string[]) => void;
   setLastOutputAt: (at: string | null) => void;
+  setTurnRunning: (running: boolean) => void;
   setAttribution: (attribution: SessionAttribution) => void;
   addSender: (entry: PlatformSenderEntry) => void;
   addVerdict: (verdict: PlatformVerdict) => void;
@@ -129,7 +130,6 @@ export interface SessionsSlice {
   setHarnessForks: (forks: boolean) => void;
   setSessionSteering: (steering: SessionSteering | null) => void;
   setRewriting: (rewriting: Rewriting | null) => void;
-  requestHistoryReload: (sessionId: string) => void;
   setRewritePending: (pending: PendingRewrite | null) => void;
   addRunStart: (at: string) => void;
   setNextSessionPair: (agentId: string, pair: SessionPair) => void;
@@ -216,6 +216,7 @@ export const createSessionsSlice: StateCreator<
     sessionId: null,
     runStarts: [],
     lastOutputAt: null,
+    turnRunning: false,
     attribution: NO_ATTRIBUTION,
     continuedFrom: null,
     queuedPrompts: [],
@@ -223,7 +224,6 @@ export const createSessionsSlice: StateCreator<
     harnessForks: false,
     sessionSteering: null,
     rewriting: null,
-    historyReloadRequest: null,
     rewritePending: null,
     nextSessionPair: {},
     sessionMode: null,
@@ -271,6 +271,7 @@ export const createSessionsSlice: StateCreator<
       })),
     setRunStarts: (list) => set({ runStarts: list }),
     setLastOutputAt: (at) => set({ lastOutputAt: at }),
+    setTurnRunning: (running) => set({ turnRunning: running }),
     setAttribution: (attribution) => set({ attribution }),
     addSender: (entry) =>
       set((s) => ({
@@ -300,13 +301,6 @@ export const createSessionsSlice: StateCreator<
     setHarnessForks: (forks) => set({ harnessForks: forks }),
     setSessionSteering: (steering) => set({ sessionSteering: steering }),
     setRewriting: (rewriting) => set({ rewriting }),
-    requestHistoryReload: (sessionId) =>
-      set((state) => ({
-        historyReloadRequest: {
-          sessionId,
-          seq: (state.historyReloadRequest?.seq ?? 0) + 1,
-        },
-      })),
     setRewritePending: (pending) => set({ rewritePending: pending }),
     setNextSessionPair: (agentId, pair) =>
       set((state) => ({
@@ -407,6 +401,7 @@ export const createSessionsSlice: StateCreator<
         messages: [],
         runStarts: [],
         lastOutputAt: null,
+        turnRunning: false,
         attribution: NO_ATTRIBUTION,
         continuedFrom: null,
         queuedPrompts: [],

@@ -29,6 +29,7 @@ export const starterKitCategorySchema = z.enum([
   "software",
   "productivity",
   "research",
+  "other",
 ]);
 
 export const starterKitConnectionRequirementSchema = z.object({
@@ -276,6 +277,7 @@ export const starterKitApplyInputSchema = z
     name: agentNameSchema,
     avatar: avatarSchema.optional(),
     templateId: z.string().min(1).optional(),
+    restricted: z.boolean().optional(),
   })
   .refine(namesItsLink, NAMES_ITS_LINK);
 

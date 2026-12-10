@@ -119,7 +119,13 @@ interface Setup {
     name: string,
     kind:
       | { host: string; variable?: boolean; key?: string; envName?: string }
-      | { provider: "openai" },
+      | {
+          provider: "openai" | "anthropic";
+          /** UNIT_BOUNDARY_DESCRIPTION: the host the provider's calls go to instead of the provider's own; the key is then unique to the run, and a grant waits until the agent's gateway puts it on a request to that host. */
+          host?: string;
+        }
+      /** UNIT_BOUNDARY_DESCRIPTION: an MCP server on the host, reached with a key unique to the run, so its grants carry tool access. Nothing serves it: the examples read the tool access a grant stores, and call no tool. */
+      | { mcpServer: string },
   ): Promise<void>;
   allowAll(persona: Persona, host: string, agent: string): Promise<void>;
   rule(
@@ -129,9 +135,29 @@ interface Setup {
     verdict: "allow" | "deny",
   ): Promise<void>;
   hold(agent: string, url: string, times: number): Promise<void>;
-  flag(persona: Persona, feature: "chat-network-approvals"): Promise<void>;
+  flag(
+    persona: Persona,
+    feature: "chat-network-approvals" | "restricted-agents",
+    enabled?: boolean,
+  ): Promise<void>;
   grant(persona: Persona, connection: string, agent: string): Promise<void>;
-  agent(persona: Persona, name: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a new agent of its own, never a warm one, so nothing an earlier example did with it counts, such as its spend that day. A running one is waited for, as a running sub-agent is. */
+  agent(
+    persona: Persona,
+    name: string,
+    state?: { running: boolean },
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a sub-agent its owner makes under an agent of the example, through the one call that makes sub-agents. A running one is waited for, since an example that scripts it or writes to it needs its machine up. */
+  subAgent(
+    parent: string,
+    name: string,
+    state?: { running: boolean; answer?: string },
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the command a running agent of the example runs on every turn from now on, as `runningAgent` sets it for an agent it takes; a function of the agent's own id when the command names the agent itself. */
+  script(
+    agent: string,
+    shell: string | ((self: string) => string),
+  ): Promise<void>;
   sleep(agent: string): Promise<void>;
   knowledgeBase(persona: Persona, name: string, folder: string): Promise<void>;
   freshBrowser(agent: string): Promise<void>;
@@ -150,6 +176,50 @@ interface Setup {
       requiresNaming?: boolean;
     },
   ): Promise<void>;
+}
+
+/** UNIT_BOUNDARY_DESCRIPTION: what the platform is asked to make for a connection of an example, the host its requests go to, and the secret a grant waits to see the agent's gateway put on them, where the example's kind has one: a custom-header connection made with a key of its own, and a provider moved to another host. */
+function connectionInput(
+  world: World,
+  name: string,
+  kind: Parameters<Setup["connection"]>[2],
+) {
+  if ("mcpServer" in kind)
+    return {
+      input: {
+        templateId: "custom-mcp-none",
+        name: world.unique(name),
+        authKind: "none" as const,
+        url: `https://${kind.mcpServer}/mcp`,
+        headerName: "x-api-key",
+        value: world.unique("acceptance-mcp-key"),
+      },
+      host: kind.mcpServer,
+      secret: undefined,
+    };
+  if ("provider" in kind) {
+    const value =
+      kind.host === undefined
+        ? "sk-acceptance-second-key"
+        : world.unique(`sk-acceptance-${kind.provider}`);
+    return {
+      input: {
+        templateId: kind.provider,
+        name: world.unique(name),
+        authKind: "header" as const,
+        value,
+        ...(kind.host === undefined ? {} : { host: kind.host }),
+      },
+      host: kind.host,
+      secret: kind.host === undefined ? undefined : value,
+    };
+  }
+  const input = customHeader(world, name, kind.host, kind);
+  return {
+    input,
+    host: input.host,
+    secret: kind.key === undefined ? undefined : input.value,
+  };
 }
 
 /** UNIT_BOUNDARY_DESCRIPTION: the fields of an agent's view that explain why the platform has not brought it up, the empty ones left out, so a failed wake names its cause and not only the state it stayed in. */
@@ -344,27 +414,15 @@ export const test = base.extend<
       connection: async (persona, name, kind) => {
         const owner = await cast.person(persona);
         const unique = world.unique(name);
-        const input =
-          "host" in kind
-            ? customHeader(world, name, kind.host, kind)
-            : undefined;
-        const made =
-          input !== undefined
-            ? await owner.api.connections.create.mutate(input)
-            : await owner.api.connections.create.mutate({
-                templateId: "openai",
-                name: unique,
-                authKind: "header",
-                value: "sk-acceptance-second-key",
-              });
+        const { input, host, secret } = connectionInput(world, name, kind);
+        const made = await owner.api.connections.create.mutate(input);
         world.connections.set(name, {
           owner: persona,
           name: unique,
           id: made.id,
-          host: input?.host,
-          secret:
-            "key" in kind && kind.key !== undefined ? input?.value : undefined,
-          envName: input?.envName,
+          host,
+          secret,
+          envName: "envName" in input ? input.envName : undefined,
         });
         world.made.push({ kind: "connection", owner: persona, id: made.id });
         world.note({
@@ -412,8 +470,7 @@ export const test = base.extend<
           )
           .toContain(connectionId);
         const { host, secret, envName } = world.connection(connection);
-        if (host === undefined || secret === undefined || envName === undefined)
-          return;
+        if (host === undefined || secret === undefined) return;
         const placeholder = connectionEgressPlaceholder(connectionId);
         await expect
           .poll(
@@ -434,6 +491,7 @@ export const test = base.extend<
             },
           )
           .toContain(secret);
+        if (envName === undefined) return;
         await expect
           .poll(
             async () => {
@@ -491,7 +549,7 @@ export const test = base.extend<
           .not.toBe(0);
         world.note({ step: "egress allowed", host, agent, rule: rule.id });
       },
-      agent: async (persona, name) => {
+      agent: async (persona, name, { running } = { running: false }) => {
         const owner = await cast.person(persona);
         const made = await owner.api.agents.create.mutate({
           name: world.unique(name),
@@ -509,6 +567,66 @@ export const test = base.extend<
           name: made.name,
           id: made.id,
         });
+        if (!running) return;
+        const why = await untilRunning(owner, made.id, makeRoomFor(made.id));
+        if (why)
+          throw new Error(
+            `the agent ${made.name} did not start; the platform says ${JSON.stringify(why)}`,
+          );
+      },
+      subAgent: async (
+        parent,
+        name,
+        { running, answer } = { running: false },
+      ) => {
+        const above = world.agent(parent);
+        const owner = await cast.person(above.owner);
+        const made = await owner.api.agents.createSubAgent.mutate({
+          parentId: above.id,
+          name: world.unique(name),
+        });
+        world.agents.set(name, {
+          owner: above.owner,
+          name: made.name,
+          id: made.id,
+        });
+        world.made.push({ kind: "agent", owner: above.owner, id: made.id });
+        world.note({
+          step: "sub-agent made",
+          parent: above.name,
+          name: made.name,
+          id: made.id,
+        });
+        if (!running) return;
+        const why = await untilRunning(owner, made.id, makeRoomFor(made.id));
+        if (why)
+          throw new Error(
+            `the sub-agent ${made.name} did not start; the platform says ${JSON.stringify(why)}`,
+          );
+        if (answer !== undefined)
+          await setAndVerifyEnv(
+            world,
+            owner,
+            made.id,
+            new Map([[mockReplyEnv, world.unique(answer)]]),
+            name,
+          );
+      },
+      script: async (agent, shell) => {
+        const record = world.agent(agent);
+        const owner = await cast.person(record.owner);
+        await setAndVerifyEnv(
+          world,
+          owner,
+          record.id,
+          new Map([
+            [
+              mockShellEnv,
+              typeof shell === "function" ? shell(record.id) : shell,
+            ],
+          ]),
+          agent,
+        );
       },
       session: async (persona, agent, text) => {
         const owner = await cast.person(persona);
@@ -760,12 +878,13 @@ export const test = base.extend<
             await owner.api.approvals.dismiss.mutate({ id: a.id });
         });
       },
-      flag: async (persona, feature) => {
+      flag: async (persona, feature, enabled = true) => {
         const owner = await cast.person(persona);
-        await owner.api.features.setFlag.mutate({ feature, enabled: true });
-        world.undo.push(() =>
-          owner.api.features.setFlag.mutate({ feature, enabled: false }),
-        );
+        await owner.api.features.setFlag.mutate({ feature, enabled });
+        if (enabled)
+          world.undo.push(() =>
+            owner.api.features.setFlag.mutate({ feature, enabled: false }),
+          );
       },
       runningAgent: async (
         persona,
@@ -821,9 +940,15 @@ export const test = base.extend<
         );
         await setAndVerifyEnv(world, owner, id, wanted);
         world.agents.set(name, { owner: persona, name: unique, id });
+        // UNIT_BOUNDARY_DESCRIPTION: a warm agent goes on to the next example, so every approval of any kind that still waits on it when this one ends is dismissed: a card left behind would show under the next example's name for the agent.
         world.undo.unshift(async () => {
-          for (const a of await waitingApprovals(owner, id))
-            await owner.api.approvals.dismiss.mutate({ id: a.id });
+          const ids = (
+            await owner.api.approvals.listForInstance.query({ agentId: id })
+          )
+            .filter((a) => a.status === "pending")
+            .map((a) => a.id);
+          if (ids.length > 0)
+            await owner.api.approvals.dismissMany.mutate({ ids });
         });
         if (requiresNaming !== undefined) {
           await owner.api.agents.setCredentialInjection.mutate({

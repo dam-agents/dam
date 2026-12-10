@@ -99,6 +99,34 @@
       "when": 1796811680145,
       "tag": "0013_artifact_page_data",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796816700502,
+      "tag": "0014_sub_agent_parents",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796909563398,
+      "tag": "0015_agent_restricted",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796911199167,
+      "tag": "0016_keys_availability",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796911322417,
+      "tag": "0017_forget_withdrawn_connection_rules",
+      "breakpoints": true
     }
   ]
 }

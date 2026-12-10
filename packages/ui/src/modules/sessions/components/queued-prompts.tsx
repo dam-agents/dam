@@ -14,7 +14,7 @@ import { emitToast } from "../../../lib/toast.js";
 import { useStore } from "../../../store.js";
 import type { Message } from "../../../types.js";
 import { extractErrorMessage, isNotQueuedError } from "../../acp/errors.js";
-import { partsOf } from "../../acp/session-projection.js";
+import { isQueuedSend, partsOf } from "../../acp/session-projection.js";
 import {
   removeQueuedPrompt,
   steerQueuedPrompt,
@@ -71,6 +71,30 @@ function pendingMessage(message: Message): Message {
     streaming: false,
     queued: true,
   };
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: A prompt with nothing ahead of it waits only for
+ * the agent to start it, so it is drawn as the sender saw it when sending: a
+ * sent message, with nothing to edit or send now.
+ */
+function StartingPrompt({
+  message,
+  onFileClick,
+}: {
+  message: Message;
+  onFileClick: (path: string) => void;
+}) {
+  return (
+    <ChatMessage
+      message={message}
+      isLast={false}
+      hasPendingPermission={false}
+      onRetry={noop}
+      onFileClick={onFileClick}
+      onDelete={noop}
+    />
+  );
 }
 
 function QueuedPromptItem({
@@ -231,20 +255,35 @@ export function QueuedPrompts({
   const items = useStore((s) => s.queuedPrompts);
   const messages = useStore((s) => s.messages);
   const listed = new Set(items.flatMap((item) => item.promptId ?? []));
+  const inConversation = new Set(
+    messages.filter((m) => !isQueuedSend(m)).map((m) => m.id),
+  );
   const pending = messages.filter(
     (m) => m.role === "user" && m.queued === true && !listed.has(m.id),
   );
   return [
     ...items
-      .filter((item) => item.starting !== true)
-      .map((item, i) => (
-        <QueuedPromptItem
-          key={item.promptId ?? `queued-${String(i)}`}
-          item={item}
-          message={queuedMessage(item, i)}
-          onFileClick={onFileClick}
-        />
-      )),
+      .filter(
+        (item) =>
+          item.starting !== true ||
+          (item.promptId !== null && !inConversation.has(item.promptId)),
+      )
+      .map((item, i) =>
+        item.starting === true ? (
+          <StartingPrompt
+            key={item.promptId ?? `queued-${String(i)}`}
+            message={{ ...queuedMessage(item, i), queued: false }}
+            onFileClick={onFileClick}
+          />
+        ) : (
+          <QueuedPromptItem
+            key={item.promptId ?? `queued-${String(i)}`}
+            item={item}
+            message={queuedMessage(item, i)}
+            onFileClick={onFileClick}
+          />
+        ),
+      ),
     ...pending.map((m) => (
       <QueuedPromptItem
         key={m.id}

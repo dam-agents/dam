@@ -38,7 +38,7 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
     "chat-network-approvals": {
       label: "Network approvals in the chat",
       description:
-        "Allow or deny an agent's waiting network request in the open conversation, above the message box. Without it, approvals wait in the approvals list and in notifications.",
+        "Allow or deny an agent's waiting network request in the open conversation, above the message box. Without it, approvals wait in Notifications, behind the bell.",
     },
     "one-time-tasks": {
       label: "One-time tasks",
@@ -49,6 +49,11 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
       label: "Left nav tree",
       description:
         "Show each of your agents as a group in the left nav, with its pinned sessions under it, in place of the Agents and Sessions lists.",
+    },
+    "restricted-agents": {
+      label: "Restricted agents",
+      description:
+        "Offer a restricted agent when you create one, on its own or from a starter kit. This is a UI mock for now: the agent is marked as restricted and nothing is enforced.",
     },
     "slack-owner-requests": {
       label: "Owner requests in Slack",

@@ -1,4 +1,9 @@
 // TEST_OVERVIEW: the owner's toggle that lets an Agent's sub-agents and Environments have network access of their own, wider than the Agent's: the owner reads and switches it on a root Agent with the Environments feature, it reads unavailable elsewhere, approving a child's rule that is wider than its driver writes that one rule and leaves it as it was, the owner's explicit approval for all children turns it on for the driver's launch root, and turning it on writes every rule that waits for it. A child's waiting request is one per host, port, method and path.
+import { noHostCopy, signedInOwner } from "../helpers/escalation.js";
+import {
+  refuseUndecidable,
+  type RefuseUndecidable,
+} from "../../core/escalation.js";
 import { describe, expect, it } from "vitest";
 
 import { configureLogger } from "../../core/logger.js";
@@ -18,6 +23,8 @@ configureLogger({ level: "error", write: () => {} });
 function toggleService(opts: { available: boolean; owned?: boolean }) {
   const on = new Set<string>();
   const svc = createEgressRulesService({
+    ...signedInOwner(),
+    copyHost: noHostCopy,
     repo: {} as EgressRulesRepository,
     l7Hosts: { set: async () => {} } as never,
     trustedHosts: [],
@@ -70,7 +77,7 @@ describe("the child egress toggle", () => {
   });
 });
 
-function approvalsWorld() {
+function approvalsWorld(refuseUndecidable?: RefuseUndecidable) {
   const fake = makeFakeApprovalsRepo();
   const rows = fake.rows;
   const repo = allowMethods(fake.repo, [
@@ -131,6 +138,7 @@ function approvalsWorld() {
     rootOf,
   });
   const approvals = makeTestApprovalsService({
+    ...(refuseUndecidable ? { refuseUndecidable } : {}),
     repo,
     egressRuleWriter,
     ownerSub: "alice",
@@ -251,6 +259,35 @@ describe("approving a child's rule wider than its driver", () => {
     });
     expect(w.granted).toEqual([]);
     expect(w.written).toEqual([]);
+  });
+});
+
+describe("approving for all children is the owner's", () => {
+  // TEST_SCENARIO: a person's API key, which an Agent or a script may hold, approves a child's wider rule for all children; agent-child has agent-driver as its parent, so the key is refused, no rule is written and the switch stays off
+  it("refuses a person's API key on a sub-agent, and writes nothing", async () => {
+    const w = approvalsWorld(
+      refuseUndecidable(
+        {
+          principal: { kind: "user", id: "alice" },
+          parentOf: async (id) =>
+            id === "agent-child" ? "agent-driver" : null,
+        },
+        false,
+      ),
+    );
+    const { id } = await w.requests.request({
+      childId: "agent-child",
+      driverId: "agent-driver",
+      rule: { host: "pypi.org", verdict: "allow" },
+      ask: "wider",
+    });
+    await expect(w.approvals.approveForChildren(id)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringMatching(/An approval for children/),
+    });
+    expect(w.written).toEqual([]);
+    expect(w.granted).toEqual([]);
+    expect(w.rows[0]!.status).toBe("pending");
   });
 });
 

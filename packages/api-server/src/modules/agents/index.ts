@@ -1,6 +1,10 @@
 export {
   composeAgentEditors,
   composeAgentResources,
+  composeSubAgentsOf,
+  composeParentPayer,
+  composeParentRowsCleanup,
+  composeStoredParents,
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,
@@ -8,6 +12,7 @@ export {
   childrenMirroringConnections,
   childrenTakingConnections,
   connectionsParentOf,
+  storedParentOf,
   launchParentOf,
   nearestOwnEgress,
   inheritanceOf,

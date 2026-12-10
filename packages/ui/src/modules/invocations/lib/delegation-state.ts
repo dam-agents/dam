@@ -30,7 +30,7 @@ export function delegationWaitReason(
 }
 
 export const WAITS_FOR_OWNER =
-  "Not started yet: it waits for your answer on its network access. See Approvals on Home.";
+  "Not started yet: it waits for your answer on its network access. See Notifications, behind the bell.";
 
 const isWorking = (node: DelegationNode): boolean =>
   node.status === "running" && !(node.waitingForOwner && !node.started);

@@ -18,7 +18,7 @@ function permissionTable<Name extends PermissionName>(
 export const PERMISSIONS = permissionTable({
   "agents:manage": {
     about:
-      "make Agents, change their name, description and avatar, and delete them",
+      "make, rename and delete the Agents something holds: on an account, its Agents; on an Agent, its sub-agents",
   },
   "agents:read": {
     about:
@@ -39,6 +39,9 @@ export const PERMISSIONS = permissionTable({
     about:
       "the owner's assistant: its state, and starting its onboarding again",
     signedInOnly: true,
+  },
+  "availability:manage": {
+    about: "disable an Agent, so nothing starts it, and enable it again",
   },
   "backgroundWork:read": { about: "what an Agent runs in the background" },
   "caseStudies:manage": { about: "release a case study" },
@@ -126,7 +129,7 @@ export const PERMISSIONS = permissionTable({
   "kits:read": { about: "Starter Kits and their updates" },
   "knowledge:read": { about: "an Agent's knowledge bases" },
   "lifecycle:manage": {
-    about: "start, stop, restart, disable, enable and update an Agent",
+    about: "start, stop, restart and update an Agent",
   },
   "metrics:read": { about: "an Agent's metrics" },
   "platform:read": {

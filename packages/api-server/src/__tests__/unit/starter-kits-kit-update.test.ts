@@ -35,6 +35,7 @@ function agent(extra: Partial<Agent> = {}): Agent {
     workspaceFailures: [],
     features: { liveUpdates: false },
     channels: [],
+    restricted: false,
     starterKit: `curated/guardian@${OLD}`,
     starterKitOnboarded: "2026-10-01T00:00:00Z",
     starterKitSeed: STAMP,

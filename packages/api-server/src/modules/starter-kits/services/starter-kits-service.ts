@@ -10,6 +10,7 @@ import type {
   AgentCreateInput,
   AgentsService,
   ConnectionsService,
+  FeaturedKitAddress,
   SchedulesService,
   SessionPair,
   SkillsService,
@@ -145,6 +146,7 @@ export interface StarterKitsServiceDeps {
   kitSeed: KitSeedDelivery;
   kitSeedWait?: KitSeedWait;
   linkedKits: LinkedKits;
+  featured: readonly FeaturedKitAddress[];
 }
 
 function withSeedStamp(
@@ -454,6 +456,10 @@ export function createStarterKitsService(
       return (await deps.repo.list()).map(toView);
     },
 
+    async featured() {
+      return [...deps.featured];
+    },
+
     async get(catalog, id) {
       const loaded = await deps.repo.get(catalog, id);
       return loaded ? toView(loaded) : null;
@@ -466,6 +472,13 @@ export function createStarterKitsService(
     async apply(input: StarterKitApplyInput): Promise<StarterKitApplyResult> {
       const loaded = await requireKit(input);
       const { kit, version } = loaded;
+
+      if (input.restricted && kit.egressPreset === "all")
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "this starter kit needs full web access, so it cannot make a restricted agent",
+        });
 
       const unmet = unmetRequiredConnections(
         kit,
@@ -501,6 +514,7 @@ export function createStarterKitsService(
           : {}),
         ...createInputFromSetup(kit),
         ...(kit.egressPreset ? { egressPreset: kit.egressPreset } : {}),
+        ...(input.restricted ? { restricted: true } : {}),
         ...withSeedStamp(kit.seed),
         ...(kit.defaultModel
           ? { starterKitDefaultModel: kit.defaultModel }

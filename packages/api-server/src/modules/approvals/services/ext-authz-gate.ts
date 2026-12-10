@@ -24,7 +24,8 @@ import {
   type OwnerCardReach,
   routeHold,
 } from "./hold-route.js";
-import type { ModelCallBody, WebSearchGate } from "./web-search-gate.js";
+import type { GatewayBody } from "../domain/check-body.js";
+import type { WebSearchGate } from "./web-search-gate.js";
 import type { ToolAccessGate } from "./tool-access-gate.js";
 import { unheldConnectionRefusal } from "../domain/tool-access-refusal.js";
 import { createToolCallHold, type ToolCallLabels } from "./tool-call-hold.js";
@@ -67,7 +68,7 @@ interface ExtAuthzGateInput {
   spendCall?: SpendCall | null;
   /* UNIT_BOUNDARY_DESCRIPTION: set when the request came over a model-provider chain, whose spend meter marks every request, billable or not, so a path spelled to look unbillable is still read for web search. `sessionId` is the Model Router's stamp when the meter kept it. */
   modelCall?: { sessionId: string | null };
-  body?: ModelCallBody;
+  body?: GatewayBody;
   /* UNIT_BOUNDARY_DESCRIPTION: the Connection the gateway's address step says the request names. The gateway removes the marker the agent sent and writes its own, so the agent cannot choose it freely: it can only name a Connection in the request itself. */
   connectionId?: string | null;
   /* UNIT_BOUNDARY_DESCRIPTION: the server name of the request's TLS session, which a chain that checks bodies sends. It names the chain that carries the request, whatever Host header the agent wrote. */
@@ -260,7 +261,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         });
         if (spend.verdict === "refuse") {
           await deps.questions.ask({
-            agentId: spendCall.payer,
+            agentId: spend.payer,
             ownerSub: identity.ownerSub,
             questions: spend.questions,
           });

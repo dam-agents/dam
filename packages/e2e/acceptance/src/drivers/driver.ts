@@ -18,9 +18,10 @@ export interface SessionDriver {
 export interface AgentsDriver {
   lookAt(person: Person): Promise<void>;
   expectListed(person: Person, name: string, listed: boolean): Promise<void>;
-  makeFromGeneralist(person: Person, alias: string): Promise<void>;
+  makeGeneralAgent(person: Person, alias: string): Promise<void>;
   remove(person: Person, name: string): Promise<void>;
   make(person: Person, name: string): Promise<void>;
+  makeSubAgent(person: Person, name: string, parent: string): Promise<void>;
   expectProvider(
     person: Person,
     agentName: string,
@@ -37,6 +38,9 @@ export interface AgentsDriver {
   expectOwnedBy(person: Person, name: string, owner: Person): Promise<void>;
   describe(person: Person, name: string, description: string): Promise<void>;
   restart(person: Person, name: string): Promise<void>;
+  makeRestricted(person: Person, alias: string): Promise<void>;
+  expectRestricted(person: Person, name: string): Promise<void>;
+  expectNoRestrictedOffer(person: Person): Promise<void>;
 }
 
 export interface EditorsDriver {
@@ -63,6 +67,12 @@ export interface ConnectionsDriver {
     agentName: string,
   ): Promise<void>;
   expectGrantRefused(person: Person, reason: RegExp): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a person takes one connection from an agent that holds it. */
+  take(
+    person: Person,
+    connectionName: string,
+    agentName: string,
+  ): Promise<void>;
   make(
     person: Person,
     name: string,

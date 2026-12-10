@@ -8,3 +8,4 @@ Feature: Environments
   Rule: Only a person names who opens an Environment, never the agent that made it
   Rule: A person taken off an Environment's list is refused at their next visit
   Rule: An Environment is deleted once its expiry passes, unless it is kept until deleted
+  Rule: A sub-agent makes no Environment
