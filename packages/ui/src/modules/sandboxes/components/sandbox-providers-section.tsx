@@ -8,6 +8,8 @@ import { AddRow } from "@/components/ui/list-section";
 import { useStore } from "../../../store.js";
 import { useAgent } from "../../agents/api/queries.js";
 import { OwnerOnlyNotice } from "../../agents/components/owner-only-notice.js";
+import { SubAgentCopyNotice } from "../../agents/components/sub-agent-copy-notice.js";
+import { useRemoveFromSubAgents } from "../../agents/hooks/use-remove-from-sub-agents.js";
 import { useRootDriver } from "../../agents/hooks/use-root-driver.js";
 import { holds, ownerName } from "../../agents/lib/agent-permissions.js";
 import { ProviderSpendRow } from "../../providers/components/provider-spend-row.js";
@@ -29,7 +31,7 @@ export function SandboxProvidersSection({
   header: SectionHeaderSlot;
 }) {
   const navigateToSettings = useStore((s) => s.navigateToSettings);
-  const showConfirm = useStore((s) => s.showConfirm);
+  const removeFromSubAgents = useRemoveFromSubAgents(agentId);
   const { owned, granted, loaded } = useProviderConnections(agentId);
   const { grant, revoke, pending } = useGrantProvider(agentId);
   const root = useRootDriver(agentId);
@@ -50,6 +52,7 @@ export function SandboxProvidersSection({
         </OwnerOnlyNotice>
       )}
       {root && <RootDriverSpendNote root={root} />}
+      <SubAgentCopyNotice agentId={agentId} section="providers" />
       {loaded && owned.length === 0 && !managesProviders && (
         <EmptyState>This agent has no provider yet.</EmptyState>
       )}
@@ -81,15 +84,20 @@ export function SandboxProvidersSection({
                   onCheckedChange={(on) =>
                     on
                       ? void grant(p.id)
-                      : void showConfirm(
-                          <DetachProviderMessage
-                            agentId={agentId}
-                            name={p.name}
-                            usage={usage(p)}
-                          />,
-                          `Disconnect ${p.name} from this agent?`,
-                          { kind: "destructive", confirmLabel: "Disconnect" },
-                        ).then((ok) => ok && revoke(p.id))
+                      : void removeFromSubAgents({
+                          connectionId: p.id,
+                          section: "providers",
+                          title: `Disconnect ${p.name} from this agent?`,
+                          confirmLabel: "Disconnect",
+                          alwaysAsk: true,
+                          body: (
+                            <DetachProviderMessage
+                              agentId={agentId}
+                              name={p.name}
+                              usage={usage(p)}
+                            />
+                          ),
+                        }).then((ok) => ok && revoke(p.id))
                   }
                 />
               </Card>

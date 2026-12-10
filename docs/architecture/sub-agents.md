@@ -52,6 +52,9 @@ Only the owner gives a sub-agent more than that, through the call that part alre
 What a sub-agent holds is a copy, taken when it is made.
 A later change to its parent's Connections, scopes or web search control does not reach it.
 The platform's automatic grants skip a sub-agent: the owner's first provider and the install's shared provider go to Agents of the account only.
+The web app says so on the Providers and network pages of a parent and of each sub-agent.
+Switching a Connection or a provider off on a parent names the sub-agents that hold it, and offers to remove it from them too.
+The platform's own Connection is left out of both: every sub-agent holds it as itself.
 
 ### Limits, spend and deletion
 
@@ -80,7 +83,7 @@ A record younger than fifteen minutes is left alone, because its sub-agent may s
 - A sub-agent has no spend limit of its own.
 - A new sub-agent starts on the default [tool approval](tool-approval.md), not on its parent's.
 - A parent does not yet give its sub-agent work, enter it, or put it to sleep through the access decision.
-- The web app lists a sub-agent as an Agent of the account, with no mark of its parent.
+- The web app lists a sub-agent as an Agent of the account; only its settings pages name its parent.
 - A parent removed outside the platform's delete leaves its sub-agents as Agents of the account, which only the owner manages.
 - An Agent can learn that a name is taken in its account: a sub-agent with that name is refused.
 - The limit counts the sub-agents an Agent holds now, not how many it made and deleted.
