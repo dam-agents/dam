@@ -28,8 +28,7 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * changes its own. The permission alone grants no reach: the service that
  * writes a grant holds every grant to what the granting principal itself
  * holds at that moment, under the grant lock, for every caller. An Agent
- * takes any Connection back from its sub-agent except its last model
- * provider.
+ * takes any Connection back from its sub-agent, its model providers too.
  *
  * `parentAgent` also includes `egressRules:manage`, for two calls only: a
  * parent copies its own network rules for one host to its sub-agent, and

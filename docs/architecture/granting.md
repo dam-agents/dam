@@ -89,7 +89,7 @@ A limit is refused, and nothing is written, when:
 
 An Agent revokes any Connection from its sub-agent, whoever granted it: revoking only narrows what the sub-agent reaches.
 Nothing records who granted what.
-The one refusal is a sub-agent's last model provider.
+That includes its last model provider: the platform never gives a sub-agent left without one a provider of its own accord, so only its owner grants it another.
 Only a person signed in removes a grant limited to some Slack channels, as on every Agent.
 A person's API key revokes any Connection.
 

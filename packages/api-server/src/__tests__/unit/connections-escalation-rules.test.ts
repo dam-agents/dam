@@ -2,12 +2,11 @@ import { describe, expect, it } from "vitest";
 import { grantBoundary } from "../../core/escalation.js";
 import {
   grantEscalation,
-  revokeRefusal,
   type GrantCheck,
   type HeldGrant,
 } from "../../modules/connections/domain/grant-escalation.js";
 
-// TEST_OVERVIEW: the rules that hold a grant of Connections to what its granting principal holds, as pure decisions: whose grants bound a request, which grant is refused, and what an Agent may take back.
+// TEST_OVERVIEW: the rules that hold a grant of Connections to what its granting principal holds, as pure decisions: whose grants bound a request, and which grant is refused.
 
 const person: GrantCheck["principal"] = { kind: "user", id: "ada" };
 const builder: GrantCheck["principal"] = { kind: "agent", id: "builder" };
@@ -115,67 +114,5 @@ describe("which grant is refused", () => {
     expect(
       grantEscalation(["slack"], new Map([held("slack", { channels: [] })])),
     ).toEqual({ reason: "channel-limited", connectionId: "slack" });
-  });
-});
-
-describe("what an Agent takes back", () => {
-  const isProvider = (id: string) => id.startsWith("provider");
-
-  // TEST_SCENARIO: nothing is asked about who granted a Connection: an Agent takes any of them back while the target keeps a model provider
-  it("lets an Agent take back any Connection that is no model provider", () => {
-    expect(
-      revokeRefusal({
-        toRevoke: ["weather", "news"],
-        isProvider,
-        desired: new Set(["provider-a"]),
-      }),
-    ).toBeNull();
-    expect(
-      revokeRefusal({
-        toRevoke: ["weather"],
-        isProvider,
-        desired: new Set(),
-      }),
-    ).toBeNull();
-  });
-
-  // TEST_SCENARIO: taking the Connection would leave the target with no model provider
-  it("refuses to take a last model provider", () => {
-    expect(
-      revokeRefusal({
-        toRevoke: ["provider-a"],
-        isProvider,
-        desired: new Set(["weather"]),
-      }),
-    ).toEqual({ reason: "last-provider", connectionId: "provider-a" });
-  });
-
-  // TEST_SCENARIO: every model provider is taken at once; the refusal names the first
-  it("refuses to take every model provider at once", () => {
-    expect(
-      revokeRefusal({
-        toRevoke: ["provider-a", "provider-b"],
-        isProvider,
-        desired: new Set(),
-      }),
-    ).toEqual({ reason: "last-provider", connectionId: "provider-a" });
-  });
-
-  // TEST_SCENARIO: the target keeps another model provider, or gets one in the same set
-  it("lets an Agent take a provider when another stays or arrives", () => {
-    expect(
-      revokeRefusal({
-        toRevoke: ["provider-a"],
-        isProvider,
-        desired: new Set(["provider-b"]),
-      }),
-    ).toBeNull();
-    expect(
-      revokeRefusal({
-        toRevoke: ["provider-a"],
-        isProvider,
-        desired: new Set(["provider-c"]),
-      }),
-    ).toBeNull();
   });
 });

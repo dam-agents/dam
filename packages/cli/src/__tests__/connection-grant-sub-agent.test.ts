@@ -349,10 +349,10 @@ describe("dam connection revoke", () => {
     });
   });
 
-  // TEST_SCENARIO: the server refuses the revoke, because the Connection is the sub-agent's last model provider; the user reads the server's sentence, and the command fails
+  // TEST_SCENARIO: the server refuses the revoke, because the grant limits the Slack channels the sub-agent reads; the user reads the server's sentence, and the command fails
   it("prints the server's sentence when the server refuses the revoke", async () => {
     const sentence =
-      '"weather" is this agent\'s only model provider. An agent does not remove the last one; the owner does.';
+      "Only a person signed in can remove a grant that limits the Slack channels an agent reads.";
     await run(
       buildRevokeCommand(
         deps(
