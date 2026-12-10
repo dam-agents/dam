@@ -6,6 +6,7 @@ import type { ClientChannel } from "../../infrastructure/client-channel.js";
 import { withPlatform } from "../../domain/platform-meta.js";
 import { continuesRun } from "../../domain/replay-merge.js";
 import type { ReplayLogs } from "../../infrastructure/replay-log-store.js";
+import type { PlatformLineAddress } from "api-server-api";
 
 interface LogEntry {
   seq: number;
@@ -43,10 +44,7 @@ export interface ReplayClip {
 
 export type PageReplay = { ok: true; clip: ReplayClip } | { ok: false };
 
-export interface LineAddress {
-  epoch: string;
-  position: number;
-}
+export type LineAddress = PlatformLineAddress;
 
 export type SinceCatchUp =
   | { kind: "replayed"; address: LineAddress | null }
@@ -480,12 +478,15 @@ export function createSessionTranscript(
       : undefined;
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: the address up to which every line is whole: the last addressed entry before the first one with no address yet. A queue record written while a reply streams gets its address before the reply does, so the newest address alone could claim a reply that is not whole yet. */
   function lastAddressOf(log: SessionLog): LineAddress | null {
-    for (let i = log.entries.length - 1; i >= 0; i--) {
-      const address = addressOf(log, log.entries[i]!);
-      if (address) return address;
+    let last: LineAddress | null = null;
+    for (const entry of log.entries) {
+      const address = addressOf(log, entry);
+      if (!address) break;
+      last = address;
     }
-    return null;
+    return last;
   }
 
   function stamped(
@@ -742,15 +743,12 @@ export function createSessionTranscript(
       const first = log.entries.find((entry) => entry.filePos !== undefined);
       if (first === undefined || first.filePos! > since.position)
         return { kind: "before", firstPosition: first?.filePos ?? null };
-      let from = log.entries.findIndex(
-        (entry) =>
-          entry.filePos !== undefined && entry.filePos > since.position,
-      );
-      if (from === -1) {
-        let last = log.entries.length - 1;
-        while (last >= 0 && log.entries[last]!.filePos === undefined) last--;
-        from = last + 1;
-      }
+      let held = -1;
+      log.entries.forEach((entry, i) => {
+        if (entry.filePos !== undefined && entry.filePos <= since.position)
+          held = i;
+      });
+      const from = held + 1;
       replayEntries(channel, sessionId, log, from, opts?.replayFor);
       return { kind: "replayed", address: lastAddressOf(log) ?? since };
     },

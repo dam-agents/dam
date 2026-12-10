@@ -240,4 +240,42 @@ describe("catch-up by address", () => {
       1,
     );
   });
+
+  // TEST_SCENARIO: a prompt is queued while a reply streams, so its queue record gets an address before the reply's chunks do; a client returning from before the reply still gets the reply's first chunks, not only what follows the record.
+  it("keeps the start of a streaming reply when a prompt is queued during it", async () => {
+    const world = createWorld({ replayLogs: files });
+    const client = openWith(world, ["t1"]);
+    client.send({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "session/prompt",
+      params: {
+        sessionId: SID,
+        prompt: [{ type: "text", text: "first" }],
+        _meta: { platform: { promptId: "p-1", surface: "ui" } },
+      },
+    });
+    await files.flush(SID);
+    const first = viewer(world);
+    first.send(loadSince(4, "a"));
+    const held = platformOf(first.reply(4)).address as Address;
+
+    world.harness().emit(frames.agentMessage(SID, "half a", "m-1"));
+    client.send({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "session/prompt",
+      params: {
+        sessionId: SID,
+        prompt: [{ type: "text", text: "second" }],
+        _meta: { platform: { promptId: "p-2", surface: "ui" } },
+      },
+    });
+    world.harness().emit(frames.agentMessage(SID, " reply", "m-1"));
+
+    const back = viewer(world);
+    back.send(loadSince(6, "b", held));
+
+    expect(toolIdsOf(back, "b")).toEqual(["half a", " reply"]);
+  });
 });

@@ -112,6 +112,7 @@ describe("the Replay Log store shared by every lease", () => {
       files,
       pageBytes: 2 * 1024 * 1024,
       unstored: () => false,
+      log: () => {},
       onSource: (sessionId, source, positions, older, epoch) => {
         transcript.fillSource(sessionId, source, positions, older, epoch);
       },

@@ -1,5 +1,6 @@
 import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import type {
+  PlatformLineAddress,
   PlatformPromptAcceptedParams,
   PlatformPromptStartedParams,
   PlatformQueueChangedParams,
@@ -33,7 +34,7 @@ export type AcpUpdate =
 export interface FrameMeta {
   replayFor?: string;
   at?: string;
-  address?: { epoch: string; position: number };
+  address?: PlatformLineAddress;
   ownEcho?: boolean;
   telemetryPromptId?: string;
   model?: string;

@@ -1,4 +1,4 @@
-import type { QueuedPrompt } from "api-server-api";
+import type { PlatformLineAddress, QueuedPrompt } from "api-server-api";
 
 import type { AcpUpdate, FrameMeta } from "../../acp/types.js";
 
@@ -9,10 +9,7 @@ export interface CachedLine {
   frame: FrameMeta;
 }
 
-export interface LineAddress {
-  epoch: string;
-  position: number;
-}
+export type LineAddress = PlatformLineAddress;
 
 interface Entry {
   lines: CachedLine[];

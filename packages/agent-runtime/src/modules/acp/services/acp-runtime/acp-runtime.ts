@@ -867,7 +867,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
             transcript.fillSource(sessionId, source, positions, older, epoch),
           onWaiting: (sessionId, waiting) =>
             waitingBeforeRebuild.set(sessionId, waiting),
-          ...(deps.log && { log: deps.log }),
+          log: deps.log ?? (() => {}),
         })
       : deps.historyProvider,
     historyPageFrames: deps.replayTailEvents ?? DEFAULT_REPLAY_TAIL_EVENTS,

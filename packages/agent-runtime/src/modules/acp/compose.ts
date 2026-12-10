@@ -402,10 +402,11 @@ export function composeAcp(opts: ComposeAcpOptions): {
         fetch: (sessionId) =>
           historyProviders.get(harnessOfSession(sessionId))?.fetch(sessionId) ??
           Promise.resolve(null),
-        missingAfter: (sessionId, after) =>
+        missingAfter: (sessionId, after, missingOpts) =>
           historyProviders
             .get(harnessOfSession(sessionId))
-            ?.missingAfter?.(sessionId, after) ?? Promise.resolve(null),
+            ?.missingAfter?.(sessionId, after, missingOpts) ??
+          Promise.resolve(null),
       }
     : undefined;
   const runResults = createRunResultStore(opts.stateBackend);
@@ -680,6 +681,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
       unstored: (sessionId) =>
         sessionMetadata.get(sessionId)?.unstored === true,
       onSource: () => {},
+      log: opts.log,
     }),
     ...(terminalSessionPins ? { terminalSessionPins } : {}),
   });

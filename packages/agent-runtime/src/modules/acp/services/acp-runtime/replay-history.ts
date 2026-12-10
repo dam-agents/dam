@@ -64,7 +64,7 @@ export function withReplayLog(opts: {
     older?: boolean,
     epoch?: string,
   ) => void;
-  log?: (msg: string) => void;
+  log: (msg: string) => void;
   onWaiting?: (sessionId: string, waiting: WaitingPrompt[]) => void;
 }): HistoryProvider {
   const { files, inner } = opts;
@@ -72,7 +72,7 @@ export function withReplayLog(opts: {
   const rebuilding = new Set<string>();
   type Check = { kind: "serve"; missing: string[] } | { kind: "rebuild" };
   const rebuild = async (sessionId: string, why: string): Promise<Check> => {
-    opts.log?.(
+    opts.log(
       `replay log for ${sessionId} ends in a turn with no end and ${why}: rebuilding it once from the harness`,
     );
     const kept = await files
@@ -99,7 +99,7 @@ export function withReplayLog(opts: {
         ? rebuild(sessionId, "no reader can check it")
         : { kind: "serve", missing: [] };
     if (cut)
-      opts.log?.(
+      opts.log(
         `replay log for ${sessionId} ends in a turn with no end: checking it against the harness history`,
       );
     const after = await files.lastWrittenAt(sessionId).catch(() => null);
@@ -116,7 +116,7 @@ export function withReplayLog(opts: {
         : { kind: "serve", missing: [] };
     const missing = framesNotIn(lines, found);
     if (missing.length > 0)
-      opts.log?.(
+      opts.log(
         `replay log for ${sessionId} was behind its harness history since ${after}: appending ${String(missing.length)} lines`,
       );
     return { kind: "serve", missing };
