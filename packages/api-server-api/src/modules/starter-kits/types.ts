@@ -119,8 +119,14 @@ export interface KitUpdateChanges {
   totalCommits: number | null;
 }
 
+export interface FeaturedKitAddress {
+  catalog: string;
+  id: string;
+}
+
 export interface StarterKitsService {
   list: () => Promise<StarterKitView[]>;
+  featured: () => Promise<FeaturedKitAddress[]>;
   get: (catalog: string, id: string) => Promise<StarterKitView | null>;
   inspect: (url: string) => Promise<StarterKitView>;
   apply: (input: StarterKitApplyInput) => Promise<StarterKitApplyResult>;

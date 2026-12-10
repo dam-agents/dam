@@ -410,6 +410,7 @@ const configSchema = z.object({
     .nullable()
     .default(null),
   starterKitsCatalogs: z.string().default(""),
+  starterKitsFeatured: z.string().default(""),
   githubEnterpriseHost: z.string().default(""),
   githubEnterpriseToken: z.string().default(""),
   maxImportBundleBytes: z.coerce
@@ -648,6 +649,7 @@ export function loadConfig(): Config {
     webSearchPricePerSearch: process.env.WEB_SEARCH_PRICE_PER_SEARCH,
     spendDefaultUserCeilingMicros: process.env.SPEND_DEFAULT_USER_CEILING_USD,
     starterKitsCatalogs: process.env.STARTER_KITS_CATALOGS,
+    starterKitsFeatured: process.env.STARTER_KITS_FEATURED,
     githubEnterpriseHost: process.env.GITHUB_ENTERPRISE_HOST,
     githubEnterpriseToken: process.env.GITHUB_ENTERPRISE_TOKEN,
     maxImportBundleBytes: process.env.MAX_IMPORT_BUNDLE_BYTES,

@@ -27,14 +27,14 @@ export function uiAgents(world: World, pages: Pages): AgentsDriver {
       if (listed) await expect(row).toBeVisible();
       else await expect(row).toHaveCount(0, { timeout: 120_000 });
     },
-    async makeFromGeneralist(person, alias) {
+    async makeGeneralAgent(person, alias) {
       const page = await pages.of(person);
       await openHome(page);
-      await page
-        .getByTestId("app-sidebar")
-        .getByRole("button", { name: "Starter kits" })
-        .click();
-      await page.getByTestId("default-agent-card").click();
+      const sidebar = page.getByTestId("app-sidebar");
+      const expand = sidebar.getByRole("button", { name: "Expand navigation" });
+      if (await expand.isVisible()) await expand.click();
+      await sidebar.getByTestId("sidebar-create-agent").click();
+      await page.getByTestId("sidebar-create-blank-agent").click();
       await expect(page).toHaveURL(/\/chat\/[^/?#]+/);
       const id = decodeURIComponent(
         new URL(page.url()).pathname.split("/chat/")[1].split("/")[0],
