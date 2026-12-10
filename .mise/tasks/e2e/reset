@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Wipe the e2e cluster's data without reinstalling it"
 #MISE env={ LIMA_INSTANCE = "platform-k3s-test", DAM_INSTALL = "default", E2E_LANE = "1" }
-#USAGE flag "--environment <name>" help="Wipe the lane's data in this agent's Environment of that name"
+#USAGE flag "--environment <name>" help="Wipe the lane's data in this agent's App of that name"
 # Drops and recreates the platform DB, deletes the anchors (and what they own:
 # StatefulSets, pods, PVCs), the VM runners and the store marker, and clears
 # stored Playwright auth; the cluster keeps running.

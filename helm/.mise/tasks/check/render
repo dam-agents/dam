@@ -671,15 +671,15 @@ jq -e '([.clientScopes[].name] == ["environments"])
   <<<"$(oauth_realm --set environments.domain=env.example.com)" >/dev/null ||
   { echo "a realm with environments.domain lacks the environments scope, policy or registration policies" >&2; exit 1; }
 jq -e '(has("clientScopes") or has("clientPolicies") or has("components")) | not' <<<"$(oauth_realm --set environments.domain=)" >/dev/null ||
-  { echo "a realm without environments.domain renders the Environments OAuth parts" >&2; exit 1; }
+  { echo "a realm without environments.domain renders the Apps OAuth parts" >&2; exit 1; }
 kc_env() {
   helm template platform . "${COMMON[@]}" "$@" --show-only templates/keycloak/app.yaml |
     yq -r '.spec.template.spec.containers[0].env[] | select(.name | test("^DAM_ENVIRONMENTS_")) | .name + "=" + .value'
 }
 [ "$(kc_env --set environments.domain=env.example.com --set scheme=https --set port= | head -1)" = "DAM_ENVIRONMENTS_URL_TEMPLATE=https://{host}.env.example.com" ] ||
-  { echo "Keycloak does not get the Environments URL template: $(kc_env --set environments.domain=env.example.com)" >&2; exit 1; }
+  { echo "Keycloak does not get the Apps URL template: $(kc_env --set environments.domain=env.example.com)" >&2; exit 1; }
 [ -z "$(kc_env --set environments.domain=)" ] ||
-  { echo "Keycloak gets Environments settings without environments.domain" >&2; exit 1; }
+  { echo "Keycloak gets Apps settings without environments.domain" >&2; exit 1; }
 # A TLS-intercepting egress path's CA reaches the api-server too, not only the
 # gateways and agents: its own Slack, GitHub and OAuth calls take that path.
 extra_ca_env() {
@@ -753,18 +753,18 @@ environments_url() {
 }
 [ "$(environments_url --set environments.domain=env.example.com)" = "http://{host}.env.example.com:4444" ] &&
   [ "$(environments_url --set environments.domain=env.example.com --set port=)" = "http://{host}.env.example.com" ] ||
-  { echo "the Environments URL does not take scheme and port from the values" >&2; exit 1; }
+  { echo "the Apps URL does not take scheme and port from the values" >&2; exit 1; }
 [ "$(environments_url --set environments.domain=env.example.com \
   --set-json 'urls.environments="https://{host}.env.example.com"')" = "https://{host}.env.example.com" ] ||
   { echo "urls.environments did not reach the api-server as written" >&2; exit 1; }
 [ -z "$(environments_url)" ] && ! helm template platform . "${COMMON[@]}" | grep -q 'component: environments$' ||
-  { echo "an install without environments.domain got an Environments URL or a wildcard Ingress" >&2; exit 1; }
+  { echo "an install without environments.domain got an Apps URL or a wildcard Ingress" >&2; exit 1; }
 for refused in '"https://{host}.env.example.com"' '"https://{host}.other.example.com"' '"{host}.env.example.com"' '"https://app.env.example.com"'; do
   domain=env.example.com
   [ "$refused" = '"https://{host}.env.example.com"' ] && domain=
   if helm template platform . "${COMMON[@]}" --set "environments.domain=$domain" \
     --set-json "urls.environments=$refused" >/dev/null 2>&1; then
-    echo "a render with urls.environments=$refused and environments.domain=$domain succeeded, but no address would reach its Environment" >&2
+    echo "a render with urls.environments=$refused and environments.domain=$domain succeeded, but no address would reach its App" >&2
     exit 1
   fi
 done

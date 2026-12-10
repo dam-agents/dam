@@ -103,8 +103,8 @@ export function createEnvironmentFrontDoor(deps: FrontDoorDeps): Hono {
       return page(
         c,
         404,
-        "No such Environment",
-        "This link names no Environment, or one that was deleted.",
+        "No such App",
+        "This link names no App, or one that was deleted.",
       );
 
     if (!isSignInToken(binding)) {
@@ -140,8 +140,8 @@ export function createEnvironmentFrontDoor(deps: FrontDoorDeps): Hono {
         403,
         "You don't have access",
         visitor.email
-          ? `You are signed in as ${visitor.email}, which is not on this Environment's list. Ask the person who sent you the link to add you, or switch account.`
-          : "Your account has no verified email address, so it cannot be on this Environment's list. Ask the person who sent you the link, or switch account.",
+          ? `You are signed in as ${visitor.email}, which is not on this App's list. Ask the person who sent you the link to add you, or switch account.`
+          : "Your account has no verified email address, so it cannot be on this App's list. Ask the person who sent you the link, or switch account.",
         { action: deps.share.logoutPath, next: here },
       );
     }

@@ -278,7 +278,7 @@ export function createEnvironmentsService(
     for (const id of unique) {
       const described = await deps.directory.describe(id);
       if (!described || described.environment)
-        refuse(`${id} is not an agent that can open an Environment`);
+        refuse(`${id} is not an agent that can open an App`);
     }
     return unique;
   }
@@ -328,14 +328,14 @@ export function createEnvironmentsService(
     const agent = await deps.agents.get(id);
     if (!agent) refuse("no such agent", "NOT_FOUND");
     if (agent.spec.environmentOf)
-      refuse("an Environment cannot own Environments");
+      refuse("an App cannot own Apps");
     return agent;
   }
 
   async function ownRecord(id: string): Promise<EnvironmentRecord> {
     const record = await deps.repo.get(id);
     if (!record || record.owner !== deps.owner)
-      refuse("no such Environment", "NOT_FOUND");
+      refuse("no such App", "NOT_FOUND");
     return record;
   }
 
@@ -391,14 +391,14 @@ export function createEnvironmentsService(
     ): Promise<AgentEnvironmentView> {
       const owning = await owningAgent(owningAgentId);
       if (await deps.repo.findByName(owningAgentId, input.name))
-        refuse(`an Environment named ${input.name} already exists`, "CONFLICT");
+        refuse(`an App named ${input.name} already exists`, "CONFLICT");
       const expiresAt = expiry(input.expiresAt);
       const hibernationTimeoutMin = idleTimeout(input.idleTimeoutMin);
       const connections = input.connections ?? "none";
       const made = await deps.agents.createEnvironment({
         parentId: owningAgentId,
         name: environmentAgentName(owning.name, input.name),
-        description: `Environment ${input.name} of ${owning.name}`,
+        description: `App ${input.name} of ${owning.name}`,
         hibernationTimeoutMin,
         ...(input.storage ? { storage: input.storage } : {}),
         connectionIds: connections === "none" ? [] : connections,
@@ -409,11 +409,11 @@ export function createEnvironmentsService(
             refuse("no such agent", "NOT_FOUND"),
           )
           .with({ type: "ParentHoldsNone", why: "environment" }, () =>
-            refuse("an Environment cannot own Environments"),
+            refuse("an App cannot own Apps"),
           )
           .with({ type: "ParentHoldsNone", why: "subAgent" }, () =>
             refuse(
-              "a sub-agent makes no Environment: an Environment is a sub-agent, and sub-agents are one level deep",
+              "a sub-agent makes no App: an App is a sub-agent, and sub-agents are one level deep",
             ),
           )
           .with({ type: "NotHeld" }, ({ connectionId }) =>
@@ -421,7 +421,7 @@ export function createEnvironmentsService(
           )
           .with({ type: "TooMany" }, ({ limit }) =>
             refuse(
-              `this agent already holds ${String(limit)} sub-agents and Environments, the most it may; delete one first`,
+              `this agent already holds ${String(limit)} sub-agents and Apps, the most it may; delete one first`,
               "PRECONDITION_FAILED",
             ),
           )
@@ -458,7 +458,7 @@ export function createEnvironmentsService(
     async function byName(name: string): Promise<EnvironmentRecord> {
       const record = await deps.repo.findByName(owningAgentId, name);
       if (!record || record.owner !== deps.owner)
-        refuse(`no Environment named ${name}`, "NOT_FOUND");
+        refuse(`no App named ${name}`, "NOT_FOUND");
       return record;
     }
 
@@ -546,7 +546,7 @@ export function createEnvironmentsService(
             `${name} is disabled; it does not wake until it is enabled again`,
             "PRECONDITION_FAILED",
           );
-        refuse(`no Environment named ${name}`, "NOT_FOUND");
+        refuse(`no App named ${name}`, "NOT_FOUND");
       },
 
       async delete(name) {

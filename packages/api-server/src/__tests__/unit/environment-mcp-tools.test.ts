@@ -79,7 +79,7 @@ describe("who may open an Environment, from the agent's tools", () => {
 
     for (const result of [created, updated]) {
       expect(result.isError).toBe(true);
-      expect(result.text).toMatch(/only a person can share an Environment/);
+      expect(result.text).toMatch(/only a person can share an App/);
     }
     expect(environments.create).not.toHaveBeenCalled();
     expect(environments.update).not.toHaveBeenCalled();

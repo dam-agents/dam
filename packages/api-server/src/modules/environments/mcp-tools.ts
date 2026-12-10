@@ -19,7 +19,7 @@ const expiresInput = z
   .string()
   .optional()
   .describe(
-    `When the platform deletes the Environment: an ISO date-time, or a number of hours or days ("48h", "7d"), capped at the install's maximum; or "never" to keep it until it is deleted, on your owner's own runner. Default ${ENVIRONMENT_EXPIRY_DEFAULT_DAYS} days. Your owner can change it too, and the last change wins.`,
+    `When the platform deletes the App: an ISO date-time, or a number of hours or days ("48h", "7d"), capped at the install's maximum; or "never" to keep it until it is deleted, on your owner's own runner. Default ${ENVIRONMENT_EXPIRY_DEFAULT_DAYS} days. Your owner can change it too, and the last change wins.`,
   );
 
 // UNIT_BOUNDARY_DESCRIPTION: reads an expiry as an agent writes it: "never", an ISO date-time, or a number of hours or days from now.
@@ -47,7 +47,7 @@ function idleTimeoutInput(limits: OwningAgentEnvironments["idleTimeout"]) {
     .string()
     .optional()
     .describe(
-      `How long it may sit idle before it sleeps: a number of minutes, hours or days ("90m", "4h"). Default ${limits.defaultMin} minutes; at most ${limits.maxMin} minutes, and a longer one is cut to that. "never" or 0 keeps it awake, so a client never waits for it to wake; it then holds its memory on your owner's runner all the time, so give it only to an Environment people rely on.`,
+      `How long it may sit idle before it sleeps: a number of minutes, hours or days ("90m", "4h"). Default ${limits.defaultMin} minutes; at most ${limits.maxMin} minutes, and a longer one is cut to that. "never" or 0 keeps it awake, so a client never waits for it to wake; it then holds its memory on your owner's runner all the time, so give it only to an App people rely on.`,
     );
 }
 
@@ -74,14 +74,14 @@ const noAccessInput = z
   .unknown()
   .optional()
   .describe(
-    "No longer accepted: only people decide who may open an Environment, in the app.",
+    "No longer accepted: only people decide who may open an App, in the web app.",
   );
 
 // UNIT_BOUNDARY_DESCRIPTION: the refusal of the `access` an agent passed before only people decided who may open an Environment; refused rather than dropped, so the agent never believes it narrowed one.
 function refuseAccess(access: unknown): void {
   if (access !== undefined)
     throw new Error(
-      "access: only a person can share an Environment, in the app — your owner in its Share dialog, or your owner and editors on your page. Tell them whom to add.",
+      "access: only a person can share an App, in the web app — your owner in its Share dialog, or your owner and editors on your page. Tell them whom to add.",
     );
 }
 
@@ -107,13 +107,13 @@ export function registerEnvironmentTools(
 
   server.tool(
     "create_environment",
-    'Create an Environment: a sandbox of your own that runs software for other people and agents to open — typically one per pull request, running its build. It is a vm machine on the platform\'s image with Docker, k3s and openrc, with no harness and no connections unless you give it some of yours, and it sleeps when nobody uses it for `idle_timeout` and is deleted at its expiry; either can be `never`, for a server people rely on. Name its endpoints (`app` → 4444): each gets its own address, returned here as `url` once the install serves Environments; give those addresses to an app that needs its public URL (an OIDC issuer, a redirect URI). `start` is a command it runs at every boot, as a Startup Item (an openrc user service in ~/.config/rc inside it), e.g. `docker compose up` or a script that starts k3s and deploys. Deploy into it over SSH: `ssh env-<name>` reaches it over a link only you can open, while you hold the platform\'s own Connection as yourself, and `docker save IMAGE | ssh env-<name> k3s ctr images import -` ships an image in. Who may open it is for people to decide, never you: your owner, your editors and the people they name on your page in the app, and anyone your owner adds to this one Environment there. An MCP server on an endpoint is open to those same people from their own MCP clients, which sign in with their platform account: e.g. `claude mcp add --transport http <name> <url>/mcp` for Claude Code; keep such an Environment with `expires: "never"` and `idle_timeout: "never"` so it stays up. An Environment is your sub-agent: it reaches only the hosts its own network rules and its connections allow, none at first. Copy your own rules for a host to it with `dam network copy <id> --host <host>`, where <id> is the `id` this answers; grant it another connection of yours with `dam connection grant <id> --connection <name>`. Anything wider than you hold is your owner\'s to give it.',
+    'Create an App: a sandbox of your own that runs software for other people and agents to open — typically one per pull request, running its build. It is a vm machine on the platform\'s image with Docker, k3s and openrc, with no harness and no connections unless you give it some of yours, and it sleeps when nobody uses it for `idle_timeout` and is deleted at its expiry; either can be `never`, for a server people rely on. Name its endpoints (`app` → 4444): each gets its own address, returned here as `url` once the install serves Apps; give those addresses to its software where it needs its public URL (an OIDC issuer, a redirect URI). `start` is a command it runs at every boot, as a Startup Item (an openrc user service in ~/.config/rc inside it), e.g. `docker compose up` or a script that starts k3s and deploys. Deploy into it over SSH: `ssh env-<name>` reaches it over a link only you can open, while you hold the platform\'s own Connection as yourself, and `docker save IMAGE | ssh env-<name> k3s ctr images import -` ships an image in. Who may open it is for people to decide, never you: your owner, your editors and the people they name on your page in the web app, and anyone your owner adds to this one App there. An MCP server on an endpoint is open to those same people from their own MCP clients, which sign in with their platform account: e.g. `claude mcp add --transport http <name> <url>/mcp` for Claude Code; keep such an App with `expires: "never"` and `idle_timeout: "never"` so it stays up. An App is your sub-agent: it reaches only the hosts its own network rules and its connections allow, none at first. Copy your own rules for a host to it with `dam network copy <id> --host <host>`, where <id> is the `id` this answers; grant it another connection of yours with `dam connection grant <id> --connection <name>`. Anything wider than you hold is your owner\'s to give it.',
     {
       name: environmentNameSchema.describe(
-        "Unique among your Environments, e.g. pr-42.",
+        "Unique among your Apps, e.g. pr-42.",
       ),
       endpoints: environmentEndpointsSchema.describe(
-        "What it serves: [{name, port, ready?}], a name of lowercase letters and digits. `ready` is a path that answers 2xx or 3xx once the app is up, e.g. /healthz; until it does, a visitor sees a loading page. Without it, the endpoint is ready once its port answers.",
+        "What it serves: [{name, port, ready?}], a name of lowercase letters and digits. `ready` is a path that answers 2xx or 3xx once its software is up, e.g. /healthz; until it does, a visitor sees a loading page. Without it, the endpoint is ready once its port answers.",
       ),
       start: z
         .string()
@@ -128,7 +128,7 @@ export function registerEnvironmentTools(
       connections: environmentConnectionsSchema
         .optional()
         .describe(
-          'Your connections it holds: "none" (the default), or a list of ids of connections you hold, each granted to it once as you hold it. Taking one from you later does not take it from the Environment.',
+          'Your connections it holds: "none" (the default), or a list of ids of connections you hold, each granted to it once as you hold it. Taking one from you later does not take it from the App.',
         ),
       expires: expiresInput,
       idle_timeout: idleTimeout,
@@ -153,7 +153,7 @@ export function registerEnvironmentTools(
 
   server.tool(
     "list_environments",
-    "List your Environments — name, endpoints and their addresses, how many people may open each besides your owner, when they expire (`never` for one kept until deleted), how long each may sit idle before it sleeps (`idleTimeoutMin`, `never` for one that never sleeps), and whether each runs or sleeps — and after them the Environments other agents' owners shared with you, each marked `sharedWithYou: true`, with whose agent it is and its addresses. Open a shared one at its addresses, as any visitor does; you cannot change, wake, delete or SSH into it.",
+    "List your Apps — name, endpoints and their addresses, how many people may open each besides your owner, when they expire (`never` for one kept until deleted), how long each may sit idle before it sleeps (`idleTimeoutMin`, `never` for one that never sleeps), and whether each runs or sleeps — and after them the Apps other agents' owners shared with you, each marked `sharedWithYou: true`, with whose agent it is and its addresses. Open a shared one at its addresses, as any visitor does; you cannot change, wake, delete or SSH into it.",
     {},
     () =>
       run(async () => json([...(await envs.list()), ...(await envs.shared())])),
@@ -161,7 +161,7 @@ export function registerEnvironmentTools(
 
   server.tool(
     "update_environment",
-    "Change one of your Environments: extend or shorten its expiry, or turn it off with `never`, change how long it may sit idle before it sleeps, or set its endpoints' readiness paths. Who may open it is not yours to change: only people share it, in the app.",
+    "Change one of your Apps: extend or shorten its expiry, or turn it off with `never`, change how long it may sit idle before it sleeps, or set its endpoints' readiness paths. Who may open it is not yours to change: only people share it, in the web app.",
     {
       name: environmentNameSchema,
       expires: expiresInput,
@@ -192,7 +192,7 @@ export function registerEnvironmentTools(
 
   server.tool(
     "wake_environment",
-    "Wake one of your Environments that sleeps, so you can reach it over SSH. `ssh env-<name>` does this itself; it is here for a script that waits on the Environment some other way.",
+    "Wake one of your Apps that sleeps, so you can reach it over SSH. `ssh env-<name>` does this itself; it is here for a script that waits on the App some other way.",
     { name: environmentNameSchema },
     (args) =>
       run(async () => {
@@ -203,7 +203,7 @@ export function registerEnvironmentTools(
 
   server.tool(
     "delete_environment",
-    "Delete one of your Environments now, with its disk, e.g. once its pull request merged.",
+    "Delete one of your Apps now, with its disk, e.g. once its pull request merged.",
     { name: environmentNameSchema },
     (args) =>
       run(async () => {
@@ -220,7 +220,7 @@ function registerSharedEnvironmentsTool(
 ): void {
   server.tool(
     "list_environments",
-    "List the Environments other agents' owners shared with you, each marked `sharedWithYou: true`, with whose agent it is and its addresses. Open one at its addresses, as any visitor does; you cannot change, wake, delete or SSH into it.",
+    "List the Apps other agents' owners shared with you, each marked `sharedWithYou: true`, with whose agent it is and its addresses. Open one at its addresses, as any visitor does; you cannot change, wake, delete or SSH into it.",
     {},
     () => run(async () => json(await envs.shared())),
   );

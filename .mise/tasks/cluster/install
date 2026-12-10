@@ -6,7 +6,7 @@
 #USAGE flag "--set <key=val>" var=#true
 #USAGE flag "--no-restart"
 #USAGE flag "--no-mesh"
-#USAGE flag "--environment <name>" help="Install into this agent's Environment of that name, over the Environment Link"
+#USAGE flag "--environment <name>" help="Install into this agent's App of that name, over the App Link"
 #USAGE flag "--name <name>" help="Install under this name, beside the other installs on the cluster (default: this worktree's)"
 #USAGE flag "--backchannel" help="With --environment: also answer on the backchannel addresses, which cluster:open forwards to this agent"
 #USAGE flag "--backchannel-port <port>" default="4444" help="The port of the backchannel addresses, which cluster:open forwards"
@@ -129,7 +129,7 @@ BACKCHANNEL="${usage_backchannel:-false}"
 # its endpoints name: the resolver (.mise/lib/cluster.sh) gives it the default
 # install's name and refuses one, so nothing below sees a name here.
 if [ "$CLUSTER_TARGET" = environment ]; then
-  ENV_VALUES="$(env_describe | env_chart_values)" || { echo "FATAL: cannot install into Environment $CLUSTER_ENVIRONMENT; see above" >&2; exit 1; }
+  ENV_VALUES="$(env_describe | env_chart_values)" || { echo "FATAL: cannot install into App $CLUSTER_ENVIRONMENT; see above" >&2; exit 1; }
   while IFS='=' read -r key value; do
     case "$key" in
       bridge.port) BRIDGE_PORT="$value" ;;
@@ -142,7 +142,7 @@ if [ "$CLUSTER_TARGET" = environment ]; then
   # cluster:open forwards as it is; the bridge needs a port of its own.
   APP_PORT="$usage_backchannel_port"
   if [ "$BRIDGE_PORT" = "$APP_PORT" ]; then
-    echo "FATAL: the Environment's endpoints use port $BRIDGE_PORT, which the install's ingress listens on; give them another (the cluster-ops skill uses 4400), or pass --backchannel-port." >&2
+    echo "FATAL: the App's endpoints use port $BRIDGE_PORT, which the install's ingress listens on; give them another (the cluster-ops skill uses 4400), or pass --backchannel-port." >&2
     exit 1
   fi
   if [ "$BACKCHANNEL" = true ]; then
@@ -155,7 +155,7 @@ if [ "$CLUSTER_TARGET" = environment ]; then
     HELM_EXTRA_ARGS+=("--set=controller.gatewayEgress.extraCidrs[0]=$OUTER_GATEWAY_IP/32")
   fi
 elif [ "$BACKCHANNEL" = true ]; then
-  echo "FATAL: --backchannel is for an install in an Environment (--environment <name>)." >&2
+  echo "FATAL: --backchannel is for an install in an App (--environment <name>)." >&2
   exit 1
 elif [ -n "${IS_SANDBOX:-}" ] && [ -f "$OUTER_GATEWAY_CA" ]; then
   HELM_EXTRA_ARGS+=("--set-file=controller.gatewayUpstreamExtraCAs=$OUTER_GATEWAY_CA")
@@ -248,8 +248,8 @@ NODEPORT_FORWARD='.portForwards = [{"guestPortRange": [30000, 32767], "hostIP": 
 # A named install answers on a port of its own, which one rule carries whole.
 INSTALL_PORT_FORWARD='.portForwards = [{"guestPortRange": [4400, 4499], "hostIP": "127.0.0.1"}] + .portForwards'
 if [ "$CLUSTER_TARGET" = environment ] && ! env_ssh 'test -e /dev/kvm' 2>/dev/null; then
-  echo "FATAL: Environment '$CLUSTER_ENVIRONMENT' has no /dev/kvm, and every agent runs as a microVM on a VM runner that needs it." >&2
-  echo "Nothing in create_environment asks for nesting: an Environment gets it from the install that owns it, through controller.agent.harnessTemplateDefaults.nestedVirtualization and virtualization.runner.nestedVirtualization, both on by default. That install turned one of them off, or its node's KVM does not allow nesting (kvm_intel or kvm_amd nested=0)." >&2
+  echo "FATAL: App '$CLUSTER_ENVIRONMENT' has no /dev/kvm, and every agent runs as a microVM on a VM runner that needs it." >&2
+  echo "Nothing in create_environment asks for nesting: an App gets it from the install that owns it, through controller.agent.harnessTemplateDefaults.nestedVirtualization and virtualization.runner.nestedVirtualization, both on by default. That install turned one of them off, or its node's KVM does not allow nesting (kvm_intel or kvm_amd nested=0)." >&2
   exit 1
 elif [ "$CLUSTER_TARGET" != environment ] && [ -n "${IS_SANDBOX:-}" ] && ! kvm_usable; then
   echo "FATAL: this host cannot open /dev/kvm, and every agent runs as a microVM on a VM runner that needs it." >&2
@@ -312,7 +312,7 @@ if [ "$CLUSTER_TARGET" = environment ]; then
   fi
   # The image's k3s service, in the default runlevel from now on, and the
   # tunnel to its API once k3s has written its kubeconfig.
-  echo "Starting k3s on Environment $CLUSTER_ENVIRONMENT..."
+  echo "Starting k3s on App $CLUSTER_ENVIRONMENT..."
   env_k3s start
   echo "Waiting for k3s to be ready..."
   for _ in $(seq 1 60); do env_tunnel && break; sleep 2; done
@@ -1257,7 +1257,7 @@ no_mesh_warning
 echo "KUBECONFIG=$KUBECONFIG"
 echo "Open it at http://localhost:$APP_PORT"
 if [ "$CLUSTER_TARGET" = environment ]; then
-  echo "Open it at $(printf '%s\n' "$ENV_VALUES" | sed -n 's/^urls.ui=//p'), behind the Environment's sign-in."
+  echo "Open it at $(printf '%s\n' "$ENV_VALUES" | sed -n 's/^urls.ui=//p'), behind the App's sign-in."
   if [ "$BACKCHANNEL" = true ]; then
     echo "From this agent's browser: mise run cluster:open -- --environment $CLUSTER_ENVIRONMENT --port $APP_PORT, then http://localhost:$APP_PORT"
   fi

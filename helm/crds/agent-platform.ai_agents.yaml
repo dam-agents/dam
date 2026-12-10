@@ -358,7 +358,7 @@ spec:
             - message: nodeSelector places a pod and is invalid on the vm backend,
                 whose machine is placed with its owner's VM runner
               rule: '!has(self.backend) || self.backend.type != ''vm'' || !has(self.nodeSelector)'
-            - message: an Environment runs on the vm backend
+            - message: an App runs on the vm backend
               rule: '!has(self.environmentOf) || (has(self.backend) && self.backend.type
                 == ''vm'')'
             - message: environmentOf is set at create and never added or removed

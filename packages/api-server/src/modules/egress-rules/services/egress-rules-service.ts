@@ -230,7 +230,7 @@ export function createEgressRulesService(
         throw new TRPCError({
           code: "BAD_REQUEST",
           message:
-            "the platform's Environments rule cannot be edited; remove it, or keep it as it is",
+            "the platform's Apps rule cannot be edited; remove it, or keep it as it is",
         });
       const method = input.method ?? rule.method;
       const pathPattern = input.pathPattern ?? rule.pathPattern;
@@ -333,7 +333,7 @@ export function createEgressRulesService(
       if (!row)
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
-          message: "this install serves no Environments",
+          message: "this install serves no Apps",
         });
       securityLog("info", "egress_rule.create", {
         category: "authz-list",

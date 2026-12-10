@@ -56,7 +56,7 @@ export function createEnvironmentForward(opts: {
       .split(",")
       .map((p) => Number(p.trim()));
     if (!declared.includes(port))
-      return { refuse: `port ${port} is not an endpoint of this Environment` };
+      return { refuse: `port ${port} is not an endpoint of this App` };
     return { port, path: slash === -1 ? "/" : rest.slice(slash) };
   }
 
