@@ -1,6 +1,6 @@
 # Observability (agent telemetry)
 
-Last verified: 2026-12-04
+Last verified: 2026-12-09
 
 The **telemetry backend** receives and stores the OpenTelemetry logs, traces and metrics that agents and platform services export.
 It answers how agents run: their tokens, their cost and their sub-agents.
@@ -102,8 +102,8 @@ Their telemetry carries no trusted agent id, which is how the read path tells it
 The `api-server` also sends **usage counters**, fed from the same events that [usage-tracking](usage-tracking.md) stores.
 They count events such as turns, active people per day, schedule fires, Connection changes and approval outcomes.
 **State gauges** report how many exist now: agents, Slack workspaces, shared knowledge bases and skill sets.
-The replica that holds the `api-server`'s leader lease alone reports the gauges.
-No platform read path serves these counters; an operator reads them in the exploration UI.
+Only the leader `api-server` replica reports the gauges.
+No platform read path serves these counters; operators read them in the exploration UI.
 
 Every platform signal is identity-free by rule.
 A dimension takes only values from a bounded set the install's configuration defines.
@@ -125,7 +125,7 @@ It removes every value the machine was given before it shows the console, becaus
 
 With `monitoring.enabled`, the collector exports the VM pool series and its delivery counts to the cluster's Prometheus, and the chart adds alerts.
 That port admits any source, since Prometheus has no mesh identity.
-The rules fire on full pools, pressured runners, killed machines, refused starts, unavailable runners, lost nodes, a filling telemetry store and dropped telemetry.
+The rules fire on full pools, pressured runners, killed machines, refused starts, unavailable runners, lost nodes, a filling telemetry store, dropped telemetry and containers near their memory limits.
 No alert names a user; an alert about a user's pool says how to find that user's agents.
 
 ## Guarantees

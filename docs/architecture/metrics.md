@@ -1,6 +1,6 @@
 # Metrics (spend read path)
 
-Last verified: 2026-12-07
+Last verified: 2026-12-09
 
 The **metrics** subsystem reads per-call model telemetry from the telemetry store that [observability](observability.md) fills.
 It backs the recent-call detail in `dam metrics` and an agent's own read of its runs: numbers, logs and spans.
@@ -51,7 +51,7 @@ The case-study edition carries no cost, so nothing consent-gated depends on thes
 
 ### The Session directory
 
-The kind of a Session, such as a chat, a Channel, a schedule or a terminal, is agent-owned state on the agent's own disk.
+The kind of a Session, such as a chat, a Channel or a schedule, is agent-owned state on the agent's own disk.
 That disk is detached while the agent sleeps and reclaimed when the agent is deleted, while its spend outlives both.
 So the directory copies one fact per Session, its kind, into Postgres.
 It is not a second Session store, and nothing reads Sessions from it.

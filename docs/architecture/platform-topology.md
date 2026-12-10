@@ -64,7 +64,7 @@ A subscription starts with a hint to re-read everything, so a reconnect heals by
 `agent-runtime` is the platform's process inside each machine.
 It:
 
-- serves ACP chat sessions to several clients at once, with the harness as its subprocess, plus terminal sessions;
+- serves ACP chat sessions to several clients at once, with the harness as its subprocess;
 - runs the [browser panel](browser-panel.md)'s display and browser;
 - holds the agent side of the [runtime channel](runtime-delivery.md): `hello` on boot and wake, then the state the api-server delivers;
 - serves a tRPC surface for files, the session list and the live panels' watches, and streams file imports and uploads to disk;
@@ -108,7 +108,7 @@ Nothing outside calls in: the api-server opens its own connections to Slack and 
 
 The edges inside, by who calls:
 
-- **Web app and CLI to api-server:** tRPC, ACP over WebSocket for chat (JSON-RPC 2.0), and terminal frames.
+- **Web app and CLI to api-server:** tRPC, and ACP over WebSocket for chat (JSON-RPC 2.0).
 - **api-server to agent-runtime:** the same streams relayed one hop, the runtime's tRPC surface, file imports and runtime state deliveries.
 - **agent-runtime to api-server:** MCP tool calls, `hello` and knowledge-base publishing, on the harness port through the gateway and the mesh waypoint.
 - **gateway to api-server:** the egress check and the [spend meter](spend-limits.md)'s record of each model call, over gRPC.

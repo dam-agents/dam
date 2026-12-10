@@ -5,6 +5,7 @@ import type {
 import { describe, expect, it } from "vitest";
 
 import {
+  attachableProviders,
   findModel,
   modelGroups,
   sameModel,
@@ -183,5 +184,25 @@ describe("sameModel", () => {
   it("matches a session's model to Claude Code's prefixed catalog entry", () => {
     expect(sameModel("claude/ibm/aws/x", "ibm/aws/x")).toBe(true);
     expect(sameModel("ibm/aws/x", null)).toBe(false);
+  });
+});
+
+describe("attachableProviders", () => {
+  // TEST_SCENARIO: an agent holds one connection of a kind at a time, so a second connection of a kind it already holds is left out rather than offered and then refused.
+  it("leaves out a provider of a kind the agent already holds", () => {
+    const key = {
+      id: "a",
+      name: "Anthropic",
+      type: "anthropic" as const,
+      templateId: "anthropic",
+    };
+    const oauth = {
+      id: "oa",
+      name: "Anthropic",
+      type: "anthropic" as const,
+      templateId: "anthropic-oauth",
+    };
+    expect(attachableProviders([key], [oauth])).toEqual([]);
+    expect(attachableProviders([], [oauth])).toEqual([oauth]);
   });
 });

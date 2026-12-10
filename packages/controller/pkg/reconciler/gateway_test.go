@@ -251,7 +251,7 @@ func gatewayPodAnnotations(t *testing.T, client *fake.Clientset, pod string) map
 	return p.Annotations
 }
 
-// TEST_SCENARIO: every agent has a gateway StatefulSet of one pod, so a spread that selects one agent's pods spreads nothing. The spread selects every gateway pod of the install, across agents and owners, and only prefers a node with fewer of them, so a wake never waits for an even spread.
+// TEST_SCENARIO: every agent has a gateway StatefulSet of one pod and every owner gateway a Deployment of one, so a spread that selects one gateway's pods spreads nothing. The spread selects every gateway pod of the install, an agent's own and an owner's, across agents and owners, and only prefers a node with fewer of them, so a wake never waits for an even spread.
 func TestGatewayPodsSpreadAcrossNodesWithEveryOtherGateway(t *testing.T) {
 	mine := BuildGatewayStatefulSet("agent-a", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
 	theirs := BuildGatewayStatefulSet("agent-b", "owner-2", false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
@@ -259,12 +259,17 @@ func TestGatewayPodsSpreadAcrossNodesWithEveryOtherGateway(t *testing.T) {
 	require.Len(t, mine.Spec.Template.Spec.TopologySpreadConstraints, 1)
 	spread := mine.Spec.Template.Spec.TopologySpreadConstraints[0]
 	assert.Equal(t, corev1.LabelHostname, spread.TopologyKey)
+	assert.Equal(t, int32(1), spread.MaxSkew)
 	assert.Equal(t, corev1.ScheduleAnyway, spread.WhenUnsatisfiable)
 	selector, err := metav1.LabelSelectorAsSelector(spread.LabelSelector)
 	require.NoError(t, err)
 	assert.True(t, selector.Matches(labels.Set(mine.Spec.Template.Labels)), "its own pod")
 	assert.True(t, selector.Matches(labels.Set(theirs.Spec.Template.Labels)), "another owner's agent's gateway pod")
 	assert.False(t, selector.Matches(labels.Set{LabelAgent: "agent-a", LabelPair: "agent-a"}), "not the agent's other pods")
+
+	owners := buildOwnerGatewayDeployment("owner-3", testConfig, nil, 1)
+	assert.Equal(t, mine.Spec.Template.Spec.TopologySpreadConstraints, owners.Spec.Template.Spec.TopologySpreadConstraints, "an owner gateway pod spreads the same way")
+	assert.True(t, selector.Matches(labels.Set(owners.Spec.Template.Labels)), "and counts toward every gateway's spread")
 }
 
 // TEST_SCENARIO: the spread arrives on an install whose gateways are already awake. Writing it into an awake gateway's template would restart that pod, a reconnect for every awake agent at the upgrade, so an awake gateway keeps the template it runs; it takes the spread when it next sleeps, written at zero replicas where nothing restarts.

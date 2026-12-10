@@ -23,7 +23,6 @@ import {
   createBrowserStreamRelay,
   requiresConnectionAddress,
 } from "./agent-proxies/browser-stream-relay.js";
-import { createTerminalRelay } from "./agent-proxies/terminal-relay.js";
 import {
   createRelayAdmission,
   createUpgradeHandler,
@@ -173,12 +172,6 @@ export function startApiServerApp(deps: ApiServerDeps) {
     deps.firePair,
     deps.runBoundary,
   );
-  const terminalRelay = createTerminalRelay(
-    config.namespace,
-    deps.agentsRepo,
-    deps.sessionPresence,
-    deps.redisBus,
-  );
   const browserStreamRelay = createBrowserStreamRelay(
     config.namespace,
     deps.agentsRepo,
@@ -197,12 +190,6 @@ export function startApiServerApp(deps: ApiServerDeps) {
       acpRelay,
       "acp",
       "sessions:manage",
-    ),
-    "/api/agents/:id/terminal": relayRoute(
-      relayAdmission,
-      terminalRelay,
-      "terminal",
-      "terminal:manage",
     ),
     "/api/public/browser-stream/:id/api/websockets": relayRoute(
       relayAdmission,
@@ -235,7 +222,6 @@ export function startApiServerApp(deps: ApiServerDeps) {
     closeRelays() {
       accessChanges.close();
       acpRelay.close();
-      terminalRelay.close();
       browserStreamRelay.close();
       agentTrpcRelay.close();
     },

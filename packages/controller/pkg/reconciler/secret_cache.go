@@ -2,10 +2,13 @@ package reconciler
 
 import (
 	"context"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/cache"
+
+	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
 
 const (
@@ -14,6 +17,41 @@ const (
 	// UNIT_BOUNDARY_DESCRIPTION: the label every object of an owner's runner carries, its token and its serving certificate included, so this selector finds the runner's Secrets and nothing else.
 	RunnerSecretSelector = "app.kubernetes.io/component=" + vmRunnerComponent
 )
+
+// UNIT_BOUNDARY_DESCRIPTION: the running agents a change to a Secret reaches, so a rotated, revoked or relabelled Secret reaches a running machine on its own event rather than on the drift pass, which a settled running agent sits out. It is every running agent — the machine's own decision in vmRunning, so a sleeping agent is only read when it wakes — that reads this Secret: it names the agent's secretRef or imagePullSecretRef, or it is one of the install's image pull defaults, or it is the owner gateway's and the agent belongs to that owner. The Secret's own owner label is not what selects its readers: a secretRef is honoured only while the Secret carries it and an ownerless pull Secret is honoured for everyone, so the match is on the name and the secret as it is now, which is also what reaches the agents of the owner a relabelled Secret left. KNOWN CEILING: every Secret write in the namespace — the api-server's credential writes included, which watches of their own already answer — costs one pass over the running agents. Upgrade an index from Secret name to its readers if a fleet ever makes that pass too costly.
+func (r *AgentReconciler) SecretReaders(secret metav1.Object) []string {
+	if r.agentCache == nil {
+		return nil
+	}
+	name := secret.GetName()
+	gatewayOwner := ""
+	if secret.GetLabels()["app.kubernetes.io/component"] == ownerGatewayComponent {
+		gatewayOwner = AgentOwner(secret.GetLabels())
+	}
+	installDefault := slices.Contains(r.config.AgentBase.ImagePullSecrets, name)
+	var names []string
+	r.vmRunning.Range(func(key, value any) bool {
+		agentName, ok := key.(string)
+		running, _ := value.(bool)
+		if !ok || !running {
+			return true
+		}
+		obj, err := r.agentCache.ByNamespace(r.config.Namespace).Get(agentName)
+		if err != nil {
+			return true
+		}
+		agent, err := FromCacheObject[apiv1.Agent](obj)
+		if err != nil {
+			return true
+		}
+		if installDefault || agent.Spec.SecretRef == name || agent.Spec.ImagePullSecretRef == name ||
+			(gatewayOwner != "" && AgentOwner(agent.Labels) == gatewayOwner) {
+			names = append(names, agentName)
+		}
+		return true
+	})
+	return names
+}
 
 // UNIT_BOUNDARY_DESCRIPTION: a steady reconcile of a running machine read three Secrets live — the agent's leaf for the machine's MITM CA, the runner's token and the runner's serving certificate — and used one key of each. The watches keep the metadata a reconcile decides with and no payload at all: no key, no token, and no annotation, one of which can carry a whole manifest written by kubectl apply. The key a live read takes is remembered under the version the read returned, and served again only while the watch still reports that version. A Secret written since, a key never read, and a Secret the watch does not hold all read live.
 func StripAgentSecret(obj interface{}) (interface{}, error) {

@@ -40,9 +40,7 @@ export function toSessionView(agentId: string, s: ListedSession): SessionView {
     sessionId: s.sessionId,
     agentId,
     type: (p?.type as SessionType) ?? SessionType.Regular,
-    mode: p
-      ? ((p.mode as SessionMode) ?? SessionMode.Chat)
-      : SessionMode.Terminal,
+    mode: (p?.mode as SessionMode | undefined) ?? SessionMode.Chat,
     createdAt: p?.createdAt ?? s.updatedAt ?? new Date(0).toISOString(),
     scheduleId: p?.scheduleId ?? null,
     threadTs: p?.threadTs ?? null,
@@ -118,7 +116,6 @@ async function withConnection<T>(
 
 export interface AcpSessionClient {
   list(agentId: string): Promise<SessionView[]>;
-  setMode(agentId: string, sessionId: string, mode: SessionMode): Promise<void>;
 }
 
 export function createAcpSessionClient(opts: {
@@ -144,19 +141,6 @@ export function createAcpSessionClient(opts: {
             toSessionView(agentId, s),
           );
         },
-      );
-    },
-    async setMode(agentId, sessionId, mode) {
-      await withConnection(
-        acpUrl(opts.host, agentId, opts.token),
-        timeoutMs,
-        (request) =>
-          request("session/resume", {
-            sessionId,
-            cwd: ".",
-            mcpServers: [],
-            _meta: { platform: { mode } },
-          }),
       );
     },
   };
