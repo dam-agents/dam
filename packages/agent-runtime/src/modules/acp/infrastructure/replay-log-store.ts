@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { mkdir, open, rm, stat, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -15,6 +15,7 @@ const FORMAT_VERSION = 2;
 const READ_CHUNK_BYTES = 64 * 1024;
 const HEADER_MAX_BYTES = 4 * 1024;
 const DEFAULT_MAX_QUEUED_BYTES = 4 * 1024 * 1024;
+const LINE_WEIGHT_SHARE = 8;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
 
 export interface ReplayLine {
@@ -45,7 +46,12 @@ export interface ReplayReadLimits {
  * 4 MB, a disk that has stalled or cannot keep up, stops writing and drops its
  * file the same way (a replayed history is written in one burst and is not
  * counted, since it was already held in memory as the fill), so the live chat never waits on the disk and the runtime's
- * memory never grows with the backlog. Reads go backwards from the end, or from a
+ * memory never grows with the backlog. One line counts for at most an eighth of
+ * that limit, so a pasted image larger than it, or a few in a row, are still
+ * written, while a disk that has stopped still trips the limit. A line can
+ * also be read back at once at a position its write reported, as the Session
+ * Transcript reads the image bytes it dropped from memory; the read names the
+ * epoch it expects, so a file started over since answers nothing. Reads go backwards from the end, or from a
  * position, in fixed-size chunks and stop at the limit, so what a page costs
  * does not grow with the file. A position is a line's byte offset, and a page's
  * oldest position is the cursor for the page before it. Only bytes that end in a
@@ -87,6 +93,11 @@ export interface ReplayLogs {
     limits: ReplayReadLimits,
   ): Promise<ReplayRead | null>;
   readAll(sessionId: string): Promise<ReplayRead | null>;
+  readLineSync(
+    sessionId: string,
+    epoch: string,
+    position: number,
+  ): string | null;
   readBefore(
     sessionId: string,
     position: number,
@@ -174,7 +185,9 @@ export function createReplayLogStore(opts: {
   ) {
     if (lines.length === 0 || !state.writable) return;
     const data = lines.map(({ line }) => `${line}\n`).join("");
-    const bytes = replayed ? 0 : Buffer.byteLength(data);
+    const bytes = replayed
+      ? 0
+      : Math.min(Buffer.byteLength(data), maxQueuedBytes / LINE_WEIGHT_SHARE);
     if (!replayed && state.queuedBytes + bytes > maxQueuedBytes) {
       state.writable = false;
       opts.log?.(
@@ -551,5 +564,54 @@ export function createReplayLogStore(opts: {
         maxBytes: Number.MAX_SAFE_INTEGER,
       });
     },
+
+    readLineSync(sessionId, epoch, position) {
+      const path = pathOf(sessionId);
+      if (!path) return null;
+      let fd: number;
+      try {
+        fd = openSync(path, "r");
+      } catch {
+        return null;
+      }
+      try {
+        return lineAtSync(fd, epoch, position);
+      } catch {
+        return null;
+      } finally {
+        closeSync(fd);
+      }
+    },
   };
+}
+
+function lineAtSync(
+  fd: number,
+  epoch: string,
+  position: number,
+): string | null {
+  const head = Buffer.alloc(HEADER_MAX_BYTES);
+  const headBytes = readSync(fd, head, 0, head.length, 0);
+  const newline = head.subarray(0, headBytes).indexOf(0x0a);
+  if (newline < 0 || position <= newline) return null;
+  const header = JSON.parse(head.subarray(0, newline).toString("utf8")) as {
+    v?: unknown;
+    epoch?: unknown;
+  };
+  if (header.v !== FORMAT_VERSION || header.epoch !== epoch) return null;
+  const size = fstatSync(fd).size;
+  const parts: Buffer[] = [];
+  for (let at = position; at < size;) {
+    const chunk = Buffer.alloc(Math.min(READ_CHUNK_BYTES, size - at));
+    const read = readSync(fd, chunk, 0, chunk.length, at);
+    if (read === 0) return null;
+    const end = chunk.subarray(0, read).indexOf(0x0a);
+    if (end >= 0) {
+      parts.push(chunk.subarray(0, end));
+      return Buffer.concat(parts).toString("utf8");
+    }
+    parts.push(chunk.subarray(0, read));
+    at += read;
+  }
+  return null;
 }

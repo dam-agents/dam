@@ -10,7 +10,9 @@ import { createReplayLogStore } from "../replay-log-store.js";
  * rests on. A page from the end and a page before a position read a bounded
  * number of bytes on a small and on a 100 MB file, and the pages, joined back
  * to the start, are the whole file in order. A half-written last line is never
- * served, and a file with an unknown header reads as absent.
+ * served, and a file with an unknown header reads as absent. A line larger
+ * than the write-queue limit is still written, and a line is read back at the
+ * position its write reported, only from the file epoch the reader names.
  */
 
 const PAGE = { maxLines: 200, maxBytes: 2 * 1024 * 1024 };
@@ -168,5 +170,21 @@ describe("replay log store", () => {
     expect(await store.readTail("m", PAGE)).toBeNull();
     store.append("m", updateLine(2, "dropped"));
     expect(await store.readTail("m", PAGE)).toBeNull();
+  });
+
+  it("keeps a single line larger than the queue limit, and reads it back at its position", async () => {
+    const store = createReplayLogStore({ dir, maxQueuedBytes: 1024 });
+    store.start("big", "e1");
+    const positions: number[] = [];
+    const big = updateLine(0, "B".repeat(64 * 1024));
+    store.append("big", updateLine(1, "before"));
+    store.append("big", big, (position) => positions.push(position));
+    store.append("big", updateLine(2, "after"));
+    await store.flush("big");
+
+    expect(store.isWritable("big")).toBe(true);
+    expect(store.readLineSync("big", "e1", positions[0]!)).toBe(big);
+    expect(store.readLineSync("big", "e2", positions[0]!)).toBeNull();
+    await store.close("big");
   });
 });
