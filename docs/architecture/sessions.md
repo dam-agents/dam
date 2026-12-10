@@ -63,7 +63,7 @@ A **follow-up chat** is a chat Session that starts from a finished sub-agent's p
 A Session runs one turn at a time, and its waiting prompts live in the Session Controller, the only place a prompt waits.
 A prompt the Session cannot take yet is **queued**, and started the moment it can.
 The runtime reports each prompt's fate to its sender: **accepted**, **queued**, **started**, or **steered**.
-Every viewer sees the queue at the bottom of the chat and can edit or remove a prompt until it starts.
+Every viewer sees the queue at the bottom of the chat and can edit or remove a prompt waiting behind another.
 An accepted prompt runs after its sender leaves.
 
 The controller logs each prompt when it accepts it, and each edit, removal or drop after.

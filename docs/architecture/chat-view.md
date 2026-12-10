@@ -1,6 +1,6 @@
 # Chat view
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 The **chat view** is where a person works with an Agent in the browser.
 It holds the conversation, the composer under it, a header with the agent menu, and a thin strip across the top with the notifications bell.
@@ -46,6 +46,13 @@ The chat's agent menu, a sidebar row, a Home card, and every prompt that sends a
 Opened from the chat, the modal keeps the open section to itself, so the conversation stays where it was.
 The old agent page's address, which Slack, Telegram and spend alerts still carry, opens the Agent's chat with the modal on that section.
 A link in the modal that leads to another page, such as Manage providers to Settings, closes the modal, so the page does not open hidden behind it.
+
+### The agent at work
+
+While the Agent has a prompt to answer and has written nothing yet, its reply shows last with working dots.
+That covers a prompt with nothing ahead of it, which waits only for the Agent to start it.
+Such a prompt shows as a sent message, as it did when it was sent, with nothing to edit.
+A prompt that waits behind another shows in the queue, where it can be edited or removed ([sessions](sessions.md)).
 
 ### A turn that failed
 

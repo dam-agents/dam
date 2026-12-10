@@ -56,6 +56,7 @@ interface BaseProps {
   isLast: boolean;
   hasPendingPermission: boolean;
   workingFor?: string;
+  syncing?: boolean;
   pendingNotice?: ReactNode;
   onRetry: OnRetry;
   onFileClick: (path: string) => void;
@@ -139,6 +140,7 @@ export const ChatMessage = memo(function ChatMessage({
   timeTitle,
   hasPendingPermission,
   workingFor,
+  syncing = false,
   pendingNotice,
   onRetry,
   onFileClick,
@@ -274,14 +276,25 @@ export const ChatMessage = memo(function ChatMessage({
           )}
           {isAssistant && (streaming || isLast) && (
             <span
-              role={working ? "status" : undefined}
-              aria-hidden={!working}
+              role={working || syncing ? "status" : undefined}
+              aria-hidden={!working && !syncing}
+              data-dots={working ? "working" : syncing ? "syncing" : undefined}
               className={cn(
                 "inline-flex items-center py-1",
-                !working && "invisible",
+                !working && !syncing && "invisible",
               )}
             >
-              <WorkingDots size="md" className="text-accent" />
+              <WorkingDots
+                size="md"
+                className={
+                  working
+                    ? "text-accent"
+                    : "working-dots-slow text-muted-foreground"
+                }
+              />
+              {!working && syncing && (
+                <span className="sr-only">Checking for newer messages</span>
+              )}
               {working && workingFor !== undefined ? (
                 <span
                   data-testid="working-for"

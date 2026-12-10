@@ -31,6 +31,7 @@ const h = vi.hoisted(() => ({
     setRunStarts: () => {},
     setQueuedPrompts: () => {},
     setLastOutputAt: () => {},
+    setTurnRunning: () => {},
     setReportedCommands: () => {},
     setAttribution: () => {},
     setContinuedFrom: () => {},

@@ -646,6 +646,7 @@ export function useAcpConnection(
           );
         const commands = lastReportedCommands(collector.updates);
         if (commands) useStore.getState().setReportedCommands(sid, commands);
+        useStore.getState().setTurnRunning(turn.success && turn.data.inFlight);
         useStore.getState().setAttribution({
           senders: senders.success ? senders.data : [],
           verdicts: verdicts.success ? verdicts.data : [],

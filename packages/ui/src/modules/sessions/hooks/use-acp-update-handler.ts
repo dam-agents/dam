@@ -64,6 +64,7 @@ export function useAcpUpdateHandler(
       }
 
       if (kind === "platform_turn_started") {
+        useStore.getState().setTurnRunning(true);
         useStore.getState().setTurnSender(update.sender ?? null);
         return;
       }
@@ -73,8 +74,10 @@ export function useAcpUpdateHandler(
         return;
       }
 
-      if (kind === "platform_turn_ended")
+      if (kind === "platform_turn_ended") {
+        useStore.getState().setTurnRunning(false);
         useStore.getState().setTurnSender(null);
+      }
 
       if (kind === "platform_session_reset") {
         if (!inFlight) onSessionReset(sessionId);

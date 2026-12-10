@@ -34,6 +34,7 @@ import { useA2uiConversation } from "../../a2ui/hooks/use-a2ui-conversation.js";
 import { composerLocked } from "../../a2ui/lib/composer-lock.js";
 import {
   conversationEmpty,
+  hasStreamingAssistant,
   isQueuedSend,
   rewritePointsOf,
 } from "../../acp/session-projection.js";
@@ -177,6 +178,7 @@ import {
   useSessionUrlSync,
 } from "../hooks/use-session-url-sync.js";
 import { useSessionWatch } from "../hooks/use-session-watch.js";
+import { useShownAfter } from "../hooks/use-shown-after.js";
 import { useTakeBack } from "../hooks/use-take-back.js";
 import {
   agentHoldFailureCopy,
@@ -211,6 +213,23 @@ const TELEMETRY_SETTLE_MS = 5 * 60_000;
 const SEND_SETTLE_MS = 300;
 
 const NO_RUN_STARTS: readonly string[] = [];
+
+// UNIT_BOUNDARY_DESCRIPTION: a return draws the browser's copy at once, and until its load answers the chat may not show the newest messages; grey dots at the end say so, but only once the load has taken longer than most do, so a switch to a conversation that does not change shows nothing.
+const SYNCING = { delayMs: 400, minMs: 300 };
+
+const SYNCING_REPLY: Message = {
+  id: "syncing-reply",
+  role: "assistant",
+  parts: [],
+  streaming: false,
+};
+
+const WAITING_REPLY: Message = {
+  id: "waiting-reply",
+  role: "assistant",
+  parts: [],
+  streaming: true,
+};
 
 export function ChatView() {
   const selectedAgent = useStore((s) => s.selectedAgent);
@@ -316,10 +335,13 @@ export function ChatView() {
     configureSession,
     busy,
     loadingSession,
+    unconfirmed,
     connectionState,
     retryChannel,
   } = useAcpSession(selectedAgent, textareaRef);
   useReconciledPermissions(connectionState);
+  const syncing = useShownAfter(unconfirmed && shown.length > 0, SYNCING);
+  const syncingReply = syncing && shown[shown.length - 1]?.role === "user";
   const channelLive = connectionState === "live";
   const channelLost =
     connectionState === "reconnecting" || connectionState === "reloading";
@@ -483,6 +505,20 @@ export function ChatView() {
   const harnessForks = useStore((s) => s.harnessForks);
   const queuedPrompts = useStore((s) => s.queuedPrompts);
   const queueEmpty = queuedPrompts.length === 0;
+  const turnRunning = useStore((s) => s.turnRunning);
+  // UNIT_BOUNDARY_DESCRIPTION: the agent's reply shows working last, below everything, while the agent has a prompt to answer and no reply of its own shows yet: a prompt waits only for the agent to start it, or a turn has started and written nothing; it is grey until the load confirms the conversation, and the reply above shows no dots of its own.
+  const replyShown = hasStreamingAssistant(shown);
+  const waitsToStart =
+    !replyShown &&
+    (queuedPrompts.some((item) => item.starting === true) ||
+      (turnRunning && shown[shown.length - 1]?.role === "user"));
+  const tailReply = waitsToStart
+    ? unconfirmed
+      ? SYNCING_REPLY
+      : WAITING_REPLY
+    : syncingReply
+      ? SYNCING_REPLY
+      : null;
   const { data: sessionView } = useAgentSession(selectedAgent, sessionId);
   const rewritable =
     sessionView?.mode === SessionMode.Chat &&
@@ -985,6 +1021,11 @@ export function ChatView() {
                             }
                             isLast={item.index + k === shown.length - 1}
                             workingFor={workingFor}
+                            syncing={
+                              syncing &&
+                              !waitsToStart &&
+                              item.index + k === shown.length - 1
+                            }
                             showModel={runStarts.length > 0}
                             {...timeProps(m.at, now)}
                             hasPendingPermission={hasPendingPermission}
@@ -1076,6 +1117,19 @@ export function ChatView() {
             )}
             {!agentStarting && <QuietTurnLine templateId={sessionTemplateId} />}
             <QueuedPrompts onFileClick={openFileHandler} />
+            {tailReply && (
+              <ChatMessage
+                message={tailReply}
+                avatarAgent={agentView ?? undefined}
+                onAgentClick={handleConfigureSandbox}
+                isLast
+                syncing={tailReply === SYNCING_REPLY}
+                hasPendingPermission={false}
+                onRetry={sendPrompt}
+                onFileClick={openFileHandler}
+                onDelete={deleteMessage}
+              />
+            )}
             {telemetryEnabled && sessionTurns.isError && (
               <p className="py-1 text-2xs text-muted-foreground/70">
                 Telemetry for this session could not be read.
