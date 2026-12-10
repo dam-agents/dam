@@ -16,7 +16,7 @@ The person confirms a summary of what such an Agent does before it exists.
 Only the create can set the mark.
 No later call sets or clears it, and an Agent that exists cannot become restricted.
 
-Everyone who can open the Agent sees the mark beside its name in its chat and in the left nav.
+Everyone who can open the Agent sees the mark beside its name in its chat, in its settings and in the left nav.
 
 ### Who is offered one
 

@@ -14,8 +14,8 @@ import {
 import { RestrictedAgentPoints } from "./restricted-agent-points.js";
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: The mark beside a Restricted Agent's name in its
- * chat. It opens the same summary the person confirmed at creation, and says
+ * UNIT_BOUNDARY_DESCRIPTION: The mark beside a Restricted Agent's name, in its
+ * chat and in its settings. It opens the same summary the person confirmed at creation, and says
  * the choice cannot be undone.
  */
 export function RestrictedAgentBadge() {
