@@ -118,7 +118,7 @@ export function EnvironmentShareDialog({
                 className="text-accent hover:underline"
                 onClick={() => {
                   onClose();
-                  openAgentSettings(environment.owningAgentId, "environments");
+                  openAgentSettings(environment.owningAgentId, "apps");
                 }}
               >
                 Change them there

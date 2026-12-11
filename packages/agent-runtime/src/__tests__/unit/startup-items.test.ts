@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: A vm agent's Startup Items — its own openrc services, run as root from ~/.config/rc — reach the Processes panel, and the user controls them there; an open Environment Link, seen in the same scan, keeps the agent busy. The scan takes the service name a supervise-daemon carries (RC_USER_SERVICES, RC_SVCNAME) beside the keep mark, and the supervisor's tree is one Startup Item row, keyed by the service, showing the service's own command, never keeping the agent awake. openrc's own `user.root` supervisor, which runs openrc-user over those services, is no row at all: its processes go, its services are re-parented to the reaper in its place, and a history record of it is left out. The panel's list joins the services on disk with those rows, so a disabled or exited service is listed too, with its log as output. The user's Disable removes the boot link and Remove deletes the script; Start, Stop and Restart go through rc-service, refusing a service that is off or unknown.
+// TEST_OVERVIEW: A vm agent's Startup Items — its own openrc services, run as root from ~/.config/rc — reach the Processes panel, and the user controls them there; an open App Link, seen in the same scan, keeps the agent busy. The scan takes the service name a supervise-daemon carries (RC_USER_SERVICES, RC_SVCNAME) beside the keep mark, and the supervisor's tree is one Startup Item row, keyed by the service, showing the service's own command, never keeping the agent awake. openrc's own `user.root` supervisor, which runs openrc-user over those services, is no row at all: its processes go, its services are re-parented to the reaper in its place, and a history record of it is left out. The panel's list joins the services on disk with those rows, so a disabled or exited service is listed too, with its log as output. The user's Disable removes the boot link and Remove deletes the script; Start, Stop and Restart go through rc-service, refusing a service that is off or unknown.
 import {
   existsSync,
   mkdirSync,
@@ -298,7 +298,7 @@ describe("the process scan", () => {
     writeFileSync(join(dir, "cmdline"), "sh\0-c\0serve\0");
     writeFileSync(
       join(dir, "environ"),
-      "GH_TOKEN=platform:conn:abc\0RC_USER_SERVICES=yes\0RC_SVCNAME=web\0PLATFORM_LINK=env-a\0PATH=/bin\0",
+      "GH_TOKEN=platform:conn:abc\0RC_USER_SERVICES=yes\0RC_SVCNAME=web\0PLATFORM_LINK=app-a\0PATH=/bin\0",
     );
 
     const { processes } = await createProcessTable(proc).scan();
@@ -307,25 +307,25 @@ describe("the process scan", () => {
     expect(processes[0]).toMatchObject({
       startupItem: "web",
       keepMark: null,
-      link: "env-a",
+      link: "app-a",
     });
     expect(JSON.stringify(processes[0])).not.toContain("platform:conn");
   });
 });
 
-describe("an open Environment Link", () => {
-  // TEST_SCENARIO: an open Environment Link is a tree of processes that inherit PLATFORM_LINK — the agent's SSH proxy, its shell, subshells and socat — and the scan publishes one link for the tree, which makes the runtime busy whatever the keep decisions say, so neither machine hibernates during a long image import.
+describe("an open App Link", () => {
+  // TEST_SCENARIO: an open App Link is a tree of processes that inherit PLATFORM_LINK — the agent's SSH proxy, its shell, subshells and socat — and the scan publishes one link for the tree, which makes the runtime busy whatever the keep decisions say, so neither machine hibernates during a long image import.
   it("publishes one open link per marked tree", async () => {
     const links: number[] = [];
     let scanned: ScannedProcess[] = [
-      { ...proc(500, 1, "ssh env-pr-42"), link: null },
+      { ...proc(500, 1, "ssh app-pr-42"), link: null },
       {
-        ...proc(501, 500, "python3 platform-env proxy env-pr-42"),
-        link: "env-pr-42",
+        ...proc(501, 500, "python3 platform-link proxy app-pr-42"),
+        link: "app-pr-42",
       },
-      { ...proc(502, 501, "sh -c socat …"), link: "env-pr-42" },
-      { ...proc(503, 502, "sh -c socat …"), link: "env-pr-42" },
-      { ...proc(504, 503, "socat - VSOCK-CONNECT:2:6100"), link: "env-pr-42" },
+      { ...proc(502, 501, "sh -c socat …"), link: "app-pr-42" },
+      { ...proc(503, 502, "sh -c socat …"), link: "app-pr-42" },
+      { ...proc(504, 503, "socat - VSOCK-CONNECT:2:6100"), link: "app-pr-42" },
     ];
     let now = 0;
     const processes = createProcessesService({

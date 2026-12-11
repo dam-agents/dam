@@ -29,7 +29,7 @@ vi.mock("../../modules/environments/api/mutations.js", () => ({
     mutate: (input: unknown) => state.awake.push(input),
     isPending: false,
   }),
-  useExtendEnvironment: () => ({
+  useUpdateEnvironment: () => ({
     mutate: (input: unknown) => state.extended.push(input),
     isPending: false,
   }),

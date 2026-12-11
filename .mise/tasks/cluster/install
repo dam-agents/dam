@@ -249,7 +249,7 @@ NODEPORT_FORWARD='.portForwards = [{"guestPortRange": [30000, 32767], "hostIP": 
 INSTALL_PORT_FORWARD='.portForwards = [{"guestPortRange": [4400, 4499], "hostIP": "127.0.0.1"}] + .portForwards'
 if [ "$CLUSTER_TARGET" = environment ] && ! env_ssh 'test -e /dev/kvm' 2>/dev/null; then
   echo "FATAL: App '$CLUSTER_ENVIRONMENT' has no /dev/kvm, and every agent runs as a microVM on a VM runner that needs it." >&2
-  echo "Nothing in create_environment asks for nesting: an App gets it from the install that owns it, through controller.agent.harnessTemplateDefaults.nestedVirtualization and virtualization.runner.nestedVirtualization, both on by default. That install turned one of them off, or its node's KVM does not allow nesting (kvm_intel or kvm_amd nested=0)." >&2
+  echo "Nothing in `dam app create` asks for nesting: an App gets it from the install that owns it, through controller.agent.harnessTemplateDefaults.nestedVirtualization and virtualization.runner.nestedVirtualization, both on by default. That install turned one of them off, or its node's KVM does not allow nesting (kvm_intel or kvm_amd nested=0)." >&2
   exit 1
 elif [ "$CLUSTER_TARGET" != environment ] && [ -n "${IS_SANDBOX:-}" ] && ! kvm_usable; then
   echo "FATAL: this host cannot open /dev/kvm, and every agent runs as a microVM on a VM runner that needs it." >&2

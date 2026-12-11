@@ -1,19 +1,19 @@
-# Sourced by cluster.sh when the cluster is an Environment's k3s
+# Sourced by cluster.sh when the cluster is an App's k3s
 # (CLUSTER_ENVIRONMENT names it, from a task's --environment): the node is
-# reached over the Environment Link, `ssh env-<name>`, and the API through a
+# reached over the App Link, `ssh app-<name>`, and the API through a
 # tunnel on a free local port. One SSH control master carries both, so a
 # command after the first skips the link's set-up. It closes after ten idle
-# minutes, since an open link keeps the Environment and this agent awake; the
+# minutes, since an open link keeps the App and this agent awake; the
 # next task opens it again, on the same local port when that is still free.
 
-ENV_HOST="env-$CLUSTER_ENVIRONMENT"
+ENV_HOST="app-$CLUSTER_ENVIRONMENT"
 ENV_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/platform-cluster/$ENV_HOST"
 ENV_SOCK="$ENV_DIR/ssh.sock"
 export KUBECONFIG="$ENV_DIR/kubeconfig.yaml"
 mkdir -p "$ENV_DIR"
 chmod 700 "$ENV_DIR"
 
-# An SSH shell into an Environment whose image predates the link passing on
+# An SSH shell into an App whose image predates the link passing on
 # the tools' PATH finds no k3s, and openrc then starts a k3s service that runs
 # nothing: the image's mise names the tools.
 ENV_PRELUDE='command -v k3s >/dev/null 2>&1 || eval "$(MISE_SYSTEM_DATA_DIR=/usr/share/mise /usr/local/bin/mise env -s bash 2>/dev/null)"'
@@ -26,7 +26,7 @@ env_ssh() {
   ssh -o ControlMaster=auto -o ControlPath="$ENV_SOCK" -o ControlPersist=10m "$ENV_HOST" "$@"
 }
 
-# node_env_sh <command>...: runs one command as root on the Environment, with
+# node_env_sh <command>...: runs one command as root on the App, with
 # this shell's stdin; the words are quoted for the remote shell.
 node_env_sh() {
   env_ssh "$ENV_PRELUDE; $(printf '%q ' "$@")"
@@ -35,17 +35,17 @@ node_env_sh() {
 export ENV_HOST ENV_DIR ENV_SOCK ENV_PRELUDE
 export -f env_ssh node_env_sh
 
-# env_master: opens the control master unless one runs. platform-env wakes a
-# sleeping Environment on the way.
+# env_master: opens the control master unless one runs. platform-link wakes a
+# sleeping App on the way.
 env_master() {
   ssh -o ControlPath="$ENV_SOCK" -O check "$ENV_HOST" >/dev/null 2>&1 && return 0
   ssh -f -N -o ControlMaster=yes -o ControlPath="$ENV_SOCK" -o ControlPersist=10m "$ENV_HOST"
 }
 
-# env_tunnel: forwards a local port to the Environment's k3s API and writes
+# env_tunnel: forwards a local port to the App's k3s API and writes
 # the kubeconfig for it. Returns 1, saying nothing, while k3s has written no
 # kubeconfig yet. The API's port is the one that kubeconfig names: 16443, or
-# 6443 on an Environment whose cluster was made before the image's k3s moved.
+# 6443 on an App whose cluster was made before the image's k3s moved.
 env_tunnel() {
   local config port
   env_master || return 1
@@ -64,7 +64,7 @@ env_tunnel() {
   (umask 077 && printf '%s\n' "$config" | sed "s#https://127.0.0.1:$ENV_API_PORT#https://127.0.0.1:$port#" > "$KUBECONFIG")
 }
 
-# env_k3s start|stop|status|restart: the Environment's k3s service. start also
+# env_k3s start|stop|status|restart: the App's k3s service. start also
 # puts it in the default runlevel, so it comes back at every boot, and starts
 # it again when openrc reads it as started with no k3s running, which a start
 # from a shell without the tools on PATH leaves behind.
@@ -86,25 +86,18 @@ fi
 SH
 }
 
-# env_list: this agent's Environments as the list_environments tool returns
-# them, asked through the image's platform-env, which finds the agent's
-# platform MCP address itself.
+# env_list: this agent's own Apps, as `dam app list --json` returns them.
 env_list() {
-  python3 -I -c '
-import importlib.machinery, importlib.util, json, sys
-loader = importlib.machinery.SourceFileLoader("platform_env", "/usr/local/bin/platform-env")
-module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-loader.exec_module(module)
-print(json.dumps(module.mcp("list_environments", {}) or []))'
+  dam app list --json | jq '.apps'
 }
 
-# env_describe: this Environment, out of env_list.
+# env_describe: this App, out of env_list.
 env_describe() {
   env_list | jq -e --arg n "$CLUSTER_ENVIRONMENT" '.[] | select(.name == $n)' ||
-    { echo "FATAL: you own no App named $CLUSTER_ENVIRONMENT; platform-env list shows yours" >&2; return 1; }
+    { echo "FATAL: you own no App named $CLUSTER_ENVIRONMENT; dam app list shows yours" >&2; return 1; }
 }
 
-# env_chart_values: the Environment's JSON on stdin. Prints the chart values
+# env_chart_values: the App's JSON on stdin. Prints the chart values
 # its endpoints decide, one key=value a line, and the bridge's own as
 # bridge.<key>=<value>. Fails, naming what to create, when an endpoint is
 # missing or has no address, or when the four do not share one port.
@@ -135,7 +128,7 @@ env_chart_values() {
 
 # env_bridge_manifest <envoy image> <port> <ingress port> <scheme> <public port>:
 # the host-name bridge. The gate relays each endpoint to its port on the
-# Environment's loopback with `Host: 127.0.0.1:<port>`, and names the address
+# App's loopback with `Host: 127.0.0.1:<port>`, and names the address
 # the browser asked for in X-Forwarded-Host, while the ingress routes by host
 # name. So an Envoy on the node's network, on that port, puts the address back
 # as the host and passes the request to Traefik's app entrypoint on the same
@@ -244,19 +237,19 @@ env_build_id() {
 }
 
 
-# The ports the e2e lane's backchannel takes in an Environment, one per
-# Environment, so the suites of several Environments, and the local lane on
+# The ports the e2e lane's backchannel takes in an App, one per
+# App, so the suites of several Apps, and the local lane on
 # 6555, run side by side on one agent: the forward listens on the same port
 # on this agent's loopback, since the port is part of every address.
 E2E_ENV_PORT_MIN=6560 E2E_ENV_PORT_MAX=6599
 
-# env_e2e_port: the port the e2e lane takes in this Environment. The one its
+# env_e2e_port: the port the e2e lane takes in this App. The one its
 # install already answers on, when it is in the range, so a rerun keeps the
 # addresses its realm and cookies name; else the one this agent recorded for
-# it; else the first port of the range that no other Environment of this agent
+# it; else the first port of the range that no other App of this agent
 # still holds and nothing here listens on. The record is this agent's only, so
 # a lock keeps two runs that start at once off one port, and the record of an
-# Environment that is gone frees its port.
+# App that is gone frees its port.
 env_e2e_port() {
   local port
   port="$(cluster_install_port 2>/dev/null || true)"
@@ -272,9 +265,9 @@ env_e2e_port() {
       { echo "FATAL: cannot list this agent's Apps, so cannot tell which e2e ports are still taken" >&2; exit 1; }
     names=" $(printf '%s\n' "$names" | xargs) "
     used=" "
-    for f in "${ENV_DIR%/*}"/env-*/e2e-port; do
+    for f in "${ENV_DIR%/*}"/app-*/e2e-port; do
       [ -f "$f" ] || continue
-      n="${f%/e2e-port}"; n="${n##*/env-}"
+      n="${f%/e2e-port}"; n="${n##*/app-}"
       case "$names" in *" $n "*) used="$used$(cat "$f") " ;; esac
     done
     for p in $(seq "$E2E_ENV_PORT_MIN" "$E2E_ENV_PORT_MAX"); do
@@ -289,7 +282,7 @@ env_e2e_port() {
   cat "$ENV_DIR/e2e-port"
 }
 
-# The commit the e2e lane's install in this Environment is of, and the cluster
+# The commit the e2e lane's install in this App is of, and the cluster
 # it went into, beside its port: e2e:install writes them once its gate passed, and cluster:install clears it as
 # it starts there, so an install that failed or was not the lane's is never
 # taken for this checkout's (e2e_install_current).
@@ -307,7 +300,7 @@ export ENV_E2E_KUBECONFIG
 env_e2e_forward() {
   local port="$1" api
   # The task found the API when it started, and a task that started before
-  # k3s did, as e2e:loop's first run in a new Environment does, found none
+  # k3s did, as e2e:loop's first run in a new App does, found none
   # then: it looks again now that the install has started it.
   [ -n "${ENV_API_PORT:-}" ] || env_tunnel || true
   [ -n "${ENV_API_PORT:-}" ] || { echo "FATAL: no tunnel to the k3s API of App $CLUSTER_ENVIRONMENT, so no port to forward it from" >&2; return 1; }
@@ -335,18 +328,18 @@ env_e2e_forward_close() {
   ENV_E2E_FORWARD_PID=""
 }
 
-# env_e2e_browser: the browser the suite drives, run in the Environment beside
+# env_e2e_browser: the browser the suite drives, run in the App beside
 # the install rather than here, where it shares this agent's CPUs with every
 # other slot's builds and tests: on a busy agent a login roundtrip outlasted
-# the specs' timeouts while the Environment sat idle (#6072). It is
+# the specs' timeouts while the App sat idle (#6072). It is
 # Playwright's own browser server, from this checkout's playwright-core, on a
-# port of the Environment's loopback that only this link reaches, forwarded to
+# port of the App's loopback that only this link reaches, forwarded to
 # a free port here; the specs stay here and connect to it through
 # PW_TEST_CONNECT_WS_ENDPOINT, and their traces and videos come back over the
 # connection. --unsafe lets the config's launch arguments through, which map
-# the lane's host names to the Environment's own loopback, where the
+# the lane's host names to the App's own loopback, where the
 # backchannel answers. The browser is the one the image ships when it is this
-# Playwright's revision, else one installed into the Environment's home once.
+# Playwright's revision, else one installed into the App's home once.
 # It runs until env_e2e_forward_close stops it.
 env_e2e_browser() {
   local core version revision dir remote local_port
@@ -380,7 +373,7 @@ env_e2e_browser() {
   ENV_E2E_BROWSER_PID=$!
   ENV_E2E_BROWSER_DIR="$dir"
   # The local end listens as soon as SSH is up, so readiness is the server's
-  # own answer on the Environment.
+  # own answer on the App.
   for _ in $(seq 1 300); do
     env_ssh "curl -s -o /dev/null --max-time 2 http://127.0.0.1:$remote/" && {
       export PW_TEST_CONNECT_WS_ENDPOINT="ws://127.0.0.1:$local_port/"

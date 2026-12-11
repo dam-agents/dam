@@ -1,4 +1,14 @@
 import { randomBytes } from "node:crypto";
+import {
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDb } from "db";
 
@@ -71,4 +81,27 @@ export async function freshDatabase(
     url: databaseUrl(server, name),
     drop: () => dropDatabase(server, name),
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a copy of the migrations folder that ends at the
+ * migration numbered `last`, so a test builds a database up to the release
+ * before the one it checks, fills it, and then runs that release alone. The
+ * caller removes the folder. */
+export function migrationsUpTo(last: number, prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), `${prefix}-`));
+  cpSync(MIGRATIONS_FOLDER, dir, { recursive: true });
+  const journalPath = join(dir, "meta", "_journal.json");
+  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
+    entries: { idx: number; tag: string }[];
+  };
+  const dropped = journal.entries.filter((e) => e.idx > last);
+  journal.entries = journal.entries.filter((e) => e.idx <= last);
+  writeFileSync(journalPath, `${JSON.stringify(journal, null, 2)}\n`);
+  for (const entry of dropped) rmSync(join(dir, `${entry.tag}.sql`));
+  const left = readdirSync(dir).filter((f) => f.endsWith(".sql"));
+  if (left.length !== last + 1)
+    throw new Error(
+      `expected ${last + 1} migrations in the copy, found ${left.length}`,
+    );
+  return dir;
 }

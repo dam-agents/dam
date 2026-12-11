@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import {
-  createEnvironmentCapabilitiesLoader,
   mountMcpRoutes,
   type MountMcpDeps,
 } from "../../apps/harness-api-server/mcp-endpoint.js";
@@ -13,11 +12,7 @@ vi.mock("../../core/security-log.js", () => ({ securityLog: () => {} }));
 const AGENT = "agent-1";
 const URL_ = `http://harness/api/agents/${AGENT}/mcp`;
 
-function replica(
-  environmentCapabilities: MountMcpDeps["environmentCapabilities"] = async () => ({
-    environments: null,
-  }),
-) {
+function replica() {
   const app = new Hono();
   mountMcpRoutes(app, {
     channelManager: {
@@ -41,7 +36,6 @@ function replica(
     caseStudySubmissions: {},
     caseStudyInspection: {},
     agentImage: async () => null,
-    environmentCapabilities,
     agentTelemetry: {},
     spendStatusFor: async () => ({}),
     satelliteOps: { granted: async () => [] },
@@ -103,39 +97,12 @@ describe("per-agent MCP endpoint — stateless across replicas", () => {
     );
   });
 
-  // TEST_SCENARIO: each verified request reads the Environments flag once; a failed flag read and a failed agent lookup each withhold the Environment tools, and the agent's other tools stay.
-  it("reads the Environments flag once per request and withholds the Environment tools on a failed read", async () => {
-    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const flag = vi.fn(async () => true);
-    const fail = async () => Promise.reject(new Error("db"));
-    const tools = async (
-      environmentsFlagFor: () => Promise<boolean>,
-      readAgent: () => Promise<{ spec: Record<string, never> }> = async () => ({
-        spec: {},
-      }),
-    ) => {
-      const loader = createEnvironmentCapabilitiesLoader({
-        environmentsFlagFor,
-        servesEnvironments: true,
-        readAgent,
-        forOwningAgent: () => ({ manage: true, idleTimeout: {} }) as never,
-      });
-      const { json } = await rpc(replica(loader), "tools/list");
-      return (json.result.tools as { name: string }[]).map((t) => t.name);
-    };
-    try {
-      expect(await tools(flag)).toEqual(
-        expect.arrayContaining(["reply", "create_environment"]),
-      );
-      expect(flag).toHaveBeenCalledTimes(1);
-      const flagErr = await tools(fail);
-      expect(flagErr).toContain("reply");
-      expect(flagErr).not.toContain("list_environments");
-      const agentErr = await tools(async () => true, fail);
-      expect(agentErr).toContain("reply");
-      expect(agentErr).not.toContain("create_environment");
-    } finally {
-      spy.mockRestore();
-    }
+  // TEST_SCENARIO: an agent manages its Apps with the `dam` CLI, so the endpoint registers no App tool: no `*_environment` or `*_environments` tool is listed beside the agent's other tools.
+  it("lists no App tool", async () => {
+    const { json } = await rpc(replica(), "tools/list");
+    const names = (json.result.tools as { name: string }[]).map((t) => t.name);
+
+    expect(names).toContain("reply");
+    expect(names.filter((n) => /_environments?$/.test(n))).toEqual([]);
   });
 });

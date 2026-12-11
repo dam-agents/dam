@@ -21,4 +21,6 @@ export const EXIT_RUN_STOPPED = 11;
 
 export const EXIT_RUN_TIMEOUT = 12;
 
+export const EXIT_APP_NOT_FOUND = 13;
+
 export const EXIT_SIGINT = 130;

@@ -15,7 +15,7 @@ import { Select } from "@/components/ui/select";
 import { emitToast } from "@/lib/toast";
 
 import { deletionDate } from "../../artifacts/lib/format.js";
-import { useExtendEnvironment } from "../api/mutations.js";
+import { useUpdateEnvironment } from "../api/mutations.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const KEEP = "keep";
@@ -48,12 +48,12 @@ export function EnvironmentExpiryDialog({
     ? deletionDate(environment.expiresAt)
     : null;
   const [choice, setChoice] = useState<string>(current ? KEEP : NEVER);
-  const extend = useExtendEnvironment();
+  const update = useUpdateEnvironment();
 
   const save = () => {
     if (choice === KEEP || (choice === NEVER && current === null))
       return onClose();
-    extend.mutate(
+    update.mutate(
       {
         id: environment.id,
         expiresAt:
@@ -65,9 +65,10 @@ export function EnvironmentExpiryDialog({
         onSuccess: ({ expiresAt }) => {
           emitToast({
             kind: "success",
-            message: expiresAt
-              ? `${environment.name} is a Preview, deleted on ${deletionDate(expiresAt)}.`
-              : `${environment.name} is published: it is kept until you or the agent delete it.`,
+            message:
+              expiresAt !== NEVER
+                ? `${environment.name} is a Preview, deleted on ${deletionDate(expiresAt)}.`
+                : `${environment.name} is published: it is kept until you or the agent delete it.`,
           });
           onClose();
         },
@@ -76,11 +77,11 @@ export function EnvironmentExpiryDialog({
   };
 
   return (
-    <Modal onClose={extend.isPending ? undefined : onClose}>
+    <Modal onClose={update.isPending ? undefined : onClose}>
       <DialogHeader
         title={`Delete “${environment.name}” after`}
         onClose={onClose}
-        closeDisabled={extend.isPending}
+        closeDisabled={update.isPending}
       />
       <DialogBody>
         <div className="flex flex-col gap-5">
@@ -97,7 +98,7 @@ export function EnvironmentExpiryDialog({
             <Select
               value={choice}
               onChange={(e) => setChoice(e.target.value)}
-              disabled={extend.isPending}
+              disabled={update.isPending}
             >
               {current && (
                 <option value={KEEP}>{`Keep current date (${current})`}</option>
@@ -117,8 +118,8 @@ export function EnvironmentExpiryDialog({
         cancelLabel="Cancel"
         label="Save"
         pendingLabel="Saving…"
-        pending={extend.isPending}
-        cancelDisabled={extend.isPending}
+        pending={update.isPending}
+        cancelDisabled={update.isPending}
         onSubmit={save}
       />
     </Modal>

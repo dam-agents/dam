@@ -3,12 +3,12 @@ import { useMutation } from "@tanstack/react-query";
 import { trpc } from "../../../trpc.js";
 
 const invalidatesEnvironments = {
-  invalidates: [trpc.environments.pathKey()],
+  invalidates: [trpc.apps.pathKey()],
 };
 
-export function useExtendEnvironment() {
+export function useUpdateEnvironment() {
   return useMutation({
-    ...trpc.environments.extend.mutationOptions(),
+    ...trpc.apps.update.mutationOptions(),
     meta: {
       ...invalidatesEnvironments,
       errorToast: "Couldn't change the expiry",
@@ -18,7 +18,7 @@ export function useExtendEnvironment() {
 
 export function useSetEnvironmentAwake() {
   return useMutation({
-    ...trpc.environments.setAwake.mutationOptions(),
+    ...trpc.apps.setAwake.mutationOptions(),
     meta: {
       ...invalidatesEnvironments,
       errorToast: "Couldn't change whether it sleeps",
@@ -28,7 +28,7 @@ export function useSetEnvironmentAwake() {
 
 export function useDeleteEnvironment() {
   return useMutation({
-    ...trpc.environments.delete.mutationOptions(),
+    ...trpc.apps.delete.mutationOptions(),
     meta: {
       ...invalidatesEnvironments,
       errorToast: "Couldn't delete the App",
@@ -38,7 +38,7 @@ export function useDeleteEnvironment() {
 
 export function useSetAgentEnvironmentMembers() {
   return useMutation({
-    ...trpc.environments.setAgentMembers.mutationOptions(),
+    ...trpc.apps.setAgentMembers.mutationOptions(),
     meta: {
       ...invalidatesEnvironments,
       errorToast: "Couldn't save the agent's App members",
@@ -48,7 +48,7 @@ export function useSetAgentEnvironmentMembers() {
 
 export function useSetEnvironmentMembers() {
   return useMutation({
-    ...trpc.environments.setMembers.mutationOptions(),
+    ...trpc.apps.setMembers.mutationOptions(),
     meta: {
       ...invalidatesEnvironments,
       errorToast: "Couldn't save who may open the App",

@@ -7,7 +7,7 @@ set -eo pipefail
 . "$MISE_CONFIG_ROOT/.mise/lib/cluster.sh"
 
 if [ "$CLUSTER_TARGET" = environment ]; then
-  echo "An App's install goes with the App: delete it with the delete_environment tool." >&2
+  echo "An App's install goes with the App: delete it with `dam app delete <name>`." >&2
   exit 1
 fi
 # The runner this install started on the Mac stops with it, and its entrypoint

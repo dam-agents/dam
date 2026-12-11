@@ -51,6 +51,7 @@ function world(
     createFails?: boolean;
     grantsFail?: boolean;
     toolApprovalFails?: boolean;
+    defaultProviders?: string[];
   } = {},
 ) {
   const agents = new Map<string, Stored>(
@@ -126,7 +127,10 @@ function world(
       resolveSpecGrants: async (sel) => ({
         grantedConnectionIds: sel.connectionIds,
       }),
-      defaultProviders: async () => ({ ids: [], source: "harness" as const }),
+      defaultProviders: async () => ({
+        ids: opts.defaultProviders ?? [],
+        source: "harness" as const,
+      }),
       applyAfterCreate: applied,
       grantBeforeCreate: async (agentId, sel) => ({
         grantedConnectionIds: sel.connectionIds,
@@ -628,6 +632,24 @@ describe("what a new Environment starts with", () => {
     await w.agents.createEnvironment(pr42);
 
     expect(create.mock.calls[0]![0]).not.toHaveProperty("connectionIds");
+  });
+
+  // TEST_SCENARIO: builder holds a model provider and the platform's Connection, and the owner's connections would give a new agent that provider by default. The whole create of an App that names no connection runs, and the App is granted neither: no provider, no platform Connection, nothing, and its network starts with no rule.
+  it("is given none of its parent's connections, not even its model provider", async () => {
+    const w = world({ defaultProviders: [ANTHROPIC.connectionId] });
+
+    const made = await w.agents.createEnvironment(pr42);
+
+    if (!made.ok) throw new Error("expected an App");
+    const granted = w.applied.mock.calls.flatMap(
+      ([, sel]) => sel.connectionIds,
+    );
+    expect(granted).toEqual([]);
+    expect(w.seededPreset).toHaveBeenCalledExactlyOnceWith(
+      made.value.id,
+      "none",
+      ADA,
+    );
   });
 
   // TEST_SCENARIO: the whole create runs. The Agent written is an Environment that only builder links into, and its one connection is granted after it exists with the scope its parent holds it with, as for any sub-agent; its network starts with no rule.
