@@ -135,6 +135,13 @@ interface Cast {
   makeRoom(keep: ReadonlySet<string>): Promise<number>;
 }
 
+/** UNIT_BOUNDARY_DESCRIPTION: what a request an example makes an agent send carries beside its address. */
+export interface SentRequest {
+  method: string;
+  headers?: Record<string, string>;
+  body?: string;
+}
+
 interface Setup {
   connection(
     persona: Persona,
@@ -156,7 +163,17 @@ interface Setup {
     rule: { method: string; host: string; pathPattern: string },
     verdict: "allow" | "deny",
   ): Promise<void>;
-  hold(agent: string, url: string, times: number): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: makes the agent send a request that is held for its owner, the given number of times, and records the approval that waits. A request other than a GET names its method, headers and body. */
+  hold(
+    agent: string,
+    url: string,
+    times: number,
+    sent?: SentRequest,
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a restricted agent its owner makes for the example and waits for. An agent is restricted from its creation on, so no warm agent can be one: the example makes its own, and it is deleted when the example ends. */
+  restrictedAgent(persona: Persona, name: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: makes the agent send one request and waits for what it got back, which a step reads from the World. */
+  fetch(agent: string, url: string, sent?: SentRequest): Promise<void>;
   flag(
     persona: Persona,
     feature: "chat-network-approvals" | "restricted-agents",
@@ -864,12 +881,12 @@ export const test = base.extend<
         for (const a of await waitingApprovals(owner, agentId))
           await owner.api.approvals.dismiss.mutate({ id: a.id });
       },
-      hold: async (agent, url, times) => {
+      hold: async (agent, url, times, sent) => {
         const record = world.agent(agent);
         const owner = await cast.person(record.owner);
         for (const a of await waitingApprovals(owner, record.id))
           await owner.api.approvals.dismiss.mutate({ id: a.id });
-        const request = requestOf(`GET ${url}`);
+        const request = requestOf(`${sent?.method ?? "GET"} ${url}`);
         const results: Promise<{ status: number; body: string }>[] = [];
         for (let i = 0; i < times; i++) {
           results.push(
@@ -877,6 +894,7 @@ export const test = base.extend<
               .mutate({
                 agentId: record.id,
                 url,
+                ...sent,
                 timeoutMs: E2E_PERFORM_FETCH_MAX_TIMEOUT_MS,
               })
               .then(
@@ -911,6 +929,48 @@ export const test = base.extend<
           for (const a of await waitingApprovals(owner, record.id))
             await owner.api.approvals.dismiss.mutate({ id: a.id });
         });
+      },
+      fetch: async (agent, url, sent) => {
+        const record = world.agent(agent);
+        const owner = await cast.person(record.owner);
+        const got = await owner.api.e2e.performFetch.mutate({
+          agentId: record.id,
+          url,
+          ...sent,
+          timeoutMs: E2E_PERFORM_FETCH_MAX_TIMEOUT_MS,
+        });
+        world.fetched.set(agent, { status: got.status, body: got.body });
+        world.note({ step: "agent fetched", agent, url, status: got.status });
+      },
+      restrictedAgent: async (persona, name) => {
+        const owner = await cast.person(persona);
+        await owner.api.features.setFlag.mutate({
+          feature: "restricted-agents",
+          enabled: true,
+        });
+        world.undo.push(() =>
+          owner.api.features.setFlag.mutate({
+            feature: "restricted-agents",
+            enabled: false,
+          }),
+        );
+        const made = await owner.api.agents.create.mutate({
+          name: world.unique(name),
+          templateId: mockTemplateId,
+          restricted: true,
+        });
+        world.agents.set(name, {
+          owner: persona,
+          name: made.name,
+          id: made.id,
+        });
+        world.made.push({ kind: "agent", owner: persona, id: made.id });
+        world.note({ step: "restricted agent made", persona, id: made.id });
+        const why = await untilRunning(owner, made.id, makeRoomFor(made.id));
+        if (why)
+          throw new Error(
+            `the restricted agent ${made.name} did not start; the platform says ${JSON.stringify(why)}`,
+          );
       },
       flag: async (persona, feature, enabled = true) => {
         const owner = await cast.person(persona);

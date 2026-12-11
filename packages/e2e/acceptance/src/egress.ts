@@ -1,13 +1,17 @@
 import type { Person } from "./people.js";
 import type { EgressRequest } from "./drivers/driver.js";
 
-/** UNIT_BOUNDARY_DESCRIPTION: reads "GET postman-echo.com/ip", or a URL with its method, as the request an approval names. */
+/** UNIT_BOUNDARY_DESCRIPTION: reads "GET postman-echo.com/ip", or a URL with its method, as the request an approval names, its query included. */
 export function requestOf(text: string): EgressRequest {
   const [method, target] = text.split(/\s+/, 2);
   const url = new URL(
     target!.startsWith("http") ? target! : `https://${target!}`,
   );
-  return { method: method!, host: url.hostname, path: url.pathname };
+  return {
+    method: method!,
+    host: url.hostname,
+    path: `${url.pathname}${url.search}`,
+  };
 }
 
 /** UNIT_BOUNDARY_DESCRIPTION: splits a rule's pattern, "postman-echo.com/status/*", into its host and path pattern; a pattern without a path covers every path. */
