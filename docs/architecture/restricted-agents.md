@@ -77,7 +77,19 @@ A request it refuses gets no answer.
 A certificate is for that one name, for server authentication, with a key of its own, and lives two days.
 The answer is the certificate followed by the intermediate, since the sandbox trusts only the gateway CA.
 The gateway keeps its request open, and the api-server sends a fresh certificate on it a day before the first ends.
-No gateway asks yet.
+
+### Its gateway decrypts every host
+
+An ordinary gateway decrypts only the hosts of the Agent's Connections and passes every other host through by its server name.
+A Restricted Agent's gateway has no pass-through: it terminates TLS for any host, with a certificate it fetches the first time the agent names that host.
+So the egress check reads the method, address and headers of every request, and the first 64 KiB of its body with a mark when there was more.
+The check gets the TLS server name too, and refuses a request whose Host header names another host.
+The gateway dials the upstream over TLS and verifies it against the install's trusted roots.
+A refusal reaches the agent as an HTTP answer that says why.
+
+A handshake has a deadline of 15 seconds, because a certificate the api-server refuses is never answered.
+A handshake with no server name gets no certificate.
+A Restricted Agent always has a gateway of its own: it never joins its owner's shared gateway, so the names one agent asks for cost only that agent.
 
 ### Who is offered one
 
@@ -97,13 +109,16 @@ A person's choice of a Restricted Agent in the create menu is recorded as the sa
 - A stored allow rule never opens a host for a Restricted Agent, unless a Connection of the Agent or the platform gives it.
 - A Restricted Agent's request to a host outside the organization is refused and never waits.
 - The api-server signs a gateway certificate only for a Restricted Agent's gateway, and never for a name of the cluster's own.
+- No request of a Restricted Agent leaves its gateway undecrypted.
+- A Restricted Agent is never served by its owner's shared gateway.
 - The constraint never allows a call that the roles or the key's scopes deny.
 - The web UI offers a Restricted Agent only to a person with the feature on.
 
 ## Known limits
 
 - No person can approve one request to an outside host yet: every such request is refused.
-- The gateway does not decrypt an outside host yet, so the agent sees a failed TLS handshake and not the reason.
+- Software that pins a server's certificate, or ignores the sandbox's trusted roots, cannot connect through a Restricted Agent's gateway.
+- A sub-agent of a Restricted Agent keeps a pass-through gateway: its outside requests are refused by server name, with a failed handshake and no reason.
 - A model provider's host is reached only through a Connection, since the trusted public hosts are not given.
 - An approval card of the web UI still offers a remembered answer, which the decision refuses.
 - The mark does not pass to the Agents, schedules or Apps a Restricted Agent starts; only its network constraint does.

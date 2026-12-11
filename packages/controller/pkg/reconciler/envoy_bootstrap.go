@@ -64,6 +64,8 @@ type bootstrapParams struct {
 	AccessLog          bool
 	// UNIT_BOUNDARY_DESCRIPTION: how long the DNS cache keeps an address nobody dials, 0 for Envoy's defaults. The forward proxy looks a name up when the connection arrives but dials only once the egress check allows, and a lookup of a cached name does not refresh it, so a hold that outlives the keep ends in a failed dial after the owner allowed it. It is never shorter than Envoy's default of 5 minutes, whatever hold the install sets. Only a per-agent gateway sets it: an owner gateway fixes its cache when Envoy starts, Envoy refuses a listener whose cache settings differ from the running one, and nothing restarts an owner gateway for a bootstrap change.
 	DNSKeepSeconds int
+	// UNIT_BOUNDARY_DESCRIPTION: whether the gateway decrypts every host: a Restricted Agent's does. The chain that passes an unknown host through undecrypted is then replaced by one that terminates it.
+	DecryptEveryHost bool
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a Lua filter's script is its parameters followed by a fixed body. An owner gateway renders every metered chain of every agent, and the bodies are most of each chain's size, so there the body is a file of the gateway's own directory, read once per Lua state, and the parameters become that state's globals. Every Lua filter has a state of its own, so one chain's globals never reach another's.
@@ -85,7 +87,12 @@ func (p bootstrapParams) credentialFile(volume, key string) (file, dir string) {
 }
 
 func renderEnvoyBootstrap(instanceID string, cfg *config.Config, chains []envoyHostChain, transparent bool) (string, error) {
+	return renderEnvoyBootstrapFor(instanceID, cfg, chains, transparent, gatewayChoices{})
+}
+
+func renderEnvoyBootstrapFor(instanceID string, cfg *config.Config, chains []envoyHostChain, transparent bool, choices gatewayChoices) (string, error) {
 	p := newBootstrapParams(instanceID, cfg, chains, transparent)
+	p.DecryptEveryHost = choices.DecryptEveryHost
 	p.DNSKeepSeconds = max(p.ExtAuthzTimeoutSeconds, 300)
 	out, err := sigsyaml.Marshal(buildEnvoyBootstrap(p))
 	if err != nil {
@@ -398,7 +405,11 @@ func buildInternalListener(p bootstrapParams) ev {
 	if p.Telemetry {
 		chains = append(chains, buildCollectorChain(p))
 	}
-	chains = append(chains, buildL4CatchAllChain(p))
+	if p.DecryptEveryHost {
+		chains = append(chains, buildDecryptAnyChain(p))
+	} else {
+		chains = append(chains, buildL4CatchAllChain(p))
+	}
 	out := ev{
 		"name":              p.named("tls_inspect_internal"),
 		"internal_listener": ev{},
@@ -1057,6 +1068,96 @@ func buildL4CatchAllChain(p bootstrapParams) ev {
 	}
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the server name a handshake without one is given, when the gateway asks for its certificate. It has one label, which the api-server refuses, so a client that sends no server name gets no certificate and no request of its reaches the check.
+const decryptAnyNoServerName = "no-server-name"
+
+// UNIT_BOUNDARY_DESCRIPTION: how long a handshake on the decrypt-any chain may take. The gateway asks the api-server for a certificate inside the handshake, and a request the api-server refuses is never answered, so without this deadline that connection would stay open for as long as the agent holds it.
+const decryptAnyHandshakeTimeout = "15s"
+
+// UNIT_BOUNDARY_DESCRIPTION: the most of a request's body the decrypt-any chain sends to the egress check. A person approves an outside request by reading it whole, so the check gets the start of the body and is told when there was more; it then refuses an outside request it cannot show whole, with its own message, and still lets a larger upload to a host inside the organization through. Sending a part, where the other body checks refuse, is safe here because the check never allows an outside request on a part.
+const decryptAnyBodyLimitBytes = 64 << 10
+
+// UNIT_BOUNDARY_DESCRIPTION: the chain of a Restricted Agent's gateway for every host no other chain names. It terminates TLS with a certificate for the server name the agent asked for, which the gateway fetches from the api-server the first time that name is seen, and then checks and forwards each request like any other terminating chain: the check gets the server name, so a Host header that names another host is refused, and the upstream is dialled over TLS and verified. Envoy takes the on-demand certificate selector only with both kinds of session resumption off.
+func buildDecryptAnyChain(p bootstrapParams) ev {
+	extAuthz := withServerName(extAuthzHTTPFilter(p))
+	extAuthz["typed_config"].(ev)["with_request_body"] = ev{
+		"max_request_bytes":     decryptAnyBodyLimitBytes,
+		"allow_partial_message": true,
+		"pack_as_bytes":         true,
+	}
+	hcm := ev{
+		"@type":           "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
+		"stat_prefix":     p.named("terminate_any"),
+		"http_filters":    []any{extAuthz, dynamicForwardProxyHTTPFilter(p), routerHTTPFilter()},
+		"upgrade_configs": []any{ev{"upgrade_type": "websocket"}},
+		"route_config": ev{
+			"name": "forward_any",
+			"virtual_hosts": []any{
+				ev{
+					"name":                      "default",
+					"domains":                   []any{"*"},
+					"routes":                    []any{ev{"match": ev{"prefix": "/"}, "route": ev{"cluster": "dynamic_forward_proxy_https", "timeout": "0s"}}},
+					"request_headers_to_remove": chainHeadersToRemove(p),
+				},
+			},
+		},
+	}
+	if p.OTel.Traces {
+		hcm["tracing"] = otelTracing(p, 1)
+	}
+	if p.OTel.AccessLogs || p.AccessLog {
+		hcm["access_log"] = hcmAccessLog(p, "*", "terminate_any", "terminate_any", "chains")
+	}
+	return ev{
+		"name":                             "terminate_any",
+		"transport_socket_connect_timeout": decryptAnyHandshakeTimeout,
+		"transport_socket": ev{
+			"name": "envoy.transport_sockets.tls",
+			"typed_config": ev{
+				"@type":                                "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext",
+				"disable_stateless_session_resumption": true,
+				"disable_stateful_session_resumption":  true,
+				"common_tls_context": ev{
+					"alpn_protocols": []any{"h2", "http/1.1"},
+					"custom_tls_certificate_selector": ev{
+						"name": "envoy.tls.certificate_selectors.on_demand_secret",
+						"typed_config": ev{
+							"@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.cert_selectors.on_demand_secret.v3.Config",
+							"config_source": ev{
+								"resource_api_version": "V3",
+								"api_config_source": ev{
+									"api_type":              "GRPC",
+									"transport_api_version": "V3",
+									"grpc_services": []any{ev{
+										"envoy_grpc": ev{"cluster_name": p.named("certificate_cluster"), "authority": p.ExtAuthzHost},
+									}},
+								},
+							},
+							"certificate_mapper": ev{
+								"name": "envoy.tls.certificate_mappers.sni",
+								"typed_config": ev{
+									"@type":         "type.googleapis.com/envoy.extensions.transport_sockets.tls.cert_mappers.sni.v3.SNI",
+									"default_value": decryptAnyNoServerName,
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+		"filters": []any{ev{"name": "envoy.filters.network.http_connection_manager", "typed_config": hcm}},
+	}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: where a Restricted Agent's gateway asks for certificates: the api-server's gateway-facing port, at the address that names this Agent, as the egress check is. It is a cluster of its own so that the one open request per host name never takes a place from the egress checks.
+func certificateCluster(p bootstrapParams) ev {
+	c := extAuthzCluster(p)
+	name := p.named("certificate_cluster")
+	c["name"] = name
+	c["load_assignment"] = socketLoadAssignment(name, p.ExtAuthzHost, p.ExtAuthzPort)
+	return c
+}
+
 func gatewayClusters(p bootstrapParams, perAgent bool) []any {
 	var clusters []any
 	if perAgent {
@@ -1084,6 +1185,9 @@ func gatewayClusters(p bootstrapParams, perAgent bool) []any {
 	if perAgent {
 		clusters = append(clusters, agentKeyClusters(p)...)
 		clusters = append(clusters, extAuthzCluster(p))
+		if p.DecryptEveryHost {
+			clusters = append(clusters, certificateCluster(p))
+		}
 	}
 	if p.OTel.Collector {
 		clusters = append(clusters, buildOTelExportCluster(p))
