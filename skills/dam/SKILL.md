@@ -59,10 +59,12 @@ To prompt yourself or another of the user's agents, use `dam run <agent> -p "<pr
 To read or write a file in another agent's home directory, use `dam file get` and `dam file put`.
 You have no terminal, so `dam chat` is not for you ([Without a terminal](#without-a-terminal)).
 
-A few commands report work the platform gave you, and act on you alone, with your own key: they name no agent.
+A few commands report work the platform gave you, or ask your owner for something.
+Each acts on the agent it runs in, from `PLATFORM_AGENT_ID`, unless `--agent` names another.
 `dam kit onboarding checklist`, `tick` and `complete` report a kit's onboarding, `dam kit report-update` and `dam kit cancel-update` end a Kit Update, `dam case-study submit`, `baseline` and `released` serve the agent-case-study skill, and `dam kb refresh` publishes a shared knowledge base again.
+`dam connection request-secret` asks your owner to type a secret ([Secrets](#secrets)), and `dam network propose` proposes a network rule to them ([Network rules and approvals](#network-rules-and-approvals)).
 The briefing or skill that needs one says when to run it.
-They refuse every other caller, a key that acts as your user included.
+Each needs the permission its work needs on that agent, so a switch your owner turned off refuses it.
 `dam chat-form check "$PLATFORM_AGENT_ID" --file <reply>` checks a chat form before you send it (the platform-chat-forms skill).
 
 If the user's instructions say you are the personal assistant this DAM install gave them, also read [the personal assistant's guide](references/personal-assistant.md) before you start on a task they pick or ask for.
@@ -181,6 +183,12 @@ A command can't open the page for some secrets; then print the command for the u
 If a command stops with `error: missing required input(s): --value` or similar, the CLI could not open the page there: switch to the terminal steps above.
 Don't put secrets in `dam agent create --env` either.
 A custom header connection keeps the credential out of sight and can still hand it to the DAM agent as an environment variable (`--env-name`).
+
+When you are a DAM agent and need a secret yourself, never ask for it in the chat.
+`dam connection secret-options` lists the templates you may ask for and your connections that hold a secret.
+`dam connection request-secret --template <id> --name <name>` asks for a new connection, and `--connection <id>` for a new secret on one of yours.
+It prints a one-time link for your owner, valid for ten minutes, and a request id: hand the link over, and `dam connection secret-status <request-id>` says when it is saved.
+You never see the secret, and a connection the page makes is granted to you.
 
 Connections that sign in through a browser need no secret from anyone, so you can run them yourself: `dam connection connect <provider>` and `dam connection reauth <connection>` open the browser for the user to consent, and wait.
 
@@ -415,7 +423,7 @@ dam session send "$PLATFORM_AGENT_ID" <session-id> "The plan changed: stop after
 `dam session send` queues a message from your session into another chat session of yours.
 A running session takes it at its next steer point, and an idle one starts a turn with it.
 Its answer stays there; a message not delivered within an hour comes back to you as a notice.
-Only an agent sends one, and only into its own sessions.
+It goes only into a session of the agent you name, and names a sender only when that sender is one of the same agent's sessions.
 Your own key lists your sessions but does not use them, so `dam session show` on yourself is refused.
 
 ### Models and harnesses
@@ -649,6 +657,9 @@ dam approval list --json
 For a network request they write a permanent rule for its host, method and path unless you pass `--once`, which answers only this one request.
 A request to go past a spend limit is an approval too: approving it allows one more limit amount of spend today.
 A rule a DAM agent proposed ahead of need is one too: approving it writes that rule, denying it writes none.
+As an agent, propose a rule you will need, such as for a job that runs while nobody watches, with `dam network propose <host> --reason "<one sentence>"`.
+`--method` and `--path` default to `*`, and without `--port` it covers only 443 over TLS or 80 over plain HTTP.
+`dam network proposal-status <id>` says pending, allowed, declined or expired; only your owner's verdict writes the rule.
 Show the user what the request is and act only on their answer (hard rule 4).
 
 ### Channels

@@ -54,7 +54,7 @@ Leave the field out; the consequence is not cosmetic:
 A kit-created agent is **not fully configured** until it says so, and the scheduler **holds every schedule** until then: the occurrence is skipped, the next armed as normal, and the schedule records `held: onboarding not complete`.
 It cannot half-configure itself into doing the wrong work on a cadence.
 
-Three `dam kit onboarding` commands report it; each acts on the agent that runs it, with its own key, and only while onboarding is pending.
+Three `dam kit onboarding` commands report it; each acts on the agent it runs in, and only while onboarding is pending.
 The generated `ONBOARDING.md` must use them:
 
 - `dam kit onboarding checklist <id>=<label> ...`: at the start, one step per value **only the operator can supply**, decision only they can make, or action only they can take; never the agent's own work.

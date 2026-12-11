@@ -105,10 +105,11 @@ The owner reaches every Agent of the account; any other role reaches only the Ag
 A list across Agents reaches, for an Agent, itself and each sub-agent its role there allows the permission on.
 The services are then composed for that account, and attribution names who acts.
 
-HTTP routes and file uploads and downloads use the same decision.
-A call into an Agent's own runtime needs `sessions:manage`, and each runtime procedure it names needs its own permission as well.
-Listing an Agent's Sessions through the API needs `sessions:read`; renaming or messaging one, `sessionMessages:manage` ([sessions](sessions.md#messages-between-sessions)).
-A runtime procedure the server does not list needs `terminal:manage`, the permission for full control of the Agent's machine.
+HTTP routes and file transfers use the same decision.
+A call into an Agent's own runtime needs `sessions:manage`, and each runtime procedure it names its own permission too.
+Listing an Agent's Sessions needs `sessions:read`; renaming or messaging one, `sessionMessages:manage` ([sessions](sessions.md#messages-between-sessions)).
+Asking its owner for a secret or a network rule needs `ownerRequests:manage`.
+A runtime procedure the server does not list needs `terminal:manage`, full control of its machine.
 A socket to an Agent (chat, runtime, browser) is decided when it opens, and its every runtime call is screened.
 It is decided again every minute; a refusal or a failed decision closes it.
 A link between two machines opens on a ticket this decision gives an Agent for `terminal:manage`, and is decided again the same way ([sub-agents](sub-agents.md#entering-a-sub-agents-machine)).

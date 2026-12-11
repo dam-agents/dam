@@ -95,8 +95,8 @@ A prompt refused while another turn runs leaves the mark alone.
 
 ### Messages between Sessions
 
-Only an agent sends a message from one of its Sessions into another of its own, with `dam session send`, as an [event](runtime-delivery.md).
-The platform finds the sending Session among the agent's own, and a message that fails or expires comes back to it as a notice.
+An agent, or whoever may prompt it, sends a message from one of its Sessions into another with `dam session send`, as an [event](runtime-delivery.md).
+It names its sender only when that is one of the agent's Sessions; a message that fails or expires returns there as a notice.
 
 ### Surviving a crash
 

@@ -45,10 +45,11 @@ Releasing freezes the text, and later edits to the artifact never change what th
 An artifact that cannot stand in for the draft, such as one that is gone or too large, falls back to the submitted text.
 
 Attribution is stamped by the server.
-The agent submits with `dam case-study submit`, with its own key, and reads its baseline with `dam case-study baseline`.
-The agent id comes from that key, never from the input, and the harness image comes from the Agent's definition at submission.
-No person and no parent submits for an Agent.
-The agent declares only the content, its window and its own artifact.
+The agent submits with `dam case-study submit` and reads its baseline with `dam case-study baseline`.
+Each names the Agent, the one it runs in by default.
+Submitting takes `artifacts:manage` on that Agent, so a parent, which holds no such permission on its sub-agent, submits nothing for it.
+The harness image comes from the Agent's definition at submission.
+The caller declares only the content, its window and an artifact.
 Editions carry no owner of their own; the owner comes from the Agent Mirror ([usage-tracking](usage-tracking.md)).
 
 ### Who reads an edition

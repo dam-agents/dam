@@ -56,7 +56,7 @@ Serving never touches the agent, so a snapshot keeps answering while the agent s
 
 Freshness is the agent's job.
 It watches the shared folders, and after an edit and a quiet period it starts a publish with the api-server.
-The owner, or the agent with `dam kb refresh` on itself, can also ask for a refresh at once.
+The owner, or the agent with `dam kb refresh`, can also ask for a refresh at once.
 The agent reads its share's state with `dam kb status`.
 
 ### Reading a share
