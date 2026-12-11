@@ -11,6 +11,7 @@ import {
   ARTIFACT_PROMPT_MAX_LENGTH,
   artifactPromptConversationSchema,
 } from "./prompt.js";
+import { pageDataPiecesSchema } from "./page-data.js";
 
 export const artifactKindSchema = z.enum([
   "html",
@@ -92,6 +93,7 @@ export const artifactCreateInputSchema = z
     expiresInHours: expiresInHoursSchema.nullish(),
     sourcePath: sourcePathSchema.optional(),
     agentId: z.string().min(1).optional(),
+    data: pageDataPiecesSchema.optional(),
   })
   .refine((v) => (v.content == null) !== (v.uploadRef == null), {
     message: "provide exactly one of content or uploadRef",
@@ -109,6 +111,7 @@ export const artifactUpdateInputSchema = z
     contentType: z.string().trim().min(1).max(200).optional(),
     sourcePath: sourcePathSchema.optional(),
     expectedVersion: z.number().int().positive().optional(),
+    data: pageDataPiecesSchema.optional(),
   })
   .refine((v) => !(v.content != null && v.uploadRef != null), {
     message: "provide at most one of content or uploadRef",
@@ -151,6 +154,8 @@ export const folderUpdateInputSchema = z.object({
 });
 
 export const folderIdInputSchema = z.object({ id: z.string().min(1) });
+
+export const artifactUploadInputSchema = z.object({ fileName: fileNameSchema });
 
 export const ARTIFACT_TOUCH_MARKER_VERSION = 1;
 

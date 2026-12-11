@@ -43,7 +43,6 @@ import {
 } from "../../modules/channels/infrastructure/telegram.js";
 import type { ChannelCard } from "../../modules/channels/services/worker-contract.js";
 import { BLOCK_EXAMPLES, BLOCK_REFERENCE } from "./block-reference.js";
-import { registerArtifactLibraryTools } from "../../modules/artifact-library/mcp-tools.js";
 import type { OnboardingMarker } from "../../modules/starter-kits/services/onboarding-marker.js";
 import type { OnboardingChecklistOps } from "../../modules/starter-kits/services/onboarding-checklist.js";
 import type { KitUpdateReporter } from "../../modules/starter-kits/services/kit-update-reporter.js";
@@ -1282,10 +1281,6 @@ export function createMcpSession(
     );
   }
 
-  registerArtifactLibraryTools(server, {
-    artifactLibrary: deps.artifactLibrary,
-    agentId,
-  });
 
   if (deps.kbShares) {
     registerKbShareTools(server, { ops: deps.kbShares, agentId });

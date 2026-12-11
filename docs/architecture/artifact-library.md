@@ -1,6 +1,6 @@
 # Artifact library
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
 The **Artifact Library** is where agents and users publish work products, such as HTML pages, React components, Markdown, code and files, and share them with people outside the platform.
 An **Artifact** belongs to its owner, names the Agent that published it, and outlives both the sandbox and the Agent.
@@ -19,7 +19,9 @@ Bytes live in the object store ([persistence](persistence.md)) and metadata in P
 ### Artifacts and versions
 
 An artifact is attributed to the Agent that published it, or to the sandbox's Agent when a person promotes a workspace file, or to the user for an upload.
-An Agent's own artifact tools see only the artifacts that Agent published, so a person who talks to a shared Agent cannot reach the owner's other work through it.
+An Agent's own key changes only the artifacts that Agent published, and reads only those and its sub-agents' ones.
+So a person who talks to a shared Agent cannot reach the owner's other work through it.
+Folders are the owner's: an Agent's key is refused them, and files an artifact into a folder only by the id it is given.
 The owner sees the whole library on the **Artifacts** page, and an Agent's chat lists that Agent's artifacts alone.
 
 Every publish appends a version; the owner reads the whole history in the app, or edits a text artifact's current version.
@@ -53,10 +55,11 @@ The two that have a link share one URL on the share host, keyed by an unguessabl
   An interactive page's public link serves its snapshot ([interactive-pages](interactive-pages.md#live-page-or-snapshot)).
 
 A restricted artifact stays restricted until the owner changes it in the Share dialog.
-An agent or the CLI can add and remove its viewers, but cannot make it private or public.
+A person signed in to the CLI can add and remove its viewers, but cannot make it private or public.
+An API key, an Agent's own included, sets no viewer list and leaves a restricted artifact alone: it only makes an artifact private or public.
 Nor can they clear the viewer list a private artifact keeps, or make that artifact public.
 So no sequence of calls from those surfaces turns an owner's restriction into a public link.
-An artifact an agent creates is private unless the agent asks for public, and the tools change sharing only when the user asks.
+An artifact an agent creates is private unless the agent asks for public, and the agent changes sharing only when the user asks.
 Only the owner widens the audience of an interactive page, public included.
 
 A share link serves only the current version, so removing something in a revision removes it from everyone holding the link.
@@ -82,8 +85,8 @@ Rendering is client-side, and raw bytes are served inline only for images, so no
 
 ### Publishing and download paths
 
-- **Agents** publish with the artifact tools.
-  Large content goes straight to the object store through the agent's gateway, by a short-lived link, and downloads work the same way.
+- **Agents** publish with `dam artifact` ([cli](cli.md)).
+  Large or binary content goes straight to the object store through the agent's gateway, by a short-lived link, and downloads work the same way.
 - **Users** upload from the Artifacts page, through an authenticated route on the app origin.
 - **Workspace files** promote into artifacts from the chat's file panel, attributed to the sandbox's Agent and labelled with the file's path.
 
@@ -99,7 +102,7 @@ Sharing counts only when an artifact leaves private.
 
 ## Guarantees
 
-- An Agent's artifact tools reach only the artifacts that Agent published.
+- An Agent's key changes only the artifacts that Agent published, and reads only those and its sub-agents'.
 - An artifact's kind never changes after creation.
 - A share link only ever serves the current version, or an interactive page's latest snapshot.
 - Only the owner, in the Share dialog, lifts a restriction or widens an interactive page's audience.

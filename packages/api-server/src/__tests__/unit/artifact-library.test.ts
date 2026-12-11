@@ -564,6 +564,37 @@ describe("library service — the kind cannot move", () => {
   });
 });
 
+describe("library service — createUploadUrl", () => {
+  // TEST_SCENARIO: an upload link comes with the media type to PUT the bytes with, read from the file name, so an image piece or a page is stored as what it is, and with the owner's staging reference a publish takes.
+  it("names the media type to upload a file with", async () => {
+    const { createArtifactLibraryService } =
+      await import("../../modules/artifact-library/services/artifact-library-service.js");
+    const service = createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
+      ...idleAgentApiDeps(),
+      surface: "other",
+      repo: fakeRepo([]),
+      owner: "o1",
+      shareBaseUrl: "http://share.localhost",
+      artifacts: stubArtifacts({
+        createUploadUrl: () =>
+          Promise.resolve({ url: "https://store/put", expiresSeconds: 900 }),
+      }),
+    });
+    const png = await service.createUploadUrl("img/arch.png");
+    expect(png).toMatchObject({
+      url: "https://store/put",
+      contentType: "image/png",
+      maxBytes: 10 * 1024 * 1024,
+    });
+    expect(png.uploadRef).toMatch(/^library\/o1\/staging\/.+\/arch\.png$/);
+    expect((await service.createUploadUrl("blob.xyz")).contentType).toBe(
+      "application/octet-stream",
+    );
+  });
+});
+
 describe("library service — createAgentDownloadUrl", () => {
   async function serviceOver(
     rows: ArtifactRow[],
@@ -1200,29 +1231,6 @@ describe("restricted sharing permissions", () => {
     await expect(
       service.setSharing(row.id, { visibility: "private" }),
     ).resolves.toMatchObject({ visibility: "private" });
-  });
-
-  it("projects agent metadata with its viewers but without future owner-only fields", async () => {
-    const { toAgentArtifact } =
-      await import("../../modules/artifact-library/agent-artifact.js");
-    const { toLibraryArtifact } =
-      await import("../../modules/artifact-library/services/artifact-library-service.js");
-    const artifact = {
-      ...toLibraryArtifact(
-        artifactRow({ visibility: "restricted" }),
-        "https://share.example.com",
-        ["private@example.com"],
-      ),
-      futurePrivateField: "private value",
-    };
-    const projected = toAgentArtifact(artifact);
-    expect(projected).not.toHaveProperty("futurePrivateField");
-    expect(projected).toMatchObject({
-      id: artifact.id,
-      visibility: "restricted",
-      viewers: ["private@example.com"],
-      internal_link: `platform://artifacts/${artifact.id}`,
-    });
   });
 });
 

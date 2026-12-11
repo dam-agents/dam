@@ -27,6 +27,51 @@ export const pageDataPrefixSchema = z
   .max(PAGE_DATA_NAME_MAX_LENGTH)
   .regex(/^[A-Za-z0-9._/-]*$/);
 
+export const pageDataPieceInputSchema = z.object({
+  name: pageDataNameSchema,
+  content: z.string().max(PAGE_DATA_PIECE_MAX_BYTES).optional(),
+  uploadRef: z.string().min(1).max(1024).optional(),
+  contentType: z.string().trim().min(1).max(200).optional(),
+});
+
+export type PageDataPieceInput = z.infer<typeof pageDataPieceInputSchema>;
+
+export const pageDataPiecesSchema = z
+  .array(pageDataPieceInputSchema)
+  .min(1)
+  .max(PAGE_DATA_WRITE_MAX_PIECES);
+
+export const pageDataWriteInputSchema = z
+  .object({
+    id: z.string().min(1),
+    pieces: z
+      .array(pageDataPieceInputSchema)
+      .max(PAGE_DATA_WRITE_MAX_PIECES)
+      .optional(),
+    deleteNames: z
+      .array(pageDataNameSchema)
+      .max(PAGE_DATA_WRITE_MAX_PIECES)
+      .optional(),
+    deletePrefixes: z
+      .array(pageDataPrefixSchema.min(1))
+      .max(PAGE_DATA_WRITE_MAX_PIECES)
+      .optional(),
+  })
+  .refine(
+    (v) =>
+      (v.pieces?.length ?? 0) +
+        (v.deleteNames?.length ?? 0) +
+        (v.deletePrefixes?.length ?? 0) >
+      0,
+    { message: "name pieces to write or names or prefixes to delete" },
+  );
+
+export interface PageDataWrite {
+  pieces?: PageDataPieceInput[];
+  deleteNames?: string[];
+  deletePrefixes?: string[];
+}
+
 export interface PageDataPiece {
   name: string;
   contentType: string;

@@ -1,0 +1,206 @@
+import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
+import {
+  ARTIFACT_TOUCH_MARKER_VERSION,
+  artifactInternalLink,
+  INLINE_CONTENT_MAX_BYTES,
+  type LibraryArtifact,
+  type PageDataPieceInput,
+} from "api-server-api";
+import type { AgentService } from "../../agent/index.js";
+import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import {
+  EXIT_INVALID_INPUT,
+  EXIT_RUNTIME_FAILURE,
+} from "../../shared/exit-codes.js";
+import type { TrpcCommandDeps } from "../../shared/preflight.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
+import { exitOnServiceError } from "../../shared/trpc/print.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
+import type { ArtifactTransfer } from "../infrastructure/transfer.js";
+
+export type ArtifactCommandDeps = TrpcCommandDeps & {
+  createAgentService: (host: string) => AgentService;
+  transfer: ArtifactTransfer;
+};
+
+const AGENT_ID = /^agent-[0-9a-f]+$/;
+
+const INLINE_TOTAL_MAX_BYTES = 8 * 1024 * 1024;
+
+export function fail(message: string): never {
+  process.stderr.write(`error: ${message}\n`);
+  process.exit(EXIT_INVALID_INPUT);
+}
+
+export function collect(value: string, acc: string[]): string[] {
+  return [...acc, value];
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the Agent whose artifacts a command means: the
+ * one `--agent` names, by name or id, or else the Agent the CLI runs in, from
+ * PLATFORM_AGENT_ID, which every agent's sandbox sets. A person at their own
+ * machine who names none means their whole library. The server decides what
+ * the caller may reach; this only says which Agent the call names.
+ */
+export async function agentIdOf(
+  deps: ArtifactCommandDeps,
+  host: string,
+  ref: string | undefined,
+): Promise<string | undefined> {
+  const named = ref ?? process.env.PLATFORM_AGENT_ID?.trim();
+  if (!named) return undefined;
+  if (AGENT_ID.test(named)) return named;
+  return (await resolveAgentOrExit(deps.createAgentService(host), named, host))
+    .id;
+}
+
+export async function readFileOrExit(path: string): Promise<Uint8Array> {
+  try {
+    return new Uint8Array(await readFile(path));
+  } catch (e) {
+    process.stderr.write(
+      `error: cannot read ${path}: ${(e as Error).message}\n`,
+    );
+    process.exit(EXIT_INVALID_INPUT);
+  }
+}
+
+function utf8Text(bytes: Uint8Array): string | null {
+  if (bytes.includes(0)) return null;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: how one file's bytes reach the library: UTF-8
+ * text that fits a call goes inline, and anything else, binary or big, is
+ * PUT to a short-lived upload link first and named by its reference. The
+ * server's size limit is read from the link and holds before any byte moves.
+ */
+export interface Sender {
+  send(
+    fileName: string,
+    bytes: Uint8Array,
+  ): Promise<{ content: string } | { uploadRef: string }>;
+}
+
+export function createSender(
+  deps: ArtifactCommandDeps,
+  trpc: TrpcClient,
+  host: string,
+): Sender {
+  let inlined = 0;
+  return {
+    async send(fileName, bytes) {
+      const text = utf8Text(bytes);
+      if (
+        text !== null &&
+        bytes.byteLength <= INLINE_CONTENT_MAX_BYTES &&
+        inlined + bytes.byteLength <= INLINE_TOTAL_MAX_BYTES
+      ) {
+        inlined += bytes.byteLength;
+        return { content: text };
+      }
+      const ticket = await trpcCall(() =>
+        trpc.artifactLibrary.uploadUrl.mutate({ fileName }),
+      );
+      exitOnServiceError(ticket, host);
+      const { url, uploadRef, contentType, maxBytes } = ticket.value;
+      if (bytes.byteLength > maxBytes)
+        fail(
+          `${fileName} is ${String(bytes.byteLength)} bytes; the library takes at most ${String(maxBytes)}`,
+        );
+      try {
+        await deps.transfer.put(url, bytes, contentType);
+      } catch (e) {
+        process.stderr.write(
+          `error: uploading ${fileName} failed: ${(e as Error).message}\n`,
+        );
+        process.exit(EXIT_RUNTIME_FAILURE);
+      }
+      return { uploadRef };
+    },
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the page data pieces `name=path` arguments name, each read from its file and sent inline or by upload. */
+export async function piecesOf(
+  specs: readonly string[],
+  sender: Sender,
+): Promise<PageDataPieceInput[]> {
+  const pieces: PageDataPieceInput[] = [];
+  for (const spec of specs) {
+    const at = spec.indexOf("=");
+    if (at <= 0 || at === spec.length - 1)
+      fail(
+        `a piece is <name>=<path>, as in data/costs.json=./costs.json, not "${spec}"`,
+      );
+    const name = spec.slice(0, at);
+    const bytes = await readFileOrExit(spec.slice(at + 1));
+    pieces.push({ name, ...(await sender.send(name, bytes)) });
+  }
+  return pieces;
+}
+
+export function fileNameOf(path: string, override: string | undefined): string {
+  return override ?? basename(path);
+}
+
+export function positiveInt(flag: string, min = 1) {
+  return (value: string): number => {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < min)
+      fail(
+        `${flag} takes a whole number of at least ${String(min)}, not "${value}"`,
+      );
+    return n;
+  };
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: what a publish prints as JSON: the artifact, its
+ * in-app link, the page check's warnings, and, when it published a version,
+ * the touch marker. The runtime reads that marker from a finished tool call's
+ * output and records which Session wrote the version, so an Agent's chat
+ * shows the artifact.
+ */
+export function publishedJson(
+  artifact: LibraryArtifact & { pageWarnings?: string[] },
+  publishedVersion: boolean,
+): string {
+  const { pageWarnings, ...rest } = artifact;
+  return `${JSON.stringify({
+    ...rest,
+    internal_link: artifactInternalLink(artifact.id),
+    ...(pageWarnings && pageWarnings.length > 0
+      ? { page_check_warnings: pageWarnings }
+      : {}),
+    ...(publishedVersion
+      ? {
+          platform_artifact_touch: {
+            v: ARTIFACT_TOUCH_MARKER_VERSION,
+            artifactId: artifact.id,
+            version: artifact.version,
+          },
+        }
+      : {}),
+  })}\n`;
+}
+
+export function publishedText(
+  verb: string,
+  artifact: LibraryArtifact & { pageWarnings?: string[] },
+): string {
+  const lines = [
+    `${verb} "${artifact.title}" (${artifact.visibility}, version ${String(artifact.version)}): ${artifactInternalLink(artifact.id)}`,
+    ...(artifact.shareUrl ? [`Link: ${artifact.shareUrl}`] : []),
+    ...(artifact.folderId ? [`Folder: ${artifact.folderId}`] : []),
+    ...(artifact.pageWarnings ?? []).map((w) => `warning: ${w}`),
+  ];
+  return `${lines.join("\n")}\n`;
+}

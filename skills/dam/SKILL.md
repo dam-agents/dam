@@ -472,21 +472,35 @@ Paths are relative to the agent's workspace.
 ### Artifacts
 
 ```sh
+dam artifact list --json
+dam artifact get <artifact-id> --json
+dam artifact download <artifact-id> -o report.md
+dam artifact create report.md --title "Weekly report" --icon 📈 --json
+dam artifact update <artifact-id> report.md --json
+dam artifact delete <artifact-id>
+dam artifact data set <artifact-id> data/costs.json=./costs.json
+dam artifact folder list
 dam artifact share <artifact-id>
 dam artifact share <artifact-id> --add ada@example.com --add bob@example.com
 dam artifact share <artifact-id> --remove bob@example.com
+dam artifact share <artifact-id> --public
 dam artifact share <artifact-id> --private
 ```
 
+`create` publishes a file as a private artifact, and `update` with a file publishes a new version behind the same link; `get --json` carries a text artifact's source, and `download` saves any artifact's bytes.
+`list` and `create` act for the agent `--agent` names, or inside a DAM agent for that agent itself; a person at their own machine who names none lists their whole library.
+`data` reads and writes the page data of an interactive page, and `folder` manages the user's folders.
+`dam artifact delete` removes every version, the page data and the share link for good.
 Without flags, `dam artifact share` only shows who can open the artifact: its level, its link and its viewers.
 `--add` gives people access by email and makes the artifact restricted, so only the user and its viewers can open the link once they sign in with that address.
-`--remove` takes people off the list and keeps the level, and `--private` closes the link of a public artifact.
+`--remove` takes people off the list and keeps the level, `--public` opens the link to anyone with no sign-in, and `--private` closes the link of a public artifact.
 A restricted artifact stays restricted: only the user makes it private or public, in the web app's Share dialog.
 Sharing sends the user's work to new people, so add only the people the user names, and say who you added.
 An interactive page's viewers can send its agent prompts, so the user adds them in the web app's Share dialog; the command can only remove them.
 Only the user makes an interactive page public, also in the Share dialog: anyone with the link then gets a snapshot of the page, never the live page.
-Inside a DAM agent, `DAM_TOKEN` reaches the server as an API key, so there this command cannot add or remove viewers.
-Use the `set_artifact_sharing` tool instead, which changes viewers under the same rules.
+Inside a DAM agent, `DAM_TOKEN` reaches the server as an API key, so there `share` only makes an artifact public or private, never touches a restricted one, and `folder` is refused.
+Tell the user to name viewers in the web app's Share dialog instead.
+The `platform-artifacts` skill says how a DAM agent publishes and links its artifacts, and how it builds an interactive page.
 
 ### Lifecycle
 

@@ -11,7 +11,6 @@ import { TRPCError } from "@trpc/server";
 import type {
   ArtifactCallAgentApiResult,
   ArtifactContent,
-  ArtifactCreateInput,
   ArtifactFolder,
   ArtifactKind,
   ArtifactLibraryService,
@@ -20,12 +19,12 @@ import type {
   ArtifactSendPromptResult,
   ArtifactSharingInput,
   ArtifactUpdateInput,
+  ArtifactUploadTicket,
   ArtifactVersionAuthor,
   ArtifactVisibility,
   ArtifactWriteAttribution,
   FolderUpdateInput,
   LibraryArtifact,
-  PageDataPiece,
   SessionChoiceReferences,
   SessionChoiceSlots,
   SessionPair,
@@ -72,6 +71,7 @@ import type { AgentApiClient } from "../infrastructure/agent-api-client.js";
 import type { ArtifactPromptChoices } from "../infrastructure/artifact-prompt-profile.js";
 import { renderTextKindInner } from "../viewer/renderer.js";
 import type { PageAgentState } from "../domain/page-data.js";
+import { pieceContentType } from "../domain/page-data.js";
 import {
   checkInteractivePage,
   pageCheckMessage,
@@ -95,22 +95,6 @@ function storedIcon(raw: string): string {
 
 export type ArtifactSurface = "ui" | "cli" | "mcp" | "system" | "other";
 
-export interface ArtifactUploadTicket {
-  url: string;
-  uploadRef: string;
-  expiresSeconds: number;
-  maxBytes: number;
-}
-
-export interface ArtifactAgentDownloadTicket {
-  url: string;
-  fileName: string;
-  contentType: string;
-  sizeBytes: number;
-  version: number;
-  expiresSeconds: number;
-}
-
 interface ContentRef {
   storageRef: string;
   fileName: string;
@@ -120,30 +104,7 @@ interface ContentRef {
 }
 
 export interface ArtifactLibraryServiceImpl extends ArtifactLibraryService {
-  create(
-    input: ArtifactCreateInput,
-    attribution?: {
-      author: ArtifactVersionAuthor;
-      agentId?: string;
-    },
-    data?: PageDataWriteInput,
-  ): Promise<LibraryArtifact>;
-  update(
-    id: string,
-    input: ArtifactUpdateInput,
-    attribution?: ArtifactWriteAttribution,
-    data?: PageDataWriteInput,
-  ): Promise<LibraryArtifact>;
-  writePageData(
-    id: string,
-    input: PageDataWriteInput,
-  ): Promise<PageDataPiece[]>;
   resolveContentRef(id: string, version?: number): Promise<ContentRef | null>;
-  createUploadUrl(fileName: string): Promise<ArtifactUploadTicket>;
-  createAgentDownloadUrl(
-    id: string,
-    version?: number,
-  ): Promise<ArtifactAgentDownloadTicket>;
   recordTouch(input: {
     agentId: string;
     sessionId: string;
@@ -368,6 +329,13 @@ export function createArtifactLibraryService(
       .with({ kind: "agent" }, (s) => s.agentId === agentId)
       .with({ kind: "agents" }, (s) => s.agentIds.includes(agentId))
       .exhaustive();
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: who a security record names when its caller is not passed: the Agent a library is scoped to, else the owner. */
+  function scopeActor(): { id: string; kind: "agent" | "user" } {
+    return scope.kind === "agent"
+      ? { id: scope.agentId, kind: "agent" }
+      : { id: owner, kind: "user" };
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent whose folders a scoped caller reads and changes. Folders hold the artifacts of one Agent or of the owner, so a caller scoped to several Agents has no one folder set, and is refused. */
@@ -1019,7 +987,7 @@ export function createArtifactLibraryService(
           } catch (error) {
             throw new TRPCError({
               code: "CONFLICT",
-              message: `Version ${advanced.version} is published, but its page data was not saved: ${error instanceof Error ? error.message : String(error)}. Write it again with set_artifact_data.`,
+              message: `Version ${advanced.version} is published, but its page data was not saved: ${error instanceof Error ? error.message : String(error)}. Write it again with \`dam artifact data set\`.`,
             });
           }
         }
@@ -1143,6 +1111,7 @@ export function createArtifactLibraryService(
       return {
         url: ticket.url,
         uploadRef: key,
+        contentType: pieceContentType(fileName, undefined, false),
         expiresSeconds: ticket.expiresSeconds,
         maxBytes: artifacts.maxBytes,
       };
@@ -1202,25 +1171,54 @@ export function createArtifactLibraryService(
 
     resolveContentRef: resolveRef,
 
-    async createAgentDownloadUrl(id, version) {
+    async createAgentDownloadUrl(id, version, actor) {
+      const who = actor ?? scopeActor();
+      const audit = (
+        result: "success" | "failure",
+        detail: Record<string, unknown>,
+        reason?: string,
+      ) =>
+        securityLog(
+          result === "success" ? "info" : "warn",
+          "artifact_library.download",
+          {
+            category: "resource",
+            actor: who.id,
+            actorKind: who.kind,
+            surface: securitySurface(surface),
+            ...(who.kind === "agent" ? { agentId: who.id } : {}),
+            target: id,
+            result,
+            ...(reason ? { reason } : {}),
+            detail: { mode: "direct", ...detail },
+          },
+        );
       const ref = await resolveRef(id, version);
-      if (!ref)
+      if (!ref) {
+        audit(
+          "failure",
+          version ? { version } : {},
+          "artifact or version not found",
+        );
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "artifact or version not found",
         });
+      }
       const fileName = downloadFileName(ref.fileName);
       const link = await artifacts.createAgentDownloadUrl(
         ref.storageRef,
         fileName,
       );
       if (!link) {
+        audit("failure", { version: ref.version }, "no object store");
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
           message:
             "No object store is configured — the artifact library requires one.",
         });
       }
+      audit("success", { version: ref.version, sizeBytes: ref.sizeBytes });
       return {
         url: link.url,
         fileName,

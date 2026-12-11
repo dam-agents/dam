@@ -64,8 +64,8 @@ Platform constraints every generated file respects; cite them when a wish confli
 
 ## Platform tools beyond schedules
 
-- **Artifact Library**: `mcp__platform-outbound__create_artifact` / `update_artifact` publish a page (an update in place keeps the share URL), `create_artifact_upload_url` plus `curl -X PUT --data-binary` uploads a file.
-  Every published page is **public to anyone holding its link**: README names each published surface with that caveat, and anything that would disclose instance data (findings, names) on such a page is opt-in.
+- **Artifact Library**: `dam artifact create <file> --title … --json` publishes a file, and `dam artifact update <id> <file> --json` a new version that keeps the share URL; a big or binary file goes by upload on its own.
+  An artifact is private until it is shared, and one published with `--public` is **public to anyone holding its link**: README names each public surface with that caveat, and anything that would disclose instance data (findings, names) on such a page is opt-in.
 - **Web search**: `mcp__platform-outbound__web_search` (a query in, up to eight results of title, url and snippet out) exists only for an agent with Web search control on, on an install with a search key.
   The owner may have to approve each search; an answer that the search still waits means "call again with the same query".
   A definition that needs search names this in its deployment checklist, and plans for a refused search in a scheduled run unless the owner set "Always allow".

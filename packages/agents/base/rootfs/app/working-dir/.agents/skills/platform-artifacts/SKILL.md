@@ -1,24 +1,72 @@
 ---
 name: platform-artifacts
 description: >
-  Write interactive HTML artifacts: pages that show content the platform keeps
-  for them (page data), buttons that send prompts to the open chat, and live
-  state shared with the agent through a small HTTP server the agent runs.
-  Use when a page must act or keep state with the agent, such as a dashboard
-  whose buttons ask the agent to do something; a page with no reason to talk to
-  the agent stays plain and does not need this skill.
+  Publish, update, read, share and delete artifacts with `dam artifact`:
+  HTML pages, React components, Markdown, code, text and binary files that the
+  platform keeps, versions and shares by link.
+  Also write interactive HTML
+  artifacts: pages that show content the platform keeps for them (page data),
+  buttons that send prompts to the open chat, and live state shared with the
+  agent through a small HTTP server the agent runs.
+  Use whenever you hand a
+  work product to a person as an artifact, or a page must act or keep state
+  with the agent.
 ---
 
-Publish with `create_artifact({ ..., interactive: true })`.
-Give every artifact an `icon`, as you give it a title, without being asked: exactly one emoji (`"📊"`) that tells it apart from the other artifacts you published, even ones on the same subject.
-It marks the artifact in the library and is the favicon of its browser tab.
+## Publishing an artifact
+
+Artifacts are how you hand work products to people: they outlive your sandbox, keep every version, and render on a share page.
+Publish a file with `dam artifact create`; `dam artifact <command> --help` and the `dam` skill say the rest:
+
+```sh
+dam artifact create report.md --title "Weekly report" --icon 📈 --json
+dam artifact update <id> report.md --json
+dam artifact get <id> --json
+dam artifact download <id> -o report.md
+dam artifact list --search report --json
+dam artifact delete <id>
+```
+
+- **One self-contained file.** Nothing only your sandbox has, such as companion files, installed packages or running services, exists for a viewer: inline every resource, or link it by an absolute public address.
+- **Always give an icon**, as you give a title, without being asked: exactly one emoji that tells this artifact apart from the others you published, even ones on the same subject.
+  It marks the artifact in the library and is the favicon of its browser tab.
+  When you update an artifact whose `icon` is null, pass one; otherwise leave `--icon` out and keep the one it has.
+- **Its kind is settled when you publish it.** `--type` names it, or the file's name and content do; no update changes it, so a different kind of file is a new artifact.
+- **A new version keeps the link.** `dam artifact update <id> <file>` publishes a version, and the share link shows only the newest; without a file, it changes only the title, icon, file name or folder.
+- **Pass `--json`** to `create` and `update`: the output carries `internal_link` and a marker that ties the version to this session, so the user's chat shows the artifact.
+  A text file up to 2 MB goes inline, and a bigger or binary one through an upload link, within the library's size limit.
+- **Link it in your reply.** Paste `internal_link` as a Markdown link, `[Weekly report](platform://artifacts/<id>)`, and the user sees a chip that opens it beside the chat.
+  That link works only in the app's chat: in a Slack or Telegram message link `shareUrl` instead, and a private artifact has none, so say there that it must be shared first.
+  A channel message that carries a `platform://artifacts` link gets the share link in its place, or is refused while the artifact is private, except in a 1:1 direct message between you and your owner.
+- **A reference `platform://artifacts/<id>`** names an artifact: pass its `<id>` to `get`, `download` or `update`.
+- **Folders are your owner's.** Pass `--folder <id>` only for a folder the user or your instructions name; otherwise leave the artifact ungrouped.
+- **Retention.** `--expires-in-hours` deletes the artifact for good that long after publishing, even while private; leave it out to keep it.
+
+### Who can open it
+
+An artifact is private when you publish it: only the user sees it, in the app.
+Publishing is not sharing, so keep it private until the user picks how to share, and say in your reply that it is private.
+When the user asks to share, name the three levels and recommend the narrowest that fits:
+
+- **private**: only the user, in the app;
+- **restricted**: only the people the user names, by email address, once they sign in with it;
+- **public**: anyone with the link, with no sign-in.
+
+Make it public only when the user asks for a link anyone can open, with `dam artifact share <id> --public` (or `--public` on `create`), and `--private` closes that link again.
+The people on a restricted artifact's list are the user's to name: the user adds them in the app's Share dialog, or with `dam artifact share` while signed in as themselves.
+The key `dam` acts with in your sandbox changes no viewer list and leaves a restricted artifact alone, so tell the user where to share it, and never ask for their sign-in.
+`dam artifact share <id>` with no flags shows the level, the link and the viewers, so you can tell the user who has access.
+
+## Interactive pages
+
+Publish an interactive page with `dam artifact create page.html --title … --icon … --interactive --json`.
 Only HTML supports prompt buttons and shared state.
 The owner can share it with named people in the app's Share dialog, or make it public there; you cannot do either.
 Named people who sign in use the live page as the owner does: its requests reach your server, and its buttons send you prompts, under the owner's authority.
 Anyone else with a public link gets a snapshot of the page instead ([Live page and snapshot](#live-page-and-snapshot)).
 A viewer's prompt arrives in a Session of its own, named after the viewer and the page, and it tells you who sent it.
 The viewer sees only the page, never your reply, so show them a result through the data the page reads from you, or a new version of the artifact.
-Omit `interactive` for ordinary pages.
+Leave `--interactive` out for ordinary pages.
 
 **Build every interactive page to work as a public snapshot from the start**, whether or not anyone mentions sharing: the owner can make it public at any time, without asking you.
 
@@ -34,18 +82,15 @@ Everything the page shows when it opens comes from its HTML or from its **page d
 Page data is named pieces that the platform keeps for the page: text, JSON, Markdown, images or any other file, each with a name like a file path (`sections/intro.md`, `data/costs.json`, `img/arch.png`).
 The platform serves them while you sleep, and a public snapshot of the page includes them, so the page opens complete without you.
 
-Publish pieces with the page, in `create_artifact` or `update_artifact` (`data: [{ name, content }]`), or on their own with `set_artifact_data`:
+Publish pieces with the page, with `--data <name>=<path>` on `dam artifact create` or `update`, or on their own with `dam artifact data set`:
 
-```
-set_artifact_data({ id, pieces: [
-  { name: "sections/intro.md", content: "# Release 4.2\n…" },
-  { name: "data/costs.json", content: "{\"total\": 1234}" },
-  { name: "img/arch.png", upload_ref: "<from create_artifact_upload_url>" },
-] })
+```sh
+dam artifact data set <id> sections/intro.md=./intro.md data/costs.json=./costs.json img/arch.png=./arch.png
 ```
 
+Each piece is read from a file; text goes inline and an image or other big file through an upload link.
 Writing pieces does not publish a new version: it replaces the pieces you name and keeps the others.
-`delete_artifact_data` removes pieces by name or by prefix, and `list_artifact_data` shows what is there.
+`dam artifact data delete <id> --name <name>` or `--prefix chapters/` removes pieces, and `dam artifact data list <id>` shows what is there.
 One call is one change, so write pieces that belong together in one call.
 A piece holds at most 10 MB, a page at most 50 MB in at most 1,000 pieces; a page that needs more is an App, not an artifact.
 
@@ -220,7 +265,7 @@ The live page keeps everything it can do today: it may still load extras from yo
 When you publish a version of an interactive page, the platform reads its scripts and refuses the version when its snapshot would not work.
 It refuses a page that:
 
-- reads page data whose name is not published (publish the piece in the same call, or fix the name);
+- reads page data whose name is not published (publish the piece with `--data` in the same call, or fix the name);
 - loads from your server when it opens and reads no page data at all, because its snapshot would be empty;
 - reaches the bridge in a way the check cannot follow;
 - has a script that cannot be read.

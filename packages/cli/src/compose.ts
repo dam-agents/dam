@@ -3,7 +3,7 @@ import { composeAgentModule } from "./modules/agent/compose.js";
 import { buildApproveCommand } from "./modules/approval/commands/approve.js";
 import { buildDenyCommand } from "./modules/approval/commands/deny.js";
 import { buildListCommand as buildApprovalListCommand } from "./modules/approval/commands/list.js";
-import { buildShareCommand as buildArtifactShareCommand } from "./modules/artifact/commands/share.js";
+import { composeArtifactModule } from "./modules/artifact/compose.js";
 import { composeAuthModule } from "./modules/auth/compose.js";
 import { createBrowserOpener } from "./modules/auth/index.js";
 import { buildBudgetCommand } from "./modules/budget/commands/budget.js";
@@ -178,9 +178,7 @@ export function compose(): Command {
       buildFileGetCommand(base),
       buildFilePutCommand(base),
     ]),
-    group("artifact", "See and change who can open your artifacts", [
-      buildArtifactShareCommand(base),
-    ]),
+    composeArtifactModule(base),
     group(
       "network",
       "Manage per-Agent network access rules (the pre-approvals that let an Agent reach external hosts)",
