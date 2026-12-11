@@ -1727,6 +1727,15 @@ apiServer:
   # Agent then reaches only its Connections.
   insideHosts: []
 
+  # The CA certificate the api-server signs a Restricted Agent's gateway
+  # certificates with, issued by the gateway CA (controller.envoyMitm).
+  # cert-manager renews it with a new key; the api-server reads the renewed
+  # files without a restart. A gateway leaf lives two days, so renewBefore
+  # must stay above that.
+  gatewayIntermediate:
+    duration: 2160h # 90d
+    renewBefore: 720h # 30d
+
   # -- Hosts seeded into the `trusted` egress preset.
   # Each entry becomes an active `(agent, host, *, *, allow, source=preset:trusted)`
   # row when an agent is created with `egressPreset: trusted`. Values are

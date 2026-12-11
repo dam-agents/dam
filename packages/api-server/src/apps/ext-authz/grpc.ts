@@ -23,6 +23,14 @@ import {
 } from "../../proto-gen/external_auth.gen.js";
 import { AccessLogServiceService } from "../../proto-gen/accesslog.gen.js";
 import { createSpendRecordStreams } from "./spend-records.js";
+import { SecretDiscoveryServiceService } from "../../proto-gen/secret_discovery.gen.js";
+import type { CertificateIssuer } from "../../modules/gateway-certificates/index.js";
+import { createCertificateStreams } from "./certificates.js";
+
+/* UNIT_BOUNDARY_DESCRIPTION: the issuer of a server started with none: it signs for no gateway. */
+const NO_CERTIFICATES: CertificateIssuer = {
+  issue: async () => ({ ok: false, reason: "no-authority" }),
+};
 
 const GRPC_STATUS_OK = 0;
 const GRPC_STATUS_PERMISSION_DENIED = 7;
@@ -36,6 +44,7 @@ export interface ExtAuthzGrpcAppDeps {
   holdSeconds: number;
   gate: ExtAuthzGate;
   spend: SpendIngest;
+  certificates?: CertificateIssuer;
   releaseName: string;
 }
 
@@ -54,6 +63,12 @@ export async function startExtAuthzGrpcApp(
     agentFromAuthority: (authority) =>
       parseInstanceFromAuthority(authority, expectedPrefix),
     ingest: deps.spend,
+  });
+
+  const certificates = createCertificateStreams({
+    agentFromAuthority: (authority) =>
+      parseInstanceFromAuthority(authority, expectedPrefix),
+    issuer: deps.certificates ?? NO_CERTIFICATES,
   });
 
   const impl: AuthorizationServer = {
@@ -182,6 +197,7 @@ export async function startExtAuthzGrpcApp(
 
   server.addService(AuthorizationService, impl);
   server.addService(AccessLogServiceService, spendRecords.service);
+  server.addService(SecretDiscoveryServiceService, certificates.service);
 
   const port = await new Promise<number>((res, rej) => {
     server.bindAsync(
@@ -205,6 +221,7 @@ export async function startExtAuthzGrpcApp(
       server.tryShutdown(() => res(true)),
     );
     spendRecords.endAll();
+    certificates.endAll();
     const deadline = new Promise<boolean>((res) =>
       setTimeout(() => res(false), deadlineMs).unref(),
     );

@@ -115,6 +115,10 @@ import {
   agentServiceIsIdle,
 } from "./modules/agents/index.js";
 import {
+  createCertificateIssuer,
+  createFileSigningAuthority,
+} from "./modules/gateway-certificates/index.js";
+import {
   composePrStateResolver,
   connectScanCacheBus,
   createAgentSkillsRepository,
@@ -3331,6 +3335,14 @@ export async function bootstrap() {
     holdSeconds: config.approvalHoldSeconds,
     gate: extAuthzGate,
     spend: spend.ingest,
+    certificates: createCertificateIssuer({
+      isRestricted: restrictedEgress.isRestricted,
+      authority: createFileSigningAuthority({
+        certPath: config.gatewayIntermediateCertPath,
+        keyPath: config.gatewayIntermediateKeyPath,
+      }),
+      maxNamesPerAgent: GATEWAY_CERTIFICATE_NAMES_PER_AGENT,
+    }),
     releaseName: config.releaseName,
   };
 
@@ -3377,6 +3389,9 @@ export async function bootstrap() {
 
   return { apiServerDeps, harnessDeps, extAuthzDeps, cleanup };
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: how many different host names one Restricted Agent's gateway gets certificates for between two starts of the server. A gateway keeps one stream open per name, and Envoy allows a cluster 1024 concurrent requests by default, so the cap stays well under that. */
+const GATEWAY_CERTIFICATE_NAMES_PER_AGENT = 500;
 
 function loadTrustedHosts(path: string): readonly string[] {
   if (!path) return [];
