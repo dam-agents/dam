@@ -2508,7 +2508,7 @@ export async function bootstrap() {
   });
 
   const trustedHosts = loadTrustedHosts(config.trustedHostsPath);
-  /* UNIT_BOUNDARY_DESCRIPTION: what the egress gate reads for a Restricted Agent. An Agent counts as restricted when it carries the mark or the Agent that drives it does, so a sub-agent or an Environment that keeps rules of its own is held to its driver's constraint. The hosts inside the organization are read once, when the server starts. */
+  /* UNIT_BOUNDARY_DESCRIPTION: what the egress gate reads for a Restricted Agent. An Agent counts as restricted when it carries the mark or its parent does, so a sub-agent or an App, which keeps rules of its own, is held to its parent's constraint. The hosts inside the organization are read once, when the server starts. */
   const restrictedParentOf = storedParentOf(db);
   const restrictedEgress = {
     insideHosts: loadTrustedHosts(config.insideHostsPath),

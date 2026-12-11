@@ -70,6 +70,7 @@ vi.mock("../../modules/egress-rules/api/queries.js", () => ({
     isError: false,
   }),
   useCurrentPreset: () => ({ data: "none" }),
+  useInsideHosts: () => ({ data: [] }),
   usePlatformRule: () => ({ data: { state: "active", host: "<host>" } }),
 }));
 vi.mock("../../modules/egress-rules/api/mutations.js", () => ({

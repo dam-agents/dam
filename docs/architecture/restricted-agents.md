@@ -43,7 +43,7 @@ The egress gate ([credential gateway](credential-gateway.md)) answers a Restrict
 
 - A deny rule of the Agent refuses the request.
 - A rule that one of its Connections gives allows that Connection's host.
-- The platform's own rule allows the Agent's Environments, until the owner removes it.
+- The platform's own rule allows the Agent's Apps, until the owner removes it.
 - A host inside the organization is allowed, on the default port of its scheme.
 
 Any other host is outside: the request is refused, or waits for the owner with its content, as described below.
@@ -55,8 +55,8 @@ The chart refuses a bare `*`.
 The list is never copied to an Agent: the api-server reads it at start, so a change reaches every Restricted Agent with the next rollout.
 It is empty by default, so a Restricted Agent then reaches only its Connections.
 
-An Agent is held to this when it carries the mark, or when its parent or the Agent that drives it does.
-So a sub-agent or an Environment with rules of its own reaches no more than the Restricted Agent that started it.
+An Agent is held to this when it carries the mark, or when its parent does.
+So a sub-agent or an App with rules of its own reaches no more than the Restricted Agent that started it.
 
 A Restricted Agent is made with no trusted public hosts.
 Its network settings show the inside hosts and offer only a deny rule.
