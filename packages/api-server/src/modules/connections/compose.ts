@@ -566,6 +566,12 @@ export function damKeyPortOf(
         });
         return issued.ok ? issued.value : null;
       },
+      issueForNewAgent: (agentId) =>
+        apiKeys.agentKeys.issueForNewAgent({
+          ownerSub,
+          agentId,
+          name: `${damKeyName(brandName)} · ${agentId}`,
+        }),
     },
   );
 }

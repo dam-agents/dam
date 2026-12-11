@@ -65,6 +65,7 @@ import {
 } from "./drivers/harness-config-plugin.js";
 import { createModelDiscovery } from "./infrastructure/model-discovery.js";
 import { catalogChoices } from "./domain/catalog-choices.js";
+import { helloUntilAnswered } from "./services/hello-until-answered.js";
 import type { ModelCatalog } from "../model-catalog/index.js";
 import { servedModels } from "../model-router/index.js";
 import {
@@ -430,33 +431,33 @@ export async function composeRuntimeChannel(
         liveUpdates: true,
         modelRouter: opts.modelRouter === true,
       };
-      // UNIT_BOUNDARY_DESCRIPTION: the first retry comes fast because the usual first failure is a wake's own: the agent's gateway starts beside the guest and is often still coming up when the runtime first says hello, and a 1 s wait put that whole second on the agent's wake.
-      for (let delay = 100; ; delay = Math.min(delay * 2, 30_000)) {
-        const harnessConfigCurrent = await harnessConfigPlugin?.readCurrent({
-          discover: false,
-        });
-        const harnessConfigCurrentByHarness = await harnessConfigByHarness();
-        const local = stateStore.read();
-        log(
-          `[runtime] hello → local v=${local.lastAppliedVersion} hash=${(local.lastAppliedHash ?? "<none>").slice(0, 8)} capabilities={contributions:${contributionKinds.join("|")}, events:${eventKinds.join("|")}}`,
-        );
-        try {
-          const hello = await harnessClient.runtime.v1.hello.mutate({
-            lastAppliedVersion: local.lastAppliedVersion || undefined,
-            lastAppliedHash: local.lastAppliedHash ?? undefined,
-            protocolVersion: "v1",
-            agentRuntimeVersion,
-            capabilities,
-            harnessConfigCurrent,
-            harnessConfigCurrentByHarness,
+      const hello = await helloUntilAnswered({
+        log,
+        attempt: async (signal) => {
+          const harnessConfigCurrent = await harnessConfigPlugin?.readCurrent({
+            discover: false,
           });
-          sessionDirectory.report();
-          return hello;
-        } catch (err) {
-          log(`[runtime] hello failed: ${(err as Error).message}`);
-        }
-        await new Promise((r) => setTimeout(r, delay));
-      }
+          const harnessConfigCurrentByHarness = await harnessConfigByHarness();
+          const local = stateStore.read();
+          log(
+            `[runtime] hello → local v=${local.lastAppliedVersion} hash=${(local.lastAppliedHash ?? "<none>").slice(0, 8)} capabilities={contributions:${contributionKinds.join("|")}, events:${eventKinds.join("|")}}`,
+          );
+          return await harnessClient.runtime.v1.hello.mutate(
+            {
+              lastAppliedVersion: local.lastAppliedVersion || undefined,
+              lastAppliedHash: local.lastAppliedHash ?? undefined,
+              protocolVersion: "v1",
+              agentRuntimeVersion,
+              capabilities,
+              harnessConfigCurrent,
+              harnessConfigCurrentByHarness,
+            },
+            { signal },
+          );
+        },
+      });
+      sessionDirectory.report();
+      return hello;
     },
   };
 }

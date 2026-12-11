@@ -3051,6 +3051,7 @@ export async function bootstrap() {
         connectionsServiceFor(owner),
         harnessCatalog,
       ),
+      agentAccess: agentKeys.access,
     }).agents;
 
   const readAgentCapabilities = (agentId: string) =>

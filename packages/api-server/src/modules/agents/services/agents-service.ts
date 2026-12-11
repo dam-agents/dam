@@ -817,6 +817,21 @@ export function createAgentsService(deps: {
       ids: string[];
       source: Exclude<AgentDefaultProvider["source"], "profile">;
     }>;
+    /* UNIT_BOUNDARY_DESCRIPTION: writes a new Agent's first grants, with their checks and their credentials, before the Agent is written under the id the create made; answers the Connections granted and their derived credentials for the Agent's first spec. */
+    grantBeforeCreate(
+      agentId: string,
+      sel: {
+        connectionIds: string[];
+        scopes?: ReadonlyMap<string, GrantScope>;
+        asOwner?: ReadonlySet<string>;
+      },
+    ): Promise<{
+      grantedConnectionIds: string[];
+      derivedCredentials: { connectionId: string; key: string }[];
+    }>;
+    /* UNIT_BOUNDARY_DESCRIPTION: takes back what grantBeforeCreate wrote, for a create that did not write its Agent. */
+    ungrantBeforeCreate(agentId: string): Promise<void>;
+    /* UNIT_BOUNDARY_DESCRIPTION: sets the new Agent's Connections again once it exists: the grants are written already, so this projects them onto the Agent, its egress rules and its runtime. */
     applyAfterCreate(
       agentId: string,
       sel: {
@@ -844,6 +859,8 @@ export function createAgentsService(deps: {
       providers: HeldProvider[];
     }>;
   };
+  /* UNIT_BOUNDARY_DESCRIPTION: gives a new Agent its Environments rule and key before it is written, so its gateway is built with the key's Secret; the Agent's created event issues them again, which changes nothing once they exist. Absent on an install without Environments. */
+  agentAccess?: { issue(agentId: string, ownerSub: string): Promise<void> };
   /* UNIT_BOUNDARY_DESCRIPTION: copies one Agent's own tool approval onto another of the same owner, for a new sub-agent, which starts on its parent's. */
   copyToolApproval?: (fromAgentId: string, toAgentId: string) => Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: the chat default a create sets before the new Agent's first hello: the model it picks on a provider for a harness (null while that provider has not listed one), the check of a pair the create names against the Connections it grants, and the save. */
@@ -2018,9 +2035,8 @@ export function createAgentsService(deps: {
           message: "provider validation is unavailable",
         });
       }
-      /* UNIT_BOUNDARY_DESCRIPTION: the grants a new Agent starts with that name a credential of their own: one with a scope, whether its launcher holds the Connection with it or the create names it, and every grant of a GitHub sign-in or installation. That credential can only be issued once the Agent exists, so the Agent is created without those grants and they are written after, each with its credential: the Agent is never granted a Connection's own, wider credential, not even for a moment. A launcher's scope wins over one the create names, so a child never gets more than its launcher. */
+      /* UNIT_BOUNDARY_DESCRIPTION: a new Agent's first grants are written before the Agent, with every check of a grant set and the credential of each one that names its own: one with a scope, whether its launcher holds the Connection with it or the create names it, and every grant of a GitHub sign-in or installation. The Agent's first record then holds every grant and its credential, in its spec and in the grant rows the Postgres store reads, so the gateway is built once and never mounts a Connection's own, wider credential. A launcher's scope wins over one the create names, so a child never gets more than its launcher. */
       const scopes = new Map<string, GrantScope>();
-      const deferred = new Set<string>();
       const asOwner = new Set<string>(
         input.platformAsOwner && launcher === undefined
           ? grantSel.connectionIds
@@ -2057,18 +2073,11 @@ export function createAgentsService(deps: {
           platformDefaulted = true;
         }
       }
-      const hasInitialGrants = grantSel.connectionIds.length > 0;
-      if (deps.grantProvisioner && hasInitialGrants) {
-        for (const id of scopes.keys()) deferred.add(id);
-        for (const id of await deps.grantProvisioner.accounts(
-          grantSel.connectionIds,
-        ))
-          deferred.add(id);
-        const g = await deps.grantProvisioner.resolveSpecGrants(grantSel);
-        const atCreate = g.grantedConnectionIds.filter(
-          (id) => !deferred.has(id),
-        );
-        if (atCreate.length) spec.grantedConnectionIds = atCreate;
+      let resolvedGrants: string[] = [];
+      if (deps.grantProvisioner && grantSel.connectionIds.length > 0) {
+        resolvedGrants = (
+          await deps.grantProvisioner.resolveSpecGrants(grantSel)
+        ).grantedConnectionIds;
       }
       const startHarness =
         typeof spec.harness === "string" ? spec.harness : null;
@@ -2092,14 +2101,73 @@ export function createAgentsService(deps: {
       await assertNameFree(input.name, owner, input.id);
       const agentId = input.id ?? generateK8sName("agent");
 
+      let grantedFirst = false;
+      if (deps.grantProvisioner && resolvedGrants.length > 0) {
+        const grant = (connectionIds: string[]) =>
+          deps.grantProvisioner!.grantBeforeCreate(agentId, {
+            connectionIds,
+            ...(scopes.size > 0 ? { scopes } : {}),
+            ...(asOwner.size > 0 ? { asOwner } : {}),
+          });
+        let first: Awaited<ReturnType<typeof grant>> | null;
+        try {
+          first = await grant(grantSel.connectionIds);
+        } catch (err) {
+          /* UNIT_BOUNDARY_DESCRIPTION: the platform Connection an Agent gets without asking must not cost the create: when the set fails with it, the Agent is made with the Connections the create named alone, and a failure of those is the create's own. */
+          if (!platformDefaulted) throw err;
+          getLogger().warn(
+            { err, agentId },
+            "agents: a new agent did not get the platform connection as itself",
+          );
+          grantSel.connectionIds = grantSel.connectionIds.filter(
+            (id) => id !== platform,
+          );
+          platformDefaulted = false;
+          first =
+            grantSel.connectionIds.length > 0
+              ? await grant(grantSel.connectionIds)
+              : null;
+        }
+        grantedFirst = true;
+        if (first && first.grantedConnectionIds.length > 0)
+          spec.grantedConnectionIds = first.grantedConnectionIds;
+        if (first && first.derivedCredentials.length > 0)
+          spec.derivedCredentials = first.derivedCredentials;
+      }
+      const releaseIssued = async () => {
+        if (grantedFirst)
+          await deps.grantProvisioner
+            ?.ungrantBeforeCreate(agentId)
+            .catch((err: unknown) =>
+              getLogger().warn(
+                { err, agentId },
+                "agents: the grants of an agent that was never written were not taken back",
+              ),
+            );
+      };
+
       if (input.registryCredential) {
-        await deps.registrySecretPort.create(
-          agentId,
-          owner,
-          input.registryCredential,
-        );
+        try {
+          await deps.registrySecretPort.create(
+            agentId,
+            owner,
+            input.registryCredential,
+          );
+        } catch (err) {
+          await releaseIssued();
+          throw err;
+        }
         spec.imagePullSecretRef = deps.registrySecretPort.secretName(agentId);
       }
+      if (input.environmentOf === undefined)
+        await deps.agentAccess
+          ?.issue(agentId, owner)
+          .catch((err: unknown) =>
+            getLogger().warn(
+              { err, agentId },
+              "agents: a new agent's Environments access was not issued before it was written; it is issued once it exists",
+            ),
+          );
 
       const createAnnotations: Record<string, string> = {};
       if (input.kind) createAnnotations[ANN_AGENT_KIND] = input.kind;
@@ -2131,6 +2199,7 @@ export function createAgentsService(deps: {
           ? await deps.repo.get(agentId, owner).catch(() => null)
           : null;
         if (resumed === null) {
+          await releaseIssued();
           if (input.registryCredential) {
             try {
               await deps.registrySecretPort.delete(agentId);
@@ -2184,7 +2253,7 @@ export function createAgentsService(deps: {
           : []),
       ]);
 
-      if (deps.grantProvisioner && hasInitialGrants) {
+      if (deps.grantProvisioner && grantSel.connectionIds.length > 0) {
         const apply = (connectionIds: string[]) =>
           deps.grantProvisioner!.applyAfterCreate(infra.id, {
             ...grantSel,
