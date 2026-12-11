@@ -29,14 +29,14 @@ Add `--json` to any of them to read the answer as JSON.
   - `--daily HH:MM` or `--every <N>m|<N>h`, optionally limited with `--weekdays MO,WE,FR`;
   - `--rrule <RFC 5545 body>` for anything else, e.g. `FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0`;
   - `--once --at "YYYY-MM-DD HH:MM"` or `--once --now` for work that happens exactly once.
-  Always pass `--timezone <IANA zone>` with the user's zone: it fires at that local time year-round, across DST, and without it the machine's own zone is used.
-  `--quiet-window HH:MM-HH:MM` skips the occurrences inside a daily window.
-  `--precheck <command>` decides each occurrence before any turn is paid for (see below).
-  `--session-mode continuous` resumes one session on every fire instead of a fresh one each time.
-  `--session-title <title>` names the sessions it opens.
-  `--cron <expr>` is the legacy form, always in UTC: use it only when a fixed UTC time is wanted.
-  Its sessions run on the scheduled default the owner set for this agent.
-  `--model <provider>/<model id>`, `--harness`, `--setting <id>=<value>` or `--profile` replace it only for a clear reason the task gives, such as a cheap model for a frequent routine check; the owner sees every schedule that does.
+    Always pass `--timezone <IANA zone>` with the user's zone: it fires at that local time year-round, across DST, and without it the machine's own zone is used.
+    `--quiet-window HH:MM-HH:MM` skips the occurrences inside a daily window.
+    `--precheck <command>` decides each occurrence before any turn is paid for (see below).
+    `--session-mode continuous` resumes one session on every fire instead of a fresh one each time.
+    `--session-title <title>` names the sessions it opens.
+    `--cron <expr>` is the legacy form, always in UTC: use it only when a fixed UTC time is wanted.
+    Its sessions run on the scheduled default the owner set for this agent.
+    `--model <provider>/<model id>`, `--harness`, `--setting <id>=<value>` or `--profile` replace it only for a clear reason the task gives, such as a cheap model for a frequent routine check; the owner sees every schedule that does.
 - `dam schedule list "$PLATFORM_AGENT_ID"` — list the schedules on this agent, with their ids.
   To act on a schedule the user names, find its id here; when you tell the user about one, call it by its name.
 - `dam schedule get <schedule-id>` — one schedule in full, a one-time task's state included.

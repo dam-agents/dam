@@ -56,7 +56,8 @@ The Precheck answers that before any model wakes.
 
 The Precheck runs in the machine, in the workspace, with the runtime's environment.
 So it reaches GitHub or an API with the same injected credentials the agent gets.
-It is told the Schedule, the occurrence and the last fire that ran, so "anything new?" needs no bookkeeping.
+It is told the Schedule, the occurrence and the last fire that ran, so "anything new?"
+needs no bookkeeping.
 
 The exit code is the verdict, split the way `grep` splits it:
 
