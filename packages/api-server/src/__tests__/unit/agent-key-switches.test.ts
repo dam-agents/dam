@@ -83,14 +83,12 @@ describe("the switches on an agent's key", () => {
   // TEST_SCENARIO: a new grant of the platform Connection, and a grant written with no list, as an older CLI sends, gets every switch there is; only switch ids, each once, may be granted.
   it("are all granted to a new grant, and only by id", () => {
     expect(platformOwnScope().switches).toEqual([...ALL_KEY_SWITCH_IDS]);
-    expect(
-      grantScopeSchema.parse({ kind: "platform", reach: "own" }),
-    ).toEqual(platformOwnScope());
+    expect(grantScopeSchema.parse({ kind: "platform", reach: "own" })).toEqual(
+      platformOwnScope(),
+    );
     expect(refuseKeySwitches(ALL_KEY_SWITCH_IDS)).toBeNull();
     expect(refuseKeySwitches([])).toBeNull();
-    expect(refuseKeySwitches(["schedules:manage"])).toMatch(
-      /schedules:manage/,
-    );
+    expect(refuseKeySwitches(["schedules:manage"])).toMatch(/schedules:manage/);
     expect(refuseKeySwitches(["apps", "apps"])).toMatch(/twice/);
   });
 });
@@ -189,7 +187,9 @@ describe("the key the platform issues, as authentication reads it", () => {
 
   // TEST_SCENARIO: the key holds the permissions of the switches it stores and every read of its roles; a stored name the table does not have allows nothing.
   it("holds what its stored switches give, with every read", () => {
-    const granted = keySwitchPermissions(allBut("schedules", "sub-agent-terminal"));
+    const granted = keySwitchPermissions(
+      allBut("schedules", "sub-agent-terminal"),
+    );
     const held = agentKeyScopesOf(
       row({
         scopes: [...granted.itself, "gone:manage"],
@@ -222,10 +222,17 @@ describe("the migration that gives keys and grants their switches", () => {
     const every = keySwitchPermissions(ALL_KEY_SWITCH_IDS);
     const keys = sql.slice(sql.indexOf("UPDATE api_keys"));
     expect(
-      quoted(keys.slice(keys.indexOf("SET scopes"), keys.indexOf("sub_agent_scopes"))),
+      quoted(
+        keys.slice(
+          keys.indexOf("SET scopes"),
+          keys.indexOf("sub_agent_scopes"),
+        ),
+      ),
     ).toEqual(every.itself);
     expect(
-      quoted(keys.slice(keys.indexOf("sub_agent_scopes ="), keys.indexOf("WHERE"))),
+      quoted(
+        keys.slice(keys.indexOf("sub_agent_scopes ="), keys.indexOf("WHERE")),
+      ),
     ).toEqual(every.subAgents);
     const grants = sql.slice(sql.indexOf("UPDATE connection_grants"));
     expect(
