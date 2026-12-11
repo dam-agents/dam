@@ -20,12 +20,14 @@ Feature: An agent on the platform
     Example: helper cannot delete scratch
       Given Ada has an agent called "scratch"
       And Ada has a running agent called "helper" that deletes "scratch" on the platform when it answers
+      And Ada has let "helper" make sub-agents
       When Ada sends "Delete scratch" to "helper"
       Then the platform refuses "helper"
       And Ada sees an agent called "scratch"
 
     Example: helper cannot make an agent
       Given Ada has a running agent called "helper" that makes an agent called "minion" on the platform when it answers
+      And Ada has let "helper" make sub-agents
       When Ada sends "Make minion" to "helper"
       Then the platform refuses "helper"
       And Ada has no agent called "minion"
@@ -41,6 +43,7 @@ Feature: An agent on the platform
 
     Example: builder cannot delete itself
       Given Ada has a running agent called "builder" that deletes "builder" on the platform when it answers
+      And Ada has let "builder" make sub-agents
       When Ada sends "Delete yourself" to "builder"
       Then the platform refuses "builder"
       And Ada sees an agent called "builder"

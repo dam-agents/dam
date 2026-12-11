@@ -84,12 +84,14 @@ Feature: An agent's sub-agents
 
     Example: builder deletes tester
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
+      And Ada has let "builder" make sub-agents
       And "builder" deletes "tester" on the platform when it answers
       When Ada sends "Delete tester" to "builder"
       Then Ada has no agent called "tester"
 
     Example: builder renames tester to checker
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
+      And Ada has let "builder" make sub-agents
       And "builder" renames "tester" to "checker" on the platform when it answers
       When Ada sends "Rename tester" to "builder"
       Then Ada sees an agent called "checker"
@@ -119,6 +121,7 @@ Feature: An agent's sub-agents
     Example: builder cannot delete probe, a sub-agent of scratch
       Given Ada has an agent called "scratch" with a sub-agent called "probe"
       And Ada has a running agent called "builder" that deletes "probe" on the platform when it answers
+      And Ada has let "builder" make sub-agents
       When Ada sends "Delete probe" to "builder"
       Then the platform refuses "builder"
       And Ada sees an agent called "probe"
