@@ -101,6 +101,14 @@ export function WebSearchControlCard({ agent }: { agent: AgentView }) {
           />
         }
       />
+      {on && agent.restricted && (
+        <p
+          className="text-sm text-muted-foreground"
+          data-testid="web-search-control-always-on"
+        >
+          Always on for a restricted agent.
+        </p>
+      )}
       {ruleUnknown && (
         <p className="text-sm text-muted-foreground">
           {stateLoading
