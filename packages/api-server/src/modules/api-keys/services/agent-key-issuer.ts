@@ -29,32 +29,48 @@ export function createAgentKeyIssuer(deps: {
     agentId: string;
     name: string;
   }): Promise<Result<IssuedAgentKey, AgentKeyRefusal>>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the same key for an Agent the owner's create is about to write, under the id that create made: there is no Agent yet to ask who owns it, so only that create calls this. */
+  issueForNewAgent(input: {
+    ownerSub: string;
+    agentId: string;
+    name: string;
+  }): Promise<IssuedAgentKey>;
   revoke(input: { ownerSub: string; id: string }): Promise<void>;
 } {
+  async function insertKey(input: {
+    ownerSub: string;
+    agentId: string;
+    name: string;
+  }): Promise<IssuedAgentKey> {
+    const { token, hash } = deps.mintToken();
+    const row = await deps.insert({
+      id: `key-${randomUUID()}`,
+      ownerSub: input.ownerSub,
+      name: input.name,
+      hash,
+      scopes: [],
+      agentId: input.agentId,
+      subAgentScopes: [],
+      expiresAt: null,
+      holdsRoles: true,
+    });
+    emit({
+      type: EventType.ApiKeyChanged,
+      action: "created",
+      actorSub: input.ownerSub,
+      surface: "platform",
+    });
+    return { id: row.id, plaintext: token };
+  }
+
   return {
-    async issue({ ownerSub, agentId, name }) {
-      if (!(await deps.isAgentOwnedBy(agentId, ownerSub)))
+    async issue(input) {
+      if (!(await deps.isAgentOwnedBy(input.agentId, input.ownerSub)))
         return err("not-owned");
-      const { token, hash } = deps.mintToken();
-      const row = await deps.insert({
-        id: `key-${randomUUID()}`,
-        ownerSub,
-        name,
-        hash,
-        scopes: [],
-        agentId,
-        subAgentScopes: [],
-        expiresAt: null,
-        holdsRoles: true,
-      });
-      emit({
-        type: EventType.ApiKeyChanged,
-        action: "created",
-        actorSub: ownerSub,
-        surface: "platform",
-      });
-      return ok({ id: row.id, plaintext: token });
+      return ok(await insertKey(input));
     },
+
+    issueForNewAgent: insertKey,
 
     async revoke({ ownerSub, id }) {
       if (!(await deps.revoke(id, ownerSub))) return;

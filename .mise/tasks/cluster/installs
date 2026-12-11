@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Show the installs on the cluster: names, namespaces, addresses, runners"
 #MISE raw=true
-#USAGE flag "--environment <name>" help="List the install on this agent's Environment of that name"
+#USAGE flag "--environment <name>" help="List the install on this agent's App of that name"
 #USAGE flag "--name <name>" help="Only this install"
 #USAGE flag "--all" help="Every install on the cluster"
 set -eo pipefail

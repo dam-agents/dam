@@ -15,7 +15,7 @@ import { Select } from "@/components/ui/select";
 import { emitToast } from "@/lib/toast";
 
 import { deletionDate } from "../../artifacts/lib/format.js";
-import { useExtendEnvironment } from "../api/mutations.js";
+import { useUpdateEnvironment } from "../api/mutations.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const KEEP = "keep";
@@ -24,15 +24,15 @@ const NEVER = "never";
 // UNIT_BOUNDARY_DESCRIPTION: what the dialog says each choice does, so its text never contradicts the choice: a date deletes the Environment then, "never" keeps it.
 function consequence(choice: string, current: string | null): string {
   if (choice === NEVER || (choice === KEEP && current === null))
-    return "The Environment is kept until you or the agent delete it, with its machine, its disk and its addresses.";
-  return "The Environment, its machine and its disk are deleted on that date, and its addresses stop answering.";
+    return "The App is published: it is kept until you or the agent delete it, with its machine, its disk and its addresses.";
+  return "The App is a Preview: it, its machine and its disk are deleted on that date, and its addresses stop answering.";
 }
 
 const EXPIRY_DAYS = [1, 7, ENVIRONMENT_EXPIRY_MAX_DAYS];
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The delete-after control of an artifact, for an
- * Environment: "Keep until deleted" keeps it until someone deletes it, as a
+ * Environment: "Publish — keep until deleted" keeps it until someone deletes it, as a
  * server people rely on needs, and the install cuts a later date to its
  * maximum. Its text says what the choice in the field does. The agent may
  * change it too, and the last change wins.
@@ -48,12 +48,12 @@ export function EnvironmentExpiryDialog({
     ? deletionDate(environment.expiresAt)
     : null;
   const [choice, setChoice] = useState<string>(current ? KEEP : NEVER);
-  const extend = useExtendEnvironment();
+  const update = useUpdateEnvironment();
 
   const save = () => {
     if (choice === KEEP || (choice === NEVER && current === null))
       return onClose();
-    extend.mutate(
+    update.mutate(
       {
         id: environment.id,
         expiresAt:
@@ -65,9 +65,10 @@ export function EnvironmentExpiryDialog({
         onSuccess: ({ expiresAt }) => {
           emitToast({
             kind: "success",
-            message: expiresAt
-              ? `${environment.name} is deleted on ${deletionDate(expiresAt)}.`
-              : `${environment.name} is kept until you or the agent delete it.`,
+            message:
+              expiresAt !== NEVER
+                ? `${environment.name} is a Preview, deleted on ${deletionDate(expiresAt)}.`
+                : `${environment.name} is published: it is kept until you or the agent delete it.`,
           });
           onClose();
         },
@@ -76,11 +77,11 @@ export function EnvironmentExpiryDialog({
   };
 
   return (
-    <Modal onClose={extend.isPending ? undefined : onClose}>
+    <Modal onClose={update.isPending ? undefined : onClose}>
       <DialogHeader
         title={`Delete “${environment.name}” after`}
         onClose={onClose}
-        closeDisabled={extend.isPending}
+        closeDisabled={update.isPending}
       />
       <DialogBody>
         <div className="flex flex-col gap-5">
@@ -97,12 +98,12 @@ export function EnvironmentExpiryDialog({
             <Select
               value={choice}
               onChange={(e) => setChoice(e.target.value)}
-              disabled={extend.isPending}
+              disabled={update.isPending}
             >
               {current && (
                 <option value={KEEP}>{`Keep current date (${current})`}</option>
               )}
-              <option value={NEVER}>Keep until deleted</option>
+              <option value={NEVER}>Publish — keep until deleted</option>
               {EXPIRY_DAYS.map((days) => (
                 <option key={days} value={String(days)}>
                   {`Delete in ${days} day${days === 1 ? "" : "s"}`}
@@ -117,8 +118,8 @@ export function EnvironmentExpiryDialog({
         cancelLabel="Cancel"
         label="Save"
         pendingLabel="Saving…"
-        pending={extend.isPending}
-        cancelDisabled={extend.isPending}
+        pending={update.isPending}
+        cancelDisabled={update.isPending}
         onSubmit={save}
       />
     </Modal>

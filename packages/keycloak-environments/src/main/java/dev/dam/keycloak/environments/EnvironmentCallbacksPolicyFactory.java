@@ -51,7 +51,7 @@ public class EnvironmentCallbacksPolicyFactory extends AbstractClientRegistratio
   @Override
   public String getHelpText() {
     if (config.resource().isEmpty()) return stock.getHelpText();
-    return "Allows only the callbacks the install lists for clients of Environments.";
+    return "Allows only the callbacks the install lists for clients of Apps.";
   }
 
   @Override

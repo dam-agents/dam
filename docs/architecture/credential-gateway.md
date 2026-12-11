@@ -1,6 +1,6 @@
 # Credential gateway
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 The **credential gateway** is the Envoy proxy in each Agent's gateway pod.
 Every request the agent makes leaves through it.
@@ -73,11 +73,11 @@ Envoy watches its mounted files and swaps the new value in.
 
 ## The Agent Key chain
 
-An Agent opens an [Environment](environments.md#agents-at-the-gate) as itself because its gateway sends the Agent's key there.
+An Agent opens an [App](apps.md#agents-at-the-gate) as itself because its gateway sends the Agent's key there.
 The agent never holds the key.
-The api-server writes the key's Secret while the Agent carries the platform's Environments rule, and only that Agent's gateway mounts it.
+The api-server writes the key's Secret while the Agent carries the platform's Apps rule, and only that Agent's gateway mounts it.
 
-The key's chain owns the environments domain, so no Connection's credential reaches it.
+The key's chain owns the Apps domain, so no Connection's credential reaches it.
 The egress check still decides, under the owner's rule for the domain.
 The chain sends every request to the api-server's public Service inside the cluster, never to an address the name resolves to.
 A `Host` outside the domain is refused before the check.
@@ -139,7 +139,7 @@ A new pod reads every file as it starts, so a gateway at zero owes no credential
 - The machine holds only the platform CA's public certificate, never a private key.
 - A bad Secret degrades one host, never the whole gateway.
 - A request that names no Connection where two claim it carries neither.
-- The Agent Key reaches only the Environment gate, and the install's own key only the api-server's API paths.
+- The Agent Key reaches only the App gate, and the install's own key only the api-server's API paths.
 - A real S3 key pair never reaches the machine.
 - An owner gateway holds only credentials granted to that owner's Agents.
 

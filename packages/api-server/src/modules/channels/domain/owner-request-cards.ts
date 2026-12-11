@@ -449,7 +449,7 @@ function searchLine(view: OwnerRequestView): string {
 
 function fromLine(view: OwnerRequestView): string | null {
   if (!view.from) return null;
-  return `From its Environment ${view.from.name}`;
+  return `From its App ${view.from.name}`;
 }
 
 const RESTART_NOTE =

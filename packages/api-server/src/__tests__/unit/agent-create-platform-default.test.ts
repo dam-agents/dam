@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: every new Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing, written once the Agent exists, so its first spec never names the Connection's own key. A create that names the Connection gets the same. Only the platform's own provisioning of the assistant holds it with the owner's access. An Environment gets none, a sub-agent gets it only when its create names it, and a default that cannot be written never costs the create.
+// TEST_OVERVIEW: every new Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing. The grant and its key are written before the Agent, and the Agent's first record names the Connection only together with that key, so its gateway is built once and never holds the Connection's own key. A create that names the Connection gets the same. Only the platform's own provisioning of the assistant holds it with the owner's access. An Environment gets none, a child that keeps in step with its parent follows the parent, and a default that cannot be written never costs the create.
 import type { GrantScope } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 
@@ -13,15 +13,29 @@ interface Applied {
   asOwner?: Set<string>;
 }
 
+const KEY = "agent-key";
+
 function service(
   opts: {
     platform?: string | null;
     apply?: (sel: Applied) => Promise<void>;
+    grant?: (sel: Applied) => Promise<void>;
+    persist?: () => Promise<void>;
   } = {},
 ) {
   const applied = vi.fn(async (_agentId: string, sel: Applied) => {
     await opts.apply?.(sel);
   });
+  const granted = vi.fn(async (_agentId: string, sel: Applied) => {
+    await opts.grant?.(sel);
+    return {
+      grantedConnectionIds: [...new Set(sel.connectionIds)],
+      derivedCredentials: sel.connectionIds
+        .filter((id) => sel.scopes?.has(id))
+        .map((connectionId) => ({ connectionId, key: KEY })),
+    };
+  });
+  const ungranted = vi.fn(async (_agentId: string) => {});
   const stub = stubAgentsService(() => ({}), {
     grantProvisioner: {
       resolveSpecGrants: async (sel) => ({
@@ -29,6 +43,8 @@ function service(
       }),
       defaultProviders: async () => ({ ids: [], source: "harness" as const }),
       applyAfterCreate: applied,
+      grantBeforeCreate: granted,
+      ungrantBeforeCreate: ungranted,
       inherited: async () => new Map(),
       platformConnection: async () =>
         opts.platform === undefined ? PLATFORM : opts.platform,
@@ -37,20 +53,50 @@ function service(
       heldBy: async () => ({ connectionIds: [], providers: [] }),
     },
   });
+  if (opts.persist) {
+    const write = stub.persist.getMockImplementation()!;
+    stub.persist.mockImplementation(async (...args) => {
+      await opts.persist!();
+      return write(...args);
+    });
+  }
   const firstSpec = () =>
     (stub.persist.mock.calls[0]![0].grantedConnectionIds ?? []) as string[];
-  return { ...stub, applied, firstSpec };
+  const firstDerived = () => stub.persist.mock.calls[0]![0].derivedCredentials;
+  return { ...stub, applied, granted, ungranted, firstSpec, firstDerived };
 }
 
 const agent = { name: "helper", image: "example.com/agent:latest" };
 
 describe("the platform Connection of a new Agent", () => {
-  // TEST_SCENARIO: a person creates an Agent and names no Connection. The Agent's first spec names none, and once it exists it is granted the owner's platform Connection with its own scope, so it calls the platform as itself from its first turn.
+  // TEST_SCENARIO: a person creates an Agent and names no Connection. The grant and the Agent's own key are written first, and the Agent is written once, with the platform Connection and that key in its first spec, so its gateway is built once and it calls the platform as itself from its first turn; the set made once it exists only projects that grant.
   it("is granted as the Agent itself when the create names nothing", async () => {
-    const { agents, applied, firstSpec } = service();
+    const {
+      agents,
+      applied,
+      granted,
+      persist,
+      patchSpec,
+      firstSpec,
+      firstDerived,
+    } = service();
     await agents.create(agent);
 
-    expect(firstSpec()).toEqual([]);
+    expect(persist).toHaveBeenCalledTimes(1);
+    expect(patchSpec).not.toHaveBeenCalled();
+
+    expect(granted).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      expect.objectContaining({
+        connectionIds: [PLATFORM],
+        scopes: new Map([[PLATFORM, OWN]]),
+      }),
+    );
+    expect(granted.mock.invocationCallOrder[0]).toBeLessThan(
+      persist.mock.invocationCallOrder[0]!,
+    );
+    expect(firstSpec()).toEqual([PLATFORM]);
+    expect(firstDerived()).toEqual([{ connectionId: PLATFORM, key: KEY }]);
     expect(applied).toHaveBeenCalledExactlyOnceWith(
       expect.any(String),
       expect.objectContaining({
@@ -61,12 +107,13 @@ describe("the platform Connection of a new Agent", () => {
     expect(applied.mock.calls[0]![1]).not.toHaveProperty("asOwner");
   });
 
-  // TEST_SCENARIO: a create names the platform Connection among its Connections, as the web app, the CLI or a starter kit may. Naming it is not asking for the owner's access: the Agent still holds it as itself, and it stays out of the first spec while the other Connection is in it.
+  // TEST_SCENARIO: a create names the platform Connection among its Connections, as the web app, the CLI or a starter kit may. Naming it is not asking for the owner's access: the Agent still holds it as itself, and its first spec names both Connections with the key of the platform one only.
   it("is held as the Agent itself when the create names it", async () => {
-    const { agents, applied, firstSpec } = service();
+    const { agents, applied, firstSpec, firstDerived } = service();
     await agents.create({ ...agent, connectionIds: [PLATFORM, "conn-slack"] });
 
-    expect(firstSpec()).toEqual(["conn-slack"]);
+    expect(firstSpec()).toEqual([PLATFORM, "conn-slack"]);
+    expect(firstDerived()).toEqual([{ connectionId: PLATFORM, key: KEY }]);
     const sel = applied.mock.calls[0]![1];
     expect(sel.connectionIds).toEqual([PLATFORM, "conn-slack"]);
     expect(sel.scopes).toEqual(new Map([[PLATFORM, OWN]]));
@@ -75,7 +122,7 @@ describe("the platform Connection of a new Agent", () => {
 
   // TEST_SCENARIO: the platform makes the assistant, which acts for its owner on the platform. Its create says so, and the Connection is in its first spec with no scope, held with the owner's access.
   it("is held with the owner's access only when the platform's provisioning says so", async () => {
-    const { agents, applied, firstSpec } = service();
+    const { agents, applied, firstSpec, firstDerived } = service();
     await agents.create({
       ...agent,
       connectionIds: [PLATFORM],
@@ -83,6 +130,7 @@ describe("the platform Connection of a new Agent", () => {
     });
 
     expect(firstSpec()).toEqual([PLATFORM]);
+    expect(firstDerived()).toBeUndefined();
     const sel = applied.mock.calls[0]![1];
     expect(sel).not.toHaveProperty("scopes");
     expect([...sel.asOwner!]).toEqual([PLATFORM]);
@@ -110,7 +158,26 @@ describe("the platform Connection of a new Agent", () => {
     );
   });
 
-  // TEST_SCENARIO: the Agent's key cannot be issued when the grants are written. The create still succeeds, and the Connection it named is granted without the platform Connection, so a default the Agent did not ask for never costs it the Agent or its other Connections.
+  // TEST_SCENARIO: the platform grant cannot be written before the Agent, as when its key cannot be issued. The create still succeeds: the Agent is written with the Connection it named and without the platform Connection, so a default the Agent did not ask for never costs it the Agent or its other Connections.
+  it("never fails the create when the default's key cannot be issued", async () => {
+    const { agents, applied, firstSpec, firstDerived } = service({
+      grant: async (sel) => {
+        if (sel.connectionIds.includes(PLATFORM))
+          throw new Error("key store down");
+      },
+    });
+    await expect(
+      agents.create({ ...agent, connectionIds: ["conn-slack"] }),
+    ).resolves.toBeDefined();
+
+    expect(firstSpec()).toEqual(["conn-slack"]);
+    expect(firstDerived()).toBeUndefined();
+    expect(applied.mock.calls.map((c) => c[1].connectionIds)).toEqual([
+      ["conn-slack"],
+    ]);
+  });
+
+  // TEST_SCENARIO: the grants were written, and setting them again once the Agent exists fails. The create still succeeds, and the Connection it named is granted without the platform Connection.
   it("never fails the create when the default cannot be written", async () => {
     const { agents, applied } = service({
       apply: async (sel) => {
@@ -138,6 +205,18 @@ describe("the platform Connection of a new Agent", () => {
     await expect(
       agents.create({ ...agent, connectionIds: [PLATFORM] }),
     ).rejects.toThrow(/key store down/);
+  });
+
+  // TEST_SCENARIO: the Agent is not written, after its grants were. They are taken back, with their key, so nothing is left for an Agent that does not exist.
+  it("takes the grants back when the Agent is not written", async () => {
+    const { agents, ungranted } = service({
+      persist: async () => {
+        throw new Error("store down");
+      },
+    });
+    await expect(agents.create(agent)).rejects.toThrow(/store down/);
+
+    expect(ungranted).toHaveBeenCalledExactlyOnceWith(expect.any(String));
   });
 
   // TEST_SCENARIO: an install with no platform Connection gives a new Agent none, and the create goes on as before.

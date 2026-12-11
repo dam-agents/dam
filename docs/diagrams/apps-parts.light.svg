@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 930 348" width="930" height="348" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
-<title id="t">An Environment and who reaches it</title><desc id="d">The parent reaches its Environment over SSH on the Environment Link, which their VM runner joins. Visitors and other agents reach an Environment's endpoints only through the api-server's gate, which checks who may open it and relays to a declared port. An agent's gateway adds its Agent Key to every request for the environments domain.</desc>
+<title id="t">An App and who reaches it</title><desc id="d">The parent reaches its App over SSH on the App Link, which their VM runner joins. Visitors and other agents reach an App's endpoints only through the api-server's gate, which checks who may open it and relays to a declared port. An agent's gateway adds its Agent Key to every request for the Apps domain.</desc>
 <defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
 <rect width="930" height="348" rx="14" fill="#f9f9f7"/>
 <rect x="301" y="24" width="214" height="115" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
@@ -20,7 +20,7 @@
 <path d="M448 189 L448 123" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
 <text x="458" y="156" font-size="12" font-weight="600" fill="#0b0b0b">with the key</text>
 <path d="M780 189 L780 123" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
-<text x="790" y="153" font-size="12" font-weight="600" fill="#0b0b0b">ssh env-&lt;name&gt;</text>
+<text x="790" y="153" font-size="12" font-weight="600" fill="#0b0b0b">ssh app-&lt;name&gt;</text>
 <text x="790" y="168" font-size="11" fill="#5c5b57">one-way link</text>
 <rect x="24" y="48" width="150" height="75" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
 <text x="40" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">Visitor</text>
@@ -34,8 +34,8 @@
 <text x="333" y="214" font-size="14.5" font-weight="600" fill="#0b0b0b">gateway</text>
 <text x="333" y="233" font-size="12" fill="#5c5b57">Adds the Agent Key</text>
 <rect x="670" y="48" width="220" height="75" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
-<text x="686" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">Environment</text>
-<text x="686" y="92" font-size="12" fill="#5c5b57">The app and its endpoints</text>
+<text x="686" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">App</text>
+<text x="686" y="92" font-size="12" fill="#5c5b57">Its software and endpoints</text>
 <text x="686" y="109" font-size="12" fill="#5c5b57">No harness</text>
 <rect x="670" y="189" width="220" height="75" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
 <text x="686" y="214" font-size="14.5" font-weight="600" fill="#0b0b0b">Parent agent</text>

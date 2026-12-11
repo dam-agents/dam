@@ -88,6 +88,11 @@ import { buildAcceptCommand as buildTermsAcceptCommand } from "./modules/terms/c
 import { buildShowCommand as buildTermsShowCommand } from "./modules/terms/commands/show.js";
 import { buildStatusCommand as buildTermsStatusCommand } from "./modules/terms/commands/status.js";
 import { createTrpcClient } from "./modules/shared/trpc/trpc-client.js";
+import { buildCreateCommand as buildAppCreateCommand } from "./modules/app/commands/create.js";
+import { buildDeleteCommand as buildAppDeleteCommand } from "./modules/app/commands/delete.js";
+import { buildListCommand as buildAppListCommand } from "./modules/app/commands/list.js";
+import { buildUpdateCommand as buildAppUpdateCommand } from "./modules/app/commands/update.js";
+import { buildWakeCommand as buildAppWakeCommand } from "./modules/app/commands/wake.js";
 
 function group(
   name: string,
@@ -157,6 +162,17 @@ export function compose(): Command {
     ...composeChatModule(base).commands,
     ...agent.commands,
     buildImportCommand({ ...base, bundleBuilder: createBundleBuilder() }),
+    group(
+      "app",
+      "Run Apps: sandboxes an agent creates for people and agents to open at an address of their own, entered with `ssh app-<name>`",
+      [
+        [buildAppListCommand(base), { isDefault: true }],
+        buildAppCreateCommand(base),
+        buildAppUpdateCommand(base),
+        buildAppWakeCommand(base),
+        buildAppDeleteCommand(base),
+      ],
+    ),
     group("file", "Read, write, and list files in an Agent's workspace", [
       buildFileListCommand(base),
       buildFileGetCommand(base),

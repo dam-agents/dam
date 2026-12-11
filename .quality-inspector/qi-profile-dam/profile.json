@@ -147,7 +147,13 @@
       { "word": "Update sandboxes", "say": "Update agents" },
       { "word": "Configure sandbox", "say": "Configure agent" },
       { "word": "Sandbox actions", "say": "Agent actions" },
-      { "word": "temporary sandbox", "say": "sub-agent" }
+      { "word": "temporary sandbox", "say": "sub-agent" },
+      { "word": "Environments", "say": "Apps" },
+      { "word": "Delete Environment", "say": "Delete App" },
+      { "word": "Environment members", "say": "App members" },
+      { "word": "No such Environment", "say": "No such App" },
+      { "word": "from Environment", "say": "from App" },
+      { "word": "Choose who may open Environments", "say": "Choose who may open Apps" }
     ],
     "tokens": { "prefixes": ["--color-", "--text-", "--radius-"], "spacing_step": "--spacing" }
   },

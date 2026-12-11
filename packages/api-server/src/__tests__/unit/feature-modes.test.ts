@@ -22,7 +22,7 @@ describe("feature modes", () => {
       modes: {
         processes: "user",
         "advanced-connections": "user",
-        environments: "user",
+        apps: "user",
         hermes: "user",
         "github-enterprise-hosts": "user",
         "chat-network-approvals": "user",
@@ -52,7 +52,7 @@ describe("feature modes", () => {
         processes: "user",
         "advanced-connections": "user",
         "github-enterprise-hosts": "user",
-        environments: "user",
+        apps: "user",
         hermes: "user",
         "chat-network-approvals": "user",
         "one-time-tasks": "user",

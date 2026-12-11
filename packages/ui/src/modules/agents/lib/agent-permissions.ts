@@ -23,7 +23,7 @@ const SECTION_PERMISSIONS: Record<SandboxSection, readonly Permission[]> = {
   "chat-forms": ["chatForms:manage"],
   skills: ["skills:manage", "skillPublish:manage"],
   schedules: ["schedules:manage"],
-  environments: ["environments:manage"],
+  apps: ["apps:manage"],
   usage: ["spendLimits:manage"],
 };
 

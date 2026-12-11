@@ -44,7 +44,7 @@ case "$verb" in
     ;;
   status)
     if ! ssh -o BatchMode=yes -o ConnectTimeout=20 "env-$PROTO_NAME" true 2>/dev/null; then
-      jq -cn '{state: "absent", detail: "the Environment does not answer over the Environment Link"}'; exit 0
+      jq -cn '{state: "absent", detail: "the App does not answer over the App Link"}'; exit 0
     fi
     # A failed listing is not an empty cluster: it is reported as unknown, never as "installing".
     if ! pods="$(cd "$PROTO_WORKTREE" && mise run -q cluster:kubectl -- --environment "$PROTO_NAME" get pods -A --no-headers 2>"$PROTO_STATE/status.err")"; then

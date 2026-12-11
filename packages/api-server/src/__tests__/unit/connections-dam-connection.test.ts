@@ -149,14 +149,16 @@ function fakeKeys() {
     },
   };
   const agentIssued: string[] = [];
+  const mintFor = (agentId: string) => {
+    const id = `agent-key-${agentId}-${agentIssued.length + 1}`;
+    agentIssued.push(id);
+    live.add(id);
+    return { id, plaintext: `pk_agent_${id}` };
+  };
   const agentMint = {
-    issue: async (agentId: string) => {
-      if (agentId === "agent-not-owned") return null;
-      const id = `agent-key-${agentId}-${agentIssued.length + 1}`;
-      agentIssued.push(id);
-      live.add(id);
-      return { id, plaintext: `pk_agent_${id}` };
-    },
+    issue: async (agentId: string) =>
+      agentId === "agent-not-owned" ? null : mintFor(agentId),
+    issueForNewAgent: async (agentId: string) => mintFor(agentId),
   };
   return {
     keys,
@@ -892,6 +894,54 @@ describe("a new grant of the platform connection", () => {
     expect(store.grantScopes.has(`${id}|agent-owner`)).toBe(false);
     expect(store.grantScopes.get(`${id}|agent-self`)?.scope).toEqual(OWN);
     expect(keys.agentIssued).toHaveLength(1);
+  });
+
+  // TEST_SCENARIO: a create writes a new Agent's grant of the platform Connection, with the Agent's own key, before the Agent exists, so the Agent's first record holds both and its gateway is built once. Nobody owns that Agent yet, so the key is issued for the id the create made, and nothing is projected onto an Agent that is not there. Once the Agent exists, the create sets the same Connection again: that writes no new grant and no new key, and projects the grant.
+  it("grants a new Agent before it exists, and projects that grant once it does", async () => {
+    let written = false;
+    const store = newConnectionsStore();
+    const keys = fakeKeys();
+    const projected: string[][] = [];
+    const { svc } = serviceHarness({
+      templates: templatesFor(BASE_URL),
+      store,
+      brandName: BRAND,
+      damKey: damKeyPortFor(keys.keys, keys.directory, BRAND, keys.agentMint),
+      isOwnedAgent: async () => written,
+      fanOutProject: async (_agentId, ids) => {
+        projected.push([...ids]);
+      },
+    });
+    const id = (await svc.ensureDamConnection())!;
+
+    const first = await svc.grantNewAgent("agent-new", [id]);
+    const key = store.grantScopes.get(`${id}|agent-new`)?.derivedKey;
+    expect(key).toEqual(expect.any(String));
+    expect(first).toEqual({
+      grantedConnectionIds: [id],
+      derivedCredentials: [{ connectionId: id, key }],
+    });
+    expect(store.grantScopes.get(`${id}|agent-new`)?.scope).toEqual(OWN);
+    expect(keys.agentIssued).toHaveLength(1);
+    expect(projected).toEqual([]);
+
+    written = true;
+    await svc.setAgentConnections("agent-new", [id]);
+    expect(keys.agentIssued).toHaveLength(1);
+    expect(store.grantScopes.get(`${id}|agent-new`)?.derivedKey).toBe(key);
+    expect(projected).toEqual([[id]]);
+  });
+
+  // TEST_SCENARIO: the create could not write the Agent after its grants were written. They are taken back with the Agent's key, so nothing is left for an Agent that does not exist.
+  it("takes back the grants of an Agent that was never written", async () => {
+    const { svc, store, keys } = harness();
+    const id = (await svc.ensureDamConnection())!;
+    await svc.grantNewAgent("agent-gone", [id]);
+
+    await svc.ungrantNewAgent("agent-gone");
+
+    expect(store.grants.has(`${id}|agent-gone`)).toBe(false);
+    expect(keys.revoked).toEqual(keys.agentIssued);
   });
 
   // TEST_SCENARIO: the Agent's key cannot be issued. The Connection is not granted at all, rather than granted with the owner's key in its place.

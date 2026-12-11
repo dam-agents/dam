@@ -1,6 +1,6 @@
 # GitHub Connections
 
-Last verified: 2026-12-03
+Last verified: 2026-12-10
 
 GitHub reaches an agent through three kinds of [Connection](connections.md): a personal access token, a sign-in made through a GitHub App, and a GitHub App installation.
 A token is an ordinary Connection.
@@ -46,7 +46,7 @@ The parent's renewal renews every grant token, and a token that no grant names i
 
 Every way an Agent gets a GitHub account ends in such a grant.
 The owner chooses it on the Agent's Connections, with `dam connection scope`, or while setting up a [starter kit](starter-kits.md), and an Agent may ask for an installation itself.
-A new Agent's grant is written once the Agent exists, with its token, so its gateway never mounts the parent's own Secret.
+A new Agent's grant is written with its token before the Agent itself, so its gateway never mounts the parent's own Secret.
 
 A scope GitHub refuses marks only the Agents whose grants name that token, and the platform never falls back to a wider token.
 A key GitHub refuses marks the installation expired, until it gets a new key.

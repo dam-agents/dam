@@ -1,10 +1,9 @@
 export { composeEnvironments } from "./compose.js";
 export type { EnvironmentsComposition } from "./compose.js";
-export { registerEnvironmentTools, parseIdleTimeout } from "./mcp-tools.js";
+export { appsGatedByFeature } from "./services/apps-feature-gate.js";
 export type {
   AgentDirectory,
   EnvironmentsServiceImpl,
-  OwningAgentEnvironments,
 } from "./services/environments-service.js";
 export {
   createEnvironmentGate,

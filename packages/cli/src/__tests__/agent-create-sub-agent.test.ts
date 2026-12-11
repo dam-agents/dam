@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: `dam agent create <name> --parent <ref>` makes a sub-agent through the one call the server offers for it. The call carries a closed list of fields and never the ordinary create; a flag that would hand the sub-agent a template, a provider, a connection, a setting or an environment variable is refused by name before any call; and a refusal of the server is printed in its words with a failing exit. The list of Agents names each sub-agent's parent.
+// TEST_OVERVIEW: `dam agent create <name> --parent <ref>` makes a sub-agent through the one call the server offers for it. The call carries a closed list of fields and never the ordinary create; a flag that would hand the sub-agent a template, a provider, a connection, a setting or an environment variable is refused by name before any call; a refusal of the server is printed in its words with a failing exit, and a call that never reached the server says so as every command does. The list of Agents names each sub-agent's parent.
 import { TRPCClientError } from "@trpc/client";
 import { describe, expect, it, vi } from "vitest";
 import { buildCreateCommand } from "../modules/agent/commands/create.js";
@@ -172,15 +172,37 @@ describe("dam agent create --parent", () => {
   it("prints the server's refusal and fails", async () => {
     const { run, createSubAgent } = setup();
     createSubAgent.mockRejectedValue(
-      new TRPCClientError(
-        "A sub-agent has no sub-agents: sub-agents are one level deep.",
-      ),
+      TRPCClientError.from({
+        error: {
+          code: -32003,
+          message:
+            "A sub-agent has no sub-agents: sub-agents are one level deep.",
+          data: { code: "FORBIDDEN" },
+        },
+      } as never),
     );
     await run(["--parent", "builder"], EXIT_RUNTIME_FAILURE);
     expect(commandOutput.stderr).toBe(
       'error: failed to create a sub-agent of "builder": A sub-agent has no sub-agents: sub-agents are one level deep.\n',
     );
     expect(commandOutput.stdout).toBe("");
+  });
+
+  /** TEST_SCENARIO: the call never reaches the server, as when the agent's
+   * gateway restarts under it. The command says it could not reach the
+   * server, in the words every other command uses, so a caller that runs a
+   * command again on that line runs this one again too. */
+  it("says it cannot reach the server when the call never got an answer", async () => {
+    const { run, createSubAgent } = setup();
+    createSubAgent.mockRejectedValue(
+      new TRPCClientError("fetch failed", {
+        cause: new TypeError("fetch failed"),
+      }),
+    );
+    await run(["--parent", "builder"], EXIT_RUNTIME_FAILURE);
+    expect(commandOutput.stderr).toMatch(
+      /^error: cannot reach server `[^`]+`: fetch failed\n$/,
+    );
   });
 });
 

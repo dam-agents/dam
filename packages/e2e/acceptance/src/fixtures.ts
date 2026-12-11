@@ -48,22 +48,44 @@ async function setAndVerifyEnv(
         .map(([envName, value]) => ({ name: envName, value: value! })),
     ],
   });
-  for (const [envName, value] of wanted)
-    await expect
-      .poll(
-        async () =>
-          (
-            await owner.api.e2e.getEnv
-              .query({ agentId, name: envName })
-              .catch(() => undefined)
-          )?.value ?? null,
-        {
-          timeout: 120_000,
-          intervals: [250, 500, 1_000],
-          message: `${owner.persona}'s agent never took ${envName}`,
-        },
-      )
-      .toBe(value);
+  for (const [envName, value] of wanted) {
+    let lastAnswer: Record<string, unknown> = { answer: "none yet" };
+    try {
+      await expect
+        .poll(
+          async () => {
+            try {
+              const got =
+                (await owner.api.e2e.getEnv.query({ agentId, name: envName }))
+                  ?.value ?? null;
+              lastAnswer = { answer: got };
+              return got;
+            } catch (error) {
+              lastAnswer = { error: String(error) };
+              return null;
+            }
+          },
+          {
+            timeout: 120_000,
+            intervals: [250, 500, 1_000],
+            message: `${owner.persona}'s agent never took ${envName}`,
+          },
+        )
+        .toBe(value);
+    } catch (error) {
+      const why = await whyNotTaken(owner, agentId, lastAnswer);
+      world.note({
+        step: "agent never took its environment",
+        agentId,
+        envName,
+        ...why,
+      });
+      throw new Error(
+        `${owner.persona}'s agent never took ${envName}; it says ${JSON.stringify(why)}`,
+        { cause: error },
+      );
+    }
+  }
   for (const [envName, value] of wanted) {
     const expected =
       value === null ? `[env ${envName} unset]` : `[env ${envName}] ${value}`;
@@ -249,6 +271,18 @@ function whyNotRunning(agent: object): Record<string, unknown> {
 }
 
 /** UNIT_BOUNDARY_DESCRIPTION: wakes an agent and waits up to four minutes for it to run. The CI node's memory is shared by every persona's runner, and the platform frees room only among one owner's agents, so a start the platform holds for room asks `makeRoom` once to put the other idle agents to sleep. A start still held a minute after that fails then, not at the timeout, since nothing more frees. Returns nothing once it runs, else what the platform says about it. */
+/** UNIT_BOUNDARY_DESCRIPTION: what explains an env change the agent did not take in time: the last answer the agent gave to the env read, or the error that read got, and the agent's state with the fields that say why it does not run. A running agent that answers the old value has not been delivered the change, as when its runtime has not said hello to the api-server. */
+async function whyNotTaken(
+  owner: Person,
+  agentId: string,
+  lastAnswer: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const agent = await owner.api.agents.get
+    .query({ id: agentId })
+    .catch((error: unknown) => ({ error: String(error) }));
+  return { lastAnswer, ...whyNotRunning(agent) };
+}
+
 async function untilRunning(
   owner: Person,
   id: string,
@@ -938,8 +972,8 @@ export const test = base.extend<
           mockShellEnv,
           (typeof shell === "function" ? shell(id) : shell) ?? null,
         );
-        await setAndVerifyEnv(world, owner, id, wanted);
         world.agents.set(name, { owner: persona, name: unique, id });
+        await setAndVerifyEnv(world, owner, id, wanted);
         // UNIT_BOUNDARY_DESCRIPTION: a warm agent goes on to the next example, so every approval of any kind that still waits on it when this one ends is dismissed: a card left behind would show under the next example's name for the agent.
         world.undo.unshift(async () => {
           const ids = (

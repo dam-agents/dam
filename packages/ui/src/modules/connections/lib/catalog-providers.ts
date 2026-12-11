@@ -12,7 +12,7 @@ export const CATALOG_TAB_ORDER: readonly CatalogTab[] = [
 ];
 
 export const CATALOG_TAB_LABEL: Record<CatalogTab, string> = {
-  apps: "Apps",
+  apps: "Services",
   mcp: "MCP servers",
   "custom-headers": "Custom headers",
 };

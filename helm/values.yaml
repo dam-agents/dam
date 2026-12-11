@@ -147,13 +147,13 @@ urls:
   # share host (no cookie, no sign-in, no app route there). Routed to the
   # api-server, which host-gates it onto the content app.
   content: "" # default: {scheme}://content.{domain}{:port}
-  # Environment addresses, with `{host}` where each address's
+  # App addresses, with `{host}` where each address's
   # `<endpoint>-<environment>` label goes. Only with `environments.domain`,
   # whose host it must name: `{host}.<environments.domain>`.
   environments: "" # default: {scheme}://{host}.{environments.domain}{:port}
 
-# -- A second address set, for an install inside an Environment: the agent
-# that installed it reaches it only through the Environment Link, at addresses
+# -- A second address set, for an install inside an App: the agent
+# that installed it reaches it only through the App Link, at addresses
 # on its own machine, while reviewers use the public ones above. On, the
 # install also answers on `<domain>`, `keycloak.<domain>`, `share.<domain>`
 # and `content.<domain>`, with `scheme` and `port` here; sign-in, the API and
@@ -269,32 +269,32 @@ istio:
 # memory limit against `reserveMiB`, egress that reaches the cluster's own
 # ranges — logs what it finds, and names any problem on an agent whose
 # runner is not ready.
-# -- Environments: sandboxes an agent creates for others to open, one per pull
+# -- Apps: sandboxes an agent creates for others to open, one per pull
 # request for example.
 environments:
-  # -- Domain under which each Environment endpoint gets an address of its
+  # -- Domain under which each App endpoint gets an address of its
   # own, `<endpoint>-<environment>.<domain>`: one wildcard DNS name and one
-  # wildcard certificate cover them all. Empty: Environments get no addresses.
+  # wildcard certificate cover them all. Empty: Apps get no addresses.
   # Their URLs take `scheme` and `port` unless `urls.environments` sets them.
   domain: ""
-  # -- Furthest ahead an Environment's expiry may be set, in days. Its owner or
+  # -- Furthest ahead an App's expiry may be set, in days. Its owner or
   # agent may still keep one with no expiry.
   expiryMaxDays: 30
-  # -- How long an Environment may sit idle before it sleeps, when its agent
+  # -- How long an App may sit idle before it sleeps, when its agent
   # gives no idle timeout of its own. Longer than the agents' `vmIdleTimeout`,
-  # since what an Environment runs takes minutes to come back.
+  # since what an App runs takes minutes to come back.
   idleTimeout: "60m"
-  # -- Longest idle timeout an agent may give an Environment; a longer one is
+  # -- Longest idle timeout an agent may give an App; a longer one is
   # cut to it. Its agent may still keep one awake with "never".
   idleTimeoutMax: "24h"
-  # -- A person's own OAuth clients — an MCP client in an IDE, a desktop app,
-  # a CLI — sign in to an Environment with their platform account, in
+  # -- A person's own OAuth clients — an MCP client in an IDE, a desktop application,
+  # a CLI — sign in to an App with their platform account, in
   # Keycloak, and get a token for that one address. Rendered only with a
   # domain.
   oauth:
     # -- Callbacks a client may register itself with. A loopback entry allows
     # any port and path on it (RFC 8252); an https entry, any path under that
-    # site; `<scheme>:` an app's own scheme. Anything else is refused.
+    # site; `<scheme>:` a client's own scheme. Anything else is refused.
     redirects:
       - http://localhost
       - http://127.0.0.1
@@ -312,7 +312,7 @@ environments:
     # deletes those unused for 30 days.
     maxClients: 5000
   # -- The one wildcard Ingress for `*.<domain>`, which sends every
-  # Environment address to the api-server; visitors sign in on the share
+  # App address to the api-server; visitors sign in on the share
   # host (`urls.share`), which hands each address a session of its own. Rendered only with a domain. On OpenShift it becomes a
   # wildcard Route, which the cluster must allow once:
   # `oc patch ingresscontroller/default -n openshift-ingress-operator --type=merge -p '{"spec":{"routeAdmission":{"wildcardPolicy":"WildcardsAllowed"}}}'`.
@@ -482,12 +482,12 @@ virtualization:
     # machines whose Agent asks for them (spec.backend.vm.nestedVirtualization,
     # or controller.agent.harnessTemplateDefaults.nestedVirtualization for all),
     # so that guest can run KVM itself — e.g. an agent that hosts its own
-    # install, or an Environment that runs one. Every other machine boots
+    # install, or an App that runs one. Every other machine boots
     # without them. A runner
     # nests only where the node's KVM allows it, which is the kernel default
     # (kvm_intel and kvm_amd `nested=1`) and needs a module reload to change,
     # so this value is the install's switch. On by default, with the template
-    # default below, so every agent and Environment gets /dev/kvm. A nesting
+    # default below, so every agent and App gets /dev/kvm. A nesting
     # guest reaches the host kernel's nested-virtualization code, which has
     # had guest-to-host escapes: an install that does not want that risk sets
     # this to false. Changing this value rolls every runner, which reboots its
@@ -1661,7 +1661,7 @@ apiServer:
 
   # -- Sub-agents: agents an agent makes to hand work to, one level deep.
   subAgents:
-    # -- Most sub-agents one agent may hold at once, its Environments
+    # -- Most sub-agents one agent may hold at once, its Apps
     # counted among them. One more is refused until one is deleted. The
     # agent's owner is bound by it too.
     maxPerAgent: 10
@@ -2168,7 +2168,7 @@ controller:
       imagePullSecrets: [] # must exist in agentNamespace
 
       # Lifecycle. A machine starts fast, so every agent takes this unless
-      # its spec carries a hibernationTimeout of its own, as an Environment's
+      # its spec carries a hibernationTimeout of its own, as an App's
       # does (`environments.idleTimeout`); "0s" disables hibernation.
       vmIdleTimeout: "5m"
 
@@ -2206,7 +2206,7 @@ controller:
       # its owner's pool. Set `MEM_REAPER=off` to disable.
       env: []
       # true = every agent asks for nested virtualization, as if its Agent
-      # set spec.backend.vm.nestedVirtualization, Environments included. It is
+      # set spec.backend.vm.nestedVirtualization, Apps included. It is
       # only an ask: a machine
       # nests only when `virtualization.runner.nestedVirtualization` lets the
       # runners nest and the node's KVM allows it. Applied at reconcile, so

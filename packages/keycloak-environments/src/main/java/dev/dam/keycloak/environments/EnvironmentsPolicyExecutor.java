@@ -60,7 +60,7 @@ public class EnvironmentsPolicyExecutor implements ClientPolicyExecutorProvider<
   void checkSignIn(String scope, List<String> resources) throws ClientPolicyException {
     if (!hasScope(scope, EnvironmentsConfig.SCOPE)) return;
     if (resources == null || resources.size() != 1 || accepted(resources.get(0)).isEmpty())
-      throw new ClientPolicyException(OAuthErrorException.INVALID_TARGET, "resource must name one Environment endpoint");
+      throw new ClientPolicyException(OAuthErrorException.INVALID_TARGET, "resource must name one App endpoint");
     if (!hasScope(scope, "offline_access"))
       throw new ClientPolicyException(OAuthErrorException.INVALID_SCOPE, "the environments scope needs offline_access");
   }

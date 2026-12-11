@@ -31,9 +31,9 @@ public class EnvironmentAudienceMapper extends AbstractOIDCProtocolMapper implem
   private EnvironmentsConfig config = EnvironmentsConfig.of("", List.of());
 
   @Override public String getId() { return ID; }
-  @Override public String getDisplayType() { return "Environment audience"; }
+  @Override public String getDisplayType() { return "App audience"; }
   @Override public String getDisplayCategory() { return TOKEN_MAPPER_CATEGORY; }
-  @Override public String getHelpText() { return "Sets the audience to the one Environment endpoint the sign-in named as its resource."; }
+  @Override public String getHelpText() { return "Sets the audience to the one App endpoint the sign-in named as its resource."; }
   @Override public List<ProviderConfigProperty> getConfigProperties() { return List.of(); }
   @Override public int getPriority() { return Integer.MAX_VALUE; }
 

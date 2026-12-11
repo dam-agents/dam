@@ -25,9 +25,21 @@ export function dividerPairs(panels: readonly SidebarPanel[]): DividerPair[] {
   return pairs;
 }
 
-export function panelStyle(open: boolean, weight: number): CSSProperties {
+/** UNIT_BOUNDARY_DESCRIPTION: an open panel's share of the column, scaled so the open panels' shares average 1. CSS gives a flex column's free space only in part when the flex-grow values sum below 1, so a panel left alone with a small saved share would stop partway down; scaled, the open panels always fill the column and keep the split the user dragged. */
+export function openPanelGrow(
+  panels: readonly SidebarPanel[],
+  weights: PanelWeights,
+  id: SidebarPanelId,
+): number {
+  const open = panels.filter((panel) => panel.open);
+  const total = open.reduce((sum, panel) => sum + weights[panel.id], 0);
+  if (open.length === 0 || total <= 0) return DEFAULT_PANEL_WEIGHT;
+  return (weights[id] * open.length) / total;
+}
+
+export function panelStyle(open: boolean, grow: number): CSSProperties {
   return open
-    ? { flexGrow: weight, flexBasis: 0, minHeight: 0 }
+    ? { flexGrow: grow, flexBasis: 0, minHeight: 0 }
     : { flex: `0 0 ${COLLAPSED_PANEL_PX}px` };
 }
 
