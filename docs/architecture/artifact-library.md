@@ -109,6 +109,6 @@ Sharing counts only when an artifact leaves private.
 
 ## Related
 
-- [Apps](environments.md): the share host also fronts Apps.
+- [Apps](apps.md): the share host also fronts Apps.
 - [interactive-pages](interactive-pages.md): pages that talk to their Agent, page data and snapshots.
 - [security-and-credentials](security-and-credentials.md): identity and the share sign-in client.

@@ -111,7 +111,7 @@ A runtime procedure the server does not list needs `terminal:manage`, the permis
 A socket to an Agent (chat, runtime, browser) is decided when it opens, and its every runtime call is screened.
 It is decided again every minute; a refusal or a failed decision closes it.
 A link between two machines opens on a ticket this decision gives an Agent for `terminal:manage`, and is decided again the same way ([sub-agents](sub-agents.md#entering-a-sub-agents-machine)).
-The [App gate](environments.md) and the [share host](artifact-library.md) ask the same decision.
+The [App gate](apps.md) and the [share host](artifact-library.md) ask the same decision.
 
 ### Not found and forbidden
 

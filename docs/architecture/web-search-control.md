@@ -21,7 +21,7 @@ A body too long to send whole is refused, since a check that read only part of i
 
 The gateway and the gate both read the setting from the Agent's definition, so they always agree.
 Turning the setting on or off restarts that agent's gateway, a few seconds without egress, and the UI warns first.
-A sub-agent, an [App](environments.md) included, has a gateway of its own and starts with its parent's setting ([sub-agents](sub-agents.md#what-a-new-sub-agent-holds)).
+A sub-agent, an [App](apps.md) included, has a gateway of its own and starts with its parent's setting ([sub-agents](sub-agents.md#what-a-new-sub-agent-holds)).
 
 ### The gate reads the call
 

@@ -72,7 +72,7 @@ An agent whose status would otherwise say *Idle* says *Background work* while ke
 
 ### Keeping work
 
-Only **kept** work and an open [App Link](environments.md) keep the agent awake.
+Only **kept** work and an open [App Link](apps.md) keep the agent awake.
 Everything else survives the user leaving and dies at hibernation.
 Each Harness Task or Detached Process resolves who decided, in this order:
 
@@ -131,6 +131,6 @@ A stopped Harness Task is dropped from its Session's report, so a stale report c
 
 - [agent-lifecycle](agent-lifecycle.md#hibernate): the signals behind hibernation.
 - [sessions](sessions.md): Harness Leases and the Sessions a harness serves.
-- [Apps](environments.md): the App Link.
+- [Apps](apps.md): the App Link.
 - [starter-kits](starter-kits.md): Startup Items a kit declares.
 - [vm-runner](vm-runner.md): how a machine boots openrc.

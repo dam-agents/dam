@@ -125,5 +125,5 @@ When an editor loses access while the Agent is open, the page goes home and says
 - [home-feed](home-feed.md): why read state stays the owner's.
 - [sidebar](sidebar.md): what an editor sees of a Shared Agent in the tree.
 - [access](access.md): roles, permissions and the one decision.
-- [Apps](environments.md): how an editor opens the Agent's Apps.
+- [Apps](apps.md): how an editor opens the Agent's Apps.
 - [logging](logging.md): the audit records.

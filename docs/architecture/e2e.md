@@ -81,7 +81,7 @@ Each lane's job summary states the scope it ran, so a green pull request is neve
 
 - `mise run e2e` is the CI path: a fresh cluster, the suite and teardown.
 - `e2e:loop` runs against a warm cluster, with longer default timeouts, since the cluster shares its CPUs with the browser.
-- `e2e:loop -- --environment <name>` runs the suite against an install in an agent's own [App](environments.md).
+- `e2e:loop -- --environment <name>` runs the suite against an install in an agent's own [App](apps.md).
 
 In an App, the install takes only what the checkout changed, and is skipped when the App already runs that commit.
 The specs run on the agent, and the browser they drive runs in the App beside the install.
@@ -114,6 +114,6 @@ A request that never reached the gateway's HTTP layer leaves no line at all.
 
 - [acceptance-suite](acceptance-suite.md): the product's behaviour as feature files, and how they run.
 - [credential-gateway](credential-gateway.md): the owner gateway the second lane turns on.
-- [Apps](environments.md): where an agent runs the suite for its own checkout.
+- [Apps](apps.md): where an agent runs the suite for its own checkout.
 - [logging](logging.md): the gateway access log the e2e install turns on.
 - [vm-runner](vm-runner.md) and [vm-storage](vm-storage.md): what the machine specs exercise.

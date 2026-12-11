@@ -26,7 +26,7 @@ The record is where two roles come from:
 - the parent has the `parentAgent` role on the sub-agent;
 - an editor of the parent is an editor of the sub-agent.
 
-An [App](environments.md) is a sub-agent too, with a record of its own, so the same two roles hold on it.
+An [App](apps.md) is a sub-agent too, with a record of its own, so the same two roles hold on it.
 
 What **holds** an Agent is its parent for a sub-agent, and its account for any other Agent.
 Making a sub-agent is `agents:manage` on the parent the call names.

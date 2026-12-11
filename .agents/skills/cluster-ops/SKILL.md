@@ -122,7 +122,7 @@ Every one of those is idempotent on a warm cluster, and none is safe on a fresh 
 
 ## In an App
 
-An agent installs DAM into one of its own [Apps](../../../docs/architecture/environments.md), from the current checkout, so a reviewer can open the change at the App's addresses.
+An agent installs DAM into one of its own [Apps](../../../docs/architecture/apps.md), from the current checkout, so a reviewer can open the change at the App's addresses.
 
 1. **Create the App** with the `create_environment` tool (a shell cannot), with four endpoints on one port that is not 4444, which the install's own ingress uses: `app`, `keycloak`, `share` and `content`, each → `4400`.
    The install stops and names what is missing when they are not there.

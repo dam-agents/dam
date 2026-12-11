@@ -26,7 +26,7 @@
 # When IS_SANDBOX is set, it is assumed we are already _inside_ a VM.
 #
 # --environment <name> installs into one of this agent's Environments
-# (docs/architecture/environments.md), from this checkout: k3s is the
+# (docs/architecture/apps.md), from this checkout: k3s is the
 # Environment's own, reached over the Environment Link (.mise/lib/
 # cluster-environment.sh). Its endpoints app, keycloak, share and content, all
 # on one port, give the public URLs; the host-name bridge listens on that port.

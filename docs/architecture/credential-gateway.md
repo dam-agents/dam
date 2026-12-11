@@ -73,7 +73,7 @@ Envoy watches its mounted files and swaps the new value in.
 
 ## The Agent Key chain
 
-An Agent opens an [App](environments.md#agents-at-the-gate) as itself because its gateway sends the Agent's key there.
+An Agent opens an [App](apps.md#agents-at-the-gate) as itself because its gateway sends the Agent's key there.
 The agent never holds the key.
 The api-server writes the key's Secret while the Agent carries the platform's Apps rule, and only that Agent's gateway mounts it.
 

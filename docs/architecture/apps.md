@@ -1,6 +1,6 @@
 # Apps
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
 An **App** is a sandbox an Agent creates and controls to run software for other people and agents to open, typically one pull request's build.
 It is a [sub-agent](sub-agents.md) of the Agent that creates it, its **parent**.
@@ -8,8 +8,8 @@ People never see an App as an agent: no agent list, picker or count shows it.
 Apps are behind the per-user `environments` [feature](features.md).
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/environments-parts.dark.svg">
-  <img src="../diagrams/environments-parts.light.svg" alt="The parent reaches its App over the App Link through their VM runner; visitors and other agents reach an endpoint only through the api-server's gate">
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/apps-parts.dark.svg">
+  <img src="../diagrams/apps-parts.light.svg" alt="The parent reaches its App over the App Link through their VM runner; visitors and other agents reach an endpoint only through the api-server's gate">
 </picture>
 
 ## How it works
@@ -33,11 +33,11 @@ It is created with nothing that would let it act as its parent:
 - **Create.** Only an Agent that is no sub-agent makes Apps, each name once.
   Its Apps and sub-agents count together against the one [sub-agent limit](sub-agents.md#limits-spend-and-deletion).
 - **Start.** The parent gives a start command, which becomes a [Startup Item](agent-processes.md) that runs at every boot.
-- **Sleep.** An idle App sleeps and keeps its disk, after an idle timeout of its own, since Docker, k3s and an app take long to come back.
+- **Sleep.** An idle App sleeps and keeps its disk, after an idle timeout of its own, since Docker and k3s are slow to come back.
   The parent sets the timeout, up to an install maximum, or `never` for a server people rely on.
-  The owner can also keep one awake from its menu.
+  The owner can also keep one awake.
 - **Expiry.** An App is deleted when its **App Expiry** passes: a week by default, at most an install maximum ahead.
-  An App with one is a **Preview**; one with `never` is **Published**, kept until deleted.
+  With one it is a **Preview**; with `never` it is **Published**.
   The parent and the owner both set it, and the last change wins.
 - **Delete.** The parent or the owner deletes it at any time.
   Deleting the parent deletes its Apps.
@@ -85,7 +85,6 @@ Who may open an App, as the [access decision](access.md) answers for `environmen
 Members are people by verified email, or Agents of any owner by id, each a `viewer` of what it opens.
 Only the owner sets them, and each only adds people.
 The parent neither sets nor reads them, so a prompt the agent reads cannot share the owner's App with a stranger.
-An App is never public.
 
 ### Signing in
 
@@ -132,12 +131,12 @@ The [end-to-end suite](e2e.md) can run against such an install.
 ### Surfaces
 
 The parent uses five platform tools to create, list, update, wake and delete its Apps, and the `platform-env` helper in the image.
-They act on the calling Agent's own Apps alone.
+They act on the caller's own Apps alone.
 The list also shows the Apps other Agents share with the caller, never who else may open them.
 
 The owner manages Apps in the web app:
 
-- The **Artifacts list** has an **Apps** group, with each one's state, addresses, Preview expiry or Published mark, and menu, which publishes a Preview.
+- The **Artifacts list** has an **Apps** group, with each one's state, addresses, lifetime and menu, which publishes a Preview.
 - An App's **Share dialog** edits its own members.
 - An agent's settings have an **Apps** section with its Agent App Members.
 
