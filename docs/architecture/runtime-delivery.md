@@ -1,6 +1,6 @@
 # Runtime delivery and the runtime channel
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
 **Runtime delivery** is how an Agent's desired configuration reaches its running machine, and how one-shot directives run there exactly once.
 Agents, connections, harness configuration, knowledge bases, schedules and skills all produce what it delivers, and none of them owns the path.
@@ -100,9 +100,8 @@ The **event report** carries an event's outcome back: **ok**, **declined**, or *
 The api-server finds the event by its id and the calling agent, which is the ownership check, and routes it to the subsystem that produced it.
 A report is idempotent and not durable: one that fails to send is logged, and the outcome is never recorded.
 
-Three other reports ride the same channel and belong to their own pages:
+Two other reports ride the same channel and belong to their own pages:
 
-- which Session produced an artifact ([artifact-library](artifact-library.md));
 - the kinds of Sessions an agent holds ([metrics](metrics.md));
 - permission requests nobody can answer ([home-feed](home-feed.md)).
 

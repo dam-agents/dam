@@ -15,15 +15,22 @@ import type {
 import type { AttentionService } from "./modules/attention/types.js";
 import type { CostReviewsService } from "./modules/cost-reviews/types.js";
 import type { SecurityChecksService } from "./modules/security-checks/types.js";
-import type { ApprovalsService } from "./modules/approvals/types.js";
+import type {
+  ApprovalsService,
+  EgressProposalsService,
+} from "./modules/approvals/types.js";
 import type {
   SatellitesService,
   SatelliteWorkerOps,
 } from "./modules/satellites/types.js";
-import type { CaseStudiesService } from "./modules/case-studies/types.js";
+import type {
+  CaseStudiesService,
+  CaseStudyAgentService,
+} from "./modules/case-studies/types.js";
 import type { ChannelsService } from "./modules/channels/types.js";
 import type { ChatFormPreferencesService } from "./modules/chat-forms/preferences.js";
 import type {
+  AgentSecretRequestsService,
   ConnectionsService,
   SecretRequestsService,
 } from "./modules/connections/types.js";
@@ -48,12 +55,16 @@ import type { SchedulesService } from "./modules/schedules/types.js";
 import type { SidebarOrderService } from "./modules/sidebar-order/types.js";
 import type { OwnerActivityService } from "./modules/owner-activity/types.js";
 import type { SessionPinsService } from "./modules/session-pins/types.js";
+import type { AgentSessionsService } from "./modules/sessions/types.js";
 import type { SkillsService } from "./modules/skills/types.js";
 import type {
   SpendCeilingsService,
   SpendService,
 } from "./modules/spend/types.js";
-import type { StarterKitsService } from "./modules/starter-kits/types.js";
+import type {
+  KitReportsService,
+  StarterKitsService,
+} from "./modules/starter-kits/types.js";
 import type { MetricsService } from "./modules/metrics/types.js";
 import type { TelemetryService } from "./modules/telemetry/types.js";
 import type {
@@ -71,24 +82,29 @@ export interface ApiContext {
   channels: ChannelsService;
   connections: ConnectionsService;
   secretRequests: SecretRequestsService;
+  agentSecretRequests: AgentSecretRequestsService;
   skills: SkillsService;
   approvals: ApprovalsService;
   attention: AttentionService;
   costReviews: CostReviewsService;
   securityChecks: SecurityChecksService;
   egressRules: EgressRulesService;
+  egressProposals: EgressProposalsService;
   webSearch: WebSearchService;
   environments: EnvironmentsService;
   starterKits: StarterKitsService;
+  kitReports: KitReportsService;
   kbShares: KbSharesService;
   artifactLibrary: ArtifactLibraryService;
   caseStudies: CaseStudiesService;
+  caseStudyAgent: CaseStudyAgentService;
   features: FeaturesService;
   chatFormPreferences: ChatFormPreferencesService;
   gettingStarted: GettingStartedService;
   sidebarOrder: SidebarOrderService;
   ownerActivity: OwnerActivityService;
   sessionPins: SessionPinsService;
+  agentSessions: AgentSessionsService;
   files: FilesService;
   harnessConfig: HarnessConfigService;
   profiles: ProfilesService;

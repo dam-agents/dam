@@ -97,7 +97,7 @@ The gateway calls a Service of that Agent's own, which tells the api-server whic
 The api-server finds the matching egress rule and allows the request, denies it, or holds it while the owner decides on Home.
 Platform-internal hops pass without a person: the harness, and the artifact store, whose links the api-server signs per object.
 
-An Agent can also propose a rule before it needs one.
+An Agent can also propose a rule before it needs one, with `dam network propose`; only the owner's verdict writes it.
 
 The rules work like this:
 

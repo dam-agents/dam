@@ -140,6 +140,28 @@ export interface StarterKitsService {
   skipUpdate: (agentId: string) => Promise<KitUpdateStatus>;
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: What is reported of the kit work the platform
+ * gave an Agent made from a Starter Kit, each on that one Agent: the checklist of
+ * what its onboarding needs from the person, each step the person has done,
+ * the end of its onboarding, which lets its schedules run, and the end of a
+ * Kit Update the person started, done or cancelled. Each refuses an Agent
+ * with no such work pending.
+ */
+export interface KitReportsService {
+  setOnboardingChecklist: (
+    agentId: string,
+    steps: readonly { id: string; label: string }[],
+  ) => Promise<OnboardingStep[]>;
+  completeOnboardingStep: (
+    agentId: string,
+    id: string,
+  ) => Promise<OnboardingStep[]>;
+  completeOnboarding: (agentId: string) => Promise<void>;
+  reportUpdated: (agentId: string, commit: string) => Promise<void>;
+  cancelUpdate: (agentId: string) => Promise<void>;
+}
+
 export function requirementAccepts(
   requirement: { accepts: readonly string[] },
   templateId: string,

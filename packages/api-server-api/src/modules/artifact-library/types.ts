@@ -5,7 +5,9 @@ import type {
   PageDataListResult,
   PageDataPiece,
   PageDataReadResult,
+  PageDataWrite,
 } from "./page-data.js";
+import type { Principal } from "../access/principals.js";
 import type {
   artifactCallAgentApiInputSchema,
   artifactPromptChoiceInputSchema,
@@ -102,6 +104,7 @@ export interface ArtifactCreateInput {
   expiresInHours?: number | null;
   sourcePath?: string;
   agentId?: string;
+  sessionId?: string;
 }
 
 export interface ArtifactUpdateInput {
@@ -114,6 +117,7 @@ export interface ArtifactUpdateInput {
   contentType?: string;
   sourcePath?: string;
   expectedVersion?: number;
+  sessionId?: string;
 }
 
 export interface ArtifactSharingInput {
@@ -126,6 +130,25 @@ export interface ArtifactSharingInput {
 
 export interface FolderUpdateInput {
   name?: string;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a short-lived link to PUT one file's bytes to, and the reference a create, an update or a page data write takes in their place. The bytes are named with `contentType`, so the library previews them. */
+export interface ArtifactUploadTicket {
+  url: string;
+  uploadRef: string;
+  contentType: string;
+  expiresSeconds: number;
+  maxBytes: number;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a short-lived link that an Agent's sandbox GETs one version's bytes from. */
+export interface ArtifactDownloadTicket {
+  url: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  version: number;
+  expiresSeconds: number;
 }
 
 export interface ArtifactLibraryService {
@@ -147,14 +170,23 @@ export interface ArtifactLibraryService {
       agentId?: string;
       internal?: boolean;
     },
+    data?: PageDataWrite,
   ): Promise<LibraryArtifact>;
   update(
     id: string,
     input: ArtifactUpdateInput,
     attribution?: ArtifactWriteAttribution,
+    data?: PageDataWrite,
   ): Promise<LibraryArtifact>;
+  writePageData(id: string, input: PageDataWrite): Promise<PageDataPiece[]>;
   setSharing(id: string, input: ArtifactSharingInput): Promise<LibraryArtifact>;
   delete(id: string): Promise<void>;
+  createUploadUrl(fileName: string): Promise<ArtifactUploadTicket>;
+  createAgentDownloadUrl(
+    id: string,
+    version?: number,
+    actor?: Principal,
+  ): Promise<ArtifactDownloadTicket>;
 
   listFolders(): Promise<ArtifactFolder[]>;
   createFolder(name: string): Promise<ArtifactFolder>;
@@ -187,15 +219,6 @@ export interface ArtifactPromptChoiceRow {
   id: string;
   title: string;
   choice: SessionChoiceSlots;
-}
-
-export interface ArtifactTouchService {
-  recordTouch(input: {
-    agentId: string;
-    sessionId: string;
-    artifactId: string;
-    version: number;
-  }): Promise<boolean>;
 }
 
 export type ArtifactCallAgentApiInput = z.infer<

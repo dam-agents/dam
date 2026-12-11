@@ -187,7 +187,7 @@ Commit (initial commit, version `1.0.0`) and give the operator this checklist:
    The refresh job picks it up without a redeploy; it appears in **Starter kits** within minutes.
 5. Create the agent from the kit: pick it, grant the connections its kit modal asks for, name it.
    Apply seeds the definition at the kit's commit, creates the schedules and opens the first session on `ONBOARDING.md`.
-   Schedules stay **held** until the agent calls `mark_onboarding_complete`, so a half-configured instance never fires.
+   Schedules stay **held** until the agent runs `dam kit onboarding complete`, so a half-configured instance never fires.
 6. Answer the onboarding conversation; the agent asks only what the operator alone can supply and ticks off its checklist.
 7. After onboarding completes, have it run `bash "$HOME/scripts/verify-onboarding.sh" --live` and paste the output: `PASS` is the acceptance test, and every `FAIL` says how to fix it.
 

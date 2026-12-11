@@ -19,6 +19,7 @@ import {
   artifactSendPromptInputSchema,
   artifactSharingInputSchema,
   artifactUpdateInputSchema,
+  artifactUploadInputSchema,
   folderCreateInputSchema,
   folderIdInputSchema,
   folderUpdateInputSchema,
@@ -26,6 +27,7 @@ import {
 import {
   pageDataListInputSchema,
   pageDataReadInputSchema,
+  pageDataWriteInputSchema,
 } from "./page-data.js";
 
 /* UNIT_BOUNDARY_DESCRIPTION: whom a new version of an artifact is written by: the Agent whose key makes the call, or the owner. */
@@ -120,21 +122,56 @@ export const artifactLibraryRouter = t.router({
     permission: "artifacts:manage",
     input: artifactCreateInputSchema,
     agent: (input) => agentRef(input.agentId),
-  }).mutation(({ ctx, input: { agentId, ...rest } }) => {
+  }).mutation(({ ctx, input: { agentId, data, ...rest } }) => {
     const acting = actingAgentOf(ctx.access);
     const owningAgent = agentId ?? acting;
-    return ctx.artifactLibrary.create(rest, {
-      author: acting === undefined ? "user" : "agent",
-      ...(owningAgent === undefined ? {} : { agentId: owningAgent }),
-    });
+    return ctx.artifactLibrary.create(
+      rest,
+      {
+        author: acting === undefined ? "user" : "agent",
+        ...(owningAgent === undefined ? {} : { agentId: owningAgent }),
+      },
+      data === undefined ? undefined : { pieces: data },
+    );
   }),
 
   update: onAgent({
     permission: "artifacts:manage",
     input: artifactUpdateInputSchema,
     agent: (input) => ({ kind: "artifact", artifactId: input.id }),
-  }).mutation(({ ctx, input: { id, ...rest } }) =>
-    ctx.artifactLibrary.update(id, rest, attributionOf(ctx.access)),
+  }).mutation(({ ctx, input: { id, data, ...rest } }) =>
+    ctx.artifactLibrary.update(
+      id,
+      rest,
+      attributionOf(ctx.access),
+      data === undefined ? undefined : { pieces: data },
+    ),
+  ),
+
+  writePageData: onAgent({
+    permission: "artifacts:manage",
+    input: pageDataWriteInputSchema,
+    agent: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).mutation(({ ctx, input: { id, ...write } }) =>
+    ctx.artifactLibrary.writePageData(id, write),
+  ),
+
+  uploadUrl: onAgents({ permission: "artifacts:manage" })
+    .input(artifactUploadInputSchema)
+    .mutation(({ ctx, input }) =>
+      ctx.artifactLibrary.createUploadUrl(input.fileName),
+    ),
+
+  downloadUrl: onAgent({
+    permission: "artifacts:read",
+    input: artifactContentInputSchema,
+    agent: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).query(({ ctx, input }) =>
+    ctx.artifactLibrary.createAgentDownloadUrl(
+      input.id,
+      input.version,
+      ctx.access.actor,
+    ),
   ),
 
   setSharing: onAgent({

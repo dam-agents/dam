@@ -88,9 +88,9 @@ function defaultInstruction(kit: StarterKit): string {
 
 function releaseLine(holdsSchedules: boolean): string {
   const head = holdsSchedules
-    ? "Every schedule on this agent is HELD until you call the mark_onboarding_complete tool, so nothing fires against a half-configured agent."
-    : "This agent wears an Onboarding tag until you call the mark_onboarding_complete tool, and any schedule added to it before then is held.";
-  return `${head} Call it once, when the configuration above is genuinely in place — not before. If the user leaves onboarding unfinished, leave it uncalled.`;
+    ? "Every schedule on this agent is HELD until you run `dam kit onboarding complete`, so nothing fires against a half-configured agent."
+    : "This agent wears an Onboarding tag until you run `dam kit onboarding complete`, and any schedule added to it before then is held.";
+  return `${head} Run it once, when the configuration above is genuinely in place — not before. If the user leaves onboarding unfinished, do not run it.`;
 }
 
 export function composeOnboardingPrompt(facts: OnboardingFacts): string {
@@ -110,7 +110,7 @@ export function composeOnboardingPrompt(facts: OnboardingFacts): string {
     "",
     instruction,
     "",
-    "Before you ask the user anything, call the set_onboarding_checklist tool with what you need FROM THE USER, so they can watch progress in the platform: one step per value only they can supply, decision only they can make, or action only they can take (installing an app, approving access). Your own work — verifying a connection, writing files, registering schedules, checking the install — is not a step; do it without listing it. Three to six steps is typical. Tick each with complete_onboarding_step the moment the user has supplied it, and call set_onboarding_checklist again if the conversation adds, renames or drops a step; the steps you keep stay ticked.",
+    "Before you ask the user anything, run `dam kit onboarding checklist <id>=<label> ...` with what you need FROM THE USER, so they can watch progress in the platform: one step per value only they can supply, decision only they can make, or action only they can take (installing an app, approving access). An id is a short kebab-case handle; a label reads as a to-do line addressed to the user. Your own work — verifying a connection, writing files, registering schedules, checking the install — is not a step; do it without listing it. Three to six steps is typical. Tick each with `dam kit onboarding tick <id>` the moment the user has supplied it, and run `dam kit onboarding checklist` again if the conversation adds, renames or drops a step; the steps you keep stay ticked.",
     releaseLine(facts.schedules.length > 0),
     ...chatFormLines(facts.chatForms),
   ].join("\n");

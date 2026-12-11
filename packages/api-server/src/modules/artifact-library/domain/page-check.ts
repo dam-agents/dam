@@ -59,7 +59,7 @@ export function checkInteractivePage(
     if (read.name !== null && !pieces.has(read.name))
       blocking.push({
         line: read.line,
-        message: `reads page data "${read.name}", which is not published. Publish it with set_artifact_data (or in this call's data), or fix the name.`,
+        message: `reads page data "${read.name}", which is not published. Publish it with \`dam artifact data set\`, or with \`--data\` when you publish the page, or fix the name.`,
       });
     else if (
       read.name === null &&
@@ -77,7 +77,7 @@ export function checkInteractivePage(
     blocking.push({
       line: loadCalls[0]!.line,
       message:
-        "the page loads its content from your server when it opens and reads no page data, so its public snapshot would be empty. Publish what the page shows as page data (set_artifact_data, or data in this call) and read it with platform.data.get / json / url; keep your server for live extras and for what buttons do.",
+        "the page loads its content from your server when it opens and reads no page data, so its public snapshot would be empty. Publish what the page shows as page data (`dam artifact data set`, or `--data` when you publish the page) and read it with platform.data.get / json / url; keep your server for live extras and for what buttons do.",
     });
   else
     for (const r of loadCalls)

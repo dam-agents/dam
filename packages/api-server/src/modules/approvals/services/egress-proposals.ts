@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import type { EgressProposalInput } from "api-server-api";
+import type { EgressProposalInput, EgressProposalState } from "api-server-api";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
 import type { PendingApprovalRow } from "../domain/types.js";
 import type { EgressRuleMatcher } from "./ext-authz-gate.js";
@@ -10,13 +10,6 @@ import { emit, EventType } from "../../../events.js";
 
 export const EGRESS_PROPOSAL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const EGRESS_PROPOSALS_PENDING_MAX = 20;
-
-export type EgressProposalState =
-  | {
-      id: string;
-      status: "pending" | "allowed" | "declined" | "expired";
-    }
-  | { status: "already-allowed" };
 
 export interface EgressProposals {
   propose(input: EgressProposalInput): Promise<EgressProposalState>;

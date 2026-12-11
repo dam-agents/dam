@@ -59,6 +59,14 @@ To prompt yourself or another of the user's agents, use `dam run <agent> -p "<pr
 To read or write a file in another agent's home directory, use `dam file get` and `dam file put`.
 You have no terminal, so `dam chat` is not for you ([Without a terminal](#without-a-terminal)).
 
+A few commands report work the platform gave you, or ask your owner for something.
+Each acts on the agent it runs in, from `PLATFORM_AGENT_ID`, unless `--agent` names another.
+`dam kit onboarding checklist`, `tick` and `complete` report a kit's onboarding, `dam kit report-update` and `dam kit cancel-update` end a Kit Update, `dam case-study submit`, `baseline` and `released` serve the agent-case-study skill, and `dam kb refresh` publishes a shared knowledge base again.
+`dam connection request-secret` asks your owner to type a secret ([Secrets](#secrets)), and `dam network propose` proposes a network rule to them ([Network rules and approvals](#network-rules-and-approvals)).
+The briefing or skill that needs one says when to run it.
+Each needs the permission its work needs on that agent, so a switch your owner turned off refuses it.
+`dam chat-form check "$PLATFORM_AGENT_ID" --file <reply>` checks a chat form before you send it (the platform-chat-forms skill).
+
 If the user's instructions say you are the personal assistant this DAM install gave them, also read [the personal assistant's guide](references/personal-assistant.md) before you start on a task they pick or ask for.
 
 ## Set up
@@ -175,6 +183,12 @@ A command can't open the page for some secrets; then print the command for the u
 If a command stops with `error: missing required input(s): --value` or similar, the CLI could not open the page there: switch to the terminal steps above.
 Don't put secrets in `dam agent create --env` either.
 A custom header connection keeps the credential out of sight and can still hand it to the DAM agent as an environment variable (`--env-name`).
+
+When you are a DAM agent and need a secret yourself, never ask for it in the chat.
+`dam connection secret-options` lists the templates you may ask for and your connections that hold a secret.
+`dam connection request-secret --template <id> --name <name>` asks for a new connection, and `--connection <id>` for a new secret on one of yours.
+It prints a one-time link for your owner, valid for ten minutes, and a request id: hand the link over, and `dam connection secret-status <request-id>` says when it is saved.
+You never see the secret, and a connection the page makes is granted to you.
 
 Connections that sign in through a browser need no secret from anyone, so you can run them yourself: `dam connection connect <provider>` and `dam connection reauth <connection>` open the browser for the user to consent, and wait.
 
@@ -383,18 +397,34 @@ To choose for one run, pass `--harness`, `--model` or `--setting`; see [Models a
 
 ```sh
 dam session list my-agent
+dam session list my-agent --running
 dam session show my-agent <session-id>
 dam session show my-agent <session-id> --follow
 dam session current
 ```
 
 `dam session list` finds the session; `--json` marks the one whose turn runs with `running: true`.
+`--running` keeps only those, and the session the command runs in is marked `*`, `current: true` in JSON.
 `dam session show` prints when the running turn started and how long it has been going, then the session's messages and tool calls, newest last: each tool call with its tool, a summary of its command or input, its status and its duration.
 It works for every session: one a person drives, one from Slack or Telegram, or one a schedule started.
 `dam session current`, run inside an agent's session, prints that session's id, from the variable its harness sets; `--json` also names the variable.
 `--json` prints one object, `{ session, turn: { running, turnStartedAt, turnElapsedMs }, steps }`.
 `--follow` keeps printing new steps and the end of the turn until you stop it (Ctrl+C); with `--json`, one object per line.
 A long tool call is often the reason a turn is slow: look at its duration, or at the one still `in_progress`.
+
+As an agent, you name and steer your own sessions with your own key:
+
+```sh
+dam session rename "$PLATFORM_AGENT_ID" --title "Nightly report"
+dam session send "$PLATFORM_AGENT_ID" <session-id> "The plan changed: stop after the tests."
+```
+
+`dam session rename` without a session id names the session you run in; `--clear` drops a title set earlier.
+`dam session send` queues a message from your session into another chat session of yours.
+A running session takes it at its next steer point, and an idle one starts a turn with it.
+Its answer stays there; a message not delivered within an hour comes back to you as a notice.
+It goes only into a session of the agent you name, and names a sender only when that sender is one of the same agent's sessions.
+Your own key lists your sessions but does not use them, so `dam session show` on yourself is refused.
 
 ### Models and harnesses
 
@@ -456,21 +486,36 @@ Paths are relative to the agent's workspace.
 ### Artifacts
 
 ```sh
+dam artifact list --json
+dam artifact get <artifact-id> --json
+dam artifact download <artifact-id> -o report.md
+dam artifact create report.md --title "Weekly report" --icon 📈 --json
+dam artifact update <artifact-id> report.md --json
+dam artifact delete <artifact-id>
+dam artifact data set <artifact-id> data/costs.json=./costs.json
+dam artifact folder list
 dam artifact share <artifact-id>
 dam artifact share <artifact-id> --add ada@example.com --add bob@example.com
 dam artifact share <artifact-id> --remove bob@example.com
+dam artifact share <artifact-id> --public
 dam artifact share <artifact-id> --private
 ```
 
+`create` publishes a file as a private artifact, and `update` with a file publishes a new version behind the same link; `get --json` carries a text artifact's source, and `download` saves any artifact's bytes.
+`list` and `create` act for the agent `--agent` names, or inside a DAM agent for that agent itself; a person at their own machine who names none lists their whole library.
+Inside an agent, a new version records the session it was published from; `--session <id>` names another of the agent's sessions.
+`data` reads and writes the page data of an interactive page, and `folder` manages the user's folders.
+`dam artifact delete` removes every version, the page data and the share link for good.
 Without flags, `dam artifact share` only shows who can open the artifact: its level, its link and its viewers.
 `--add` gives people access by email and makes the artifact restricted, so only the user and its viewers can open the link once they sign in with that address.
-`--remove` takes people off the list and keeps the level, and `--private` closes the link of a public artifact.
+`--remove` takes people off the list and keeps the level, `--public` opens the link to anyone with no sign-in, and `--private` closes the link of a public artifact.
 A restricted artifact stays restricted: only the user makes it private or public, in the web app's Share dialog.
 Sharing sends the user's work to new people, so add only the people the user names, and say who you added.
 An interactive page's viewers can send its agent prompts, so the user adds them in the web app's Share dialog; the command can only remove them.
 Only the user makes an interactive page public, also in the Share dialog: anyone with the link then gets a snapshot of the page, never the live page.
-Inside a DAM agent, `DAM_TOKEN` reaches the server as an API key, so there this command cannot add or remove viewers.
-Use the `set_artifact_sharing` tool instead, which changes viewers under the same rules.
+Inside a DAM agent, `DAM_TOKEN` reaches the server as an API key, so there `share` only makes an artifact public or private, never touches a restricted one, and `folder` is refused.
+Tell the user to name viewers in the web app's Share dialog instead.
+The `platform-artifacts` skill says how a DAM agent publishes and links its artifacts, and how it builds an interactive page.
 
 ### Lifecycle
 
@@ -612,6 +657,9 @@ dam approval list --json
 For a network request they write a permanent rule for its host, method and path unless you pass `--once`, which answers only this one request.
 A request to go past a spend limit is an approval too: approving it allows one more limit amount of spend today.
 A rule a DAM agent proposed ahead of need is one too: approving it writes that rule, denying it writes none.
+As an agent, propose a rule you will need, such as for a job that runs while nobody watches, with `dam network propose <host> --reason "<one sentence>"`.
+`--method` and `--path` default to `*`, and without `--port` it covers only 443 over TLS or 80 over plain HTTP.
+`dam network proposal-status <id>` says pending, allowed, declined or expired; only your owner's verdict writes the rule.
 Show the user what the request is and act only on their answer (hard rule 4).
 
 ### Channels

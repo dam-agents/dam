@@ -300,3 +300,18 @@ export const kitUpdatePendingSchema = z.object({
 export const kitUpdateAgentInputSchema = z.object({
   agentId: z.string().min(1),
 });
+
+export const onboardingChecklistInputSchema = kitUpdateAgentInputSchema.extend({
+  steps: z
+    .array(onboardingStepSchema.omit({ done: true }))
+    .min(1)
+    .max(20),
+});
+
+export const onboardingStepInputSchema = kitUpdateAgentInputSchema.extend({
+  id: onboardingStepSchema.shape.id,
+});
+
+export const kitUpdateReportInputSchema = kitUpdateAgentInputSchema.extend({
+  commit: kitUpdatePendingSchema.shape.targetCommit,
+});

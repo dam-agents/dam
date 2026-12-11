@@ -48,3 +48,30 @@ export interface CaseStudiesService {
   get(id: string): Promise<CaseStudyEdition>;
   release(id: string): Promise<CaseStudyEditionSummary>;
 }
+
+export interface CaseStudySubmissionReceipt {
+  id: string;
+  editionWeekStart: string;
+  status: "pending";
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: What is done with one Agent's case studies:
+ * submit this week's edition, which only its owner sees until the
+ * owner releases it; read its last edition before this week, the baseline of
+ * the next; and, only when its owner carries the platform's inspector role,
+ * read the editions released across the install. A refused inspection reads
+ * as forbidden.
+ */
+export interface CaseStudyAgentService {
+  submit(
+    agentId: string,
+    input: CaseStudySubmitInput,
+  ): Promise<CaseStudySubmissionReceipt>;
+  baseline(agentId: string): Promise<CaseStudyEdition | null>;
+  released(
+    agentId: string,
+    filter: CaseStudyInspectionFilter,
+  ): Promise<CaseStudyEditionSummary[]>;
+  releasedEdition(agentId: string, id: string): Promise<CaseStudyEdition>;
+}

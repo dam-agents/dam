@@ -6,7 +6,7 @@ import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
  * only place the image lives and it disappears with the Agent, so the value is
  * snapshotted at submit time rather than joined at read time — an Edition of a
  * deleted Agent still says which build wrote it. It lives here, as a port the
- * harness app injects, to keep the case-studies module off the k8s client.
+ * API app injects, to keep the case-studies module off the k8s client.
  */
 export function createAgentImageReader(
   getAgent: (id: string) => Promise<KubeObject | null>,

@@ -12,6 +12,10 @@ import {
   egressRuleUpdateInputSchema,
   egressCopyInputSchema,
 } from "./schemas.js";
+import {
+  egressProposalStatusInputSchema,
+  egressProposeInputSchema,
+} from "../approvals/schemas.js";
 import type { AgentRef } from "../access/targets.js";
 
 function ruleTarget(ruleId: string): AgentRef {
@@ -99,6 +103,23 @@ export const egressRulesRouter = t.router({
     agent: (input) => agentRef(input.agentId),
   }).mutation(({ ctx, input }) =>
     ctx.egressRules.copy(input.agentId, input.host),
+  ),
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a network rule proposed for an Agent to its owner, as the Agent proposed one through its tool before: proposing takes `ownerRequests:manage` and writes no rule, only an approval the owner answers; its state is read on `egressRules:read`. */
+  propose: onAgent({
+    permission: "ownerRequests:manage",
+    input: egressProposeInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input: { agentId, ...rule } }) =>
+    ctx.egressProposals.propose(agentId, rule),
+  ),
+
+  proposalStatus: onAgent({
+    permission: "egressRules:read",
+    input: egressProposalStatusInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).query(({ ctx, input }) =>
+    ctx.egressProposals.status(input.agentId, input.id),
   ),
 
   trustedHosts: onAgents({ permission: "platform:read" }).query(({ ctx }) =>

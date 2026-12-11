@@ -162,7 +162,6 @@ describe("request body bounds", () => {
       hello: {} as never,
       spendCalls: {} as never,
       sessionDirectory: {} as never,
-      artifactTouchesFor: () => ({}) as never,
       kbPublish: {} as KbPublishGate,
       toolApprovalsFor: () => ({}) as never,
     });

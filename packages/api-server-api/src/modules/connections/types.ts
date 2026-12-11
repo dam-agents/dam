@@ -685,6 +685,54 @@ export type SecretRequestSubmitResult =
     }
   | { status: "check-not-passed"; check: CredentialCheck };
 
+/* UNIT_BOUNDARY_DESCRIPTION: a template an Agent may ask its owner to make a Connection from: one whose secret goes only to the hosts it presets, with the inputs that are no secret. */
+export interface AgentSecretTemplate {
+  templateId: string;
+  name: string;
+  authKind: string;
+  description?: string;
+  hosts: string[];
+  inputs?: AgentSecretInput[];
+}
+
+export interface AgentSecretInput {
+  name: string;
+  label: string;
+  required?: true;
+  hint?: string;
+  values?: readonly string[];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a Connection granted to the Agent whose secret its owner may be asked to type again. */
+export interface AgentSecretConnection {
+  connectionId: string;
+  name: string;
+  templateId: string;
+  authKind: string;
+}
+
+export interface AgentSecretOptions {
+  templates: AgentSecretTemplate[];
+  connections: AgentSecretConnection[];
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the Secret Requests made for one Agent, for its
+ * owner to answer on the secret page: what may be asked, the one-time link of
+ * a request, and the state of a request made for that Agent. Nothing here
+ * carries a secret; only the owner types it, on the page.
+ */
+export interface AgentSecretRequestsService {
+  options(agentId: string): Promise<AgentSecretOptions>;
+  request(
+    agentId: string,
+    input:
+      | { connectionId: string }
+      | { templateId: string; name: string; inputs?: Record<string, string> },
+  ): Promise<SecretRequestTicket>;
+  status(agentId: string, requestId: string): Promise<SecretRequestState>;
+}
+
 export interface SecretRequestsService {
   request(input: ConnectionRequestSecretInput): Promise<SecretRequestTicket>;
   status(requestId: string): Promise<SecretRequestState>;

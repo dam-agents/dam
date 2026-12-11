@@ -1,6 +1,6 @@
 # Knowledge Bases
 
-Last verified: 2026-12-07
+Last verified: 2026-12-11
 
 A **Knowledge Base** is an Agent that builds and maintains a body of knowledge the user works with through chat, and that others can read.
 The platform owns almost none of it: no ingestion pipeline, no query API, no knowledge schema.
@@ -46,7 +46,7 @@ An install that keeps failing is marked failed, the agent shows the failure with
 
 A knowledge base can be **shared** as a read-only MCP endpoint, so other people's agents query it without ingesting its sources again.
 What is shared is a **published snapshot** of the share roots.
-The UI shows no sharing surfaces and creating new shares is paused and refused on both the tRPC API and the agent MCP tool.
+The UI shows no sharing surfaces, and creating new shares is paused and refused by the API.
 Existing active shares remain served, refreshable, rotatable, and revocable.
 
 The knowledge base's own agent computes each publish: it walks the share roots, hashes every text document, builds a full-text index and uploads.
@@ -56,7 +56,8 @@ Serving never touches the agent, so a snapshot keeps answering while the agent s
 
 Freshness is the agent's job.
 It watches the shared folders, and after an edit and a quiet period it starts a publish with the api-server.
-The owner, or the agent through its platform tools, can also ask for a refresh at once.
+The owner, or the agent with `dam kb refresh`, can also ask for a refresh at once.
+The agent reads its share's state with `dam kb status`.
 
 ### Reading a share
 

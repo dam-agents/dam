@@ -1,4 +1,5 @@
 import type { FeaturedKitAddress } from "api-server-api";
+import type { SessionMessages } from "../../modules/runtime-delivery/index.js";
 import type { AgentAccess } from "../../modules/agent-keys/index.js";
 import type { CoreV1Api } from "@kubernetes/client-node";
 import type { EnvironmentGate } from "../../modules/environments/index.js";
@@ -30,10 +31,10 @@ import type {
   AgentCleanupHook,
   AgentsRepository,
   ContributionsProgressPort,
-  OnboardingChecklistReader,
   PresetSeeder,
 } from "../../modules/agents/index.js";
 import type { K8sClient } from "../../modules/agents/infrastructure/k8s.js";
+import type { OnboardingChecklistRepository } from "../../modules/starter-kits/index.js";
 import type { AgentStateCache } from "../../modules/agents/infrastructure/agent-state-cache.js";
 import type { KeycloakUserDirectory } from "../../modules/agents/infrastructure/keycloak-user-directory.js";
 import type { PublicAgentPageService } from "../../modules/agents/index.js";
@@ -142,7 +143,7 @@ export interface ApiServerDeps {
   runtimeMutator: RuntimeMutator;
   outboxRepo: OutboxRepo;
   contributionsProgress: ContributionsProgressPort;
-  onboardingChecklists: OnboardingChecklistReader;
+  onboardingChecklists: OnboardingChecklistRepository;
   getAgentCapabilities: (agentId: string) => Promise<unknown>;
   schedulesBoot: SchedulesBoot;
   mountTelemetryRoutes: (app: Hono<{ Variables: ApiVariables }>) => void;
@@ -191,4 +192,5 @@ export interface ApiServerDeps {
   sessionPresence: SessionPresence;
   wakeAgent: (agentId: string) => Promise<void>;
   artifactLibraryFor: ArtifactLibraryFor;
+  sessionMessages: SessionMessages;
 }

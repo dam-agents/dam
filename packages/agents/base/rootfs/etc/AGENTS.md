@@ -16,10 +16,10 @@ A `403` with `x-platform-refusal: egress` means a rule refused the request; repe
 A bare `403`, a close, no answer, or a `502` or `503` has several possible sources, and the response alone does not say which; a `502` or `503` can be the gateway failing to reach the host, or the upstream answering it.
 One control shows that traffic flows: `curl -sS -o /dev/null -D - --suppress-connect-headers --max-time 20 https://registry.npmjs.org/` answers on the default rules.
 If it answers and your request does not, look for a pending approval on Home before you blame the network.
-For a host, propose a rule with the `egress_proposal` tool: `method` and `path` default to `*`, and a proposal without `port` covers only 443 over TLS or 80 over plain HTTP.
+For a host, propose a rule with `dam network propose <host> --reason "<why>"`: `--method` and `--path` default to `*`, and a proposal without `--port` covers only 443 over TLS or 80 over plain HTTP; `dam network proposal-status <id>` reads the verdict.
 Only the user's verdict writes the rule.
 When you are a sub-agent, tell your parent the host too: a parent copies its own rules for one host to its sub-agent with `dam network copy <sub-agent> --host <host>`, and writes no other rule.
-For a missing credential, ask with the `connection_secret` tool, which gives the user a one-time link valid for ten minutes, instead of asking for the secret in chat.
+For a missing credential, ask with `dam connection request-secret` (`dam connection secret-options` lists what you may ask for), which gives the user a one-time link valid for ten minutes, instead of asking for the secret in chat.
 The platform's source, docs and issues are at `github.com/dam-agents/dam`; `docs/architecture/` is the source of truth for its behaviour.
 
 Available:

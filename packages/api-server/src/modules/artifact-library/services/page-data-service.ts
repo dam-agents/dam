@@ -3,6 +3,8 @@ import { TRPCError } from "@trpc/server";
 import {
   PAGE_DATA_WRITE_MAX_PIECES,
   type PageDataListResult,
+  type PageDataPieceInput,
+  type PageDataWrite,
   type PageDataPiece,
   type PageDataReadResult,
 } from "api-server-api";
@@ -22,18 +24,9 @@ import { isOwnStagingKey } from "../domain/storage-key.js";
 import type { ArtifactRow } from "../infrastructure/artifact-library-repository.js";
 import type { PageDataRepository } from "../infrastructure/page-data-repository.js";
 
-export interface PieceInput {
-  name: string;
-  content?: string;
-  uploadRef?: string;
-  contentType?: string;
-}
+export type PieceInput = PageDataPieceInput;
 
-export interface PageDataWriteInput {
-  pieces?: PieceInput[];
-  deleteNames?: string[];
-  deletePrefixes?: string[];
-}
+export type PageDataWriteInput = PageDataWrite;
 
 export interface PageDataReader {
   read(artifact: ArtifactRow, name: string): Promise<PageDataReadResult>;
@@ -217,7 +210,7 @@ export function createPageDataService(deps: {
     if ((piece.content === undefined) === (piece.uploadRef === undefined))
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: `piece "${piece.name}": pass either content or upload_ref`,
+        message: `piece "${piece.name}": pass either its content or an upload`,
       });
     if (piece.content !== undefined) {
       const contentType = pieceContentType(piece.name, piece.contentType, true);
@@ -235,7 +228,7 @@ export function createPageDataService(deps: {
     if (!isOwnStagingKey(owner, ref))
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: "unknown upload_ref",
+        message: "unknown upload",
       });
     const stat = await artifacts.verifyUpload(ref);
     return {

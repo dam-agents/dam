@@ -15,7 +15,7 @@ export interface KitUpdateNudge {
 function nudgeText(targetCommit: string): string {
   return [
     `The Kit Update to ${targetCommit} is still pending.`,
-    `If the checkout contains ${targetCommit} (git merge-base --is-ancestor ${targetCommit} HEAD), call report_kit_updated with commit ${targetCommit} now.`,
+    `If the checkout contains ${targetCommit} (git merge-base --is-ancestor ${targetCommit} HEAD), run \`dam kit report-update ${targetCommit}\` now.`,
     "If you are waiting on the user for something, say what for and stop.",
   ].join(" ");
 }

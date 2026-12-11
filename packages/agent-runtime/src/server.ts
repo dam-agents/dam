@@ -66,7 +66,6 @@ import {
 import { createWebSocketChannel } from "./modules/acp/infrastructure/create-websocket-channel.js";
 import {
   composeRuntimeChannel,
-  createArtifactTouchReporter,
   createToolApprovalReporter,
   createEnvPlugin,
   createEnvStateStore,
@@ -235,11 +234,6 @@ const importHandlers = createImportHandlers(homeDir, workDir, (msg) =>
 const fileUpload = createFileUploadHandler(homeDir, (msg) =>
   process.stderr.write(`[file-upload] ${msg}\n`),
 );
-const artifactTouchReporter = createArtifactTouchReporter({
-  client: harnessClient,
-  log: (msg) => process.stderr.write(`[artifact-touch] ${msg}\n`),
-});
-
 const toolApprovalReporter = createToolApprovalReporter({
   client: harnessClient,
   log: (msg) => process.stderr.write(`[tool-approvals] ${msg}\n`),
@@ -539,7 +533,6 @@ const {
     }),
   ),
   keepPolicy: processes.keepPolicy,
-  onArtifactTouch: artifactTouchReporter.report,
   agentRequests: toolApprovalReporter,
   permissionWaitMs: () => permissionWaitMs,
   onToolActivity: ({ sessionId }) =>

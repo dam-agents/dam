@@ -96,7 +96,7 @@ One JSON key per action kind, arrays of self-contained entries:
   A run without a worklist (fallback, audit, direct session) reads the docs map.
 - **`logs`**: one-liners explaining every decision, skips included; the agent echoes them to the chat UI, and they are the audit trail of the script's reasoning.
 - **`config`**: every `work/CONFIG.md` key resolved with its default, present whenever the worklist carries work, so the run never parses the file itself (`references/architecture.md` → Context per run).
-- **`title`**: the session title of the work, `<Verb> <object>` from ids and work kinds alone (`Process item #17`, `Process items #17, #21 +3 more`, `Tidy state`), which the run passes to `rename_session`.
+- **`title`**: the session title of the work, `<Verb> <object>` from ids and work kinds alone (`Process item #17`, `Process items #17, #21 +3 more`, `Tidy state`), which the run passes to `dam session rename`.
   Composed here, never by the model, and never from item text.
   A dispatched unit carries its own (`references/architecture.md` → Fan-out).
 - `error` + `nothing_to_do: true` for "could not even list" failures; the agent just logs those.

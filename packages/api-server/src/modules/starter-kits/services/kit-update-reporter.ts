@@ -37,7 +37,7 @@ export function createKitUpdateReporter(deps: {
       category: "resource",
       actor: owner,
       actorKind: "agent",
-      surface: "mcp",
+      surface: "cli",
       agentId,
       result: "success",
       target,

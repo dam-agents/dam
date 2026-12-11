@@ -7,7 +7,6 @@ import {
   AGENT_HOME_DIR,
   AGENT_WORK_DIR,
   SESSION_REF_HEADER,
-  sessionTitleSchema,
 } from "agent-runtime-api";
 import type { SatelliteView } from "api-server-api";
 import { z } from "zod";
@@ -25,14 +24,11 @@ import {
   refuseRemovedArguments,
   type RemovedArguments,
 } from "../../core/mcp-removed-arguments.js";
-import { registerSessionMessageTools } from "./session-message-tools.js";
 import { blocksSchema, registerThreadTools } from "./thread-tools.js";
-import type { SessionMessages } from "../../modules/runtime-delivery/index.js";
 import { securityLog } from "../../core/security-log.js";
 import { emit, EventType } from "../../events.js";
 import {
   errorResult,
-  json,
   textResult,
   type TextContent,
   type ToolContent,
@@ -47,33 +43,13 @@ import {
 } from "../../modules/channels/infrastructure/telegram.js";
 import type { ChannelCard } from "../../modules/channels/services/worker-contract.js";
 import { BLOCK_EXAMPLES, BLOCK_REFERENCE } from "./block-reference.js";
-import { registerArtifactLibraryTools } from "../../modules/artifact-library/mcp-tools.js";
-import type { OnboardingMarker } from "../../modules/starter-kits/services/onboarding-marker.js";
-import type { OnboardingChecklistOps } from "../../modules/starter-kits/services/onboarding-checklist.js";
-import type { KitUpdateReporter } from "../../modules/starter-kits/services/kit-update-reporter.js";
-import type { OnboardingStep } from "api-server-api";
 import type { ArtifactLibraryServiceImpl } from "../../modules/artifact-library/index.js";
-import {
-  registerKbShareTools,
-  type KbShareAgentOps,
-} from "../../modules/kb-shares/index.js";
-import {
-  registerCaseStudyTools,
-  type CaseStudyInspectionService,
-  type CaseStudySubmissionsService,
-} from "../../modules/case-studies/index.js";
 import { registerSatelliteTools } from "../../modules/satellites/index.js";
 import type { SatelliteAgentOpsImpl } from "../../modules/satellites/index.js";
-import { registerChatFormTools } from "../../modules/chat-forms/index.js";
-import { registerConnectionSecretTool } from "../../modules/connections/mcp-tools.js";
-import type { AgentSecretRequests } from "../../modules/connections/services/agent-secret-requests.js";
-import { registerEgressProposalTool } from "../../modules/approvals/mcp-tools.js";
-import type { EgressProposals } from "../../modules/approvals/services/egress-proposals.js";
 import type { OutsidePostRequests } from "../../modules/approvals/services/outside-post-requests.js";
 import { outsidePostAnswer } from "./outside-post-answer.js";
 import { registerWebSearchTool } from "../../modules/web-search/mcp-tools.js";
 import type { AgentWebSearch } from "../../modules/web-search/services/platform-search.js";
-import type { ChatFormPreferences } from "api-server-api/chat-forms";
 
 function resolveWorkspacePath(input: string): string {
   if (input.startsWith("/")) {
@@ -154,14 +130,6 @@ function renderAttachmentFailure(
   return textResult(attachmentFailureText(sent, repost, attachmentError));
 }
 
-function renderChecklist(steps: OnboardingStep[]): string {
-  const done = steps.filter((s) => s.done).length;
-  return [
-    `Onboarding checklist: ${done}/${steps.length} done`,
-    ...steps.map((s) => `${s.done ? "[x]" : "[ ]"} ${s.id}: ${s.label}`),
-  ].join("\n");
-}
-
 const CARD_REMOVED =
   "Nothing was sent: the card argument is gone. Send Slack Block Kit blocks in the blocks argument instead; describe_blocks lists the rules.";
 
@@ -179,28 +147,11 @@ export interface McpSessionDeps {
   owner: string;
   channelManager: ChannelManager;
   namespace: string;
-  markOnboardingComplete: ((agentId: string) => Promise<void>) | null;
-  onboardingChecklist: {
-    set: (
-      agentId: string,
-      steps: { id: string; label: string }[],
-    ) => Promise<OnboardingStep[]>;
-    complete: (agentId: string, id: string) => Promise<OnboardingStep[]>;
-  } | null;
-  kitUpdate: {
-    report: (agentId: string, commit: string) => Promise<void>;
-    cancel: (agentId: string) => Promise<void>;
-  } | null;
   artifactLibrary: ArtifactLibraryServiceImpl;
   requestSignal?: AbortSignal;
-  kbShares: KbShareAgentOps | null;
+  knowledgeBase: boolean;
   agentHome: string;
-  caseStudySubmissions: CaseStudySubmissionsService;
-  caseStudyInspection: CaseStudyInspectionService | null;
-  agentImage: (agentId: string) => Promise<string | null>;
   sessionRef?: string;
-  sessionMessages: SessionMessages;
-  chatForms?: ChatFormPreferences | null;
   readsChannelHistory?: boolean;
   satellites?: {
     ops: SatelliteAgentOpsImpl;
@@ -208,8 +159,6 @@ export interface McpSessionDeps {
     waitDeadlineMs: number;
   } | null;
   mountInstructions?: string | null;
-  secretRequests: AgentSecretRequests;
-  egressProposals: EgressProposals;
   outsidePostRequests?: OutsidePostRequests;
   webSearch?: AgentWebSearch | null;
 }
@@ -221,7 +170,7 @@ const SESSION_SETTINGS_INSTRUCTIONS =
   "Your model, effort, tool approval and other session settings are not set in your harness's own settings file: a chat session runs on what was picked in it, else on what the last chat picked, and a Slack, Telegram or scheduled session on the profile its channel or schedule names. Editing the settings file does not change them. When someone asks you to change your model or effort, tell them to pick it in this session's model menu.";
 
 const KB_SHARE_INSTRUCTIONS =
-  "This agent is a knowledge base. Knowledge base sharing is paused while it is redesigned: do not offer to share this knowledge base and do not start a new share. If it is already shared, call refresh_knowledge_base_share after substantial edits and get_share_status to check it. The share link is never available to you.";
+  'This agent is a knowledge base. Knowledge base sharing is paused while it is redesigned: do not offer to share this knowledge base and do not start a new share. If it is already shared, run `dam kb refresh` after substantial edits and `dam kb status "$PLATFORM_AGENT_ID"` to check it. The share link is never available to you.';
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: What a session is told about the file Satellites it
@@ -306,7 +255,7 @@ export function createMcpSession(
     {
       instructions: [
         SESSION_SETTINGS_INSTRUCTIONS,
-        ...(deps.kbShares ? [KB_SHARE_INSTRUCTIONS] : []),
+        ...(deps.knowledgeBase ? [KB_SHARE_INSTRUCTIONS] : []),
         ...(deps.mountInstructions ? [deps.mountInstructions] : []),
       ].join("\n\n"),
     },
@@ -1210,134 +1159,6 @@ export function createMcpSession(
     },
   );
 
-  if (deps.markOnboardingComplete) {
-    const markOnboardingComplete = deps.markOnboardingComplete;
-    server.tool(
-      "mark_onboarding_complete",
-      "Call this once your starter kit's onboarding is genuinely finished: every value the kit needs has been collected from the user and written where it expects it. Until you call it, the platform HOLDS every schedule on this agent — occurrences are skipped, not queued up — so calling it early is worse than calling it late. If the user abandons onboarding, leave it uncalled.",
-      {},
-      async () => {
-        await markOnboardingComplete(agentId);
-        return textResult(
-          "Onboarding marked complete. Schedules on this agent are now live.",
-        );
-      },
-    );
-  }
-
-  if (deps.onboardingChecklist) {
-    const checklist = deps.onboardingChecklist;
-    server.tool(
-      "set_onboarding_checklist",
-      "Declare what your onboarding needs FROM THE USER, so they can watch progress in the platform UI. Call it BEFORE asking them anything, with one short step per value only they can supply, decision only they can make, or action only they can take (installing an app, approving access). Your own work — verifying connections, writing files, registering schedules — is never a step. Three to six steps is typical. Call it again to add, rename or drop steps as the conversation evolves — the steps you keep stay ticked. An id is the stable handle you tick later (kebab-case); a label reads as a to-do line addressed to the user.",
-      {
-        steps: z
-          .array(
-            z.object({
-              id: z.string().min(1).max(64),
-              label: z.string().min(1).max(120),
-            }),
-          )
-          .min(1)
-          .max(20),
-      },
-      ({ steps }) =>
-        textTool(
-          "Failed to set the onboarding checklist",
-          () => checklist.set(agentId, steps),
-          renderChecklist,
-        ),
-    );
-    server.tool(
-      "complete_onboarding_step",
-      "Tick one step of your onboarding checklist by id, the moment the user has supplied or done it — not when you start on it. Idempotent.",
-      { id: z.string().min(1).max(64) },
-      ({ id }) =>
-        textTool(
-          "Failed to complete the onboarding step",
-          () => checklist.complete(agentId, id),
-          renderChecklist,
-        ),
-    );
-  }
-
-  if (deps.kitUpdate) {
-    const kitUpdate = deps.kitUpdate;
-    server.tool(
-      "report_kit_updated",
-      "Call this the moment a Kit Update's work is done: the definition checkout contains the commit the update targets and you have nothing left to ask the user. The update stays pending, and the user keeps seeing an Update prompt, until you call it, so call it in the turn you finish and do not ask the user for permission first. Call it even when the user declined every change. Pass the full target commit from the update briefing.",
-      { commit: z.string().regex(/^[0-9a-f]{40}$/i) },
-      ({ commit }) =>
-        textTool(
-          "Failed to report the kit update",
-          () => kitUpdate.report(agentId, commit),
-          () => `Kit update to ${commit} recorded.`,
-        ),
-    );
-    server.tool(
-      "cancel_kit_update",
-      "Call this when the user wants to stop a Kit Update without finishing it. The agent stays on the commit it was on and the user can start the update again later.",
-      {},
-      () =>
-        textTool(
-          "Failed to cancel the kit update",
-          () => kitUpdate.cancel(agentId),
-          () => "Kit update cancelled.",
-        ),
-    );
-  }
-
-  server.tool(
-    "rename_session",
-    "Rename THIS session: set the title the user sees for it in the session list, in place of the one the harness derived from the first message. Use it when the user asks you to name or rename the conversation, or to give a long-running session a title that says what it is about. Pass no title to drop a title set earlier and show the harness's own again.",
-    {
-      title: sessionTitleSchema
-        .optional()
-        .describe("The new title, at most 200 characters."),
-    },
-    async ({ title }) => {
-      const ref = deps.sessionRef;
-      if (!ref)
-        return errorResult(
-          "renaming needs to know which session is calling, and this call names none.",
-        );
-      try {
-        await runtimeClient.sessions.setTitle.mutate({
-          ref,
-          title: title ?? null,
-        });
-      } catch (err) {
-        if (err instanceof TRPCClientError && err.data?.code === "NOT_FOUND")
-          return errorResult(
-            "the platform does not track this session, or this agent's runtime is too old to rename sessions.",
-          );
-        throw err;
-      }
-      return json({ title: title ?? null });
-    },
-  );
-
-  registerArtifactLibraryTools(server, {
-    artifactLibrary: deps.artifactLibrary,
-    agentId,
-  });
-
-  if (deps.kbShares) {
-    registerKbShareTools(server, { ops: deps.kbShares, agentId });
-  }
-
-  registerCaseStudyTools(server, {
-    agentId,
-    submissions: deps.caseStudySubmissions,
-    inspection: deps.caseStudyInspection,
-    agentImage: deps.agentImage,
-    readArtifactText: async (artifactId) => {
-      const artifact = await deps.artifactLibrary.getContent(artifactId);
-      if (!artifact || artifact.binary || artifact.tooLarge) return null;
-      return artifact.content;
-    },
-  });
-
   const callerSessionId = async () => {
     const ref = deps.sessionRef;
     if (!ref) return null;
@@ -1381,26 +1202,6 @@ export function createMcpSession(
       ),
   });
 
-  registerSessionMessageTools(server, {
-    listSessions: async (query) =>
-      (
-        await runtimeClient.sessions.list.query(query, {
-          signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS),
-        })
-      ).sessions,
-    callerSessionId,
-    acceptsSessionMessages: () => deps.sessionMessages.accepts(agentId),
-    send: async (payload) => {
-      await deps.sessionMessages.send(agentId, payload);
-    },
-  });
-
-  if (deps.chatForms) registerChatFormTools(server, deps.chatForms);
-
-  registerConnectionSecretTool(server, { requests: deps.secretRequests });
-
-  registerEgressProposalTool(server, { proposals: deps.egressProposals });
-
   if (deps.webSearch)
     registerWebSearchTool(server, {
       webSearch: deps.webSearch,
@@ -1437,21 +1238,12 @@ export interface MountMcpDeps {
   channelManager: ChannelManager;
   namespace: string;
   readAgent: (id: string) => Promise<KubeObject | null>;
-  markOnboardingComplete: OnboardingMarker;
-  onboardingChecklist: OnboardingChecklistOps;
-  kitUpdateReporter: KitUpdateReporter;
   artifactLibraryFor: (
     owner: string,
     agentId: string,
   ) => ArtifactLibraryServiceImpl;
-  kbShareOpsFor: (owner: string) => KbShareAgentOps;
   agentHome: string;
-  caseStudySubmissions: CaseStudySubmissionsService;
-  caseStudyInspection: CaseStudyInspectionService;
-  carriesInspectorRole: (sub: string) => Promise<boolean>;
   readsChannelHistory: (agentId: string) => Promise<boolean>;
-  chatFormPreferences: (agentId: string) => Promise<ChatFormPreferences | null>;
-  agentImage: (agentId: string) => Promise<string | null>;
   satelliteOps: SatelliteAgentOpsImpl;
   satelliteMounts: {
     filesFor: (
@@ -1461,12 +1253,6 @@ export interface MountMcpDeps {
     isPresent: (agentId: string) => Promise<boolean>;
   };
   satelliteWaitDeadlineMs: number;
-  sessionMessages: SessionMessages;
-  agentSecretRequestsFor: (
-    owner: string,
-    agentId: string,
-  ) => AgentSecretRequests;
-  egressProposalsFor: (owner: string, agentId: string) => EgressProposals;
   outsidePostRequestsFor?: (
     owner: string,
     agentId: string,
@@ -1514,84 +1300,44 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
     }
 
     const artifactLibrary = deps.artifactLibraryFor(verified.owner, agentId);
-    const [
-      ownerIsInspector,
-      readsChannelHistory,
-      chatForms,
-      grantedSatellites,
-      webSearch,
-    ] = await Promise.all([
-      deps.carriesInspectorRole(verified.owner),
-      deps.readsChannelHistory(agentId).catch((err: unknown) => {
-        console.error(
-          `[channels] could not tell whether ${agentId} reads a channel's history; serving the session without read_channel_history`,
-          err,
-        );
-        return false;
-      }),
-      deps.chatFormPreferences(agentId).catch((err: unknown) => {
-        console.error(
-          `[chat-forms] could not read ${agentId}'s chat form settings; serving the session without check_chat_form`,
-          err,
-        );
-        return null;
-      }),
-      deps.satelliteOps.granted(agentId).catch((err: unknown) => {
-        console.error(
-          `[satellites] could not read ${agentId}'s grants; serving the session without satellite tools`,
-          err,
-        );
-        return [];
-      }),
-      Promise.resolve(deps.webSearchFor?.(agentId) ?? null).catch(
-        (err: unknown) => {
+    const [readsChannelHistory, grantedSatellites, webSearch] =
+      await Promise.all([
+        deps.readsChannelHistory(agentId).catch((err: unknown) => {
           console.error(
-            `[web-search] could not read ${agentId}'s web search control; serving the session without web_search`,
+            `[channels] could not tell whether ${agentId} reads a channel's history; serving the session without read_channel_history`,
             err,
           );
-          return null;
-        },
-      ),
-    ]);
+          return false;
+        }),
+        deps.satelliteOps.granted(agentId).catch((err: unknown) => {
+          console.error(
+            `[satellites] could not read ${agentId}'s grants; serving the session without satellite tools`,
+            err,
+          );
+          return [];
+        }),
+        Promise.resolve(deps.webSearchFor?.(agentId) ?? null).catch(
+          (err: unknown) => {
+            console.error(
+              `[web-search] could not read ${agentId}'s web search control; serving the session without web_search`,
+              err,
+            );
+            return null;
+          },
+        ),
+      ]);
     const sessionRef = c.req.header(SESSION_REF_HEADER);
     const mounts = await mountInstructionsFor(agentId, verified.owner, deps);
     const session = createMcpSession(agentId, {
       owner: verified.owner,
       ...(sessionRef ? { sessionRef } : {}),
-      sessionMessages: deps.sessionMessages,
-      chatForms,
       readsChannelHistory,
       channelManager: deps.channelManager,
       namespace: deps.namespace,
-      markOnboardingComplete: verified.onboardingPending
-        ? (id) => deps.markOnboardingComplete(id, verified.owner)
-        : null,
-      onboardingChecklist: verified.onboardingPending
-        ? {
-            set: (id, steps) =>
-              deps.onboardingChecklist.set(id, verified.owner, steps),
-            complete: (id, stepId) =>
-              deps.onboardingChecklist.complete(id, verified.owner, stepId),
-          }
-        : null,
-      kitUpdate: verified.kitUpdatePending
-        ? {
-            report: (id, commit) =>
-              deps.kitUpdateReporter.report(id, verified.owner, commit),
-            cancel: (id) => deps.kitUpdateReporter.cancel(id, verified.owner),
-          }
-        : null,
       artifactLibrary,
       requestSignal: c.req.raw.signal,
-      kbShares: verified.kbShareRoots
-        ? deps.kbShareOpsFor(verified.owner)
-        : null,
+      knowledgeBase: verified.kbShareRoots !== undefined,
       agentHome: deps.agentHome,
-      caseStudySubmissions: deps.caseStudySubmissions,
-      caseStudyInspection: ownerIsInspector ? deps.caseStudyInspection : null,
-      agentImage: deps.agentImage,
-      secretRequests: deps.agentSecretRequestsFor(verified.owner, agentId),
-      egressProposals: deps.egressProposalsFor(verified.owner, agentId),
       ...(deps.outsidePostRequestsFor && {
         outsidePostRequests: deps.outsidePostRequestsFor(
           verified.owner,

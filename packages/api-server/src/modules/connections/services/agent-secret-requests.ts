@@ -1,5 +1,7 @@
 import {
   secretlessConnectionCreateInputSchema,
+  type AgentSecretInput,
+  type AgentSecretOptions,
   type ConnectionRequestSecretInput,
   type SecretRequestState,
   type SecretRequestTicket,
@@ -15,35 +17,8 @@ import {
   type SecretRequestIssuerDeps,
 } from "./secret-request-issuer.js";
 
-export interface AgentSecretTemplate {
-  templateId: string;
-  name: string;
-  authKind: string;
-  description?: string;
-  hosts: string[];
-  inputs?: AgentSecretInput[];
-}
-
-interface AgentSecretInput {
-  name: string;
-  label: string;
-  required?: true;
-  hint?: string;
-  values?: readonly string[];
-}
-
-export interface AgentSecretConnection {
-  connectionId: string;
-  name: string;
-  templateId: string;
-  authKind: string;
-}
-
 export interface AgentSecretRequests {
-  options(): Promise<{
-    templates: AgentSecretTemplate[];
-    connections: AgentSecretConnection[];
-  }>;
+  options(): Promise<AgentSecretOptions>;
   request(input: ConnectionRequestSecretInput): Promise<SecretRequestTicket>;
   requestNew(input: {
     templateId: string;
@@ -113,8 +88,8 @@ function connectionOf(
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: the Secret Requests an Agent makes through its
- * platform MCP server, for its owner to answer on the same page. They are
+ * UNIT_BOUNDARY_DESCRIPTION: the Secret Requests made for one Agent, for its
+ * owner to answer on the same page as the CLI's own. They are
  * narrower than the CLI's: a new connection must send its secret only to the
  * hosts its template presets, a rotation only names a connection granted to
  * the Agent, and a connection the page creates is granted to the Agent. The

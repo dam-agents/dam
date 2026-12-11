@@ -131,6 +131,10 @@ export const PERMISSIONS = permissionTable({
     about: "start, stop, restart and update an Agent",
   },
   "metrics:read": { about: "an Agent's metrics" },
+  "ownerRequests:manage": {
+    about:
+      "ask an Agent's owner to type a secret for it or to allow a network rule for it",
+  },
   "platform:read": {
     about: "what the install offers: templates, harnesses, providers, features",
   },
@@ -153,6 +157,9 @@ export const PERMISSIONS = permissionTable({
   },
   "schedules:read": { about: "schedules" },
   "securityChecks:manage": { about: "report the result of a security check" },
+  "sessionMessages:manage": {
+    about: "rename an Agent's sessions and send a message into one of them",
+  },
   "sessions:manage": {
     about: "talk to an Agent: send prompts and use its sessions",
   },

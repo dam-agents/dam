@@ -1,21 +1,13 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import type {
-  AgentsService,
-  ArtifactTouchService,
   RuntimeDeliveryService,
   SessionDirectoryService,
   SpendCallCostReader,
   ToolApprovalReports,
 } from "api-server-api";
 import type { Db } from "db";
-import type { OnboardingMarker } from "../../modules/starter-kits/services/onboarding-marker.js";
-import type { OnboardingChecklistOps } from "../../modules/starter-kits/services/onboarding-checklist.js";
-import {
-  type AgentsRepository,
-  hasSlackChannelHistory,
-} from "../../modules/agents/index.js";
-import type { KitUpdateReporter } from "../../modules/starter-kits/services/kit-update-reporter.js";
+import { hasSlackChannelHistory } from "../../modules/agents/index.js";
 import {
   createAgentFileChannelRoutes,
   type SatellitesComposition,
@@ -25,32 +17,22 @@ import type { ArtifactLibraryFor } from "../../modules/artifact-library/index.js
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
 import {
   composeKbPublishGate,
-  composeKbShareAgentOps,
   composeKbShareServing,
 } from "../../modules/kb-shares/index.js";
 import { createConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
 import { mountMcpRoutes } from "./mcp-endpoint.js";
-import type { AgentSecretRequests } from "../../modules/connections/services/agent-secret-requests.js";
-import type { EgressProposals } from "../../modules/approvals/services/egress-proposals.js";
 import type { OutsidePostRequests } from "../../modules/approvals/services/outside-post-requests.js";
 import type { AgentWebSearch } from "../../modules/web-search/services/platform-search.js";
 import { mountAgentKbRoutes } from "./kb-endpoint.js";
 import { resolveAgent } from "./agent-auth.js";
 import { mountRuntimeTrpc } from "./runtime-trpc.js";
-import { createAgentImageReader } from "./agent-image.js";
 import {
   limitRequestBody,
   MAX_AGENT_REQUEST_BODY_BYTES,
 } from "../../core/request-body-bounds.js";
 import type { Config } from "../../config.js";
 import type { ChannelManager } from "./../../modules/channels/services/channel-manager.js";
-import type { SessionMessages } from "../../modules/runtime-delivery/index.js";
-import type {
-  CaseStudyInspectionService,
-  CaseStudySubmissionsService,
-} from "../../modules/case-studies/index.js";
-import { createChatFormPreferencesReader } from "../../modules/chat-forms/index.js";
 
 export interface HarnessApiServerAppDeps {
   agentStateCache: AgentStateCache;
@@ -60,25 +42,11 @@ export interface HarnessApiServerAppDeps {
   runtimeHello: RuntimeDeliveryService;
   sessionDirectory: SessionDirectoryService;
   artifacts: ArtifactService;
-  agentsRepo: AgentsRepository;
   artifactLibraryFor: ArtifactLibraryFor;
-  agentsServiceFor: (owner: string) => AgentsService;
-  caseStudySubmissions: CaseStudySubmissionsService;
-  caseStudyInspection: CaseStudyInspectionService;
-  carriesInspectorRole: (sub: string) => Promise<boolean>;
   spendCalls: SpendCallCostReader;
-  sessionMessages: SessionMessages;
-  markOnboardingComplete: OnboardingMarker;
-  onboardingChecklist: OnboardingChecklistOps;
-  kitUpdateReporter: KitUpdateReporter;
   satellitesBoot: SatellitesComposition;
   secretStore: SecretStore;
   toolApprovalsFor: (owner: string) => ToolApprovalReports;
-  agentSecretRequestsFor: (
-    owner: string,
-    agentId: string,
-  ) => AgentSecretRequests;
-  egressProposalsFor: (owner: string, agentId: string) => EgressProposals;
   outsidePostRequestsFor: (
     owner: string,
     agentId: string,
@@ -94,15 +62,7 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     runtimeHello,
     sessionDirectory,
     artifacts,
-    agentsRepo,
     artifactLibraryFor,
-    agentsServiceFor,
-    markOnboardingComplete,
-    onboardingChecklist,
-    kitUpdateReporter,
-    caseStudySubmissions,
-    caseStudyInspection,
-    carriesInspectorRole,
     secretStore,
   } = deps;
 
@@ -111,20 +71,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     totalMaxBytes: config.kbShareTotalMaxBytes,
     maxFiles: config.kbShareMaxFiles,
   };
-
-  const mcpArtifactLibraryFor = (owner: string) =>
-    artifactLibraryFor(owner, "mcp");
-
-  const kbShareOpsFor = (owner: string) =>
-    composeKbShareAgentOps({
-      owner,
-      db,
-      agents: agentsServiceFor(owner),
-      namespace: config.namespace,
-      store: artifacts,
-      ensureReady: (agentId) => agentsRepo.ensureReady(agentId),
-      publishLimits,
-    });
 
   const connectionsRepo = createConnectionsRepository(db);
   const kbMcp = composeKbShareServing({
@@ -139,7 +85,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     publishLimits,
   });
 
-  const readChatFormPreferences = createChatFormPreferencesReader(db);
   const readsChannelHistory = hasSlackChannelHistory(db);
   const app = new Hono();
   app.route(
@@ -157,21 +102,12 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     channelManager,
     namespace: config.namespace,
     readAgent: (id) => deps.agentStateCache.get(id),
-    markOnboardingComplete,
-    onboardingChecklist,
-    kitUpdateReporter,
     artifactLibraryFor: (owner, agentId) =>
       artifactLibraryFor(owner, "mcp", {
         scope: { kind: "agent", agentId },
       }),
-    kbShareOpsFor,
     agentHome: config.agentHome,
-    caseStudySubmissions,
-    caseStudyInspection,
-    carriesInspectorRole,
     readsChannelHistory,
-    chatFormPreferences: readChatFormPreferences,
-    agentImage: createAgentImageReader((id) => deps.agentStateCache.get(id)),
     satelliteOps: deps.satellitesBoot.agentOps,
     satelliteMounts: {
       filesFor: (agentId, owner) =>
@@ -180,9 +116,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
         deps.satellitesBoot.fileChannel.isPresent(agentId),
     },
     satelliteWaitDeadlineMs: config.satelliteWaitDeadlineMs,
-    sessionMessages: deps.sessionMessages,
-    agentSecretRequestsFor: deps.agentSecretRequestsFor,
-    egressProposalsFor: deps.egressProposalsFor,
     outsidePostRequestsFor: deps.outsidePostRequestsFor,
     ...(deps.webSearchFor ? { webSearchFor: deps.webSearchFor } : {}),
   });
@@ -196,9 +129,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     readAgent: (id) => deps.agentStateCache.get(id),
     hello: runtimeHello,
     sessionDirectory,
-    artifactTouchesFor: (owner): ArtifactTouchService => ({
-      recordTouch: (input) => mcpArtifactLibraryFor(owner).recordTouch(input),
-    }),
     kbPublish: kbPublishGate,
     toolApprovalsFor: deps.toolApprovalsFor,
     spendCalls: deps.spendCalls,

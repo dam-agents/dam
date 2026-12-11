@@ -1118,7 +1118,7 @@ describe("starter kits: onboarding turn", () => {
     );
     expect(prompt).toContain('Schedule "benchmark": disabled');
     expect(prompt).toContain("follow ONBOARDING.md");
-    expect(prompt).toContain("set_onboarding_checklist");
+    expect(prompt).toContain("dam kit onboarding checklist");
   });
 
   it("reports a suggested connection the user never granted as NOT connected", async () => {
@@ -1164,7 +1164,7 @@ describe("starter kits: onboarding turn", () => {
     );
     const prompt = await onboardingTaskAfterApply(h);
     expect(prompt).toContain("Every schedule on this agent is HELD");
-    expect(prompt).toContain("mark_onboarding_complete");
+    expect(prompt).toContain("dam kit onboarding complete");
     expect(h.calls.onboarded).toEqual([]);
 
     await h.service.markOnboarded("agent-1");
@@ -1172,14 +1172,14 @@ describe("starter kits: onboarding turn", () => {
     expect(h.calls.onboarded[0]!.at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
-  // TEST_SCENARIO: onboarding is released by the agent calling mark_onboarding_complete, and only the composed briefing asks it to. A kit whose onboarding is a bare harness command gets a mechanical trigger with nothing to read, so leaving it pending would hold every occurrence of its schedules for good, with nothing on screen to say why.
+  // TEST_SCENARIO: onboarding is released by the agent running `dam kit onboarding complete`, and only the composed briefing asks it to. A kit whose onboarding is a bare harness command gets a mechanical trigger with nothing to read, so leaving it pending would hold every occurrence of its schedules for good, with nothing on screen to say why.
   it("holds nothing for a kit whose turn cannot ask for the release", async () => {
     const h = makeHarness({
       ...LOADED,
       kit: kit({ onboarding: { command: "wiki-onboard" } }),
     });
     const prompt = await onboardingTaskAfterApply(h);
-    expect(prompt).not.toContain("mark_onboarding_complete");
+    expect(prompt).not.toContain("dam kit onboarding complete");
     expect(h.calls.onboarded.map((o) => o.id)).toEqual(["agent-1"]);
   });
 
@@ -1191,13 +1191,13 @@ describe("starter kits: onboarding turn", () => {
     expect(h.calls.woken).toEqual(["agent-1"]);
   });
 
-  // TEST_SCENARIO: onboarding pending says the agent has not reported itself set up; it is not a claim about schedules. A briefing kit that declares none — both knowledge kits are that shape — still gets the checklist tools and the Onboarding tag, and its briefing states what is true for it instead of naming a hold it has nothing to hold.
+  // TEST_SCENARIO: onboarding pending says the agent has not reported itself set up; it is not a claim about schedules. A briefing kit that declares none — both knowledge kits are that shape — still gets the checklist commands and the Onboarding tag, and its briefing states what is true for it instead of naming a hold it has nothing to hold.
   it("a kit whose apply created no schedules still onboards, without claiming a schedule hold", async () => {
     const h = makeHarness({ ...LOADED, kit: kit({ schedules: [] }) });
     const prompt = await onboardingTaskAfterApply(h);
     expect(prompt).toContain("follow ONBOARDING.md");
-    expect(prompt).toContain("set_onboarding_checklist");
-    expect(prompt).toContain("mark_onboarding_complete");
+    expect(prompt).toContain("dam kit onboarding checklist");
+    expect(prompt).toContain("dam kit onboarding complete");
     expect(prompt).not.toContain("Every schedule on this agent is HELD");
     expect(h.calls.onboarded).toEqual([]);
   });
