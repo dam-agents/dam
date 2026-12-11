@@ -38,7 +38,7 @@ A permission reads or manages one thing, written `thing:read` or `thing:manage`.
 Managing a thing includes reading it.
 Making and deleting a thing is managing what contains it.
 So `agents:manage` on an account makes, renames and deletes its Agents, and on an Agent its sub-agents.
-A few permissions are used only by a person signed in, such as making keys, naming editors or accepting the terms; no key ever holds them.
+A few permissions, such as making keys or naming editors, are used only by a person signed in; no key holds them.
 
 A role is a fixed set of permissions a principal has on a resource, from a relationship the platform stores:
 
@@ -60,7 +60,8 @@ The one thing an Agent makes is a sub-agent, and the service that makes it bound
 ### Share lists
 
 A name on a share list is `viewer` on what it shares: an Environment, all of an Agent's, or a restricted artifact.
-`viewer` only reads, and no API call asks it, so the gate's and share host's sign-ins open nothing on the API.
+No API call asks `viewer`, so the gate's and share host's sign-ins open nothing there.
+A live interactive page lets its viewer make the Agent act.
 
 ### Sub-agents
 

@@ -159,7 +159,7 @@ export const PERMISSIONS = permissionTable({
   "sessions:read": { about: "an Agent's sessions" },
   "shareLinks:read": {
     about:
-      "open an artifact at its share link as someone it is shared with, signed in on the share host",
+      "open an artifact at its share link as someone it is shared with, signed in on the share host; on a live interactive page, also send its Agent prompts and requests",
     signedInOnly: true,
   },
   "skillPublish:manage": { about: "publish a skill an Agent made" },

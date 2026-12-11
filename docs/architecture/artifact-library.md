@@ -46,6 +46,7 @@ The two that have a link share one URL on the share host, keyed by an unguessabl
   A channel message cannot carry a private artifact's in-app link, because the platform swaps that link for the share URL ([slack-guarantees](slack.md#guarantees)).
   The one exception is the owner's direct message with the publishing Agent in Slack, where the link opens behind the owner's sign-in.
 - **Restricted** opens the link to the owner and to the verified emails on a **Viewer Allowlist**, each a `viewer` of it ([access](access.md)).
+  On an interactive page, a viewer uses the live page as the owner does, and makes the Agent act.
   A visitor signs in on the share host, and the artifact renders when the verified email matches a listed one.
   Anyone else sees a no-access page that shows neither the title nor the owner.
 - **Public** opens the link to anyone, and the slug is the whole access control.

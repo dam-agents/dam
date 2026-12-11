@@ -67,9 +67,11 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * Agent makes it act with what the owner gave it, so naming an editor
  * trusts them with that.
  *
- * `viewer` reads one thing and changes nothing: it opens the Environment its
- * list names at its addresses, or reads the artifact its list names at its
- * share link. It is the one role given on an Environment or an artifact and
+ * `viewer` opens one thing: the Environment its list names at its
+ * addresses, or the artifact its list names at its share link. On an
+ * interactive page whose Agent is live, that viewer sends the Agent prompts
+ * and requests and writes the page's data, so naming them trusts them with
+ * what the Agent holds, as naming an editor does. It is the one role given on an Environment or an artifact and
  * never on an Agent or an account, so a list reaches nothing else of the
  * Agent. Its two permissions are asked only by the Environment gate and the
  * share host, each with its own sign-in, and by no API call. The owner, an
