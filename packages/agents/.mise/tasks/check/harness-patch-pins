@@ -24,7 +24,7 @@ const PINS = [
     file: "bob/rootfs/usr/local/lib/bob-acp-patch.mjs",
     constant: "BOB_VERSION",
     guidance:
-      'Run `mise run //packages/agents:test:bob-mcp-startup` with BOB_CLI naming the new Bob\'s dist/bob.js; see packages/agents/bob/README.md ("MCP startup" and "Compaction and cancel"), then update BOB_VERSION or drop the patch.',
+      'Run `mise run //packages/agents:test:bob-mcp-startup` and `mise run //packages/agents:test:bob-session-env` with BOB_CLI naming the new Bob\'s dist/bob.js; see packages/agents/bob/README.md ("MCP startup", "Compaction and cancel" and "Session id on commands"), then update BOB_VERSION or drop the patch.',
   },
   {
     name: "bob-mcp-file",
