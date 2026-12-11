@@ -425,7 +425,15 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       }
       /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's request to a host outside its organization, as its owner is shown it. A request the gateway decrypted and sent whole is not refused here: it goes on to wait for the owner, under a key of its whole content. One that cannot be shown whole, or was not decrypted, is refused at once. */
       const shown = matched?.outside
-        ? shownRequestOf({ method, host, port, path, headers, body })
+        ? shownRequestOf({
+            method,
+            host,
+            port,
+            path,
+            headers,
+            body,
+            decrypted: Boolean(tlsHost),
+          })
         : null;
       if (matched?.outside && shown?.kind !== "whole") {
         securityLog("warn", "egress.decision", {
@@ -436,7 +444,12 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           agentId: identity.agentId,
           target: host,
           decision: "deny",
-          reason: shown?.kind === "too-large" ? "not-shown-whole" : "outside",
+          reason:
+            shown?.kind === "too-large"
+              ? "not-shown-whole"
+              : shown?.kind === "stream"
+                ? "outside-stream"
+                : "outside",
           detail: { method, ...auditPath(path), basis: "outside", via },
         });
         return {
@@ -445,7 +458,9 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           response:
             shown?.kind === "too-large"
               ? notShownWholeRefusal(host)
-              : outsideRefusal(host),
+              : shown?.kind === "stream"
+                ? streamRefusal(host)
+                : outsideRefusal(host),
         };
       }
       const contentKey = shown?.kind === "whole" ? shown.key : undefined;
@@ -776,6 +791,17 @@ function releasedRefusal(host: string): DeniedResponse {
       [PLATFORM_REFUSAL_HEADER]: "egress",
     },
     body: `The wait for the owner's answer about ${host} was ended in Slack, so the egress gateway did not send this request. The request was not denied: it still waits for the agent's owner, and the person who asked can ask again once the owner allows it.`,
+  };
+}
+
+function streamRefusal(host: string): DeniedResponse {
+  return {
+    status: 403,
+    headers: {
+      "content-type": "text/plain",
+      [PLATFORM_REFUSAL_HEADER]: "egress",
+    },
+    body: `Blocked by the egress gateway, not the upstream: this agent is restricted, and ${host} is outside its organization. Its owner approves a request to such a host by reading all of it, and this request asks to change the connection's protocol (an upgrade, such as a WebSocket), so what would follow it cannot be shown. It was not sent.`,
   };
 }
 

@@ -66,13 +66,13 @@ func TestDecryptAny_FetchesItsCertificateOnDemand(t *testing.T) {
 	assert.Contains(t, clusters, "certificate_cluster")
 }
 
-// TEST_SCENARIO: the check on the chain reads the server name, so a Host header that names another host is refused, and the start of the body with a mark when there was more, so the check itself refuses an outside request it cannot show whole and a large upload to a host inside the organization still passes. The request then goes to the forward proxy over verified TLS.
+// TEST_SCENARIO: the check on the chain reads the server name, so a Host header that names another host is refused, and the start of the body with a mark when there was more, so the check itself refuses an outside request it cannot show whole and a large upload to a host inside the organization still passes. The check never sees a request's trailers, so the chain removes them all. The request then goes to the forward proxy over verified TLS.
 func TestDecryptAny_ChecksEachRequestWithItsBody(t *testing.T) {
 	doc := renderWithChoices(t, gatewayChoicesOf(restrictedAgent()))
 	hcm := filterChainNamed(t, doc, "terminate_any")["filters"].([]any)[0].(map[string]any)["typed_config"].(map[string]any)
 
 	filters := hcm["http_filters"].([]any)
-	require.Len(t, filters, 3)
+	require.Len(t, filters, 4)
 	extAuthz := filters[0].(map[string]any)
 	assert.Equal(t, "envoy.filters.http.ext_authz", extAuthz["name"])
 	cfg := extAuthz["typed_config"].(map[string]any)
@@ -83,7 +83,11 @@ func TestDecryptAny_ChecksEachRequestWithItsBody(t *testing.T) {
 		"allow_partial_message": true,
 		"pack_as_bytes":         true,
 	}, cfg["with_request_body"])
-	assert.Equal(t, "envoy.filters.http.dynamic_forward_proxy", filters[1].(map[string]any)["name"])
+	trailers := filters[1].(map[string]any)
+	assert.Equal(t, "envoy.filters.http.header_mutation", trailers["name"])
+	assert.Equal(t, []any{map[string]any{"remove_on_match": map[string]any{"key_matcher": map[string]any{"safe_regex": map[string]any{"regex": ".*"}}}}},
+		trailers["typed_config"].(map[string]any)["mutations"].(map[string]any)["request_trailers_mutations"])
+	assert.Equal(t, "envoy.filters.http.dynamic_forward_proxy", filters[2].(map[string]any)["name"])
 	route := hcm["route_config"].(map[string]any)["virtual_hosts"].([]any)[0].(map[string]any)["routes"].([]any)[0].(map[string]any)["route"].(map[string]any)
 	assert.Equal(t, "dynamic_forward_proxy_https", route["cluster"])
 }

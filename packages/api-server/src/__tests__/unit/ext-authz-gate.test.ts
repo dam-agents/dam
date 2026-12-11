@@ -1240,6 +1240,29 @@ describe("ext-authz gate", () => {
       expect(repo.inserts).toBe(3);
     });
 
+    // TEST_SCENARIO: one approval must never cover what its owner did not read. A request that asks for a protocol upgrade would be followed by a stream nobody is shown, and a request that did not come over the gateway's decrypting chain may carry a body the check never got, so both are refused at once and nothing waits.
+    it("refuses an upgrade, and a request that did not come decrypted", async () => {
+      const repo = makeFakeRepo();
+      const request = post("name=Ada");
+      const upgrade = await gateOver(repo).gateRequest({
+        ...request,
+        method: "GET",
+        headers: { ...request.headers, Upgrade: "websocket" },
+      });
+      const { tlsHost: _tlsHost, ...plain } = request;
+      const undecrypted = await gateOver(repo).gateRequest(plain);
+
+      expect(upgrade).toMatchObject({ verdict: "refuse", basis: "outside" });
+      expect(
+        typeof upgrade === "object" ? upgrade.response.body : "",
+      ).toContain("an upgrade, such as a WebSocket");
+      expect(undecrypted).toMatchObject({
+        verdict: "refuse",
+        basis: "outside",
+      });
+      expect(repo.inserts).toBe(0);
+    });
+
     // TEST_SCENARIO: a body the gateway sent in part cannot be shown whole, and an answer to it would cover bytes nobody read, so the request is refused at once with a body that says so and nothing waits.
     it("refuses a request whose body cannot be shown whole", async () => {
       const repo = makeFakeRepo();

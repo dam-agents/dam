@@ -10,9 +10,10 @@ const GATEWAY_HEADER = /^(:|x-envoy-|x-forwarded-proto$|x-request-id$)/;
 export type ShownRequest =
   | { kind: "whole"; key: string; content: EgressRequestContent }
   | { kind: "too-large" }
+  | { kind: "stream" }
   | { kind: "unseen" };
 
-// UNIT_BOUNDARY_DESCRIPTION: a request as its owner is shown it before answering, or why it cannot be shown. `whole` carries every header the agent sent and the whole body, with a key that is a digest of all of it and of the method and address, so two requests share a key only when they are the same request. `too-large` is a request whose body the gateway sent in part, or declared and did not send: an answer to it would cover bytes nobody read. `unseen` is a request the gateway did not decrypt, of which only the host is known.
+// UNIT_BOUNDARY_DESCRIPTION: a request as its owner is shown it before answering, or why it cannot be shown. `whole` carries every header the agent sent and the whole body, with a key that is a digest of all of it and of the method and address, so two requests share a key only when they are the same request. `too-large` is a request whose body the gateway sent in part, or declared and did not send: an answer to it would cover bytes nobody read. `stream` is a request that asks to change the connection's protocol, such as a WebSocket: what follows it is no request, and no approval would cover it. `unseen` is a request the gateway did not decrypt, or one that came over a chain that hands the check no body, so what it carries is not known.
 export function shownRequestOf(input: {
   method: string;
   host: string;
@@ -20,9 +21,19 @@ export function shownRequestOf(input: {
   path: string;
   headers: Readonly<Record<string, string>> | undefined;
   body: GatewayBody | undefined;
+  decrypted: boolean;
 }): ShownRequest {
-  if (!input.headers || input.method === "*" || input.method === "CONNECT")
+  if (
+    !input.decrypted ||
+    !input.headers ||
+    input.method === "*" ||
+    input.method === "CONNECT"
+  )
     return { kind: "unseen" };
+  if (
+    Object.keys(input.headers).some((name) => name.toLowerCase() === "upgrade")
+  )
+    return { kind: "stream" };
   if (input.body?.sent === false && input.body.declared)
     return { kind: "too-large" };
   if (input.body?.sent && input.body.partial) return { kind: "too-large" };

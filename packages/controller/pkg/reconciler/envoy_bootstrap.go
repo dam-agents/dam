@@ -1091,7 +1091,7 @@ func buildDecryptAnyChain(p bootstrapParams) ev {
 	hcm := ev{
 		"@type":           "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
 		"stat_prefix":     p.named("terminate_any"),
-		"http_filters":    []any{extAuthz, dynamicForwardProxyHTTPFilter(p), routerHTTPFilter()},
+		"http_filters":    []any{extAuthz, noRequestTrailersHTTPFilter(), dynamicForwardProxyHTTPFilter(p), routerHTTPFilter()},
 		"upgrade_configs": []any{ev{"upgrade_type": "websocket"}},
 		"route_config": ev{
 			"name": "forward_any",
@@ -1431,6 +1431,21 @@ func dynamicForwardProxyHTTPFilter(p bootstrapParams) ev {
 		"typed_config": ev{
 			"@type":            "type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig",
 			"dns_cache_config": p.dnsCacheConfig(),
+		},
+	}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: removes every trailer of a request. The check sees a request's headers and body and never its trailers, so a trailer would leave unseen with a request its owner allowed.
+func noRequestTrailersHTTPFilter() ev {
+	return ev{
+		"name": "envoy.filters.http.header_mutation",
+		"typed_config": ev{
+			"@type": "type.googleapis.com/envoy.extensions.filters.http.header_mutation.v3.HeaderMutation",
+			"mutations": ev{
+				"request_trailers_mutations": []any{
+					ev{"remove_on_match": ev{"key_matcher": ev{"safe_regex": ev{"regex": ".*"}}}},
+				},
+			},
 		},
 	}
 }
