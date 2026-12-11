@@ -5,7 +5,7 @@ import { mockTemplateId } from "../config.js";
 import { test } from "../fixtures.js";
 import type { Persona } from "../people.js";
 import { nightly } from "../schedules.js";
-import { exited, idOf, onThePlatform } from "../scripted.js";
+import { exited, idOf, onThePlatform, unreachable } from "../scripted.js";
 
 const { Given, When, Then } = createBdd(test);
 
@@ -109,13 +109,14 @@ Then(
     ),
 );
 
-/* UNIT_BOUNDARY_DESCRIPTION: the agent's command ran and the platform refused it, whichever way: as forbidden, or as not found where the agent holds no role at all. Each Example's next step checks that nothing changed. */
+/* UNIT_BOUNDARY_DESCRIPTION: the agent's command reached the platform and the platform refused it, whichever way: as forbidden, or as not found where the agent holds no role at all. Each Example's next step checks that nothing changed. */
 Then(
   "the platform refuses {string}",
   async ({ driver, person, world }, agent: string) => {
     const owner = await person(world.agent(agent).owner);
     await driver.chat.expectAnswer(owner, agent, exited);
     await driver.chat.expectAnswerWithout(owner, agent, `${exited} 0`);
+    await driver.chat.expectAnswerWithout(owner, agent, unreachable);
   },
 );
 
