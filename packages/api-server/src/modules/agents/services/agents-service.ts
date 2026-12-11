@@ -1694,7 +1694,11 @@ export function createAgentsService(deps: {
       const mine = (
         await Promise.all(
           owned.map(async (agent) => {
-            const infra = { id: agent.id, owner: deps.owner };
+            const infra = {
+              id: agent.id,
+              owner: deps.owner,
+              restricted: agent.restricted,
+            };
             const parentId = parents.get(agent.id);
             const parent =
               parentId !== undefined && listed.has(parentId)
@@ -1732,8 +1736,9 @@ export function createAgentsService(deps: {
     },
 
     async accessToNewAgent(id) {
+      const made = await deps.repo.get(id);
       const access = await accessOf(
-        { id, owner: deps.owner },
+        { id, owner: deps.owner, restricted: made?.restricted },
         { editors: [], actsAsOwner: false },
         null,
       );
