@@ -41,7 +41,7 @@ A file named in `COPILOT_PROVIDERS_CONFIG` wins over the variables.
 A terminal starts on the session's model, or on the first listed model when the router does not list the session's model, since Copilot does not start on a model that no provider lists.
 
 The router lists the models once its catalog is there.
-While it lists none, the script writes no file, and the variables start Copilot on the one model in `COPILOT_MODEL`.
+While it lists none, the script writes no file and says so on stderr, and the variables start Copilot on the one model in `COPILOT_MODEL`.
 The runtime puts the first model of the default provider there (`defaultModelEnv` in the [manifest](rootfs/app/runtime-manifest.yaml)).
 When the catalog's models change, the runtime starts a new Copilot process, which reads the new list.
 With no provider granted, the scripts name a model that does not exist, and the router refuses the first call with its reason.

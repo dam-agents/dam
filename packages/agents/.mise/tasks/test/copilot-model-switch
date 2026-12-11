@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { acpClient, chatStream } from "../../../test-lib/acp-client.mjs";
 
-// TEST_OVERVIEW: copilot-router.sh runs against a fake Model Router. Its env must name a providers file that lists every model the router serves Copilot under one provider, start a terminal on the session's model, and fall back to the single-model variables while the router lists nothing. With COPILOT_CLI naming the real Copilot, `copilot --acp` started the way harness-chat starts it must take every listed model as the session's model, rendered as the manifest's sessionModel renders it, and send each call to the router under the model's own name, in a new session and in one loaded again. Copilot 1.0.115 refused every model but the one its process started with when only the variables named a provider (#7570). The repository does not vendor Copilot, so COPILOT_VERSION is the version this test last passed on, and check:harness-patch-pins fails when the image pins another.
+// TEST_OVERVIEW: copilot-router.sh runs against a fake Model Router. Its env must name a providers file that lists every model the router serves Copilot under one provider, start a terminal on the session's model, and fall back to the single-model variables while the router lists nothing. With COPILOT_CLI naming the real Copilot, `copilot --acp` started the way harness-chat starts it must take every listed model as the session's model, rendered as the manifest's sessionModel renders it, and send each call to the router under the model's own name, in a new session and in one loaded again. The helper runs asynchronously, since the fake router answers its listing on the test's own event loop. Copilot 1.0.115 refused every model but the one its process started with when only the variables named a provider (#7570). The repository does not vendor Copilot, so COPILOT_VERSION is the version this test last passed on, and check:harness-patch-pins fails when the image pins another.
 const COPILOT_VERSION = "1.0.115";
 
 const helper = fileURLToPath(new URL("../../../copilot/rootfs/usr/local/lib/copilot-router.sh", import.meta.url));
@@ -51,8 +51,10 @@ const root = mkdtempSync(join(tmpdir(), "copilot-model-switch-"));
 const scratch = join(root, "tmp");
 mkdirSync(scratch);
 const baseEnv = { PATH: process.env.PATH, HOME: root, TMPDIR: scratch, NO_PROXY: "127.0.0.1,localhost", PLATFORM_MODEL_ROUTER_URL: routerUrl, COPILOT_PROVIDER_API_KEY: "platform:conn:router" };
-// Asynchronous, since the fake router answers the helper's listing on this event loop.
-const envAfter = async (env) => JSON.parse((await promisify(execFile)("/bin/sh", ["-c", `. "${helper}"; exec "${process.execPath}" -p "JSON.stringify(process.env)"`], { env: { ...baseEnv, ...env }, cwd: root, encoding: "utf8" })).stdout);
+const envAfter = async (env) => {
+  const { stdout, stderr } = await promisify(execFile)("/bin/sh", ["-c", `. "${helper}"; exec "${process.execPath}" -p "JSON.stringify(process.env)"`], { env: { ...baseEnv, ...env }, cwd: root, encoding: "utf8" });
+  return { ...JSON.parse(stdout), stderr };
+};
 
 try {
   // TEST_SCENARIO: The router lists two models; the env names a file with one provider, "platform", pointed at the router with its placeholder key and harness marker, that lists both, and a terminal starts on the session's model as Copilot names it.
@@ -63,6 +65,7 @@ try {
   assert.deepEqual(file.providers, [{ name: "platform", type: "openai", wireApi: "completions", baseUrl: `${routerUrl}/v1`, apiKey: "platform:conn:router", headers: { "X-Platform-Harness": "copilot" } }]);
   assert.deepEqual(file.models, [{ id: CLAUDE, provider: "platform" }, { id: GPT, provider: "platform" }]);
   assert.equal(env.COPILOT_MODEL, render(GPT));
+  assert.equal(env.stderr, "");
   assert.equal(`platform/${GPT}`, render(GPT), "the manifest's valuePrefix names the file's provider");
 
   // TEST_SCENARIO: A terminal's file also names its session to the router, and one whose model the router does not list starts on the first listed model, since Copilot refuses to start on a model no provider lists.
@@ -80,6 +83,7 @@ try {
     assert.equal(fallback.COPILOT_MODEL, GPT);
     assert.equal(fallback.COPILOT_PROVIDER_BASE_URL, `${routerUrl}/v1`);
     assert.equal(readdirSync(scratch).length, before);
+    assert.match(fallback.stderr, /listed no model/);
   }
   listing = { status: 200, models: [CLAUDE, GPT] };
   console.log("copilot-model-switch: the launch helper lists the router's models in a providers file, and falls back while it lists none");

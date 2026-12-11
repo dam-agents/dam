@@ -42,8 +42,9 @@ if [ -n "$copilot_providers" ] && curl -fsS --max-time 20 -H "X-Platform-Harness
   COPILOT_MODEL="$(jq -r --arg m "$COPILOT_MODEL" \
     '[.models[].id] | (if any(.[]; . == $m) then $m else .[0] end) | "platform/" + .' "$copilot_providers")"
   export COPILOT_PROVIDERS_CONFIG
-elif [ -n "$copilot_providers" ]; then
-  rm -f "$copilot_providers"
+else
+  [ -z "$copilot_providers" ] || rm -f "$copilot_providers"
+  echo "copilot-router: the model router listed no model; Copilot starts on $COPILOT_MODEL alone" >&2
 fi
 unset copilot_providers
 # "true" also trusts the working directory; the pod is the boundary, and
