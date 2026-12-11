@@ -119,6 +119,7 @@ A record that does not exist, one the caller has no role on, and records of two 
 The [Public Agent Page](public-agent-page.md) is outside these rules: it shows an Agent its owner put in a channel, and nothing else.
 A role that lacks the permission, or a key whose scopes do not name it, is answered **forbidden**, with a sentence naming the permission.
 So is a rename or delete by a caller that sees the Agent but has no role on what holds it.
+So is a call that opens the network of a [Restricted Agent](restricted-agents.md): nobody holds that permission there.
 **Not found** would read as "already deleted" to a caller that sees the Agent.
 
 ### The audit trail

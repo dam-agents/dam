@@ -55,12 +55,20 @@ export const egressRulesRouter = t.router({
     permission: "egressRules:manage",
     input: egressRuleCreateInputSchema,
     agent: (input) => agentRef(input.agentId),
+    opens: {
+      permission: "egressAllowances:manage",
+      when: (input) => input.verdict === "allow",
+    },
   }).mutation(({ ctx, input }) => ctx.egressRules.create(input)),
 
   update: onAgent({
     permission: "egressRules:manage",
     input: egressRuleUpdateInputSchema,
     agent: (input) => ruleTarget(input.id),
+    opens: {
+      permission: "egressAllowances:manage",
+      when: (input) => input.verdict !== "deny",
+    },
   }).mutation(({ ctx, input }) => ctx.egressRules.update(input)),
 
   revoke: onAgent({
@@ -73,6 +81,10 @@ export const egressRulesRouter = t.router({
     permission: "egressRules:manage",
     input: egressRuleApplyPresetInputSchema,
     agent: (input) => agentRef(input.agentId),
+    opens: {
+      permission: "egressAllowances:manage",
+      when: (input) => input.preset !== "none",
+    },
   }).mutation(({ ctx, input }) =>
     ctx.egressRules.applyPreset(input.agentId, input.preset),
   ),

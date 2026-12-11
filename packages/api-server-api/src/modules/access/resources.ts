@@ -36,7 +36,7 @@ export interface AccountResource {
   owner: string;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: an Agent, with the account above it, its parent when it is a sub-agent, the verified emails on its Editor List, and whether it acts as its owner on this install: it holds the platform Connection with the owner's own key. Such an Agent is never shared, so its Editor List makes nobody its editor. */
+/* UNIT_BOUNDARY_DESCRIPTION: an Agent, with the account above it, its parent when it is a sub-agent, the verified emails on its Editor List, whether it acts as its owner on this install, and whether it is a Restricted Agent. One that acts as its owner holds the platform Connection with the owner's own key: such an Agent is never shared, so its Editor List makes nobody its editor. The restricted mark is the constraint the decision reads from the resource. */
 export interface AgentResource {
   kind: "agent";
   id: string;
@@ -44,6 +44,7 @@ export interface AgentResource {
   parent: string | null;
   editors: readonly string[];
   actsAsOwner: boolean;
+  restricted: boolean;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: an Environment, under the Agent it belongs to, with who its lists name: the verified emails and the Agent ids on its own list and on its Agent's list for all of its Environments, as one union. */

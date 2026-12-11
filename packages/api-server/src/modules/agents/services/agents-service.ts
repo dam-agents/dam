@@ -1575,7 +1575,11 @@ export function createAgentsService(deps: {
 
   /* UNIT_BOUNDARY_DESCRIPTION: what the viewer is shown of their access to one Agent: the role they hold on it and every permission the one access decision allows them for a call that names it. Only a viewer allowed to read the Agent is shown it; an editor also reads who owns it and who else edits it, and an Agent reading itself reads no one's email, since whoever makes it act can use its key. */
   async function accessOf(
-    infra: { id: string; owner?: string | undefined },
+    infra: {
+      id: string;
+      owner?: string | undefined;
+      restricted?: boolean | undefined;
+    },
     sharing: { editors: string[]; actsAsOwner: boolean },
     parent: ParentFacts | null,
   ): Promise<AgentAccess | null> {
@@ -1985,6 +1989,7 @@ export function createAgentsService(deps: {
         (await deps.repo.get(launcher))?.spec.webSearchControl === true
       )
         spec.webSearchControl = true;
+      if (input.restricted) spec.webSearchControl = true;
 
       const providerConnectionId = input.providerConnectionId;
       /* UNIT_BOUNDARY_DESCRIPTION: a create that names its provider, or the model it starts on, chose for itself, so the default for new agents decides only where it names that same provider and the create names no model; a sub-agent's inherited provider is the platform's choice, not its caller's, and keeps the rule it had. */

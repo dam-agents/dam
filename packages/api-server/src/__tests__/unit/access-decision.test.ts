@@ -42,6 +42,7 @@ const agentIn = (
   parent,
   editors,
   actsAsOwner,
+  restricted: false,
 });
 const builder = agentIn("builder", null, ["ben@example.test"]);
 const actingBuilder = agentIn("builder", null, ["ben@example.test"], true);
@@ -389,6 +390,48 @@ describe("the access decision", () => {
         builder,
       ),
     ).toMatchObject({ allowed: false, denial: { reason: "scopeLacks" } });
+  });
+
+  // TEST_SCENARIO: a Restricted Agent carries a constraint that no role lifts. The permission that opens an Agent's network is held by nobody on it, its owner included, signed in or by key, while the owner still holds the permission that only takes away, so a deny rule is added and removed there. On an Agent that is not restricted the owner holds both.
+  it("gives nobody the opening permission on a Restricted Agent", () => {
+    const vault: AgentResource = { ...builder, id: "vault", restricted: true };
+    for (const owner of [
+      signedIn(user("ada")),
+      userKey(user("ada"), ["egressAllowances:manage", "egressRules:manage"]),
+    ]) {
+      expect(authorize(owner, "egressAllowances:manage", vault)).toMatchObject({
+        allowed: false,
+        denial: { reason: "restricted" },
+      });
+      expect(authorize(owner, "egressRules:manage", vault)).toMatchObject({
+        allowed: true,
+      });
+      expect(
+        authorize(owner, "egressAllowances:manage", builder),
+      ).toMatchObject({ allowed: true });
+    }
+  });
+
+  // TEST_SCENARIO: the constraint only takes away, and it is read after the roles: whoever holds no right on a Restricted Agent is told so, not that the Agent is restricted, so the refusal shows nothing the caller could not see before.
+  it("tells a caller with no right there its own reason first", () => {
+    const vault: AgentResource = { ...builder, id: "vault", restricted: true };
+    expect(
+      authorize(
+        signedIn(user("ben", { email: "ben@example.test" })),
+        "egressAllowances:manage",
+        vault,
+      ),
+    ).toMatchObject({ allowed: false, denial: { reason: "roleLacks" } });
+    expect(
+      authorize(signedIn(user("kim")), "egressAllowances:manage", vault),
+    ).toMatchObject({ allowed: false, denial: { reason: "noRole" } });
+  });
+
+  // TEST_SCENARIO: the permissions that open are a closed list, so a new one is added here by a person who read what it lets an Agent reach.
+  it("marks one permission as opening", () => {
+    expect(ALL_PERMISSIONS.filter((p) => PERMISSIONS[p].opens)).toEqual([
+      "egressAllowances:manage",
+    ]);
   });
 });
 

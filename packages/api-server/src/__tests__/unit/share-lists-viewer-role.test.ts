@@ -118,6 +118,7 @@ const agentOf = (
   parent,
   editors,
   actsAsOwner,
+  restricted: false,
 });
 
 /* UNIT_BOUNDARY_DESCRIPTION: Ada's Agents: `lead`, `builder` that owns the Environment `pr-1` (on its own, or as a sub-agent of `lead`), with Ben on its Editor List, its sub-agent `tester`, and `scratch`; and Kim's Agent `kims`. */

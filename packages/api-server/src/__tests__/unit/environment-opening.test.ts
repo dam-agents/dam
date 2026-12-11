@@ -15,6 +15,7 @@ const owning = {
   parent: null,
   editors: ["ben@example.test"],
   actsAsOwner: false,
+  restricted: false,
 };
 const none = async () => [];
 const environmentOf = createEnvironmentResources({

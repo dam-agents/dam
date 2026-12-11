@@ -1,10 +1,10 @@
 # Restricted Agents
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
 A **Restricted Agent** is an Agent that carries the restricted mark.
 The mark stands for a constraint on where the Agent's data can go.
-Today the mark is a mock: nothing is enforced yet.
+Today the constraint closes one thing: nobody widens the Agent's network.
 
 ## How it works
 
@@ -17,6 +17,25 @@ Only the create can set the mark.
 No later call sets or clears it, and an Agent that exists cannot become restricted.
 
 Everyone who can open the Agent sees the mark beside its name in its chat, in its settings and in the left nav.
+
+### Nobody widens its network
+
+One permission of the [access](access.md) model opens an Agent's network: it covers everything an Agent reaches without asking.
+The owner holds it on an ordinary Agent.
+On a Restricted Agent no role holds it, the owner included, signed in or by key.
+The calls that need it are:
+
+- an allow rule, written or changed;
+- a preset other than none;
+- an answer to an approval that is remembered, for a path, for a host or for every sub-agent;
+- turning web search control off;
+- a web search rule that allows.
+
+A call that opens for some inputs only, such as a new rule, needs it for those inputs.
+The permission for the network rules themselves stays with the owner.
+So the owner adds and removes a deny rule on a Restricted Agent, and answers one approval at a time.
+The constraint is read after the roles, so a caller with no right on the Agent is told that, as before.
+A Restricted Agent is made with web search control on.
 
 ### Who is offered one
 
@@ -32,11 +51,15 @@ A person's choice of a Restricted Agent in the create menu is recorded as the sa
 
 - Only the calls that make an Agent take the mark.
 - The mark of an Agent never changes.
+- No API call widens the network of a Restricted Agent, whoever makes it.
+- The constraint never allows a call that the roles or the key's scopes deny.
 - The web UI offers a Restricted Agent only to a person with the feature on.
 
 ## Known limits
 
-- Nothing is enforced on a Restricted Agent yet.
+- A Restricted Agent still gets the trusted public hosts when it is made, and its requests to other hosts wait as an ordinary Agent's do.
+- An answer given in Slack does not pass the access decision, so a remembered answer there is not refused yet.
+- The web UI still shows the rule and approval controls that the decision refuses; the web search controls follow it.
 - The mark does not pass to the Agents, schedules or Apps a Restricted Agent starts.
 
 ## Related
