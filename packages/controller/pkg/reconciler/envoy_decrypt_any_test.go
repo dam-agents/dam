@@ -78,6 +78,7 @@ func TestDecryptAny_ChecksEachRequestWithItsBody(t *testing.T) {
 	cfg := extAuthz["typed_config"].(map[string]any)
 	assert.Equal(t, true, cfg["include_tls_session"])
 	assert.Equal(t, false, cfg["failure_mode_allow"])
+	assert.Equal(t, true, cfg["encode_raw_headers"])
 	assert.Equal(t, map[string]any{
 		"max_request_bytes":     float64(64 << 10),
 		"allow_partial_message": true,

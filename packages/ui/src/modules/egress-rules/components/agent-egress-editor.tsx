@@ -92,8 +92,9 @@ function InsideHostsNote({ hosts }: { hosts: readonly string[] }) {
     >
       <p className="text-foreground">
         This agent is restricted. It reaches hosts {RESTRICTED_AGENT_INSIDE} and
-        the hosts of its connections, and nothing else. You can deny a host, but
-        nobody can allow one.
+        the hosts of its connections. A request to any other host waits for your
+        approval, one request at a time. You can deny a host, but nobody can
+        allow one.
       </p>
       {hosts.length === 0 ? (
         <p className="mt-2 text-muted-foreground">

@@ -38,10 +38,14 @@ export function createCertificateIssuer(deps: {
       const names = namesOf.get(agentId) ?? new Set<string>();
       if (!names.has(name) && names.size >= deps.maxNamesPerAgent)
         return { ok: false, reason: "too-many-names" };
-      const certificate = await deps.authority.sign(name);
-      if (certificate === null) return { ok: false, reason: "no-authority" };
+      const held = names.has(name);
       names.add(name);
       namesOf.set(agentId, names);
+      const certificate = await deps.authority.sign(name);
+      if (certificate === null) {
+        if (!held) names.delete(name);
+        return { ok: false, reason: "no-authority" };
+      }
       return { ok: true, certificate };
     },
   };

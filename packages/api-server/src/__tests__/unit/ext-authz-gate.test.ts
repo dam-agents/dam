@@ -1194,9 +1194,11 @@ describe("ext-authz gate", () => {
       method: "POST",
       path: "/api",
       tlsHost: "pastebin.com",
+      whole: { readable: true },
       headers: {
         ":authority": "pastebin.com",
         "x-request-id": "r-1",
+        "x-envoy-note": "kept",
         "X-Note": note,
       },
       body: {
@@ -1206,7 +1208,7 @@ describe("ext-authz gate", () => {
       },
     });
 
-    // TEST_SCENARIO: the owner approves such a request by reading it, so a request the gateway decrypted waits with every header the agent sent and its whole body, under a key of all of it. The headers the gateway added are left out. A second request that differs in one header or one byte of the body is another request and waits on its own, so an answer never covers content its owner did not read.
+    // TEST_SCENARIO: the owner approves such a request by reading it, so a request the gateway decrypted waits with every header the agent sent and its whole body, under a key of all of it. The names the gateway writes itself are left out, and any other header is shown, also one that looks like the gateway's. A second request that differs in one header or one byte of the body is another request and waits on its own, so an answer never covers content its owner did not read.
     it("waits with what it carries, and a different request waits on its own", async () => {
       const repo = makeFakeRepo();
       const gate = gateOver(repo);
@@ -1224,7 +1226,10 @@ describe("ext-authz gate", () => {
         method: "POST",
         path: "/api",
         content: {
-          headers: [["x-note", "hello"]],
+          headers: [
+            ["x-envoy-note", "kept"],
+            ["x-note", "hello"],
+          ],
           body: { text: "name=Ada" },
           bodyBytes: 8,
         },
@@ -1240,8 +1245,8 @@ describe("ext-authz gate", () => {
       expect(repo.inserts).toBe(3);
     });
 
-    // TEST_SCENARIO: one approval must never cover what its owner did not read. A request that asks for a protocol upgrade would be followed by a stream nobody is shown, and a request that did not come over the gateway's decrypting chain may carry a body the check never got, so both are refused at once and nothing waits.
-    it("refuses an upgrade, and a request that did not come decrypted", async () => {
+    // TEST_SCENARIO: one approval must never cover what its owner did not read. A request that asks for a protocol upgrade would be followed by a stream nobody is shown. A request that did not come over the chain that hands over the whole request may carry a body the check never got. A header value that is not text, or a path the gateway would cut a prefix from, is not what a person would be shown. A body that fills the gateway's buffer may be the start of a longer one. Each is refused at once and nothing waits.
+    it("refuses what it cannot show as it is sent", async () => {
       const repo = makeFakeRepo();
       const request = post("name=Ada");
       const upgrade = await gateOver(repo).gateRequest({
@@ -1249,17 +1254,23 @@ describe("ext-authz gate", () => {
         method: "GET",
         headers: { ...request.headers, Upgrade: "websocket" },
       });
-      const { tlsHost: _tlsHost, ...plain } = request;
+      const { whole: _whole, ...plain } = request;
       const undecrypted = await gateOver(repo).gateRequest(plain);
+      const unreadable = await gateOver(repo).gateRequest({
+        ...request,
+        whole: { readable: false },
+      });
+      const full = await gateOver(repo).gateRequest({
+        ...request,
+        body: { ...request.body, bytes: new Uint8Array(64 << 10) },
+      });
 
       expect(upgrade).toMatchObject({ verdict: "refuse", basis: "outside" });
       expect(
         typeof upgrade === "object" ? upgrade.response.body : "",
       ).toContain("an upgrade, such as a WebSocket");
-      expect(undecrypted).toMatchObject({
-        verdict: "refuse",
-        basis: "outside",
-      });
+      for (const refused of [undecrypted, unreadable, full])
+        expect(refused).toMatchObject({ verdict: "refuse", basis: "outside" });
       expect(repo.inserts).toBe(0);
     });
 

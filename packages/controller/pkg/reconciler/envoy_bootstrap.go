@@ -1077,12 +1077,14 @@ const decryptAnyHandshakeTimeout = "15s"
 // UNIT_BOUNDARY_DESCRIPTION: the most of a request's body the decrypt-any chain sends to the egress check. A person approves an outside request by reading it whole, so the check gets the start of the body and is told when there was more; it then refuses an outside request it cannot show whole, with its own message, and still lets a larger upload to a host inside the organization through. Sending a part, where the other body checks refuse, is safe here because the check never allows an outside request on a part.
 const decryptAnyBodyLimitBytes = 64 << 10
 
-// UNIT_BOUNDARY_DESCRIPTION: the header Envoy adds for the check when it sent a body in part. It is the gateway's note to the check, so the upstream never gets it.
-const decryptAnyPartialBodyHeader = "x-envoy-auth-partial-body"
+// UNIT_BOUNDARY_DESCRIPTION: the headers the gateway writes itself before the check, which the check therefore does not show to the owner. The chain removes them from the request it sends on, so a value the agent wrote under one of these names never reaches the upstream.
+var decryptAnyGatewayHeaders = []any{"x-envoy-auth-partial-body", "x-request-id", "x-forwarded-proto"}
 
 // UNIT_BOUNDARY_DESCRIPTION: the chain of a Restricted Agent's gateway for every host no other chain names. It terminates TLS with a certificate for the server name the agent asked for, which the gateway fetches from the api-server the first time that name is seen, and then checks and forwards each request like any other terminating chain: the check gets the server name, so a Host header that names another host is refused, and the upstream is dialled over TLS and verified. Envoy takes the on-demand certificate selector only with both kinds of session resumption off.
 func buildDecryptAnyChain(p bootstrapParams) ev {
 	extAuthz := withServerName(extAuthzHTTPFilter(p))
+	// UNIT_BOUNDARY_DESCRIPTION: the check gets every header line as the agent sent it, bytes that are not text included. The api-server takes this as the mark of a chain that hands over the whole request, and holds a request for its owner only with it.
+	extAuthz["typed_config"].(ev)["encode_raw_headers"] = true
 	extAuthz["typed_config"].(ev)["with_request_body"] = ev{
 		"max_request_bytes":     decryptAnyBodyLimitBytes,
 		"allow_partial_message": true,
@@ -1100,7 +1102,7 @@ func buildDecryptAnyChain(p bootstrapParams) ev {
 					"name":                      "default",
 					"domains":                   []any{"*"},
 					"routes":                    []any{ev{"match": ev{"prefix": "/"}, "route": ev{"cluster": "dynamic_forward_proxy_https", "timeout": "0s"}}},
-					"request_headers_to_remove": append(chainHeadersToRemove(p), decryptAnyPartialBodyHeader),
+					"request_headers_to_remove": append(chainHeadersToRemove(p), decryptAnyGatewayHeaders...),
 				},
 			},
 		},

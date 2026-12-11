@@ -220,6 +220,13 @@ function auditVerdict(
   });
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: whether a request waits with its content, so that its owner read that one request: no answer to it is remembered, whoever asks and whatever they hold.
+function answersOneRequest(row: PendingApprovalRow): boolean {
+  return (
+    row.payload.kind === "ext_authz" && row.payload.contentKey !== undefined
+  );
+}
+
 export function createApprovalsService(
   deps: CreateApprovalsServiceDeps,
 ): ApprovalsService {
@@ -267,7 +274,8 @@ export function createApprovalsService(
       if (!row || row.status === "resolved") return NOT_ACTIONABLE;
       if (
         row.payload.kind === "mcp_tool_call" ||
-        row.payload.kind === "slack_post"
+        row.payload.kind === "slack_post" ||
+        answersOneRequest(row)
       )
         return NOT_ACTIONABLE;
       if (row.payload.kind === "web_search") {
@@ -297,7 +305,8 @@ export function createApprovalsService(
       if (!row || row.status === "resolved") return NOT_ACTIONABLE;
       if (
         row.payload.kind === "web_search" ||
-        row.payload.kind === "mcp_tool_call"
+        row.payload.kind === "mcp_tool_call" ||
+        answersOneRequest(row)
       )
         return NOT_ACTIONABLE;
       if (

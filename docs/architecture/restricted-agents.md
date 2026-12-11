@@ -71,8 +71,8 @@ The same request sent again while the first waits joins it.
 The content is kept only while the approval waits, and it is never logged.
 Such a request is placed on no Slack card, which shows no content: it waits in the web UI.
 
-A request whose body is over 64 KiB cannot be shown whole, so the check refuses it at once and says so.
-A request the gateway did not decrypt is refused the same way, and so is one sent without TLS.
+A body of 64 KiB or more cannot be shown whole, so the check refuses the request at once and says so.
+A request the gateway did not decrypt is refused the same way, and so is one sent without TLS, or with a header value that is not text.
 A request that asks to change the connection's protocol, such as a WebSocket, is refused too: what follows it is no request, and no approval would cover it.
 A request nobody can answer, such as a scheduled run's, is refused.
 
@@ -98,7 +98,7 @@ The gateway keeps its request open, and the api-server sends a fresh certificate
 
 An ordinary gateway decrypts only the hosts of the Agent's Connections and passes every other host through by its server name.
 A Restricted Agent's gateway has no pass-through: it terminates TLS for any host, with a certificate it fetches the first time the agent names that host.
-So the egress check reads the method, address and headers of every request, and the first 64 KiB of its body with a mark when there was more.
+So the egress check reads the method, address and every header line of each request, and the first 64 KiB of its body with a mark when there was more.
 The check gets the TLS server name too, and refuses a request whose Host header names another host.
 The gateway removes request trailers, which the check never sees.
 The gateway dials the upstream over TLS and verifies it against the install's trusted roots.
@@ -134,11 +134,11 @@ A person's choice of a Restricted Agent in the create menu is recorded as the sa
 
 ## Known limits
 
-- Software that pins a server's certificate, or ignores the sandbox's trusted roots, cannot connect through a Restricted Agent's gateway.
-- A sub-agent of a Restricted Agent keeps a pass-through gateway: its outside requests are refused by server name, with a failed handshake and no reason.
+- Software that pins a server's certificate, or ignores the sandbox's trusted roots, cannot connect through this gateway.
+- A sub-agent of a Restricted Agent keeps a pass-through gateway: its outside requests fail at the handshake, with no reason.
 - A model provider's host is reached only through a Connection, since the trusted public hosts are not given.
 - The mark does not pass to the Agents, schedules or Apps a Restricted Agent starts; only its network constraint does.
-- A Restricted Agent made before this constraint keeps its stored trusted rules, which are no longer read.
+- A Restricted Agent made before this constraint keeps stored trusted rules, no longer read.
 
 ## Related
 

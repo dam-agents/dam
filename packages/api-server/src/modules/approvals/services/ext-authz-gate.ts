@@ -72,6 +72,8 @@ interface ExtAuthzGateInput {
   body?: GatewayBody;
   /* UNIT_BOUNDARY_DESCRIPTION: the request's headers as the gateway sent them, when it decrypted the request. Read only to show a held request of a Restricted Agent to its owner, and never logged. */
   headers?: Readonly<Record<string, string>>;
+  /* UNIT_BOUNDARY_DESCRIPTION: set by a check that came over a chain which hands over the whole request: every header line as the agent sent it, and the body. Only a Restricted Agent's chain does. `readable` is false when a header value is not text, or when the gateway's address step would read a prefix off the path, so that what a person would be shown is not what the upstream gets. */
+  whole?: { readable: boolean };
   /* UNIT_BOUNDARY_DESCRIPTION: the Connection the gateway's address step says the request names. The gateway removes the marker the agent sent and writes its own, so the agent cannot choose it freely: it can only name a Connection in the request itself. */
   connectionId?: string | null;
   /* UNIT_BOUNDARY_DESCRIPTION: the server name of the request's TLS session, which a chain that checks bodies sends. It names the chain that carries the request, whatever Host header the agent wrote. */
@@ -158,6 +160,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       modelCall,
       body,
       headers,
+      whole,
       connectionId,
       tlsHost,
       signal,
@@ -432,7 +435,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             path,
             headers,
             body,
-            decrypted: Boolean(tlsHost),
+            decrypted: Boolean(tlsHost) && whole?.readable === true,
           })
         : null;
       if (matched?.outside && shown?.kind !== "whole") {
@@ -495,7 +498,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           : matched.verdict;
       }
 
-      if (toolCallApproved)
+      if (toolCallApproved && !matched?.outside)
         return (await releasedConnectionGone()) ? unheldConnection() : "allow";
 
       const attendee = identity.agentId;
@@ -812,7 +815,7 @@ function notShownWholeRefusal(host: string): DeniedResponse {
       "content-type": "text/plain",
       [PLATFORM_REFUSAL_HEADER]: "egress",
     },
-    body: `Blocked by the egress gateway, not the upstream: this agent is restricted, and ${host} is outside its organization. Its owner approves such a request by reading all of it, and this request's body is larger than 64 KiB, so it cannot be shown whole. It was not sent. Send less in one request.`,
+    body: `Blocked by the egress gateway, not the upstream: this agent is restricted, and ${host} is outside its organization. Its owner approves such a request by reading all of it, and this request's body is 64 KiB or more, so it cannot be shown whole. It was not sent. Send less in one request.`,
   };
 }
 

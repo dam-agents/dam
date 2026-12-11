@@ -4,8 +4,12 @@ import type { GatewayBody } from "./check-body.js";
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
-/* UNIT_BOUNDARY_DESCRIPTION: the headers the gateway adds on the way to the check, which the agent did not send and the upstream does not get from the agent. */
-const GATEWAY_HEADER = /^(:|x-envoy-|x-forwarded-proto$|x-request-id$)/;
+/* UNIT_BOUNDARY_DESCRIPTION: the names the gateway writes itself on the way to the check. The gateway removes these three headers from the request it sends on, so a value the agent wrote under one of them never leaves. Every other header is shown. */
+const GATEWAY_HEADER =
+  /^(:|x-envoy-auth-partial-body$|x-forwarded-proto$|x-request-id$)/;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the most of a body the gateway hands to the check. A body of this size may be the start of a longer one, so it is not shown as whole. */
+const BODY_LIMIT_BYTES = 64 << 10;
 
 export type ShownRequest =
   | { kind: "whole"; key: string; content: EgressRequestContent }
@@ -38,6 +42,7 @@ export function shownRequestOf(input: {
     return { kind: "too-large" };
   if (input.body?.sent && input.body.partial) return { kind: "too-large" };
   const bytes = input.body?.sent ? input.body.bytes : new Uint8Array();
+  if (bytes.length >= BODY_LIMIT_BYTES) return { kind: "too-large" };
   const headers = Object.entries(input.headers)
     .filter(([name]) => !GATEWAY_HEADER.test(name.toLowerCase()))
     .map(([name, value]): [string, string] => [name.toLowerCase(), value])
