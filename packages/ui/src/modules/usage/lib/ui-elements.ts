@@ -60,6 +60,8 @@ export const FIXED_TESTID_PREFIXES = [
   "egress-preset-",
   "github-app-perm-",
   "people-row-",
+  "platform-key-group-",
+  "platform-key-switch-",
   "section-add-",
   "security-check-level-",
   "share-visibility-",
