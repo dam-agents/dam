@@ -10,9 +10,12 @@ const CHART_NAME = "platform";
 
 const helmName = (name: string) => name.slice(0, 63).replace(/-$/, "");
 
-/* UNIT_BOUNDARY_DESCRIPTION: the chart's `platform.fullname` for the release (helm/templates/_helpers.tpl): a release name that contains the chart's name is used as it is, any other is `<release>-platform`, cut to 63 characters with one trailing "-" trimmed. The default release `platform` gives `platform`, so its Postgres pod is `platform-postgres-0`. */
-const releaseFullname = (release: string = RELEASE): string =>
-  helmName(release.includes(CHART_NAME) ? release : `${release}-${CHART_NAME}`);
+const releaseFullname = (): string =>
+  helmName(RELEASE.includes(CHART_NAME) ? RELEASE : `${RELEASE}-${CHART_NAME}`);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the name the chart gives one of the release's objects, `<fullname>-<component>` as its helpers do (helm/templates/_helpers.tpl), each cut to 63 characters with one trailing "-" trimmed. `platform.fullname` uses a release name that contains the chart's name as it is, and makes any other `<release>-platform`, so the default release `platform` gives `platform-postgres`, `platform-apiserver` and `platform-sentry`. */
+export const releaseObject = (component: string): string =>
+  helmName(`${releaseFullname()}-${component}`);
 
 export function kubeconfig(): string {
   if (process.env.KUBECONFIG) return process.env.KUBECONFIG;

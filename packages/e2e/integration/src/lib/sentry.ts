@@ -7,9 +7,9 @@ import {
   AGENT_NS,
   kubectl,
   kubectlLarge,
-  RELEASE,
   RELEASE_NS,
   psql,
+  releaseObject,
 } from "./cluster.js";
 import { baseUrl } from "../config.js";
 
@@ -64,7 +64,7 @@ export const prompts = {
 
 export const email = "alice.mayer@company.com";
 
-const sentryName = `${RELEASE}-sentry`;
+const sentryName = releaseObject("sentry");
 
 function gh(...args: string[]): string {
   return execFileSync("gh", args, {
@@ -157,7 +157,7 @@ export function refusals(sinceMs: number, agent: string): Refusal[] {
     "-n",
     RELEASE_NS,
     "logs",
-    `deploy/${RELEASE}-apiserver`,
+    `deploy/${releaseObject("apiserver")}`,
     "-c",
     "apiserver",
     `--since=${since}`,
@@ -222,7 +222,7 @@ export function sentrySql(query: string): string {
     "-n",
     RELEASE_NS,
     "exec",
-    `statefulset/${sentryName}-postgres`,
+    `statefulset/${releaseObject("sentry-postgres")}`,
     "-c",
     "postgres",
     "--",
