@@ -329,8 +329,8 @@ describe("Environments in the Artifacts list", () => {
     expect(visibleEnvironments([], { agentId: null, term: "" })).toEqual([]);
   });
 
-  // TEST_SCENARIO: #6318 AC-1 — an Environment kept with no expiry says in its row that it is kept, where a dated one shows the days it has left.
-  it("says a row kept with no expiry is kept", () => {
+  // TEST_SCENARIO: #6318 AC-1 — an Environment kept with no expiry says in its row that it is Published, where a dated one says Preview and the days it has left.
+  it("says a row with no expiry is Published, and a dated one a Preview", () => {
     const kept = environment("kept", "agent-dev", { expiresAt: null });
     const rows = [
       ...renderGroup([demo, kept]).querySelectorAll(
@@ -883,8 +883,8 @@ describe("the agent's page", () => {
 });
 
 describe("an Environment's expiry", () => {
-  // TEST_SCENARIO: #6318 AC-1 — the owner opens an Environment's delete-after control and picks "Keep until deleted"; the text then says it is kept, not deleted on a date, and Save asks for no expiry, where before the control could only move the date.
-  it("offers Keep until deleted, says what it does, and saves no expiry", () => {
+  // TEST_SCENARIO: #6318 AC-1 — the owner opens an Environment's delete-after control and picks "Publish — keep until deleted"; the text then says it is kept, not deleted on a date, and Save asks for no expiry, where before the control could only move the date.
+  it("offers Publish, says what it does, and saves no expiry", () => {
     state.extended = [];
     const doc = mount(
       createElement(EnvironmentExpiryDialog, {
@@ -917,8 +917,8 @@ describe("an Environment's expiry", () => {
     expect(state.extended).toEqual([{ id: demo.id, expiresAt: "never" }]);
   });
 
-  // TEST_SCENARIO: an Environment already kept with no expiry opens on "Keep until deleted", with no current date to keep, and a date the owner picks gives it an expiry again.
-  it("opens a kept one on Keep until deleted, and gives it a date again", () => {
+  // TEST_SCENARIO: an Environment already kept with no expiry opens on "Publish — keep until deleted", with no current date to keep, and a date the owner picks gives it an expiry again.
+  it("opens a Published one on Publish, and gives it a date again", () => {
     state.extended = [];
     const doc = mount(
       createElement(EnvironmentExpiryDialog, {

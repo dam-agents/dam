@@ -32,7 +32,7 @@ const EXPIRY_DAYS = [1, 7, ENVIRONMENT_EXPIRY_MAX_DAYS];
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The delete-after control of an artifact, for an
- * Environment: "Keep until deleted" keeps it until someone deletes it, as a
+ * Environment: "Publish — keep until deleted" keeps it until someone deletes it, as a
  * server people rely on needs, and the install cuts a later date to its
  * maximum. Its text says what the choice in the field does. The agent may
  * change it too, and the last change wins.
