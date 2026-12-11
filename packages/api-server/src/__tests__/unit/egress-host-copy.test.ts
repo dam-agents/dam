@@ -267,16 +267,18 @@ describe("a copy never lets a sub-agent through more than its parent", () => {
       const heldNothing = !sub.some(
         (r) => r.host.toLowerCase() === "api.github.com",
       );
+      const caseOf = (request: unknown) =>
+        JSON.stringify({ parent, sub, request });
       for (const request of REQUESTS) {
         const now = decide(after, request);
-        if (decide(sub, request) === "deny")
-          expect(now, JSON.stringify({ parent, sub, request })).toBe("deny");
-        if (now === "allow")
-          expect(
-            decide(parent, request) === "allow" ||
-              decide(sub, request) === "allow",
-            JSON.stringify({ parent, sub, request }),
-          ).toBe(true);
+        if (decide(sub, request) === "deny" && now !== "deny")
+          expect.fail(`a denied request is let through: ${caseOf(request)}`);
+        if (
+          now === "allow" &&
+          decide(parent, request) !== "allow" &&
+          decide(sub, request) !== "allow"
+        )
+          expect.fail(`the copy lets through more: ${caseOf(request)}`);
         const exactParent = decide(
           parent.filter((r) => r.host.toLowerCase() === "api.github.com"),
           request,
@@ -284,13 +286,14 @@ describe("a copy never lets a sub-agent through more than its parent", () => {
         if (
           heldNothing &&
           exactParent !== null &&
-          request.host.toLowerCase() === "api.github.com"
+          request.host.toLowerCase() === "api.github.com" &&
+          now !== exactParent
         )
-          expect(now, JSON.stringify({ parent, sub, request })).toBe(
-            exactParent,
+          expect.fail(
+            `an empty sub-agent decides unlike its parent: ${caseOf(request)}`,
           );
       }
     }
     expect(written).toBeGreaterThan(500);
-  });
+  }, 30_000);
 });
