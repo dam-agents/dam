@@ -178,7 +178,7 @@ export function buildScopeCommand(
     )
     .option(
       "--all-switches-on",
-      "with --agent, on the platform's own connection: turn every switch on, so the key may do everything an agent may, now and as that grows",
+      "with --agent, on the platform's own connection: turn every switch there is on",
     )
     .option(
       "--server <url>",
@@ -245,8 +245,8 @@ export function buildScopeCommand(
         "its sub-agents; the security log names the agent. --as-owner gives it your\n" +
         "access and revokes its key. As itself, the command lists the switches of its\n" +
         "key: --switch-off and --switch-on change the ones you name and keep the rest,\n" +
-        "and --all-switches-on turns them all on. Reading is always on. A switch added\n" +
-        "after you chose is marked new and stays off until you turn it on. Only you can\n" +
+        "and --all-switches-on turns them all on. Reading is always on. A new grant has\n" +
+        "every switch; a switch added later stays off until you turn it on. Only you can\n" +
         "set this, signed in with `dam auth login`: an API key, and so an agent, is refused.\n",
     )
     .action(async (ref: string, opts: ScopeOpts) => {

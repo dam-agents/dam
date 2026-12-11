@@ -1,5 +1,5 @@
 {
-  "id": "acb466ea-b2d3-4bc8-890d-cf8a3f01a260",
+  "id": "e6a2fcc7-771c-4374-bf48-15f39a27476f",
   "prevId": "870a4e87-923b-475a-8efb-1a0692fd5e12",
   "version": "7",
   "dialect": "postgresql",
@@ -1532,13 +1532,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
-        },
-        "narrowed": {
-          "name": "narrowed",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         }
       },
       "indexes": {
@@ -1579,13 +1572,9 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "api_keys_holds_roles_stores_no_list": {
-          "name": "api_keys_holds_roles_stores_no_list",
-          "value": "NOT \"api_keys\".\"holds_roles\" OR (\"api_keys\".\"agent_id\" IS NOT NULL AND (\"api_keys\".\"narrowed\" OR (cardinality(\"api_keys\".\"scopes\") = 0 AND coalesce(cardinality(\"api_keys\".\"sub_agent_scopes\"), 0) = 0)))"
-        },
-        "api_keys_narrowed_holds_roles": {
-          "name": "api_keys_narrowed_holds_roles",
-          "value": "NOT \"api_keys\".\"narrowed\" OR \"api_keys\".\"holds_roles\""
+        "api_keys_holds_roles_names_agent": {
+          "name": "api_keys_holds_roles_names_agent",
+          "value": "NOT \"api_keys\".\"holds_roles\" OR \"api_keys\".\"agent_id\" IS NOT NULL"
         }
       },
       "isRLSEnabled": false

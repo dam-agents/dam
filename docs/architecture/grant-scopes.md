@@ -60,20 +60,20 @@ The platform issues this key when the scope is set.
 The owner sees it among their API keys, as a key that acts as the Agent, and can revoke it there.
 Clearing the scope, revoking the grant, or deleting the Agent or the Connection revokes it.
 
-### Narrowing the Agent's key
+### The switches of the Agent's key
 
-The owner narrows that key on the grant: in the Agent's Connections in the web app, or with `dam connection scope <connection> --agent <agent> --switch-off <switch>`.
+The grant lists what the owner grants that key, as one list of switches, the way an OAuth grant lists its scopes.
 A switch turns on one permission of the `agent` or `parentAgent` role, in plain words: five on the Agent itself and eight on its sub-agents.
 Every permission of the two roles that changes something has a switch; reading has none and is always on.
+The owner changes the list in the Agent's Connections in the web app, or with `dam connection scope <connection> --agent <agent> --switch-off <switch>`.
 In the web app the sub-agent switches are greyed out while "Create and delete sub-agents" is off.
 
-The grant keeps the narrowing: the permissions of the switches turned on, and of those turned off.
-The key keeps a copy of those turned on, under the same id and token, so the gateway changes nothing.
-On each call it holds them, the read of each switch turned off, and everything of its roles no switch covers.
-A grant with every switch on is not narrowed, and its key grows with the roles.
-A narrowed grant keeps its lists when a role grows: a new switch shows as new and stays off until the owner turns it on.
-The service refuses a narrowing that names anything but a switch's permission.
-Narrowing a key decides every open machine link again, as revoking one does.
+A new grant lists every switch there is.
+A switch added to the platform later is in no grant until its owner ticks it.
+The key stores the permissions of the listed switches, under the same id and token, so a change leaves the gateway as it is.
+On each call it holds those and every read of its two roles, and nothing else.
+The service refuses a list that names anything but a switch.
+A change of the list decides every open machine link again, as revoking a key does.
 
 ### GitHub
 
@@ -84,7 +84,7 @@ Its derived credential is a token GitHub makes for that scope ([github-connectio
 
 A [sub-agent](sub-agents.md), an [App](apps.md) included, that takes a Connection from its parent takes the parent's scope with it.
 It gets a derived credential of its own, never the parent's.
-On the DAM Connection a sub-agent always acts as itself, also when its parent acts as its owner, and its key is never narrowed by its parent's narrowing.
+On the DAM Connection a sub-agent always acts as itself, also when its parent acts as its owner, and its new grant lists every switch, whatever its parent's lists.
 Owner access never passes to a sub-agent, and the owner cannot give it to one.
 Its scoped grant is written with its credential before the sub-agent itself, so the sub-agent never holds the Connection's own, and its gateway is built once.
 
@@ -100,7 +100,7 @@ A later change of the parent's scope does not reach it.
 - Only the platform issues a grant's derived key, and it belongs to that Agent alone.
 - A key never sets or clears a scope.
 - An Agent's own key acts only inside the `agent` role on itself and the `parentAgent` role on its sub-agents.
-- A narrowed key never holds a switch its owner turned off, nor one added after the owner chose.
+- An Agent's own key never holds a switch its grant does not list.
 - An Agent with Agent Editors never acts as its owner.
 - A sub-agent never gets more than its parent's scope, never the parent's credential, and never its owner's access to the platform.
 

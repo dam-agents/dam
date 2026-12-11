@@ -12,7 +12,6 @@ import {
   DialogHeader,
   Modal,
 } from "@/components/modal";
-import { Badge } from "@/components/ui/badge";
 import { Callout } from "@/components/ui/callout";
 import { ToggleRow } from "@/components/ui/toggle-row";
 
@@ -20,7 +19,6 @@ import { getBrand } from "../../../brand.js";
 import { useSetGrantScope } from "../api/mutations.js";
 import { mutationMessage } from "../lib/mutation-message.js";
 import {
-  newSwitchesIn,
   scopeOfSwitches,
   subAgentSwitchesLocked,
   switchesOnIn,
@@ -35,7 +33,7 @@ interface Props {
   onClose: () => void;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the dialog where the owner switches what one Agent's own key may do on the platform: five switches on the Agent itself and eight on its sub-agents, in plain words, each within what an Agent may ever do. Reading is always on and has no switch. The sub-agent switches are greyed out while the Agent may not make sub-agents. A switch the owner has not seen yet is marked new and starts off. Every switch on narrows nothing, so the key grows with what an Agent may do. Save changes this Agent's key only, and it keeps the same key.
+// UNIT_BOUNDARY_DESCRIPTION: the dialog where the owner grants what one Agent's own key may do on the platform, as an app's permissions are granted: five switches on the Agent itself and eight on its sub-agents, in plain words, each within what an Agent may ever do. Reading is always on and has no switch. The sub-agent switches are greyed out while the Agent may not make sub-agents. A switch added after the owner chose shows unticked. Save stores the one list of switches ticked, for this Agent's key only, and it keeps the same key.
 export function GrantPlatformKeyDialog({
   agent,
   connection,
@@ -43,7 +41,6 @@ export function GrantPlatformKeyDialog({
   onClose,
 }: Props) {
   const [on, setOn] = useState(() => switchesOnIn(scope));
-  const fresh = newSwitchesIn(scope);
   const save = useSetGrantScope();
   const saveError = mutationMessage(
     save.error,
@@ -73,20 +70,7 @@ export function GrantPlatformKeyDialog({
   const row = (s: KeySwitch, disabled: boolean) => (
     <div key={s.id} data-testid={`platform-key-switch-${s.id}`}>
       <ToggleRow
-        title={
-          <span className="inline-flex items-center gap-2">
-            {s.label}
-            {fresh.has(s.id) && (
-              <Badge
-                variant="muted"
-                data-testid={`platform-key-switch-new-${s.id}`}
-              >
-                New
-              </Badge>
-            )}
-          </span>
-        }
-        label={s.label}
+        title={s.label}
         checked={on.has(s.id)}
         onCheckedChange={(next) => turn(s.id, next)}
         disabled={disabled || save.isPending}

@@ -1,17 +1,11 @@
 import {
+  ALL_KEY_SWITCH_IDS,
   KEY_SWITCHES,
-  keyNarrowingOf,
-  keySwitchIsNew,
-  keySwitchIsOn,
+  platformOwnScope,
   type ConnectionView,
   type GrantScope,
   type KeySwitch,
 } from "api-server-api";
-
-const OWN_SCOPE = {
-  kind: "platform",
-  reach: "own",
-} as const satisfies GrantScope;
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
@@ -24,7 +18,7 @@ import { readAgentGrants } from "./resolve-agent-connections.js";
 
 export type PlatformAccessChange = "as-itself" | "as-owner";
 
-/* UNIT_BOUNDARY_DESCRIPTION: the switches of the Agent's own key a command turns on and off, by id, and whether it turns every one on again. */
+/* UNIT_BOUNDARY_DESCRIPTION: the switches of the Agent's own key a command grants and takes away, by id, and whether it grants every one. */
 export interface KeySwitchChange {
   on: readonly string[];
   off: readonly string[];
@@ -40,7 +34,7 @@ export const NO_SWITCH_CHANGE: KeySwitchChange = {
 export const changesSwitches = (change: KeySwitchChange): boolean =>
   change.allOn || change.on.length > 0 || change.off.length > 0;
 
-const SWITCH_IDS = KEY_SWITCHES.map((s) => s.id);
+const SWITCH_IDS = ALL_KEY_SWITCH_IDS;
 
 /* UNIT_BOUNDARY_DESCRIPTION: why a switch change cannot be sent: an id no switch has, or one turned both on and off. Null when it can. */
 export function refuseSwitchChange(change: KeySwitchChange): string | null {
@@ -57,44 +51,40 @@ export function refuseSwitchChange(change: KeySwitchChange): string | null {
   return null;
 }
 
-const narrowingOf = (scope: GrantScope | null) =>
-  scope?.kind === "platform" ? scope.narrowed : undefined;
+/* UNIT_BOUNDARY_DESCRIPTION: the switches a grant gives the Agent's key, by id: every one for a grant of an Agent that acts as its owner, since a change makes it act as itself with a new grant. */
+const grantedIn = (scope: GrantScope | null): Set<string> =>
+  new Set(scope?.kind === "platform" ? scope.switches : SWITCH_IDS);
 
-/* UNIT_BOUNDARY_DESCRIPTION: the scope a switch change leaves the grant with, from what it holds now: an Agent that acts as its owner starts from every switch on. Every switch on narrows nothing, so the key grows with what an Agent may do. */
+/* UNIT_BOUNDARY_DESCRIPTION: the scope a switch change leaves the grant with: the one list of switches granted, from what it gives now, in the table's order. */
 export function scopeAfterSwitches(
   current: GrantScope | null,
   change: KeySwitchChange,
 ): GrantScope {
-  const on = new Set(
-    change.allOn
-      ? SWITCH_IDS
-      : KEY_SWITCHES.filter((s) => keySwitchIsOn(narrowingOf(current), s)).map(
-          (s) => s.id,
-        ),
-  );
+  const on = change.allOn ? new Set(SWITCH_IDS) : grantedIn(current);
   for (const id of change.on) on.add(id);
   for (const id of change.off) on.delete(id);
-  return SWITCH_IDS.every((id) => on.has(id))
-    ? OWN_SCOPE
-    : { ...OWN_SCOPE, narrowed: keyNarrowingOf(on) };
+  return {
+    ...platformOwnScope(),
+    switches: SWITCH_IDS.filter((id) => on.has(id)),
+  };
 }
 
 function describe(agent: string, scope: GrantScope | null): string {
   if (scope === null)
     return `${agent} acts as you: it can do on the platform whatever you can`;
-  const narrowing = narrowingOf(scope);
-  const off = KEY_SWITCHES.filter((s) => !keySwitchIsOn(narrowing, s)).length;
+  const granted = grantedIn(scope);
+  const off = KEY_SWITCHES.filter((s) => !granted.has(s.id)).length;
   return off === 0
-    ? `${agent} acts as itself, with a key of its own: it may do everything an agent may on itself and its sub-agents`
+    ? `${agent} acts as itself, with a key of its own: every switch is on`
     : `${agent} acts as itself, with a key of its own: ${off} of ${KEY_SWITCHES.length} switches are off`;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: one line per switch of the key, grouped by where it acts: on or off, marked new where the owner chose before it was offered. Reading is always on and has no line. */
+/* UNIT_BOUNDARY_DESCRIPTION: one line per switch of the key, grouped by where it acts, on where the grant lists it. Reading is always on and has no line. */
 function switchLines(scope: GrantScope): string {
-  const narrowing = narrowingOf(scope);
+  const granted = grantedIn(scope);
   const width = Math.max(...SWITCH_IDS.map((id) => id.length));
   const line = (s: KeySwitch) =>
-    `    ${keySwitchIsOn(narrowing, s) ? "on " : "off"}  ${s.id.padEnd(width)}  ${s.label}${keySwitchIsNew(narrowing, s) ? " (new)" : ""}\n`;
+    `    ${granted.has(s.id) ? "on " : "off"}  ${s.id.padEnd(width)}  ${s.label}\n`;
   const side = (title: string, which: KeySwitch["side"]) =>
     `  ${title}\n${KEY_SWITCHES.filter((s) => s.side === which)
       .map(line)
@@ -106,7 +96,7 @@ function switchLines(scope: GrantScope): string {
   );
 }
 
-/** UNIT_BOUNDARY_DESCRIPTION: shows or sets one Agent's own scope on the platform Connection it holds: whether it calls the platform as itself, with an API key of its own, or as its owner, with the Connection's own key; and, as itself, which switches of its key are on. A switch change keeps every switch it does not name, and makes an Agent that acts as its owner act as itself. The server lets only a signed-in owner set it, so the same command run by an Agent is refused there. */
+/** UNIT_BOUNDARY_DESCRIPTION: shows or sets one Agent's own scope on the platform Connection it holds: whether it calls the platform as itself, with an API key of its own, or as its owner, with the Connection's own key; and, as itself, which switches of its key are on. A switch change keeps every switch it does not name, and makes an Agent that acts as its owner act as itself, starting from every switch. The server lets only a signed-in owner set it, so the same command run by an Agent is refused there. */
 export async function scopeGrantPlatformAccess(deps: {
   createAgentService: (host: string) => AgentService;
   trpc: TrpcClient;
@@ -145,7 +135,7 @@ export async function scopeGrantPlatformAccess(deps: {
     const sent = switching
       ? scopeAfterSwitches(current, deps.switches)
       : change === "as-itself"
-        ? (current ?? OWN_SCOPE)
+        ? (current ?? platformOwnScope())
         : null;
     const res = await trpcCall(async () => {
       await trpc.connections.setGrantScope.mutate({

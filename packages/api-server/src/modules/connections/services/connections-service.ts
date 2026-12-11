@@ -44,10 +44,10 @@ import {
   type GrantScope,
   type GrantToolAccess,
   type HarnessCatalog,
-  type KeyNarrowing,
   type ProviderPresetType,
   type ToolMode,
-  refuseKeyNarrowing,
+  platformOwnScope,
+  refuseKeySwitches,
 } from "api-server-api";
 import type { SecretStore } from "../../secret-store/index.js";
 import type { ConnectionsRepository } from "../infrastructure/connections-repository.js";
@@ -2202,7 +2202,7 @@ export function createConnectionsService(deps: {
     }
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the scopes a child carries on the grants it takes from its parent: each scope of the parent's, and its own scope on the DAM Connection whichever way the parent holds it. An Agent that acts as its owner on the platform therefore never passes that on: its child acts as itself, with a key of its own. The owner's narrowing of the parent's key does not pass on either: it says what the parent may do, and the child's key is the child's, narrowed on its own grant. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the scopes a child carries on the grants it takes from its parent: each scope of the parent's, and its own scope on the DAM Connection whichever way the parent holds it. An Agent that acts as its owner on the platform therefore never passes that on: its child acts as itself, with a key of its own. The switches the owner granted the parent's key do not pass on either: they say what the parent may do, and the child's grant, like every new grant, starts with every switch. */
   async function scopesForChild(
     parentGrants: readonly { connectionId: string; scope: GrantScope | null }[],
   ): Promise<Map<string, GrantScope>> {
@@ -2373,12 +2373,12 @@ export function createConnectionsService(deps: {
 
   /* UNIT_BOUNDARY_DESCRIPTION: removes the Connection that drives this install, once every key it names and every key still queued under it is revoked — the delete and a rotation of one Connection take the same lock, so neither acts on a key the other replaced. A revocation that fails removes nothing, so no live key is left behind a row that is gone. */
   /* UNIT_BOUNDARY_DESCRIPTION: the derived credential of the platform Connection made for one Agent: an API key that belongs to the Agent, in a Secret of its own, recorded with the Connection. Made once and found again on the next call, under the lock the Connection's key rotation takes, so a rotation and an opt-in never write the record over each other. The key is queued in the ledger before anything else, so a failure between issuing it and recording it costs a key the sweep revokes, never a live key nobody names. */
-  /* UNIT_BOUNDARY_DESCRIPTION: the Agent's own key of the platform Connection, issued when it is missing, and narrowed to the owner's narrowing, or holding its roles again with none. A key issued here is narrowed before any grant names it, so it never reaches more than the grant says. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent's own key of the platform Connection, issued when it is missing, and given the switches its grant lists. A key is issued with no switch and given its switches before any grant names it, so it never reaches more than the grant says. */
   async function ensureAgentDerived(
     connectionId: string,
     agentId: string,
     forNewAgent = false,
-    narrowing: KeyNarrowing | null = null,
+    switches: readonly string[] = [],
   ): Promise<string> {
     const damKey = deps.damKey;
     if (!damKey) {
@@ -2398,7 +2398,7 @@ export function createConnectionsService(deps: {
       const existing = (conn.auth.derived ?? []).find((d) => d.key === key);
       if (existing) {
         const keyId = existing.inputs.apiKeyId;
-        if (keyId) await damKey.narrow(keyId, narrowing);
+        if (keyId) await damKey.grantSwitches(keyId, switches);
         return key;
       }
       const issued = forNewAgent
@@ -2415,13 +2415,11 @@ export function createConnectionsService(deps: {
           code: "INTERNAL_SERVER_ERROR",
           message: `The agent's key could not be recorded, so nothing was changed: try again in a moment.`,
         });
-      if (narrowing !== null) {
-        try {
-          await damKey.narrow(issued.id, narrowing);
-        } catch (err) {
-          await settleQueuedDamKey(issued.id);
-          throw withoutKeyMaterial(err, issued.plaintext);
-        }
+      try {
+        await damKey.grantSwitches(issued.id, switches);
+      } catch (err) {
+        await settleQueuedDamKey(issued.id);
+        throw withoutKeyMaterial(err, issued.plaintext);
       }
       const ref = deps.secretStore.mintRef({
         owner: deps.ownerId,
@@ -2608,7 +2606,7 @@ export function createConnectionsService(deps: {
         conn.id,
         agentId,
         false,
-        keyNarrowingOfScope(scope),
+        keySwitchesOfScope(scope),
       );
       await deps.repo.setGrantScope(conn.id, agentId, scope, key);
       await fanOutToAgents(
@@ -2635,12 +2633,10 @@ export function createConnectionsService(deps: {
 
   /* UNIT_BOUNDARY_DESCRIPTION: refuses a scope on a Connection that has none to give one Agent: the platform's own Connection, a GitHub sign-in and an App installation have one. */
   function assertScopable(conn: Connection, scope?: GrantScope | null): void {
-    const narrowingRefused =
-      scope?.kind === "platform" && scope.narrowed
-        ? refuseKeyNarrowing(scope.narrowed)
-        : null;
-    if (narrowingRefused !== null)
-      throw new TRPCError({ code: "BAD_REQUEST", message: narrowingRefused });
+    const switchesRefused =
+      scope?.kind === "platform" ? refuseKeySwitches(scope.switches) : null;
+    if (switchesRefused !== null)
+      throw new TRPCError({ code: "BAD_REQUEST", message: switchesRefused });
     const kind =
       isDamConnection(conn.templateId) && conn.parentId === undefined
         ? "platform"
@@ -2691,7 +2687,7 @@ export function createConnectionsService(deps: {
       conn.id,
       agentId,
       forNewAgent,
-      keyNarrowingOfScope(scope),
+      keySwitchesOfScope(scope),
     );
   }
 
@@ -4864,11 +4860,11 @@ function unscopedOf(
   return new Set(grants.filter((g) => !g.scope).map((g) => g.connectionId));
 }
 
-const PLATFORM_OWN_SCOPE: GrantScope = { kind: "platform", reach: "own" };
+const PLATFORM_OWN_SCOPE: GrantScope = platformOwnScope();
 
-/* UNIT_BOUNDARY_DESCRIPTION: the owner's narrowing of the Agent's own key a scope carries, or null where it narrows nothing. */
-function keyNarrowingOfScope(scope: GrantScope | null): KeyNarrowing | null {
-  return scope?.kind === "platform" ? (scope.narrowed ?? null) : null;
+/* UNIT_BOUNDARY_DESCRIPTION: the switches a scope grants the Agent's own key of the platform Connection, by id: none for any other scope. */
+function keySwitchesOfScope(scope: GrantScope | null): readonly string[] {
+  return scope?.kind === "platform" ? scope.switches : [];
 }
 
 function sameScope(a: GrantScope | null, b: GrantScope | null): boolean {

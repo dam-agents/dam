@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import {
   accountOfUser,
   PLATFORM_AGENT_KEY_SCOPES,
+  platformKeyScopes,
   type Authenticated,
   type MachineLinksService,
 } from "api-server-api";
@@ -729,13 +730,12 @@ describe("a key read by its id", () => {
     revokedAt: null,
     revokedReason: null,
     holdsRoles: true,
-    narrowed: false,
     ...change,
   });
   const read = (found: ApiKeyRow | null) =>
     createLiveApiKeyById(async () => found)("key-1");
 
-  // TEST_SCENARIO: a live key reads as authentication reads it: the Agent it was made for, in its owner's account, with the lists the platform's key holds.
+  // TEST_SCENARIO: a live key reads as authentication reads it: the Agent it was made for, in its owner's account, with the lists the platform's key holds: here no switch, so its roles' reads.
   it("reads a live key as authentication does", async () => {
     await expect(read(row())).resolves.toEqual({
       id: "key-1",
@@ -743,7 +743,7 @@ describe("a key read by its id", () => {
       holder: {
         kind: "agent",
         agentId: PARENT,
-        scopes: PLATFORM_AGENT_KEY_SCOPES,
+        scopes: platformKeyScopes({ itself: [], subAgents: [] }),
       },
     });
   });

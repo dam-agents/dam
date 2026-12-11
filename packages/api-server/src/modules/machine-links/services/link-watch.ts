@@ -17,7 +17,7 @@ export interface LinkWatchDeps {
   close: (runner: RunnerEndpoint, ids: readonly string[]) => Promise<number>;
   /* UNIT_BOUNDARY_DESCRIPTION: the access decision's answer for one open link now. It answers false when it cannot tell. */
   stillAllowed: (link: OpenLink) => Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: calls back whenever an API key is revoked or narrowed, until the returned function is called. */
+  /* UNIT_BOUNDARY_DESCRIPTION: calls back whenever an API key is revoked or its switches change, until the returned function is called. */
   keyRevoked: (onRevoked: () => void) => () => void;
   stepDeadlineMs?: number;
 }

@@ -1,7 +1,6 @@
 import {
   isPermission,
-  narrowedKeyScopes,
-  PLATFORM_AGENT_KEY_SCOPES,
+  platformKeyScopes,
   type AgentKeyScopes,
   type Permission,
 } from "api-server-api";
@@ -45,20 +44,17 @@ export function permissionsOfStoredNames(
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The two lists an Agent's key holds. The key the
- * platform issues, marked `holdsRoles`, holds its roles' own lists, read from
- * the role table now, so a role that grows grows it. Narrowed by its owner,
- * it holds of its roles' switches only those its lists name, and everything
- * no switch covers, reading included, also read now. Any other Agent's key
- * holds what it stores. The one reader of all three, for authentication and
- * for the owner's list alike.
+ * platform issues, marked `holdsRoles`, stores the permissions of the
+ * switches its grant gives and holds those with every read of its roles,
+ * read from the role table now. Any other Agent's key holds what it stores.
+ * The one reader of both, for authentication and for the owner's list alike.
  */
 export function agentKeyScopesOf(row: ApiKeyRow): AgentKeyScopes {
   const stored = {
     itself: permissionsOfStoredNames(row.scopes),
     subAgents: permissionsOfStoredNames(row.subAgentScopes),
   };
-  if (!row.holdsRoles) return stored;
-  return row.narrowed ? narrowedKeyScopes(stored) : PLATFORM_AGENT_KEY_SCOPES;
+  return row.holdsRoles ? platformKeyScopes(stored) : stored;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: a user's key holds the list it stores, whatever else the row says: only a key that names an Agent is read as an Agent's key. */

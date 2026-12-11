@@ -6,7 +6,13 @@ vi.mock("jose", () => ({
   jwtVerify: vi.fn(),
 }));
 
-import { PLATFORM_AGENT_KEY_SCOPES, type Permission } from "api-server-api";
+import {
+  ALL_KEY_SWITCH_IDS,
+  ALL_PERMISSIONS,
+  grants,
+  PLATFORM_AGENT_KEY_SCOPES,
+  type Permission,
+} from "api-server-api";
 import {
   createAuth,
   logWsAttach,
@@ -66,7 +72,6 @@ const keyRow = (over: Partial<ApiKeyRow> = {}): ApiKeyRow => ({
   revokedAt: null,
   revokedReason: null,
   holdsRoles: false,
-  narrowed: false,
   ...over,
 });
 
@@ -175,7 +180,7 @@ describe("issuing a key that belongs to an Agent", () => {
         revoked.push(id);
         return true;
       },
-      narrow: async (id, ownerSub, on) => {
+      setSwitches: async (id, ownerSub, switched) => {
         const row = rows.find(
           (r) =>
             r.id === id &&
@@ -184,9 +189,8 @@ describe("issuing a key that belongs to an Agent", () => {
             r.revokedAt === null,
         );
         if (!row) return false;
-        row.narrowed = on !== null;
-        row.scopes = on?.itself ?? [];
-        row.subAgentScopes = on?.subAgents ?? [];
+        row.scopes = switched.itself;
+        row.subAgentScopes = switched.subAgents;
         return true;
       },
       mintToken: () => ({ token: "pk_agent_token", hash: "hash-1" }),
@@ -196,8 +200,8 @@ describe("issuing a key that belongs to an Agent", () => {
     return { issue, rows, revoked };
   }
 
-  // TEST_SCENARIO: the platform issues the key of an opted-in Agent. The key belongs to that Agent, stores no list, and is marked as holding everything its roles give.
-  it("issues a key of the Agent marked as holding its roles", async () => {
+  // TEST_SCENARIO: the platform issues the key of an opted-in Agent. The key belongs to that Agent, is marked as the platform's, and is issued with no switch: its grant gives it its switches before anything names it.
+  it("issues a key of the Agent marked as the platform's, with no switch yet", async () => {
     const { issue, rows } = issuer();
     const issued = await issue.issue({
       ownerSub: OWNER,
@@ -241,8 +245,8 @@ describe("issuing a key that belongs to an Agent", () => {
     expect(revoked).toEqual([issued.value.id]);
   });
 
-  // TEST_SCENARIO: the owner narrows the grant: the same key, with its id and token, stores the switches turned on and reads them; clearing the narrowing lets it hold its roles again. A key the owner does not have is not narrowed.
-  it("narrows its key in place, and lets it hold its roles again", async () => {
+  // TEST_SCENARIO: the platform grants the key the switches its grant lists: the same key, with its id and token, stores those switches' permissions and holds them with every read. Every switch granted, it holds everything its roles give. A key the owner does not have gets nothing.
+  it("gives its key the granted switches in place", async () => {
     const { issue, rows } = issuer();
     const issued = await issue.issue({
       ownerSub: OWNER,
@@ -250,32 +254,44 @@ describe("issuing a key that belongs to an Agent", () => {
       name: "x",
     });
     if (!issued.ok) throw new Error("not issued");
-    const narrowing = {
-      itself: { on: ["schedules:manage"], off: ["skills:manage"] },
-      subAgents: { on: ["sessions:manage"], off: [] },
-    };
+    expect(agentKeyScopesOf(rows[0]!).itself).not.toContain("schedules:manage");
     expect(
-      await issue.narrow({ ownerSub: OWNER, id: issued.value.id, narrowing }),
+      await issue.grantSwitches({
+        ownerSub: OWNER,
+        id: issued.value.id,
+        switches: ["schedules", "sub-agent-sessions"],
+      }),
     ).toBe(true);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       id: issued.value.id,
       hash: "hash-1",
       holdsRoles: true,
-      narrowed: true,
       scopes: ["schedules:manage"],
       subAgentScopes: ["sessions:manage"],
     });
     expect(agentKeyScopesOf(rows[0]!).itself).not.toContain("skills:manage");
-    await issue.narrow({
+    expect(agentKeyScopesOf(rows[0]!).itself).toContain("skills:read");
+    await issue.grantSwitches({
       ownerSub: OWNER,
       id: issued.value.id,
-      narrowing: null,
+      switches: ALL_KEY_SWITCH_IDS,
     });
-    expect(rows[0]).toMatchObject({ narrowed: false, scopes: [] });
-    expect(agentKeyScopesOf(rows[0]!)).toBe(PLATFORM_AGENT_KEY_SCOPES);
+    const held = agentKeyScopesOf(rows[0]!);
+    for (const p of ALL_PERMISSIONS) {
+      expect(grants(held.itself, p)).toBe(
+        grants(PLATFORM_AGENT_KEY_SCOPES.itself, p),
+      );
+      expect(grants(held.subAgents, p)).toBe(
+        grants(PLATFORM_AGENT_KEY_SCOPES.subAgents, p),
+      );
+    }
     expect(
-      await issue.narrow({ ownerSub: "kim", id: issued.value.id, narrowing }),
+      await issue.grantSwitches({
+        ownerSub: "kim",
+        id: issued.value.id,
+        switches: [],
+      }),
     ).toBe(false);
   });
 });

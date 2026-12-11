@@ -1,4 +1,4 @@
-/* UNIT_BOUNDARY_DESCRIPTION: a stored key. `scopes` and `subAgentScopes` are the names stored, read as permissions only when a key is authenticated, where a name the table does not have is dropped. `agentId` names the Agent an Agent's key belongs to; a user's key has none and no `subAgentScopes`. `holdsRoles` marks the key the platform issues to an Agent, which holds everything its roles give and stores no list, unless `narrowed`: then its lists are the switches its owner turned on, and it holds those with everything of its roles no switch covers. */
+/* UNIT_BOUNDARY_DESCRIPTION: a stored key. `scopes` and `subAgentScopes` are the names stored, read as permissions only when a key is authenticated, where a name the table does not have is dropped. `agentId` names the Agent an Agent's key belongs to; a user's key has none and no `subAgentScopes`. `holdsRoles` marks the key the platform issues to an Agent: its lists are the permissions of the switches its grant gives, and it holds those with every read of its roles. */
 export interface ApiKeyRow {
   id: string;
   ownerSub: string;
@@ -13,7 +13,6 @@ export interface ApiKeyRow {
   revokedAt: Date | null;
   revokedReason: string | null;
   holdsRoles: boolean;
-  narrowed: boolean;
 }
 
 export type NewApiKey = Pick<
@@ -27,5 +26,4 @@ export type NewApiKey = Pick<
   | "subAgentScopes"
   | "expiresAt"
   | "holdsRoles"
-  | "narrowed"
 >;

@@ -2,7 +2,8 @@
 import {
   authorize,
   accountOfUser,
-  ROLES,
+  keySwitchPermissions,
+  platformKeyScopes,
   type AccountResource,
   type AgentResource,
   type Authenticated,
@@ -30,7 +31,6 @@ const row = (over: Partial<ApiKeyRow> = {}): ApiKeyRow => ({
   revokedAt: null,
   revokedReason: null,
   holdsRoles: false,
-  narrowed: false,
   ...over,
 });
 
@@ -115,20 +115,21 @@ describe("the caller a stored key proves", () => {
     });
   });
 
-  // TEST_SCENARIO: the key the platform issues to an Agent stores no list and is marked as holding its roles: it is read as the roles' own lists, so a role that grows grows the key with nothing rewritten.
-  it("reads the platform-issued key as its roles' lists", async () => {
+  // TEST_SCENARIO: the key the platform issues to an Agent is marked as the platform's and stores the permissions of the switches its grant gives: it is read as those, with every read of its roles.
+  it("reads the platform-issued key as its switches and its roles' reads", async () => {
+    const stored = keySwitchPermissions(["schedules", "sub-agent-files"]);
     const caller = await callerOfStored(
       row({
         agentId: "triage",
-        scopes: [],
-        subAgentScopes: [],
+        scopes: stored.itself,
+        subAgentScopes: stored.subAgents,
         holdsRoles: true,
       }),
     );
     expect(caller.credential).toEqual({
       kind: "agentKey",
       id: "k1",
-      scopes: { itself: ROLES.agent, subAgents: ROLES.parentAgent },
+      scopes: platformKeyScopes(stored),
     });
   });
 

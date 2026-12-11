@@ -1,5 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import {
+  ALL_KEY_SWITCH_IDS,
+  platformOwnScope,
   ASSISTANT_ONBOARDING_RULES,
   assistantInstructions,
 } from "api-server-api";
@@ -11,7 +13,6 @@ import {
   type ApiKeysService,
   type Connection,
   type ConnectionTemplateView,
-  type KeyNarrowing,
 } from "api-server-api";
 
 import { readFileSync } from "node:fs";
@@ -150,7 +151,7 @@ function fakeKeys() {
     },
   };
   const agentIssued: string[] = [];
-  const narrowings: { id: string; narrowing: KeyNarrowing | null }[] = [];
+  const switched: { id: string; switches: string[] }[] = [];
   const mintFor = (agentId: string) => {
     const id = `agent-key-${agentId}-${agentIssued.length + 1}`;
     agentIssued.push(id);
@@ -161,8 +162,8 @@ function fakeKeys() {
     issue: async (agentId: string) =>
       agentId === "agent-not-owned" ? null : mintFor(agentId),
     issueForNewAgent: async (agentId: string) => mintFor(agentId),
-    narrow: async (id: string, narrowing: KeyNarrowing | null) => {
-      narrowings.push({ id, narrowing });
+    grantSwitches: async (id: string, switches: readonly string[]) => {
+      switched.push({ id, switches: [...switches] });
     },
   };
   return {
@@ -170,7 +171,7 @@ function fakeKeys() {
     directory,
     agentMint,
     agentIssued,
-    narrowings,
+    switched,
     calls,
     revoked,
     live,
@@ -840,7 +841,7 @@ describe("the minted key", () => {
 });
 
 describe("a new grant of the platform connection", () => {
-  const OWN = { kind: "platform", reach: "own" } as const;
+  const OWN = platformOwnScope();
 
   // TEST_SCENARIO: an owner, an API key or a starter kit adds the platform Connection to an Agent, by a set or by a change, and names no scope. The Agent holds it as itself: its grant is written with its own scope and a key of its own, and the Connection's own key, which acts as the owner, is not what its gateway gets.
   it("is held as the Agent itself, by a set and by a change", async () => {
@@ -962,7 +963,7 @@ describe("a new grant of the platform connection", () => {
 });
 
 describe("the platform connection of Agents made before every Agent held it", () => {
-  const OWN = { kind: "platform", reach: "own" } as const;
+  const OWN = platformOwnScope();
 
   // TEST_SCENARIO: from an earlier release, a sub-agent and an Environment each took the platform Connection from a parent that acts as its owner, so each holds the owner's key. The parent, which no Agent launched, also holds it so. The pass narrows the two children to their own scope, each with a key of its own, leaves the parent as it is, and gives an Environment that never held the Connection nothing.
   it("narrows a child that took its owner's access from its parent", async () => {
@@ -1106,7 +1107,7 @@ describe("the platform connection of Agents made before every Agent held it", ()
 });
 
 describe("an agent's own scope on the platform connection", () => {
-  const SCOPE = { kind: "platform", reach: "own" } as const;
+  const SCOPE = platformOwnScope();
 
   async function optedIn(
     opts: Parameters<typeof harness>[1] = {},
@@ -1482,16 +1483,12 @@ describe("an agent's own scope on the platform connection", () => {
   });
 });
 
-describe("an owner's narrowing of an agent's own key", () => {
-  const SCOPE = { kind: "platform", reach: "own" } as const;
-  const NARROWED = {
-    kind: "platform" as const,
-    reach: "own" as const,
-    narrowed: {
-      itself: { on: ["schedules:manage"], off: ["skills:manage"] },
-      subAgents: { on: [], off: ["schedules:manage"] },
-    },
-  };
+describe("the switches an owner grants an agent's own key", () => {
+  const ALL = [...ALL_KEY_SWITCH_IDS];
+  const without = (...ids: string[]) => ({
+    ...platformOwnScope(),
+    switches: ALL.filter((id) => !ids.includes(id)),
+  });
 
   async function asItself(): Promise<
     ReturnType<typeof harness> & { id: string }
@@ -1502,104 +1499,83 @@ describe("an owner's narrowing of an agent's own key", () => {
     return { ...h, id };
   }
 
-  // TEST_SCENARIO: Ada narrows the key of an agent that already acts as itself. Its one key is narrowed to her switches and keeps its id, so the gateway changes nothing; the grant keeps her narrowing for the app and the CLI to read back.
-  it("narrows the agent's one key and keeps the narrowing on the grant", async () => {
+  // TEST_SCENARIO: a new grant of the platform Connection, held as the Agent itself, is written with every switch granted, and its key is given every switch before the grant names it.
+  it("grants every switch to a new grant", async () => {
+    const { store, keys, id } = await asItself();
+    expect(store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(
+      platformOwnScope(),
+    );
+    expect(keys.switched).toEqual([{ id: keys.agentIssued[0], switches: ALL }]);
+  });
+
+  // TEST_SCENARIO: Ada takes one switch from an agent that acts as itself. Its one key gets the list she granted and keeps its id, so the gateway changes nothing; the grant keeps the list for the app and the CLI to read back.
+  it("gives the agent's one key the switches its grant lists", async () => {
     const { svc, store, keys, id } = await asItself();
+    const scope = without("sub-agent-schedules");
+    await svc.setGrantScope({ agentId: "agent-1", connectionId: id, scope });
     expect(keys.agentIssued).toHaveLength(1);
-    await svc.setGrantScope({
-      agentId: "agent-1",
-      connectionId: id,
-      scope: NARROWED,
-    });
-    expect(keys.agentIssued).toHaveLength(1);
-    expect(keys.narrowings.at(-1)).toEqual({
+    expect(keys.switched.at(-1)).toEqual({
       id: keys.agentIssued[0],
-      narrowing: NARROWED.narrowed,
+      switches: scope.switches,
     });
     expect(store.grantScopes.get(`${id}|agent-1`)).toEqual({
-      scope: NARROWED,
+      scope,
       derivedKey: "agent-agent-1",
     });
     const grants = await svc.getAgentConnections("agent-1");
     expect(
       grants.connections.find((c) => c.connectionId === id)?.scope,
-    ).toEqual(NARROWED);
+    ).toEqual(scope);
   });
 
-  // TEST_SCENARIO: Ada narrows an agent that acts as her: the key it is issued is narrowed before the grant names it.
-  it("narrows a key it issues before the grant names it", async () => {
+  // TEST_SCENARIO: Ada gives an agent that acts as her a key of its own with some switches: the key is issued and given exactly those switches before the grant names it.
+  it("gives a key it issues its switches before the grant names it", async () => {
     const h = harness(BASE_URL);
     const id = (await h.svc.ensureDamConnection())!;
     await h.svc.setAgentConnections("agent-1", [id], {
       asOwner: new Set([id]),
     });
-    await h.svc.setGrantScope({
-      agentId: "agent-1",
-      connectionId: id,
-      scope: NARROWED,
-    });
+    const scope = without("skills", "apps");
+    await h.svc.setGrantScope({ agentId: "agent-1", connectionId: id, scope });
     expect(h.keys.agentIssued).toHaveLength(1);
-    expect(h.keys.narrowings).toEqual([
-      { id: h.keys.agentIssued[0], narrowing: NARROWED.narrowed },
+    expect(h.keys.switched).toEqual([
+      { id: h.keys.agentIssued[0], switches: scope.switches },
     ]);
-    expect(h.store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(NARROWED);
+    expect(h.store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(scope);
   });
 
-  // TEST_SCENARIO: Ada turns every switch back on by clearing the narrowing: the same key holds its roles again, and grows with them.
-  it("lets the key hold its roles again when the narrowing is cleared", async () => {
+  // TEST_SCENARIO: no input gives the key a permission outside the switches: an id no switch has, a raw permission, or a switch named twice is refused, and neither the key nor the grant changes.
+  it("refuses a list with anything but switch ids, and changes nothing", async () => {
     const { svc, store, keys, id } = await asItself();
-    await svc.setGrantScope({
-      agentId: "agent-1",
-      connectionId: id,
-      scope: NARROWED,
-    });
-    await svc.setGrantScope({
-      agentId: "agent-1",
-      connectionId: id,
-      scope: SCOPE,
-    });
-    expect(keys.agentIssued).toHaveLength(1);
-    expect(keys.narrowings.at(-1)).toEqual({
-      id: keys.agentIssued[0],
-      narrowing: null,
-    });
-    expect(store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(SCOPE);
-  });
-
-  // TEST_SCENARIO: no input gives the key a permission outside the two roles: a name no switch of its side turns on, a switch of the other side, or one turned both on and off is refused, and neither the key nor the grant changes.
-  it("refuses a narrowing outside the switches, and changes nothing", async () => {
-    const { svc, store, keys, id } = await asItself();
-    const before = keys.narrowings.length;
-    const side = (on: string[], off: string[] = []) => ({ on, off });
-    for (const narrowed of [
-      { itself: side(["install:manage"]), subAgents: side([]) },
-      { itself: side(["connections:manage"]), subAgents: side([]) },
-      { itself: side([]), subAgents: side(["agents:manage"]) },
-      { itself: side(["not-a-permission"]), subAgents: side([]) },
-      {
-        itself: side(["skills:manage"], ["skills:manage"]),
-        subAgents: side([]),
-      },
+    const before = keys.switched.length;
+    for (const switches of [
+      ["install:manage"],
+      ["schedules:manage"],
+      ["not-a-switch"],
+      ["skills", "skills"],
     ])
       await expect(
         svc.setGrantScope({
           agentId: "agent-1",
           connectionId: id,
-          scope: { ...SCOPE, narrowed },
+          scope: { ...platformOwnScope(), switches },
         }),
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(keys.narrowings).toHaveLength(before);
-    expect(store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(SCOPE);
+    expect(keys.switched).toHaveLength(before);
+    expect(store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(
+      platformOwnScope(),
+    );
   });
 
-  // TEST_SCENARIO: a narrowed agent grants its sub-agent the platform Connection. The narrowing says what the parent may do and stays with it: the sub-agent acts as itself with a key of its own, which holds its roles.
-  it("keeps the narrowing with the agent its owner narrowed", async () => {
+  // TEST_SCENARIO: an agent whose owner took some switches grants its sub-agent the platform Connection. The switches say what the parent may do and stay with it: the sub-agent acts as itself with a key of its own, granted every switch, as every new grant is.
+  it("keeps the granted switches with the agent they were granted to", async () => {
     const { store, id } = await asItself();
     const owner = harness(BASE_URL, { store });
+    const scope = without("sub-agent-schedules", "skills");
     await owner.svc.setGrantScope({
       agentId: "agent-1",
       connectionId: id,
-      scope: NARROWED,
+      scope,
     });
     const asAgent = harness(BASE_URL, {
       store,
@@ -1614,14 +1590,18 @@ describe("an owner's narrowing of an agent's own key", () => {
       grant: [id],
       revoke: [],
     });
-    expect(store.grantScopes.get(`${id}|sub-1`)?.scope).toEqual(SCOPE);
-    expect(asAgent.keys.narrowings).toEqual([]);
-    expect(store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(NARROWED);
+    expect(store.grantScopes.get(`${id}|sub-1`)?.scope).toEqual(
+      platformOwnScope(),
+    );
+    expect(asAgent.keys.switched).toEqual([
+      { id: asAgent.keys.agentIssued[0], switches: ALL },
+    ]);
+    expect(store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(scope);
   });
 });
 
 describe("the platform connection as its owner, on an Agent with editors", () => {
-  const SCOPE = { kind: "platform", reach: "own" } as const;
+  const SCOPE = platformOwnScope();
 
   /* UNIT_BOUNDARY_DESCRIPTION: a harness whose agent-1 has Agent Editors, with a grant lock that records which keys are held, so a test sees what the check reads under it. */
   function shared() {

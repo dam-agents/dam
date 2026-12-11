@@ -1,13 +1,13 @@
-// TEST_OVERVIEW: How one Agent calls the platform, set as the Agent's own scope on its grant of the platform's own connection. With --agent the scope command shows it; --as-itself gives the Agent a key of its own, which holds what an agent may do, and --as-owner gives it its owner's access again; --switch-off, --switch-on and --all-switches-on switch what that key may do, keeping every switch they do not name. The flags apply to that one connection and one Agent, and what the server stored is what the command reports. The server refuses --as-owner on an Agent with Agent Editors, and the command passes its reason on.
+// TEST_OVERVIEW: How one Agent calls the platform, set as the Agent's own scope on its grant of the platform's own connection. With --agent the scope command shows it; --as-itself gives the Agent a key of its own, which holds what an agent may do, and --as-owner gives it its owner's access again; --switch-off, --switch-on and --all-switches-on change the one list of switches its grant gives, keeping every switch they do not name. The flags apply to that one connection and one Agent, and what the server stored is what the command reports. The server refuses --as-owner on an Agent with Agent Editors, and the command passes its reason on.
 import {
   DAM_TEMPLATE_ID,
-  KEY_SWITCHES,
-  keyNarrowingOf,
+  ALL_KEY_SWITCH_IDS,
+  platformOwnScope,
   SHARED_NOT_AS_OWNER,
   type GrantScope,
 } from "api-server-api";
 
-const OWN_SCOPE: GrantScope = { kind: "platform", reach: "own" };
+const OWN_SCOPE: GrantScope = platformOwnScope();
 import { describe, expect, it, vi } from "vitest";
 import type { AgentView } from "../modules/agent/domain/agent-view.js";
 import { buildScopeCommand } from "../modules/connection/commands/scope.js";
@@ -56,10 +56,8 @@ const grant = (itself: boolean, held: GrantScope = OWN_SCOPE): AgentGrant => ({
   ...(itself && { scope: held }),
 });
 const allBut = (...off: string[]): GrantScope => ({
-  ...OWN_SCOPE,
-  narrowed: keyNarrowingOf(
-    new Set(KEY_SWITCHES.map((s) => s.id).filter((id) => !off.includes(id))),
-  ),
+  ...platformOwnScope(),
+  switches: ALL_KEY_SWITCH_IDS.filter((id) => !off.includes(id)),
 });
 
 const service = (...reads: (readonly AgentGrant[])[]) => {
@@ -102,7 +100,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
       scope: OWN_SCOPE,
     });
     expect(out).toMatch(
-      /^✓ Set dam \(conn-dam\): helper acts as itself, with a key of its own: it may do everything an agent may on itself and its sub-agents\n {2}On itself:\n/,
+      /^✓ Set dam \(conn-dam\): helper acts as itself, with a key of its own: every switch is on\n {2}On itself:\n/,
     );
   });
 
@@ -203,7 +201,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
     expect(svc.setGrantScope).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: the issue's acceptance, from the CLI: Ada switches off managing schedules on helper's sub-agents. The command sends a narrowing with that one switch off and every other on, and lists the switches as the server stored them.
+  // TEST_SCENARIO: the issue's acceptance, from the CLI: Ada switches off managing schedules on helper's sub-agents. The command sends the one list of switches without it, and lists the switches as the server stored them.
   it("switches off one thing the agent's key may do", async () => {
     const after = allBut("sub-agent-schedules");
     const svc = service([grant(true)], [grant(true, after)]);
@@ -226,7 +224,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
     expect(out).toMatch(/ {4}on {3}schedules +Manage its schedules\n/);
   });
 
-  // TEST_SCENARIO: a switch change keeps what it does not name, and turning the last switch back on narrows nothing again, so the key grows with what an agent may do; --all-switches-on does the same at once.
+  // TEST_SCENARIO: a switch change keeps what it does not name, and --all-switches-on grants every switch there is at once.
   it("keeps the switches it does not name, and narrows nothing with all on", async () => {
     const svc = service(
       [grant(true, allBut("skills", "sub-agent-files"))],

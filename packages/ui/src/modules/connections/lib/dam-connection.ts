@@ -1,4 +1,4 @@
-import { DAM_TEMPLATE_ID } from "api-server-api";
+import { DAM_TEMPLATE_ID, platformOwnScope } from "api-server-api";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: what the web app says about the Connection an
@@ -35,8 +35,8 @@ export function damActsAsItself(brand: string): string {
   return `Acts as itself on ${brand}`;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the platform Connection's own scope for one Agent, narrowing nothing: the Agent holds an API key of its own, which holds what an Agent may do on itself and its sub-agents. */
-export const ACTS_AS_ITSELF_SCOPE = { kind: "platform", reach: "own" } as const;
+/* UNIT_BOUNDARY_DESCRIPTION: the platform Connection's own scope for one Agent, as a new grant gets it: the Agent holds an API key of its own, with every switch granted. */
+export const ACTS_AS_ITSELF_SCOPE = platformOwnScope();
 
 export function damAudienceSentence(brand: string, audience: string): string {
   return `This agent holds the ${brand} connection, so ${audience} can act as you on ${brand}.`;

@@ -7,6 +7,7 @@ import {
 import {
   harnessFamilySchema,
   isProtectedAgentEnvName,
+  platformOwnScope,
   type Agent,
   type AgentDefaultProvider,
   type AgentStart,
@@ -2066,10 +2067,10 @@ export function createAgentsService(deps: {
         !scopes.has(platform)
       ) {
         if (grantSel.connectionIds.includes(platform)) {
-          scopes.set(platform, { kind: "platform", reach: "own" });
+          scopes.set(platform, platformOwnScope());
         } else if (input.parentAgentId === undefined) {
           grantSel.connectionIds.push(platform);
-          scopes.set(platform, { kind: "platform", reach: "own" });
+          scopes.set(platform, platformOwnScope());
           platformDefaulted = true;
         }
       }

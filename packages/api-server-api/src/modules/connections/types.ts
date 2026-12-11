@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { contribution } from "agent-runtime-api";
+import { ALL_KEY_SWITCH_IDS } from "../access/key-switches.js";
 import { secretRef, type SecretRef } from "../secret-store/types.js";
 import type { ProviderPresetType } from "./providers.js";
 import type { OwnerModelCatalogView } from "../model-catalog/types.js";
@@ -150,20 +151,24 @@ export const grantToolAccess = z.object({
 });
 export type GrantToolAccess = z.infer<typeof grantToolAccess>;
 
-// UNIT_BOUNDARY_DESCRIPTION: one side of an owner's narrowing of an Agent's own key: the permissions of the switches turned on, and of those turned off. Stored names are read as permissions where they are used, so a name the table no longer has allows nothing and never makes the scope unreadable; the service refuses any name no switch of that side turns on.
-const keyNarrowingSide = z.strictObject({
-  on: z.array(z.string().min(1)).max(64),
-  off: z.array(z.string().min(1)).max(64),
-});
-
-// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on the platform Connection, kept on its grant. Its derived credential is an API key that belongs to the Agent. Reach `own` is the Agent itself: the key holds what its `agent` role gives on it and its `parentAgent` role on its sub-agents. `narrowed`, set only by the owner, keeps of the switches only those turned on; with none the key grows with the roles.
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on the platform Connection, kept on its grant. Its derived credential is an API key that belongs to the Agent. Reach `own` is the Agent itself. `switches` is the one list of what the owner granted that key, by switch id, as an OAuth grant lists its scopes: the key holds every read of its `agent` and `parentAgent` roles and the permissions of these switches. A grant written with no list gets every switch there is; a switch added later reaches no grant until its owner grants it. The service refuses an id no switch has.
 export const platformGrantScope = z.strictObject({
   kind: z.literal("platform"),
   reach: z.literal("own"),
-  narrowed: z
-    .strictObject({ itself: keyNarrowingSide, subAgents: keyNarrowingSide })
-    .optional(),
+  switches: z
+    .array(z.string().min(1))
+    .max(64)
+    .default(() => [...ALL_KEY_SWITCH_IDS]),
 });
+
+/* UNIT_BOUNDARY_DESCRIPTION: the scope a new grant of the platform Connection held as the Agent itself is written with: every switch granted. */
+export function platformOwnScope(): {
+  kind: "platform";
+  reach: "own";
+  switches: string[];
+} {
+  return { kind: "platform", reach: "own", switches: [...ALL_KEY_SWITCH_IDS] };
+}
 
 // UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on a Connection, kept on its grant, in the shape of the Connection's kind. A grant with none uses the Connection's own credential. MCP tool access is the scope of an MCP grant and keeps its own field.
 // UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on its grant of a GitHub sign-in: the account, repositories and permissions its token reaches, the same scope a connection made from the sign-in holds. A grant of the sign-in with no scope reaches all the sign-in does. Either way the grant's token is one GitHub derives for that scope, shared by every grant with the same scope; the sign-in's own tokens never reach an Agent.

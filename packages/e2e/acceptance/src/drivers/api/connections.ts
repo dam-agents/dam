@@ -1,5 +1,4 @@
 import { expect } from "@playwright/test";
-import { KEY_SWITCHES, keyNarrowingOf, keySwitchIsOn } from "api-server-api";
 
 import { attempt } from "../../keys.js";
 import type { Person } from "../../people.js";
@@ -151,18 +150,19 @@ export function apiConnections(world: World): ConnectionsDriver {
         "platform",
       );
       const before = held!.scope!;
-      const narrowing =
-        before.kind === "platform" ? before.narrowed : undefined;
+      const granted = before.kind === "platform" ? before.switches : [];
       const off = keySwitchOf(side, permission);
-      const on = new Set(
-        KEY_SWITCHES.filter(
-          (s) => s.id !== off.id && keySwitchIsOn(narrowing, s),
-        ).map((s) => s.id),
+      expect(granted, `${agentName} has "${off.id}" off already`).toContain(
+        off.id,
       );
       await person.api.connections.setGrantScope.mutate({
         agentId,
         connectionId,
-        scope: { kind: "platform", reach: "own", narrowed: keyNarrowingOf(on) },
+        scope: {
+          kind: "platform",
+          reach: "own",
+          switches: granted.filter((id) => id !== off.id),
+        },
       });
       world.undo.push(() =>
         person.api.connections.setGrantScope.mutate({

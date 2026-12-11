@@ -13,7 +13,7 @@ import {
   listApiKeyRevocationsForConnection,
   listApiKeysByOwner,
   listKeyAgentIds,
-  narrowAgentKey,
+  setAgentKeySwitches,
   revokeApiKey,
   revokeApiKeysOfAgent,
   touchApiKeyLastUsed,
@@ -107,7 +107,7 @@ export function composeApiKeysModule(deps: {
     agentKeys: createAgentKeyIssuer({
       insert,
       revoke,
-      narrow: narrowAgentKey(db),
+      setSwitches: setAgentKeySwitches(db),
       mintToken: codec.mint,
       isAgentOwnedBy,
     }),

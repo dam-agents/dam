@@ -61,17 +61,14 @@ export {
 } from "./targets.js";
 export { denialError } from "./denial-error.js";
 export {
+  ALL_KEY_SWITCH_IDS,
   CREATE_SUB_AGENTS_SWITCH,
+  grantsEverySwitch,
   KEY_SWITCHES,
-  keyNarrowingOf,
-  keyNarrowingOn,
   keySwitchesOn,
-  keySwitchIsNew,
-  keySwitchIsOn,
-  narrowedKeyScopes,
-  refuseKeyNarrowing,
-  type KeyNarrowing,
-  type KeyNarrowingSide,
+  keySwitchPermissions,
+  platformKeyScopes,
+  refuseKeySwitches,
   type KeySwitch,
   type KeySwitchSide,
 } from "./key-switches.js";
