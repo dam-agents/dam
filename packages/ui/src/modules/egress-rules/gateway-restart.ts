@@ -98,17 +98,34 @@ export async function confirmWebSearchControlRestart(
   }
 }
 
+/** UNIT_BOUNDARY_DESCRIPTION: a question a change asks whether or not it restarts network access. When it also restarts, the restart's words follow it in the same dialog, so the person answers once. */
+export interface ConfirmFirst {
+  title: string;
+  message: string;
+  confirmLabel: string;
+}
+
 async function confirmGatewayRestart(
   showConfirm: ShowConfirm,
   impact: StagedGatewayRestart | null,
   confirmLabel: string,
+  first?: ConfirmFirst,
 ): Promise<boolean> {
-  if (!impact?.willRestart) return true;
+  const restarts = impact?.willRestart === true;
+  if (!restarts && !first) return true;
+  const restart = restarts ? describeGatewayRestart(impact) : null;
   try {
+    if (!first)
+      return await showConfirm(restart, GATEWAY_RESTART_TITLE, {
+        confirmLabel,
+      });
     return await showConfirm(
-      describeGatewayRestart(impact),
-      GATEWAY_RESTART_TITLE,
-      { confirmLabel },
+      restart ? `${first.message} ${restart}` : first.message,
+      first.title,
+      {
+        kind: "destructive",
+        confirmLabel: restart ? confirmLabel : first.confirmLabel,
+      },
     );
   } catch {
     return false;
@@ -123,16 +140,19 @@ export async function confirmStagedGatewayRestart(
     removeIds?: readonly string[];
   },
   confirmLabel: string,
+  first?: ConfirmFirst,
 ): Promise<boolean> {
   const adds = staged.adds ?? [];
   const removeIds = staged.removeIds ?? [];
-  if (removeIds.length === 0 && promotedHosts(adds).length === 0) return true;
+  if (removeIds.length === 0 && promotedHosts(adds).length === 0)
+    return confirmGatewayRestart(showConfirm, null, confirmLabel, first);
   try {
     const current = await fetchEgressRulesForAgent(agentId);
     return await confirmGatewayRestart(
       showConfirm,
       stagedGatewayRestart({ current, adds, removeIds }),
       confirmLabel,
+      first,
     );
   } catch {
     return false;

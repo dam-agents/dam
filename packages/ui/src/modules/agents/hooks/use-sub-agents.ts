@@ -21,3 +21,11 @@ export function useParentAgent(agentId: string): AgentView | null {
   const agents = useSeenAgents();
   return useMemo(() => parentOf(agentId, agents), [agentId, agents]);
 }
+
+export function useIsSubAgent(agentId: string): boolean {
+  const agents = useSeenAgents();
+  return useMemo(
+    () => agents.some((agent) => agent.id === agentId && !!agent.parentId),
+    [agentId, agents],
+  );
+}

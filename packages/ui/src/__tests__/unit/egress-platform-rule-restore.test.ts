@@ -38,6 +38,7 @@ vi.mock("../../modules/connections/api/queries.js", () => ({
 vi.mock("../../modules/agents/hooks/use-sub-agents.js", () => ({
   useSubAgents: () => [],
   useParentAgent: () => null,
+  useIsSubAgent: () => false,
 }));
 vi.mock("../../auth.js", () => ({
   getUser: () => ({ profile: { sub: "alice" } }),
