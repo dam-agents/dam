@@ -32,6 +32,7 @@ describe("the parent an access decision reads", () => {
       parent: "builder",
       editors: ["cy@example.test", "ben@example.test"],
       actsAsOwner: false,
+      restricted: false,
     });
   });
 
@@ -86,6 +87,7 @@ describe("what holds an Agent", () => {
       parent: null,
       editors: ["ben@example.test"],
       actsAsOwner: false,
+      restricted: false,
     });
     expect(holderOf(resource, { ...builder, actsAsOwner: true })).toMatchObject(
       { id: "builder", actsAsOwner: true },
