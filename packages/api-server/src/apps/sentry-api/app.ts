@@ -52,7 +52,7 @@ export interface SentryAgentPolicy {
   ): Promise<{ version: number; written: number }>;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the Agents with Sentry on, from whichever Agent store `agentStore.authority` puts in charge (the custom resources under `crd`, the control rows under `postgres` and `contract`), so Sentry's onboarding learns about Agents the same way under every setting. `list` throws when the store cannot be read; it never answers an empty list for a store it could not read. */
+/* UNIT_BOUNDARY_DESCRIPTION: every Agent, Sentry on or off, from whichever Agent store `agentStore.authority` puts in charge (the custom resources under `crd`, the control rows under `postgres` and `contract`), so Sentry's onboarding learns about Agents the same way under every setting. `list` throws when the store cannot be read; it never answers an empty list for a store it could not read. */
 export interface SentryAgents {
   list(): Promise<readonly Pick<InfraAgent, "id" | "spec">[]>;
 }
@@ -101,7 +101,7 @@ const ERROR_OF_STATUS = {
 } as const;
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: the in-cluster API through which Sentry's onboarding fills in an Agent's tool rules from its description, at `/internal/sentry`. Every request carries the install's service token as a bearer, or is refused with 401. `GET /agents/:agentId/tool-rules` answers the Agent's MCP Connections, each with the Template it was made from, its host, its tools, their operations and the rules it stores with their origin, or 404 for an Agent the install does not hold. `PUT /agents/:agentId/connections/:connectionId/tool-rules` takes `{ rules: [{ tool, operation, mode, reason }] }`, one rule per tool or operation with the description's words as its reason, and writes them as rules from the description, through the same path as a person's save: 200 with what it wrote, 400 for rules the tool access cannot take (the message says why), 404 for an Agent or a Connection the Agent does not hold, and 409 for an Agent whose owner has not turned Sentry on. `GET /company-policy` answers the company security policy an Operator wrote, `{ text, version, rulesVersion, rules }`, so Sentry splits each version once. `PUT /company-rules` takes `{ version, rules: [{ text, kind, operations: [{ host, tool, operation }], agents, roles }] }`, each rule a `grant` or a `restrict`, the rules split from that version, data and never code, and replaces every company rule with them: 200 with what it wrote, 400 for a body it cannot take, and 409 (`stale-version`) when the policy no longer is at that version, so Sentry splits the newer one. `GET /agents/:agentId/policy` answers the policy the Agent's owner wrote, `{ agentId, text, version, rulesVersion, rules }` (text "" and version 0 before any save), 404 for an Agent the install does not hold and 409 (`sentry-off`) for one with Sentry off. `PUT /agents/:agentId/policy-rules` takes `{ version, rules: [{ text, kind, operations: [{ host, tool, operation }], roles }] }`, the rules split from that version of the Agent's policy, scoped to that Agent, and replaces every rule of that Agent's policy with them: 200 with what it wrote, 400 for a body it cannot take or an operation the Agent's MCP Connections do not have, 404 for an Agent the install does not hold, and 409 (`stale-version`) when the Agent's policy no longer is at that version. `GET /agents` answers `{ agents: [{ id, name, description }] }`, exactly the Agents with Sentry on (`spec.sentry` true), with the Agent's id as its name when it has none and its description trimmed, so Sentry's onboarding reads the Agents from the store in charge and not from the Kubernetes API; a store it cannot read fails the request, never answering an empty list.
+ * UNIT_BOUNDARY_DESCRIPTION: the in-cluster API through which Sentry's onboarding fills in an Agent's tool rules from its description, at `/internal/sentry`. Every request carries the install's service token as a bearer, or is refused with 401. `GET /agents/:agentId/tool-rules` answers the Agent's MCP Connections, each with the Template it was made from, its host, its tools, their operations and the rules it stores with their origin, or 404 for an Agent the install does not hold. `PUT /agents/:agentId/connections/:connectionId/tool-rules` takes `{ rules: [{ tool, operation, mode, reason }] }`, one rule per tool or operation with the description's words as its reason, and writes them as rules from the description, through the same path as a person's save: 200 with what it wrote, 400 for rules the tool access cannot take (the message says why), 404 for an Agent or a Connection the Agent does not hold, and 409 for an Agent whose owner has not turned Sentry on. `GET /company-policy` answers the company security policy an Operator wrote, `{ text, version, rulesVersion, rules }`, so Sentry splits each version once. `PUT /company-rules` takes `{ version, rules: [{ text, kind, operations: [{ host, tool, operation }], agents, roles }] }`, each rule a `grant` or a `restrict`, the rules split from that version, data and never code, and replaces every company rule with them: 200 with what it wrote, 400 for a body it cannot take, and 409 (`stale-version`) when the policy no longer is at that version, so Sentry splits the newer one. `GET /agents/:agentId/policy` answers the policy the Agent's owner wrote, `{ agentId, text, version, rulesVersion, rules }` (text "" and version 0 before any save), 404 for an Agent the install does not hold and 409 (`sentry-off`) for one with Sentry off. `PUT /agents/:agentId/policy-rules` takes `{ version, rules: [{ text, kind, operations: [{ host, tool, operation }], roles }] }`, the rules split from that version of the Agent's policy, scoped to that Agent, and replaces every rule of that Agent's policy with them: 200 with what it wrote, 400 for a body it cannot take or an operation the Agent's MCP Connections do not have, 404 for an Agent the install does not hold, and 409 (`stale-version`) when the Agent's policy no longer is at that version. `GET /agents` answers `{ agents: [...] }`, every Agent: one with Sentry on (`spec.sentry` true) as `{ id, name, description, sentry: true }`, with the Agent's id as its name when it has none and its description as stored, and one with Sentry off as `{ id, sentry: false }` alone, so Sentry sees no detail of an Agent it does not govern and tells an Agent turned off from one deleted, and so Sentry's onboarding reads the Agents from the store in charge and not from the Kubernetes API; a store it cannot read fails the request, never answering an empty list.
  */
 export function createSentryApi(deps: {
   token: string;
@@ -114,13 +114,16 @@ export function createSentryApi(deps: {
   const routes = new Hono();
   routes.use("*", serviceTokenOnly(deps.token));
   routes.get("/agents", async (c) => {
-    const agents = (await deps.agents.list())
-      .filter((agent) => agent.spec.sentry === true)
-      .map((agent) => ({
-        id: agent.id,
-        name: agent.spec.name || agent.id,
-        description: agent.spec.description ?? "",
-      }));
+    const agents = (await deps.agents.list()).map((agent) =>
+      agent.spec.sentry === true
+        ? {
+            id: agent.id,
+            name: agent.spec.name || agent.id,
+            description: agent.spec.description ?? "",
+            sentry: true,
+          }
+        : { id: agent.id, sentry: false },
+    );
     return c.json({ agents });
   });
   routes.get("/agents/:agentId/tool-rules", async (c) => {

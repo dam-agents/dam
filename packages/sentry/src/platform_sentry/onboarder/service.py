@@ -1,7 +1,7 @@
 """The onboarder's loop: onboarding, then OPA, then the destinations, then the company step, then the
 agent policy step, every poll period.
 
-Each loop lists the Agents with Sentry on through the internal Sentry API (``clients.SentryAgents``,
+Each loop lists the Agents through the internal Sentry API (``clients.SentryAgents``,
 from whichever Agent store ``agentStore.authority`` puts in charge), onboards each agent with Sentry
 on whose fingerprint changed (``onboarding.step``), makes sure Sentry's OPA serves the data rules
 the store holds (``data_rules.keep_published``), then keeps the destination catalogue current with
@@ -109,7 +109,7 @@ class Service:
         return organisation_policy(self.settings.org_policy, self.settings.org_policy_file)
 
     def run_once(self) -> bool:
-        """One loop. Returns whether it succeeded: the API listed the Agents with Sentry on and
+        """One loop. Returns whether it succeeded: the API listed the Agents and
         answered at least one call with a 2xx. A list it did not answer, or answered malformed, fails
         the loop (``loop-error``) before any agent is dropped. The API counts as unreachable for the
         loop when a call to it got no answer and none got one. Records the outcome in ``health``."""

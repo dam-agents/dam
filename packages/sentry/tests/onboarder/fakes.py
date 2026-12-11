@@ -127,7 +127,7 @@ class FakeApi(_Served):
                         return _answer(self, fake.agents_status, {"error": "internal", "message": "store down"})
                     if fake.agents_body is not None:
                         return _answer(self, 200, fake.agents_body)
-                    return _answer(self, 200, {"agents": fake.sentry_agents()})
+                    return _answer(self, 200, {"agents": fake.listed_agents()})
                 if self.path == "/internal/sentry/company-policy":
                     return _answer(self, 200, fake.policy)
                 m = re.fullmatch(r"/internal/sentry/agents/([^/]+)/policy", self.path)
@@ -199,16 +199,18 @@ class FakeApi(_Served):
         self.agents = list(crs)
         return self
 
-    def sentry_agents(self) -> list[dict]:
-        """The Agents with Sentry on, as the api-server lists them."""
+    def listed_agents(self) -> list[dict]:
+        """Every Agent, as the api-server lists them: the details only of those with Sentry on."""
         return [
             {
                 "id": a["metadata"]["name"],
                 "name": a["spec"].get("name") or a["metadata"]["name"],
                 "description": a["spec"].get("description") or "",
+                "sentry": True,
             }
-            for a in self.agents
             if a.get("spec", {}).get("sentry") is True
+            else {"id": a["metadata"]["name"], "sentry": False}
+            for a in self.agents
         ]
 
     def agent_requests(self) -> list[dict]:

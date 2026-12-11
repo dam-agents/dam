@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the in-cluster Sentry API's list of Agents, over HTTP. `GET /internal/sentry/agents` answers exactly the Agents with Sentry on, each with its id, its name (its id when it has none) and its description as stored (the onboarder trims it, as it did the custom resource's), so Sentry's onboarding learns about Agents from the store `agentStore.authority` puts in charge and not from the Kubernetes API. The answer is the same whether the Agents are read from their custom resources (`crd`) or from the control rows they were copied into (`postgres`, `contract`), so a switch onboards no Agent again. A store that cannot be read fails the request and is never answered as an empty list; every request without the install's service token is refused.
+// TEST_OVERVIEW: the in-cluster Sentry API's list of Agents, over HTTP. `GET /internal/sentry/agents` answers every Agent: one with Sentry on with its id, its name (its id when it has none), its description as stored (the onboarder trims it, as it did the custom resource's) and `sentry: true`, and one with Sentry off with only its id and `sentry: false`, so Sentry sees no detail of an Agent it does not govern and its onboarding tells an Agent turned off from one deleted, and so Sentry's onboarding learns about Agents from the store `agentStore.authority` puts in charge and not from the Kubernetes API. The answer is the same whether the Agents are read from their custom resources (`crd`) or from the control rows they were copied into (`postgres`, `contract`), so a switch onboards no Agent again. A store that cannot be read fails the request and is never answered as an empty list; every request without the install's service token is refused.
 import { describe, expect, it } from "vitest";
 import { createSentryApi } from "../../apps/sentry-api/app.js";
 import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
@@ -68,18 +68,27 @@ const fromRows = () =>
     return parseInfraAgent(resourceFromRows(mapped.rows!));
   });
 
-const SENTRY_AGENTS = [
+const LISTED_AGENTS = [
   {
     id: "agent-w",
     name: "Workbench",
     description: "  Reads and summarizes issues.\n",
+    sentry: true,
   },
   {
     id: "agent-unnamed",
     name: "agent-unnamed",
     description: "Posts comments.",
+    sentry: true,
   },
-  { id: "agent-empty-name", name: "agent-empty-name", description: "" },
+  {
+    id: "agent-empty-name",
+    name: "agent-empty-name",
+    description: "",
+    sentry: true,
+  },
+  { id: "agent-off", sentry: false },
+  { id: "agent-unset", sentry: false },
 ];
 
 function world(list: () => Promise<ReturnType<typeof fromResources>>) {
@@ -110,19 +119,22 @@ describe("the Sentry API's list of Agents", () => {
     expect(reads).toBe(0);
   });
 
-  // TEST_SCENARIO: under `crd` the Agents come from their custom resources; only those with `spec.sentry` true are listed, a missing or empty name falls back to the id, as the onboarder did when it read the resources itself, and the description is trimmed.
-  it("lists exactly the Agents with Sentry on, from the custom resources", async () => {
+  // TEST_SCENARIO: under `crd` the Agents come from their custom resources. One with `spec.sentry` true is listed with its details, a missing or empty name falling back to the id as the onboarder did when it read the resources itself. One with Sentry off or unset is listed by its id and `sentry: false` alone, so its name and description never reach Sentry, and the onboarder can tell it from an Agent deleted.
+  it("lists every Agent, with details only for those with Sentry on, from the custom resources", async () => {
     const answer = await world(async () => fromResources())();
     expect(answer.status).toBe(200);
     expect(answer.headers.get("cache-control")).toBe("no-store");
-    expect(await answer.json()).toEqual({ agents: SENTRY_AGENTS });
+    expect(await answer.json()).toEqual({ agents: LISTED_AGENTS });
+    const body = await (await world(async () => fromResources())()).text();
+    for (const detail of ['"Off"', '"Unset"', '"x"', '"y"'])
+      expect(body).not.toContain(detail);
   });
 
   // TEST_SCENARIO: under `postgres` and `contract` the Agents come from the control rows they were copied into; a row's id is its resource's name, so the answer is the same as from the resources and a switch onboards no Agent again.
   it("lists the same Agents from the control rows", async () => {
     const answer = await world(async () => fromRows())();
     expect(answer.status).toBe(200);
-    expect(await answer.json()).toEqual({ agents: SENTRY_AGENTS });
+    expect(await answer.json()).toEqual({ agents: LISTED_AGENTS });
   });
 
   // TEST_SCENARIO: a store that cannot be read fails the request with a 5xx, so the onboarder keeps what it decided; an empty list would drop every Agent from its state.
