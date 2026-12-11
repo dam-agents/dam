@@ -1,0 +1,36 @@
+  /* ---- Agent runtime tab: only what the shared design system (index.html) does not cover ---- */
+  .rt-sum { display:flex; gap:6px; flex-wrap:wrap; margin:0 0 6px; }
+  .rt-chip { display:inline-flex; align-items:center; gap:4px; font-size:12px; font-weight:600; padding:1px 8px; border-radius:99px; background:var(--chip); color:var(--fg); white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; }
+  .rt-chip.h { color:#fff; }
+  .rt-chip.p { background:transparent; border:1px solid var(--line); color:var(--mut); font-weight:500; }
+  .rt-chip.s { background:transparent; color:var(--mut); font-weight:400; }
+  .rt-chip i { font-style:normal; opacity:.75; font-weight:400; }
+  button.rt-chip { border:1px solid transparent; font:inherit; font-size:12px; font-weight:600; cursor:pointer; height:24px; padding:0 10px; }
+  button.rt-chip.p { border-color:var(--line); }
+  button.rt-chip.on { outline:2px solid var(--acc); outline-offset:1px; }
+  .rt-dot { width:9px; height:9px; border-radius:50%; background:var(--ok); flex:none; }
+  .rt-dot.sleep { background:var(--mut); opacity:.5; }
+  .rt-lbl { color:var(--mut); font-size:12px; margin-right:2px; }
+  .rt-line { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:5px 0; font-size:13px; }
+  .rt-under { margin:8px 0 2px 4px; padding-left:12px; border-left:2px solid var(--line); }
+  .rt-under h4 { margin:8px 0 3px; font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--mut); font-weight:600; }
+  .rt-warn { color:var(--warn); }
+  .rt-mut { color:var(--mut); font-size:12px; }
+  .rt-stack { display:flex; height:8px; border-radius:99px; overflow:hidden; background:var(--chip); margin:4px 0 6px; }
+  .rt-stack span { display:block; height:100%; }
+  .rt-use { display:grid; grid-template-columns:12px 1fr auto auto; gap:2px 8px; align-items:center; font-size:12.5px; }
+  .rt-use .sw { width:10px; height:10px; border-radius:3px; }
+  .rt-use .n { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .rt-use .v { color:var(--mut); text-align:right; font-variant-numeric:tabular-nums; }
+  .rt-off { font-size:11px; color:var(--warn); background:var(--warnbg); padding:0 6px; border-radius:99px; margin-left:4px; }
+  .rt-sub-row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; padding:4px 0; font-size:13px; }
+  .rt-chart { width:100%; height:auto; display:block; margin:6px 0; }
+  .rt-chart text { fill:var(--mut); font-size:10px; }
+  .rt-chart .gl { stroke:var(--line); stroke-width:1; }
+  .rt-leg { display:flex; gap:4px 14px; flex-wrap:wrap; font-size:12px; margin:4px 0 8px; }
+  .rt-leg span { display:inline-flex; align-items:center; gap:5px; }
+  .rt-leg .sw { width:10px; height:10px; border-radius:3px; display:inline-block; }
+  .rt-ev { display:grid; grid-template-columns:104px 1fr; gap:2px 12px; padding:6px 0; border-top:1px solid var(--line); font-size:13px; }
+  .rt-ev time { color:var(--mut); font-size:12px; }
+  .rt-arrow { color:var(--mut); margin:0 4px; }
+  @media (max-width: 560px) { .rt-ev { grid-template-columns:1fr; } .card-h .grow { display:none; } }
