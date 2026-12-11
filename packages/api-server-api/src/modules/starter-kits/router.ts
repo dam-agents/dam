@@ -1,9 +1,12 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
-import { onAgents, onAccount } from "../../access-procedures.js";
+import { onAgentItself, onAgents, onAccount } from "../../access-procedures.js";
 import { toAgentView } from "../agents/view.js";
 import {
   kitUpdateAgentInputSchema,
+  kitUpdateReportInputSchema,
+  onboardingChecklistInputSchema,
+  onboardingStepInputSchema,
   starterKitApplyInputSchema,
   starterKitApplyToAgentInputSchema,
   starterKitGetInputSchema,
@@ -69,4 +72,31 @@ export const starterKitsRouter = t.router({
   skipUpdate: onAccount({ permission: "kits:manage" })
     .input(kitUpdateAgentInputSchema)
     .mutation(({ ctx, input }) => ctx.starterKits.skipUpdate(input.agentId)),
+
+  /* UNIT_BOUNDARY_DESCRIPTION: an Agent's onboarding holds its schedules until it is complete, so what it reports of its onboarding, and of a Kit Update, which brings the kit's schedules too, is decided on `schedules:manage` on itself, from its own key alone. */
+  setOnboardingChecklist: onAgentItself({ permission: "schedules:manage" })
+    .input(onboardingChecklistInputSchema)
+    .mutation(({ ctx, input }) =>
+      ctx.kitReports.setOnboardingChecklist(ctx.agentItself, input.steps),
+    ),
+
+  completeOnboardingStep: onAgentItself({ permission: "schedules:manage" })
+    .input(onboardingStepInputSchema)
+    .mutation(({ ctx, input }) =>
+      ctx.kitReports.completeOnboardingStep(ctx.agentItself, input.id),
+    ),
+
+  completeOnboarding: onAgentItself({
+    permission: "schedules:manage",
+  }).mutation(({ ctx }) => ctx.kitReports.completeOnboarding(ctx.agentItself)),
+
+  reportUpdated: onAgentItself({ permission: "schedules:manage" })
+    .input(kitUpdateReportInputSchema)
+    .mutation(({ ctx, input }) =>
+      ctx.kitReports.reportUpdated(ctx.agentItself, input.commit),
+    ),
+
+  cancelUpdate: onAgentItself({ permission: "schedules:manage" }).mutation(
+    ({ ctx }) => ctx.kitReports.cancelUpdate(ctx.agentItself),
+  ),
 });

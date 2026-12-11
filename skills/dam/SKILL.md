@@ -59,6 +59,12 @@ To prompt yourself or another of the user's agents, use `dam run <agent> -p "<pr
 To read or write a file in another agent's home directory, use `dam file get` and `dam file put`.
 You have no terminal, so `dam chat` is not for you ([Without a terminal](#without-a-terminal)).
 
+A few commands report work the platform gave you, and act on you alone, with your own key: they name no agent.
+`dam kit onboarding checklist`, `tick` and `complete` report a kit's onboarding, `dam kit report-update` and `dam kit cancel-update` end a Kit Update, `dam case-study submit`, `baseline` and `released` serve the agent-case-study skill, and `dam kb refresh` publishes a shared knowledge base again.
+The briefing or skill that needs one says when to run it.
+They refuse every other caller, a key that acts as your user included.
+`dam chat-form check "$PLATFORM_AGENT_ID" --file <reply>` checks a chat form before you send it (the platform-chat-forms skill).
+
 If the user's instructions say you are the personal assistant this DAM install gave them, also read [the personal assistant's guide](references/personal-assistant.md) before you start on a task they pick or ask for.
 
 ## Set up

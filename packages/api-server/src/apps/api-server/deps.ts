@@ -31,10 +31,10 @@ import type {
   AgentCleanupHook,
   AgentsRepository,
   ContributionsProgressPort,
-  OnboardingChecklistReader,
   PresetSeeder,
 } from "../../modules/agents/index.js";
 import type { K8sClient } from "../../modules/agents/infrastructure/k8s.js";
+import type { OnboardingChecklistRepository } from "../../modules/starter-kits/index.js";
 import type { AgentStateCache } from "../../modules/agents/infrastructure/agent-state-cache.js";
 import type { KeycloakUserDirectory } from "../../modules/agents/infrastructure/keycloak-user-directory.js";
 import type { PublicAgentPageService } from "../../modules/agents/index.js";
@@ -143,7 +143,7 @@ export interface ApiServerDeps {
   runtimeMutator: RuntimeMutator;
   outboxRepo: OutboxRepo;
   contributionsProgress: ContributionsProgressPort;
-  onboardingChecklists: OnboardingChecklistReader;
+  onboardingChecklists: OnboardingChecklistRepository;
   getAgentCapabilities: (agentId: string) => Promise<unknown>;
   schedulesBoot: SchedulesBoot;
   mountTelemetryRoutes: (app: Hono<{ Variables: ApiVariables }>) => void;

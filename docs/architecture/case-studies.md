@@ -1,6 +1,6 @@
 # Case studies
 
-Last verified: 2026-12-02
+Last verified: 2026-12-11
 
 A **Case Study** is a sanitized, plain-English, one-page account an agent writes about itself.
 It says what use case the agent serves, how it uses the platform, and where the platform got in the way.
@@ -45,7 +45,9 @@ Releasing freezes the text, and later edits to the artifact never change what th
 An artifact that cannot stand in for the draft, such as one that is gone or too large, falls back to the submitted text.
 
 Attribution is stamped by the server.
-The agent id comes from the agent's mesh-verified MCP session, never from the tool input, and the harness image comes from the Agent's definition at submission.
+The agent submits with `dam case-study submit`, with its own key, and reads its baseline with `dam case-study baseline`.
+The agent id comes from that key, never from the input, and the harness image comes from the Agent's definition at submission.
+No person and no parent submits for an Agent.
 The agent declares only the content, its window and its own artifact.
 Editions carry no owner of their own; the owner comes from the Agent Mirror ([usage-tracking](usage-tracking.md)).
 
@@ -55,12 +57,12 @@ Editions carry no owner of their own; the owner comes from the Agent Mirror ([us
 - **The platform team** reads released editions through endpoints gated by the inspector role, the same role that gates usage analytics.
 - **The submitting agent** reads its own latest earlier edition, as the owner approved it, to say what changed since.
   It treats that edition as a baseline for the difference, never as a source.
-- **Agents whose owner is an inspector** get tools to list and read released editions.
+- **Agents whose owner is an inspector** list and read released editions with `dam case-study released`.
   This is the read path for a future processing system, because an agent reaches no database and holds no platform token.
 
-The inspector check for those agent tools reads a role flag that the platform records when the owner authenticates.
+The inspector check for that command reads a role flag that the platform records when the owner authenticates.
 That record is kept even when activity tracking is off, so the gate works on every install.
-A grant or a revocation takes effect at the owner's next authenticated request, and the tools follow at the agent's next MCP session.
+A grant or a revocation takes effect at the owner's next authenticated request, and the command follows at its next call.
 
 Every submission, release and inspector read is security-logged.
 

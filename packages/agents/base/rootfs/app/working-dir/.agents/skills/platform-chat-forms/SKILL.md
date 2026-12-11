@@ -43,7 +43,7 @@ Without them, use the defaults shown here.
 - `lockComposer`: `false` — never lock the chat input; the chat ignores the lock.
 
 When the user turns forms off, the chat stops sending capabilities, so ask in plain text.
-`check_chat_form` reports a form that goes against these preferences with the code `USER_PREFERENCE`.
+`dam chat-form check` reports a form that goes against these preferences with the code `USER_PREFERENCE`.
 
 ## Format
 
@@ -141,7 +141,7 @@ Every component also takes `weight` (share of space in a `Row`/`Column`) and `@a
 An input shows its messages once the user edits it.
 A `Button` with checks is disabled while any check fails — put the form's rules on the submit button.
 A `regex` `pattern` is a JavaScript pattern in Unicode mode with no flags and no implicit anchors (write `^…$` yourself), at most 256 characters, without nested quantifiers such as `(a+)+`, and without backreferences, lookbehind, named groups, `\p{…}` or inline flags; in JSON, double each backslash (`"^\\d+$"`).
-`check_chat_form` reports a pattern the chat cannot run.
+`dam chat-form check` reports a pattern the chat cannot run.
 
 **Actions**: `{"event": {"name": "save", "userMessage": "Saved the settings", "context": {"team": {"@path": "/team"}}}}` sends the event to you; `{"functionCall": {"@call": "openUrl", "args": {"url": "https://…"}}}` runs in the chat.
 `userMessage` is what the user sees in their message.
@@ -149,7 +149,7 @@ A `regex` `pattern` is a JavaScript pattern in Unicode mode with no flags and no
 ## Updating a form later
 
 In a later reply you can change a form you created earlier: send `updateComponents` (replaces components by id) and `updateDataModel` (`{"surfaceId", "path": "/status", "value": "Applied"}`; `"value": null` deletes the key) with the same `surfaceId`.
-When you replace `root`, send every child it lists in the same `updateComponents`, for example `{"id": "root", "component": "Column", "children": ["q"]}` together with `{"id": "q", "component": "Text", "text": "Next question"}`; `check_chat_form` cannot see the earlier form, so it reports a child the update lists and does not send.
+When you replace `root`, send every child it lists in the same `updateComponents`, for example `{"id": "root", "component": "Column", "children": ["q"]}` together with `{"id": "q", "component": "Text", "text": "Next question"}`; `dam chat-form check` cannot see the earlier form, so it reports a child the update lists and does not send.
 The form re-renders where it is and becomes the active one again.
 `deleteSurface` removes it.
 A form accepts input until the user sends it or a newer form, so a later reply without a form does not lock it.
@@ -194,11 +194,12 @@ Then send the whole reply again with every problem fixed, and create each surfac
 Do not mention the failed form or the check to the user.
 After the second failed fix, the tag asks for plain text: ask the same questions in plain text, as a numbered list with the options and your recommendation.
 
-To save that round trip, you may check a reply before you send it: call `check_chat_form` (on the platform MCP server) with your whole reply and `"attempt": 1`.
-It answers `ok`, or the problems the chat would report.
-Fix every problem and call it again with the next attempt number.
+To save that round trip, you may check a reply before you send it.
+Write your whole reply to a file and run `dam chat-form check "$PLATFORM_AGENT_ID" --file <file> --attempt 1`.
+It reads your chat form preferences and answers `ok`, or the problems the chat would report, and exits 1 when there are problems.
+Fix every problem and run it again with the next attempt number.
 If attempt 3 still fails, send no block: ask in plain text.
-The tool refuses a fourth attempt.
+The command refuses a fourth attempt.
 
 ## Lock the chat input
 

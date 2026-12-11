@@ -360,6 +360,7 @@ export type {
   StarterKitScheduleOverride,
   StarterKitView,
   StarterKitsService,
+  KitReportsService,
   FeaturedKitAddress,
   ResolvedStarterKit,
   SeedStamp,
@@ -689,6 +690,8 @@ export type {
   CaseStudyEditionSummary,
   CaseStudyEdition,
   CaseStudiesService,
+  CaseStudyAgentService,
+  CaseStudySubmissionReceipt,
 } from "./modules/case-studies/types.js";
 export {
   caseStudyStatusSchema,

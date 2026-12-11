@@ -1,25 +1,26 @@
 /**
  * TEST_OVERVIEW: Knowledge base share freeze and existing-share maintenance.
- * Creating new shares must be refused with PRECONDITION_FAILED on both the
- * tRPC service and the agent MCP tool, while existing active shares stay
- * inspectable, refreshable (including narrowing share roots), rotatable, and
- * revocable.
+ * Creating new shares must be refused with PRECONDITION_FAILED, while
+ * existing active shares stay inspectable, refreshable (including narrowing
+ * share roots), rotatable, and revocable. A knowledge base republishes its own
+ * share with its own key, which reaches no other Agent's share and creates
+ * none.
  */
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { TRPCError } from "@trpc/server";
-import type { Agent } from "api-server-api";
+import type { Agent, Authenticated } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { describe, expect, it, vi } from "vitest";
-import { kbShareAgentOps } from "../../modules/kb-shares/compose.js";
 import type { KbShareRow } from "../../modules/kb-shares/domain/types.js";
-import { registerKbShareTools } from "../../modules/kb-shares/mcp-tools.js";
 import {
   createKbSharesService,
   KB_SHARE_CREATION_PAUSED_MESSAGE,
 } from "../../modules/kb-shares/services/kb-shares-service.js";
-import { callerContext, signedIn } from "../helpers/caller-context.js";
+import {
+  agentKeyCaller,
+  callerContext,
+  signedIn,
+  type AccessWorld,
+} from "../helpers/caller-context.js";
 
 const ACTIVE_ROW: KbShareRow = {
   id: "kbs-0123456789ab",
@@ -53,7 +54,11 @@ function makeKbAgent(id = "kb-1"): Agent {
   } as Agent;
 }
 
-function makeHarness(initialRow: KbShareRow | null) {
+function makeHarness(
+  initialRow: KbShareRow | null,
+  as: Authenticated = signedIn("user-1"),
+  world: AccessWorld = {},
+) {
   let active = initialRow ? { ...initialRow } : null;
   const order: string[] = [];
   const updateRoots = vi.fn(
@@ -96,7 +101,8 @@ function makeHarness(initialRow: KbShareRow | null) {
   const caller = appRouter.createCaller(
     callerContext(
       { kbShares: service, terms: { isAccepted: async () => true } },
-      signedIn("user-1"),
+      as,
+      world,
     ),
   );
   return {
@@ -107,27 +113,6 @@ function makeHarness(initialRow: KbShareRow | null) {
     requestFlush,
     unconfigurePod,
     purgeShareObjects,
-  };
-}
-
-async function connectMcp(initialRow: KbShareRow | null) {
-  const { service } = makeHarness(initialRow);
-  const server = new McpServer({ name: "test", version: "1.0.0" });
-  registerKbShareTools(server, {
-    agentId: "kb-1",
-    ops: kbShareAgentOps(service),
-  });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  const client = new Client({ name: "test-client", version: "1.0.0" });
-  await client.connect(clientTransport);
-  return {
-    client,
-    close: async () => {
-      await client.close();
-      await server.close();
-    },
   };
 }
 
@@ -188,40 +173,65 @@ describe("kb-shares service freeze", () => {
     expect(refreshed.roots).toEqual(["wiki"]);
   });
 
-  // TEST_SCENARIO: An agent on an unshared knowledge base invokes share_knowledge_base through the production MCP wiring. The tool must return an error result with the paused message instead of creating a share.
-  it("refuses new shares through MCP share_knowledge_base", async () => {
-    const { client, close } = await connectMcp(null);
-    try {
-      const result = await client.callTool({
-        name: "share_knowledge_base",
-        arguments: {},
-      });
-      expect(result.isError).toBe(true);
-      const text = (result.content as { type: string; text?: string }[])
-        .map((c) => c.text ?? "")
-        .join("");
-      expect(text).toBe(KB_SHARE_CREATION_PAUSED_MESSAGE);
-    } finally {
-      await close();
-    }
+  // TEST_SCENARIO: A shared knowledge base republishes its share with its own key: the publish is queued for it, with the roots it is shared with unchanged, and it reads the share's status.
+  it("republishes its own share with its own key", async () => {
+    const { caller, order, requestFlush, updateRoots } = makeHarness(
+      ACTIVE_ROW,
+      agentKeyCaller("kb-1", ["artifacts:manage", "knowledge:read"], {
+        ownerSub: "user-1",
+      }),
+    );
+    const republished = await caller.kbShares.republish();
+    expect(republished.agentId).toBe("kb-1");
+    expect(republished.roots).toEqual(["wiki", "notes"]);
+    expect(requestFlush).toHaveBeenCalledWith("kb-1");
+    expect(updateRoots).not.toHaveBeenCalled();
+    expect(order).toEqual(["requestFlush"]);
+    await expect(caller.kbShares.status({ agentId: "kb-1" })).resolves.toEqual(
+      expect.objectContaining({ agentId: "kb-1" }),
+    );
   });
 
-  // TEST_SCENARIO: An agent on an already-shared knowledge base invokes share_knowledge_base through the production MCP wiring. Because the share already exists, it returns the current share status without creating a new share.
-  it("returns existing status for an active share through MCP share_knowledge_base", async () => {
-    const { client, close } = await connectMcp(ACTIVE_ROW);
-    try {
-      const result = await client.callTool({
-        name: "share_knowledge_base",
-        arguments: {},
-      });
-      expect(result.isError).toBeUndefined();
-      const text = (result.content as { type: string; text?: string }[])
-        .map((c) => c.text ?? "")
-        .join("");
-      const parsed = JSON.parse(text) as { share: { agentId: string } };
-      expect(parsed.share.agentId).toBe("kb-1");
-    } finally {
-      await close();
-    }
+  // TEST_SCENARIO: An unshared knowledge base asking to republish is told it is not shared, and nothing is created or published.
+  it("creates nothing for an unshared knowledge base", async () => {
+    const { caller, requestFlush } = makeHarness(
+      null,
+      agentKeyCaller("kb-1", ["artifacts:manage"], { ownerSub: "user-1" }),
+    );
+    await expect(caller.kbShares.republish()).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: "this knowledge base is not shared",
+    });
+    expect(requestFlush).not.toHaveBeenCalled();
+  });
+
+  // TEST_SCENARIO: Republishing is the knowledge base's own: the owner signed in is refused, a parent's key republishes only itself and never its sub-agent, and the knowledge base's key without the permission is refused.
+  it("refuses every caller but the knowledge base's own key", async () => {
+    const owner = makeHarness(ACTIVE_ROW);
+    await expect(owner.caller.kbShares.republish()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    const parent = makeHarness(
+      ACTIVE_ROW,
+      agentKeyCaller("builder", ["artifacts:manage"], {
+        subAgents: ["artifacts:manage"],
+        ownerSub: "user-1",
+      }),
+      { parents: { "kb-1": "builder" } },
+    );
+    await expect(parent.caller.kbShares.republish()).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: "knowledge base not found",
+    });
+    expect(parent.requestFlush).not.toHaveBeenCalled();
+    const narrowed = makeHarness(
+      ACTIVE_ROW,
+      agentKeyCaller("kb-1", ["knowledge:read"], { ownerSub: "user-1" }),
+    );
+    await expect(narrowed.caller.kbShares.republish()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(owner.requestFlush).not.toHaveBeenCalled();
+    expect(narrowed.requestFlush).not.toHaveBeenCalled();
   });
 });

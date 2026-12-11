@@ -28,12 +28,7 @@ function replica() {
     }),
     namespace: "platform",
     artifactLibraryFor: () => ({}),
-    carriesInspectorRole: async () => false,
     readsChannelHistory: async () => false,
-    chatFormPreferences: async () => null,
-    caseStudySubmissions: {},
-    caseStudyInspection: {},
-    agentImage: async () => null,
     satelliteOps: { granted: async () => [] },
     satelliteMounts: {
       filesFor: async () => [],

@@ -1225,12 +1225,7 @@ describe("what a session is told about its mounts", () => {
       namespace: "platform",
       schedulesServiceFor: () => ({}),
       artifactLibraryFor: () => ({}),
-      carriesInspectorRole: async () => false,
       readsChannelHistory: async () => false,
-      chatFormPreferences: async () => null,
-      caseStudySubmissions: {},
-      caseStudyInspection: {},
-      agentImage: async () => null,
       satelliteOps: { granted: async () => [] },
       satelliteMounts: {
         filesFor: async () => [

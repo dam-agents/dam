@@ -113,7 +113,7 @@ export function composeKitUpdatePrompt(facts: KitUpdateFacts): string {
     "",
     "Finishing this update:",
     "- The update stays pending, and the user keeps seeing an Update prompt on this agent, until you report it. Nothing else reports it: not the checkout moving, not your summary of the work.",
-    `- The moment the checkout contains ${targetCommit} and you have nothing left to ask the user, call report_kit_updated with commit ${targetCommit} in that same turn, even if the user declined every change. Do that without asking the user whether to report it, and without waiting for the user to say the update is finished.`,
-    "- Call cancel_kit_update instead only when the user wants to stop without updating: the agent stays on the commit it was on and the user can start the update again later.",
+    `- The moment the checkout contains ${targetCommit} and you have nothing left to ask the user, run \`dam kit report-update ${targetCommit}\` in that same turn, even if the user declined every change. Do that without asking the user whether to report it, and without waiting for the user to say the update is finished.`,
+    "- Run `dam kit cancel-update` instead only when the user wants to stop without updating: the agent stays on the commit it was on and the user can start the update again later.",
   ].join("\n");
 }

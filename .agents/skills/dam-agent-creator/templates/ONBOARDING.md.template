@@ -42,10 +42,11 @@ per machine, not per scheduled run.
 Tell the two apart by what is already there; never assume. Every step is written to be
 safe either way.
 
-**Open the checklist first.** Call `set_onboarding_checklist` with one step per value only
-the operator can supply, decision only they can make, or action only they can take — never
-this runbook's own work. Tick each with `complete_onboarding_step` as the answer arrives,
-and call `set_onboarding_checklist` again if the conversation adds or drops one. The
+**Open the checklist first.** Run `dam kit onboarding checklist <id>=<label> ...` with one
+step per value only the operator can supply, decision only they can make, or action only
+they can take — never this runbook's own work. Tick each with `dam kit onboarding tick <id>`
+as the answer arrives, and run `dam kit onboarding checklist` again if the conversation adds
+or drops one. The
 schedules on this agent are **held** until Step 6 marks onboarding complete, so nothing
 fires while the dialog is still open.
 
@@ -336,9 +337,9 @@ bash "$HOME/scripts/verify-onboarding.sh" --live
 Apply every `FAIL` line's `fix:` and re-run until it prints `PASS`; report any remaining
 `warn` to the operator. Onboarding is not complete while it fails.
 
-**Then release the schedules.** Tick the last checklist item and call
-`mark_onboarding_complete` — only now, with the verification green and the configuration
-genuinely in place. Until this call every schedule on the agent is held and records
+**Then release the schedules.** Tick the last checklist item and run
+`dam kit onboarding complete` — only now, with the verification green and the configuration
+genuinely in place. Until it runs every schedule on the agent is held and records
 `held: onboarding not complete`; after it they fire normally. It is idempotent, and the
 platform verifies nothing about it — the stamp has the standing of the agent's own word,
 so never make it to move a stuck run along.

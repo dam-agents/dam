@@ -66,11 +66,14 @@ import {
 } from "../../../modules/telemetry/index.js";
 import { composeSchedulesForOwner } from "../../../modules/schedules/index.js";
 import {
+  composeKitReportsForOwner,
   composeStarterKitsForOwner,
   createKitSeedDelivery,
 } from "../../../modules/starter-kits/index.js";
 import { composeKbSharesForOwner } from "../../../modules/kb-shares/index.js";
 import { composeCaseStudiesForOwner } from "../../../modules/case-studies/index.js";
+import { carriesInspectorRole } from "../../../modules/usage/infrastructure/actor-role-flags.js";
+import { createAgentImageReader } from "../agent-image.js";
 import {
   composeProfileResolverOn,
   composeProfilesForOwner,
@@ -217,6 +220,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
   };
   const readChatFormPreferences = createChatFormPreferencesReader(db);
   const isRegisteredAgentId = ownsRegisteredAgent(db, subPseudonymizer);
+  const inspectorRole = carriesInspectorRole(db, subPseudonymizer);
 
   const agentResource = composeAgentResources({ db, repo: agentsRepo });
   const agentSessions = composeAgentSessions({
@@ -532,6 +536,14 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       featured: featuredKits,
       chatFormPreferences: readChatFormPreferences,
     });
+    const kitReports = composeKitReportsForOwner({
+      owner,
+      agents,
+      checklists: onboardingChecklists,
+      markAgentOnboarded: (agentId, at) =>
+        agentsRepo.patchAnnotation(agentId, ANN_STARTER_KIT_ONBOARDED, at),
+      marks: createKitUpdateMarks(agentsRepo),
+    });
     const isAgentOwnedBy = async (agentId: string, ownerSub: string) =>
       (await agentExists(agentId)) && ownerSub === owner;
     const chatFormPreferences = composeChatFormPreferencesForOwner({
@@ -677,7 +689,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         granted: access.agents,
       });
     };
-    const { caseStudies } = composeCaseStudiesForOwner({
+    const { caseStudies, caseStudyAgent } = composeCaseStudiesForOwner({
       db,
       owner: owner,
       listOwnedAgentIds,
@@ -686,6 +698,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         if (!artifact || artifact.binary || artifact.tooLarge) return null;
         return artifact.content;
       },
+      carriesInspectorRole: inspectorRole,
+      agentImage: createAgentImageReader((id) => boot.agentStateCache.get(id)),
     });
     const metrics = telemetryReader
       ? createMetricsService({
@@ -836,9 +850,11 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         featureOn("apps"),
       ),
       starterKits,
+      kitReports,
       kbShares,
       artifactLibrary,
       caseStudies,
+      caseStudyAgent,
       profiles,
       features,
       chatFormPreferences,

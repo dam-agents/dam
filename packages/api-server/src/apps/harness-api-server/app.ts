@@ -1,20 +1,13 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import type {
-  AgentsService,
   RuntimeDeliveryService,
   SessionDirectoryService,
   SpendCallCostReader,
   ToolApprovalReports,
 } from "api-server-api";
 import type { Db } from "db";
-import type { OnboardingMarker } from "../../modules/starter-kits/services/onboarding-marker.js";
-import type { OnboardingChecklistOps } from "../../modules/starter-kits/services/onboarding-checklist.js";
-import {
-  type AgentsRepository,
-  hasSlackChannelHistory,
-} from "../../modules/agents/index.js";
-import type { KitUpdateReporter } from "../../modules/starter-kits/services/kit-update-reporter.js";
+import { hasSlackChannelHistory } from "../../modules/agents/index.js";
 import {
   createAgentFileChannelRoutes,
   type SatellitesComposition,
@@ -24,7 +17,6 @@ import type { ArtifactLibraryFor } from "../../modules/artifact-library/index.js
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
 import {
   composeKbPublishGate,
-  composeKbShareAgentOps,
   composeKbShareServing,
 } from "../../modules/kb-shares/index.js";
 import { createConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
@@ -37,18 +29,12 @@ import type { AgentWebSearch } from "../../modules/web-search/services/platform-
 import { mountAgentKbRoutes } from "./kb-endpoint.js";
 import { resolveAgent } from "./agent-auth.js";
 import { mountRuntimeTrpc } from "./runtime-trpc.js";
-import { createAgentImageReader } from "./agent-image.js";
 import {
   limitRequestBody,
   MAX_AGENT_REQUEST_BODY_BYTES,
 } from "../../core/request-body-bounds.js";
 import type { Config } from "../../config.js";
 import type { ChannelManager } from "./../../modules/channels/services/channel-manager.js";
-import type {
-  CaseStudyInspectionService,
-  CaseStudySubmissionsService,
-} from "../../modules/case-studies/index.js";
-import { createChatFormPreferencesReader } from "../../modules/chat-forms/index.js";
 
 export interface HarnessApiServerAppDeps {
   agentStateCache: AgentStateCache;
@@ -58,16 +44,8 @@ export interface HarnessApiServerAppDeps {
   runtimeHello: RuntimeDeliveryService;
   sessionDirectory: SessionDirectoryService;
   artifacts: ArtifactService;
-  agentsRepo: AgentsRepository;
   artifactLibraryFor: ArtifactLibraryFor;
-  agentsServiceFor: (owner: string) => AgentsService;
-  caseStudySubmissions: CaseStudySubmissionsService;
-  caseStudyInspection: CaseStudyInspectionService;
-  carriesInspectorRole: (sub: string) => Promise<boolean>;
   spendCalls: SpendCallCostReader;
-  markOnboardingComplete: OnboardingMarker;
-  onboardingChecklist: OnboardingChecklistOps;
-  kitUpdateReporter: KitUpdateReporter;
   satellitesBoot: SatellitesComposition;
   secretStore: SecretStore;
   toolApprovalsFor: (owner: string) => ToolApprovalReports;
@@ -91,15 +69,7 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     runtimeHello,
     sessionDirectory,
     artifacts,
-    agentsRepo,
     artifactLibraryFor,
-    agentsServiceFor,
-    markOnboardingComplete,
-    onboardingChecklist,
-    kitUpdateReporter,
-    caseStudySubmissions,
-    caseStudyInspection,
-    carriesInspectorRole,
     secretStore,
   } = deps;
 
@@ -109,16 +79,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     maxFiles: config.kbShareMaxFiles,
   };
 
-  const kbShareOpsFor = (owner: string) =>
-    composeKbShareAgentOps({
-      owner,
-      db,
-      agents: agentsServiceFor(owner),
-      namespace: config.namespace,
-      store: artifacts,
-      ensureReady: (agentId) => agentsRepo.ensureReady(agentId),
-      publishLimits,
-    });
 
   const connectionsRepo = createConnectionsRepository(db);
   const kbMcp = composeKbShareServing({
@@ -133,7 +93,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     publishLimits,
   });
 
-  const readChatFormPreferences = createChatFormPreferencesReader(db);
   const readsChannelHistory = hasSlackChannelHistory(db);
   const app = new Hono();
   app.route(
@@ -151,21 +110,12 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     channelManager,
     namespace: config.namespace,
     readAgent: (id) => deps.agentStateCache.get(id),
-    markOnboardingComplete,
-    onboardingChecklist,
-    kitUpdateReporter,
     artifactLibraryFor: (owner, agentId) =>
       artifactLibraryFor(owner, "mcp", {
         scope: { kind: "agent", agentId },
       }),
-    kbShareOpsFor,
     agentHome: config.agentHome,
-    caseStudySubmissions,
-    caseStudyInspection,
-    carriesInspectorRole,
     readsChannelHistory,
-    chatFormPreferences: readChatFormPreferences,
-    agentImage: createAgentImageReader((id) => deps.agentStateCache.get(id)),
     satelliteOps: deps.satellitesBoot.agentOps,
     satelliteMounts: {
       filesFor: (agentId, owner) =>

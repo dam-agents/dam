@@ -54,12 +54,13 @@ Leave the field out; the consequence is not cosmetic:
 A kit-created agent is **not fully configured** until it says so, and the scheduler **holds every schedule** until then: the occurrence is skipped, the next armed as normal, and the schedule records `held: onboarding not complete`.
 It cannot half-configure itself into doing the wrong work on a cadence.
 
-Three MCP tools exist only while onboarding is pending; the generated `ONBOARDING.md` must use them:
+Three `dam kit onboarding` commands report it; each acts on the agent that runs it, with its own key, and only while onboarding is pending.
+The generated `ONBOARDING.md` must use them:
 
-- `set_onboarding_checklist`: at the start, one step per value **only the operator can supply**, decision only they can make, or action only they can take; never the agent's own work.
-  Callable again to add, rename or drop steps.
-- `complete_onboarding_step`: ticked as each answer arrives.
-- `mark_onboarding_complete`: once the configuration is genuinely in place; releases the schedules; idempotent.
+- `dam kit onboarding checklist <id>=<label> ...`: at the start, one step per value **only the operator can supply**, decision only they can make, or action only they can take; never the agent's own work.
+  Run it again to add, rename or drop steps.
+- `dam kit onboarding tick <id>`: ticked as each answer arrives.
+- `dam kit onboarding complete`: once the configuration is genuinely in place; releases the schedules; idempotent.
 
 The sentinel stays: it guards the runbook against re-running on the same machine, while the stamp is what the *platform* gates schedules on.
 Different questions, so ONBOARDING writes both.

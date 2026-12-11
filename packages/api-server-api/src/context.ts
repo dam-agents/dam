@@ -20,7 +20,10 @@ import type {
   SatellitesService,
   SatelliteWorkerOps,
 } from "./modules/satellites/types.js";
-import type { CaseStudiesService } from "./modules/case-studies/types.js";
+import type {
+  CaseStudiesService,
+  CaseStudyAgentService,
+} from "./modules/case-studies/types.js";
 import type { ChannelsService } from "./modules/channels/types.js";
 import type { ChatFormPreferencesService } from "./modules/chat-forms/preferences.js";
 import type {
@@ -54,7 +57,10 @@ import type {
   SpendCeilingsService,
   SpendService,
 } from "./modules/spend/types.js";
-import type { StarterKitsService } from "./modules/starter-kits/types.js";
+import type {
+  KitReportsService,
+  StarterKitsService,
+} from "./modules/starter-kits/types.js";
 import type { MetricsService } from "./modules/metrics/types.js";
 import type { TelemetryService } from "./modules/telemetry/types.js";
 import type {
@@ -81,9 +87,11 @@ export interface ApiContext {
   webSearch: WebSearchService;
   environments: EnvironmentsService;
   starterKits: StarterKitsService;
+  kitReports: KitReportsService;
   kbShares: KbSharesService;
   artifactLibrary: ArtifactLibraryService;
   caseStudies: CaseStudiesService;
+  caseStudyAgent: CaseStudyAgentService;
   features: FeaturesService;
   chatFormPreferences: ChatFormPreferencesService;
   gettingStarted: GettingStartedService;
