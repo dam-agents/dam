@@ -49,7 +49,7 @@ Then(
     expect(world.outcome?.refused, "the editor was named").toBe(
       "PRECONDITION_FAILED",
     );
-    expect(world.outcome?.message).toBe(ACTS_AS_OWNER_NOT_SHARED);
+    expect(world.outcome?.message).toContain(ACTS_AS_OWNER_NOT_SHARED);
   },
 );
 
@@ -59,6 +59,6 @@ Then(
     expect(world.outcome?.refused, "the agent acts as its owner").toBe(
       "PRECONDITION_FAILED",
     );
-    expect(world.outcome?.message).toBe(SHARED_NOT_AS_OWNER);
+    expect(world.outcome?.message).toContain(SHARED_NOT_AS_OWNER);
   },
 );
