@@ -163,6 +163,8 @@ export interface OwnerRequestView {
     path: string;
     query: string | null;
   } | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: set on a request its owner answers by reading all it carries, which a Restricted Agent's request to a host outside its organization is. A card shows a request's address and not its content, so such a request is placed on no card and waits in the web UI. */
+  readOnWeb?: true;
   search: {
     query: string | null;
     followUps: number;

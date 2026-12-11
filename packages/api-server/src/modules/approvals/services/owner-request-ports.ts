@@ -51,6 +51,7 @@ export interface OwnerRequestViewData {
     path: string;
     query: string | null;
   } | null;
+  readOnWeb?: true;
   search: {
     query: string | null;
     followUps: number;
@@ -273,6 +274,9 @@ export function createOwnerRequestPorts(deps: {
         decidedBy: row.decidedBy,
         call: callOf(row),
         network: networkOf(row),
+        ...(row.payload.kind === "ext_authz" && row.payload.contentKey
+          ? { readOnWeb: true as const }
+          : {}),
         search:
           row.payload.kind === "web_search"
             ? {

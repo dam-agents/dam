@@ -69,6 +69,7 @@ The owner answers allow once or deny, and nothing else is offered.
 The answer covers that request only: the approval is filed under a digest of all the request carries, so a request that differs in one byte waits on its own.
 The same request sent again while the first waits joins it.
 The content is kept only while the approval waits, and it is never logged.
+Such a request is placed on no Slack card, since a card shows an address and not the content: it waits in the web UI.
 
 A request whose body is over 64 KiB cannot be shown whole, so the check refuses it at once and says so.
 A request the gateway did not decrypt is refused the same way.
