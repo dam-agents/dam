@@ -111,6 +111,7 @@ function world(
         return new Set(ids.filter((id) => parented.includes(id)));
       },
       editorsOf: async () => [],
+      agentResource: async () => null,
       describeAgent: async () => null,
     },
     {

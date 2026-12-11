@@ -38,23 +38,30 @@ A permission reads or manages one thing, written `thing:read` or `thing:manage`.
 Managing a thing includes reading it.
 Making and deleting a thing is managing what contains it.
 So `agents:manage` on an account makes, renames and deletes its Agents, and on an Agent its sub-agents.
-A few permissions are used only by a person signed in, such as making keys, naming editors or accepting the terms; no key ever holds them.
+A few permissions, such as making keys or naming editors, are used only by a person signed in; no key holds them.
 
 A role is a fixed set of permissions a principal has on a resource, from a relationship the platform stores:
 
-| Role          | Who                                | On                            | Gives                                                                                                                      |
-| ------------- | ---------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `owner`       | the account's user                 | the account and all it holds  | every permission but managing the install                                                                                  |
-| `editor`      | a person on an Agent's Editor List | that Agent and its sub-agents | working with it as its owner does, its sub-agents included, leaving the list                                               |
-| `agent`       | an Agent                           | itself                        | reading itself, managing its own work and its sub-agents                                                                   |
-| `parentAgent` | an Agent                           | its sub-agents                | reading them, driving their work, and granting them Connections, network rules and a spend limit ([granting](granting.md)) |
-| `admin`       | a Platform Operator, signed in     | the install                   | managing the install                                                                                                       |
+| Role          | Who                                  | On                            | Gives                                                                                                                      |
+| ------------- | ------------------------------------ | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `owner`       | the account's user                   | the account and all it holds  | every permission but managing the install                                                                                  |
+| `editor`      | a person on an Agent's Editor List   | that Agent and its sub-agents | working with it as its owner does, its sub-agents included, leaving the list                                               |
+| `agent`       | an Agent                             | itself                        | reading itself, managing its own work and its sub-agents                                                                   |
+| `parentAgent` | an Agent                             | its sub-agents                | reading them, driving their work, and granting them Connections, network rules and a spend limit ([granting](granting.md)) |
+| `viewer`      | a person or Agent a share list names | that Environment or artifact  | opening it, or reading it at its share link                                                                                |
+| `admin`       | a Platform Operator, signed in       | the install                   | managing the install                                                                                                       |
 
 Nobody holds the `editor` role on an Agent that acts as its owner on this install, whatever its Editor List says ([agent-editors](agent-editors.md#an-agent-that-acts-as-its-owner)).
-Only `owner` reaches down the tree.
-An Agent has a role only on Agents of its own account.
+Only `owner` reaches down the tree, and a role on an Agent covers its Environments and artifacts.
+An Agent has a role only on Agents of its own account, and elsewhere only `viewer`.
 No role an Agent can have gives it more to reach: no host, secret, Connection, money, or person who can make it act.
 The one thing an Agent makes is a sub-agent, and the service that makes it bounds it ([sub-agents](sub-agents.md)).
+
+### Share lists
+
+A name on a share list is `viewer` on what it shares: an Environment, all of an Agent's, or a restricted artifact.
+No API call asks `viewer`, so the gate's and share host's sign-ins open nothing there.
+A live interactive page lets its viewer make the Agent act.
 
 ### Sub-agents
 
@@ -76,7 +83,6 @@ A key is made with only what it can ever use, or it is refused, naming the first
 - on that Agent, only what the `agent` role includes, and on its sub-agents only what the `parentAgent` role includes.
 
 The key the platform issues to an Agent stores no list: it is marked as holding everything its roles give, `agent` on itself and `parentAgent` on its sub-agents.
-Those lists are read from the role table on every call, so a permission added to a role reaches every such key without a migration.
 Only the platform marks a key so; a person's key and a key a person makes for an Agent never carry the mark.
 A stored name that is not a permission of the table allows nothing.
 Deleting an Agent revokes every key made for it.
@@ -91,7 +97,6 @@ Every API procedure declares the one permission it needs and the kind of resourc
 - the caller's account;
 - the install.
 
-A recorded file lists every procedure with its declaration, and a test fails when the code and the file differ.
 A procedure that only needs a read permission is never a change.
 
 The enforcement point resolves the resource from the records and asks the decision.
@@ -99,7 +104,6 @@ Allowed, it builds the request's access: who acts, the account whose data, budge
 The owner reaches every Agent of the account; any other role reaches only the Agents the call named.
 A list across Agents reaches, for an Agent, itself and each sub-agent its role there allows the permission on.
 The services are then composed for that account, and attribution names who acts.
-Before that decision, a request's context offers no service at all, so a procedure cannot use one undecided.
 
 HTTP routes and file uploads and downloads use the same decision.
 A call into an Agent's own runtime needs `sessions:manage`, and each runtime procedure it names needs its own permission as well.
@@ -107,12 +111,11 @@ A runtime procedure the server does not list needs `terminal:manage`, the permis
 A socket to an Agent (chat, runtime, browser) is decided when it opens, and its every runtime call is screened.
 It is decided again every minute; a refusal or a failed decision closes it.
 A link between two machines opens on a ticket this decision gives an Agent for `terminal:manage`, and is decided again the same way ([sub-agents](sub-agents.md#entering-a-sub-agents-machine)).
-The [Environment gate](environments.md) asks the same decision for `environments:read` on the Environment's parent, so the owner and the Agent's editors open its Environments by their role.
+The [Environment gate](environments.md) and the [share host](artifact-library.md) ask the same decision.
 
 ### Not found and forbidden
 
 A record that does not exist, one the caller has no role on, and records of two accounts in one call are all answered **not found**.
-So a refusal never shows what exists.
 The [Public Agent Page](public-agent-page.md) is outside these rules: it shows an Agent its owner put in a channel, and nothing else.
 A role that lacks the permission, or a key whose scopes do not name it, is answered **forbidden**, with a sentence naming the permission.
 So is a rename or delete by a caller that sees the Agent but has no role on what holds it.
@@ -131,7 +134,7 @@ So is every allowed change made through a role other than `owner`, naming the ro
 - No service runs for a request before its access is decided.
 - A credential never adds to what its principal's roles give.
 - No key ever holds a permission only a sign-in may use.
-- An Agent never has a role on an Agent of another account.
+- An Agent never has a role on an Agent of another account, and elsewhere only `viewer`.
 - An Agent never renames or deletes itself, its parent or a sibling.
 - A refusal for no role reads exactly like a record that does not exist.
 

@@ -2,10 +2,13 @@ import { randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { match } from "ts-pattern";
 import {
+  accountOfUser,
   ENVIRONMENT_EXPIRY_DEFAULT_DAYS,
   type Agent,
   type AgentEnvironmentMembersView,
   type AgentEnvironmentView,
+  type AgentPrincipal,
+  type AgentResource,
   type AgentsService,
   type EnvironmentAgentLookup,
   type EnvironmentConnections,
@@ -29,8 +32,9 @@ import {
   NEVER_SLEEPS_MIN,
 } from "../domain/environment.js";
 import type { EnvironmentsRepository } from "../infrastructure/environments-repository.js";
-import { effectiveAccess } from "../domain/gate.js";
+import { effectiveAccess, sharedWithAgent } from "../domain/gate.js";
 import type { MembersRepository } from "../infrastructure/members-repository.js";
+import { createEnvironmentResources } from "./environment-resource.js";
 
 export interface EnvironmentsConfig {
   urlTemplate: string | null;
@@ -73,6 +77,8 @@ export interface EnvironmentsDeps {
   repo: EnvironmentsRepository;
   members: MembersRepository;
   editorsOf: (owningAgentId: string) => Promise<string[]>;
+  // UNIT_BOUNDARY_DESCRIPTION: an Agent of any owner as the one access decision reads it, by its id: null when it does not exist.
+  agentResource: (agentId: string) => Promise<AgentResource | null>;
   directory: AgentDirectory;
   agents: AgentsService;
   config: EnvironmentsConfig;
@@ -157,8 +163,8 @@ function refuse(
  * owning Agent; a row beside it holds its host label, endpoints and expiry,
  * its Agent carries the idle timeout it sleeps after; either may be "never",
  * set by the owner or the owning Agent, whoever changed it last,
- * and the owner alone adds people to one Environment, beside the people of its
- * Agent, whom the owner and the Agent's editors name. A `start` command becomes its first Startup Item through the
+ * and the owner alone names the people and Agents who open one Environment,
+ * and those who open every Environment of its Agent. A `start` command becomes its first Startup Item through the
  * runtime channel. The owning Agent wakes a sleeping one before it opens the
  * Environment Link, which reaches only a running machine. Deleting one deletes
  * its Agent through the agents service, so the Agent's own cleanup runs too.
@@ -167,6 +173,10 @@ export function createEnvironmentsService(
   deps: EnvironmentsDeps,
 ): EnvironmentsServiceImpl {
   const now = deps.now ?? (() => new Date());
+  const environmentResource = createEnvironmentResources({
+    agentResource: deps.agentResource,
+    members: deps.members,
+  });
 
   function view(
     record: EnvironmentRecord,
@@ -367,6 +377,15 @@ export function createEnvironmentsService(
     owningAgentId: string,
     opts: { manage: boolean } = { manage: true },
   ): OwningAgentEnvironments {
+    const itself: AgentPrincipal = {
+      kind: "agent",
+      id: owningAgentId,
+      account: {
+        kind: "account",
+        id: accountOfUser(deps.owner),
+        owner: deps.owner,
+      },
+    };
     async function createUnder(
       input: CreateEnvironmentInput,
     ): Promise<AgentEnvironmentView> {
@@ -463,7 +482,10 @@ export function createEnvironmentsService(
         const out: SharedEnvironmentView[] = [];
         for (const id of ids) {
           const record = await deps.repo.get(id);
-          if (!record || record.owningAgentId === owningAgentId) continue;
+          if (!record) continue;
+          const environment = await environmentResource(record);
+          if (environment === null || !sharedWithAgent(itself, environment))
+            continue;
           const owning = await deps.directory.describe(record.owningAgentId);
           if (!owning) continue;
           out.push({

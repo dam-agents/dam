@@ -7,7 +7,11 @@ export {
   type Permission,
 } from "./permissions.js";
 export { PLATFORM_AGENT_KEY_SCOPES, ROLES, type Role } from "./roles.js";
-export { accountableUser, signedInEmailOf } from "./principals.js";
+export {
+  accountableUser,
+  callerOfSignIn,
+  signedInEmailOf,
+} from "./principals.js";
 export type {
   AgentKeyCredential,
   AgentKeyScopes,
@@ -26,6 +30,8 @@ export {
   type AccountId,
   type AccountResource,
   type AgentResource,
+  type ArtifactResource,
+  type EnvironmentResource,
   type InstallResource,
   type Resource,
   type ResourceName,

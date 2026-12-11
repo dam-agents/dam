@@ -12,8 +12,6 @@ import {
   cookieValue,
   decideAccess,
   decideAgentAccess,
-  effectiveAccess,
-  type GateVisitor,
   endpointAddresses,
   environmentOrigins,
   isSignInToken,
@@ -37,6 +35,7 @@ import {
 import { AGENT_KEY_HEADER, isAgentKey } from "../../agent-keys/index.js";
 import type { EnvironmentRecord } from "../domain/environment.js";
 import type { EnvironmentsRepository } from "../infrastructure/environments-repository.js";
+import type { EnvironmentResourceOf } from "../services/environment-resource.js";
 import type { EnvironmentSignIn } from "../services/environment-signin.js";
 import type { JWTVerifyGetKey } from "jose";
 import {
@@ -96,13 +95,9 @@ export interface EnvironmentGateDeps {
   ) => string;
   signOutUrl: (address: string) => string;
   repo: Pick<EnvironmentsRepository, "getByHost">;
-  agentMembers: (owningAgentId: string) => Promise<string[]>;
-  environmentMembers: (environmentId: string) => Promise<string[]>;
-  // UNIT_BOUNDARY_DESCRIPTION: whether a person opens an Environment of this Owning Agent by their role on it, as the one access decision answers for `environments:read`: its owner and its editors.
-  roleOpens: (owningAgentId: string, visitor: GateVisitor) => Promise<boolean>;
-  // UNIT_BOUNDARY_DESCRIPTION: the Agents that may open an Environment: those its own list and its Owning Agent's list name.
-  memberAgents: (record: EnvironmentRecord) => Promise<string[]>;
-  // UNIT_BOUNDARY_DESCRIPTION: the Agent an Agent Key names, or null.
+  // UNIT_BOUNDARY_DESCRIPTION: an Environment as the one access decision reads it, with its Agent and the people and Agents its lists name, read at each request.
+  environmentResource: EnvironmentResourceOf;
+  // UNIT_BOUNDARY_DESCRIPTION: the Agent an Agent Key names, and the owner the key was made for, or null.
   agentOfKey: (key: string) => Promise<AgentVisitor | null>;
   // UNIT_BOUNDARY_DESCRIPTION: records that an Agent opened an Environment; the gate calls it at most once a minute per pair.
   recordAgentVisit: (environmentId: string, agentId: string) => Promise<void>;
@@ -240,8 +235,7 @@ export function createEnvironmentGate(
     return {
       visitor,
       access: decideAgentAccess(
-        record,
-        await deps.memberAgents(record),
+        await deps.environmentResource(record),
         visitor,
       ),
     };
@@ -751,12 +745,8 @@ export function createEnvironmentGate(
     }
 
     const visitor = await session(getCookie(c, cookieName));
-    const access = await decideAccess(
-      (visitor) => deps.roleOpens(record.owningAgentId, visitor),
-      effectiveAccess(
-        await deps.agentMembers(record.owningAgentId),
-        await deps.environmentMembers(record.agentId),
-      ),
+    const access = decideAccess(
+      await deps.environmentResource(record),
       visitor,
       address,
     );
@@ -869,12 +859,8 @@ export function createEnvironmentGate(
     visitor: BearerVisitor,
   ): Promise<Response> {
     const { record, address } = resolved;
-    const access = await decideAccess(
-      (visitor) => deps.roleOpens(record.owningAgentId, visitor),
-      effectiveAccess(
-        await deps.agentMembers(record.owningAgentId),
-        await deps.environmentMembers(record.agentId),
-      ),
+    const access = decideAccess(
+      await deps.environmentResource(record),
       {
         sub: visitor.sub,
         email: visitor.email,
@@ -1056,12 +1042,8 @@ export function createEnvironmentGate(
                 createdAt: 0,
               }
             : await session(cookie);
-        const access = await decideAccess(
-          (visitor) => deps.roleOpens(resolved.record.owningAgentId, visitor),
-          effectiveAccess(
-            await deps.agentMembers(resolved.record.owningAgentId),
-            await deps.environmentMembers(resolved.record.agentId),
-          ),
+        const access = decideAccess(
+          await deps.environmentResource(resolved.record),
           visitor,
           resolved.address,
         );

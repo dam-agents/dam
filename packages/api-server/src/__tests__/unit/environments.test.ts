@@ -211,6 +211,7 @@ function setup(
     repo,
     members: members.repo,
     editorsOf: async () => opts.editors ?? [],
+    agentResource: async () => null,
     directory: {
       describe: async (id) =>
         OTHER_AGENTS[id] ??

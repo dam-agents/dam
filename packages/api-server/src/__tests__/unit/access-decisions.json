@@ -6,7 +6,16 @@
     "Ada, signed in, on her Agent that acts as her",
     "the Agent's platform-issued key, on itself",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "agents:read": [
     "Ada, signed in, on her Agent",
@@ -16,19 +25,37 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "apiKeys:manage": [
     "Ada, signed in, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
-    "Ada, signed in, on her account"
+    "Ada, signed in, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "approvals:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "artifacts:manage": [
     "Ada, signed in, on her Agent",
@@ -37,7 +64,16 @@
     "Ada, signed in, on her Agent that acts as her",
     "the Agent's platform-issued key, on itself",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "artifacts:read": [
     "Ada, signed in, on her Agent",
@@ -47,12 +83,26 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "assistant:manage": [
     "Ada, signed in, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
-    "Ada, signed in, on her account"
+    "Ada, signed in, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "availability:manage": [
     "Ada, signed in, on her Agent",
@@ -60,7 +110,13 @@
     "Ben, signed in, an editor of the Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "backgroundWork:read": [
     "Ada, signed in, on her Agent",
@@ -70,14 +126,28 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "caseStudies:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "caseStudies:read": [
     "Ada, signed in, on her Agent",
@@ -87,28 +157,50 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "channelLinks:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "channelLinks:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "channels:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "chatForms:manage": [
     "Ada, signed in, on her Agent",
@@ -116,7 +208,13 @@
     "Ben, signed in, an editor of the Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "chatForms:read": [
     "Ada, signed in, on her Agent",
@@ -126,7 +224,17 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "connections:manage": [
     "Ada, signed in, on her Agent",
@@ -134,7 +242,12 @@
     "Ada, signed in, on her Agent that acts as her",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "connections:read": [
     "Ada, signed in, on her Agent",
@@ -144,46 +257,82 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "costReviews:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "credentialInjection:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "credentials:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "credentials:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "editors:manage": [
     "Ada, signed in, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
-    "Ada, signed in, on her account"
+    "Ada, signed in, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "editorship:manage": [
     "Ada, signed in, on her Agent",
     "Ben, signed in, an editor of the Agent",
     "Ada, signed in, on her Agent that acts as her",
-    "Ada, signed in, on her account"
+    "Ada, signed in, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "egressRules:manage": [
     "Ada, signed in, on her Agent",
@@ -191,7 +340,12 @@
     "Ada, signed in, on her Agent that acts as her",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "egressRules:read": [
     "Ada, signed in, on her Agent",
@@ -201,21 +355,61 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "envVars:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
+  ],
+  "environmentAddresses:read": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "Ada, signed in, on her Agent that acts as her",
+    "the Agent's platform-issued key, on itself",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "Jo, signed in, on the Environment's list",
+    "an Agent of another account with all its roles allow, on the Environment's list",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Jo, signed in, on a restricted artifact's Viewer Allowlist",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "Ben, signed in, on the Editor List and on the Environment's list of an Agent that acts as its owner",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "environmentMembers:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "environments:manage": [
     "Ada, signed in, on her Agent",
@@ -224,7 +418,16 @@
     "Ada, signed in, on her Agent that acts as her",
     "the Agent's platform-issued key, on itself",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "environments:read": [
     "Ada, signed in, on her Agent",
@@ -234,21 +437,39 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "feed:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "feed:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "files:manage": [
     "Ada, signed in, on her Agent",
@@ -257,26 +478,45 @@
     "Ada, signed in, on her Agent that acts as her",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "firstResult:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "grantScopes:manage": [
     "Ada, signed in, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
-    "Ada, signed in, on her account"
+    "Ada, signed in, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "harnessConfig:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "harnessConfig:read": [
     "Ada, signed in, on her Agent",
@@ -286,7 +526,17 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "install:manage": [
     "Kim, signed in, a platform operator, on the install"
@@ -294,28 +544,44 @@
   "kbShares:manage": [
     "Ada, signed in, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
-    "Ada, signed in, on her account"
+    "Ada, signed in, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "kbShares:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "kits:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "kits:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "knowledge:read": [
     "Ada, signed in, on her Agent",
@@ -325,7 +591,17 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "lifecycle:manage": [
     "Ada, signed in, on her Agent",
@@ -334,7 +610,14 @@
     "Ada, signed in, on her Agent that acts as her",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "metrics:read": [
     "Ada, signed in, on her Agent",
@@ -344,7 +627,17 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "platform:read": [
     "Ada, signed in, on her Agent",
@@ -353,26 +646,47 @@
     "Ada, signed in, on her Agent that acts as her",
     "the Agent's platform-issued key, on itself",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "preferences:manage": [
     "Ada, signed in, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
-    "Ada, signed in, on her account"
+    "Ada, signed in, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "preferences:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "profiles:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "profiles:read": [
     "Ada, signed in, on her Agent",
@@ -382,21 +696,39 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "satelliteJobs:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "satellites:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "satellites:read": [
     "Ada, signed in, on her Agent",
@@ -406,7 +738,17 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "schedules:manage": [
     "Ada, signed in, on her Agent",
@@ -416,7 +758,17 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "schedules:read": [
     "Ada, signed in, on her Agent",
@@ -426,14 +778,28 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "securityChecks:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "sessions:manage": [
     "Ada, signed in, on her Agent",
@@ -442,7 +808,14 @@
     "Ada, signed in, on her Agent that acts as her",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "sessions:read": [
     "Ada, signed in, on her Agent",
@@ -452,14 +825,40 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
+  ],
+  "shareLinks:read": [
+    "Ada, signed in, on her Agent",
+    "Ada, signed in, on her Agent that acts as her",
+    "Ada, signed in, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Jo, signed in, on the Environment's list",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Jo, signed in, on a restricted artifact's Viewer Allowlist",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "Ben, signed in, on the Editor List and on the Environment's list of an Agent that acts as its owner"
   ],
   "skillPublish:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "skills:manage": [
     "Ada, signed in, on her Agent",
@@ -468,7 +867,16 @@
     "Ada, signed in, on her Agent that acts as her",
     "the Agent's platform-issued key, on itself",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "skills:read": [
     "Ada, signed in, on her Agent",
@@ -478,7 +886,17 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "spend:read": [
     "Ada, signed in, on her Agent",
@@ -488,7 +906,17 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "spendLimits:manage": [
     "Ada, signed in, on her Agent",
@@ -496,7 +924,12 @@
     "Ada, signed in, on her Agent that acts as her",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
   "telegramChats:read": [
     "Ada, signed in, on her Agent",
@@ -506,7 +939,17 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "telemetry:read": [
     "Ada, signed in, on her Agent",
@@ -516,7 +959,17 @@
     "the Agent's platform-issued key, on itself",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
   "terminal:manage": [
     "Ada, signed in, on her Agent",
@@ -524,6 +977,11 @@
     "Ada, signed in, on her Agent that acts as her",
     "the Agent's platform-issued key, on its sub-agent",
     "Ada, signed in, on her account",
-    "Ada's key with every scope a key may hold, on her account"
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
   ]
 }

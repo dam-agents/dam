@@ -1,11 +1,17 @@
+import type { ArtifactVisibility } from "../artifact-library/types.js";
+
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The resources access is decided on, as one tree:
  * the install, an account, an Agent in an account, and a sub-agent, one
- * level below its parent Agent. Every other record, such as a schedule or an
- * artifact, belongs to one Agent or to an account, and is decided on that.
+ * level below its parent Agent. An Environment sits under the Agent it
+ * belongs to, and an artifact under the Agent that made it, or under the
+ * account for one of the owner's own. Every other record, such as a
+ * schedule, belongs to one Agent or to an account, and is decided on that.
  * Each node carries the stored relationships its roles come from: the user an
- * account belongs to, an Agent's parent, and its Editor List.
+ * account belongs to, an Agent's parent, its Editor List, and the share
+ * lists of an Environment and of an artifact.
  */
+
 declare const accountIdBrand: unique symbol;
 
 /* UNIT_BOUNDARY_DESCRIPTION: the id of an account. It is its own type, never a user's id, so that an organisation can later hold an account; today an account belongs to one user and `accountOfUser` is the one place that says so. */
@@ -40,11 +46,34 @@ export interface AgentResource {
   actsAsOwner: boolean;
 }
 
-export type Resource = InstallResource | AccountResource | AgentResource;
+/* UNIT_BOUNDARY_DESCRIPTION: an Environment, under the Agent it belongs to, with who its lists name: the verified emails and the Agent ids on its own list and on its Agent's list for all of its Environments, as one union. */
+export interface EnvironmentResource {
+  kind: "environment";
+  id: string;
+  agent: AgentResource;
+  members: { emails: readonly string[]; agents: readonly string[] };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: an artifact, under the Agent that made it, or under the account for one of the owner's own, with its visibility and the verified emails on its Viewer Allowlist. */
+export interface ArtifactResource {
+  kind: "artifact";
+  id: string;
+  holder: AgentResource | AccountResource;
+  visibility: ArtifactVisibility;
+  viewers: readonly string[];
+}
+
+export type Resource =
+  | InstallResource
+  | AccountResource
+  | AgentResource
+  | EnvironmentResource
+  | ArtifactResource;
 
 /* UNIT_BOUNDARY_DESCRIPTION: a resource named without its relationships, as a denial and an audit record name it. */
 export type ResourceName =
-  { kind: "install" } | { kind: "account" | "agent"; id: string };
+  | { kind: "install" }
+  | { kind: "account" | "agent" | "environment" | "artifact"; id: string };
 
 export function nameOf(resource: Resource): ResourceName {
   return resource.kind === "install"

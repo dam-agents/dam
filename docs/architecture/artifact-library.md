@@ -1,6 +1,6 @@
 # Artifact library
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 The **Artifact Library** is where agents and users publish work products, such as HTML pages, React components, Markdown, code and files, and share them with people outside the platform.
 An **Artifact** belongs to its owner, names the Agent that published it, and outlives both the sandbox and the Agent.
@@ -45,7 +45,8 @@ The two that have a link share one URL on the share host, keyed by an unguessabl
 - **Private** is the default: in the app only, with no link.
   A channel message cannot carry a private artifact's in-app link, because the platform swaps that link for the share URL ([slack-guarantees](slack.md#guarantees)).
   The one exception is the owner's direct message with the publishing Agent in Slack, where the link opens behind the owner's sign-in.
-- **Restricted** opens the link to the owner and to the emails on a **Viewer Allowlist**.
+- **Restricted** opens the link to the owner and to the verified emails on a **Viewer Allowlist**, each a `viewer` of it ([access](access.md)).
+  On an interactive page, a viewer uses the live page as the owner does, and makes the Agent act.
   A visitor signs in on the share host, and the artifact renders when the verified email matches a listed one.
   Anyone else sees a no-access page that shows neither the title nor the owner.
 - **Public** opens the link to anyone, and the slug is the whole access control.

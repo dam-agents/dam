@@ -21,7 +21,7 @@ import type { EnvironmentRecord } from "../../modules/environments/domain/enviro
 import { createEnvironmentGate } from "../../modules/environments/gate/environment-gate.js";
 import { createEnvironmentFrontDoor } from "../../modules/environments/gate/front-door.js";
 import { createEnvironmentSignIn } from "../../modules/environments/services/environment-signin.js";
-import { roleOpensFor } from "../helpers/environment-roles.js";
+import { environmentResourceFor } from "../helpers/environment-roles.js";
 
 const DOMAIN = "env.test";
 const SHARE = "share.test";
@@ -137,7 +137,14 @@ async function world(
     environmentId === records[0]!.agentId
       ? (opts.environmentMembers ?? [])
       : [];
-  const roleOpens = roleOpensFor(OWNER, opts.editors ?? []);
+  const environmentResource = environmentResourceFor(OWNER, {
+    editors: opts.editors ?? [],
+    members: {
+      ofAgent: agentMembers,
+      ofEnvironment: environmentMembers,
+      agentsOfEnvironment: async () => opts.memberAgents ?? [],
+    },
+  });
   // UNIT_BOUNDARY_DESCRIPTION: the share host's sign-in, faked: a `share` cookie names a share session, alive or not, and its login path is where the share host would send a visitor without one through the identity provider.
   const shareLogins: string[] = [];
   const visitor = {
@@ -157,9 +164,7 @@ async function world(
       domain: DOMAIN,
       addressUrl: (a) => `http://${a}.${DOMAIN}`,
       repo,
-      agentMembers,
-      environmentMembers,
-      roleOpens,
+      environmentResource,
       signIn,
       share: {
         ...shareSignIn,
@@ -185,10 +190,7 @@ async function world(
       `http://${SHARE}/e/${address}?next=${encodeURIComponent(next)}&b=${binding}${chain ? `&chain=${chain}` : ""}`,
     signOutUrl: (address) => shareSignIn.logoutUrl(`/e/${address}`),
     repo,
-    agentMembers,
-    environmentMembers,
-    roleOpens,
-    memberAgents: async () => opts.memberAgents ?? [],
+    environmentResource,
     agentOfKey: async (key) => AGENT_KEYS[key] ?? null,
     recordAgentVisit: async (environmentId, agentId) =>
       void agentVisits.push([environmentId, agentId]),
@@ -386,9 +388,9 @@ async function world(
 const OWNING_KEY = `ak_${"o".repeat(43)}`;
 const QA_KEY = `ak_${"q".repeat(43)}`;
 const UNKNOWN_KEY = `ak_${"u".repeat(43)}`;
-const AGENT_KEYS: Record<string, { agentId: string }> = {
-  [OWNING_KEY]: { agentId: "agent-owning" },
-  [QA_KEY]: { agentId: "agent-qa" },
+const AGENT_KEYS: Record<string, { agentId: string; ownerSub: string }> = {
+  [OWNING_KEY]: { agentId: "agent-owning", ownerSub: OWNER },
+  [QA_KEY]: { agentId: "agent-qa", ownerSub: OWNER },
 };
 
 describe("the Environment gate", () => {

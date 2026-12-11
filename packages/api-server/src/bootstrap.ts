@@ -286,7 +286,6 @@ import {
   type SurfaceAttribution,
 } from "./apps/api-server/admission/auth.js";
 import { startJwksWarmup } from "./apps/api-server/admission/jwks-warmup.js";
-import { createRoleOpens } from "./apps/api-server/access/environment-opening.js";
 import { createSessionPresence } from "./apps/api-server/agent-proxies/session-presence.js";
 import { readAgentSkill } from "./apps/api-server/routes/agent-discovery.js";
 import { createBrandIconRoutes } from "./apps/api-server/routes/brand.js";
@@ -909,7 +908,8 @@ export async function bootstrap() {
     cliClientId: config.keycloakCliClientId,
     coreRole: config.keycloakInspectorRole,
   };
-  const shareViewer = composeShareViewer({ db, artifacts });
+  const agentResource = composeAgentResources({ db, repo: agentsRepo });
+  const shareViewer = composeShareViewer({ db, artifacts, agentResource });
   const pageDataReader = composePageDataReader({ db, artifacts });
   const pageAgentState = async (agentId: string) => {
     const agent = await agentsRepo.get(agentId);
@@ -964,9 +964,7 @@ export async function bootstrap() {
   const { gate: environmentGate, frontDoor: environmentFrontDoor } =
     composeEnvironmentGate({
       db,
-      roleOpens: createRoleOpens(
-        composeAgentResources({ db, repo: agentsRepo }),
-      ),
+      agentResource,
       redis: sharedRedis,
       urlTemplate: config.environmentsUrl,
       shareBaseUrl: config.shareBaseUrl,
@@ -1011,10 +1009,7 @@ export async function bootstrap() {
         ),
       namespace: config.namespace,
       brandName: config.brand.name,
-      agentOfKey: async (key) => {
-        const found = await agentKeys.access.resolve(key);
-        return found ? { agentId: found.agentId } : null;
-      },
+      agentOfKey: (key) => agentKeys.access.resolve(key),
     });
   await periodicJobs.register(
     "login-testimonial-photos-sweep",
@@ -2744,6 +2739,7 @@ export async function bootstrap() {
     withParent: composeStoredParents(db),
     runtimeMutator: runtimeDelivery.runtimeMutator,
     editorsOf: composeAgentEditors(db).editorsOf,
+    agentResource,
     describeAgent: async (agentId) => {
       const agent = await agentsRepo.get(agentId).catch(() => null);
       if (!agent?.owner) return null;
