@@ -62,6 +62,16 @@ Given(
 );
 
 Given(
+  "{string} makes a schedule called {string} for {string} on the platform when it answers",
+  async ({ setup, world }, agent: string, schedule: string, other: string) =>
+    setup.script(agent, (self) =>
+      onThePlatform(
+        nightly.command(world, idOf(world, other, agent, self), schedule),
+      ),
+    ),
+);
+
+Given(
   "{word} has switched off managing schedules for {string} on itself",
   async ({ given, person }, persona: Persona, agent: string) =>
     given.connections.switchOffOnKey(
