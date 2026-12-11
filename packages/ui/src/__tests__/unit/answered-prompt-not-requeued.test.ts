@@ -20,7 +20,6 @@ import type { Message } from "../../types.js";
 const PROMPT = "p-2";
 const TEXT = "ANSWERED-PROMPT";
 
-/** The chat while the agent answers p-1, right after the person sent p-2. */
 function sentWhileBusy(): Message[] {
   return [
     {
@@ -87,7 +86,6 @@ const reply = (text: string): AcpUpdate =>
     content: { type: "text", text },
   }) as AcpUpdate;
 
-/** What the chat's update handler does with each live update, in order. */
 function live(updates: AcpUpdate[]): void {
   for (const update of updates) {
     if (update.sessionUpdate === "platform_queue_changed") {
