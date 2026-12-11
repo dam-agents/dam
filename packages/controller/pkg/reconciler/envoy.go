@@ -1062,10 +1062,8 @@ type gatewayChoices struct {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the annotation the api-server writes on a Restricted Agent when it is made.
-const annRestricted = "agent-platform.ai/restricted"
-
 func agentRestricted(agent *apiv1.Agent) bool {
-	return agent.Annotations[annRestricted] == "true"
+	return agent.Annotations[apiv1.AnnRestricted] == "true"
 }
 
 func gatewayChoicesOf(agent *apiv1.Agent) gatewayChoices {

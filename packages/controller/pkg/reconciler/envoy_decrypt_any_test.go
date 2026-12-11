@@ -12,7 +12,7 @@ import (
 )
 
 func restrictedAgent() *apiv1.Agent {
-	return &apiv1.Agent{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{annRestricted: "true"}}}
+	return &apiv1.Agent{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{apiv1.AnnRestricted: "true"}}}
 }
 
 func chainNames(t *testing.T, doc map[string]any) []string {
