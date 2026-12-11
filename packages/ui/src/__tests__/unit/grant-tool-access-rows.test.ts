@@ -432,8 +432,15 @@ describe("an Agent's platform connection", () => {
     render(panel(true));
     act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
     const dialog = document.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).toContain("What Standup writer may do on");
+    expect(dialog.textContent).toContain("Platform access");
+    expect(dialog.textContent).toContain("platform · for Standup writer");
     expect(dialog.querySelectorAll('[role="switch"]')).toHaveLength(13);
+    expect(byTestId("platform-key-group-itself-count")!.textContent).toBe(
+      "5/5",
+    );
+    expect(byTestId("grant-platform-key-summary")!.textContent).toBe(
+      "13 of 13 allowed",
+    );
     expect(switchOf("sub-agent-schedules").getAttribute("aria-checked")).toBe(
       "true",
     );
@@ -474,6 +481,13 @@ describe("an Agent's platform connection", () => {
     act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
     for (const id of ["create-sub-agents", "apps"])
       expect(switchOf(id).getAttribute("aria-checked")).toBe("false");
+    expect(byTestId("platform-key-group-itself-count")!.textContent).toBe(
+      "3/5",
+    );
+    expect(byTestId("platform-key-group-subAgents-hint")).not.toBeNull();
+    expect(byTestId("grant-platform-key-summary")!.textContent).toBe(
+      "11 of 13 allowed",
+    );
     expect(switchOf("schedules").getAttribute("aria-checked")).toBe("true");
     for (const s of KEY_SWITCHES.filter((s) => s.side === "subAgents")) {
       expect(switchOf(s.id).getAttribute("aria-checked")).toBe("true");

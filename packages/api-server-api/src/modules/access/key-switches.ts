@@ -18,10 +18,12 @@ import { ROLES } from "./roles.js";
  */
 export type KeySwitchSide = keyof AgentKeyScopes;
 
+/* UNIT_BOUNDARY_DESCRIPTION: one switch: its id, the side of the key it acts on, the words a person reads, a one-line description of what it allows, and the permissions it turns on. */
 export interface KeySwitch {
   id: string;
   side: KeySwitchSide;
   label: string;
+  description: string;
   permissions: readonly Permission[];
 }
 
@@ -30,78 +32,92 @@ export const KEY_SWITCHES: readonly KeySwitch[] = [
     id: "create-sub-agents",
     side: "itself",
     label: "Create and delete sub-agents",
+    description:
+      "Make, rename and delete agents under it, each a machine of its own",
     permissions: ["agents:manage"],
   },
   {
     id: "schedules",
     side: "itself",
     label: "Manage its schedules",
+    description: "Make, change and delete its own schedules",
     permissions: ["schedules:manage"],
   },
   {
     id: "skills",
     side: "itself",
     label: "Install, remove and publish its skills",
+    description: "Add skills to itself, remove them, and publish one it made",
     permissions: ["skills:manage", "skillPublish:manage"],
   },
   {
     id: "artifacts",
     side: "itself",
     label: "Make and share artifacts",
+    description: "Make, change and share its artifacts and their folders",
     permissions: ["artifacts:manage"],
   },
   {
     id: "apps",
     side: "itself",
     label: "Manage its Apps",
+    description: "Make, change and delete its Apps, each a machine of its own",
     permissions: ["apps:manage"],
   },
   {
     id: "sub-agent-sessions",
     side: "subAgents",
     label: "Talk to them and run work in them",
+    description: "Send them prompts and run work in their sessions",
     permissions: ["sessions:manage"],
   },
   {
     id: "sub-agent-files",
     side: "subAgents",
     label: "Read and write their files",
+    description: "Read, upload and change the files on their machines",
     permissions: ["files:manage"],
   },
   {
     id: "sub-agent-terminal",
     side: "subAgents",
     label: "Open a terminal in them",
+    description: "Open a terminal in their machines, or SSH into them",
     permissions: ["terminal:manage"],
   },
   {
     id: "sub-agent-lifecycle",
     side: "subAgents",
     label: "Start, stop and restart them",
+    description: "Put them to sleep, wake them and restart them",
     permissions: ["lifecycle:manage"],
   },
   {
     id: "sub-agent-schedules",
     side: "subAgents",
     label: "Manage their schedules",
+    description: "Make, change and delete their schedules",
     permissions: ["schedules:manage"],
   },
   {
     id: "sub-agent-connections",
     side: "subAgents",
     label: "Pass its connections on to them",
+    description: "Give them connections it holds, and take them back",
     permissions: ["connections:manage"],
   },
   {
     id: "sub-agent-network-rules",
     side: "subAgents",
     label: "Copy its network rules to them",
+    description: "Copy its network rules for a host to them",
     permissions: ["egressRules:manage"],
   },
   {
     id: "sub-agent-spend-limits",
     side: "subAgents",
     label: "Set their spend limits",
+    description: "Set, change and clear their daily spend limits",
     permissions: ["spendLimits:manage"],
   },
 ];
