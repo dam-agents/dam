@@ -6,6 +6,8 @@ import {
   eq,
   inArray,
   isNotNull,
+  isNull,
+  or,
   sql,
   type Db,
   connectionGrants as connectionGrantsTable,
@@ -27,6 +29,7 @@ import {
   type Contribution,
   type GrantToolAccess,
   type GrantScope,
+  DAM_TEMPLATE_ID,
 } from "api-server-api";
 
 export interface ConnectionsRepository {
@@ -109,6 +112,8 @@ export interface ConnectionsRepository {
       derivedKey: string | null;
     }[]
   >;
+  /* UNIT_BOUNDARY_DESCRIPTION: which of some Agents act as their owner on this install: each holds a grant of the platform Connection with no scope or no key of its own, so its gateway sends the Connection's own key, the owner's. The release that took the Agent Editors off such Agents reads them by the same condition. */
+  actingAsOwner(agentIds: readonly string[]): Promise<Set<string>>;
   /* UNIT_BOUNDARY_DESCRIPTION: sets or clears an Agent's own scope on its grant, with the key of the derived credential that matches it, in one write, and answers false when the Agent does not hold the Connection. */
   setGrantScope(
     connectionId: string,
@@ -483,6 +488,29 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         scope: grantScopeOf(row.scope),
         derivedKey: row.derivedKey,
       }));
+    },
+
+    async actingAsOwner(agentIds) {
+      if (agentIds.length === 0) return new Set();
+      const rows = await db
+        .selectDistinct({ agentId: connectionGrantsTable.agentId })
+        .from(connectionGrantsTable)
+        .innerJoin(
+          connectionsTable,
+          eq(connectionsTable.id, connectionGrantsTable.connectionId),
+        )
+        .where(
+          and(
+            inArray(connectionGrantsTable.agentId, [...agentIds]),
+            eq(connectionsTable.templateId, DAM_TEMPLATE_ID),
+            or(
+              isNull(connectionGrantsTable.scope),
+              sql`${connectionGrantsTable.scope} = 'null'::jsonb`,
+              isNull(connectionGrantsTable.derivedKey),
+            ),
+          ),
+        );
+      return new Set(rows.map((r) => r.agentId));
     },
 
     async setGrantScope(connectionId, agentId, scope, derivedKey) {

@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 
 import { parentFactsReader } from "../../modules/agents/services/parent-facts.js";
 
-const reader = (stored: Record<string, string>, live: Record<string, string>) =>
+const reader = (
+  stored: Record<string, string>,
+  live: Record<string, string>,
+  acting: readonly string[] = [],
+) =>
   parentFactsReader({
     parents: { parentOf: async (id) => stored[id] ?? null },
     repo: {
@@ -13,6 +17,8 @@ const reader = (stored: Record<string, string>, live: Record<string, string>) =>
     editors: {
       list: async (id) => (id === "builder" ? ["ben@example.test"] : []),
     },
+    actingAsOwner: async (ids) =>
+      new Set(ids.filter((id) => acting.includes(id))),
   });
 
 describe("the parent of an Agent", () => {
@@ -23,7 +29,14 @@ describe("the parent of an Agent", () => {
       id: "builder",
       owner: "ada",
       editors: ["ben@example.test"],
+      actsAsOwner: false,
     });
+  });
+
+  // TEST_SCENARIO: builder holds the platform Connection as its owner. Its facts say so, so the resource builder passes none of its editors down to tester.
+  it("says whether the parent acts as its owner", async () => {
+    const read = reader({ tester: "builder" }, { builder: "ada" }, ["builder"]);
+    expect((await read({ id: "tester", spec: {} }))?.actsAsOwner).toBe(true);
   });
 
   // TEST_SCENARIO: an Environment has no stored parent; the Agent it belongs to is its parent.
@@ -31,7 +44,12 @@ describe("the parent of an Agent", () => {
     const read = reader({}, { builder: "ada" });
     expect(
       await read({ id: "env-pr-1", spec: { environmentOf: "builder" } }),
-    ).toEqual({ id: "builder", owner: "ada", editors: ["ben@example.test"] });
+    ).toEqual({
+      id: "builder",
+      owner: "ada",
+      editors: ["ben@example.test"],
+      actsAsOwner: false,
+    });
   });
 
   // TEST_SCENARIO: an Agent its account holds has no parent.
@@ -47,6 +65,7 @@ describe("the parent of an Agent", () => {
       id: "builder",
       owner: undefined,
       editors: [],
+      actsAsOwner: false,
     });
   });
 });

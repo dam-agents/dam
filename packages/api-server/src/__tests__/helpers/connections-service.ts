@@ -156,6 +156,7 @@ export function serviceHarness(opts: {
   ownerId?: string;
   signedIn?: boolean;
   isOwnedAgent?: (agentId: string) => Promise<boolean>;
+  agentHasEditors?: (agentId: string) => Promise<boolean>;
   parentOf?: (agentId: string) => Promise<string | null>;
   grantCheck?: GrantCheck;
   store?: ConnectionsStore;
@@ -215,6 +216,7 @@ export function serviceHarness(opts: {
       .filter(([c]) => c === connectionId)
       .map(([, a]) => a!);
   const svc = createConnectionsService({
+    agentHasEditors: opts.agentHasEditors ?? (async () => false),
     signedIn: opts.signedIn ?? true,
     parentOf: opts.parentOf ?? noConnectionsParent,
     grantCheck: opts.grantCheck ?? ownerGrantCheck(opts.ownerId ?? "owner"),

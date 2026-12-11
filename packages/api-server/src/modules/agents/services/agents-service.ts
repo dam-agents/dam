@@ -59,7 +59,7 @@ import {
   holderOf,
   type ParentFacts,
 } from "../domain/agent-resource.js";
-import { parentFactsReader } from "./parent-facts.js";
+import { parentFactsReader, type ActingAsOwner } from "./parent-facts.js";
 import {
   providerForSubAgent,
   type HeldProvider,
@@ -936,6 +936,9 @@ export function createAgentsService(deps: {
     slackChannelIds: string[],
   ) => Promise<Map<string, SlackLoopGuardDrops>>;
   editors: AgentEditorsRepository;
+  actingAsOwner: ActingAsOwner;
+  /* UNIT_BOUNDARY_DESCRIPTION: an Agent's grant lock, `agent:connections:<agentId>`: every write of the Agent's grants holds it, so a change of its Editor List under it is checked against the grants as they stand. */
+  grantLock: <T>(agentId: string, fn: () => Promise<T>) => Promise<T>;
   /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of every sub-agent, and the most sub-agents one Agent may hold on this install. */
   parents: AgentParentsRepository;
   subAgentsMax: number;
@@ -1555,10 +1558,11 @@ export function createAgentsService(deps: {
   /* UNIT_BOUNDARY_DESCRIPTION: what the viewer is shown of their access to one Agent: the role they hold on it and every permission the one access decision allows them for a call that names it. Only a viewer allowed to read the Agent is shown it; an editor also reads who owns it and who else edits it, and an Agent reading itself reads no one's email, since whoever makes it act can use its key. */
   async function accessOf(
     infra: { id: string; owner?: string | undefined },
-    editors: string[],
+    sharing: { editors: string[]; actsAsOwner: boolean },
     parent: ParentFacts | null,
   ): Promise<AgentAccess | null> {
-    const resource = agentResource(infra, editors, parent);
+    const { editors } = sharing;
+    const resource = agentResource(infra, sharing, parent);
     if (deps.viewer === null || resource === null) return null;
     const viewer = deps.viewer;
     if (!authorize(viewer, "agents:read", resource).allowed) return null;
@@ -1592,15 +1596,28 @@ export function createAgentsService(deps: {
     infra: { id: string; owner?: string | undefined },
     parent: ParentFacts | null,
   ): string | null {
-    return agentResource(infra, [], parent)?.parent ?? null;
+    return (
+      agentResource(infra, { editors: [], actsAsOwner: false }, parent)
+        ?.parent ?? null
+    );
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: who an Agent is shared with, as stored now: its Editor List, and whether it acts as its owner, which the access decision reads together. */
+  async function sharingOf(
+    id: string,
+  ): Promise<{ editors: string[]; actsAsOwner: boolean }> {
+    const [editors, acting] = await Promise.all([
+      deps.editors.list(id),
+      deps.actingAsOwner([id]),
+    ]);
+    return { editors, actsAsOwner: acting.has(id) };
   }
 
   async function withAccess(
     infra: InfraAgent,
-    editors: string[],
   ): Promise<AgentWithAccess | null> {
     const parent = await parentFactsOf(infra);
-    const access = await accessOf(infra, editors, parent);
+    const access = await accessOf(infra, await sharingOf(infra.id), parent);
     return access === null
       ? null
       : {
@@ -1621,7 +1638,7 @@ export function createAgentsService(deps: {
       [...new Set([...edited, ...below])].map(async (id) => {
         const infra = await deps.repo.get(id);
         if (!infra || infra.owner === deps.owner) return [];
-        const listed = await withAccess(infra, await deps.editors.list(id));
+        const listed = await withAccess(infra);
         return listed === null ? [] : [listed];
       }),
     );
@@ -1645,9 +1662,10 @@ export function createAgentsService(deps: {
     async listWithAccess(scope) {
       const owned = await listOwned();
       const ids = owned.map((a) => a.id);
-      const [editors, parents] = await Promise.all([
+      const [editors, parents, acting] = await Promise.all([
         deps.editors.listMany(ids),
         deps.parents.parentsOf(ids),
+        deps.actingAsOwner(ids),
       ]);
       /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent and its parent are in one account, so the parent of a listed Agent is in this same list, or it does not count. */
       const listed = new Set(ids);
@@ -1662,11 +1680,15 @@ export function createAgentsService(deps: {
                     id: parentId,
                     owner: deps.owner,
                     editors: editors.get(parentId) ?? [],
+                    actsAsOwner: acting.has(parentId),
                   }
                 : null;
             const access = await accessOf(
               infra,
-              editors.get(agent.id) ?? [],
+              {
+                editors: editors.get(agent.id) ?? [],
+                actsAsOwner: acting.has(agent.id),
+              },
               parent,
             );
             return access === null
@@ -1684,11 +1706,15 @@ export function createAgentsService(deps: {
     async getWithAccess(id) {
       const infra = await deps.repo.get(id);
       if (!infra) return null;
-      return withAccess(infra, await deps.editors.list(id));
+      return withAccess(infra);
     },
 
     async accessToNewAgent(id) {
-      const access = await accessOf({ id, owner: deps.owner }, [], null);
+      const access = await accessOf(
+        { id, owner: deps.owner },
+        { editors: [], actsAsOwner: false },
+        null,
+      );
       if (access === null)
         throw new Error(`the maker of agent ${id} may not read it`);
       return access;
@@ -1700,7 +1726,24 @@ export function createAgentsService(deps: {
       const ownerEmail = await deps.resolveUserEmail(deps.owner);
       if (namesOwner(emails, [ownerEmail, editorEmail]))
         return { ok: false, error: { type: "OwnEmail" } };
-      const change = await deps.editors.replace(id, emails);
+      /* UNIT_BOUNDARY_DESCRIPTION: an Agent that acts as its owner on this install keeps an empty Editor List: a list that names anyone is refused, read and written under the Agent's grant lock, where every grant that makes it act as its owner is checked against its editors. Taking every editor off is always allowed. */
+      const change = await deps.grantLock(id, async () =>
+        emails.length > 0 && (await deps.actingAsOwner([id])).has(id)
+          ? null
+          : deps.editors.replace(id, emails),
+      );
+      if (change === null) {
+        securityLog("warn", "agent.editors_refused", {
+          category: "authz-list",
+          actor: deps.actor ?? null,
+          actorKind: "user",
+          agentId: id,
+          decision: "deny",
+          result: "failure",
+          reason: "agent-acts-as-owner",
+        });
+        return { ok: false, error: { type: "ActsAsOwner" } };
+      }
       securityLog("info", "agent.editors_set", {
         category: "authz-list",
         actor: deps.actor ?? null,
@@ -1722,6 +1765,12 @@ export function createAgentsService(deps: {
           emails: changed,
         });
       return { ok: true, value: change.editors };
+    },
+
+    async removedEditors(id) {
+      if (!deps.owner || !(await ownsOrDeny(id, "removed-editors")))
+        return null;
+      return deps.editors.listRemoved(id);
     },
 
     async leave(id) {

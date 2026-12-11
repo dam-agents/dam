@@ -37,6 +37,7 @@ export const agentSetEditorsInputSchema = z.object({
     .transform((emails) => [...new Set(emails)]),
 });
 export const agentLeaveInputSchema = idSchema;
+export const agentRemovedEditorsInputSchema = idSchema;
 export const agentBackgroundWorkInputSchema = idSchema;
 export const agentDeleteInputSchema = idSchema;
 export const agentRestartInputSchema = idSchema;

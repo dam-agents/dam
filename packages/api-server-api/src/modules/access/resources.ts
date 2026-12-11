@@ -30,13 +30,14 @@ export interface AccountResource {
   owner: string;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: an Agent, with the account above it, its parent when it is a sub-agent, and the verified emails on its Editor List. */
+/* UNIT_BOUNDARY_DESCRIPTION: an Agent, with the account above it, its parent when it is a sub-agent, the verified emails on its Editor List, and whether it acts as its owner on this install: it holds the platform Connection with the owner's own key. Such an Agent is never shared, so its Editor List makes nobody its editor. */
 export interface AgentResource {
   kind: "agent";
   id: string;
   account: AccountResource;
   parent: string | null;
   editors: readonly string[];
+  actsAsOwner: boolean;
 }
 
 export type Resource = InstallResource | AccountResource | AgentResource;

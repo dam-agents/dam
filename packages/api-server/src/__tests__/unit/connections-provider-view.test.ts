@@ -82,6 +82,7 @@ function makeService(
   } | null>,
 ) {
   return createConnectionsService({
+    agentHasEditors: async () => false,
     signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),

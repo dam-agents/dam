@@ -9,6 +9,7 @@ import {
   agentChatFormPreferences,
   agentCostReviews,
   agentEnv,
+  removedAgentEditors,
   assistantSchedules,
   channels,
   controlAgents,
@@ -2875,6 +2876,12 @@ export async function bootstrap() {
       listAgentIds: agentEditors.listAgentIds,
       cleanup: agentEditors.cleanup,
     },
+    tableAgentCleanup(
+      db,
+      "removed-agent-editors",
+      removedAgentEditors,
+      removedAgentEditors.agentId,
+    ),
     composeParentRowsCleanup(db),
     tableAgentCleanup(db, "agent-env", agentEnv, agentEnv.agentId),
     {

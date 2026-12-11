@@ -985,6 +985,20 @@ export const agentEditors = pgTable(
   ],
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: the Agent Editors the platform took off an Agent itself, with when and why, so the Agent's owner reads on its People page who lost access. `reason` names the rule: `acts-as-owner`, an Agent that held the platform Connection as its owner, which is never shared. */
+export const removedAgentEditors = pgTable(
+  "removed_agent_editors",
+  {
+    agentId: text("agent_id").notNull(),
+    email: text("email").notNull(),
+    removedAt: timestamp("removed_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    reason: text("reason").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.agentId, table.email] })],
+);
+
 export const agentChatFormPreferences = pgTable("agent_chat_form_preferences", {
   agentId: text("agent_id").primaryKey(),
   preferences: jsonb("preferences").notNull(),

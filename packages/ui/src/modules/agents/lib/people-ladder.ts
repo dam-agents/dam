@@ -43,7 +43,7 @@ function agentRow(
     };
   if (damHoldWarns(input.dam))
     return {
-      text: `Uses its connections. It holds the ${brand} connection as you, so it, and everyone on this page, can act as you on ${brand}.`,
+      text: `Uses its connections. It holds the ${brand} connection as you, so it, and anyone who can put text in front of it, can act as you on ${brand}. That is why it can have no Agent Editors.`,
       tone: "warning",
     };
   return {
@@ -64,7 +64,8 @@ function agentRow(
  * connections and its key to the platform allow. Anyone who can put text in
  * front of the Agent can steer it to do the same. The owner's view names the
  * connections the Agent works with, and warns when the Agent acts as its
- * owner on the platform, `unknown` included; an editor's view says it in
+ * owner on the platform, `unknown` included: such an Agent has no editors, so
+ * the warning names who can still steer it. An editor's view says it in
  * general.
  */
 export function peopleLadder(input: LadderViewer, brand: string): LadderRow[] {

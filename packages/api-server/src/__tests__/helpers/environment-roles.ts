@@ -9,5 +9,6 @@ export function roleOpensFor(owner: string, editors: readonly string[] = []) {
     account: { kind: "account", id: accountOfUser(owner), owner },
     parent: null,
     editors,
+    actsAsOwner: false,
   }));
 }

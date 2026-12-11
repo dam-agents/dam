@@ -1,4 +1,5 @@
 import type { AgentAccess } from "api-server-api";
+import { attempt } from "../../keys.js";
 import { emailOf } from "../../people.js";
 import type { World } from "../../world.js";
 import type { EditorsDriver } from "../driver.js";
@@ -41,6 +42,24 @@ export function apiEditors(world: World): EditorsDriver {
         editors: editors.filter((e) => e !== email),
       });
       world.note({ step: "editor removed", agent: agentName, email });
+    },
+    async tryToName(owner, editor, agentName) {
+      const id = world.agent(agentName).id;
+      const before = editorsSeenByOwner(
+        (await owner.api.agents.get.query({ id })).access,
+      );
+      const email = await emailOf(editor);
+      world.outcome = await attempt(() =>
+        owner.api.agents.setEditors.mutate({
+          id,
+          editors: [...before, email],
+        }),
+      );
+      if (world.outcome.refused === undefined)
+        world.undo.push(() =>
+          owner.api.agents.setEditors.mutate({ id, editors: before }),
+        );
+      world.note({ step: "editor tried", agent: agentName, email });
     },
   };
 }

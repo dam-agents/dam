@@ -12,6 +12,22 @@ Feature: An agent's editors
       When Ben looks at the agents
       Then Ben sees "triage", owned by Ada
 
+  Rule: An agent that acts as its owner on the platform is never shared, since each editor could act as the owner too
+
+    Example: Ada cannot name Ben an editor of triage while it acts as its owner
+      Given Ada has an agent called "triage"
+      And Ada has made "triage" act as its owner on the platform
+      When Ada names Ben an editor of "triage"
+      Then Ada is refused because "triage" acts as its owner on the platform
+      And Ben does not see "triage"
+
+    Example: Ada cannot make triage act as its owner while Ben is its editor
+      Given Ada has an agent called "triage"
+      And Ada has named Ben an editor of "triage"
+      When Ada makes "triage" act as its owner on the platform
+      Then Ada is refused because "triage" has Agent Editors
+      And "triage" holds the platform's connection as itself
+
   Rule: An editor works with an agent as its owner does
 
     Example: Ben makes a schedule on triage

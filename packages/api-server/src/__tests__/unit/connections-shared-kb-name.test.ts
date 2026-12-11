@@ -102,6 +102,7 @@ function makeService(
   const state = { shares, resolveCalls: 0 };
   const lockKeys: string[] = [];
   const svc = createConnectionsService({
+    agentHasEditors: async () => false,
     signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),

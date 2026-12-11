@@ -36,7 +36,13 @@ import { agentResource } from "./domain/agent-resource.js";
 import {
   parentFactsReader,
   parentPayerReader,
+  type ActingAsOwner,
 } from "./services/parent-facts.js";
+import { createXactLock } from "../../core/xact-lock.js";
+import {
+  agentGrantLockKey,
+  createConnectionsRepository,
+} from "../connections/index.js";
 import type { AgentResource, Authenticated } from "api-server-api";
 import {
   createAgentsService,
@@ -197,6 +203,8 @@ export function composeAgentsModule(deps: {
       resolveSlackConversationLabels: deps.resolveSlackConversationLabels,
       readSlackLoopGuardDrops: deps.readSlackLoopGuardDrops,
       editors: createAgentEditorsRepository(deps.db),
+      actingAsOwner: actingAsOwnerReader(deps.db),
+      grantLock: agentGrantLock(deps.db),
       parents: createAgentParentsRepository(deps.db),
       subAgentsMax: deps.install.subAgentsMax,
       viewer: deps.viewer,
@@ -460,10 +468,26 @@ export async function attachProviderToBareAgents(
     throw new AggregateError(failed, `${failed.length} agent(s) not attached`);
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: which of some Agents act as their owner on this install, from their grants of the platform Connection. */
+function actingAsOwnerReader(db: Db): ActingAsOwner {
+  const connections = createConnectionsRepository(db);
+  return (agentIds) => connections.actingAsOwner(agentIds);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: an Agent's grant lock, the one every write of its grants holds. */
+function agentGrantLock(
+  db: Db,
+): <T>(agentId: string, fn: () => Promise<T>) => Promise<T> {
+  const lock = createXactLock(db);
+  return (agentId, fn) => lock(agentGrantLockKey(agentId), fn);
+}
+
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The Editor Lists as the rest of the server needs
- * them: who edits an Agent, for live hints, and the cleanup that drops an
- * Agent's list when the Agent goes. The cleanup tells each removed Agent
+ * them: the editors who count on an Agent, for live hints and for how many
+ * people may open its Environments, and the cleanup that drops an Agent's
+ * list when the Agent goes. An Agent that acts as its owner has no editors
+ * who count, whatever its list says. The cleanup tells each removed Agent
  * Editor, so the Agent leaves their sidebar too.
  */
 export function composeAgentEditors(db: Db): {
@@ -472,8 +496,15 @@ export function composeAgentEditors(db: Db): {
   cleanup: (agentId: string) => Promise<void>;
 } {
   const repo = createAgentEditorsRepository(db);
+  const actingAsOwner = actingAsOwnerReader(db);
   return {
-    editorsOf: (agentId) => repo.list(agentId),
+    async editorsOf(agentId) {
+      const [editors, acting] = await Promise.all([
+        repo.list(agentId),
+        actingAsOwner([agentId]),
+      ]);
+      return acting.has(agentId) ? [] : editors;
+    },
     listAgentIds: () => repo.listAgentIds(),
     async cleanup(agentId) {
       const emails = await repo.deleteForAgent(agentId);
@@ -489,18 +520,25 @@ export function composeAgentResources(deps: {
   repo: AgentsRepository;
 }): (agentId: string) => Promise<AgentResource | null> {
   const editors = createAgentEditorsRepository(deps.db);
+  const actingAsOwner = actingAsOwnerReader(deps.db);
   const parentFacts = parentFactsReader({
     parents: createAgentParentsRepository(deps.db),
     repo: deps.repo,
     editors,
+    actingAsOwner,
   });
   return async (agentId) => {
     const infra = await deps.repo.get(agentId);
     if (!infra) return null;
+    const [listed, acting, parent] = await Promise.all([
+      editors.list(agentId),
+      actingAsOwner([agentId]),
+      parentFacts(infra),
+    ]);
     return agentResource(
       infra,
-      await editors.list(agentId),
-      await parentFacts(infra),
+      { editors: listed, actsAsOwner: acting.has(agentId) },
+      parent,
     );
   };
 }

@@ -132,6 +132,12 @@ export function uiConnections(world: World, pages: Pages): ConnectionsDriver {
     async takePlatform() {
       test.skip(true, "no UI driver for taking a connection from an agent yet");
     },
+    async tryToHoldPlatformAsOwner() {
+      test.skip(
+        true,
+        "the web app offers no way to hold the platform's connection as its owner",
+      );
+    },
     async switchOffAsItself() {
       test.skip(true, "no UI driver for what an agent may do as itself yet");
     },

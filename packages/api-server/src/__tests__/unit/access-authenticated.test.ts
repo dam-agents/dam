@@ -56,6 +56,7 @@ const agent = (id: string): AgentResource => ({
   account: ACCOUNT,
   parent: null,
   editors: [],
+  actsAsOwner: false,
 });
 
 describe("the caller a sign-in proves", () => {
