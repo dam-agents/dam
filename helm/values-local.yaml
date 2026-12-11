@@ -149,3 +149,12 @@ starterKits:
 # Environment endpoints at `<endpoint>-<environment>.env.localhost:4444`.
 environments:
   domain: env.localhost
+
+# Connection setup reaches private addresses here. In an Environment every
+# outside host name resolves to a private address of the platform's network
+# gateway, which carries the request out, so with the chart's default (off)
+# setup refuses even a public service such as GitHub. Other installs keep the
+# chart's default.
+connections:
+  outbound:
+    allowPrivateTargets: true
