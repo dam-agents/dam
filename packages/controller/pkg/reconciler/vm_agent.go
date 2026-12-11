@@ -544,7 +544,9 @@ func (r *AgentReconciler) sweepRunner(ctx context.Context, runner runnerRef) {
 		}
 		return
 	}
-	r.deleteOwnerGateway(ctx, owner)
+	if _, complete := r.deleteOwnerGateway(ctx, owner); !complete {
+		return
+	}
 	left, err := runner.client.List(ctx)
 	if err != nil || len(left) > 0 {
 		slog.Info("orphan machine GC: runner kept, it is not empty", "owner", owner, "machines", len(left), "error", err)
@@ -657,7 +659,7 @@ func machineClaims(agents []unstructured.Unstructured) map[string]bool {
 	return claimed
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a runner the sweep cannot ask what it holds is kept while its owner has any Agent at all. One whose owner has none is kept for the grace, then removed without its claim: nobody could see what the claim holds, and an empty List of Agents can be a CRD event rather than an owner who left, so the claim stays for the owner's next vm Agent to build its runner on.
+// UNIT_BOUNDARY_DESCRIPTION: a runner the sweep cannot ask what it holds is kept while its owner has any Agent at all. One whose owner has none is kept for the grace, then removed, after its owner gateway, without its claim: nobody could see what the claim holds, and an empty List of Agents can be a CRD event rather than an owner who left, so the claim stays for the owner's next vm Agent to build its runner on.
 func (r *AgentReconciler) collectUnreachableRunner(ctx context.Context, owner string, listed int, cause error) {
 	key := orphanOwnerlessPrefix + owner
 	if listed > 0 || r.cachedOwnerAgents(ctx, owner) > 0 {
@@ -671,6 +673,9 @@ func (r *AgentReconciler) collectUnreachableRunner(ctx context.Context, owner st
 		return
 	}
 	slog.Warn("orphan machine GC: removing a VM runner that cannot be reached and whose owner has no agents; its claim is kept, with every disk on it", "owner", owner, "claim", r.runnerName(owner), "for", since.Round(time.Second), "error", cause)
+	if _, complete := r.deleteOwnerGateway(ctx, owner); !complete {
+		return
+	}
 	r.deleteRunner(ctx, owner, true)
 }
 

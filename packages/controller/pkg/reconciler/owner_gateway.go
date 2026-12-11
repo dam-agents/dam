@@ -496,6 +496,9 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 		if !gatewayDeletesSettled(&r.ownerGatewayGone, owner, r.clockNow()) {
 			found, complete := r.deleteOwnerGateway(ctx, owner)
 			recordGatewayDeletes(&r.ownerGatewayGone, owner, found, complete, r.clockNow())
+			if !complete && len(vmNames) > 0 && r.requeue != nil {
+				r.requeue(vmNames[0], gatewayPodGoneRecheck)
+			}
 		}
 		return nil, nil
 	}
@@ -896,11 +899,12 @@ func (r *AgentReconciler) ownerGatewayFailure(ctx context.Context, owner string)
 	return "", "", false
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: removes everything an owner gateway is made of, once the owner has no vm Agent left. Its objects all carry the owner gateway's labels and name, so this is one delete each. It answers whether any of them was still there and whether every delete was confirmed, for the caller that stops sending them.
+// UNIT_BOUNDARY_DESCRIPTION: removes everything an owner gateway is made of, once the owner has no vm Agent left. Its objects all carry the owner gateway's labels and name, so this is one delete each. Its NetworkPolicies go last, once no pod of it is left and every other delete is confirmed: a pod still terminating keeps the policies it ran under, and the policies left name the owner to the rollout sweep until the teardown is done. It answers whether any of them was still there and whether every delete was confirmed, for the caller that stops sending them.
 func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) (found, complete bool) {
 	name, ns := ownerGatewayName(r.config.ReleaseName, owner), r.config.Namespace
 	r.ownerGatewayOffers.Delete(owner)
 	complete = true
+	podsGone := false
 	opts := metav1.DeleteOptions{}
 	legacy := legacyGatewayPolicyNames(name, "-ingress")
 	for _, del := range []struct {
@@ -921,7 +925,18 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 		{"NetworkPolicy", legacy[0], func() error { return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, legacy[0], opts) }},
 		{"NetworkPolicy", legacy[1], func() error { return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, legacy[1], opts) }},
 	} {
+		if del.kind == "NetworkPolicy" && (!podsGone || !complete) {
+			complete = false
+			continue
+		}
 		err := del.remove()
+		if del.kind == "Deployment" && (err == nil || k8serrors.IsNotFound(err)) {
+			// UNIT_BOUNDARY_DESCRIPTION: a ReplicaSet outlives its background-deleted Deployment and can still start a pod, so the pods count as gone only once their ReplicaSets are.
+			sel := metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent + "," + envoyOwnerLabel + "=" + owner}
+			sets, setsErr := r.client.AppsV1().ReplicaSets(ns).List(ctx, sel)
+			pods, podsErr := r.client.CoreV1().Pods(ns).List(ctx, sel)
+			podsGone = setsErr == nil && podsErr == nil && len(sets.Items) == 0 && len(pods.Items) == 0
+		}
 		if err == nil || k8serrors.IsNotFound(err) {
 			r.forgotChild(ns, del.kind, del.name)
 		}
@@ -941,6 +956,7 @@ func (r *AgentReconciler) deleteOwnerGateway(ctx context.Context, owner string) 
 const (
 	gatewayDeletesQuiet   = time.Minute
 	gatewayDeletesRecheck = 30 * time.Minute
+	gatewayPodGoneRecheck = 2 * time.Second
 )
 
 // UNIT_BOUNDARY_DESCRIPTION: when a gateway's deletes first found nothing, or, once settled, when a pass last confirmed it.
@@ -1068,13 +1084,13 @@ func (r *AgentReconciler) onOwnerGateway(ctx context.Context, name string) (bool
 	return ok, err
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: removes what an agent's own gateway was made of once its owner gateway serves it. The gateway Service and the ext-authz Service stay: the first is the agent's identity, the second is how the api-server knows the agent. The ServiceAccount goes once the agent's policies no longer name it, which they stop doing on the same reconcile.
+// UNIT_BOUNDARY_DESCRIPTION: removes what an agent's own gateway was made of once its owner gateway serves it. The gateway Service and the ext-authz Service stay: the first is the agent's identity, the second is how the api-server knows the agent. The ServiceAccount goes once the agent's policies no longer name it, which they stop doing on the same reconcile. The gateway's NetworkPolicies go only once its pod is gone and every other delete is confirmed; until then the agent is requeued.
 // UNIT_BOUNDARY_DESCRIPTION: this runs on every reconcile of a moved agent, so the eight deletes stop once two passes a quiet period apart have found nothing. Only a reconcile that does not find the agent moved writes these objects, and that reconcile clears the mark; the mark lives as long as the controller's leadership, so a restart sends them once more.
 func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 	if gatewayDeletesSettled(&r.ownGatewayGone, name, r.clockNow()) {
 		return
 	}
-	found, complete := false, true
+	found, complete, podGone := false, true, false
 	ns, opts := r.config.Namespace, metav1.DeleteOptions{}
 	legacy := legacyGatewayPolicyNames(name, "-gateway-ingress")
 	for _, del := range []struct {
@@ -1088,6 +1104,7 @@ func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 			return r.dynamic.Resource(CertificateGVR).Namespace(ns).Delete(ctx, EnvoyLeafSecretName(name), opts)
 		}},
 		{"Secret", EnvoyLeafSecretName(name), func() error { return r.deleteSecret(ctx, EnvoyLeafSecretName(name), opts) }},
+		{"ServiceAccount", name, func() error { return r.client.CoreV1().ServiceAccounts(ns).Delete(ctx, name, opts) }},
 		{"NetworkPolicy", name + "-gateway-policy", func() error {
 			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, name+"-gateway-policy", opts)
 		}},
@@ -1097,9 +1114,16 @@ func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 		{"NetworkPolicy", legacy[1], func() error {
 			return r.client.NetworkingV1().NetworkPolicies(ns).Delete(ctx, legacy[1], opts)
 		}},
-		{"ServiceAccount", name, func() error { return r.client.CoreV1().ServiceAccounts(ns).Delete(ctx, name, opts) }},
 	} {
+		if del.kind == "NetworkPolicy" && (!podGone || !complete) {
+			complete = false
+			continue
+		}
 		err := del.remove()
+		if del.kind == "StatefulSet" && (err == nil || k8serrors.IsNotFound(err)) {
+			_, getErr := r.client.CoreV1().Pods(ns).Get(ctx, GatewayName(name)+"-0", metav1.GetOptions{})
+			podGone = k8serrors.IsNotFound(getErr)
+		}
 		if err == nil || k8serrors.IsNotFound(err) {
 			r.forgotChild(ns, del.kind, del.name)
 		}
@@ -1113,6 +1137,9 @@ func (r *AgentReconciler) deleteOwnGateway(ctx context.Context, name string) {
 		}
 	}
 	recordGatewayDeletes(&r.ownGatewayGone, name, found, complete, r.clockNow())
+	if !complete && r.requeue != nil {
+		r.requeue(name, gatewayPodGoneRecheck)
+	}
 }
 
 func retargetedGatewayService(svc *corev1.Service, owner string, slot int) *corev1.Service {
@@ -1769,6 +1796,38 @@ func (r *AgentReconciler) rollOwnerGateways(ctx context.Context) {
 	if err != nil {
 		slog.Warn("owner gateway rollout: listing owner gateways failed", "error", err)
 		return
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a teardown that waits for its pods leaves the owner gateway's NetworkPolicies after its Deployment, and after a restart, or once no agent is on that gateway any more, nothing else names the owner, so its policies name it here. Under the owner's lock a live read confirms the Deployment is gone, since a render writes the policies before the Deployment; an owner with no vm Agent left loses the rest of its gateway, and one with vm Agents is rendered as their reconcile would, which removes a gateway none is on and writes back one that is still wanted.
+	owners := map[string]bool{}
+	if policies, err := r.client.NetworkingV1().NetworkPolicies(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/component=" + ownerGatewayComponent}); err != nil {
+		slog.Warn("owner gateway rollout: listing owner gateway policies failed", "error", err)
+	} else {
+		for i := range policies.Items {
+			if owner := policies.Items[i].Labels[envoyOwnerLabel]; owner != "" {
+				owners[owner] = true
+			}
+		}
+	}
+	for i := range list.Items {
+		delete(owners, list.Items[i].Labels[envoyOwnerLabel])
+	}
+	for owner := range owners {
+		lock := r.ownerLock(owner)
+		lock.Lock()
+		if _, err := r.client.AppsV1().Deployments(r.config.Namespace).Get(ctx, ownerGatewayName(r.config.ReleaseName, owner), metav1.GetOptions{}); k8serrors.IsNotFound(err) {
+			if owned, err := r.ownerAgents(ctx, owner, true); err != nil {
+				slog.Warn("owner gateway rollout: listing the agents of an owner whose gateway is being removed failed", "owner", owner, "error", err)
+			} else if slices.ContainsFunc(owned, func(a *apiv1.Agent) bool {
+				return a.DeletionTimestamp == nil && (!r.specFromCustomResources() || a.Spec.IsVM())
+			}) {
+				if _, err := r.ensureOwnerGateway(ctx, owner); err != nil {
+					slog.Warn("owner gateway rollout: applying an owner gateway failed", "owner", owner, "error", err)
+				}
+			} else {
+				r.deleteOwnerGateway(ctx, owner)
+			}
+		}
+		lock.Unlock()
 	}
 	slices.SortFunc(list.Items, func(a, b appsv1.Deployment) int { return strings.Compare(a.Name, b.Name) })
 	for _, dep := range list.Items {
