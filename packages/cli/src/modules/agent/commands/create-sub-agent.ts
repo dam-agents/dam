@@ -15,7 +15,7 @@ import { agentLinkLine } from "../domain/agent-link.js";
 import type { AgentView } from "../domain/agent-view.js";
 import type { AgentService } from "../services/agent-service.js";
 import { avatarFromFlagsOrExit, type AvatarOpts } from "./avatar-flags.js";
-import { errorReason } from "./create-helpers.js";
+import { errorReason, unanswered } from "./create-helpers.js";
 import { resolveAgentOrExit } from "./errors.js";
 import { waitForRunningOrExit } from "./wait-or-exit.js";
 
@@ -95,7 +95,7 @@ export async function runCreateSubAgent(
     made = await deps.buildTrpc(host).agents.createSubAgent.mutate(input);
   } catch (e) {
     const classified = classifyTrpcError(e);
-    if (!classified.ok && classified.error.kind === "auth-required") {
+    if (!classified.ok && unanswered(classified.error)) {
       printServiceError(classified.error, host);
       process.exit(EXIT_RUNTIME_FAILURE);
     }
