@@ -35,7 +35,7 @@ export function damActsAsItself(brand: string): string {
   return `Acts as itself on ${brand}`;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the platform Connection's own scope for one Agent: the Agent holds an API key of its own, which the platform admits to nothing. */
+/* UNIT_BOUNDARY_DESCRIPTION: the platform Connection's own scope for one Agent, narrowing nothing: the Agent holds an API key of its own, which holds what an Agent may do on itself and its sub-agents. */
 export const ACTS_AS_ITSELF_SCOPE = { kind: "platform", reach: "own" } as const;
 
 export function damAudienceSentence(brand: string, audience: string): string {

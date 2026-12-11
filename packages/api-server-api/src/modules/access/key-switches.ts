@@ -107,8 +107,8 @@ export const CREATE_SUB_AGENTS_SWITCH = "create-sub-agents";
 
 /* UNIT_BOUNDARY_DESCRIPTION: what an owner chose for one side of an Agent's key, as permission names: the switches' permissions turned on, and those turned off. A name in neither is one the owner has not seen yet, such as a permission a role gained later, and the key does not hold it. */
 export interface KeyNarrowingSide {
-  on: readonly string[];
-  off: readonly string[];
+  on: string[];
+  off: string[];
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: an owner's narrowing of an Agent's own key, kept on its grant of the platform's Connection, one side for the Agent itself and one for its sub-agents. */

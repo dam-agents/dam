@@ -1,6 +1,13 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: Where an MCP connection's tool access shows, per Agent. On an Agent's Connections the rows stay as they are, the line under the name says this Agent's access, Tool access opens the dialog for this Agent, and "Writes without asking" marks a grant that lets a tool write without asking. On the Connections page the row is the account only, with no mode and no connection-wide Tool access; "Used by N agents" opens a list inside the row with each Agent's access and its own Tool access, the Agents that write without asking first, six at first and the rest behind "Show N more", and the row counts the Agents that write without asking. Every tool rule counts, also one on a tool the tool list does not name. The platform connection's row instead says whether the Agent acts as the owner or as itself, and offers no button: the app has no way to make an Agent act as its owner.
-import type { ConnectionView, GrantToolAccess, ToolRule } from "api-server-api";
+// TEST_OVERVIEW: Where an MCP connection's tool access shows, per Agent. On an Agent's Connections the rows stay as they are, the line under the name says this Agent's access, Tool access opens the dialog for this Agent, and "Writes without asking" marks a grant that lets a tool write without asking. On the Connections page the row is the account only, with no mode and no connection-wide Tool access; "Used by N agents" opens a list inside the row with each Agent's access and its own Tool access, the Agents that write without asking first, six at first and the rest behind "Show N more", and the row counts the Agents that write without asking. Every tool rule counts, also one on a tool the tool list does not name. The platform connection's row instead says whether the Agent acts as the owner or as itself. Acting as its owner it offers no button: the app has no way to make an Agent act as its owner. Acting as itself, its owner gets Change, the switches of what the Agent's own key may do.
+import {
+  KEY_SWITCHES,
+  keyNarrowingOf,
+  type ConnectionView,
+  type GrantScope,
+  type GrantToolAccess,
+  type ToolRule,
+} from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -356,7 +363,11 @@ describe("an Agent's platform connection", () => {
     toolAccess: undefined,
   } as unknown as ConnectionView;
 
-  const panel = (actsAsItself: boolean, owner = true) =>
+  const panel = (
+    actsAsItself: boolean,
+    owner = true,
+    scope: GrantScope = { kind: "platform", reach: "own" },
+  ) =>
     createElement(GrantedConnectionsPanel, {
       groups: [
         {
@@ -374,9 +385,7 @@ describe("an Agent's platform connection", () => {
           {
             grantedAt: "2026-11-28T00:00:00Z",
             preferred: false,
-            ...(actsAsItself && {
-              scope: { kind: "platform", reach: "own" } as const,
-            }),
+            ...(actsAsItself && { scope }),
           },
         ],
       ]),
@@ -395,13 +404,90 @@ describe("an Agent's platform connection", () => {
     expect(byTestId(`grant-tool-access-${DAM.id}`)).toBeNull();
   });
 
-  // TEST_SCENARIO: with its own scope the Agent reaches the platform with its own key, so the row says it acts as itself and drops the warning colour. This row has no button either.
-  it("says it acts as itself, with no button to change it", () => {
+  // TEST_SCENARIO: with its own scope the Agent reaches the platform with its own key, so the row says it acts as itself and drops the warning colour. Its owner gets Change, which switches what that key may do.
+  it("says it acts as itself, and lets its owner change what its key may do", () => {
     render(panel(true));
     const line = byTestId(`catalog-connection-account-${DAM.id}`)!;
-    expect(line.textContent).toMatch(/^Acts as itself on /);
+    expect(line.textContent).toMatch(/^Acts as itself on [^·]+$/);
     expect(line.className).not.toContain("text-warning-fg");
-    expect(byTestId(`grant-scope-${DAM.id}`)).toBeNull();
+    expect(byTestId(`grant-scope-${DAM.id}`)!.textContent).toBe("Change");
+  });
+
+  const switchOf = (id: string) =>
+    byTestId(`platform-key-switch-${id}`)!.querySelector<HTMLButtonElement>(
+      '[role="switch"]',
+    )!;
+
+  // TEST_SCENARIO: the issue's acceptance, in the app: Ada opens Change on builder's platform row, switches off managing its sub-agents' schedules and saves. The save narrows builder's grant to every other switch, and its own schedules stay on.
+  it("saves a narrowing with the switch turned off", async () => {
+    render(panel(true));
+    act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("What Standup writer may do on");
+    expect(dialog.querySelectorAll('[role="switch"]')).toHaveLength(13);
+    expect(switchOf("sub-agent-schedules").getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    act(() => switchOf("sub-agent-schedules").click());
+    await act(async () => byTestId("grant-platform-key-submit")!.click());
+    const [saved] = server.saved as {
+      scope: Extract<GrantScope, { kind: "platform" }>;
+    }[];
+    expect(saved).toMatchObject({
+      agentId: "agent-standup",
+      connectionId: DAM.id,
+    });
+    expect(saved!.scope.narrowed!.subAgents.off).toEqual(["schedules:manage"]);
+    expect(saved!.scope.narrowed!.itself.off).toEqual([]);
+    expect(saved!.scope.narrowed!.itself.on).toContain("schedules:manage");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  // TEST_SCENARIO: every switch on narrows nothing, so a save sends the plain scope and the key grows with what an Agent may do again.
+  it("saves no narrowing with every switch on", async () => {
+    render(
+      panel(true, true, {
+        kind: "platform",
+        reach: "own",
+        narrowed: keyNarrowingOf(new Set(["schedules"])),
+      }),
+    );
+    act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
+    for (const s of KEY_SWITCHES.filter((s) => s.side === "itself"))
+      if (switchOf(s.id).getAttribute("aria-checked") === "false")
+        act(() => switchOf(s.id).click());
+    for (const s of KEY_SWITCHES.filter((s) => s.side === "subAgents"))
+      if (switchOf(s.id).getAttribute("aria-checked") === "false")
+        act(() => switchOf(s.id).click());
+    await act(async () => byTestId("grant-platform-key-submit")!.click());
+    expect(server.saved).toEqual([
+      {
+        agentId: "agent-standup",
+        connectionId: DAM.id,
+        scope: { kind: "platform", reach: "own" },
+      },
+    ]);
+  });
+
+  // TEST_SCENARIO: a narrowed grant says on its row how much is off; in the dialog the sub-agent switches are greyed out while "Create and delete sub-agents" is off, and a switch the owner has not seen yet is marked new and off.
+  it("greys the sub-agent switches while the agent may not make sub-agents, and marks a new switch", () => {
+    const narrowed = keyNarrowingOf(
+      new Set(KEY_SWITCHES.map((s) => s.id).filter((id) => id !== "skills")),
+    );
+    narrowed.itself.on = narrowed.itself.on.filter((p) => p !== "apps:manage");
+    render(panel(true, true, { kind: "platform", reach: "own", narrowed }));
+    expect(
+      byTestId(`catalog-connection-account-${DAM.id}`)!.textContent,
+    ).toMatch(/· 2 of 13 permissions switched off$/);
+    act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
+    expect(byTestId("platform-key-switch-new-apps")).not.toBeNull();
+    expect(byTestId("platform-key-switch-new-skills")).toBeNull();
+    expect(switchOf("apps").getAttribute("aria-checked")).toBe("false");
+    expect(switchOf("sub-agent-files").disabled).toBe(false);
+    act(() => switchOf("create-sub-agents").click());
+    for (const s of KEY_SWITCHES.filter((s) => s.side === "subAgents"))
+      expect(switchOf(s.id).disabled).toBe(true);
+    expect(switchOf("schedules").disabled).toBe(false);
   });
 
   // TEST_SCENARIO: the Connection is shown where no grant of this Agent is in view: on a card the Agent does not hold, or on the Connections page. The line says what an Agent that gets it does, acts as itself, in the normal colour; it does not say "Acts as you", which would read as if this Agent already did.

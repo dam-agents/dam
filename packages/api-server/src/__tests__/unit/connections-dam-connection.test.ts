@@ -1485,12 +1485,13 @@ describe("an agent's own scope on the platform connection", () => {
 describe("an owner's narrowing of an agent's own key", () => {
   const SCOPE = { kind: "platform", reach: "own" } as const;
   const NARROWED = {
-    ...SCOPE,
+    kind: "platform" as const,
+    reach: "own" as const,
     narrowed: {
       itself: { on: ["schedules:manage"], off: ["skills:manage"] },
       subAgents: { on: [], off: ["schedules:manage"] },
     },
-  } as const;
+  };
 
   async function asItself(): Promise<ReturnType<typeof harness> & { id: string }> {
     const h = harness(BASE_URL);
