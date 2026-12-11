@@ -44,6 +44,7 @@ const agent = (id: string, parent: string | null): AgentResource => ({
   account: ada,
   parent,
   editors: [],
+  restricted: false,
   actsAsOwner: false,
 });
 const builder = agent("builder", null);
