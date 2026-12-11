@@ -426,7 +426,7 @@ describe("the share lists", () => {
       allowedIn(
         "an Agent of another account with all its roles allow, on the Environment's list",
       ),
-    ).toEqual(["environmentAddresses:read"]);
+    ).toEqual(["appAddresses:read"]);
     expect(
       allowedIn(
         "an Agent of another account on the Environment's list, on another Environment of the Agent",
@@ -477,13 +477,13 @@ describe("the share lists", () => {
       allowedIn(
         "the platform-issued key of an Agent that acts as its owner, on its own Environment",
       ),
-    ).toContain("environmentAddresses:read");
+    ).toContain("appAddresses:read");
   });
 
   // TEST_SCENARIO: the owner, an editor and the Agent itself open the Agent's Environments by their roles, and its parent does not; at the share link only the owner reads an artifact without being on its list, not an editor and not the Agent.
   it("open an Environment to the Agent's own people, and a share link to its owner", () => {
     const opens = (situation: string) =>
-      allowedIn(situation).includes("environmentAddresses:read");
+      allowedIn(situation).includes("appAddresses:read");
     expect(opens("Ada, signed in, on an Environment of her Agent")).toBe(true);
     expect(
       opens("Ben, signed in, an editor of the Agent, on its Environment"),
@@ -531,7 +531,7 @@ describe("the roles", () => {
       "availability:manage",
       "chatForms:manage",
       "editorship:manage",
-      "environments:manage",
+      "apps:manage",
       "files:manage",
       "lifecycle:manage",
       "schedules:manage",
@@ -545,7 +545,7 @@ describe("the roles", () => {
       "credentialInjection:manage",
       "editors:manage",
       "egressRules:manage",
-      "environmentMembers:manage",
+      "appMembers:manage",
       "envVars:manage",
       "grantScopes:manage",
       "harnessConfig:manage",
@@ -563,7 +563,7 @@ describe("the roles", () => {
     expect(changes("agent")).toEqual([
       "agents:manage",
       "artifacts:manage",
-      "environments:manage",
+      "apps:manage",
       "schedules:manage",
       "skills:manage",
     ]);

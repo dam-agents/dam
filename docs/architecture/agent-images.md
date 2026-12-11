@@ -1,6 +1,6 @@
 # Agent images
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
 These are the images an agent's machine boots.
 The **default image**, which the default Template boots, carries the agent-runtime, every harness and their tools.
@@ -13,7 +13,7 @@ Sources live in [`packages/agents/`](../../packages/agents/): one directory per 
 
 Every image is a Debian system-package base with directory trees packed onto it as layers, with no Dockerfile.
 The shared base declares the common tools, system packages, entrypoint and environment as mise config.
-It also ships what every image needs: the shared skills and their [Shipped-Skill Manifest](agent-skills.md), the working-dir seed, `dam-run`, `platform-keep` ([agent-processes](agent-processes.md)) and `platform-env` for the [App Link](apps.md).
+It also ships what every image needs: the shared skills and their [Shipped-Skill Manifest](agent-skills.md), the working-dir seed, `dam-run`, `platform-keep` ([agent-processes](agent-processes.md)) and `platform-link` for the [App Link](apps.md).
 
 - **A harness** is mise config over the base, and a tree of its files at their image paths.
 - **A workload** is the default image under its own files and env, so a kit image carries every harness and runs the one its kit names.

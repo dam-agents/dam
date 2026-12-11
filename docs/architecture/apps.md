@@ -5,7 +5,7 @@ Last verified: 2026-12-11
 An **App** is a sandbox an Agent creates and controls to run software for other people and agents to open, typically one pull request's build.
 It is a [sub-agent](sub-agents.md) of the Agent that creates it, its **parent**.
 People never see an App as an agent: no agent list, picker or count shows it.
-Apps are behind the per-user `environments` [feature](features.md).
+Apps are behind the `apps` [feature](features.md), an experimental one.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../diagrams/apps-parts.dark.svg">
@@ -23,8 +23,8 @@ So an App runs on its owner's [VM runner](vm-runner.md), and the rest of the pla
 It is created with nothing that would let it act as its parent:
 
 - **No harness.** Its runtime starts no chat harness and refuses chat connections.
-- **No connections** and no default model provider, unless the parent names some it holds.
-  Each, at create or later with `dam connection grant`, is granted as the parent holds it, through the [grant check](granting.md#a-connection).
+- **No connections**, no default model provider and no network rules.
+  The parent grants each later as it holds it, with `dam connection grant` through the [grant check](granting.md#a-connection), and `dam network copy`.
 - **The platform's default image**, with Docker, k3s and openrc.
   The software it runs goes inside, as containers or processes.
 
@@ -44,7 +44,7 @@ It is created with nothing that would let it act as its parent:
 
 ### The App Link
 
-The parent reaches each of its Apps over SSH, as `ssh env-<name>`.
+The parent reaches each of its Apps over SSH, as `ssh app-<name>`.
 Their VM runner joins the two machines directly, never through the api-server or the pod network.
 This is the **App Link**.
 
@@ -76,7 +76,7 @@ One wildcard Ingress sends every address to the api-server.
 The api-server's **gate** reads the App and endpoint from the host name, before any other route.
 It relays HTTP and WebSocket to the App's runtime, which forwards to that endpoint's declared port on its own loopback and nowhere else.
 
-Who may open an App, as the [access decision](access.md) answers for `environmentAddresses:read` on it:
+Who may open an App, as the [access decision](access.md) answers for `appAddresses:read` on it:
 
 - its owner and the parent's [Agent Editors](agent-editors.md), by their role on the parent;
 - the agent's **Agent App Members**, who open every App of that agent;
@@ -130,7 +130,7 @@ The [end-to-end suite](e2e.md) can run against such an install.
 
 ### Surfaces
 
-The parent uses five platform tools to create, list, update, wake and delete its Apps, and the `platform-env` helper in the image.
+The parent creates, lists, updates, wakes and deletes its Apps with `dam app`, and the image's `platform-link` helper serves `ssh app-<name>`.
 They act on the caller's own Apps alone.
 The list also shows the Apps other Agents share with the caller, never who else may open them.
 

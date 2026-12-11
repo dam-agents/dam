@@ -3307,8 +3307,6 @@ export async function bootstrap() {
     templatesRepo,
     artifactLibraryFor,
     agentsServiceFor: harnessAgentsServiceFor,
-    environmentsFor: environments.environmentsFor,
-    servesEnvironments: environmentsDomainOf(config.environmentsUrl) !== null,
     caseStudySubmissions: caseStudies.submissions,
     caseStudyInspection: caseStudies.inspection,
     carriesInspectorRole: carriesInspectorRole(db, subPseudonymizer),

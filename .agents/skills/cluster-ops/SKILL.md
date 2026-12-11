@@ -64,7 +64,7 @@ A name is fixed once the install exists, so a new branch in one worktree is a se
 | Mesh                | the cluster's                             | follows the cluster's; `--no-mesh` is refused while the dataplane runs | the cluster's       | always none: the App's kernel cannot run ambient                                               |
 | CRDs                | re-applied on every run                   | only the ones the cluster lacks                                        | re-applied          | re-applied: it is the cluster's only install                                                   |
 | ClickStack          | allowed                                   | refused: the operators are cluster-scoped                              | allowed             | allowed                                                                                        |
-| Node and API        | the lima VM                               | the lima VM                                                            | this host           | `ssh env-<name>` over the App Link, the API through a tunnel                                   |
+| Node and API        | the lima VM                               | the lima VM                                                            | this host           | `ssh app-<name>` over the App Link, the API through a tunnel                                   |
 
 **Guards**, so a wrong target fails loudly instead of acting on something else:
 
@@ -124,13 +124,13 @@ Every one of those is idempotent on a warm cluster, and none is safe on a fresh 
 
 An agent installs DAM into one of its own [Apps](../../../docs/architecture/apps.md), from the current checkout, so a reviewer can open the change at the App's addresses.
 
-1. **Create the App** with the `create_environment` tool (a shell cannot), with four endpoints on one port that is not 4444, which the install's own ingress uses: `app`, `keycloak`, `share` and `content`, each → `4400`.
+1. **Create the App** with four endpoints on one port that is not 4444, which the install's own ingress uses: `dam app create <name> --endpoint app:4400 --endpoint keycloak:4400 --endpoint share:4400 --endpoint content:4400`.
    The install stops and names what is missing when they are not there.
-   An App has no mesh, so the install runs without one, and the default `expires` of a week is usually right.
+   An App has no mesh, so the install runs without one, and the default expiry of a week is usually right.
    Every agent runs as a machine on a VM runner, so the App's guest needs `/dev/kvm`, and the install refuses without it.
-   Nothing in `create_environment` asks for nesting: the App's machine nests through the install's `controller.agent.harnessTemplateDefaults.nestedVirtualization` and `virtualization.runner.nestedVirtualization`, both on by default, on a node whose KVM allows it; an install that turns either off gives it none.
+   Nothing in `dam app create` asks for nesting: the App's machine nests through the install's `controller.agent.harnessTemplateDefaults.nestedVirtualization` and `virtualization.runner.nestedVirtualization`, both on by default, on a node whose KVM allows it; an install that turns either off gives it none.
 2. **Install, or upgrade:** `mise run cluster:install -- --environment <name>`.
-   It starts the App's k3s (in its default runlevel, so it comes back after the App sleeps), and reaches it over the App Link: `ssh env-<name>` for the node, a tunnel on a free local port for the API.
+   It starts the App's k3s (in its default runlevel, so it comes back after the App sleeps), and reaches it over the App Link: `ssh app-<name>` for the node, a tunnel on a free local port for the API.
    Each platform and agent image whose source the registry has (`image:resolve` says REUSE) is pulled by the node itself, so a run on main builds nothing; a changed one is built here and streamed in with `k3s ctr images import -`.
    The chart's URLs are the endpoints' addresses, with the outer gateway's CA and address from the App itself.
    A second run upgrades in place, as on lima.
@@ -156,7 +156,7 @@ The agent then opens `http://localhost:4444` in its browser and signs in as `dev
 
 The App's k3s API listens on 16443, as every local k3s does, and the tunnel follows the port its kubeconfig names: an App whose cluster was made on 6443, before the image's k3s service moved, keeps 6443 until it is made again.
 
-An App created before its image passed the image's `PATH` on to an SSH shell finds no `k3s` or `kubectl` in `ssh env-<name>`, and `rc-service k3s start` there reports success and runs nothing.
+An App created before its image passed the image's `PATH` on to an SSH shell finds no `k3s` or `kubectl` in `ssh app-<name>`, and `rc-service k3s start` there reports success and runs nothing.
 The cluster tasks load the tools' PATH from the image's mise themselves; in a shell of your own, run `eval "$(MISE_SYSTEM_DATA_DIR=/usr/share/mise mise env -s bash)"` first.
 
 ## E2E tests (Playwright)
@@ -184,13 +184,13 @@ The App is one made as in [In an App](#in-an-app), on an install whose agents ne
 1. **Install what changed.** `e2e:install -- --environment <name>` runs through `cluster:install -- --environment <name> --backchannel`, with the lane's values (mock agents, the e2e control API, four vCPUs and 1Gi a boot) and the default harness Template.
    An image the registry has for this checkout's source is pulled by the node; one it lacks is built here and streamed in, unless the node already holds that build.
    Only a deployment whose image changed is restarted, and only an agent image that changed is staged again, from the node's own copy, so a second run that changed nothing changes nothing.
-   It still takes minutes, so `e2e:loop` skips it when the App's last lane install that passed its gate was of the checkout's commit from a clean tree, into the same cluster: `~/.cache/platform-cluster/env-<name>/e2e-installed` records that commit and the UID of the cluster's `kube-system` namespace, so an App made again under the same name installs, and `cluster:install` and `cluster:build` there clear it.
+   It still takes minutes, so `e2e:loop` skips it when the App's last lane install that passed its gate was of the checkout's commit from a clean tree, into the same cluster: `~/.cache/platform-cluster/app-<name>/e2e-installed` records that commit and the UID of the cluster's `kube-system` namespace, so an App made again under the same name installs, and `cluster:install` and `cluster:build` there clear it.
    A new commit or any local change, tracked or not, installs as before.
    `--no-install` skips it whatever the checkout changed, for a rerun that changed only specs.
    A skipped install prints one line that says so and which commit the App runs.
 2. **Reset and gate**, as on the test cluster: `e2e:reset` and `e2e:gate` take `--environment` too.
 3. **Run the suite on the backchannel.** The lane's backchannel answers at `localhost:<port>` and `keycloak.localhost:<port>`, on a port of the App's own from 6560–6599, so the local lane's 6555 and several Apps run side by side on one agent.
-   The port is the one the install already answers on, else the first one no other of this agent's Apps holds; the agent's `~/.cache/platform-cluster/env-<name>/e2e-port` records it.
+   The port is the one the install already answers on, else the first one no other of this agent's Apps holds; the agent's `~/.cache/platform-cluster/app-<name>/e2e-port` records it.
    One SSH link forwards that port and the App's k3s API to this agent for as long as the suite runs, and the specs that act on the cluster (`kubectl`, `helm`) use that API through `KUBECONFIG`.
    The specs run here, and the browser they drive runs in the App: Playwright's browser server, from this checkout's `playwright-core`, on the App's loopback, reached over its own forward through `PW_TEST_CONNECT_WS_ENDPOINT`, so a busy agent slows the specs' own calls but not the pages they load.
    The browser is the image's when it is this Playwright's revision, else one installed into the App's home once; traces, videos and the report come back over the connection into the checkout, as a local run leaves them, and `--headed` is refused, since there is no window to open there.
@@ -201,7 +201,7 @@ The App is one made as in [In an App](#in-an-app), on an install whose agents ne
 1. Install once: a plain `e2e:loop -- --environment <name>`, or `e2e:install -- --environment <name>`.
 2. Iterate on the one spec with `e2e:loop -- --environment <name> --test <spec>`, and add `--no-install` once nothing outside `packages/e2e/` changed, so a rerun goes straight to the reset.
    A change to the platform's code, a chart or an image needs the install again: drop `--no-install` for that run.
-   Or reproduce it by hand in the App (`cluster:kubectl`, `cluster:shell`, `ssh env-<name>`) and read the logs with timestamps (`kubectl logs --timestamps`), which says more per minute than a rerun.
+   Or reproduce it by hand in the App (`cluster:kubectl`, `cluster:shell`, `ssh app-<name>`) and read the logs with timestamps (`kubectl logs --timestamps`), which says more per minute than a rerun.
    `--test` on a smoke spec still runs its whole dependency chain (the comment at the top of `e2e:loop` says why); only a full-only spec, with `--full`, runs alone.
 3. Run the full suite once, at the end, on the final commit with a clean tree: that run is the one a pull request reports.
 

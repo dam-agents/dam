@@ -26,22 +26,22 @@ describe("the features Settings offers", () => {
     expect(isFeatureOffered("hermes", install("off"))).toBe(false);
   });
 
-  // TEST_SCENARIO: an install turned every experimental feature off. Experimental features then offers nothing, so its tab hides, while the internal features stay each person's own to switch. An install that leaves the experimental feature to each person offers it.
+  // TEST_SCENARIO: an install turned every experimental feature off. Experimental features then offers nothing, so its tab hides, while the internal features stay each person's own to switch. An install that leaves the experimental features to each person offers them, Apps among them.
   test("splits the switches by level", () => {
     const install = {
       features: {
         "slack-owner-requests": "off",
-        environments: "user",
+        apps: "off",
         hermes: "user",
       },
     } as const;
     expect(offeredFeatures("experimental", install)).toEqual([]);
-    expect(offeredFeatures("internal", install)).toContain("environments");
     expect(offeredFeatures("internal", install)).toContain("hermes");
+    expect(offeredFeatures("internal", install)).not.toContain("apps");
     expect(
       offeredFeatures("experimental", {
-        features: { "slack-owner-requests": "user" },
+        features: { "slack-owner-requests": "user", apps: "user" },
       }),
-    ).toEqual(["slack-owner-requests"]);
+    ).toEqual(["apps", "slack-owner-requests"]);
   });
 });

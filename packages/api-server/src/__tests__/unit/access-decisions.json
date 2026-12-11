@@ -378,7 +378,7 @@
     "Ada, signed in, on an artifact of her own",
     "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
-  "environmentAddresses:read": [
+  "appAddresses:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ben, signed in, an editor of the Agent",
@@ -400,7 +400,7 @@
     "Ben, signed in, on the Editor List and on the Environment's list of an Agent that acts as its owner",
     "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
-  "environmentMembers:manage": [
+  "appMembers:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ada, signed in, on her Agent that acts as her",
@@ -411,7 +411,7 @@
     "Ada, signed in, on an artifact of her own",
     "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
-  "environments:manage": [
+  "apps:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ben, signed in, an editor of the Agent",
@@ -429,7 +429,7 @@
     "Ada, signed in, on an Environment of her Agent that acts as her",
     "the platform-issued key of an Agent that acts as its owner, on its own Environment"
   ],
-  "environments:read": [
+  "apps:read": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",
     "Ben, signed in, an editor of the Agent",

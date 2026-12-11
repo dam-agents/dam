@@ -280,11 +280,27 @@ dam agent delete tester --yes
 - When you are a DAM agent, you enter a sub-agent's machine with `ssh sub-<agent-id>`; `scp` and port forwards work the same way.
   Each connection opens on a one-time ticket the platform gives your own key, which the SSH helper asks for with `dam agent link-ticket`: you never run it yourself.
   The platform refuses a ticket into any machine that is not your sub-agent's or your App's.
-- An App you make with the platform's `create_environment` tool is your sub-agent too, and counts toward the same limit.
-  It reaches only the hosts its own network rules and connections allow, none at first.
-  Copy your rules for a host to it with `dam network copy <environment-id> --host api.example.com`, and grant it a connection of yours with `dam connection grant <environment-id> --connection github`.
-  Its network approvals are its own, named after it; only the user gives it more than you hold.
+- An App you make is your sub-agent too, and counts toward the same limit: see [Apps](#apps).
 - Only a person disables and enables an agent: as an agent, `dam agent enable` on a sub-agent is refused.
+
+### Apps
+
+An App is a sandbox an agent makes to run software, such as a pull request's build, for people and other agents to open at an address of its own.
+The owner turns Apps on in the web app's Settings; until then `dam app create` is refused.
+
+- `dam app create pr-42 --endpoint app:3000:/healthz --start 'docker compose up -d'` makes one: each `--endpoint` is `name:port`, with the path that answers once it is ready, and gets its own address.
+  `--expires 48h`, `7d`, a date or `never` sets when it is deleted, a week by default; `--idle-timeout 4h` or `never` how long it may sit idle before it sleeps.
+  It prints the App's id, its addresses and `ssh app-<name>`.
+- Inside a DAM agent the Apps are your own; elsewhere name the agent with `--agent <agent>`.
+- `dam app list` shows your Apps and the ones other agents' owners shared with you; you see how many people may open each, never who.
+  Only people decide that, in the web app.
+- `dam app update pr-42 --expires never` publishes it; `--idle-timeout`, and `--ready app=/healthz` or `app=` to drop the path, change the rest.
+  The owner changes them too, and the last change wins.
+- `dam app wake pr-42` wakes it, and `dam app delete pr-42` deletes it with its disk.
+- Enter it with `ssh app-<name>`, which wakes it first; `scp`, port forwards and `docker save IMAGE | ssh app-<name> k3s ctr images import -` work.
+- It starts with no connections and no network rules, so it reaches no host at first.
+  Copy your rules for a host to it with `dam network copy <app-id> --host api.example.com`, and grant it a connection of yours with `dam connection grant <app-id> --connection github`.
+  Its network approvals are its own, named after it; only the user gives it more than you hold.
 
 ### Starter kits
 
@@ -675,6 +691,7 @@ A secret is no exception: a connection's credential is entered on Settings › C
 | 10   | `dam terms status`: the current Terms of Use are not accepted           |
 | 11   | `dam run`: the turn ended some other way than finishing, e.g. cancelled |
 | 12   | `dam run`: not finished within `--timeout`; it keeps running            |
+| 13   | `dam app`: the agent has no App of that name                            |
 | 130  | Interrupted                                                             |
 
 ## When the CLI can't do it

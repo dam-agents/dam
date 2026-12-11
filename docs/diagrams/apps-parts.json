@@ -71,7 +71,7 @@
         "Creates and controls it",
         "Opens it as itself"
       ],
-      "code": "packages/agents/base/rootfs/usr/local/bin/platform-env"
+      "code": "packages/agents/base/rootfs/usr/local/bin/platform-link"
     }
   },
   "edges": [
@@ -103,7 +103,7 @@
     {
       "from": "owner",
       "to": "env",
-      "label": "ssh env-<name>",
+      "label": "ssh app-<name>",
       "sub": "one-way link",
       "code": "packages/vm-runner/src/ticket.rs#pub fn check("
     }

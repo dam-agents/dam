@@ -1232,9 +1232,6 @@ describe("what a session is told about its mounts", () => {
       caseStudySubmissions: {},
       caseStudyInspection: {},
       agentImage: async () => null,
-      environmentCapabilities: async () => ({
-        environments: null,
-      }),
       agentTelemetry: {},
       spendStatusFor: async () => ({}),
       satelliteOps: { granted: async () => [] },

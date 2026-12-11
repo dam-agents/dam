@@ -113,7 +113,7 @@ fn a_session_gets_the_image_tools_gateway_and_ca_and_nothing_else() {
     assert!(without_path.contains(&pair("PATH", "/default/bin")));
 }
 
-// TEST_SCENARIO: the dialer's command runs in the agent's home with the session's environment, and what it writes comes back split as it wrote it, with its exit status after all of its output, which is how `ssh env-x cmd` and a script reading its output tell success from failure.
+// TEST_SCENARIO: the dialer's command runs in the agent's home with the session's environment, and what it writes comes back split as it wrote it, with its exit status after all of its output, which is how `ssh app-x cmd` and a script reading its output tell success from failure.
 #[tokio::test]
 async fn a_command_runs_in_the_home_and_reports_its_output_and_status() {
     let home = tempfile::tempdir().unwrap();
@@ -133,7 +133,7 @@ async fn a_command_runs_in_the_home_and_reports_its_output_and_status() {
     assert_eq!(ran.status, Some(3));
 }
 
-// TEST_SCENARIO: the data the dialer sends is the command's stdin up to its EOF, which is how `docker save IMAGE | ssh env-x k3s ctr images import -` streams an image in.
+// TEST_SCENARIO: the data the dialer sends is the command's stdin up to its EOF, which is how `docker save IMAGE | ssh app-x k3s ctr images import -` streams an image in.
 #[tokio::test]
 async fn the_channel_data_is_the_commands_stdin() {
     let home = tempfile::tempdir().unwrap();

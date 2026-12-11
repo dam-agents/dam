@@ -223,11 +223,11 @@ describe("agentsInstallSettings — what every agents module is built with", () 
     });
   });
 
-  // TEST_SCENARIO: an operator sets the install's default mode off. No feature is experimental today, so the default reaches none of them: every feature left is internal, and internal always reads as each person's own switch.
-  it("leaves every feature internal, whatever the default mode says", () => {
+  // TEST_SCENARIO: an operator sets the install's default mode off. It reaches the experimental Apps feature, and an internal feature still reads as each person's own switch.
+  it("gives the default mode to an experimental feature and not to an internal one", () => {
     process.env.FEATURE_DEFAULT_MODE = "off";
     expect(loadConfig().featureModes).toMatchObject({
-      environments: "user",
+      apps: "off",
       processes: "user",
     });
   });
@@ -249,9 +249,9 @@ describe("agentsInstallSettings — what every agents module is built with", () 
   // TEST_SCENARIO: an internal feature is each person's own to switch, whatever the install says. The install's default mode does not reach it, and values that name one are refused, so an operator does not believe in a pin that does nothing.
   it("leaves an internal feature to each user and refuses a mode for one", () => {
     process.env.FEATURE_DEFAULT_MODE = "off";
-    expect(loadConfig().featureModes).toMatchObject({ environments: "user" });
-    process.env.FEATURE_MODES = JSON.stringify({ environments: "off" });
-    expect(() => loadConfig()).toThrow(/environments is an internal feature/);
+    expect(loadConfig().featureModes).toMatchObject({ hermes: "user" });
+    process.env.FEATURE_MODES = JSON.stringify({ hermes: "off" });
+    expect(() => loadConfig()).toThrow(/hermes is an internal feature/);
   });
 
   // TEST_SCENARIO: the per-user mode was named `experimental` before features had levels. Values written then still start the install and mean the same.

@@ -34,18 +34,18 @@ describe("who may open an Environment", () => {
     );
 
     await expect(
-      caller.environments.setAgentMembers({
+      caller.apps.setAgentMembers({
         owningAgentId: "agent-owning",
         emails: ["someone@example.com"],
       }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(
-      caller.environments.setMembers({
+      caller.apps.setMembers({
         id: "agent-env",
         emails: ["someone@example.com"],
       }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(caller.environments.listAll()).rejects.toMatchObject({
+    await expect(caller.apps.listAll()).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
     expect(environments.setAgentMembers).not.toHaveBeenCalled();
@@ -53,12 +53,12 @@ describe("who may open an Environment", () => {
     expect(environments.listAll).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: the Agent reads who may open its own Environments, through the role `agent`, whose `environments:manage` includes reading them.
+  // TEST_SCENARIO: the Agent reads who may open its own Environments, through the role `agent`, whose `apps:manage` includes reading them.
   it("lets the Owning Agent read its own list", async () => {
     const { caller } = setup(agentKeyCaller("agent-owning", ROLES.agent));
 
     expect(
-      await caller.environments.agentMembers({ owningAgentId: "agent-owning" }),
+      await caller.apps.agentMembers({ owningAgentId: "agent-owning" }),
     ).toEqual(["reviewer@example.com"]);
   });
 
@@ -67,7 +67,7 @@ describe("who may open an Environment", () => {
     const { caller } = setup(signedIn());
 
     expect(
-      await caller.environments.agentMembers({ owningAgentId: "agent-owning" }),
+      await caller.apps.agentMembers({ owningAgentId: "agent-owning" }),
     ).toEqual(["reviewer@example.com"]);
   });
 });

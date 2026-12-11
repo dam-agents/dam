@@ -19,8 +19,8 @@ import { emitToast } from "@/lib/toast";
 import { useStore } from "../../../store.js";
 import {
   useDeleteEnvironment,
-  useExtendEnvironment,
   useSetEnvironmentAwake,
+  useUpdateEnvironment,
 } from "../api/mutations.js";
 import { keptAwake } from "../lib/environment-list.js";
 
@@ -37,7 +37,7 @@ export function AppMenu({
   const showConfirm = useStore((s) => s.showConfirm);
   const remove = useDeleteEnvironment();
   const setAwake = useSetEnvironmentAwake();
-  const publish = useExtendEnvironment();
+  const publish = useUpdateEnvironment();
   const awake = keptAwake(environment);
 
   const handleDelete = async () => {

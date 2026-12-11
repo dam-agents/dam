@@ -161,8 +161,8 @@ it("shows the section only once the agent owns an Environment", () => {
 it("hides the navigation entry until the agent owns one, and still opens the section", () => {
   state.count = 0;
   expect(renderPage("usage")).not.toContain("Apps");
-  expect(renderPage("environments")).toContain("ENVIRONMENTS-SECTION");
-  expect(renderPage("environments")).not.toContain(">Apps<");
+  expect(renderPage("apps")).toContain("ENVIRONMENTS-SECTION");
+  expect(renderPage("apps")).not.toContain(">Apps<");
   state.count = 1;
   expect(renderPage("usage")).toContain("Apps");
 });

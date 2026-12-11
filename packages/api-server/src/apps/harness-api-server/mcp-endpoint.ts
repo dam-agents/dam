@@ -1,8 +1,4 @@
 import { match } from "ts-pattern";
-import {
-  registerEnvironmentTools,
-  type OwningAgentEnvironments,
-} from "../../modules/environments/index.js";
 import { basename } from "node:path";
 import type { Hono } from "hono";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -225,7 +221,6 @@ export interface McpSessionDeps {
   caseStudySubmissions: CaseStudySubmissionsService;
   caseStudyInspection: CaseStudyInspectionService | null;
   agentImage: (agentId: string) => Promise<string | null>;
-  environments: OwningAgentEnvironments | null;
   agentTelemetry: AgentTelemetryService;
   spendStatus: () => Promise<SpendStatus>;
   sessionRef?: string;
@@ -1844,9 +1839,6 @@ export function createMcpSession(
       ...(deps.requestSignal ? { requestSignal: deps.requestSignal } : {}),
     });
 
-  if (deps.environments)
-    registerEnvironmentTools(server, { environments: deps.environments });
-
   if (deps.satellites)
     registerSatelliteTools(server, {
       ops: deps.satellites.ops,
@@ -1876,50 +1868,6 @@ function localTime(iso: string, timeZone: string): string {
   return `${f.year}-${f.month}-${f.day}T${f.hour}:${f.minute}`;
 }
 
-export interface EnvironmentCapabilities {
-  environments: OwningAgentEnvironments | null;
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: reads the owner's Environments flag once per verified MCP request for the Environment tools; a flag failure or an agent-lookup failure withholds them.
-export function createEnvironmentCapabilitiesLoader(deps: {
-  environmentsFlagFor: (owner: string) => Promise<boolean>;
-  servesEnvironments: boolean;
-  readAgent: (
-    agentId: string,
-    owner: string,
-  ) => Promise<{ spec: { environmentOf?: unknown } } | null>;
-  forOwningAgent: (
-    owner: string,
-    agentId: string,
-    opts: { manage: boolean },
-  ) => OwningAgentEnvironments;
-}) {
-  return async (
-    owner: string,
-    agentId: string,
-  ): Promise<EnvironmentCapabilities> => {
-    let manage: boolean;
-    try {
-      manage = await deps.environmentsFlagFor(owner);
-    } catch (err) {
-      console.error(`[environments] failed to read flag for ${owner}`, err);
-      return { environments: null };
-    }
-    if (!manage && !deps.servesEnvironments) return { environments: null };
-    try {
-      const agent = await deps.readAgent(agentId, owner);
-      const environments =
-        agent && !agent.spec.environmentOf
-          ? deps.forOwningAgent(owner, agentId, { manage })
-          : null;
-      return { environments };
-    } catch (err) {
-      console.error(`[environments] failed agent lookup for ${agentId}`, err);
-      return { environments: null };
-    }
-  };
-}
-
 export interface MountMcpDeps {
   channelManager: ChannelManager;
   namespace: string;
@@ -1941,11 +1889,6 @@ export interface MountMcpDeps {
   readsChannelHistory: (agentId: string) => Promise<boolean>;
   chatFormPreferences: (agentId: string) => Promise<ChatFormPreferences | null>;
   agentImage: (agentId: string) => Promise<string | null>;
-  // UNIT_BOUNDARY_DESCRIPTION: resolves the owner's Environments feature flag once per request for the Environment tools.
-  environmentCapabilities: (
-    owner: string,
-    agentId: string,
-  ) => Promise<EnvironmentCapabilities>;
   agentTelemetry: AgentTelemetryService;
   spendStatusFor: (agentId: string, owner: string) => Promise<SpendStatus>;
   satelliteOps: SatelliteAgentOpsImpl;
@@ -2017,7 +1960,6 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       readsChannelHistory,
       chatForms,
       grantedSatellites,
-      { environments },
       webSearch,
     ] = await Promise.all([
       deps.carriesInspectorRole(verified.owner),
@@ -2042,15 +1984,6 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
         );
         return [];
       }),
-      deps
-        .environmentCapabilities(verified.owner, agentId)
-        .catch((err: unknown) => {
-          console.error(
-            `[environments] could not read ${agentId}'s Environment capabilities; serving the session without them`,
-            err,
-          );
-          return { environments: null };
-        }),
       Promise.resolve(deps.webSearchFor?.(agentId) ?? null).catch(
         (err: unknown) => {
           console.error(
@@ -2100,7 +2033,6 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       caseStudySubmissions: deps.caseStudySubmissions,
       caseStudyInspection: ownerIsInspector ? deps.caseStudyInspection : null,
       agentImage: deps.agentImage,
-      environments,
       agentTelemetry: deps.agentTelemetry,
       spendStatus: () => deps.spendStatusFor(agentId, verified.owner),
       secretRequests: deps.agentSecretRequestsFor(verified.owner, agentId),

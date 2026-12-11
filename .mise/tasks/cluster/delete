@@ -7,7 +7,7 @@
 set -eo pipefail
 . "$MISE_CONFIG_ROOT/.mise/lib/cluster.sh"
 if [ "$CLUSTER_TARGET" = environment ]; then
-  echo "An App's cluster goes with the App: delete it with the delete_environment tool, or uninstall the chart with cluster:uninstall." >&2
+  echo "An App's cluster goes with the App: delete it with `dam app delete <name>`, or uninstall the chart with cluster:uninstall." >&2
   exit 1
 fi
 
