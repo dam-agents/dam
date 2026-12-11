@@ -71,7 +71,7 @@ Never ask which dependencies to update: handle all.
   - Postgres: the chart's `postgres.image` in `helm/values.yaml` and the `services: postgres` image in `.github/workflows/build.yml` stay on one major.
   - smolvm: `smolvm.pin`, the patches it applies (`smolvm.patch`, `libkrun.patch`, `libkrunfw.patch` in `packages/vm-runner`) and `reboot-id.pins`.
     A smolvm move fails a test until `reboot-id.pins` names the new release; first decide whether `reboot-id` changes too, which reboots every machine ([`vm-runner-upgrades.md`](../../../docs/architecture/vm-runner-upgrades.md)).
-  - Harness patches: a bob, codex or pi-agent tool pin and the preload or ACP patch that targets its version; `//packages/agents:check:harness-patch-pins` names each pair.
+  - Harness patches: a bob, codex, copilot or pi-agent tool pin and the preload, ACP patch or hand-run check that targets its version; `//packages/agents:check:harness-patch-pins` names each pair.
   - mise: `min_version` in `.mise/config.toml` and `version:` in `.github/actions/setup-mise/action.yml`.
   - Go: mise `go` and the `toolchain` line in `packages/controller/go.mod`.
     Raise its `go` directive only when a dependency requires it.

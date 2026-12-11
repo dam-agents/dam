@@ -20,6 +20,32 @@ COPILOT_PROVIDER_HEADERS="X-Platform-Harness: copilot"
 # Only a terminal sets HARNESS_SESSION_ID; a chat process serves many sessions.
 [ -z "${HARNESS_SESSION_ID:-}" ] || COPILOT_PROVIDER_HEADERS="$COPILOT_PROVIDER_HEADERS
 X-Platform-Session: $HARNESS_SESSION_ID"
+# Copilot offers a session only the models its providers list, and the
+# variables above list one, so it refused every other model the router serves.
+# A providers file lists them all under one provider, "platform": Copilot names
+# each `platform/<name>` (`valuePrefix` in the runtime manifest) and sends the
+# name alone. A file named in COPILOT_PROVIDERS_CONFIG wins over the variables,
+# which stay for a router that lists no model yet; the runtime recycles the
+# process when the list lands. Each process gets its own file, since a
+# terminal's headers name its session.
+copilot_providers="$(mktemp "${TMPDIR:-/tmp}/copilot-providers.XXXXXX")"
+if [ -n "$copilot_providers" ] && curl -fsS --max-time 20 -H "X-Platform-Harness: copilot" "$COPILOT_PROVIDER_BASE_URL/models" 2>/dev/null |
+  jq -e --arg base "$COPILOT_PROVIDER_BASE_URL" --arg key "$COPILOT_PROVIDER_API_KEY" \
+    --arg headers "$COPILOT_PROVIDER_HEADERS" '
+    [.data[]?.id | strings] as $ids | select($ids | length > 0) |
+    { providers: [{ name: "platform", type: "openai", wireApi: "completions", baseUrl: $base, apiKey: $key,
+        headers: ($headers | split("\n") | map(capture("^(?<key>[^:]+): *(?<value>.*)$")) | from_entries) }],
+      models: [$ids[] | { id: ., provider: "platform" }] }' >"$copilot_providers"; then
+  COPILOT_PROVIDERS_CONFIG="$copilot_providers"
+  # A terminal starts on this model, named as Copilot lists it; a chat gets
+  # the session's model before each prompt.
+  COPILOT_MODEL="$(jq -r --arg m "$COPILOT_MODEL" \
+    '[.models[].id] | (if any(.[]; . == $m) then $m else .[0] end) | "platform/" + .' "$copilot_providers")"
+  export COPILOT_PROVIDERS_CONFIG
+elif [ -n "$copilot_providers" ]; then
+  rm -f "$copilot_providers"
+fi
+unset copilot_providers
 # "true" also trusts the working directory; the pod is the boundary, and
 # nobody answers a permission prompt on a schedule or channel turn.
 COPILOT_ALLOW_ALL=true

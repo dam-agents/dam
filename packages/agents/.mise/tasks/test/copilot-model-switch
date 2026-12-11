@@ -1,0 +1,140 @@
+#!/usr/bin/env node
+//MISE description="Test that Copilot's launch helper lists every model the Model Router serves it in a providers file, and (with the real Copilot, when COPILOT_CLI names it) that a session switches among them over ACP, new and loaded again"
+//MISE sources=["copilot/rootfs/usr/local/lib/copilot-router.sh", "copilot/rootfs/app/runtime-manifest.yaml", "test-lib/acp-client.mjs", ".mise/tasks/test/copilot-model-switch"]
+//MISE outputs=[]
+import assert from "node:assert/strict";
+import { execFile, execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { acpClient, chatStream } from "../../../test-lib/acp-client.mjs";
+
+// TEST_OVERVIEW: copilot-router.sh runs against a fake Model Router. Its env must name a providers file that lists every model the router serves Copilot under one provider, start a terminal on the session's model, and fall back to the single-model variables while the router lists nothing. With COPILOT_CLI naming the real Copilot, `copilot --acp` started the way harness-chat starts it must take every listed model as the session's model, rendered as the manifest's sessionModel renders it, and send each call to the router under the model's own name, in a new session and in one loaded again. Copilot 1.0.115 refused every model but the one its process started with when only the variables named a provider (#7570). The repository does not vendor Copilot, so COPILOT_VERSION is the version this test last passed on, and check:harness-patch-pins fails when the image pins another.
+const COPILOT_VERSION = "1.0.115";
+
+const helper = fileURLToPath(new URL("../../../copilot/rootfs/usr/local/lib/copilot-router.sh", import.meta.url));
+const require = createRequire(fileURLToPath(new URL("../../../../agent-runtime/package.json", import.meta.url)));
+const yaml = require("js-yaml");
+const manifest = yaml.load(readFileSync(fileURLToPath(new URL("../../../copilot/rootfs/app/runtime-manifest.yaml", import.meta.url)), "utf8"));
+const binding = manifest.modelRouter.sessionModel;
+const render = (model) => (binding.valuePrefix ?? "") + model;
+
+const CLAUDE = "ibm/aws/claude-opus-5-5";
+const GPT = "ibm/gpt-5.5";
+let listing = { status: 200, models: [CLAUDE, GPT] };
+const listings = [];
+const calls = [];
+const router = createServer(async (req, res) => {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  if (req.method === "GET" && req.url === "/v1/models") {
+    listings.push({ harness: req.headers["x-platform-harness"] });
+    res.writeHead(listing.status, { "content-type": "application/json" });
+    return res.end(JSON.stringify(listing.status === 200 ? { object: "list", data: listing.models.map((id) => ({ id, object: "model" })), has_more: false } : { error: { message: "not listed yet" } }));
+  }
+  const body = JSON.parse(Buffer.concat(chunks).toString() || "{}");
+  calls.push({ path: req.url, model: body.model, harness: req.headers["x-platform-harness"] });
+  const reply = chatStream(body.model, { text: "ok" });
+  res.writeHead(200, { "content-type": reply.contentType });
+  res.end(reply.body);
+});
+router.listen(0, "127.0.0.1");
+await once(router, "listening");
+const routerUrl = `http://127.0.0.1:${router.address().port}`;
+
+const root = mkdtempSync(join(tmpdir(), "copilot-model-switch-"));
+const scratch = join(root, "tmp");
+mkdirSync(scratch);
+const baseEnv = { PATH: process.env.PATH, HOME: root, TMPDIR: scratch, NO_PROXY: "127.0.0.1,localhost", PLATFORM_MODEL_ROUTER_URL: routerUrl, COPILOT_PROVIDER_API_KEY: "platform:conn:router" };
+// Asynchronous, since the fake router answers the helper's listing on this event loop.
+const envAfter = async (env) => JSON.parse((await promisify(execFile)("/bin/sh", ["-c", `. "${helper}"; exec "${process.execPath}" -p "JSON.stringify(process.env)"`], { env: { ...baseEnv, ...env }, cwd: root, encoding: "utf8" })).stdout);
+
+try {
+  // TEST_SCENARIO: The router lists two models; the env names a file with one provider, "platform", pointed at the router with its placeholder key and harness marker, that lists both, and a terminal starts on the session's model as Copilot names it.
+  const env = await envAfter({ PLATFORM_MODEL: GPT });
+  assert.equal(listings.at(-1)?.harness, "copilot");
+  assert.ok(env.COPILOT_PROVIDERS_CONFIG?.startsWith(scratch), JSON.stringify(env.COPILOT_PROVIDERS_CONFIG));
+  const file = JSON.parse(readFileSync(env.COPILOT_PROVIDERS_CONFIG, "utf8"));
+  assert.deepEqual(file.providers, [{ name: "platform", type: "openai", wireApi: "completions", baseUrl: `${routerUrl}/v1`, apiKey: "platform:conn:router", headers: { "X-Platform-Harness": "copilot" } }]);
+  assert.deepEqual(file.models, [{ id: CLAUDE, provider: "platform" }, { id: GPT, provider: "platform" }]);
+  assert.equal(env.COPILOT_MODEL, render(GPT));
+  assert.equal(`platform/${GPT}`, render(GPT), "the manifest's valuePrefix names the file's provider");
+
+  // TEST_SCENARIO: A terminal's file also names its session to the router, and one whose model the router does not list starts on the first listed model, since Copilot refuses to start on a model no provider lists.
+  const terminal = await envAfter({ PLATFORM_MODEL: "ibm/gone", HARNESS_SESSION_ID: "s-1" });
+  assert.notEqual(terminal.COPILOT_PROVIDERS_CONFIG, env.COPILOT_PROVIDERS_CONFIG);
+  assert.deepEqual(JSON.parse(readFileSync(terminal.COPILOT_PROVIDERS_CONFIG, "utf8")).providers[0].headers, { "X-Platform-Harness": "copilot", "X-Platform-Session": "s-1" });
+  assert.equal(terminal.COPILOT_MODEL, render(CLAUDE));
+
+  // TEST_SCENARIO: While the router lists no model, or refuses the listing, the env names no file and leaves none behind, and the single-model variables start Copilot on the runtime's model.
+  for (const pending of [{ status: 200, models: [] }, { status: 503, models: [] }]) {
+    listing = pending;
+    const before = readdirSync(scratch).length;
+    const fallback = await envAfter({ PLATFORM_MODEL: GPT });
+    assert.equal(fallback.COPILOT_PROVIDERS_CONFIG, undefined);
+    assert.equal(fallback.COPILOT_MODEL, GPT);
+    assert.equal(fallback.COPILOT_PROVIDER_BASE_URL, `${routerUrl}/v1`);
+    assert.equal(readdirSync(scratch).length, before);
+  }
+  listing = { status: 200, models: [CLAUDE, GPT] };
+  console.log("copilot-model-switch: the launch helper lists the router's models in a providers file, and falls back while it lists none");
+
+  const copilot = process.env.COPILOT_CLI;
+  if (!copilot) {
+    console.log("copilot-model-switch: the ACP part skipped, set COPILOT_CLI=<path to the copilot the image pins> to run it against the real Copilot");
+  } else {
+    const version = execFileSync(copilot, ["--version"], { env: { PATH: process.env.PATH, HOME: root, COPILOT_OFFLINE: "true" }, cwd: root, encoding: "utf8" });
+    assert.match(version, new RegExp(`\\b${COPILOT_VERSION.replaceAll(".", "\\.")}\\b`), `COPILOT_CLI is not Copilot ${COPILOT_VERSION}: run this test on the version the image pins, then update COPILOT_VERSION`);
+    const work = join(root, "work");
+    mkdirSync(work, { recursive: true });
+    const start = () =>
+      acpClient("/bin/sh", ["-c", `. "${helper}"; exec copilot --acp --stdio`], {
+        env: { ...baseEnv, PATH: `${dirname(copilot)}:${process.env.PATH}`, COPILOT_OFFLINE: "true", COPILOT_AUTO_UPDATE: "false", COPILOT_ALLOW_ALL: "true", COPILOT_MODEL: CLAUDE },
+        cwd: work,
+        name: "copilot",
+        onRequest: () => {
+          throw new Error("no client requests expected");
+        },
+      });
+    const turnOn = async (c, sessionId, model) => {
+      await c.request("session/set_config_option", { sessionId, configId: binding.configOption, value: render(model) }, 30_000);
+      const before = calls.length;
+      const result = await c.request("session/prompt", { sessionId, prompt: [{ type: "text", text: `Say ok on ${model}.` }] }, 120_000);
+      assert.equal(result.stopReason, "end_turn");
+      const made = calls.slice(before);
+      assert.ok(made.length > 0, `no call reached the router on ${model}`);
+      assert.deepEqual([...new Set(made.map((m) => `${m.path} ${m.model} ${m.harness}`))], [`/v1/chat/completions ${model} copilot`]);
+    };
+    const initialize = (c) => c.request("initialize", { protocolVersion: 1, clientCapabilities: {} }, 60_000);
+
+    let sessionId;
+    const first = start();
+    try {
+      // TEST_SCENARIO: A new session takes a model other than the one its process started on, and switches back, each call on the model the session set.
+      await initialize(first);
+      ({ sessionId } = await first.request("session/new", { cwd: work, mcpServers: [] }, 60_000));
+      await turnOn(first, sessionId, GPT);
+      await turnOn(first, sessionId, CLAUDE);
+    } finally {
+      await first.close();
+    }
+    const second = start();
+    try {
+      // TEST_SCENARIO: The session loaded again in a new process switches models the same way.
+      await initialize(second);
+      await second.request("session/load", { sessionId, cwd: work, mcpServers: [] }, 60_000);
+      await turnOn(second, sessionId, GPT);
+    } finally {
+      await second.close();
+    }
+    console.log(`copilot-model-switch: Copilot ${COPILOT_VERSION} switches among the router's models in a new and a loaded session`);
+  }
+} finally {
+  router.close();
+  rmSync(root, { recursive: true, force: true });
+}
