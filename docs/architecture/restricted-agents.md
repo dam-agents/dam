@@ -4,7 +4,7 @@ Last verified: 2026-12-11
 
 A **Restricted Agent** is an Agent that carries the restricted mark.
 The mark stands for a constraint on where the Agent's data can go.
-Today the constraint closes one thing: nobody widens the Agent's network.
+Today the constraint is on its network: nobody widens it, and a request to a host outside the organization waits for its owner.
 
 ## How it works
 
@@ -74,7 +74,7 @@ Such a request is placed on no Slack card, which shows no content: it waits in t
 A request whose body is over 64 KiB cannot be shown whole, so the check refuses it at once and says so.
 A request the gateway did not decrypt is refused the same way, and so is one sent without TLS.
 A request that asks to change the connection's protocol, such as a WebSocket, is refused too: what follows it is no request, and no approval would cover it.
-A request nobody can answer, such as one of a scheduled run, is refused as an ordinary Agent's is.
+A request nobody can answer, such as a scheduled run's, is refused.
 
 Each web search of a Restricted Agent waits for the owner with its query, since web search control is always on and a rule that allows searches is never written.
 
@@ -100,7 +100,7 @@ An ordinary gateway decrypts only the hosts of the Agent's Connections and passe
 A Restricted Agent's gateway has no pass-through: it terminates TLS for any host, with a certificate it fetches the first time the agent names that host.
 So the egress check reads the method, address and headers of every request, and the first 64 KiB of its body with a mark when there was more.
 The check gets the TLS server name too, and refuses a request whose Host header names another host.
-The gateway removes a request's trailers, which the check never sees.
+The gateway removes request trailers, which the check never sees.
 The gateway dials the upstream over TLS and verifies it against the install's trusted roots.
 A refusal reaches the agent as an HTTP answer that says why.
 

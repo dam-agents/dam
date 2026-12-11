@@ -53,7 +53,7 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
     "restricted-agents": {
       label: "Restricted agents",
       description:
-        "Offer a restricted agent when you create one, on its own or from a starter kit. This is a UI mock for now: the agent is marked as restricted and nothing is enforced.",
+        "Offer a restricted agent when you create one, on its own or from a starter kit. A restricted agent reaches only hosts inside the organization, and each request to another host waits for its owner, who sees all of it.",
     },
     "slack-owner-requests": {
       label: "Owner requests in Slack",
