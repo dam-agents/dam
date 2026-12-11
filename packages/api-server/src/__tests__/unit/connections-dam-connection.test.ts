@@ -1493,7 +1493,9 @@ describe("an owner's narrowing of an agent's own key", () => {
     },
   };
 
-  async function asItself(): Promise<ReturnType<typeof harness> & { id: string }> {
+  async function asItself(): Promise<
+    ReturnType<typeof harness> & { id: string }
+  > {
     const h = harness(BASE_URL);
     const id = (await h.svc.ensureDamConnection())!;
     await h.svc.setAgentConnections("agent-1", [id]);

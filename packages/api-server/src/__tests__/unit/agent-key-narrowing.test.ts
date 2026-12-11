@@ -68,7 +68,9 @@ describe("the switches on an agent's key", () => {
   // TEST_SCENARIO: every permission of the two roles that changes something has a switch, so what a role gains that changes something stays off on a narrowed key until a person adds its switch; what has none is a read, always on.
   it("cover every change the roles allow, and leave only reading switchless", () => {
     for (const side of SIDES) {
-      const switched = new Set(keySwitchesOn(side).flatMap((s) => s.permissions));
+      const switched = new Set(
+        keySwitchesOn(side).flatMap((s) => s.permissions),
+      );
       for (const p of ROLE_OF[side])
         if (!switched.has(p)) expect(p).toMatch(/:read$/);
       for (const p of ROLE_OF[side])
@@ -160,10 +162,16 @@ describe("a narrowed key", () => {
     const side = (on: string[], off: string[] = []) => ({ on, off });
     expect(refuseKeyNarrowing(without())).toBeNull();
     expect(
-      refuseKeyNarrowing({ itself: side(["install:manage"]), subAgents: side([]) }),
+      refuseKeyNarrowing({
+        itself: side(["install:manage"]),
+        subAgents: side([]),
+      }),
     ).toMatch(/install:manage/);
     expect(
-      refuseKeyNarrowing({ itself: side([]), subAgents: side([], ["skills:manage"]) }),
+      refuseKeyNarrowing({
+        itself: side([]),
+        subAgents: side([], ["skills:manage"]),
+      }),
     ).toMatch(/sub-agents/);
     expect(
       refuseKeyNarrowing({

@@ -267,7 +267,11 @@ describe("issuing a key that belongs to an Agent", () => {
       subAgentScopes: ["sessions:manage"],
     });
     expect(agentKeyScopesOf(rows[0]!).itself).not.toContain("skills:manage");
-    await issue.narrow({ ownerSub: OWNER, id: issued.value.id, narrowing: null });
+    await issue.narrow({
+      ownerSub: OWNER,
+      id: issued.value.id,
+      narrowing: null,
+    });
     expect(rows[0]).toMatchObject({ narrowed: false, scopes: [] });
     expect(agentKeyScopesOf(rows[0]!)).toBe(PLATFORM_AGENT_KEY_SCOPES);
     expect(

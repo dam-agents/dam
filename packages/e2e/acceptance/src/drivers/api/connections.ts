@@ -151,7 +151,8 @@ export function apiConnections(world: World): ConnectionsDriver {
         "platform",
       );
       const before = held!.scope!;
-      const narrowing = before.kind === "platform" ? before.narrowed : undefined;
+      const narrowing =
+        before.kind === "platform" ? before.narrowed : undefined;
       const off = keySwitchOf(side, permission);
       const on = new Set(
         KEY_SWITCHES.filter(

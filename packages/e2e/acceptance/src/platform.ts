@@ -18,7 +18,10 @@ export async function platformConnection(person: Person): Promise<string> {
 }
 
 /** UNIT_BOUNDARY_DESCRIPTION: the switch of an agent's own key that turns one permission on, on the agent itself or on its sub-agents. */
-export function keySwitchOf(side: KeySwitchSide, permission: string): KeySwitch {
+export function keySwitchOf(
+  side: KeySwitchSide,
+  permission: string,
+): KeySwitch {
   const found = KEY_SWITCHES.find(
     (s) => s.side === side && s.permissions.some((p) => p === permission),
   );

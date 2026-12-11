@@ -182,8 +182,7 @@ export function refuseKeyNarrowing(narrowing: KeyNarrowing): string | null {
     if (stray !== undefined)
       return `An agent's key has no switch for "${stray}" ${where}.`;
     const both = on.find((name) => off.includes(name));
-    if (both !== undefined)
-      return `"${both}" is both on and off ${where}.`;
+    if (both !== undefined) return `"${both}" is both on and off ${where}.`;
   }
   return null;
 }

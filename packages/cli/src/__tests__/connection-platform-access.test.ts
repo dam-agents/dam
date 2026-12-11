@@ -49,10 +49,7 @@ const own = view({
   authKind: "header",
 });
 
-const grant = (
-  itself: boolean,
-  held: GrantScope = OWN_SCOPE,
-): AgentGrant => ({
+const grant = (itself: boolean, held: GrantScope = OWN_SCOPE): AgentGrant => ({
   connectionId: "conn-dam",
   grantedAt: "2026-11-26T09:00:00Z",
   preferred: false,
@@ -223,7 +220,9 @@ describe("dam connection scope --agent on the platform's own connection", () => 
       scope: after,
     });
     expect(out).toContain("1 of 13 switches are off");
-    expect(out).toMatch(/ {4}off {2}sub-agent-schedules +Manage their schedules\n/);
+    expect(out).toMatch(
+      / {4}off {2}sub-agent-schedules +Manage their schedules\n/,
+    );
     expect(out).toMatch(/ {4}on {3}schedules +Manage its schedules\n/);
   });
 
@@ -233,7 +232,13 @@ describe("dam connection scope --agent on the platform's own connection", () => 
       [grant(true, allBut("skills", "sub-agent-files"))],
       [grant(true, allBut("sub-agent-files"))],
     );
-    await run(scope(svc), ["dam", "--agent", "helper", "--switch-on", "skills"]);
+    await run(scope(svc), [
+      "dam",
+      "--agent",
+      "helper",
+      "--switch-on",
+      "skills",
+    ]);
     expect(svc.setGrantScope).toHaveBeenLastCalledWith(
       expect.objectContaining({ scope: allBut("sub-agent-files") }),
     );
@@ -259,7 +264,10 @@ describe("dam connection scope --agent on the platform's own connection", () => 
 
   // TEST_SCENARIO: the switch flags name only switches, never a raw permission, never one both on and off, and never with --as-owner, which takes the key away; each mistake is named before the server is asked.
   it.each([
-    [["--switch-off", "schedules:manage"], 'no switch is called "schedules:manage"'],
+    [
+      ["--switch-off", "schedules:manage"],
+      'no switch is called "schedules:manage"',
+    ],
     [["--switch-off", "apps", "--switch-on", "apps"], "both name"],
     [["--switch-off", "apps", "--as-owner"], "pass one of them"],
     [["--switch-off", "apps", "--all-switches-on"], "leave out --switch-off"],

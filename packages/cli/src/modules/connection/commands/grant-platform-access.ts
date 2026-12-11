@@ -8,7 +8,10 @@ import {
   type KeySwitch,
 } from "api-server-api";
 
-const OWN_SCOPE = { kind: "platform", reach: "own" } as const satisfies GrantScope;
+const OWN_SCOPE = {
+  kind: "platform",
+  reach: "own",
+} as const satisfies GrantScope;
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
@@ -142,7 +145,7 @@ export async function scopeGrantPlatformAccess(deps: {
     const sent = switching
       ? scopeAfterSwitches(current, deps.switches)
       : change === "as-itself"
-        ? current ?? OWN_SCOPE
+        ? (current ?? OWN_SCOPE)
         : null;
     const res = await trpcCall(async () => {
       await trpc.connections.setGrantScope.mutate({
