@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import {
   ALL_KEY_SWITCH_IDS,
+  DEFAULT_KEY_SWITCH_IDS,
   platformOwnScope,
   ASSISTANT_ONBOARDING_RULES,
   assistantInstructions,
@@ -1499,13 +1500,15 @@ describe("the switches an owner grants an agent's own key", () => {
     return { ...h, id };
   }
 
-  // TEST_SCENARIO: a new grant of the platform Connection, held as the Agent itself, is written with every switch granted, and its key is given every switch before the grant names it.
-  it("grants every switch to a new grant", async () => {
+  // TEST_SCENARIO: a new grant of the platform Connection, held as the Agent itself, is written with the default switches, sub-agents and Apps off, and its key is given them before the grant names it.
+  it("grants the default switches to a new grant", async () => {
     const { store, keys, id } = await asItself();
     expect(store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(
       platformOwnScope(),
     );
-    expect(keys.switched).toEqual([{ id: keys.agentIssued[0], switches: ALL }]);
+    expect(keys.switched).toEqual([
+      { id: keys.agentIssued[0], switches: [...DEFAULT_KEY_SWITCH_IDS] },
+    ]);
   });
 
   // TEST_SCENARIO: Ada takes one switch from an agent that acts as itself. Its one key gets the list she granted and keeps its id, so the gateway changes nothing; the grant keeps the list for the app and the CLI to read back.
@@ -1567,7 +1570,7 @@ describe("the switches an owner grants an agent's own key", () => {
     );
   });
 
-  // TEST_SCENARIO: an agent whose owner took some switches grants its sub-agent the platform Connection. The switches say what the parent may do and stay with it: the sub-agent acts as itself with a key of its own, granted every switch, as every new grant is.
+  // TEST_SCENARIO: an agent whose owner took some switches grants its sub-agent the platform Connection. The switches say what the parent may do and stay with it: the sub-agent acts as itself with a key of its own, granted the default switches, as every new grant is.
   it("keeps the granted switches with the agent they were granted to", async () => {
     const { store, id } = await asItself();
     const owner = harness(BASE_URL, { store });
@@ -1594,7 +1597,10 @@ describe("the switches an owner grants an agent's own key", () => {
       platformOwnScope(),
     );
     expect(asAgent.keys.switched).toEqual([
-      { id: asAgent.keys.agentIssued[0], switches: ALL },
+      {
+        id: asAgent.keys.agentIssued[0],
+        switches: [...DEFAULT_KEY_SWITCH_IDS],
+      },
     ]);
     expect(store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(scope);
   });

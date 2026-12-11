@@ -62,7 +62,9 @@ export {
 export { denialError } from "./denial-error.js";
 export {
   ALL_KEY_SWITCH_IDS,
+  APPS_SWITCH,
   CREATE_SUB_AGENTS_SWITCH,
+  DEFAULT_KEY_SWITCH_IDS,
   grantsEverySwitch,
   KEY_SWITCHES,
   keySwitchesOn,

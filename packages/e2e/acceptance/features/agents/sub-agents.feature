@@ -13,6 +13,7 @@ Feature: An agent's sub-agents
 
     Example: builder makes tester
       Given Ada has a running agent called "builder" that makes a sub-agent called "tester" on the platform when it answers
+      And Ada has let "builder" make sub-agents
       When Ada sends "Make tester" to "builder"
       Then "tester" is a sub-agent of "builder"
 
@@ -26,6 +27,7 @@ Feature: An agent's sub-agents
     Example: builder cannot make a sub-agent under scratch
       Given Ada has an agent called "scratch"
       And Ada has a running agent called "builder" that makes a sub-agent called "tester" under "scratch" on the platform when it answers
+      And Ada has let "builder" make sub-agents
       When Ada sends "Make tester" to "builder"
       Then the platform refuses "builder"
       And Ada has no agent called "tester"
@@ -35,11 +37,20 @@ Feature: An agent's sub-agents
       When Ada makes a sub-agent called "tester" under "builder"
       Then "tester" is a sub-agent of "builder"
 
+  Rule: A new agent makes no sub-agent until its owner lets it
+
+    Example: builder cannot make tester until Ada lets it
+      Given Ada has a running agent called "builder" that makes a sub-agent called "tester" on the platform when it answers
+      When Ada sends "Make tester" to "builder"
+      Then the platform refuses "builder"
+      And Ada has no agent called "tester"
+
   Rule: A sub-agent starts with the platform's connection as itself when its parent holds it, and with no other connection of its parent's
 
     Example: tester holds the platform's connection and not builder's weather connection
       Given Ada has a connection called "weather" to "api.weather.test"
       And Ada has a running agent called "builder" that makes a sub-agent called "tester" on the platform when it answers
+      And Ada has let "builder" make sub-agents
       And Ada has granted "weather" to "builder"
       When Ada sends "Make tester" to "builder"
       Then "tester" is a sub-agent of "builder"
@@ -207,6 +218,7 @@ Feature: An agent's sub-agents
 
     Example: builder cannot make a third sub-agent where the install allows two
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
+      And Ada has let "builder" make sub-agents
       And "builder" has a sub-agent called "checker"
       And "builder" makes a sub-agent called "linter" on the platform when it answers
       When Ada sends "Make linter" to "builder"

@@ -68,7 +68,11 @@ Every permission of the two roles that changes something has a switch; reading h
 The owner changes the list in the Agent's Connections in the web app, or with `dam connection scope <connection> --agent <agent> --switch-off <switch>`.
 In the web app the sub-agent switches are greyed out while "Create and delete sub-agents" is off.
 
-A new grant lists every switch there is.
+A new grant lists every switch but "Create and delete sub-agents" and "Manage its Apps", since each starts a machine.
+The owner turns them on for an Agent that needs them.
+An App is a sub-agent made under a permission of its own, so it has its own switch.
+The sub-agent switches are listed from the start, so turning sub-agents on gives the usual set at once.
+The grants that existed before the switches list every one, so no Agent lost a sub-agent or an App it used.
 A switch added to the platform later is in no grant until its owner ticks it.
 The key stores the permissions of the listed switches, under the same id and token, so a change leaves the gateway as it is.
 On each call it holds those and every read of its two roles, and nothing else.
@@ -84,7 +88,8 @@ Its derived credential is a token GitHub makes for that scope ([github-connectio
 
 A [sub-agent](sub-agents.md), an [App](apps.md) included, that takes a Connection from its parent takes the parent's scope with it.
 It gets a derived credential of its own, never the parent's.
-On the DAM Connection a sub-agent always acts as itself, also when its parent acts as its owner, and its new grant lists every switch, whatever its parent's lists.
+On the DAM Connection a sub-agent always acts as itself, also when its parent acts as its owner.
+Its grant lists the switches of every new grant, whatever its parent's lists.
 Owner access never passes to a sub-agent, and the owner cannot give it to one.
 Its scoped grant is written with its credential before the sub-agent itself, so the sub-agent never holds the Connection's own, and its gateway is built once.
 

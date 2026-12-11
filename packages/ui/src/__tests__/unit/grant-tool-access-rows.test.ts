@@ -367,7 +367,10 @@ describe("an Agent's platform connection", () => {
   const panel = (
     actsAsItself: boolean,
     owner = true,
-    scope: GrantScope = platformOwnScope(),
+    scope: GrantScope = {
+      ...platformOwnScope(),
+      switches: [...ALL_KEY_SWITCH_IDS],
+    },
   ) =>
     createElement(GrantedConnectionsPanel, {
       groups: [
@@ -457,9 +460,25 @@ describe("an Agent's platform connection", () => {
       {
         agentId: "agent-standup",
         connectionId: DAM.id,
-        scope: platformOwnScope(),
+        scope: only(),
       },
     ]);
+  });
+
+  // TEST_SCENARIO: a new grant has every switch but "Create and delete sub-agents" and "Manage its Apps": the row says two are off, both show unticked, and the sub-agent switches show ticked but greyed out until sub-agents are turned on.
+  it("shows a new grant with sub-agents and Apps off", () => {
+    render(panel(true, true, platformOwnScope()));
+    expect(
+      byTestId(`catalog-connection-account-${DAM.id}`)!.textContent,
+    ).toMatch(/· 2 of 13 permissions switched off$/);
+    act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
+    for (const id of ["create-sub-agents", "apps"])
+      expect(switchOf(id).getAttribute("aria-checked")).toBe("false");
+    expect(switchOf("schedules").getAttribute("aria-checked")).toBe("true");
+    for (const s of KEY_SWITCHES.filter((s) => s.side === "subAgents")) {
+      expect(switchOf(s.id).getAttribute("aria-checked")).toBe("true");
+      expect(switchOf(s.id).disabled).toBe(true);
+    }
   });
 
   // TEST_SCENARIO: a grant that leaves switches off says on its row how many; in the dialog the sub-agent switches are greyed out while "Create and delete sub-agents" is off.

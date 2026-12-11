@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { contribution } from "agent-runtime-api";
-import { ALL_KEY_SWITCH_IDS } from "../access/key-switches.js";
+import { DEFAULT_KEY_SWITCH_IDS } from "../access/key-switches.js";
 import { secretRef, type SecretRef } from "../secret-store/types.js";
 import type { ProviderPresetType } from "./providers.js";
 import type { OwnerModelCatalogView } from "../model-catalog/types.js";
@@ -151,23 +151,27 @@ export const grantToolAccess = z.object({
 });
 export type GrantToolAccess = z.infer<typeof grantToolAccess>;
 
-// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on the platform Connection, kept on its grant. Its derived credential is an API key that belongs to the Agent. Reach `own` is the Agent itself. `switches` is the one list of what the owner granted that key, by switch id, as an OAuth grant lists its scopes: the key holds every read of its `agent` and `parentAgent` roles and the permissions of these switches. A grant written with no list gets every switch there is; a switch added later reaches no grant until its owner grants it. The service refuses an id no switch has.
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on the platform Connection, kept on its grant. Its derived credential is an API key that belongs to the Agent. Reach `own` is the Agent itself. `switches` is the one list of what the owner granted that key, by switch id, as an OAuth grant lists its scopes: the key holds every read of its `agent` and `parentAgent` roles and the permissions of these switches. A grant written with no list gets the default switches, every one but making sub-agents and Apps; a switch added later reaches no grant until its owner grants it. The service refuses an id no switch has.
 export const platformGrantScope = z.strictObject({
   kind: z.literal("platform"),
   reach: z.literal("own"),
   switches: z
     .array(z.string().min(1))
     .max(64)
-    .default(() => [...ALL_KEY_SWITCH_IDS]),
+    .default(() => [...DEFAULT_KEY_SWITCH_IDS]),
 });
 
-/* UNIT_BOUNDARY_DESCRIPTION: the scope a new grant of the platform Connection held as the Agent itself is written with: every switch granted. */
+/* UNIT_BOUNDARY_DESCRIPTION: the scope a new grant of the platform Connection held as the Agent itself is written with: the default switches, every one but making sub-agents and Apps. */
 export function platformOwnScope(): {
   kind: "platform";
   reach: "own";
   switches: string[];
 } {
-  return { kind: "platform", reach: "own", switches: [...ALL_KEY_SWITCH_IDS] };
+  return {
+    kind: "platform",
+    reach: "own",
+    switches: [...DEFAULT_KEY_SWITCH_IDS],
+  };
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on a Connection, kept on its grant, in the shape of the Connection's kind. A grant with none uses the Connection's own credential. MCP tool access is the scope of an MCP grant and keeps its own field.

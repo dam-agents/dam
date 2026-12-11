@@ -1,5 +1,6 @@
 import {
   ALL_KEY_SWITCH_IDS,
+  DEFAULT_KEY_SWITCH_IDS,
   KEY_SWITCHES,
   platformOwnScope,
   type ConnectionView,
@@ -51,9 +52,9 @@ export function refuseSwitchChange(change: KeySwitchChange): string | null {
   return null;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the switches a grant gives the Agent's key, by id: every one for a grant of an Agent that acts as its owner, since a change makes it act as itself with a new grant. */
+/* UNIT_BOUNDARY_DESCRIPTION: the switches a grant gives the Agent's key, by id: for a grant of an Agent that acts as its owner, those of a new grant, since a change makes it act as itself as a new grant does. */
 const grantedIn = (scope: GrantScope | null): Set<string> =>
-  new Set(scope?.kind === "platform" ? scope.switches : SWITCH_IDS);
+  new Set(scope?.kind === "platform" ? scope.switches : DEFAULT_KEY_SWITCH_IDS);
 
 /* UNIT_BOUNDARY_DESCRIPTION: the scope a switch change leaves the grant with: the one list of switches granted, from what it gives now, in the table's order. */
 export function scopeAfterSwitches(
@@ -96,7 +97,7 @@ function switchLines(scope: GrantScope): string {
   );
 }
 
-/** UNIT_BOUNDARY_DESCRIPTION: shows or sets one Agent's own scope on the platform Connection it holds: whether it calls the platform as itself, with an API key of its own, or as its owner, with the Connection's own key; and, as itself, which switches of its key are on. A switch change keeps every switch it does not name, and makes an Agent that acts as its owner act as itself, starting from every switch. The server lets only a signed-in owner set it, so the same command run by an Agent is refused there. */
+/** UNIT_BOUNDARY_DESCRIPTION: shows or sets one Agent's own scope on the platform Connection it holds: whether it calls the platform as itself, with an API key of its own, or as its owner, with the Connection's own key; and, as itself, which switches of its key are on. A switch change keeps every switch it does not name, and makes an Agent that acts as its owner act as itself, starting from a new grant's switches. The server lets only a signed-in owner set it, so the same command run by an Agent is refused there. */
 export async function scopeGrantPlatformAccess(deps: {
   createAgentService: (host: string) => AgentService;
   trpc: TrpcClient;

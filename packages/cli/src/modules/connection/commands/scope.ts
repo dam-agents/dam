@@ -246,8 +246,9 @@ export function buildScopeCommand(
         "access and revokes its key. As itself, the command lists the switches of its\n" +
         "key: --switch-off and --switch-on change the ones you name and keep the rest,\n" +
         "and --all-switches-on turns them all on. Reading is always on. A new grant has\n" +
-        "every switch; a switch added later stays off until you turn it on. Only you can\n" +
-        "set this, signed in with `dam auth login`: an API key, and so an agent, is refused.\n",
+        "every switch but create-sub-agents and apps, and a switch added later stays off\n" +
+        "until you turn it on. Only you can set this, signed in with `dam auth login`:\n" +
+        "an API key, and so an agent, is refused.\n",
     )
     .action(async (ref: string, opts: ScopeOpts) => {
       const json = opts.json ?? false;

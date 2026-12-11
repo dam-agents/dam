@@ -7,6 +7,7 @@ import {
   ALL_KEY_SWITCH_IDS,
   ALL_PERMISSIONS,
   authorize,
+  DEFAULT_KEY_SWITCH_IDS,
   grants,
   grantScopeSchema,
   grantsEverySwitch,
@@ -80,9 +81,22 @@ describe("the switches on an agent's key", () => {
     }
   });
 
-  // TEST_SCENARIO: a new grant of the platform Connection, and a grant written with no list, as an older CLI sends, gets every switch there is; only switch ids, each once, may be granted.
-  it("are all granted to a new grant, and only by id", () => {
-    expect(platformOwnScope().switches).toEqual([...ALL_KEY_SWITCH_IDS]);
+  // TEST_SCENARIO: a new grant of the platform Connection, and a grant written with no list, as an older CLI sends, gets the default switches: every one but making sub-agents and making Apps, each of which starts a machine. The sub-agent switches are among them, so turning sub-agents on later gives the usual set at once. Only switch ids, each once, may be granted.
+  it("give a new grant every switch but sub-agents and Apps, and only by id", () => {
+    expect(DEFAULT_KEY_SWITCH_IDS).toEqual([
+      "schedules",
+      "skills",
+      "artifacts",
+      "sub-agent-sessions",
+      "sub-agent-files",
+      "sub-agent-terminal",
+      "sub-agent-lifecycle",
+      "sub-agent-schedules",
+      "sub-agent-connections",
+      "sub-agent-network-rules",
+      "sub-agent-spend-limits",
+    ]);
+    expect(platformOwnScope().switches).toEqual([...DEFAULT_KEY_SWITCH_IDS]);
     expect(grantScopeSchema.parse({ kind: "platform", reach: "own" })).toEqual(
       platformOwnScope(),
     );
@@ -149,6 +163,22 @@ describe("an agent's key", () => {
       allowed: true,
       role: "agent",
     });
+  });
+
+  // TEST_SCENARIO: a new agent's key, with the default switches, is refused making a sub-agent or an App, and still manages its own schedules and its sub-agents' work.
+  it("makes no sub-agent and no App with the default switches", () => {
+    const scopes = heldWith(...DEFAULT_KEY_SWITCH_IDS);
+    for (const permission of ["agents:manage", "apps:manage"] as const)
+      expect(authorize(keyOf(scopes), permission, builder)).toMatchObject({
+        allowed: false,
+        denial: { reason: "scopeLacks" },
+      });
+    expect(authorize(keyOf(scopes), "schedules:manage", builder).allowed).toBe(
+      true,
+    );
+    expect(authorize(keyOf(scopes), "sessions:manage", tester).allowed).toBe(
+      true,
+    );
   });
 
   // TEST_SCENARIO: a switch id the table no longer has, or a stored permission no switch of its side turns on, gives the key nothing.

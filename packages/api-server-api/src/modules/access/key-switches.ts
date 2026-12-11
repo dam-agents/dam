@@ -12,8 +12,9 @@ import { ROLES } from "./roles.js";
  * and has none, so a switch that is not granted still lets the key read what
  * it would manage. A test holds both. A grant of the platform's Connection
  * stores the ids of the switches its owner granted, as an OAuth grant stores
- * its scopes: a new grant gets every switch there is, and a switch added
- * later is granted to no grant that exists.
+ * its scopes: a new grant gets the default switches, every one but making
+ * sub-agents and Apps, and a switch added later is granted to no grant that
+ * exists.
  */
 export type KeySwitchSide = keyof AgentKeyScopes;
 
@@ -108,10 +109,25 @@ export const KEY_SWITCHES: readonly KeySwitch[] = [
 /* UNIT_BOUNDARY_DESCRIPTION: the switch on the Agent itself that its sub-agent switches wait for: while it is not granted the Agent makes no sub-agent, and the web app greys the others out. */
 export const CREATE_SUB_AGENTS_SWITCH = "create-sub-agents";
 
-/* UNIT_BOUNDARY_DESCRIPTION: every switch's id, in the table's order: what a new grant of the platform's Connection is given. */
+/* UNIT_BOUNDARY_DESCRIPTION: every switch's id, in the table's order. */
 export const ALL_KEY_SWITCH_IDS: readonly string[] = KEY_SWITCHES.map(
   (s) => s.id,
 );
+
+/* UNIT_BOUNDARY_DESCRIPTION: the switch that lets an Agent make and delete its Apps. An App is a sub-agent record made under a permission of its own, so it has its own switch. */
+export const APPS_SWITCH = "apps";
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The switches a new grant of the platform's
+ * Connection is given: every one but making sub-agents and making Apps, which
+ * each start a machine of their own, so an owner turns them on for an Agent
+ * that needs them. The sub-agent switches are among them, so turning on
+ * sub-agents later gives the usual set at once.
+ */
+export const DEFAULT_KEY_SWITCH_IDS: readonly string[] =
+  ALL_KEY_SWITCH_IDS.filter(
+    (id) => id !== CREATE_SUB_AGENTS_SWITCH && id !== APPS_SWITCH,
+  );
 
 const ROLE_OF_SIDE = {
   itself: ROLES.agent,

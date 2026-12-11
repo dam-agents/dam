@@ -72,6 +72,16 @@ Given(
 );
 
 Given(
+  "{word} has a running agent called {string} that makes an App called {string} on the platform when it answers",
+  async ({ setup, world }, persona: Persona, name: string, app: string) =>
+    setup.runningAgent(persona, name, {
+      shell: onThePlatform(
+        `app create ${world.unique(app)} --endpoint web:8080`,
+      ),
+    }),
+);
+
+Given(
   "{word} has switched off managing schedules for {string} on itself",
   async ({ given, person }, persona: Persona, agent: string) =>
     given.connections.switchOffOnKey(

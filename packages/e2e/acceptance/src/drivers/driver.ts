@@ -102,6 +102,12 @@ export interface ConnectionsDriver {
     side: KeySwitchSide,
     permission: string,
   ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: an owner turns on one switch of an agent's own key, by its id, such as letting it make sub-agents; every other switch stays as it was. */
+  switchOnKey(
+    person: Person,
+    agentName: string,
+    switchId: string,
+  ): Promise<void>;
   expectPlatformHeld(
     person: Person,
     agentName: string,

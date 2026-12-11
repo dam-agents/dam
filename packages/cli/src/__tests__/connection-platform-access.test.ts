@@ -49,7 +49,11 @@ const own = view({
   authKind: "header",
 });
 
-const grant = (itself: boolean, held: GrantScope = OWN_SCOPE): AgentGrant => ({
+const EVERY: GrantScope = {
+  ...platformOwnScope(),
+  switches: [...ALL_KEY_SWITCH_IDS],
+};
+const grant = (itself: boolean, held: GrantScope = EVERY): AgentGrant => ({
   connectionId: "conn-dam",
   grantedAt: "2026-11-26T09:00:00Z",
   preferred: false,
@@ -85,9 +89,9 @@ describe("dam connection scope --agent on the platform's own connection", () => 
     expect(svc.setGrantScope).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: the owner gives the Agent its own identity. The command sends the one access the first step knows, for that Agent's grant alone, and reports what the server stored.
+  // TEST_SCENARIO: the owner gives the Agent its own identity. The command sends the scope of a new grant, sub-agents and Apps off, for that Agent's grant alone, and reports what the server stored.
   it("makes an agent call the platform as itself", async () => {
-    const svc = service([grant(false)], [grant(true)]);
+    const svc = service([grant(false)], [grant(true, OWN_SCOPE)]);
     const out = await run(scope(svc), [
       "dam",
       "--agent",
@@ -100,7 +104,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
       scope: OWN_SCOPE,
     });
     expect(out).toMatch(
-      /^✓ Set dam \(conn-dam\): helper acts as itself, with a key of its own: every switch is on\n {2}On itself:\n/,
+      /^✓ Set dam \(conn-dam\): helper acts as itself, with a key of its own: 2 of 13 switches are off\n {2}On itself:\n {4}off {2}create-sub-agents/,
     );
   });
 
@@ -144,7 +148,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
 
   // TEST_SCENARIO: a script reads the result. The JSON names the kind and carries the access as stored, null when the Agent acts as its owner.
   it("emits the stored access as JSON", async () => {
-    const svc = service([grant(false)], [grant(true)]);
+    const svc = service([grant(false)], [grant(true, OWN_SCOPE)]);
     const out = await run(scope(svc), [
       "dam",
       "--agent",
@@ -246,7 +250,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
     );
     await run(scope(again), ["dam", "--agent", "helper", "--all-switches-on"]);
     expect(again.setGrantScope).toHaveBeenLastCalledWith(
-      expect.objectContaining({ scope: OWN_SCOPE }),
+      expect.objectContaining({ scope: EVERY }),
     );
   });
 

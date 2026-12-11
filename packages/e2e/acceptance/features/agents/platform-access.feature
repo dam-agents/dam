@@ -1,6 +1,7 @@
 Feature: An agent on the platform
   Every agent holds the platform's own connection, and calls the platform through it with a key of its own.
-  With that key the agent acts as itself: it may do everything an agent may do on itself and on its sub-agents, and nothing on any other agent.
+  With that key the agent acts as itself: it may do what its owner switched on for it, on itself and on its sub-agents, and nothing on any other agent.
+  A new agent may do everything but make sub-agents and Apps.
 
   Rule: An agent holds the platform's connection as itself from the start
 
@@ -66,6 +67,15 @@ Feature: An agent on the platform
       When Ada sends "Schedule nightly" to "builder"
       Then the platform refuses "builder"
       And "scratch" has no schedule called "nightly"
+
+  # Apps are also an experimental feature the suite leaves off, which refuses
+  # the same call; the server's own tests hold that the key alone refuses it.
+  Rule: A new agent makes no App until its owner lets it
+
+    Example: builder cannot make an App
+      Given Ada has a running agent called "builder" that makes an App called "pr-1" on the platform when it answers
+      When Ada sends "Make pr-1" to "builder"
+      Then the platform refuses "builder"
 
   Rule: An owner switches what an agent may do on the platform as itself
 

@@ -168,6 +168,36 @@ export function uiConnections(world: World, pages: Pages): ConnectionsDriver {
         );
       world.note({ step: "key switch off", agentName, side, permission });
     },
+    async switchOnKey(person, agentName, switchId) {
+      const page = await pages.of(person);
+      const agent = world.agent(agentName);
+      const connectionId = await platformConnection(person);
+      const before = (
+        await person.api.connections.getAgentConnections.query({
+          agentId: agent.id,
+        })
+      ).connections.find((c) => c.connectionId === connectionId)?.scope;
+      await openAgentConnections(page, agent.id, agent.name);
+      await page.getByTestId(`grant-scope-${connectionId}`).click();
+      const toggle = page
+        .getByTestId(`platform-key-switch-${switchId}`)
+        .getByRole("switch");
+      if ((await toggle.getAttribute("aria-checked")) !== "true")
+        await toggle.click();
+      await page.getByTestId("grant-platform-key-submit").click();
+      await expect(page.getByTestId("grant-platform-key-submit")).toHaveCount(
+        0,
+      );
+      if (before)
+        world.undo.push(() =>
+          person.api.connections.setGrantScope.mutate({
+            agentId: agent.id,
+            connectionId,
+            scope: before,
+          }),
+        );
+      world.note({ step: "key switch on", agentName, switchId });
+    },
     async expectPlatformHeld(person, agentName, asItself) {
       const page = await pages.of(person);
       const agent = world.agent(agentName);
