@@ -213,9 +213,6 @@ Feature: An agent's sub-agents
       Then the platform refuses "builder"
       And Ada has no agent called "linter"
 
-  # Waits for the owner's switches on an agent's key (#7425): until then an
-  # agent's key holds everything its roles grant.
-  @skip @wip
   Rule: An owner switches what an agent may do on its sub-agents apart from what it may do on itself
 
     Example: builder cannot make a schedule for tester once Ada switches that off

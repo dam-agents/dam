@@ -67,7 +67,6 @@ Feature: An agent on the platform
       Then the platform refuses "builder"
       And "scratch" has no schedule called "nightly"
 
-  @wip
   Rule: An owner switches what an agent may do on the platform as itself
 
     Example: builder cannot make a schedule for itself once Ada switches that off

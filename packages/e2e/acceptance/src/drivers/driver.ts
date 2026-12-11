@@ -1,3 +1,5 @@
+import type { KeySwitchSide } from "api-server-api";
+
 import type { Person } from "../people.js";
 
 export type Surface = "api" | "ui";
@@ -93,9 +95,11 @@ export interface ConnectionsDriver {
   takePlatform(person: Person, agentName: string): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: an owner tries to make an agent hold the platform's connection as its owner, and the outcome is kept for the next step, refused or not. */
   tryToHoldPlatformAsOwner(person: Person, agentName: string): Promise<void>;
-  switchOffAsItself(
+  /** UNIT_BOUNDARY_DESCRIPTION: an owner switches off one thing an agent's own key may do, by the permission its switch turns on, on the agent itself or on its sub-agents; every other switch stays as it was. */
+  switchOffOnKey(
     person: Person,
     agentName: string,
+    side: KeySwitchSide,
     permission: string,
   ): Promise<void>;
   expectPlatformHeld(

@@ -64,9 +64,21 @@ Given(
 Given(
   "{word} has switched off managing schedules for {string} on itself",
   async ({ given, person }, persona: Persona, agent: string) =>
-    given.connections.switchOffAsItself(
+    given.connections.switchOffOnKey(
       await person(persona),
       agent,
+      "itself",
+      "schedules:manage",
+    ),
+);
+
+Given(
+  "{word} has switched off managing schedules for {string} on its sub-agents",
+  async ({ given, person }, persona: Persona, agent: string) =>
+    given.connections.switchOffOnKey(
+      await person(persona),
+      agent,
+      "subAgents",
       "schedules:manage",
     ),
 );

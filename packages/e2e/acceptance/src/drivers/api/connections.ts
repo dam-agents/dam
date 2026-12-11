@@ -1,8 +1,9 @@
 import { expect } from "@playwright/test";
+import { KEY_SWITCHES, keyNarrowingOf, keySwitchIsOn } from "api-server-api";
 
 import { attempt } from "../../keys.js";
 import type { Person } from "../../people.js";
-import { platformConnection } from "../../platform.js";
+import { keySwitchOf, platformConnection } from "../../platform.js";
 import { customHeader, type World } from "../../world.js";
 import type { ConnectionsDriver } from "../driver.js";
 
@@ -140,10 +141,36 @@ export function apiConnections(world: World): ConnectionsDriver {
         );
       world.note({ step: "platform as owner tried", agentName });
     },
-    async switchOffAsItself(_person, agentName, permission) {
-      throw new Error(
-        `not built yet: switching off "${permission}" for ${agentName} on itself; it waits for the scopes an Agent's key holds on itself (ADR-143)`,
+    async switchOffOnKey(person, agentName, side, permission) {
+      const agentId = world.agent(agentName).id;
+      const connectionId = await platformConnection(person);
+      const held = (
+        await person.api.connections.getAgentConnections.query({ agentId })
+      ).connections.find((c) => c.connectionId === connectionId);
+      expect(held?.scope?.kind, `${agentName} does not act as itself`).toBe(
+        "platform",
       );
+      const before = held!.scope!;
+      const narrowing = before.kind === "platform" ? before.narrowed : undefined;
+      const off = keySwitchOf(side, permission);
+      const on = new Set(
+        KEY_SWITCHES.filter(
+          (s) => s.id !== off.id && keySwitchIsOn(narrowing, s),
+        ).map((s) => s.id),
+      );
+      await person.api.connections.setGrantScope.mutate({
+        agentId,
+        connectionId,
+        scope: { kind: "platform", reach: "own", narrowed: keyNarrowingOf(on) },
+      });
+      world.undo.push(() =>
+        person.api.connections.setGrantScope.mutate({
+          agentId,
+          connectionId,
+          scope: before,
+        }),
+      );
+      world.note({ step: "key switch off", agentName, side, permission });
     },
     async expectPlatformHeld(person, agentName, asItself) {
       const agentId = world.agent(agentName).id;
