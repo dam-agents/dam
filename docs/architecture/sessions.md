@@ -127,7 +127,7 @@ A moved Session's old id finds nothing, and its earlier spend stays under that i
 - A queued prompt is never failed for waiting, and shows at the bottom of the chat until it enters the conversation.
 - A prompt never runs twice: a resend carries its prompt id, and the runtime ignores one it already holds.
 - A model never changes in the middle of a turn, and a prompt never runs on a substitute model the harness refused.
-- An agent reaches only its own Sessions with a Session message, and the platform resolves the sender.
+- A Session message goes only into a Session of the Agent it names.
 
 ## Related
 

@@ -98,7 +98,7 @@ It names the definition and its commit, each connection with whether it is conne
 
 An Agent from a kit with a briefing is **not fully configured** until the agent says so.
 While onboarding is pending, the agent sets a checklist of what it needs from the user, ticks steps, and marks onboarding complete, with `dam kit onboarding`.
-Only the Agent's own key reports on itself.
+Whoever holds `schedules:manage` on the Agent may report.
 The platform verifies no step; only the completion stamp counts.
 Until then the scheduler **holds every recurring schedule** of that Agent: each occurrence is skipped, and the cadence goes on.
 An Agent with no briefing to read, from `false` or a command, is stamped onboarded at create.
