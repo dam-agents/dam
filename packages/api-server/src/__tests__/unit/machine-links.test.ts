@@ -729,6 +729,7 @@ describe("a key read by its id", () => {
     revokedAt: null,
     revokedReason: null,
     holdsRoles: true,
+    narrowed: false,
     ...change,
   });
   const read = (found: ApiKeyRow | null) =>

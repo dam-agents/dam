@@ -52,7 +52,11 @@ function rowToView(r: ApiKeyRow): ApiKeyView {
     name: r.name,
     ...(r.agentId === null
       ? { scopes: permissionsOfStoredNames(r.scopes) }
-      : viewOfAgentKey(r.agentId, agentKeyScopesOf(r), r.holdsRoles)),
+      : viewOfAgentKey(
+          r.agentId,
+          agentKeyScopesOf(r),
+          r.holdsRoles && !r.narrowed,
+        )),
     expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
     createdAt: r.createdAt.toISOString(),
     lastUsedAt: r.lastUsedAt ? r.lastUsedAt.toISOString() : null,
@@ -131,6 +135,7 @@ export function createApiKeysService(deps: ApiKeysServiceDeps): ApiKeysService {
         subAgentScopes: agentId === null ? null : subAgentScopes,
         expiresAt,
         holdsRoles: false,
+        narrowed: false,
       });
 
       emit({

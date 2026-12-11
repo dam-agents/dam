@@ -11,6 +11,7 @@ import {
   type ApiKeysService,
   type Connection,
   type ConnectionTemplateView,
+  type KeyNarrowing,
 } from "api-server-api";
 
 import { readFileSync } from "node:fs";
@@ -149,6 +150,7 @@ function fakeKeys() {
     },
   };
   const agentIssued: string[] = [];
+  const narrowings: { id: string; narrowing: KeyNarrowing | null }[] = [];
   const mintFor = (agentId: string) => {
     const id = `agent-key-${agentId}-${agentIssued.length + 1}`;
     agentIssued.push(id);
@@ -159,12 +161,16 @@ function fakeKeys() {
     issue: async (agentId: string) =>
       agentId === "agent-not-owned" ? null : mintFor(agentId),
     issueForNewAgent: async (agentId: string) => mintFor(agentId),
+    narrow: async (id: string, narrowing: KeyNarrowing | null) => {
+      narrowings.push({ id, narrowing });
+    },
   };
   return {
     keys,
     directory,
     agentMint,
     agentIssued,
+    narrowings,
     calls,
     revoked,
     live,

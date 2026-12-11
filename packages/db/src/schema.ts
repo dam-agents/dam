@@ -1336,11 +1336,17 @@ export const apiKeys = pgTable(
     revokedReason: text("revoked_reason"),
     /* UNIT_BOUNDARY_DESCRIPTION: the key the platform issues to an Agent, which holds everything its `agent` and `parentAgent` roles give, read from the role table on every call, and stores no list of its own. Only the platform's issuer sets it; a key on no Agent, or one that stores a list, never has it. */
     holdsRoles: boolean("holds_roles").notNull().default(false),
+    /* UNIT_BOUNDARY_DESCRIPTION: a key the platform issues whose owner narrowed the Agent's grant: its lists are the copy of the switches turned on, and it holds those, with everything of its roles no switch covers. Only a key that holds its roles is narrowed, and only such a key stores lists. */
+    narrowed: boolean("narrowed").notNull().default(false),
   },
   (table) => [
     check(
       "api_keys_holds_roles_stores_no_list",
-      sql`NOT ${table.holdsRoles} OR (${table.agentId} IS NOT NULL AND cardinality(${table.scopes}) = 0 AND coalesce(cardinality(${table.subAgentScopes}), 0) = 0)`,
+      sql`NOT ${table.holdsRoles} OR (${table.agentId} IS NOT NULL AND (${table.narrowed} OR (cardinality(${table.scopes}) = 0 AND coalesce(cardinality(${table.subAgentScopes}), 0) = 0)))`,
+    ),
+    check(
+      "api_keys_narrowed_holds_roles",
+      sql`NOT ${table.narrowed} OR ${table.holdsRoles}`,
     ),
     uniqueIndex("api_keys_hash_idx").on(table.hash),
     index("api_keys_owner_idx")

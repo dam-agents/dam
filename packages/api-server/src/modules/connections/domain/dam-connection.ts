@@ -4,6 +4,7 @@ import {
   isGatewayHostname,
   type ApiKeysService,
   type Contribution,
+  type KeyNarrowing,
   type Permission,
 } from "api-server-api";
 import { TRPCError } from "@trpc/server";
@@ -129,6 +130,8 @@ export interface DamKeyPort {
   ): Promise<{ id: string; plaintext: string } | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: the same key for an Agent its owner's create is about to write. The create made the id for this owner, and there is no Agent yet to ask who owns it. */
   mintForNewAgent(agentId: string): Promise<{ id: string; plaintext: string }>;
+  /* UNIT_BOUNDARY_DESCRIPTION: narrows one of those Agent keys to the owner's narrowing, or with null lets it hold everything its roles give again. The key keeps its token, so nothing the gateway holds changes. */
+  narrow(id: string, narrowing: KeyNarrowing | null): Promise<void>;
   revoke(id: string): Promise<void>;
   active(ids: readonly string[]): Promise<ReadonlySet<string>>;
   ledger: DamKeyLedger;
@@ -149,6 +152,7 @@ export interface ApiKeyDirectory {
 export interface AgentKeyMint {
   issue(agentId: string): Promise<{ id: string; plaintext: string } | null>;
   issueForNewAgent(agentId: string): Promise<{ id: string; plaintext: string }>;
+  narrow(id: string, narrowing: KeyNarrowing | null): Promise<void>;
 }
 
 export function damKeyPortFor(
@@ -160,6 +164,7 @@ export function damKeyPortFor(
   return {
     mintForAgent: (agentId) => agentKeys.issue(agentId),
     mintForNewAgent: (agentId) => agentKeys.issueForNewAgent(agentId),
+    narrow: (id, narrowing) => agentKeys.narrow(id, narrowing),
     async mint() {
       const created = await keys.create({
         name: damKeyName(brandName),

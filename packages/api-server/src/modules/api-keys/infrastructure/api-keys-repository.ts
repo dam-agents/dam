@@ -28,6 +28,7 @@ function toRow(r: typeof apiKeys.$inferSelect): ApiKeyRow {
     revokedAt: r.revokedAt,
     revokedReason: r.revokedReason,
     holdsRoles: r.holdsRoles,
+    narrowed: r.narrowed,
   };
 }
 
@@ -62,6 +63,7 @@ export function insertApiKey(db: Db) {
         subAgentScopes: row.subAgentScopes ? [...row.subAgentScopes] : null,
         expiresAt: row.expiresAt,
         holdsRoles: row.holdsRoles,
+        narrowed: row.narrowed,
       })
       .returning();
     return toRow(inserted!);
@@ -104,6 +106,37 @@ export function revokeApiKey(db: Db) {
           eq(apiKeys.id, id),
           eq(apiKeys.ownerSub, ownerSub),
           or(isNull(apiKeys.revokedAt), isNotNull(apiKeys.revokedReason)),
+        ),
+      )
+      .returning({ id: apiKeys.id });
+    return result.length > 0;
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: narrows a live key the platform issued to an Agent of this owner to the switches turned on, or with null makes it hold everything its roles give again. The key keeps its id and token, so the Agent's gateway changes nothing and the next call is decided by the new lists. Answers whether such a key was found. */
+export function narrowAgentKey(db: Db) {
+  return async (
+    id: string,
+    ownerSub: string,
+    on: { itself: readonly string[]; subAgents: readonly string[] } | null,
+  ): Promise<boolean> => {
+    const result = await db
+      .update(apiKeys)
+      .set(
+        on === null
+          ? { narrowed: false, scopes: [], subAgentScopes: [] }
+          : {
+              narrowed: true,
+              scopes: [...on.itself],
+              subAgentScopes: [...on.subAgents],
+            },
+      )
+      .where(
+        and(
+          eq(apiKeys.id, id),
+          eq(apiKeys.ownerSub, ownerSub),
+          eq(apiKeys.holdsRoles, true),
+          isNull(apiKeys.revokedAt),
         ),
       )
       .returning({ id: apiKeys.id });

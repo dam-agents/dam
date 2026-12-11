@@ -60,3 +60,18 @@ export {
   type TargetKind,
 } from "./targets.js";
 export { denialError } from "./denial-error.js";
+export {
+  CREATE_SUB_AGENTS_SWITCH,
+  KEY_SWITCHES,
+  keyNarrowingOf,
+  keyNarrowingOn,
+  keySwitchesOn,
+  keySwitchIsNew,
+  keySwitchIsOn,
+  narrowedKeyScopes,
+  refuseKeyNarrowing,
+  type KeyNarrowing,
+  type KeyNarrowingSide,
+  type KeySwitch,
+  type KeySwitchSide,
+} from "./key-switches.js";

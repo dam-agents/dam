@@ -63,6 +63,7 @@ const keyRow = (over: Partial<ApiKeyRow> = {}): ApiKeyRow => ({
   revokedAt: null,
   revokedReason: null,
   holdsRoles: false,
+  narrowed: false,
   ...over,
 });
 
@@ -169,6 +170,20 @@ describe("issuing a key that belongs to an Agent", () => {
         if (!row) return false;
         row.revokedAt = new Date(1);
         revoked.push(id);
+        return true;
+      },
+      narrow: async (id, ownerSub, on) => {
+        const row = rows.find(
+          (r) =>
+            r.id === id &&
+            r.ownerSub === ownerSub &&
+            r.holdsRoles &&
+            r.revokedAt === null,
+        );
+        if (!row) return false;
+        row.narrowed = on !== null;
+        row.scopes = on?.itself ?? [];
+        row.subAgentScopes = on?.subAgents ?? [];
         return true;
       },
       mintToken: () => ({ token: "pk_agent_token", hash: "hash-1" }),

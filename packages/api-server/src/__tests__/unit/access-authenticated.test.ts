@@ -30,6 +30,7 @@ const row = (over: Partial<ApiKeyRow> = {}): ApiKeyRow => ({
   revokedAt: null,
   revokedReason: null,
   holdsRoles: false,
+  narrowed: false,
   ...over,
 });
 

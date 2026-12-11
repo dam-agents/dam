@@ -150,10 +150,19 @@ export const grantToolAccess = z.object({
 });
 export type GrantToolAccess = z.infer<typeof grantToolAccess>;
 
-// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on the platform Connection, kept on its grant. Its derived credential is an API key that belongs to the Agent. Reach `own` is the Agent itself; the platform admits no call made with such a key.
+// UNIT_BOUNDARY_DESCRIPTION: one side of an owner's narrowing of an Agent's own key: the permissions of the switches turned on, and of those turned off. Stored names are read as permissions where they are used, so a name the table no longer has allows nothing and never makes the scope unreadable; the service refuses any name no switch of that side turns on.
+const keyNarrowingSide = z.strictObject({
+  on: z.array(z.string().min(1)).max(64),
+  off: z.array(z.string().min(1)).max(64),
+});
+
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on the platform Connection, kept on its grant. Its derived credential is an API key that belongs to the Agent. Reach `own` is the Agent itself: the key holds what its `agent` role gives on it and its `parentAgent` role on its sub-agents. `narrowed`, set only by the owner, keeps of the switches only those turned on; with none the key grows with the roles.
 export const platformGrantScope = z.strictObject({
   kind: z.literal("platform"),
   reach: z.literal("own"),
+  narrowed: z
+    .strictObject({ itself: keyNarrowingSide, subAgents: keyNarrowingSide })
+    .optional(),
 });
 
 // UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on a Connection, kept on its grant, in the shape of the Connection's kind. A grant with none uses the Connection's own credential. MCP tool access is the scope of an MCP grant and keeps its own field.

@@ -124,6 +124,7 @@ function setup(
       mint: async () => ({ id: "key-1", plaintext: "pk_secret" }),
       mintForAgent: async () => ({ id: "key-2", plaintext: "pk_agent" }),
       mintForNewAgent: async () => ({ id: "key-3", plaintext: "pk_new" }),
+      narrow: async () => {},
       revoke: async () => {},
       active: async (ids: readonly string[]) => new Set(ids),
       ledger: {

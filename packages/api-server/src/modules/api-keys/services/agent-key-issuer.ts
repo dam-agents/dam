@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { keyNarrowingOn, type KeyNarrowing } from "api-server-api";
 import { err, ok, type Result } from "../../../core/result.js";
 import { emit, EventType } from "../../../events.js";
 import type { ApiKeyRow, NewApiKey } from "../domain/types.js";
@@ -16,11 +17,19 @@ export interface IssuedAgentKey {
  * Connection needs its derived credential; nothing a person or a key can call
  * reaches it. The key proves its Agent and stores no list: it is marked as
  * holding everything its `agent` and `parentAgent` roles give, read from the
- * role table on every call. This is the only place a key is so marked.
+ * role table on every call. This is the only place a key is so marked. When
+ * the owner narrows the grant, the key keeps its token and stores the copy of
+ * the switches turned on; clearing the narrowing makes it hold its roles
+ * again.
  */
 export function createAgentKeyIssuer(deps: {
   insert: (row: NewApiKey) => Promise<ApiKeyRow>;
   revoke: (id: string, ownerSub: string) => Promise<boolean>;
+  narrow: (
+    id: string,
+    ownerSub: string,
+    on: { itself: readonly string[]; subAgents: readonly string[] } | null,
+  ) => Promise<boolean>;
   mintToken: () => { token: string; hash: string };
   isAgentOwnedBy: (agentId: string, ownerSub: string) => Promise<boolean>;
 }): {
@@ -35,6 +44,12 @@ export function createAgentKeyIssuer(deps: {
     agentId: string;
     name: string;
   }): Promise<IssuedAgentKey>;
+  /* UNIT_BOUNDARY_DESCRIPTION: narrows one of the owner's live platform-issued keys to what the owner's narrowing turns on, or with null lets it hold its roles again. Answers false when the owner has no such key. */
+  narrow(input: {
+    ownerSub: string;
+    id: string;
+    narrowing: KeyNarrowing | null;
+  }): Promise<boolean>;
   revoke(input: { ownerSub: string; id: string }): Promise<void>;
 } {
   async function insertKey(input: {
@@ -53,6 +68,7 @@ export function createAgentKeyIssuer(deps: {
       subAgentScopes: [],
       expiresAt: null,
       holdsRoles: true,
+      narrowed: false,
     });
     emit({
       type: EventType.ApiKeyChanged,
@@ -71,6 +87,22 @@ export function createAgentKeyIssuer(deps: {
     },
 
     issueForNewAgent: insertKey,
+
+    async narrow({ ownerSub, id, narrowing }) {
+      const found = await deps.narrow(
+        id,
+        ownerSub,
+        narrowing === null ? null : keyNarrowingOn(narrowing),
+      );
+      if (found)
+        emit({
+          type: EventType.ApiKeyChanged,
+          action: "narrowed",
+          actorSub: ownerSub,
+          surface: "platform",
+        });
+      return found;
+    },
 
     async revoke({ ownerSub, id }) {
       if (!(await deps.revoke(id, ownerSub))) return;
