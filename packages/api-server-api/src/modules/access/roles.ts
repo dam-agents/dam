@@ -25,6 +25,14 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * `agents:manage` on nothing that holds it, so it never renames or deletes
  * itself, its parent or a sibling.
  *
+ * `agent` also includes `sessionMessages:manage`: the Agent renames its own
+ * sessions and sends a message from one of them into another, and nothing
+ * else; it lists them with `sessions:read`. It holds no `sessions:manage`, so
+ * it never prompts itself or uses its own runtime's files, browser or
+ * changes. Every role that holds `sessions:manage` holds it too, so nobody
+ * who renamed or messaged a session before loses it, and only the Agent
+ * itself sends a message between its sessions.
+ *
  * `agent` also includes `skillPublish:manage`: the Agent opens a pull request
  * that adds a skill it made to a GitHub source. Its own machine opens it,
  * through its gateway with the GitHub access the Agent already holds, so it
@@ -111,6 +119,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "profiles:read",
     "satellites:read",
     "schedules:manage",
+    "sessionMessages:manage",
     "sessions:manage",
     "skillPublish:manage",
     "skills:manage",
@@ -135,6 +144,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "profiles:read",
     "satellites:read",
     "schedules:manage",
+    "sessionMessages:manage",
     "sessions:read",
     "skillPublish:manage",
     "skills:manage",
@@ -159,6 +169,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "profiles:read",
     "satellites:read",
     "schedules:manage",
+    "sessionMessages:manage",
     "sessions:manage",
     "skills:read",
     "spend:read",

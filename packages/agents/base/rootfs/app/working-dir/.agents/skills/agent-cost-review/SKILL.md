@@ -33,7 +33,7 @@ When `dam` is missing or refuses you, say you cannot read your measured spend, a
   Errors and tool decisions show here; count them with `jq` rather than reading the file.
 - `dam spend status "$PLATFORM_AGENT_ID"`: your spend limits today and what is left.
 - `dam schedule list "$PLATFORM_AGENT_ID" --json`: your schedules with their model, cadence, precheck, last result and decline count.
-- `list_sessions`, on the `platform-outbound` MCP server: your sessions.
+- `dam session list "$PLATFORM_AGENT_ID" --json`: your sessions, with their title, type and whether a turn runs in each.
 
 On disk: the session index `~/.platform/session-metadata.json` and each harness's own transcripts; how to read them is in `references/transcripts.md` (relative to this file).
 

@@ -107,6 +107,7 @@ The services are then composed for that account, and attribution names who acts.
 
 HTTP routes and file uploads and downloads use the same decision.
 A call into an Agent's own runtime needs `sessions:manage`, and each runtime procedure it names needs its own permission as well.
+Listing an Agent's Sessions through the API needs `sessions:read`; renaming or messaging one, `sessionMessages:manage` ([sessions](sessions.md#messages-between-sessions)).
 A runtime procedure the server does not list needs `terminal:manage`, the permission for full control of the Agent's machine.
 A socket to an Agent (chat, runtime, browser) is decided when it opens, and its every runtime call is screened.
 It is decided again every minute; a refusal or a failed decision closes it.
@@ -118,8 +119,7 @@ The [App gate](apps.md) and the [share host](artifact-library.md) ask the same d
 A record that does not exist, one the caller has no role on, and records of two accounts in one call are all answered **not found**.
 The [Public Agent Page](public-agent-page.md) is outside these rules: it shows an Agent its owner put in a channel, and nothing else.
 A role that lacks the permission, or a key whose scopes do not name it, is answered **forbidden**, with a sentence naming the permission.
-So is a rename or delete by a caller that sees the Agent but has no role on what holds it.
-**Not found** would read as "already deleted" to a caller that sees the Agent.
+So is a rename or delete by a caller that sees the Agent but has no role on its holder.
 
 ### The audit trail
 

@@ -7,7 +7,6 @@ import {
   AGENT_HOME_DIR,
   AGENT_WORK_DIR,
   SESSION_REF_HEADER,
-  sessionTitleSchema,
 } from "agent-runtime-api";
 import type { SatelliteView } from "api-server-api";
 import { z } from "zod";
@@ -25,14 +24,11 @@ import {
   refuseRemovedArguments,
   type RemovedArguments,
 } from "../../core/mcp-removed-arguments.js";
-import { registerSessionMessageTools } from "./session-message-tools.js";
 import { blocksSchema, registerThreadTools } from "./thread-tools.js";
-import type { SessionMessages } from "../../modules/runtime-delivery/index.js";
 import { securityLog } from "../../core/security-log.js";
 import { emit, EventType } from "../../events.js";
 import {
   errorResult,
-  json,
   textResult,
   type TextContent,
   type ToolContent,
@@ -199,7 +195,6 @@ export interface McpSessionDeps {
   caseStudyInspection: CaseStudyInspectionService | null;
   agentImage: (agentId: string) => Promise<string | null>;
   sessionRef?: string;
-  sessionMessages: SessionMessages;
   chatForms?: ChatFormPreferences | null;
   readsChannelHistory?: boolean;
   satellites?: {
@@ -1287,36 +1282,6 @@ export function createMcpSession(
     );
   }
 
-  server.tool(
-    "rename_session",
-    "Rename THIS session: set the title the user sees for it in the session list, in place of the one the harness derived from the first message. Use it when the user asks you to name or rename the conversation, or to give a long-running session a title that says what it is about. Pass no title to drop a title set earlier and show the harness's own again.",
-    {
-      title: sessionTitleSchema
-        .optional()
-        .describe("The new title, at most 200 characters."),
-    },
-    async ({ title }) => {
-      const ref = deps.sessionRef;
-      if (!ref)
-        return errorResult(
-          "renaming needs to know which session is calling, and this call names none.",
-        );
-      try {
-        await runtimeClient.sessions.setTitle.mutate({
-          ref,
-          title: title ?? null,
-        });
-      } catch (err) {
-        if (err instanceof TRPCClientError && err.data?.code === "NOT_FOUND")
-          return errorResult(
-            "the platform does not track this session, or this agent's runtime is too old to rename sessions.",
-          );
-        throw err;
-      }
-      return json({ title: title ?? null });
-    },
-  );
-
   registerArtifactLibraryTools(server, {
     artifactLibrary: deps.artifactLibrary,
     agentId,
@@ -1379,20 +1344,6 @@ export function createMcpSession(
               }),
         },
       ),
-  });
-
-  registerSessionMessageTools(server, {
-    listSessions: async (query) =>
-      (
-        await runtimeClient.sessions.list.query(query, {
-          signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS),
-        })
-      ).sessions,
-    callerSessionId,
-    acceptsSessionMessages: () => deps.sessionMessages.accepts(agentId),
-    send: async (payload) => {
-      await deps.sessionMessages.send(agentId, payload);
-    },
   });
 
   if (deps.chatForms) registerChatFormTools(server, deps.chatForms);
@@ -1461,7 +1412,6 @@ export interface MountMcpDeps {
     isPresent: (agentId: string) => Promise<boolean>;
   };
   satelliteWaitDeadlineMs: number;
-  sessionMessages: SessionMessages;
   agentSecretRequestsFor: (
     owner: string,
     agentId: string,
@@ -1558,7 +1508,6 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
     const session = createMcpSession(agentId, {
       owner: verified.owner,
       ...(sessionRef ? { sessionRef } : {}),
-      sessionMessages: deps.sessionMessages,
       chatForms,
       readsChannelHistory,
       channelManager: deps.channelManager,

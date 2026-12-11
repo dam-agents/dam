@@ -51,7 +51,7 @@ A regular file the owner put at `~/.pi/agent/AGENTS.md` is kept, and then replac
 
 MCP servers arrive the platform way, as runtime-channel contributions written to `~/.pi/agent/mcp.json` (see [`runtime-manifest.yaml`](rootfs/app/runtime-manifest.yaml)), not through `session/new.mcpServers`: pi-acp advertises no MCP capabilities, so the file is the only path.
 Every entry carries `"exposure": "direct"`, so Pi declares its tools to the model like a built-in tool instead of hiding them behind codemode.
-Pi names them `mcp__<server>__<tool>` with `-` replaced by `_`, e.g. `mcp__platform_outbound__rename_session`.
+Pi names them `mcp__<server>__<tool>` with `-` replaced by `_`, e.g. `mcp__platform_outbound__start_thread`.
 `pi mcp list` in the terminal connects to each server and lists its tools.
 
 The platform server learns which session calls it from the `x-platform-session-ref` header, which other harnesses get on the entry `session/new`, `session/load` and `session/resume` carry.

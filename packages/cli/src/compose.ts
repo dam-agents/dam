@@ -18,7 +18,7 @@ import {
 } from "./modules/channel/commands/slack-dm.js";
 import { buildTelegramBotCommand } from "./modules/channel/commands/telegram-bot.js";
 import {
-  buildSessionsPort,
+  sessionsPortBuilder,
   composeChatModule,
 } from "./modules/chat/compose.js";
 import { composeCliModule } from "./modules/cli/compose.js";
@@ -280,7 +280,10 @@ export function compose(): Command {
         ),
       ],
     ),
-    buildMetricsCommand({ ...base, createSessionsPort: buildSessionsPort }),
+    buildMetricsCommand({
+      ...base,
+      createSessionsPort: sessionsPortBuilder(buildTrpc),
+    }),
     group("outage", "Read the model provider outages and your outage alerts", [
       buildOutageListCommand(base),
     ]),

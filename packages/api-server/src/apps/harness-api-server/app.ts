@@ -45,7 +45,6 @@ import {
 } from "../../core/request-body-bounds.js";
 import type { Config } from "../../config.js";
 import type { ChannelManager } from "./../../modules/channels/services/channel-manager.js";
-import type { SessionMessages } from "../../modules/runtime-delivery/index.js";
 import type {
   CaseStudyInspectionService,
   CaseStudySubmissionsService,
@@ -67,7 +66,6 @@ export interface HarnessApiServerAppDeps {
   caseStudyInspection: CaseStudyInspectionService;
   carriesInspectorRole: (sub: string) => Promise<boolean>;
   spendCalls: SpendCallCostReader;
-  sessionMessages: SessionMessages;
   markOnboardingComplete: OnboardingMarker;
   onboardingChecklist: OnboardingChecklistOps;
   kitUpdateReporter: KitUpdateReporter;
@@ -180,7 +178,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
         deps.satellitesBoot.fileChannel.isPresent(agentId),
     },
     satelliteWaitDeadlineMs: config.satelliteWaitDeadlineMs,
-    sessionMessages: deps.sessionMessages,
     agentSecretRequestsFor: deps.agentSecretRequestsFor,
     egressProposalsFor: deps.egressProposalsFor,
     outsidePostRequestsFor: deps.outsidePostRequestsFor,

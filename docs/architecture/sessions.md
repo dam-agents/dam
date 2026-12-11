@@ -1,6 +1,6 @@
 # Sessions
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
 A **Session** is one conversation with an agent's harness, with its own lifecycle and metadata.
 agent-runtime serves every Session inside the agent's machine: it runs the harness processes, decides when each prompt reaches the harness, and keeps the log viewers read.
@@ -95,8 +95,8 @@ A prompt refused while another turn runs leaves the mark alone.
 
 ### Messages between Sessions
 
-An agent can send a message from one of its Sessions into another of its own, as an [event](runtime-delivery.md).
-The platform resolves the sending Session itself, and a message that fails or expires comes back to its sender as a notice.
+Only an agent sends a message from one of its Sessions into another of its own, with `dam session send`, as an [event](runtime-delivery.md).
+The platform finds the sending Session among the agent's own, and a message that fails or expires comes back to it as a notice.
 
 ### Surviving a crash
 

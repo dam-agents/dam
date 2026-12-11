@@ -383,18 +383,34 @@ To choose for one run, pass `--harness`, `--model` or `--setting`; see [Models a
 
 ```sh
 dam session list my-agent
+dam session list my-agent --running
 dam session show my-agent <session-id>
 dam session show my-agent <session-id> --follow
 dam session current
 ```
 
 `dam session list` finds the session; `--json` marks the one whose turn runs with `running: true`.
+`--running` keeps only those, and the session the command runs in is marked `*`, `current: true` in JSON.
 `dam session show` prints when the running turn started and how long it has been going, then the session's messages and tool calls, newest last: each tool call with its tool, a summary of its command or input, its status and its duration.
 It works for every session: one a person drives, one from Slack or Telegram, or one a schedule started.
 `dam session current`, run inside an agent's session, prints that session's id, from the variable its harness sets; `--json` also names the variable.
 `--json` prints one object, `{ session, turn: { running, turnStartedAt, turnElapsedMs }, steps }`.
 `--follow` keeps printing new steps and the end of the turn until you stop it (Ctrl+C); with `--json`, one object per line.
 A long tool call is often the reason a turn is slow: look at its duration, or at the one still `in_progress`.
+
+As an agent, you name and steer your own sessions with your own key:
+
+```sh
+dam session rename "$PLATFORM_AGENT_ID" --title "Nightly report"
+dam session send "$PLATFORM_AGENT_ID" <session-id> "The plan changed: stop after the tests."
+```
+
+`dam session rename` without a session id names the session you run in; `--clear` drops a title set earlier.
+`dam session send` queues a message from your session into another chat session of yours.
+A running session takes it at its next steer point, and an idle one starts a turn with it.
+Its answer stays there; a message not delivered within an hour comes back to you as a notice.
+Only an agent sends one, and only into its own sessions.
+Your own key lists your sessions but does not use them, so `dam session show` on yourself is refused.
 
 ### Models and harnesses
 

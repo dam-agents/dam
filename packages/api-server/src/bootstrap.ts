@@ -3206,6 +3206,7 @@ export async function bootstrap() {
     sessionPresence,
     wakeAgent: wakeAgentFor,
     artifactLibraryFor,
+    sessionMessages: runtimeDelivery.sessionMessages,
   };
   const onboardingChecklistFor = (owner: string) =>
     createOnboardingChecklist({
@@ -3291,7 +3292,6 @@ export async function bootstrap() {
     caseStudyInspection: caseStudies.inspection,
     carriesInspectorRole: carriesInspectorRole(db, subPseudonymizer),
     spendCalls: spend.agentSpend,
-    sessionMessages: runtimeDelivery.sessionMessages,
     markOnboardingComplete: (agentId: string, owner: string) =>
       createOnboardingMarker({
         agents: harnessAgentsServiceFor(owner),

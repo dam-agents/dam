@@ -29,7 +29,7 @@ below.
 
 Every scheduled session runs on the model `run_model` names and carries the title its
 ONBOARDING step registered; a run renames its session to the worklist's `title`
-(`mcp__platform-outbound__rename_session`, best-effort).
+(`dam session rename "$PLATFORM_AGENT_ID" --title <title>`, best-effort).
 
 ### The pre-flight contract
 

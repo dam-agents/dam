@@ -411,11 +411,13 @@ export const satelliteOutcomeEvent = z.object({
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: a message one of the agent's Sessions sends into
- * another of its Sessions through the send_session_message tool. `from` names
- * the sending Session as the platform resolved it, never as the sender wrote
- * it, so the receiving turn can tell who is talking. A `notice` is the
- * platform telling a sender that its message was not delivered; nothing is
- * sent back when a notice itself fails, so notices never loop.
+ * another of its Sessions with `dam session send`. `from` names the sending
+ * Session with the title and type the platform read for it among the agent's
+ * own Sessions, never as the sender wrote them, and is empty when the sender
+ * named none of them, so the receiving turn can tell who is talking. A
+ * `notice` is the platform telling a sender that its message was not
+ * delivered; nothing is sent back when a notice itself fails, so notices
+ * never loop.
  */
 export const sessionMessageEventPayload = z.object({
   sessionId: z.string().min(1),

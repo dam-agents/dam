@@ -828,7 +828,24 @@ export {
   SECURITY_CHECK_PROBLEM_MAX_LENGTH,
   securityCheckReportInputSchema,
 } from "./modules/security-checks/schemas.js";
-export type { SessionCategory, SessionView } from "./modules/sessions/types.js";
+export type {
+  AgentSessionsListInput,
+  AgentSessionsService,
+  AgentSessionSummary,
+  SessionCategory,
+  SessionMessageQueued,
+  SessionRenameInput,
+  SessionSendMessageInput,
+  SessionView,
+} from "./modules/sessions/types.js";
+export {
+  AGENT_SESSIONS_LIST_DEFAULT,
+  AGENT_SESSIONS_LIST_MAX,
+  SESSION_MESSAGE_MAX_LENGTH,
+  agentSessionsListInputSchema,
+  sessionRenameInputSchema,
+  sessionSendMessageInputSchema,
+} from "./modules/sessions/schemas.js";
 export type { SessionDirectoryService } from "./modules/session-directory/types.js";
 
 export type {

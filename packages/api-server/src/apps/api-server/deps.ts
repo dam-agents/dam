@@ -1,4 +1,5 @@
 import type { FeaturedKitAddress } from "api-server-api";
+import type { SessionMessages } from "../../modules/runtime-delivery/index.js";
 import type { AgentAccess } from "../../modules/agent-keys/index.js";
 import type { CoreV1Api } from "@kubernetes/client-node";
 import type { EnvironmentGate } from "../../modules/environments/index.js";
@@ -191,4 +192,5 @@ export interface ApiServerDeps {
   sessionPresence: SessionPresence;
   wakeAgent: (agentId: string) => Promise<void>;
   artifactLibraryFor: ArtifactLibraryFor;
+  sessionMessages: SessionMessages;
 }

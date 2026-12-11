@@ -1239,7 +1239,6 @@ describe("what a session is told about its mounts", () => {
         isPresent: async () => present,
       },
       satelliteWaitDeadlineMs: 240_000,
-      sessionMessages: {},
       agentSecretRequestsFor: () => ({}),
       egressProposalsFor: () => ({}),
     } as unknown as MountMcpDeps);

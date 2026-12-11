@@ -82,6 +82,7 @@ import {
 } from "../../../modules/chat-forms/index.js";
 import { composeSkillsModule } from "../../../modules/skills/compose.js";
 import { composeFilesModule } from "../../../modules/files/files-service.js";
+import { composeAgentSessions } from "../../../modules/agent-sessions/index.js";
 import {
   damKeyPortOf,
   composeConnectionsForOwner,
@@ -207,6 +208,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     userDirectory,
     wakeAgent,
     artifactLibraryFor,
+    sessionMessages,
   } = boot;
 
   const defaultLimits = {
@@ -217,6 +219,10 @@ export function createApiContextFactory(boot: ApiServerDeps) {
   const isRegisteredAgentId = ownsRegisteredAgent(db, subPseudonymizer);
 
   const agentResource = composeAgentResources({ db, repo: agentsRepo });
+  const agentSessions = composeAgentSessions({
+    namespace: config.namespace,
+    sessionMessages,
+  });
   const egressRulesRepo = createEgressRulesRepository(db);
   const environmentsRepo = createEnvironmentsRepository(db);
   const approvalsRepo = createApprovalsRepository(db);
@@ -842,6 +848,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       sessionPins: sessionPins.forOwner(owner, (agentId) =>
         agentsRepo.isOwnedBy(agentId, owner),
       ),
+      agentSessions,
       files,
       harnessConfig,
       links: config.links,

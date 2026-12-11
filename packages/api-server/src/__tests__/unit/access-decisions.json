@@ -801,6 +801,26 @@
     "Ada, signed in, on an artifact of her own",
     "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
+  "sessionMessages:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ben, signed in, an editor of the Agent",
+    "Ada, signed in, on her Agent that acts as her",
+    "the Agent's platform-issued key, on itself",
+    "the Agent's platform-issued key, on its sub-agent",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ben, signed in, an editor of the Agent, on its Environment",
+    "the Agent's platform-issued key, on its own Environment",
+    "the Agent's platform-issued key, on an Environment of its sub-agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ben, signed in, an editor of the Agent, on its artifact",
+    "the Agent's platform-issued key, on its artifact",
+    "Ada, signed in, on an Environment of her Agent that acts as her",
+    "the platform-issued key of an Agent that acts as its owner, on its own Environment"
+  ],
   "sessions:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",

@@ -108,6 +108,7 @@ export const DAM_KEY_PERMISSIONS: readonly Permission[] = [
   "schedules:manage",
   "schedules:read",
   "securityChecks:manage",
+  "sessionMessages:manage",
   "sessions:manage",
   "sessions:read",
   "skillPublish:manage",
