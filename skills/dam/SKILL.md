@@ -576,6 +576,10 @@ Pass `--mode allow-all`, `--write allow`, or `--tool <name>=allow` for a tool th
 A flag you leave out keeps that part of the agent's scope.
 Through a sign-in an agent reaches one account, given with `--account`; when the app is installed on one account only, you can leave it out.
 
+On the platform's own connection, `dam connection scope <connection> --agent <agent>` shows whether that agent acts as the user or as itself, and as itself which switches of its own key are on.
+`--switch-off <switch>` and `--switch-on <switch>` change the switches named and keep the rest, and `--all-switches-on` turns them all on; reading is always on.
+Only the user, signed in, changes them: when you are an agent refused a call for its scopes, ask your owner.
+
 `dam connection disconnect <sign-in-id>` removes the sign-in or installation, and takes it from every agent that holds it.
 Without `--yes` it names those agents: show the user that list before you pass `--yes`.
 `dam connection reauth <sign-in>` signs in again, which renews the token of every agent that holds it.
