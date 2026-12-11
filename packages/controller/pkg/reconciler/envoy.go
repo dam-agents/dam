@@ -1057,10 +1057,17 @@ func newEnvoyOTelView(instanceName string, cfg *config.Config) envoyOTelView {
 // UNIT_BOUNDARY_DESCRIPTION: the owner's per-agent choices that change what the agent's gateway renders, so each one also moves the gateway's revision and rolls it. The address requirement is not one of them: every gateway adds a Connection's credential only to a request that names that Connection, by its placeholder or its path prefix, so a request that names none goes upstream with the credential it already carries. An Agent's spec still carries the setting, and the guests that read it keep their answer, but the gateway renders the same either way.
 type gatewayChoices struct {
 	WebSearchControl bool
+	// UNIT_BOUNDARY_DESCRIPTION: set for a Restricted Agent. Its gateway then decrypts every host, not only the hosts of its Connections, so the egress check reads each request whole. The Agent's mark never changes, so this never changes for a gateway either.
+	DecryptEveryHost bool
 }
 
-func gatewayChoicesOf(spec *apiv1.AgentSpec) gatewayChoices {
-	return gatewayChoices{WebSearchControl: spec.WebSearchControl}
+// UNIT_BOUNDARY_DESCRIPTION: the annotation the api-server writes on a Restricted Agent when it is made.
+func agentRestricted(agent *apiv1.Agent) bool {
+	return agent.Annotations[apiv1.AnnRestricted] == "true"
+}
+
+func gatewayChoicesOf(agent *apiv1.Agent) gatewayChoices {
+	return gatewayChoices{WebSearchControl: agent.Spec.WebSearchControl, DecryptEveryHost: agentRestricted(agent)}
 }
 
 func (g gatewayChoices) applyTo(chains []envoyHostChain) {
@@ -1072,7 +1079,7 @@ func (g gatewayChoices) applyTo(chains []envoyHostChain) {
 func BuildEnvoyBootstrapConfigMap(instanceName string, cfg *config.Config, ownerRef metav1.OwnerReference, secrets []corev1.Secret, l7Hosts []string, choices gatewayChoices) (*corev1.ConfigMap, error) {
 	chains := chainsFromSecrets(secrets, l7Hosts)
 	choices.applyTo(chains)
-	yaml, err := renderEnvoyBootstrap(instanceName, cfg, chains, true)
+	yaml, err := renderEnvoyBootstrapFor(instanceName, cfg, chains, true, choices)
 	if err != nil {
 		return nil, err
 	}
@@ -1180,6 +1187,9 @@ func envoyGatewayRev(cfg *config.Config, secrets []corev1.Secret, l7Hosts []stri
 	}
 	if choices.WebSearchControl {
 		rev += "\nweb-search-control"
+	}
+	if choices.DecryptEveryHost {
+		rev += "\ndecrypt-every-host"
 	}
 	sum := sha256.Sum256([]byte(rev))
 	return hex.EncodeToString(sum[:8])

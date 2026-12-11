@@ -129,5 +129,9 @@ agentStore:
 # two under one agent, so the limit's own Example starts three machines
 # instead of eleven (sub-agents.feature).
 apiServer:
+  # The acceptance suite's host inside the organization: a Restricted Agent
+  # reaches it without asking, and httpbin.org stays outside.
+  insideHosts:
+    - postman-echo.com
   subAgents:
     maxPerAgent: 2

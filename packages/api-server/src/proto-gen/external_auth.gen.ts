@@ -81,12 +81,24 @@ export interface HttpRequest {
    * the whole body of a model-provider chain's request (pack_as_bytes).
    */
   rawBody: Uint8Array;
+  /**
+   * Sent in place of `headers` by a chain rendered with encode_raw_headers,
+   * which a Restricted Agent's chain is: every header line as the agent sent
+   * it, bytes that are not UTF-8 and repeated names included.
+   */
+  headerMap: HeaderMap | undefined;
   _unknownFields?: { [key: number]: Uint8Array[] } | undefined;
 }
 
 export interface HttpRequest_HeadersEntry {
   key: string;
   value: string;
+  _unknownFields?: { [key: number]: Uint8Array[] } | undefined;
+}
+
+/** envoy/config/core/v3/base.proto, the fields the check reads. */
+export interface HeaderMap {
+  headers: HeaderValue[];
   _unknownFields?: { [key: number]: Uint8Array[] } | undefined;
 }
 
@@ -117,11 +129,13 @@ export interface HttpStatus {
 
 /**
  * envoy/config/core/v3/base.proto. Envoy sets (overwrites) a denied-response
- * header when `append` is unset, so the other fields are left out.
+ * header when `append` is unset, so the other fields are left out. A check
+ * that carries raw headers fills `raw_value` in place of `value`.
  */
 export interface HeaderValue {
   key: string;
   value: string;
+  rawValue: Uint8Array;
   _unknownFields?: { [key: number]: Uint8Array[] } | undefined;
 }
 
@@ -932,6 +946,7 @@ function createBaseHttpRequest(): HttpRequest {
     host: "",
     scheme: "",
     rawBody: new Uint8Array(0),
+    headerMap: undefined,
     _unknownFields: {},
   };
 }
@@ -963,6 +978,9 @@ export const HttpRequest: MessageFns<HttpRequest> = {
     }
     if (message.rawBody.length !== 0) {
       writer.uint32(98).bytes(message.rawBody);
+    }
+    if (message.headerMap !== undefined) {
+      HeaderMap.encode(message.headerMap, writer.uint32(106).fork()).join();
     }
     if (message._unknownFields !== undefined) {
       for (const [key, values] of globalThis.Object.entries(
@@ -1045,6 +1063,14 @@ export const HttpRequest: MessageFns<HttpRequest> = {
             message.rawBody = reader.bytes();
             continue;
           }
+          case 13: {
+            if (tag !== 106) {
+              break;
+            }
+
+            message.headerMap = HeaderMap.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1086,6 +1112,10 @@ export const HttpRequest: MessageFns<HttpRequest> = {
     message.host = object.host ?? "";
     message.scheme = object.scheme ?? "";
     message.rawBody = object.rawBody ?? new Uint8Array(0);
+    message.headerMap =
+      object.headerMap !== undefined && object.headerMap !== null
+        ? HeaderMap.fromPartial(object.headerMap)
+        : undefined;
     return message;
   },
 };
@@ -1182,6 +1212,84 @@ export const HttpRequest_HeadersEntry: MessageFns<HttpRequest_HeadersEntry> = {
     const message = createBaseHttpRequest_HeadersEntry();
     message.key = object.key ?? "";
     message.value = object.value ?? "";
+    return message;
+  },
+};
+
+function createBaseHeaderMap(): HeaderMap {
+  return { headers: [], _unknownFields: {} };
+}
+
+export const HeaderMap: MessageFns<HeaderMap> = {
+  encode(
+    message: HeaderMap,
+    writer: BinaryWriter = new BinaryWriter(),
+  ): BinaryWriter {
+    for (const v of message.headers) {
+      HeaderValue.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message._unknownFields !== undefined) {
+      for (const [key, values] of globalThis.Object.entries(
+        message._unknownFields,
+      )) {
+        const tag = parseInt(key, 10);
+        for (const value of values) {
+          writer.uint32(tag).raw(value);
+        }
+      }
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): HeaderMap {
+    const reader =
+      input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseHeaderMap();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.headers.push(HeaderValue.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        const buf = reader.skip(tag & 7);
+
+        const list = message._unknownFields![tag];
+
+        if (list === undefined) {
+          message._unknownFields![tag] = [buf];
+        } else {
+          list.push(buf);
+        }
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create(base?: DeepPartial<HeaderMap>): HeaderMap {
+    return HeaderMap.fromPartial(base ?? {});
+  },
+  fromPartial(object: DeepPartial<HeaderMap>): HeaderMap {
+    const message = createBaseHeaderMap();
+    message.headers =
+      object.headers?.map((e) => HeaderValue.fromPartial(e)) || [];
     return message;
   },
 };
@@ -1430,7 +1538,12 @@ export const HttpStatus: MessageFns<HttpStatus> = {
 };
 
 function createBaseHeaderValue(): HeaderValue {
-  return { key: "", value: "", _unknownFields: {} };
+  return {
+    key: "",
+    value: "",
+    rawValue: new Uint8Array(0),
+    _unknownFields: {},
+  };
 }
 
 export const HeaderValue: MessageFns<HeaderValue> = {
@@ -1443,6 +1556,9 @@ export const HeaderValue: MessageFns<HeaderValue> = {
     }
     if (message.value !== "") {
       writer.uint32(18).string(message.value);
+    }
+    if (message.rawValue.length !== 0) {
+      writer.uint32(26).bytes(message.rawValue);
     }
     if (message._unknownFields !== undefined) {
       for (const [key, values] of globalThis.Object.entries(
@@ -1487,6 +1603,14 @@ export const HeaderValue: MessageFns<HeaderValue> = {
             message.value = reader.string();
             continue;
           }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.rawValue = reader.bytes();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1514,6 +1638,7 @@ export const HeaderValue: MessageFns<HeaderValue> = {
     const message = createBaseHeaderValue();
     message.key = object.key ?? "";
     message.value = object.value ?? "";
+    message.rawValue = object.rawValue ?? new Uint8Array(0);
     return message;
   },
 };

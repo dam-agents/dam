@@ -1,3 +1,4 @@
+import { shownRequestOf } from "../domain/shown-request.js";
 import { randomUUID } from "node:crypto";
 import { match } from "ts-pattern";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
@@ -45,6 +46,7 @@ export type ExtAuthzDecision =
       readonly basis:
         | "spend"
         | "rule"
+        | "outside"
         | "web-search"
         | "tool-access"
         | "hold-released"
@@ -68,6 +70,10 @@ interface ExtAuthzGateInput {
   /* UNIT_BOUNDARY_DESCRIPTION: set when the request came over a model-provider chain, whose spend meter marks every request, billable or not, so a path spelled to look unbillable is still read for web search. `sessionId` is the Model Router's stamp when the meter kept it. */
   modelCall?: { sessionId: string | null };
   body?: GatewayBody;
+  /* UNIT_BOUNDARY_DESCRIPTION: the request's headers as the gateway sent them, when it decrypted the request. Read only to show a held request of a Restricted Agent to its owner, and never logged. */
+  headers?: Readonly<Record<string, string>>;
+  /* UNIT_BOUNDARY_DESCRIPTION: set by a check that came over a chain which hands over the whole request: every header line as the agent sent it, and the body. Only a Restricted Agent's chain does. `readable` is false when a header value is not text, or when the gateway's address step would read a prefix off the path, so that what a person would be shown is not what the upstream gets. */
+  whole?: { readable: boolean };
   /* UNIT_BOUNDARY_DESCRIPTION: the Connection the gateway's address step says the request names. The gateway removes the marker the agent sent and writes its own, so the agent cannot choose it freely: it can only name a Connection in the request itself. */
   connectionId?: string | null;
   /* UNIT_BOUNDARY_DESCRIPTION: the server name of the request's TLS session, which a chain that checks bodies sends. It names the chain that carries the request, whatever Host header the agent wrote. */
@@ -104,7 +110,11 @@ export interface EgressRuleMatcher {
     tls: boolean,
     method: string,
     path: string,
-  ): Promise<{ verdict: ExtAuthzVerdict; rule: MatchedEgressRule } | null>;
+  ): Promise<{
+    verdict: ExtAuthzVerdict;
+    rule: MatchedEgressRule;
+    outside?: true;
+  } | null>;
 }
 
 export interface ProviderScopes {
@@ -149,6 +159,8 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       spendCall,
       modelCall,
       body,
+      headers,
+      whole,
       connectionId,
       tlsHost,
       signal,
@@ -414,7 +426,48 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         });
         return "allow";
       }
-      if (matched) {
+      /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's request to a host outside its organization, as its owner is shown it. A request the gateway decrypted and sent whole is not refused here: it goes on to wait for the owner, under a key of its whole content. One that cannot be shown whole, or was not decrypted, is refused at once. */
+      const shown = matched?.outside
+        ? shownRequestOf({
+            method,
+            host,
+            port,
+            path,
+            headers,
+            body,
+            decrypted: Boolean(tlsHost) && whole?.readable === true,
+          })
+        : null;
+      if (matched?.outside && shown?.kind !== "whole") {
+        securityLog("warn", "egress.decision", {
+          category: "egress",
+          actor: identity.ownerSub,
+          actorKind: "agent",
+          surface: "ext-authz",
+          agentId: identity.agentId,
+          target: host,
+          decision: "deny",
+          reason:
+            shown?.kind === "too-large"
+              ? "not-shown-whole"
+              : shown?.kind === "stream"
+                ? "outside-stream"
+                : "outside",
+          detail: { method, ...auditPath(path), basis: "outside", via },
+        });
+        return {
+          verdict: "refuse",
+          basis: "outside",
+          response:
+            shown?.kind === "too-large"
+              ? notShownWholeRefusal(host)
+              : shown?.kind === "stream"
+                ? streamRefusal(host)
+                : outsideRefusal(host),
+        };
+      }
+      const contentKey = shown?.kind === "whole" ? shown.key : undefined;
+      if (matched && !matched.outside) {
         if (matched.verdict === "allow" && (await releasedConnectionGone()))
           return unheldConnection();
         securityLog(
@@ -428,7 +481,12 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             agentId: identity.agentId,
             target: host,
             decision: matched.verdict,
-            detail: { method, ...auditPath(path), basis: "rule", via },
+            detail: {
+              method,
+              ...auditPath(path),
+              basis: "rule",
+              via,
+            },
           },
         );
         return matched.verdict === "deny"
@@ -440,7 +498,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           : matched.verdict;
       }
 
-      if (toolCallApproved)
+      if (toolCallApproved && !matched?.outside)
         return (await releasedConnectionGone()) ? unheldConnection() : "allow";
 
       const attendee = identity.agentId;
@@ -449,7 +507,14 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       const usedOnce = await takeAllowOnce(deps, {
         agentId: identity.agentId,
         ownerSub: identity.ownerSub,
-        shape: { type: "ext_authz", host, port: nonDefaultPort, method, path },
+        shape: {
+          type: "ext_authz",
+          host,
+          port: nonDefaultPort,
+          method,
+          path,
+          contentKey,
+        },
       });
       if (usedOnce) {
         if (await unheldAfterWait("allow")) return unheldConnection();
@@ -485,6 +550,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         port: nonDefaultPort,
         method,
         path,
+        contentKey,
       });
       const pendingId = existing?.id ?? randomUUID();
       let expiresAt = existing?.expiresAt ?? new Date(Date.now() + holdMs);
@@ -506,6 +572,9 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
               ? { viaEnvironment: identity.environment }
               : {}),
             ...(routed.refusedIn ? { refusedIn: routed.refusedIn } : {}),
+            ...(shown?.kind === "whole"
+              ? { contentKey: shown.key, content: shown.content }
+              : {}),
           },
           expiresAt,
           ownerRoute: routed.route,
@@ -725,6 +794,39 @@ function releasedRefusal(host: string): DeniedResponse {
       [PLATFORM_REFUSAL_HEADER]: "egress",
     },
     body: `The wait for the owner's answer about ${host} was ended in Slack, so the egress gateway did not send this request. The request was not denied: it still waits for the agent's owner, and the person who asked can ask again once the owner allows it.`,
+  };
+}
+
+function streamRefusal(host: string): DeniedResponse {
+  return {
+    status: 403,
+    headers: {
+      "content-type": "text/plain",
+      [PLATFORM_REFUSAL_HEADER]: "egress",
+    },
+    body: `Blocked by the egress gateway, not the upstream: this agent is restricted, and ${host} is outside its organization. Its owner approves a request to such a host by reading all of it, and this request asks to change the connection's protocol (an upgrade, such as a WebSocket), so what would follow it cannot be shown. It was not sent.`,
+  };
+}
+
+function notShownWholeRefusal(host: string): DeniedResponse {
+  return {
+    status: 403,
+    headers: {
+      "content-type": "text/plain",
+      [PLATFORM_REFUSAL_HEADER]: "egress",
+    },
+    body: `Blocked by the egress gateway, not the upstream: this agent is restricted, and ${host} is outside its organization. Its owner approves such a request by reading all of it, and this request's body is 64 KiB or more, so it cannot be shown whole. It was not sent. Send less in one request.`,
+  };
+}
+
+function outsideRefusal(host: string): DeniedResponse {
+  return {
+    status: 403,
+    headers: {
+      "content-type": "text/plain",
+      [PLATFORM_REFUSAL_HEADER]: "egress",
+    },
+    body: `Blocked by the egress gateway, not the upstream: this agent is restricted, and ${host} is outside its organization. Its owner approves a request to such a host one at a time, by reading it, and this request could not be read. It was not sent.`,
   };
 }
 

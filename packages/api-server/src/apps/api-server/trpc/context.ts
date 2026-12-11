@@ -171,6 +171,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     presetSeeder,
     platformAccess,
     trustedHosts,
+    insideHosts,
     agentCleanupHooks,
     environmentsFor,
     secretStore,
@@ -545,6 +546,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       l7Hosts,
       presetSeeder,
       trustedHosts,
+      insideHosts,
       platformAccess,
     });
     const { service: approvals } = composeApprovalsService({

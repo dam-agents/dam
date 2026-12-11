@@ -58,6 +58,7 @@ const agent = (id: string): AgentResource => ({
   parent: null,
   editors: [],
   actsAsOwner: false,
+  restricted: false,
 });
 
 describe("the caller a sign-in proves", () => {

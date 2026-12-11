@@ -3,9 +3,11 @@
  * A permission names one thing and one of two verbs, `read` or `manage`;
  * managing a thing includes reading that same thing, and no permission
  * includes another. A permission marked `signedInOnly` is used only by a
- * person signed in: no API key ever holds it. Nothing else names a right.
+ * person signed in: no API key ever holds it. A permission marked `opens`
+ * gives an Agent more to reach than it is made with, so no role holds it on
+ * a Restricted Agent. Nothing else names a right.
  */
-type PermissionRow = { about: string; signedInOnly?: true };
+type PermissionRow = { about: string; signedInOnly?: true; opens?: true };
 
 type PermissionName = `${string}:${"read" | "manage"}`;
 
@@ -80,7 +82,15 @@ export const PERMISSIONS = permissionTable({
       "leave an Agent's Editor List: an editor removes their own place on it",
     signedInOnly: true,
   },
-  "egressRules:manage": { about: "the hosts an Agent may reach" },
+  "egressAllowances:manage": {
+    about:
+      "what an Agent reaches without asking: an allow rule, a preset, a remembered answer to an approval, and web searches that do not wait",
+    opens: true,
+  },
+  "egressRules:manage": {
+    about:
+      "the hosts an Agent may not reach, and taking back what it was allowed",
+  },
   "egressRules:read": { about: "the hosts an Agent may reach" },
   "envVars:manage": { about: "an Agent's environment variables" },
   "appAddresses:read": {

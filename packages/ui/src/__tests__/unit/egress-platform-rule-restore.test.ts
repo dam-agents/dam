@@ -22,6 +22,10 @@ vi.mock("../../modules/egress-rules/api/queries.js", () => ({
   }),
   useCurrentPreset: () => ({ data: "none" }),
   usePlatformRule: () => ({ data: state.platform }),
+  useInsideHosts: () => ({ data: [] }),
+}));
+vi.mock("../../modules/agents/api/queries.js", () => ({
+  useAgent: () => null,
 }));
 vi.mock("../../modules/egress-rules/api/mutations.js", () => ({
   useApplyEgressPreset: () => ({ mutate: vi.fn(), isPending: false }),

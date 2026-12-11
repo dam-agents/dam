@@ -1219,6 +1219,7 @@ export function createSlackOwnerRequests(deps: {
       const view = await deps.ports.view(approvalId);
       if (!view || view.status !== "pending" || !view.route)
         return { placed: 0 };
+      if (view.readOnWeb) return { placed: 0 };
       const route: OwnerCardKind =
         view.route === "background" && view.kind === "mcp_tool_call"
           ? "call"

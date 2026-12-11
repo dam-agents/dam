@@ -3,10 +3,20 @@ import { createBdd } from "playwright-bdd";
 
 import { requestOf, ruleOf } from "../egress.js";
 import { test } from "../fixtures.js";
+import { attempt } from "../keys.js";
 import type { Persona } from "../people.js";
 import type { World } from "../world.js";
 
 const { Given, When, Then } = createBdd(test);
+
+/** UNIT_BOUNDARY_DESCRIPTION: reads "X-Note: hello" as a header's name and value. */
+function headerOf(text: string): { name: string; value: string } {
+  const colon = text.indexOf(":");
+  return {
+    name: text.slice(0, colon).trim(),
+    value: text.slice(colon + 1).trim(),
+  };
+}
 
 function heldAgent(world: World): string {
   const [agent] = world.held.keys();
@@ -64,6 +74,17 @@ Given(
 );
 
 Given(
+  "{string} is waiting for {word}'s verdict on a post of {string} to {string}",
+  async (
+    { setup },
+    agent: string,
+    _persona: Persona,
+    body: string,
+    url: string,
+  ) => setup.hold(agent, url, 1, { method: "POST", body }),
+);
+
+Given(
   "{string} has requested {string} twice, waiting for {word}'s verdict",
   async ({ setup }, agent: string, url: string, _persona: Persona) =>
     setup.hold(agent, url, 2),
@@ -72,21 +93,65 @@ Given(
 When(
   "{word} allows {string} requests to {string} for {string}",
   async (
-    { driver, person },
+    { driver, person, world },
     persona: Persona,
     method: string,
     pattern: string,
     agent: string,
   ) => {
     const { host, pathPattern } = ruleOf(pattern);
-    await driver.egress.allow(
-      await person(persona),
-      agent,
-      method,
-      host,
-      pathPattern,
+    const owner = await person(persona);
+    world.outcome = await attempt(() =>
+      driver.egress.allow(owner, agent, method, host, pathPattern),
+    );
+    // UNIT_BOUNDARY_DESCRIPTION: a refusal for lack of a permission is an answer an example may be about, so it is kept for a Then step; any other refusal is a failure of the step.
+    if (world.outcome.refused && world.outcome.refused !== "FORBIDDEN")
+      throw new Error(world.outcome.message);
+  },
+);
+
+When(
+  "{word} turns web search control off for {string}",
+  async ({ person, world }, persona: Persona, agent: string) => {
+    const owner = await person(persona);
+    world.outcome = await attempt(() =>
+      owner.api.agents.setWebSearchControl.mutate({
+        id: world.agent(agent).id,
+        webSearchControl: false,
+      }),
     );
   },
+);
+
+When(
+  "{word} asks {string} to post {string} to {string} with the header {string}",
+  async (
+    { setup },
+    _persona: Persona,
+    agent: string,
+    body: string,
+    url: string,
+    header: string,
+  ) => {
+    const { name, value } = headerOf(header);
+    await setup.hold(agent, url, 1, {
+      method: "POST",
+      headers: { [name]: value },
+      body,
+    });
+  },
+);
+
+When(
+  "{word} asks {string} to post {int} KiB of text to {string}",
+  async (
+    { setup },
+    _persona: Persona,
+    agent: string,
+    kib: number,
+    url: string,
+  ) =>
+    setup.fetch(agent, url, { method: "POST", body: "a".repeat(kib * 1024) }),
 );
 
 When(
@@ -203,6 +268,45 @@ Then(
       agent,
       requestOf(request),
     ),
+);
+
+Then(
+  "that approval shows the header {string} and the body {string}",
+  async ({ driver, person, world }, header: string, body: string) => {
+    const agent = heldAgent(world);
+    const held = world.held.get(agent)!;
+    await driver.egress.expectContent(
+      await person(world.agent(agent).owner),
+      agent,
+      requestOf(`POST ${held.url}`),
+      headerOf(header),
+      body,
+    );
+  },
+);
+
+Then(
+  "{word} sees that {string} was refused, because the request is too large to show",
+  async ({ world }, _persona: Persona, agent: string) => {
+    const got = world.fetched.get(agent);
+    expect(got, `${agent} made no request`).toBeDefined();
+    expect(got!.status).toBe(403);
+    expect(got!.body).toContain("cannot be shown whole");
+  },
+);
+
+Then(
+  "{word} is refused, because {string} is restricted",
+  async ({ person, world }, persona: Persona, agent: string) => {
+    expect(world.outcome?.refused, "the call was not refused").toBe(
+      "FORBIDDEN",
+    );
+    const owner = await person(persona);
+    expect(
+      (await owner.api.agents.get.query({ id: world.agent(agent).id }))
+        .restricted,
+    ).toBe(true);
+  },
 );
 
 Then(

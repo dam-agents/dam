@@ -1718,6 +1718,24 @@ apiServer:
   networkPolicy:
     enabled: true
 
+  # Hosts inside the organization. A Restricted Agent reaches these without
+  # asking, and no other host unless a Connection of its own gives it. An entry
+  # is a host name or a `*.parent` wildcard; a bare `*` is refused, since it
+  # would make every host inside. Unlike trustedHosts the list is not copied
+  # to an agent: the api-server reads it at start, so a change reaches every
+  # Restricted Agent with the next rollout. Empty by default: a Restricted
+  # Agent then reaches only its Connections.
+  insideHosts: []
+
+  # The CA certificate the api-server signs a Restricted Agent's gateway
+  # certificates with, issued by the gateway CA (controller.envoyMitm).
+  # cert-manager renews it with a new key; the api-server reads the renewed
+  # files without a restart. A gateway leaf lives two days, so renewBefore
+  # must stay above that.
+  gatewayIntermediate:
+    duration: 2160h # 90d
+    renewBefore: 720h # 30d
+
   # -- Hosts seeded into the `trusted` egress preset.
   # Each entry becomes an active `(agent, host, *, *, allow, source=preset:trusted)`
   # row when an agent is created with `egressPreset: trusted`. Values are

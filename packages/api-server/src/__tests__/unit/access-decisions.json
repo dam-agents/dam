@@ -334,6 +334,17 @@
     "Ben, signed in, an editor of the Agent, on its artifact",
     "Ada, signed in, on an Environment of her Agent that acts as her"
   ],
+  "egressAllowances:manage": [
+    "Ada, signed in, on her Agent",
+    "Ada's key with every scope a key may hold, on her Agent",
+    "Ada, signed in, on her Agent that acts as her",
+    "Ada, signed in, on her account",
+    "Ada's key with every scope a key may hold, on her account",
+    "Ada, signed in, on an Environment of her Agent",
+    "Ada, signed in, on an artifact of her Agent",
+    "Ada, signed in, on an artifact of her own",
+    "Ada, signed in, on an Environment of her Agent that acts as her"
+  ],
   "egressRules:manage": [
     "Ada, signed in, on her Agent",
     "Ada's key with every scope a key may hold, on her Agent",

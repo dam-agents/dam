@@ -5,6 +5,10 @@ reads it once at boot and uses it as seed data for the `trusted` egress preset
 when creating agents. Rules seeded with `source=preset:trusted` are owned by
 the agent like any other rule — editing the list here does not retroactively
 modify existing agents (intentional; mirrors a one-shot grant).
+
+The same ConfigMap carries the hosts inside the organization, mounted at
+/etc/platform/inside-hosts. That list is read at boot and never copied to an
+agent, so it speaks for every Restricted Agent.
 */}}
 apiVersion: v1
 kind: ConfigMap
@@ -17,5 +21,10 @@ metadata:
 data:
   trusted-hosts: |
     {{- range .Values.apiServer.trustedHosts }}
+    {{ . }}
+    {{- end }}
+  inside-hosts: |
+    {{- range .Values.apiServer.insideHosts }}
+    {{- if eq . "*" }}{{ fail "apiServer.insideHosts: \"*\" would make every host inside the organization" }}{{ end }}
     {{ . }}
     {{- end }}

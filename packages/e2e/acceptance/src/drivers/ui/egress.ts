@@ -154,6 +154,17 @@ export function uiEgress(world: World, pages: Pages): EgressDriver {
           .filter({ hasText: named(request) }),
       ).toBeVisible({ timeout: 30_000 });
     },
+    async expectContent(person, _agentName, request, header, body) {
+      const page = await pages.of(person);
+      const content = (await approvalCards(page))
+        .filter({ hasText: named(request) })
+        .getByTestId("egress-request-content");
+      await expect(content).toContainText(
+        `${header.name.toLowerCase()}: ${header.value}`,
+        { timeout: 30_000 },
+      );
+      await expect(content).toContainText(body);
+    },
     async answerOnceInChat(person, agentName) {
       const page = await pages.of(person);
       await openChat(person, agentName);

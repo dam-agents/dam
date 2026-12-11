@@ -24,6 +24,7 @@ export function environmentResourceFor(
       parent: null,
       editors: opts.editors ?? [],
       actsAsOwner: false,
+      restricted: false,
     }),
     members: {
       ofAgent: none,

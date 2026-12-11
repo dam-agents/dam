@@ -409,7 +409,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 	}
 	timer.mark("credentials")
 
-	bootstrapCM, err := BuildEnvoyBootstrapConfigMap(name, r.config, ownerRef, credentialSecrets, agentSpec.L7Hosts, gatewayChoicesOf(agentSpec))
+	bootstrapCM, err := BuildEnvoyBootstrapConfigMap(name, r.config, ownerRef, credentialSecrets, agentSpec.L7Hosts, gatewayChoicesOf(agent))
 	if err != nil {
 		return r.setError(ctx, name, fmt.Sprintf("rendering envoy bootstrap: %v", err))
 	}
@@ -578,7 +578,7 @@ func (r *AgentReconciler) Reconcile(ctx context.Context, agent *apiv1.Agent) (er
 			running = !holds
 		}
 		machineGatewayIP := gatewayIP
-		gatewaySS := BuildGatewayStatefulSet(name, owner, !running, machineGatewayIP, r.config, ownerRef, credentialSecrets, agentSpec.L7Hosts, gatewayChoicesOf(agentSpec))
+		gatewaySS := BuildGatewayStatefulSet(name, owner, !running, machineGatewayIP, r.config, ownerRef, credentialSecrets, agentSpec.L7Hosts, gatewayChoicesOf(agent))
 		stampRollRev(gatewaySS, rollRev)
 		stampBootstrapRev(gatewaySS, bootstrapCM)
 		err := r.applyStatefulSet(ctx, gatewaySS, running)

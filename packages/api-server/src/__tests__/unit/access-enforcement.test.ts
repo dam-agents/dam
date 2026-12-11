@@ -34,6 +34,7 @@ const agent = (
   parent: null,
   editors,
   actsAsOwner: false,
+  restricted: false,
 });
 
 const AGENTS = new Map(
@@ -42,6 +43,7 @@ const AGENTS = new Map(
     agent("scratch", "ada"),
     agent("kims", "kim"),
     agent("kims-shared", "kim", ["ben@example.test"]),
+    { ...agent("vault", "ada"), restricted: true },
   ].map((a) => [a.id, a]),
 );
 const SCHEDULES = new Map([
@@ -109,6 +111,32 @@ const refusal = (promise: Promise<unknown>) =>
 beforeEach(() => securityLog.mockClear());
 
 describe("what the enforcement point lets a request reach", () => {
+  // TEST_SCENARIO: a call that needs the opening permission is refused at the enforcement point on a Restricted Agent, for its owner too, as FORBIDDEN with a sentence that says why. A call that only takes away passes there, and the opening call passes on an Agent that is not restricted.
+  it("refuses an opening call on a Restricted Agent and no other", async () => {
+    await expect(
+      decide(
+        signedIn("ada"),
+        "egressAllowances:manage",
+        onAgent("vault"),
+        mutation,
+      ),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("restricted"),
+    });
+    await expect(
+      decide(signedIn("ada"), "egressRules:manage", onAgent("vault"), mutation),
+    ).resolves.toMatchObject({ actor: person("ada") });
+    await expect(
+      decide(
+        signedIn("ada"),
+        "egressAllowances:manage",
+        onAgent("triage"),
+        mutation,
+      ),
+    ).resolves.toMatchObject({ actor: person("ada") });
+  });
+
   // TEST_SCENARIO: the owner signed in, on their own Agent, reaches every Agent of their account, as the owner role on the account does.
   it("gives the owner every Agent of the account the Agent is in", async () => {
     await expect(

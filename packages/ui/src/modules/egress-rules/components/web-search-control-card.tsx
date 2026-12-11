@@ -36,6 +36,7 @@ export function WebSearchControlCard({ agent }: { agent: AgentView }) {
     refetch: reloadState,
   } = useWebSearchState(agent.id);
   const editable = holds(agent.access, "egressRules:manage");
+  const opens = holds(agent.access, "egressAllowances:manage");
   const on =
     (setControl.isPending
       ? setControl.variables.webSearchControl
@@ -92,12 +93,22 @@ export function WebSearchControlCard({ agent }: { agent: AgentView }) {
           <Switch
             className="mt-0.5"
             checked={on}
-            disabled={!editable || setControl.isPending || ruleUnknown}
+            disabled={
+              !editable || (on && !opens) || setControl.isPending || ruleUnknown
+            }
             onCheckedChange={(next) => void toggle(next)}
             label="Web search control"
           />
         }
       />
+      {on && agent.restricted && (
+        <p
+          className="text-sm text-muted-foreground"
+          data-testid="web-search-control-always-on"
+        >
+          Always on for a restricted agent.
+        </p>
+      )}
       {ruleUnknown && (
         <p className="text-sm text-muted-foreground">
           {stateLoading
@@ -139,7 +150,9 @@ export function WebSearchControlCard({ agent }: { agent: AgentView }) {
                   });
               }}
             >
-              {WEB_SEARCH_RULE_CHOICES.map((c) => (
+              {WEB_SEARCH_RULE_CHOICES.filter(
+                (c) => opens || verdictOfChoice(c.value) !== "allow",
+              ).map((c) => (
                 <option key={c.value} value={c.value}>
                   {c.label}
                 </option>

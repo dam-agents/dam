@@ -1,6 +1,6 @@
 # Access
 
-Last verified: 2026-12-11
+Last verified: 2026-12-10
 
 Access decides who may do what on the platform, in the words of Google Cloud IAM.
 A **principal** proves itself with a **credential** and asks for one **permission** on one **resource**.

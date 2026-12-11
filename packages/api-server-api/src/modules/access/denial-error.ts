@@ -20,6 +20,8 @@ export function denialError(denial: Denial): TRPCError {
 
   function sentence(): string {
     switch (reason) {
+      case "restricted":
+        return `This agent is restricted: nobody holds "${permission}" on it.`;
       case "signedInOnly":
         return `Only a person signed in may use "${permission}".`;
       case "scopeLacks":

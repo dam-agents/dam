@@ -31,6 +31,7 @@ type agentRow struct {
 	NestedVirtualization  bool
 	RequireConnectionAddr bool
 	WebSearchControl      bool
+	Restricted            bool
 	CPULimit              string
 	MemoryLimit           string
 	DiskSize              *string
@@ -84,6 +85,9 @@ func hydrate(namespace string, row agentRow, children agentChildren) *unstructur
 	if row.ReclaimedAt != nil && row.ReclaimedActivityTok != nil &&
 		row.LastActivityToken != nil && *row.ReclaimedActivityTok == *row.LastActivityToken {
 		putTime(annotations, apiv1.AnnReclaimedAt, row.ReclaimedAt)
+	}
+	if row.Restricted {
+		annotations[apiv1.AnnRestricted] = "true"
 	}
 	if row.RollRev != "" {
 		annotations[apiv1.AnnRollRev] = row.RollRev

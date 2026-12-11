@@ -22,6 +22,7 @@ export interface EgressRulesRepository {
     tls: boolean,
     method: string,
     path: string,
+    only?: "restricted",
   ): Promise<EgressRuleRow | null>;
   listUserRulesForHost(agentId: string, host: string): Promise<EgressRuleRow[]>;
   listConnectionDerivedForAgent(agentId: string): Promise<EgressRuleRow[]>;
@@ -162,7 +163,7 @@ export function createEgressRulesRepository(
       return rows.length ? toRow(rows[0] as RawRule) : null;
     },
 
-    async findMatch(agentId, requestHost, port, tls, method, path) {
+    async findMatch(agentId, requestHost, port, tls, method, path, only) {
       const host = canonicalEgressHost(requestHost);
       const candidates = sql.join(
         hostMatchCandidates(host).map((h) => sql`${h}`),
@@ -171,6 +172,10 @@ export function createEgressRulesRepository(
       const pathMatches = denyIgnoresPathCase(host)
         ? sql`(${path} LIKE ${likePathPattern} OR (verdict = 'deny' AND ${path} ILIKE ${likePathPattern}))`
         : sql`${path} LIKE ${likePathPattern}`;
+      const speaks =
+        only === "restricted"
+          ? sql`AND (verdict = 'deny' OR source LIKE 'connection:%' OR source = ${PLATFORM_ENVIRONMENTS_SOURCE})`
+          : sql``;
       const rows = await db.execute<RawRule>(sql`
         SELECT id, agent_id AS "agentId", host, port, method, path_pattern AS "pathPattern",
                verdict, decided_by AS "decidedBy", decided_at AS "decidedAt", status, source
@@ -180,6 +185,7 @@ export function createEgressRulesRepository(
           AND status = 'active'
           AND (method = ${method} OR method = '*')
           AND ${pathMatches}
+          ${speaks}
         ORDER BY
           CASE WHEN lower(host) = ${host} THEN 0 WHEN host = '*' THEN 2 ELSE 1 END,
           CASE WHEN method = '*' THEN 1 ELSE 0 END,

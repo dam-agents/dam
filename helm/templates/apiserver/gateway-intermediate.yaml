@@ -1,0 +1,32 @@
+{{/*
+The gateway intermediate: a CA certificate under the install's gateway CA, held
+by the api-server. From it the api-server signs the serving certificate a
+Restricted Agent's gateway asks for per host name, since that gateway decrypts
+hosts that no Connection names and so cannot have its leaves made ahead of time.
+The sandbox trusts the gateway CA itself, so the gateway presents each leaf with
+this intermediate after it. Kept short-lived and rotated with its key: the key
+sits in a pod, unlike the gateway CA's.
+*/}}
+{{- $mitm := .Values.controller.envoyMitm }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "platform.fullname" . }}-gateway-intermediate
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apiserver
+spec:
+  isCA: true
+  commonName: platform gateway intermediate
+  secretName: {{ include "platform.fullname" . }}-gateway-intermediate
+  duration: {{ .Values.apiServer.gatewayIntermediate.duration }}
+  renewBefore: {{ .Values.apiServer.gatewayIntermediate.renewBefore }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    encoding: PKCS8
+    rotationPolicy: Always
+  issuerRef:
+    name: {{ $mitm.caIssuerName }}
+    kind: ClusterIssuer

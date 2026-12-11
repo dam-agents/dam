@@ -64,6 +64,7 @@ export interface ApprovalsRepository {
     port: number | undefined;
     method: string;
     path: string;
+    contentKey?: string | undefined;
   }): Promise<PendingApprovalRow | null>;
   findActivePendingWebSearch(input: {
     agentId: string;
@@ -181,6 +182,7 @@ export type AllowOnceShape =
       port: number | undefined;
       method: string;
       path: string;
+      contentKey?: string | undefined;
     }
   | { type: "web_search" | "mcp_tool_call"; key: string };
 
@@ -214,7 +216,7 @@ function toPendingRow(r: ApprovalRecord): PendingApprovalRow {
   };
 }
 
-const payloadLeavingPending = sql`CASE WHEN ${pendingApprovals.type} = 'mcp_tool_call' THEN ${pendingApprovals.payload} - 'arguments' WHEN ${pendingApprovals.type} = 'slack_post' THEN ${pendingApprovals.payload} - 'text' ELSE ${pendingApprovals.payload} END`;
+const payloadLeavingPending = sql`CASE WHEN ${pendingApprovals.type} = 'mcp_tool_call' THEN ${pendingApprovals.payload} - 'arguments' WHEN ${pendingApprovals.type} = 'slack_post' THEN ${pendingApprovals.payload} - 'text' WHEN ${pendingApprovals.type} = 'ext_authz' THEN ${pendingApprovals.payload} - 'content' ELSE ${pendingApprovals.payload} END`;
 
 function sameShape(shape: AllowOnceShape) {
   if (shape.type !== "ext_authz")
@@ -228,6 +230,7 @@ function sameShape(shape: AllowOnceShape) {
     sql`${pendingApprovals.payload}->>'port' IS NOT DISTINCT FROM ${shape.port === undefined ? null : String(shape.port)}`,
     sql`${pendingApprovals.payload}->>'method' = ${shape.method}`,
     sql`${pendingApprovals.payload}->>'path' = ${shape.path}`,
+    sql`${pendingApprovals.payload}->>'contentKey' IS NOT DISTINCT FROM ${shape.contentKey ?? null}`,
   );
 }
 
@@ -338,10 +341,17 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
       return rows[0] ? toPendingRow(rows[0]) : null;
     },
 
-    findActivePendingExtAuthz({ agentId, host, port, method, path }) {
+    findActivePendingExtAuthz({
+      agentId,
+      host,
+      port,
+      method,
+      path,
+      contentKey,
+    }) {
       return findNewestPending(
         agentId,
-        sameShape({ type: "ext_authz", host, port, method, path }),
+        sameShape({ type: "ext_authz", host, port, method, path, contentKey }),
       );
     },
 

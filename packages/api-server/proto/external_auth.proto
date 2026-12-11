@@ -65,6 +65,15 @@ message HttpRequest {
   // Sent only by a gateway rendered with web search control, which buffers
   // the whole body of a model-provider chain's request (pack_as_bytes).
   bytes raw_body = 12;
+  // Sent in place of `headers` by a chain rendered with encode_raw_headers,
+  // which a Restricted Agent's chain is: every header line as the agent sent
+  // it, bytes that are not UTF-8 and repeated names included.
+  HeaderMap header_map = 13;
+}
+
+// envoy/config/core/v3/base.proto, the fields the check reads.
+message HeaderMap {
+  repeated HeaderValue headers = 1;
 }
 
 // Populated for L4 ext_authz when the listener has a TLS inspector — that's
@@ -86,10 +95,12 @@ message HttpStatus {
 }
 
 // envoy/config/core/v3/base.proto. Envoy sets (overwrites) a denied-response
-// header when `append` is unset, so the other fields are left out.
+// header when `append` is unset, so the other fields are left out. A check
+// that carries raw headers fills `raw_value` in place of `value`.
 message HeaderValue {
   string key = 1;
   string value = 2;
+  bytes raw_value = 3;
 }
 
 message HeaderValueOption {

@@ -10,6 +10,7 @@ import { OwnerConnectionsNote } from "../../agents/components/owner-connections-
 import { useApprovalsForAgent } from "../../approvals/api/queries.js";
 import { ApprovalActionsMenu } from "../../approvals/components/approval-actions-menu.js";
 import { ApprovalDetailText } from "../../approvals/components/approval-detail-text.js";
+import { EgressRequestContent } from "../../approvals/components/egress-request-content.js";
 import {
   type ToolCallAnswer,
   ToolCallAnswered,
@@ -146,6 +147,7 @@ function EgressApprovalCard({
           {reason}
         </p>
       )}
+      <EgressRequestContent approval={approval} className="pl-4" />
       <OwnerConnectionsNote agentId={approval.agentId} className="pl-4" />
       <div className="flex flex-wrap items-center gap-2">
         <ApprovalActionsMenu

@@ -86,7 +86,7 @@ func TestWebSearchControl_TogglingRollsTheGateway(t *testing.T) {
 
 // TEST_SCENARIO: the Agent spec is the one source of the web-search choice, for an agent's own gateway and for its listener on an owner gateway alike.
 func TestWebSearchControl_ComesFromTheAgentSpec(t *testing.T) {
-	choices := gatewayChoicesOf(&apiv1.AgentSpec{WebSearchControl: true})
+	choices := gatewayChoicesOf(&apiv1.Agent{Spec: apiv1.AgentSpec{WebSearchControl: true}})
 	assert.Equal(t, gatewayChoices{WebSearchControl: true}, choices)
 
 	chains := chainsFromSecrets([]corev1.Secret{providerSecret(t)}, nil)

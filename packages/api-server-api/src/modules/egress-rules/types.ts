@@ -75,6 +75,7 @@ export interface EgressRulesService {
   get(id: string): Promise<EgressRuleView>;
   currentPreset(agentId: string): Promise<EgressPreset>;
   trustedHosts(): Promise<readonly string[]>;
+  insideHosts(): Promise<readonly string[]>;
   create(input: EgressRuleCreateInput): Promise<EgressRuleView>;
   update(input: EgressRuleUpdateInput): Promise<EgressRuleView>;
   revoke(id: string): Promise<void>;
