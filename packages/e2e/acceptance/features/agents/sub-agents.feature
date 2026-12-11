@@ -140,7 +140,13 @@ Feature: An agent's sub-agents
       When Ada sends "Ask builder" to "tester"
       Then the platform refuses "tester"
 
-  Rule: A parent enters its sub-agent, and a sub-agent never enters its parent
+    Example: builder cannot hand work to itself
+      Given Ada has a running agent called "builder"
+      And "builder" asks "builder" to "Deploy" on the platform when it answers
+      When Ada sends "Ask yourself" to "builder"
+      Then the platform refuses "builder"
+
+  Rule: A parent enters its sub-agent, and an agent never enters itself or its parent
 
     Example: builder writes a note in tester
       Given Ada has a running agent called "builder" with a running sub-agent called "tester"
@@ -153,6 +159,13 @@ Feature: An agent's sub-agents
       And "tester" writes "hello" to "note.txt" in "builder" on the platform when it answers
       When Ada sends "Leave builder a note" to "tester"
       Then the platform refuses "tester"
+      And "builder" has no file "note.txt"
+
+    Example: builder cannot enter itself
+      Given Ada has a running agent called "builder"
+      And "builder" writes "hello" to "note.txt" in "builder" on the platform when it answers
+      When Ada sends "Leave yourself a note" to "builder"
+      Then the platform refuses "builder"
       And "builder" has no file "note.txt"
 
   Rule: A parent puts its sub-agent to sleep, wakes it and restarts it

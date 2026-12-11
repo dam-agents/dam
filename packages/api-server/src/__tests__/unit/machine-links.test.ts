@@ -200,6 +200,18 @@ describe("who gets a link ticket", () => {
     expect(machineLinks.ticket).not.toHaveBeenCalled();
   });
 
+  // TEST_SCENARIO: an Agent gets no ticket into its own machine, a parent and a sub-agent alike: it sees itself, so it is told no, and no ticket is signed.
+  it.each([
+    ["a parent", PARENT],
+    ["a sub-agent", CHILD],
+  ])("refuses %s a ticket into itself", async (_name, self) => {
+    const { api, machineLinks } = setup(platformKey(self));
+    await expect(api.agents.linkTicket({ id: self })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(machineLinks.ticket).not.toHaveBeenCalled();
+  });
+
   // TEST_SCENARIO: an Agent's key that does not hold `terminal:manage` on its sub-agents gets no ticket, though the Agent is the parent.
   it("refuses a parent whose key does not hold the machine on its sub-agents", async () => {
     const narrow = agentKeyCaller(PARENT, ["agents:read"], {

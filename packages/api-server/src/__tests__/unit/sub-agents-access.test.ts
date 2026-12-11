@@ -211,6 +211,23 @@ describe("what a parent drives in its sub-agent", () => {
       expect(await answer(builder, p, on("probe")), p).not.toBe("allowed");
     }
   });
+
+  // TEST_SCENARIO: an Agent never gives itself prompts or enters its own machine, as a parent does its sub-agent, so it never answers its own approvals. A parent and a sub-agent alike are told no, since each sees itself; a key whose list on itself names both is refused too, because the role on itself does not include them.
+  it("is never the Agent itself", async () => {
+    const naming = agentKeyCaller(
+      "builder",
+      ["sessions:manage", "terminal:manage"],
+      {
+        subAgents: PLATFORM_AGENT_KEY_SCOPES.subAgents,
+        ownerSub: "ada",
+      },
+    );
+    for (const p of ["sessions:manage", "terminal:manage"] as const) {
+      expect(await answer(builder, p, on("builder")), p).toBe("FORBIDDEN");
+      expect(await answer(tester, p, on("tester")), p).toBe("FORBIDDEN");
+      expect(await answer(naming, p, on("builder")), p).toBe("FORBIDDEN");
+    }
+  });
 });
 
 describe("what a call across Agents reaches for an Agent", () => {

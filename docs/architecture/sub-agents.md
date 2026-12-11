@@ -39,6 +39,9 @@ Everything inside a sub-agent is decided on the sub-agent, through `parentAgent`
 A sub-agent holds nothing its parent does not, so none of this reaches more than the parent holds.
 What the owner grants a sub-agent beyond that, its parent reaches too.
 What binds a parent there is what the platform enforces outside the machine: network rules and their approvals, Connections, spend and every platform call.
+A prompt a parent sends names the parent as its Sender, by its name ([agent editors](agent-editors.md#who-did-what)).
+No Agent prompts itself or enters its own machine, since the `agent` role includes neither `sessions:manage` nor `terminal:manage`.
+So no Agent answers its own tool approvals.
 Disabling and enabling an Agent is `availability:manage`, which no role of an Agent includes, so no parent enables a sub-agent a person disabled ([agent-disable](agent-disable.md)).
 
 A sub-agent's [tool approval](tool-approval.md) is kept inside its machine.
@@ -59,7 +62,6 @@ A person's credential gets no ticket: a person has no machine.
 A ticket names the dialing machine, the target and the key it was decided with.
 The api-server takes the first and the last from the caller it authenticated, never from the request.
 The ticket is signed with the runner's **ticket key**, which only the api-server and that runner hold.
-The key is derived from the runner's token, and the controller writes it into the runner's Secret.
 It signs tickets, lists the open links and closes them; it creates, changes and deletes no machine.
 
 The runner accepts a ticket once, within half a minute, and only from the machine it names.
@@ -107,13 +109,11 @@ An Agent holds at most as many sub-agents as the install allows, ten by default,
 The limit is counted in the same transaction as the parent record, so many creates at once cannot pass it.
 A sub-agent pays as its parent: its calls count against its parent's [spend limits](spend-limits.md).
 It also takes limits of its own ([granting](granting.md#a-spend-limit)).
-A sub-agent makes no [Environment](environments.md), so nothing an Agent makes has a machine below it.
 
 Deleting an Agent deletes its sub-agents first, each through the same delete as any Agent.
 It reads them in the parent's own account, so a wrong record deletes nothing of another account.
 A parent that goes while its sub-agent is being made fails that create, and the new Agent is deleted.
 The orphan sweep ([persistence](persistence.md#lifetime)) forgets the records of Agents that are gone, and deletes no Agent.
-A record younger than fifteen minutes is left alone, because its sub-agent may still be being made.
 
 ## Guarantees
 
@@ -125,7 +125,7 @@ A record younger than fifteen minutes is left alone, because its sub-agent may s
 - Deleting an Agent through the platform deletes its sub-agents.
 - No link opens between two machines without a ticket the access decision gave for that link.
 - A link ticket opens one link, once, from the machine of the Agent it was given to.
-- No sub-agent or Environment opens a link into its parent, and no Agent into a sibling or another Agent's machine.
+- No sub-agent or Environment opens a link into its parent, and no Agent into itself, a sibling or another Agent's machine.
 
 ## Known limits
 

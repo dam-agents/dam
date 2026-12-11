@@ -1,6 +1,6 @@
 # Agent editors
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 An Agent has exactly one owner, who can name **Agent Editors**: other people who work on the Agent with them.
 The Agent's **Editor List** holds them, and an Agent with at least one editor is a **Shared Agent**, shown as **Shared**.
@@ -56,9 +56,10 @@ The chat relay writes the signed-in person into every prompt as its **Sender**, 
 It replaces whatever the client wrote there, because only the relay knows who is signed in.
 The runtime keeps each Sender, and the person who started the Session, in the Session's metadata ([sessions](sessions.md)).
 A Sender keeps the email they had at the time, so a person removed later is still named.
-Only a person is a Sender: a prompt the platform makes has none.
+Only a person, or the parent of a [sub-agent](sub-agents.md#who-may-do-what), is a Sender: a prompt the platform makes has none.
 
 The chat marks a change of Sender with a divider that names the person, or "You".
+A parent is named by its name, or "An agent" to a viewer who does not list it.
 A running turn, a queued prompt and a tool call's verdict name their person when it is not the viewer.
 A Session that only one person wrote to looks as it always did.
 
