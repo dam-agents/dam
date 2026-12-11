@@ -4,6 +4,7 @@ import { match } from "ts-pattern";
 import { z } from "zod";
 import {
   MODEL_REFUSED_BY_HARNESS_REASON,
+  type OnceOriginSession,
   type PendingRestart,
   type Sender,
   type Session,
@@ -296,7 +297,7 @@ export const MESSAGE_SURFACE = "message";
 
 export interface ReportableTurn {
   sessionId: string;
-  reportTo: string;
+  reportTo: OnceOriginSession;
   reportName: string;
   text: string;
   truncated: boolean;
@@ -915,7 +916,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
 
   function isRunSession(sessionId: string): boolean {
     const meta = deps.sessionMetadata?.get(sessionId)?.meta;
-    return meta?.type === SessionType.CliRun || meta?.reportTo !== undefined;
+    return (
+      meta?.type === SessionType.CliRun ||
+      meta?.reportTo !== undefined ||
+      meta?.reportToSession !== undefined
+    );
   }
 
   const unconfirmedRefs = new Map<string, string>();
@@ -951,12 +956,18 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     buffer: { text: string; truncated: boolean } | undefined,
   ): void {
     const meta = deps.sessionMetadata?.get(sessionId)?.meta;
-    if (!meta?.reportTo) return;
-    const { reportTo, reportName, ...rest } = meta;
+    if (!meta) return;
+    const { reportTo, reportToSession, reportName, ...rest } = meta;
+    const target: OnceOriginSession | undefined = reportToSession
+      ? { sessionId: reportToSession }
+      : reportTo
+        ? { sessionRef: reportTo }
+        : undefined;
+    if (!target) return;
     deps.sessionMetadata?.set(sessionId, rest);
     deps.onReportableTurnEnded?.({
       sessionId,
-      reportTo,
+      reportTo: target,
       reportName: reportName ?? "one-time task",
       text: buffer?.text ?? "",
       truncated: buffer?.truncated ?? false,

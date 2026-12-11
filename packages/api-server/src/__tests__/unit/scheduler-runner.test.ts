@@ -995,6 +995,30 @@ describe("scheduler-runner fire", () => {
     expect(lastRun()).toBe("2026-06-12T10:29:00.000Z");
   });
 
+  // TEST_SCENARIO: a one-time task tied to a Session fires with that Session as stored and the schedule's name: by its id, or, for a schedule stored before ids, by the reference the runtime still resolves.
+  it("fires a one-time task with the Session it is tied to, by id or by a stored reference", async () => {
+    for (const origin of [
+      { sessionId: "sess-1", mode: "continue" as const },
+      { sessionRef: "ref-1", mode: "report" as const },
+    ]) {
+      const { runner, payloads } = makeDeps({
+        once: true,
+        schedule: {
+          ...ONCE_SCHEDULE,
+          spec: { ...ONCE_SCHEDULE.spec, type: "once", origin } as never,
+        },
+      });
+      await runner.buildFireHandler()(
+        SCHEDULE_ID,
+        new Date("2026-06-12T10:29:00Z"),
+      );
+      expect(payloads[0]).toMatchObject({
+        once: true,
+        origin: { ...origin, name: "once" },
+      });
+    }
+  });
+
   // TEST_SCENARIO: a one-time task due while its agent is disabled is recorded missed, as a task past its window is, and neither commits a trigger nor wakes the agent.
   it("misses a one-time fire while the agent is disabled", async () => {
     const { runner, calls, fires } = makeDeps({

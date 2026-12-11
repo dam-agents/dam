@@ -38,7 +38,7 @@ Two mechanics, for the whole run:
 
 - **Paths.** This file sits beside `scripts/` and `references/`.
   Resolve those relative to this file, wherever it lies.
-- **Tools.** `submit_case_study`, `get_case_study_baseline`, `list_schedules`, `list_artifacts`, `create_artifact`, and `update_artifact` live on the `platform-outbound` MCP server.
+- **Tools.** `submit_case_study`, `get_case_study_baseline`, `list_artifacts`, `create_artifact`, and `update_artifact` live on the `platform-outbound` MCP server.
   If a schema is not loaded, fetch it with ToolSearch, e.g. `select:mcp__platform-outbound__submit_case_study`.
 
 ## Step 1: Mine your real history
@@ -56,7 +56,7 @@ Then work these sources in order.
    Deep-read a spread across window and task types - parallel read-only subagents if available, else at most ~10 sessions yourself; numbers always from your own commands, never a subagent's summary.
    Replace useless samples.
    Unknown store: note it, use the other sources.
-3. **Schedules.** Call `list_schedules`.
+3. **Schedules.** Run `dam schedule list "$PLATFORM_AGENT_ID" --json`.
    Each schedule is part of the job.
 4. **Workspace.** Your standing setup and accumulated state: the mission and rules behind everything the document describes.
    Read CLAUDE.md, AGENTS.md, the READMEs, and the tree; then notes, memory files, logs, ledgers, state files, installed skills.

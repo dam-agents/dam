@@ -51,7 +51,7 @@ The platform uses that for one server, its own, so each chat session calls the p
 The platform MCP server learns which session calls it from the `x-platform-session-ref` header.
 agent-runtime gives every session an opaque ref and adds the platform entry, with that header, to the `mcpServers` of each `session/new`, `session/load` and `session/resume` it sends.
 Bob registers it, but keeps one server per name and lets an entry of `~/.bob/settings/mcp.json` outrank one a session carried, and the mcp-entry driver writes the platform entry there under the same name for the terminal's `bob chat`.
-Left alone, the file's entry wins and every Bob chat session calls the platform tools anonymously: a `schedule_once` with `inSession: continue` is refused.
+Left alone, the file's entry wins and every Bob chat session calls the platform tools anonymously: a `rename_session` is refused, as it cannot tell which session to rename.
 
 So `harness-chat` always preloads [`bob-mcp-file.mjs`](rootfs/usr/local/lib/bob-mcp-file.mjs) into `bob acp`.
 It wraps Bob's reads of that one file to drop `platform-outbound`, and its writes (and renames or copies onto the file) to put the entry back from the file on disk, so a `bob mcp add` from a chat session never loses it.

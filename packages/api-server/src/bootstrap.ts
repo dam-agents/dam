@@ -3283,7 +3283,6 @@ export async function bootstrap() {
     channelManager,
     runtimeHello: runtimeDelivery.hello,
     sessionDirectory,
-    schedulesBoot,
     artifacts,
     agentsRepo,
     artifactLibraryFor,

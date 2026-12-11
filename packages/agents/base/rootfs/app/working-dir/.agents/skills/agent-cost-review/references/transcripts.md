@@ -9,7 +9,7 @@ Transcripts can be large: count with commands, read whole sessions only for the 
 `sessions.<sessionId>.meta` holds `type` (`regular`, `channel_slack`, `channel_telegram`, `schedule_cron`, `schedule_once`, `cli_run`, `artifact`: a prompt from an artifact's button that runs in a Session of its own, and `invocation`, an older kind that only stored sessions carry), `scheduleId`, `harness`, `model`, `title` and `purpose`; the entry also holds `createdAt`, `lastActivityAt`, `runCount`, `runTotalMs` and `runStarts`.
 `tombstones` lists sessions the owner deleted.
 The session id is the same id `dam metrics` returns and the same id the harness names its transcript by.
-The file can be missing or out of date for a while after the agent starts; then group sessions by the harness stores below and `list_schedules`, and say so.
+The file can be missing or out of date for a while after the agent starts; then group sessions by the harness stores below and `dam schedule list "$PLATFORM_AGENT_ID" --json`, and say so.
 
 Save the `dam metrics "$PLATFORM_AGENT_ID" --since 168 --json` answer to `metrics.json` and group its sessions by kind and schedule (amounts in whole units):
 

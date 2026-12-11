@@ -111,12 +111,21 @@ const onceCommonTailShape = {
   sessionTitle: sessionTitleSchema.optional(),
 };
 
+/* UNIT_BOUNDARY_DESCRIPTION: the Session a one-time schedule is tied to, by its platform Session id: continue runs the task as a new turn there, report hands a fresh Session's result back there. It only picks where the task lands among the schedule's own Agent's Sessions, and grants nothing. */
+export const scheduleOnceOriginSchema = z
+  .object({
+    sessionId: z.string().trim().min(1).max(200),
+    mode: z.enum(["continue", "report"]),
+  })
+  .strict();
+
 export const scheduleCreateOnceInputSchema = z
   .object({
     name: z.string().min(1),
     agentId: z.string().min(1),
     at: localDateTimeSchema.optional(),
     ...onceCommonTailShape,
+    origin: scheduleOnceOriginSchema.optional(),
   })
   .strict();
 
@@ -198,10 +207,16 @@ const scheduleSpecOnceSchema = z
     at: z.string().datetime({ offset: true }),
     timezone: z.string(),
     origin: z
-      .object({
-        sessionRef: z.string().min(1),
-        mode: z.enum(["continue", "report"]),
-      })
+      .union([
+        z.object({
+          sessionId: z.string().min(1),
+          mode: z.enum(["continue", "report"]),
+        }),
+        z.object({
+          sessionRef: z.string().min(1),
+          mode: z.enum(["continue", "report"]),
+        }),
+      ])
       .optional(),
     harness: scheduleHarnessSchema.optional(),
     model: z.string().optional(),

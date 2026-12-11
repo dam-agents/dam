@@ -316,14 +316,20 @@ describe("trigger plugin one-time tasks", () => {
     clearSessionForSchedule: vi.fn(),
   });
   const origin = {
+    sessionId: "sess-1",
+    mode: "continue" as const,
+    name: "check back",
+  };
+  const storedOrigin = {
     sessionRef: "ref-1",
     mode: "continue" as const,
     name: "check back",
   };
 
-  // TEST_SCENARIO: a task that continues its scheduling Session is a new unattended turn in that Session, found by the reference the platform tool recorded; when that Session is gone the task runs fresh rather than being lost.
-  it("continues the scheduling session by its reference, or runs fresh when it is gone", async () => {
+  // TEST_SCENARIO: a task that continues its scheduling Session is a new unattended turn in that Session, found by the Session id the schedule names; when that Session is gone the task runs fresh rather than being lost.
+  it("continues the scheduling session by its id, or runs fresh when it is gone", async () => {
     const { driver, calls } = fakeDriver();
+    const asked: unknown[] = [];
     const plugin = (found: string | undefined) =>
       createTriggerPlugin({
         driver,
@@ -331,7 +337,10 @@ describe("trigger plugin one-time tasks", () => {
         runPrecheck: allows,
         log: () => {},
         reporter: { report: async () => {} },
-        findSessionByRef: () => found,
+        findOriginSession: (o) => {
+          asked.push(o);
+          return found;
+        },
       }).bindEvent!("trigger", { impl: "trigger" });
     const payload = {
       scheduleId: "sch-1",
@@ -340,11 +349,12 @@ describe("trigger plugin one-time tasks", () => {
       origin,
     };
 
-    await plugin("origin-session")(payload, ctx);
+    await plugin("sess-1")(payload, ctx);
     await plugin(undefined)(payload, ctx);
 
+    expect(asked[0]).toMatchObject({ sessionId: "sess-1" });
     expect(calls[0]).toMatchObject({
-      resumeSessionId: "origin-session",
+      resumeSessionId: "sess-1",
       unattended: true,
       task: expect.stringContaining("do it"),
     });
@@ -353,6 +363,33 @@ describe("trigger plugin one-time tasks", () => {
     expect(calls[1]?.platformMeta).toMatchObject({
       type: SessionType.ScheduleOnce,
       scheduleId: "sch-1",
+    });
+  });
+
+  // TEST_SCENARIO: a schedule stored before Sessions were named by id carries the reference the removed platform tool recorded, and still continues the Session that reference finds.
+  it("still continues a session a stored schedule names by its reference", async () => {
+    const { driver, calls } = fakeDriver();
+    const asked: unknown[] = [];
+    await createTriggerPlugin({
+      driver,
+      stateStore: idleStore(),
+      runPrecheck: allows,
+      log: () => {},
+      reporter: { report: async () => {} },
+      findOriginSession: (o) => {
+        asked.push(o);
+        return "origin-session";
+      },
+    }).bindEvent!("trigger", { impl: "trigger" })(
+      { scheduleId: "sch-1", task: "do it", once: true, origin: storedOrigin },
+      ctx,
+    );
+
+    expect(asked[0]).toMatchObject({ sessionRef: "ref-1" });
+    expect(calls[0]).toMatchObject({
+      resumeSessionId: "origin-session",
+      unattended: true,
+      task: expect.stringContaining("do it"),
     });
   });
 
@@ -367,7 +404,7 @@ describe("trigger plugin one-time tasks", () => {
         runPrecheck: allows,
         log: () => {},
         reporter: { report: async () => {} },
-        findSessionByRef: () => found,
+        findOriginSession: () => found,
         recordContinuation,
       }).bindEvent!("trigger", { impl: "trigger" });
     const payload = {
@@ -383,10 +420,11 @@ describe("trigger plugin one-time tasks", () => {
     expect(recordContinuation.mock.calls).toEqual([["new-session", "sch-1"]]);
   });
 
-  // TEST_SCENARIO: a task that reports back runs fresh and carries the scheduling Session's reference in its metadata, which is what the runtime reads when the turn ends to hand the result over.
+  // TEST_SCENARIO: a task that reports back runs fresh and carries the scheduling Session's id in its metadata, which is what the runtime reads when the turn ends to hand the result over; a stored schedule carries the reference it names instead.
   it("marks a report-back task's fresh session with where its result goes", async () => {
     const { driver, calls } = fakeDriver();
-    await handlerFor({ driver, stateStore: idleStore() }, "trigger")(
+    const handler = handlerFor({ driver, stateStore: idleStore() }, "trigger");
+    await handler(
       {
         scheduleId: "sch-2",
         task: "do it",
@@ -396,16 +434,31 @@ describe("trigger plugin one-time tasks", () => {
       },
       ctx,
     );
+    await handler(
+      {
+        scheduleId: "sch-3",
+        task: "do it",
+        once: true,
+        origin: { ...storedOrigin, mode: "report" },
+      },
+      ctx,
+    );
     expect(calls[0]).toMatchObject({
       model: "haiku",
       platformMeta: {
         type: SessionType.ScheduleOnce,
         scheduleId: "sch-2",
-        reportTo: "ref-1",
+        reportToSession: "sess-1",
         reportName: "check back",
       },
     });
+    expect(calls[0]?.platformMeta?.reportTo).toBeUndefined();
     expect(calls[0]?.resumeSessionId).toBeUndefined();
+    expect(calls[1]?.platformMeta).toMatchObject({
+      scheduleId: "sch-3",
+      reportTo: "ref-1",
+    });
+    expect(calls[1]?.platformMeta?.reportToSession).toBeUndefined();
   });
   /** TEST_SCENARIO: A scheduled fire whose prompt the runtime refuses, as a
    * full queue does, never took a turn: the fire reports the refusal as its

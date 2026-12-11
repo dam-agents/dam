@@ -60,7 +60,10 @@ import {
 } from "./services/session-setting-frames.js";
 import type { AgentRequestObserver } from "./services/acp-runtime/pending-agent-requests.js";
 import { createChatFormFixer } from "./services/chat-form-fixer.js";
-import { createOnceReporter } from "./services/once-reporter.js";
+import {
+  createOnceReporter,
+  findOriginSession,
+} from "./services/once-reporter.js";
 import {
   createBackgroundWorkRegistry,
   type BackgroundWorkRegistry,
@@ -589,7 +592,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
   });
   reportTurn = createOnceReporter({
     driver: triggerDriver,
-    findSessionByRef: (ref) => sessionMetadata.findByRef(ref),
+    findOriginSession: (origin) => findOriginSession(sessionMetadata, origin),
     log: (msg) => opts.log?.(msg),
   });
   const sessions = createSessionsService({
