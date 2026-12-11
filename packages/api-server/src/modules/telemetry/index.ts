@@ -11,12 +11,6 @@ export {
   type TelemetryWindow,
 } from "./services/telemetry-service.js";
 export {
-  createAgentTelemetry,
-  type AgentSpendPort,
-  type AgentTelemetryService,
-} from "./services/agent-telemetry.js";
-export { registerAgentTelemetryTools } from "./mcp-tools.js";
-export {
   createClickhouseTelemetryReader,
   ownedAgentLogs,
   ownedAgentSpans,

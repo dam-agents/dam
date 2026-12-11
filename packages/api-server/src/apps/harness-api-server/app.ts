@@ -6,7 +6,6 @@ import type {
   RuntimeDeliveryService,
   SessionDirectoryService,
   SpendCallCostReader,
-  SpendStatus,
   ToolApprovalReports,
 } from "api-server-api";
 import type { Db } from "db";
@@ -55,7 +54,6 @@ import type {
   CaseStudyInspectionService,
   CaseStudySubmissionsService,
 } from "../../modules/case-studies/index.js";
-import type { AgentTelemetryService } from "../../modules/telemetry/index.js";
 import { createChatFormPreferencesReader } from "../../modules/chat-forms/index.js";
 
 export interface HarnessApiServerAppDeps {
@@ -73,7 +71,6 @@ export interface HarnessApiServerAppDeps {
   caseStudySubmissions: CaseStudySubmissionsService;
   caseStudyInspection: CaseStudyInspectionService;
   carriesInspectorRole: (sub: string) => Promise<boolean>;
-  agentTelemetry: AgentTelemetryService;
   spendCalls: SpendCallCostReader;
   sessionMessages: SessionMessages;
   markOnboardingComplete: OnboardingMarker;
@@ -81,7 +78,6 @@ export interface HarnessApiServerAppDeps {
   kitUpdateReporter: KitUpdateReporter;
   satellitesBoot: SatellitesComposition;
   secretStore: SecretStore;
-  spendStatusFor: (agentId: string, owner: string) => Promise<SpendStatus>;
   toolApprovalsFor: (owner: string) => ToolApprovalReports;
   agentSecretRequestsFor: (
     owner: string,
@@ -113,9 +109,7 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     caseStudySubmissions,
     caseStudyInspection,
     carriesInspectorRole,
-    agentTelemetry,
     secretStore,
-    spendStatusFor,
   } = deps;
 
   const publishLimits = {
@@ -190,8 +184,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     readsChannelHistory,
     chatFormPreferences: readChatFormPreferences,
     agentImage: createAgentImageReader((id) => deps.agentStateCache.get(id)),
-    agentTelemetry,
-    spendStatusFor,
     satelliteOps: deps.satellitesBoot.agentOps,
     satelliteMounts: {
       filesFor: (agentId, owner) =>

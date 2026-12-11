@@ -258,7 +258,6 @@ import {
 } from "./modules/usage/index.js";
 import { listAgentIdsByOwner } from "./modules/usage/infrastructure/agents-postgres-repository.js";
 import {
-  createAgentTelemetry,
   createClickhouseTelemetryReader,
   createTelemetryRoutes,
 } from "./modules/telemetry/index.js";
@@ -3278,19 +3277,6 @@ export async function bootstrap() {
       : {}),
     satellitesBoot,
     secretStore,
-    spendStatusFor: async (agentId: string, owner: string) =>
-      spend
-        .forOwner({
-          ownerSub: owner,
-          acting: {
-            principal: { kind: "user", id: owner },
-            parentOf: storedParentOf(db),
-          },
-          signedIn: false,
-          agentBinding: "*",
-          isAgentOwnedBy: (id, ownerSub) => agentsRepo.isOwnedBy(id, ownerSub),
-        })
-        .status({ agentId }),
     agentStateCache,
     config,
     db,
@@ -3305,10 +3291,6 @@ export async function bootstrap() {
     caseStudySubmissions: caseStudies.submissions,
     caseStudyInspection: caseStudies.inspection,
     carriesInspectorRole: carriesInspectorRole(db, subPseudonymizer),
-    agentTelemetry: createAgentTelemetry({
-      reader: telemetryReader,
-      spend: spend.agentSpend,
-    }),
     spendCalls: spend.agentSpend,
     sessionMessages: runtimeDelivery.sessionMessages,
     markOnboardingComplete: (agentId: string, owner: string) =>

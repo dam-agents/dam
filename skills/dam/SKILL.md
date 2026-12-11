@@ -656,7 +656,12 @@ dam spend daily --days 30
 dam spend limit set my-agent --usd 10
 dam metrics my-agent
 dam telemetry show my-agent --session <session-id>
+dam telemetry export my-agent --signal logs --since 24
 ```
+
+`dam metrics` splits an agent's spend by model, by sub-agent and by session, and lists its latest calls with what each cost.
+`dam telemetry export` writes an agent's records, or with `--signal spans` its trace spans, as JSON lines, oldest first.
+When you are a DAM agent, read your own spend, limits, records and spans this way: name yourself with `"$PLATFORM_AGENT_ID"`.
 
 ### Satellites
 

@@ -69,7 +69,7 @@ Platform constraints every generated file respects; cite them when a wish confli
 - **Web search**: `mcp__platform-outbound__web_search` (a query in, up to eight results of title, url and snippet out) exists only for an agent with Web search control on, on an install with a search key.
   The owner may have to approve each search; an answer that the search still waits means "call again with the same query".
   A definition that needs search names this in its deployment checklist, and plans for a refused search in a scheduled run unless the owner set "Always allow".
-- **Spend ground truth**: `mcp__platform-outbound__get_metrics` (`days: 7`, `granularity: "summary"`) is the cost the platform attributed; the audit reconciles its own token estimate against it (`references/audit.md` → Cost reconciliation).
+- **Spend ground truth**: `dam metrics "$PLATFORM_AGENT_ID" --since 168 --json` (its `totals`) is the cost the platform attributed; the audit reconciles its own token estimate against it (`references/audit.md` → Cost reconciliation).
 - **The MCP endpoint from a script**: the `platform-outbound` server is stateless MCP over streamable HTTP, its URL in `$HOME/.mcp.json` (`mcpServers["platform-outbound"].url`, else `PLATFORM_MCP_URL`), and the machine's network identity is the credential, so a script can call a tool with no model in the loop (`curl` honours the machine's proxy).
   Reserved for the one designed exception to "scripts never act", the monitor's direct delivery and dashboard publish (`references/architecture.md` → Monitor): arguments and answers travel in files and on stdin, never argv; every request gets the time left under the Precheck budget; a call that went out with no answer is `unknown`, never a failure or a success.
 

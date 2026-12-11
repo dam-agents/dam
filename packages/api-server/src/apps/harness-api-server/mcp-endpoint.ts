@@ -10,7 +10,7 @@ import {
   SESSION_REF_HEADER,
   sessionTitleSchema,
 } from "agent-runtime-api";
-import type { SatelliteView, SpendStatus } from "api-server-api";
+import type { SatelliteView } from "api-server-api";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
@@ -35,7 +35,6 @@ import {
   refuseRemovedArguments,
   type RemovedArguments,
 } from "../../core/mcp-removed-arguments.js";
-import { registerSpendLimitsTool } from "./spend-limits-tool.js";
 import { registerSessionMessageTools } from "./session-message-tools.js";
 import { blocksSchema, registerThreadTools } from "./thread-tools.js";
 import type { SessionMessages } from "../../modules/runtime-delivery/index.js";
@@ -74,10 +73,6 @@ import {
   type CaseStudyInspectionService,
   type CaseStudySubmissionsService,
 } from "../../modules/case-studies/index.js";
-import {
-  registerAgentTelemetryTools,
-  type AgentTelemetryService,
-} from "../../modules/telemetry/index.js";
 import { registerSatelliteTools } from "../../modules/satellites/index.js";
 import type { SatelliteAgentOpsImpl } from "../../modules/satellites/index.js";
 import { registerChatFormTools } from "../../modules/chat-forms/index.js";
@@ -215,8 +210,6 @@ export interface McpSessionDeps {
   caseStudySubmissions: CaseStudySubmissionsService;
   caseStudyInspection: CaseStudyInspectionService | null;
   agentImage: (agentId: string) => Promise<string | null>;
-  agentTelemetry: AgentTelemetryService;
-  spendStatus: () => Promise<SpendStatus>;
   sessionRef?: string;
   sessionMessages: SessionMessages;
   chatForms?: ChatFormPreferences | null;
@@ -1660,11 +1653,6 @@ export function createMcpSession(
     },
   });
 
-  registerAgentTelemetryTools(server, {
-    agentId,
-    agentTelemetry: deps.agentTelemetry,
-  });
-
   const callerSessionId = async () => {
     const ref = deps.sessionRef;
     if (!ref) return null;
@@ -1721,8 +1709,6 @@ export function createMcpSession(
       await deps.sessionMessages.send(agentId, payload);
     },
   });
-
-  registerSpendLimitsTool(server, { agentId, status: deps.spendStatus });
 
   if (deps.chatForms) registerChatFormTools(server, deps.chatForms);
 
@@ -1796,8 +1782,6 @@ export interface MountMcpDeps {
   readsChannelHistory: (agentId: string) => Promise<boolean>;
   chatFormPreferences: (agentId: string) => Promise<ChatFormPreferences | null>;
   agentImage: (agentId: string) => Promise<string | null>;
-  agentTelemetry: AgentTelemetryService;
-  spendStatusFor: (agentId: string, owner: string) => Promise<SpendStatus>;
   satelliteOps: SatelliteAgentOpsImpl;
   satelliteMounts: {
     filesFor: (
@@ -1938,8 +1922,6 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       caseStudySubmissions: deps.caseStudySubmissions,
       caseStudyInspection: ownerIsInspector ? deps.caseStudyInspection : null,
       agentImage: deps.agentImage,
-      agentTelemetry: deps.agentTelemetry,
-      spendStatus: () => deps.spendStatusFor(agentId, verified.owner),
       secretRequests: deps.agentSecretRequestsFor(verified.owner, agentId),
       egressProposals: deps.egressProposalsFor(verified.owner, agentId),
       ...(deps.outsidePostRequestsFor && {
