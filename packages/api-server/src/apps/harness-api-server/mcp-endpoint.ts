@@ -11,7 +11,6 @@ import {
   sessionTitleSchema,
 } from "agent-runtime-api";
 import type { SatelliteView, SpendStatus } from "api-server-api";
-import { skillSourcePathSchema } from "api-server-api";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
@@ -23,7 +22,6 @@ import {
   scheduleSettingsSchema,
   quietWindowSchema,
   type SchedulesService,
-  type SkillsService,
 } from "api-server-api";
 import type {
   ChannelManager,
@@ -110,9 +108,6 @@ interface McpSession {
 
 function errMessage(err: unknown, fallback: string): string {
   if (err instanceof TRPCError) {
-    if (err.code === "PRECONDITION_FAILED") {
-      return `the agent must be running to manage skills: ${err.message}`;
-    }
     if (err.code === "NOT_FOUND") return `not found: ${err.message}`;
     return err.message;
   }
@@ -200,7 +195,6 @@ export interface McpSessionDeps {
   owner: string;
   channelManager: ChannelManager;
   namespace: string;
-  skills: SkillsService;
   schedules: SchedulesService;
   markOnboardingComplete: ((agentId: string) => Promise<void>) | null;
   onboardingChecklist: {
@@ -1235,92 +1229,6 @@ export function createMcpSession(
     },
   );
 
-  server.tool(
-    "list_skill_sources",
-    "List the skill sources (public git repos) this agent can install from. Each entry has an id, display name, git URL, and a system flag indicating admin-managed sources.",
-    {},
-    () =>
-      textTool(
-        "Failed to list skill sources",
-        () => deps.skills.listSources(agentId),
-        (sources) => JSON.stringify(sources),
-      ),
-  );
-
-  server.tool(
-    "list_skills_in_source",
-    "List the skills available inside a connected skill source. Returns each skill's name, description, and the last-touching commit SHA (pass this as `version` to install_skill).",
-    { sourceId: z.string() },
-    ({ sourceId }) =>
-      textTool(
-        "Failed to list skills",
-        () => deps.skills.list(sourceId, agentId),
-        (result) => JSON.stringify(result.skills),
-      ),
-  );
-
-  server.tool(
-    "install_skill",
-    "Install a skill onto THIS running agent. Files land on the agent's home volume at the agent's configured skill path; the harness picks them up on the next session.",
-    {
-      source: z.string().url(),
-      name: z.string().min(1),
-      version: z.string().min(1),
-      path: skillSourcePathSchema
-        .optional()
-        .describe(
-          "The path of the source the skill was listed from, when the repository is connected with several paths.",
-        ),
-    },
-    ({ source, name, version, path }) =>
-      textTool(
-        "Failed to install skill",
-        () =>
-          deps.skills.install({
-            agentId,
-            source,
-            name,
-            version,
-            ...(path !== undefined ? { path } : {}),
-          }),
-        (installed) =>
-          `Installed ${name} @ ${version.slice(0, 8)}. Agent now has ${installed.length} skill(s).`,
-      ),
-  );
-
-  server.tool(
-    "uninstall_skill",
-    "Uninstall a skill from THIS agent. Removes the directory from the agent's home and drops the entry from the agent spec.",
-    {
-      source: z.string().url(),
-      name: z.string().min(1),
-    },
-    ({ source, name }) =>
-      textTool(
-        "Failed to uninstall skill",
-        () => deps.skills.uninstall({ agentId, source, name }),
-        (remaining) =>
-          `Uninstalled ${name}. Agent now has ${remaining.length} skill(s).`,
-      ),
-  );
-
-  server.tool(
-    "publish_skill",
-    "Open a pull request that adds an existing on-disk skill from THIS agent to a connected source. PRECONDITION: the skill directory (SKILL.md + supporting files) must already exist under one of your configured skill paths — author the files first using your normal file-writing tools, then call this. Requires the source to have a publish credential configured. Returns the PR URL on success.",
-    {
-      sourceId: z.string().min(1),
-      name: z.string().min(1),
-      title: z.string().optional(),
-      body: z.string().optional(),
-    },
-    ({ sourceId, name, title, body }) =>
-      textTool(
-        "Failed to publish skill",
-        () => deps.skills.publish({ agentId, sourceId, name, title, body }),
-        (result) => `Published ${name}. PR: ${result.prUrl}`,
-      ),
-  );
-
   if (deps.markOnboardingComplete) {
     const markOnboardingComplete = deps.markOnboardingComplete;
     server.tool(
@@ -1872,7 +1780,6 @@ export interface MountMcpDeps {
   channelManager: ChannelManager;
   namespace: string;
   readAgent: (id: string) => Promise<KubeObject | null>;
-  composeSkills: (owner: string) => SkillsService;
   schedulesServiceFor: (owner: string) => SchedulesService;
   markOnboardingComplete: OnboardingMarker;
   onboardingChecklist: OnboardingChecklistOps;
@@ -1952,7 +1859,6 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       return c.json({ error: "not found" }, 404);
     }
 
-    const skills = deps.composeSkills(verified.owner);
     const schedules = deps.schedulesServiceFor(verified.owner);
     const artifactLibrary = deps.artifactLibraryFor(verified.owner, agentId);
     const [
@@ -2004,7 +1910,6 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       readsChannelHistory,
       channelManager: deps.channelManager,
       namespace: deps.namespace,
-      skills,
       schedules,
       markOnboardingComplete: verified.onboardingPending
         ? (id) => deps.markOnboardingComplete(id, verified.owner)

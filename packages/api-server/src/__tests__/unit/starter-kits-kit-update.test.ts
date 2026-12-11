@@ -169,6 +169,24 @@ describe("kit update", () => {
     expect(task).not.toContain("no longer listed");
   });
 
+  // TEST_SCENARIO: the platform tools for skills are gone, so the briefing has the agent install a declared skill it lacks with `dam skill install` on itself, named by its own id, and names none of the removed tools.
+  it("installs a declared skill through the dam CLI on the agent itself", async () => {
+    const h = harness(agent());
+    await h.updates.startUpdate("agent-1");
+    const task = (h.bumped[0]?.payload as { task: string }).task;
+    expect(task).toContain(
+      'dam skill install "$PLATFORM_AGENT_ID" --source <its source> --name <its name>',
+    );
+    for (const tool of [
+      "install_skill",
+      "uninstall_skill",
+      "publish_skill",
+      "list_skill_sources",
+      "list_skills_in_source",
+    ])
+      expect(task).not.toContain(tool);
+  });
+
   // TEST_SCENARIO: nothing in the platform reports an update but the agent's own tool, so the briefing must not make the report wait on the user saying the update is finished — that is what left updates pending — and the closing instruction must be the last thing it reads.
   it("tells the agent to report the update itself, without waiting for the user", async () => {
     const h = harness(agent());

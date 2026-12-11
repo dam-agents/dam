@@ -1,6 +1,6 @@
 # Skills
 
-Last verified: 2026-12-07
+Last verified: 2026-12-11
 
 A **skill** is a directory with a `SKILL.md` manifest, which names and describes it, and the files beside it.
 DAM does not interpret skills: it carries them from external git repositories to the agent's disk, where the harness reads them.
@@ -62,7 +62,8 @@ While the agent sleeps, the read serves the last list it recorded, dated and mar
 
 ### Skill Publish Record
 
-An owner can **publish** a Local Skill to a GitHub source as a pull request.
+An owner, an editor of the Agent, or the Agent itself can **publish** a Local Skill to a GitHub source as a pull request.
+The Agent's own machine opens it, through its gateway with the GitHub access the Agent holds.
 A **Skill Publish Record** logs each publish, and its skill shows a badge with the pull request's state.
 A background job reads that state, and a merged or closed state is final.
 The job asks GitHub anonymously first, then a running agent of the owner, and never wakes a sleeping agent for a badge.
@@ -105,9 +106,10 @@ If only the source's path is allowed, the agent fetches just that directory.
 Otherwise the install is refused, with a message that asks for a path the agent may read.
 A change to the agent's egress rules delivers its skills again in the new mode.
 
-### Skill tools and commands
+### Skill commands
 
-Every agent gets platform MCP tools to list sources, list a source's skills, install, uninstall and publish.
+An agent lists sources, lists a source's skills, installs, uninstalls and publishes with the `dam skill` commands of the [CLI](cli.md).
+With its own key it changes only its own skills and reads those of its sub-agents; the platform refuses any other Agent.
 In chat, a `/` at the start of a line lists the commands the harness reported.
 On a harness that runs skills as commands, it lists the agent's skills too.
 
@@ -118,7 +120,7 @@ On a harness that runs skills as commands, it lists the agent's skills too.
 - The disk is the truth for installed skills, but a ref is dropped only after the agent has applied its current state.
 - Applying a Skill Set or a kit's skills never uninstalls anything.
 - An image-shipped skill is never published, edited or not.
-- The platform MCP endpoint takes the agent from its verified session token, never from tool input.
+- A skill call is allowed by the role its caller holds on the Agent it names; an Agent's own key changes only its own skills.
 - Every install, uninstall, upload, delete and publish is written to the security log, one line per skill.
 - Sources and Skill Sets belong to the owner and outlive any agent; an agent's refs and records go with it.
 
