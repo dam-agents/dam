@@ -1,5 +1,6 @@
 import { AGENT_ID_RE, ENV_NAME_RE, type EnvVar } from "api-server-api";
 import { err, ok, type Result } from "../../../result.js";
+import type { AuthRequiredError, TransportError } from "../../shared/errors.js";
 
 export type EnvParseError =
   | { kind: "missing-equals"; input: string }
@@ -38,6 +39,11 @@ export function validateAgentName(
   if (name.length === 0) return err("empty");
   if (AGENT_ID_RE.test(name)) return err("id-shape");
   return ok(undefined);
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a create the server never answered, or answered only to ask for a sign-in: printed as every other command prints it, "cannot reach server" for the first, so a caller that retries on that line retries a create too. A refusal the server gave keeps the create's own wording.
+export function unanswered(error: TransportError | AuthRequiredError): boolean {
+  return error.kind === "auth-required" || error.serverCode === undefined;
 }
 
 export function errorReason(e: unknown): string {
