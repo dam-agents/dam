@@ -1,6 +1,6 @@
 {
   "title": "How usage tracking records and serves activity",
-  "desc": "Other modules of the api-server raise domain events as people work. The usage sagas turn them into rows, and pseudonymize every user id before it reaches Postgres. Postgres holds the activity log and the usage views. The api-server's usage routes read the views for an inspector, and an external analytics consumer reads the passthrough views directly as a member of a read-only group role.",
+  "desc": "Other modules of the api-server raise domain events as people work. The usage sagas turn them into rows, and pseudonymize every user id before it reaches Postgres. Postgres holds the activity log and the usage views. The api-server's usage routes read the views for an inspector, and an external analytics consumer reads the passthrough views directly as a member of a read-only group role. The web UI reports its own views, clicks and friction to a separate log, when an install turns UI telemetry on.",
   "zones": [{ "label": "api-server", "col": 0, "row": [0, 2] }],
   "nodes": {
     "events": {
@@ -36,7 +36,7 @@
       "row": 1,
       "kind": "neutral",
       "title": "Postgres",
-      "text": ["Activity log,", "usage views"],
+      "text": ["Activity log,", "UI events,", "usage views"],
       "code": "packages/db/src/schema.ts#\"activity_events\""
     },
     "analytics": {
@@ -52,10 +52,24 @@
       "title": "Inspector",
       "text": "Inspector realm role",
       "external": true
+    },
+    "webui": {
+      "col": 1,
+      "row": 0,
+      "kind": "neutral",
+      "title": "Web UI",
+      "text": "Views, clicks, friction",
+      "code": "packages/ui/src/modules/usage/lib/ui-recorder.ts"
     }
   },
   "edges": [
     { "from": "events", "to": "sagas", "label": "events" },
+    {
+      "from": "webui",
+      "to": "postgres",
+      "label": "UI events",
+      "code": "packages/api-server/src/modules/usage/services/ui-events-ingest.ts"
+    },
     {
       "from": "sagas",
       "to": "postgres",

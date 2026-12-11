@@ -53,6 +53,7 @@ import { isGrantable } from "../../connections/lib/connection-hierarchy.js";
 import { useUnlockedAvatars } from "../../getting-started/hooks/use-unlocked-avatars.js";
 import { routeToPath } from "../../platform/lib/routes.js";
 import { useSetupForm } from "../../sandboxes/hooks/use-setup-form.js";
+import { useFlowOpened } from "../../usage/lib/ui-telemetry.js";
 import { useApplyStarterKit } from "../api/mutations.js";
 import { useStarterKit } from "../api/queries.js";
 import { ClampedText } from "../components/clamped-text.js";
@@ -198,6 +199,7 @@ export function StarterKitDetailView() {
   const catalog = useStore((s) => s.starterKitCatalog);
   const kitId = useStore((s) => s.starterKitId);
   const kit = useStarterKit(catalog, kitId);
+  useFlowOpened("starter_kit_agent");
   const held = useRef<{ page: string; kit: StarterKitView } | null>(null);
   held.current = heldReview(held.current, `${catalog}/${kitId}`, kit);
   const reviewed = held.current?.kit;

@@ -30,7 +30,7 @@ What Postgres holds, by the page that owns it:
 - channel bindings, Slack installs and identity links: [channels](channels.md), [slack](slack.md#the-dm-bridge);
 - the auth allow-list, API keys and the login page's testimonials: [security-and-credentials](security-and-credentials.md);
 - the skills catalog and install records: [skills](skills.md);
-- the activity log and the pseudonymized agent mirror: [usage-tracking](usage-tracking.md);
+- activity log, UI telemetry, pseudonymized agent mirror: [usage-tracking](usage-tracking.md);
 - the session directory, a copy of each Session's kind kept so spend stays attributable: [metrics](metrics.md);
 - schedules and their firing record: [schedules](schedules.md);
 - the starter kit catalog, a rebuildable cache, and each agent's onboarding checklist: [starter-kits](starter-kits.md);
