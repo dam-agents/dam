@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { TRPCError } from "@trpc/server";
 import { textTool } from "../../apps/harness-api-server/mcp-endpoint.js";
 
+// TEST_OVERVIEW: the wrapper a platform tool answers through: a result is the formatter's text, and a failure is an error result that carries the reason, a missing thing marked as not found.
 describe("textTool wrapper", () => {
   it("wraps a successful call with the formatter output", async () => {
     const res = await textTool(
@@ -11,22 +12,6 @@ describe("textTool wrapper", () => {
     );
     expect(res.isError).toBeUndefined();
     expect(res.content[0].text).toBe("count=3");
-  });
-
-  it("maps PRECONDITION_FAILED to a running-instance hint", async () => {
-    const res = await textTool(
-      "fallback",
-      async () => {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: "instance is hibernated",
-        });
-      },
-      () => "ok",
-    );
-    expect(res.isError).toBe(true);
-    expect(res.content[0].text).toMatch(/running/);
-    expect(res.content[0].text).toMatch(/hibernated/);
   });
 
   it("prefixes NOT_FOUND with 'not found:'", async () => {

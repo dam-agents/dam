@@ -40,8 +40,8 @@ export const KEY_SWITCHES: readonly KeySwitch[] = [
   {
     id: "skills",
     side: "itself",
-    label: "Install and remove its skills",
-    permissions: ["skills:manage"],
+    label: "Install, remove and publish its skills",
+    permissions: ["skills:manage", "skillPublish:manage"],
   },
   {
     id: "artifacts",

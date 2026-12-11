@@ -8,7 +8,7 @@
 ALTER TABLE "api_keys" DROP CONSTRAINT "api_keys_holds_roles_stores_no_list";--> statement-breakpoint
 ALTER TABLE "api_keys" ADD CONSTRAINT "api_keys_holds_roles_names_agent" CHECK (NOT "api_keys"."holds_roles" OR "api_keys"."agent_id" IS NOT NULL);--> statement-breakpoint
 UPDATE api_keys
-SET scopes = ARRAY['agents:manage', 'schedules:manage', 'skills:manage', 'artifacts:manage', 'apps:manage']::text[],
+SET scopes = ARRAY['agents:manage', 'schedules:manage', 'skills:manage', 'skillPublish:manage', 'artifacts:manage', 'apps:manage']::text[],
   sub_agent_scopes = ARRAY['sessions:manage', 'files:manage', 'terminal:manage', 'lifecycle:manage', 'schedules:manage', 'connections:manage', 'egressRules:manage', 'spendLimits:manage']::text[]
 WHERE holds_roles;--> statement-breakpoint
 UPDATE connection_grants
