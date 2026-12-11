@@ -204,6 +204,26 @@ describe("a model whose provider failed its listing", () => {
     expect(body.error?.message).not.toContain("model-router:");
   });
 
+  /** TEST_SCENARIO: The provider was granted moments ago and refused the
+   * gateway's first listing, before the gateway held its key. A model call
+   * made meanwhile is refused as not ready yet, never as a rejected key, so
+   * the chat does not send the owner to replace a key that works. */
+  it("answers 503 without blaming the key while the key is pending", async () => {
+    const pending = provider("anthropic", [], { kind: "key-pending" });
+    const saved = providers[2]!;
+    providers[2] = pending;
+    try {
+      const { status, body } = await call("anthropic/claude-opus-4-8");
+      expect(status).toBe(503);
+      expect(body.error?.message).toContain("moments ago");
+      expect(body.error?.message).not.toContain(AUTH_ERROR_HINT);
+      expect(body.error?.message).not.toContain("model-router:");
+      expect(JSON.stringify(body)).not.toContain("authentication_error");
+    } finally {
+      providers[2] = saved;
+    }
+  });
+
   /** TEST_SCENARIO: The model is in the list the provider served before the
    * failure, so it stays routable: the provider may still serve it, and the
    * upstream's own answer decides. */

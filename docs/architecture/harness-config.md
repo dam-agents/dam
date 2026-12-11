@@ -61,11 +61,13 @@ It lists every granted provider Connection's models under their qualified names,
 
 The catalog is rebuilt on every change of the agent's environment, when a Connection's credential is replaced, and on a timer.
 A failed listing keeps that Connection's last good list, marked unavailable, and never empties another's.
-It also remembers in memory why it failed (a rejected or denied key, or an unreachable provider) until a listing succeeds; a catalog restored from disk remembers none.
+Until a listing succeeds it remembers why it failed: a rejected or denied key, an unreachable provider, or a **pending key**.
+A grant rolls the gateway, so a 401 or 403 within 30 seconds of a grant or a new key is a pending key, retried every second.
+A restored catalog remembers none.
 
 A harness reads its model names and context windows only when it starts, so a new harness waits a bounded time until every granted Connection has a list.
 A list kept from the previous boot counts, so a wake whose kept lists cover every Connection starts at once.
-A Connection the wait gave up on holds no later harness until its environment or key changes, so a key that never lists costs one wait.
+A Connection the wait gave up on holds no later harness until its environment or key changes.
 
 Each harness sees the models whose provider speaks one of its API dialects and supplies the harness's authentication and endpoint, so a subscription Connection is offered only to Claude Code.
 
@@ -91,14 +93,14 @@ It resends only a call refused for content it can drop, such as an image.
 An upstream error names the provider, model and harness where it failed.
 
 Claude Code sends some calls on its own tier slots, such as titles, summaries and subagents.
-The router moves such a **side call** to the session's provider, so a session moved to another provider does not keep calling the one it left.
+The router moves such a **side call** to the session's provider, never to one the session left.
 A turn of the main conversation always runs on the model the session was given.
 
 A session's **subagent model** and its effort reach the harness's own subagents.
 
 A prompt or a call on a model whose provider failed to list is refused at once, unless that listing still holds the model.
-The refusal names what to fix: a rejected key, a key the provider will not let list, or a provider it could not reach, then asks for the send again.
-A provider it could not reach is not held against a prompt while a boot or an env change still lists.
+The refusal names what to fix, then asks for the send again.
+An unreachable provider is not held against a prompt while a boot or an env change still lists, and a pending key holds it within the model wait.
 The refusal nudges the catalog, at most once per window.
 
 ### Preferred models
