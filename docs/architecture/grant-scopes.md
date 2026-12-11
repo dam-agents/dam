@@ -72,7 +72,9 @@ A new grant lists every switch but "Create and delete sub-agents" and "Manage it
 The owner turns them on for an Agent that needs them.
 An App is a sub-agent made under a permission of its own, so it has its own switch.
 The sub-agent switches are listed from the start, so turning sub-agents on gives the usual set at once.
-The grants that existed before the switches list every one, so no Agent lost a sub-agent or an App it used.
+The grants that existed before the switches list every one but those two, and keep each where their Agent uses it.
+"Create and delete sub-agents" stays on a grant whose Agent has a sub-agent other than an App, and "Manage its Apps" on one whose Agent has an App.
+So no Agent lost a sub-agent or an App it used, and its owner can turn the switch off as usual.
 A switch added to the platform later is in no grant until its owner ticks it.
 The key stores the permissions of the listed switches, under the same id and token, so a change leaves the gateway as it is.
 On each call it holds those and every read of its two roles, and nothing else.

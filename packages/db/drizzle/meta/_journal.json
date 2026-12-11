@@ -155,6 +155,13 @@
       "when": 1796995994589,
       "tag": "0021_agent_key_switches",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797005559557,
+      "tag": "0022_grants_drop_unused_machine_switches",
+      "breakpoints": true
     }
   ]
 }
