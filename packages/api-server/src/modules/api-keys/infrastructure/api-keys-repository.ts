@@ -111,6 +111,32 @@ export function revokeApiKey(db: Db) {
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: writes the switch permissions a live key the platform issued to an Agent of this owner holds. The key keeps its id and token, so the Agent's gateway changes nothing and the next call is decided by the new lists. Answers whether such a key was found. */
+export function setAgentKeySwitches(db: Db) {
+  return async (
+    id: string,
+    ownerSub: string,
+    switched: { itself: readonly string[]; subAgents: readonly string[] },
+  ): Promise<boolean> => {
+    const result = await db
+      .update(apiKeys)
+      .set({
+        scopes: [...switched.itself],
+        subAgentScopes: [...switched.subAgents],
+      })
+      .where(
+        and(
+          eq(apiKeys.id, id),
+          eq(apiKeys.ownerSub, ownerSub),
+          eq(apiKeys.holdsRoles, true),
+          isNull(apiKeys.revokedAt),
+        ),
+      )
+      .returning({ id: apiKeys.id });
+    return result.length > 0;
+  };
+}
+
 export function touchApiKeyLastUsed(db: Db) {
   return async (id: string): Promise<void> => {
     await db

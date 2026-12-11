@@ -1,6 +1,12 @@
-import type { ConnectionView, GrantScope } from "api-server-api";
-
-const OWN_SCOPE: GrantScope = { kind: "platform", reach: "own" };
+import {
+  ALL_KEY_SWITCH_IDS,
+  DEFAULT_KEY_SWITCH_IDS,
+  KEY_SWITCHES,
+  platformOwnScope,
+  type ConnectionView,
+  type GrantScope,
+  type KeySwitch,
+} from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
@@ -13,13 +19,85 @@ import { readAgentGrants } from "./resolve-agent-connections.js";
 
 export type PlatformAccessChange = "as-itself" | "as-owner";
 
-function describe(agent: string, scope: GrantScope | null): string {
-  return scope === null
-    ? `${agent} acts as you: it can do on the platform whatever you can`
-    : `${agent} acts as itself, with a key of its own, which the platform lets do nothing`;
+/* UNIT_BOUNDARY_DESCRIPTION: the switches of the Agent's own key a command grants and takes away, by id, and whether it grants every one. */
+export interface KeySwitchChange {
+  on: readonly string[];
+  off: readonly string[];
+  allOn: boolean;
 }
 
-/** UNIT_BOUNDARY_DESCRIPTION: shows or sets one Agent's own scope on the platform Connection it holds: whether it calls the platform as itself, with an API key of its own that the platform admits to nothing, or as its owner, with the Connection's own key. The server lets only a signed-in owner set it, so the same command run by an Agent is refused there. */
+export const NO_SWITCH_CHANGE: KeySwitchChange = {
+  on: [],
+  off: [],
+  allOn: false,
+};
+
+export const changesSwitches = (change: KeySwitchChange): boolean =>
+  change.allOn || change.on.length > 0 || change.off.length > 0;
+
+const SWITCH_IDS = ALL_KEY_SWITCH_IDS;
+
+/* UNIT_BOUNDARY_DESCRIPTION: why a switch change cannot be sent: an id no switch has, or one turned both on and off. Null when it can. */
+export function refuseSwitchChange(change: KeySwitchChange): string | null {
+  const unknown = [...change.on, ...change.off].find(
+    (id) => !SWITCH_IDS.includes(id),
+  );
+  if (unknown !== undefined)
+    return `no switch is called "${unknown}"; the switches are ${SWITCH_IDS.join(", ")}`;
+  const both = change.on.find((id) => change.off.includes(id));
+  if (both !== undefined)
+    return `--switch-on and --switch-off both name "${both}"; pass it to one of them`;
+  if (change.allOn && change.off.length > 0)
+    return "--all-switches-on turns every switch on; leave out --switch-off";
+  return null;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the switches a grant gives the Agent's key, by id: for a grant of an Agent that acts as its owner, those of a new grant, since a change makes it act as itself as a new grant does. */
+const grantedIn = (scope: GrantScope | null): Set<string> =>
+  new Set(scope?.kind === "platform" ? scope.switches : DEFAULT_KEY_SWITCH_IDS);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the scope a switch change leaves the grant with: the one list of switches granted, from what it gives now, in the table's order. */
+export function scopeAfterSwitches(
+  current: GrantScope | null,
+  change: KeySwitchChange,
+): GrantScope {
+  const on = change.allOn ? new Set(SWITCH_IDS) : grantedIn(current);
+  for (const id of change.on) on.add(id);
+  for (const id of change.off) on.delete(id);
+  return {
+    ...platformOwnScope(),
+    switches: SWITCH_IDS.filter((id) => on.has(id)),
+  };
+}
+
+function describe(agent: string, scope: GrantScope | null): string {
+  if (scope === null)
+    return `${agent} acts as you: it can do on the platform whatever you can`;
+  const granted = grantedIn(scope);
+  const off = KEY_SWITCHES.filter((s) => !granted.has(s.id)).length;
+  return off === 0
+    ? `${agent} acts as itself, with a key of its own: every switch is on`
+    : `${agent} acts as itself, with a key of its own: ${off} of ${KEY_SWITCHES.length} switches are off`;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: one line per switch of the key, grouped by where it acts, on where the grant lists it. Reading is always on and has no line. */
+function switchLines(scope: GrantScope): string {
+  const granted = grantedIn(scope);
+  const width = Math.max(...SWITCH_IDS.map((id) => id.length));
+  const line = (s: KeySwitch) =>
+    `    ${granted.has(s.id) ? "on " : "off"}  ${s.id.padEnd(width)}  ${s.label}\n`;
+  const side = (title: string, which: KeySwitch["side"]) =>
+    `  ${title}\n${KEY_SWITCHES.filter((s) => s.side === which)
+      .map(line)
+      .join("")}`;
+  return (
+    side("On itself:", "itself") +
+    side("On its sub-agents:", "subAgents") +
+    "  Reading is always on.\n"
+  );
+}
+
+/** UNIT_BOUNDARY_DESCRIPTION: shows or sets one Agent's own scope on the platform Connection it holds: whether it calls the platform as itself, with an API key of its own, or as its owner, with the Connection's own key; and, as itself, which switches of its key are on. A switch change keeps every switch it does not name, and makes an Agent that acts as its owner act as itself, starting from a new grant's switches. The server lets only a signed-in owner set it, so the same command run by an Agent is refused there. */
 export async function scopeGrantPlatformAccess(deps: {
   createAgentService: (host: string) => AgentService;
   trpc: TrpcClient;
@@ -27,9 +105,12 @@ export async function scopeGrantPlatformAccess(deps: {
   connection: ConnectionView;
   agentRef: string;
   change: PlatformAccessChange | null;
+  switches: KeySwitchChange;
   json: boolean;
 }): Promise<never> {
-  const { trpc, host, connection, change, json } = deps;
+  const { trpc, host, connection, json } = deps;
+  const switching = changesSwitches(deps.switches);
+  const change = switching ? ("as-itself" as const) : deps.change;
   const agent = await resolveAgentOrExit(
     deps.createAgentService(host),
     deps.agentRef,
@@ -52,7 +133,11 @@ export async function scopeGrantPlatformAccess(deps: {
 
   let access = current;
   if (change) {
-    const sent = change === "as-itself" ? OWN_SCOPE : null;
+    const sent = switching
+      ? scopeAfterSwitches(current, deps.switches)
+      : change === "as-itself"
+        ? (current ?? platformOwnScope())
+        : null;
     const res = await trpcCall(async () => {
       await trpc.connections.setGrantScope.mutate({
         agentId: agent.id,
@@ -81,12 +166,16 @@ export async function scopeGrantPlatformAccess(deps: {
   }
   if (!change) {
     process.stderr.write(
-      `hint: \`dam connection scope ${connection.name} --agent ${agent.name} --as-itself\` ` +
-        "makes it call the platform as itself, and `--as-owner` as you\n",
+      access === null
+        ? `hint: \`dam connection scope ${connection.name} --agent ${agent.name} --as-itself\` ` +
+            "makes it call the platform as itself, and `--as-owner` as you\n"
+        : `hint: \`dam connection scope ${connection.name} --agent ${agent.name} --switch-off <switch>\` ` +
+            "switches off what its key may do, `--switch-on <switch>` back on\n",
     );
   }
   return writeStdoutAndExit(
-    `${change ? "✓ Set " : ""}${connection.name} (${connection.id}): ${describe(agent.name, access)}\n`,
+    `${change ? "✓ Set " : ""}${connection.name} (${connection.id}): ${describe(agent.name, access)}\n` +
+      (access === null ? "" : switchLines(access)),
     EXIT_SUCCESS,
   );
 }

@@ -27,8 +27,6 @@ function replica() {
       spec: {},
     }),
     namespace: "platform",
-    composeSkills: () => ({}),
-    schedulesServiceFor: () => ({}),
     artifactLibraryFor: () => ({}),
     carriesInspectorRole: async () => false,
     readsChannelHistory: async () => false,
@@ -36,8 +34,6 @@ function replica() {
     caseStudySubmissions: {},
     caseStudyInspection: {},
     agentImage: async () => null,
-    agentTelemetry: {},
-    spendStatusFor: async () => ({}),
     satelliteOps: { granted: async () => [] },
     satelliteMounts: {
       filesFor: async () => [],

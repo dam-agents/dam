@@ -1,3 +1,4 @@
+import { platformOwnScope } from "api-server-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   GrantScope,
@@ -505,7 +506,7 @@ describe("GitHub sign-in — given to an agent", () => {
       t.svc.setAgentConnections("agent-a", ["conn-signin", "conn-signin-2"], {
         scopes: new Map<string, GrantScope>([
           ["conn-signin", SCOPE],
-          ["conn-signin-2", { kind: "platform", reach: "own" }],
+          ["conn-signin-2", platformOwnScope()],
         ]),
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
@@ -723,7 +724,7 @@ describe("GitHub sign-in — given to an agent", () => {
       svc.setGrantScope({
         agentId: "agent-a",
         connectionId: "conn-signin",
-        scope: { kind: "platform", reach: "own" },
+        scope: platformOwnScope(),
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });

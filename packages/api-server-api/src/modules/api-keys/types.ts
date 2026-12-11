@@ -9,7 +9,8 @@ export type ApiKeyRevokedReason = "boundToSeveralAgents";
  * UNIT_BOUNDARY_DESCRIPTION: A key as its owner reads it. A user's key holds
  * one list, `scopes`, over all its user's roles reach. An Agent's key names
  * its Agent and holds `scopes` on that Agent and `subAgentScopes` on its
- * sub-agents. The key the platform issues to an Agent is marked `holdsRoles`:
+ * sub-agents. The key the platform issues to an Agent, until its owner
+ * narrows it, is marked `holdsRoles`:
  * its lists are everything its roles give, now. A key the platform revoked
  * itself carries the reason.
  */

@@ -1,6 +1,7 @@
 // TEST_OVERVIEW: making a sub-agent, through the Agents service: the create takes a closed list of fields; the parent is recorded before the sub-agent exists and the limit is counted with it; a new sub-agent starts with one provider and the platform's Connection only because its parent holds them, with its parent's scopes and restrictions, and with nothing of the owner's create input; every refusal leaves nothing behind; a sub-agent never stays without its parent record or its parent; it starts on its parent's tool approval, or is not made; deleting a parent deletes its sub-agents in its own account and nothing else; and nothing a sub-agent launches, such as an Environment, gets a machine. An Environment is made the same way: recorded under its parent before it exists, counted in the same limit, refused for a parent that holds none, and holding only the connections named that its parent holds, each as its parent holds it.
 import { TRPCError } from "@trpc/server";
 import {
+  platformOwnScope,
   agentCreateInputSchema,
   subAgentCreateInputSchema,
   type Agent,
@@ -33,7 +34,7 @@ const OPENAI: HeldProvider = {
   type: "openai",
   harnesses: ["codex"],
 };
-const OWN: GrantScope = { kind: "platform", reach: "own" };
+const OWN: GrantScope = platformOwnScope();
 
 interface Stored {
   owner: string;
@@ -143,7 +144,7 @@ function world(
         new Map(
           ids.map((id): [string, GrantScope] => [
             id,
-            id === PLATFORM ? OWN : { kind: "platform", reach: "own" },
+            id === PLATFORM ? OWN : platformOwnScope(),
           ]),
         ),
       platformConnection: async () => PLATFORM,

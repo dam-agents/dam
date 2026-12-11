@@ -1,10 +1,11 @@
-// TEST_OVERVIEW: every new Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing. The grant and its key are written before the Agent, and the Agent's first record names the Connection only together with that key, so its gateway is built once and never holds the Connection's own key. A create that names the Connection gets the same. Only the platform's own provisioning of the assistant holds it with the owner's access. An Environment gets none, a child that keeps in step with its parent follows the parent, and a default that cannot be written never costs the create.
+// TEST_OVERVIEW: every new Agent with a harness holds its owner's platform Connection as itself: a key of its own, which holds what an Agent may do on itself and its sub-agents. The grant and its key are written before the Agent, and the Agent's first record names the Connection only together with that key, so its gateway is built once and never holds the Connection's own key. A create that names the Connection gets the same. Only the platform's own provisioning of the assistant holds it with the owner's access. An Environment gets none, a child that keeps in step with its parent follows the parent, and a default that cannot be written never costs the create.
+import { platformOwnScope } from "api-server-api";
 import type { GrantScope } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 
 import { stubAgentsService } from "../helpers/agents-service-stub.js";
 
-const OWN: GrantScope = { kind: "platform", reach: "own" };
+const OWN: GrantScope = platformOwnScope();
 const PLATFORM = "conn-platform";
 
 interface Applied {

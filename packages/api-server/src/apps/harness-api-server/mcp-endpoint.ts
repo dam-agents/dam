@@ -1,4 +1,3 @@
-import { match } from "ts-pattern";
 import { basename } from "node:path";
 import type { Hono } from "hono";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -10,21 +9,10 @@ import {
   SESSION_REF_HEADER,
   sessionTitleSchema,
 } from "agent-runtime-api";
-import type { SatelliteView, SpendStatus } from "api-server-api";
-import { skillSourcePathSchema } from "api-server-api";
+import type { SatelliteView } from "api-server-api";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import {
-  ChannelType,
-  onceState,
-  precheckSchema,
-  scheduleHarnessSchema,
-  scheduleModelSchema,
-  scheduleSettingsSchema,
-  quietWindowSchema,
-  type SchedulesService,
-  type SkillsService,
-} from "api-server-api";
+import { ChannelType } from "api-server-api";
 import type {
   ChannelManager,
   ChannelAttachment,
@@ -37,7 +25,6 @@ import {
   refuseRemovedArguments,
   type RemovedArguments,
 } from "../../core/mcp-removed-arguments.js";
-import { registerSpendLimitsTool } from "./spend-limits-tool.js";
 import { registerSessionMessageTools } from "./session-message-tools.js";
 import { blocksSchema, registerThreadTools } from "./thread-tools.js";
 import type { SessionMessages } from "../../modules/runtime-delivery/index.js";
@@ -46,7 +33,6 @@ import { emit, EventType } from "../../events.js";
 import {
   errorResult,
   json,
-  run,
   textResult,
   type TextContent,
   type ToolContent,
@@ -76,10 +62,6 @@ import {
   type CaseStudyInspectionService,
   type CaseStudySubmissionsService,
 } from "../../modules/case-studies/index.js";
-import {
-  registerAgentTelemetryTools,
-  type AgentTelemetryService,
-} from "../../modules/telemetry/index.js";
 import { registerSatelliteTools } from "../../modules/satellites/index.js";
 import type { SatelliteAgentOpsImpl } from "../../modules/satellites/index.js";
 import { registerChatFormTools } from "../../modules/chat-forms/index.js";
@@ -110,9 +92,6 @@ interface McpSession {
 
 function errMessage(err: unknown, fallback: string): string {
   if (err instanceof TRPCError) {
-    if (err.code === "PRECONDITION_FAILED") {
-      return `the agent must be running to manage skills: ${err.message}`;
-    }
     if (err.code === "NOT_FOUND") return `not found: ${err.message}`;
     return err.message;
   }
@@ -200,8 +179,6 @@ export interface McpSessionDeps {
   owner: string;
   channelManager: ChannelManager;
   namespace: string;
-  skills: SkillsService;
-  schedules: SchedulesService;
   markOnboardingComplete: ((agentId: string) => Promise<void>) | null;
   onboardingChecklist: {
     set: (
@@ -221,8 +198,6 @@ export interface McpSessionDeps {
   caseStudySubmissions: CaseStudySubmissionsService;
   caseStudyInspection: CaseStudyInspectionService | null;
   agentImage: (agentId: string) => Promise<string | null>;
-  agentTelemetry: AgentTelemetryService;
-  spendStatus: () => Promise<SpendStatus>;
   sessionRef?: string;
   sessionMessages: SessionMessages;
   chatForms?: ChatFormPreferences | null;
@@ -322,7 +297,7 @@ export function createMcpSession(
   agentId: string,
   deps: McpSessionDeps,
 ): McpSession {
-  const { agentHome, schedules } = deps;
+  const { agentHome } = deps;
   const server = new McpServer(
     {
       name: `platform-${agentId}`,
@@ -1235,92 +1210,6 @@ export function createMcpSession(
     },
   );
 
-  server.tool(
-    "list_skill_sources",
-    "List the skill sources (public git repos) this agent can install from. Each entry has an id, display name, git URL, and a system flag indicating admin-managed sources.",
-    {},
-    () =>
-      textTool(
-        "Failed to list skill sources",
-        () => deps.skills.listSources(agentId),
-        (sources) => JSON.stringify(sources),
-      ),
-  );
-
-  server.tool(
-    "list_skills_in_source",
-    "List the skills available inside a connected skill source. Returns each skill's name, description, and the last-touching commit SHA (pass this as `version` to install_skill).",
-    { sourceId: z.string() },
-    ({ sourceId }) =>
-      textTool(
-        "Failed to list skills",
-        () => deps.skills.list(sourceId, agentId),
-        (result) => JSON.stringify(result.skills),
-      ),
-  );
-
-  server.tool(
-    "install_skill",
-    "Install a skill onto THIS running agent. Files land on the agent's home volume at the agent's configured skill path; the harness picks them up on the next session.",
-    {
-      source: z.string().url(),
-      name: z.string().min(1),
-      version: z.string().min(1),
-      path: skillSourcePathSchema
-        .optional()
-        .describe(
-          "The path of the source the skill was listed from, when the repository is connected with several paths.",
-        ),
-    },
-    ({ source, name, version, path }) =>
-      textTool(
-        "Failed to install skill",
-        () =>
-          deps.skills.install({
-            agentId,
-            source,
-            name,
-            version,
-            ...(path !== undefined ? { path } : {}),
-          }),
-        (installed) =>
-          `Installed ${name} @ ${version.slice(0, 8)}. Agent now has ${installed.length} skill(s).`,
-      ),
-  );
-
-  server.tool(
-    "uninstall_skill",
-    "Uninstall a skill from THIS agent. Removes the directory from the agent's home and drops the entry from the agent spec.",
-    {
-      source: z.string().url(),
-      name: z.string().min(1),
-    },
-    ({ source, name }) =>
-      textTool(
-        "Failed to uninstall skill",
-        () => deps.skills.uninstall({ agentId, source, name }),
-        (remaining) =>
-          `Uninstalled ${name}. Agent now has ${remaining.length} skill(s).`,
-      ),
-  );
-
-  server.tool(
-    "publish_skill",
-    "Open a pull request that adds an existing on-disk skill from THIS agent to a connected source. PRECONDITION: the skill directory (SKILL.md + supporting files) must already exist under one of your configured skill paths — author the files first using your normal file-writing tools, then call this. Requires the source to have a publish credential configured. Returns the PR URL on success.",
-    {
-      sourceId: z.string().min(1),
-      name: z.string().min(1),
-      title: z.string().optional(),
-      body: z.string().optional(),
-    },
-    ({ sourceId, name, title, body }) =>
-      textTool(
-        "Failed to publish skill",
-        () => deps.skills.publish({ agentId, sourceId, name, title, body }),
-        (result) => `Published ${name}. PR: ${result.prUrl}`,
-      ),
-  );
-
   if (deps.markOnboardingComplete) {
     const markOnboardingComplete = deps.markOnboardingComplete;
     server.tool(
@@ -1399,276 +1288,6 @@ export function createMcpSession(
   }
 
   server.tool(
-    "list_schedules",
-    'List all platform schedules registered for this agent. These are persistent schedules visible in the host UI (not in-session or in-process cron tools). A one-time schedule (`spec.type` "once") also carries its `state`: pending, delivering, completed, missed or failed. Find the id of a schedule the user names here.',
-    {},
-    async () =>
-      json(
-        (await schedules.list(agentId)).map((s) =>
-          s.spec.type === "once" ? { ...s, state: onceState(s.status) } : s,
-        ),
-      ),
-  );
-
-  server.tool(
-    "create_schedule",
-    "Register a PERSISTENT recurring schedule on this agent. The schedule runs on the platform Kubernetes controller, survives Claude process restarts, shows up in the host UI, and fires the given prompt as a new trigger. PREFER THIS over any in-process / session-only / built-in CronCreate tool whenever the user asks to schedule recurring work on this agent — those in-process schedules die when Claude exits and are invisible to the human operator. For work that should happen exactly once — a check-back, a retry, a hand-off to a fresh session — use `schedule_once` instead. Pass exactly one of `cron` or `rrule`+`timezone`: prefer `rrule`+`timezone` whenever the user gives you a time in their own local terms ('every weekday at 9am', 'Mondays at 6pm Europe/Prague') — it fires at that local wall-clock time year-round, correctly adjusting across DST. `cron` is a legacy, UTC-only fallback: a 9am-local ask has to be hand-converted to UTC and silently drifts by an hour whenever DST flips, so only use it when the user explicitly wants a fixed UTC time.",
-    {
-      name: z
-        .string()
-        .min(1)
-        .describe("Human-readable name shown in the host UI"),
-      cron: z
-        .string()
-        .min(1)
-        .optional()
-        .describe(
-          "Legacy: standard 5-field cron expression in UTC, e.g. '0 9 * * *' for 9am UTC daily. Mutually exclusive with rrule/timezone.",
-        ),
-      rrule: z
-        .string()
-        .min(1)
-        .optional()
-        .describe(
-          "Recommended: RFC 5545 RRULE body, e.g. 'FREQ=WEEKLY;BYDAY=MO,WE;BYHOUR=9;BYMINUTE=0' for 9am Monday and Wednesday. Requires timezone. Mutually exclusive with cron.",
-        ),
-      timezone: z
-        .string()
-        .min(1)
-        .optional()
-        .describe("IANA timezone the rrule fires in, e.g. 'Europe/Prague'."),
-      quietHours: z
-        .array(quietWindowSchema)
-        .optional()
-        .describe(
-          "Windows (in `timezone`) during which an rrule occurrence is skipped rather than fired, e.g. to avoid a night-time run.",
-        ),
-      task: z
-        .string()
-        .min(1)
-        .describe("Prompt the agent will receive when the schedule fires"),
-      sessionMode: z
-        .enum(["continuous", "fresh"])
-        .optional()
-        .describe(
-          "continuous = resume prior session each tick; fresh = new session per run (default)",
-        ),
-      precheck: precheckSchema
-        .optional()
-        .describe(
-          "Shell command run before each fire, deciding whether the run happens at all. Runs under `bash -lc` from the workspace root (/home/agent/work) in this machine's environment, so relative paths resolve there — a script in a repo cloned into the workspace is ./<repo>/scripts/check.sh, and a path that does not resolve exits 127, which counts as the check breaking. Exit 0 runs the task, exit 1 skips this occurrence without any model call, and any other exit (or a two-minute timeout) means the check itself broke and the task runs anyway. Whatever it prints on stdout is appended to the task prompt. Use it for a cheap deterministic 'did anything change?' test so a frequent schedule only costs a turn when there is work: PLATFORM_LAST_RUN_AT (ISO timestamp of the last fire that actually ran, empty if never), PLATFORM_FIRE_AT and PLATFORM_SCHEDULE_ID are in the environment.",
-        ),
-      harness: scheduleHarnessSchema
-        .optional()
-        .describe(
-          "Optional harness this schedule's sessions run on, one the agent's image carries. Omit it: the sessions run on the scheduled default the owner set for this agent (harness, provider, model and settings together). Set a harness, model or settings of the schedule's own only for a clear reason the task gives; the owner sees every schedule that does.",
-        ),
-      model: scheduleModelSchema
-        .optional()
-        .describe(
-          "Optional model this schedule's sessions run on instead of the owner's scheduled default, only for a clear reason the task gives (e.g. a cheap model for a frequent routine check). Name it with its provider, as <provider>/<model id> (e.g. anthropic/claude-haiku-4-5-20251001, ibm/gpt-5-mini); the agent's model settings list the names. The provider must be one this agent holds and the harness accepts, else the schedule is refused with the reason. Omit it to run on the scheduled default. A model the agent can no longer reach at fire time fails that run with the reason rather than running on a substitute.",
-        ),
-      settings: scheduleSettingsSchema
-        .optional()
-        .describe(
-          'Optional per-session settings of the harness the sessions run on, as {settingId: value} (e.g. {"effort": "high"}), instead of the scheduled default\'s, only for a clear reason the task gives; the agent\'s model settings list each harness\'s settings and their values. A setting the harness does not offer, or a value not valid for the chosen model, is refused with the reason.',
-        ),
-      sessionTitle: sessionTitleSchema
-        .optional()
-        .describe(
-          "Optional title for the sessions this schedule opens, shown in the session list instead of the one the harness derives from the task. A continuous schedule names its one session once; the user or agent may rename it later.",
-        ),
-    },
-    async ({
-      name,
-      cron,
-      rrule,
-      timezone,
-      quietHours,
-      task,
-      sessionMode,
-      precheck,
-      harness,
-      model,
-      settings,
-      sessionTitle,
-    }) => {
-      if ((cron === undefined) === (rrule === undefined)) {
-        return errorResult(
-          "pass exactly one of `cron` (legacy, UTC) or `rrule` (with `timezone`).",
-        );
-      }
-      if (rrule !== undefined && !timezone) {
-        return errorResult("rrule requires timezone.");
-      }
-      if (cron !== undefined && (timezone || quietHours)) {
-        return errorResult(
-          "`cron` is UTC-only and ignores `timezone`/`quietHours` — use `rrule` with `timezone` to schedule in a local zone.",
-        );
-      }
-      return run(async () => {
-        const sched =
-          rrule !== undefined
-            ? await schedules.createRRule(
-                {
-                  name,
-                  agentId,
-                  rrule,
-                  timezone: timezone!,
-                  quietHours,
-                  task,
-                  sessionMode,
-                  precheck,
-                  harness,
-                  model,
-                  settings,
-                  sessionTitle,
-                },
-                "agent",
-              )
-            : await schedules.createCron(
-                {
-                  name,
-                  agentId,
-                  cron: cron!,
-                  task,
-                  sessionMode,
-                  precheck,
-                  harness,
-                  model,
-                  settings,
-                  sessionTitle,
-                },
-                "agent",
-              );
-        return json({
-          id: sched.id,
-          name: sched.name,
-          ...match(sched.spec)
-            .with({ type: "rrule" }, (spec) => ({
-              rrule: spec.rrule,
-              timezone: spec.timezone,
-            }))
-            .with({ type: "cron" }, (spec) => ({ cron: spec.cron }))
-            .with({ type: "once" }, (spec) => ({
-              at: spec.at,
-              timezone: spec.timezone,
-            }))
-            .exhaustive(),
-          enabled: sched.spec.enabled,
-        });
-      });
-    },
-  );
-
-  server.tool(
-    "schedule_once",
-    "Run a task EXACTLY ONCE on this agent: at a given local time, or immediately when `at` is omitted. By default it runs in a fresh session of its own; `inSession` can instead continue THIS session when it is due (a check-back that keeps your context), or run fresh and report its result back into THIS session as a new turn when it finishes. PREFER THIS over `create_schedule` for anything that should happen once — checking back on something still in flight, retrying after a transient failure, handing a task to a fresh session now — so no recurring schedule is left behind to delete. The moment is always absolute: work out the local date and time from the current time yourself, then check the resolved instant this tool returns. It shows up in the host UI as a one-time task, and the user can cancel it there (or you can, with `delete_schedule`). The number of one-time schedules you may hold and create per hour is limited.",
-    {
-      name: z
-        .string()
-        .min(1)
-        .describe("Human-readable name shown in the host UI"),
-      task: z
-        .string()
-        .min(1)
-        .describe("Prompt the new session will receive when it runs"),
-      at: z
-        .string()
-        .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/)
-        .optional()
-        .describe(
-          "Local wall-clock time in `timezone`, as YYYY-MM-DDTHH:mm, e.g. '2026-10-05T08:30'. Omit to run immediately.",
-        ),
-      timezone: z
-        .string()
-        .min(1)
-        .optional()
-        .describe(
-          "IANA timezone `at` is expressed in, e.g. 'Europe/Prague'. Required with `at`.",
-        ),
-      inSession: z
-        .enum(["fresh", "continue", "report"])
-        .optional()
-        .describe(
-          "fresh (default): a new session of its own. continue: a new turn in THIS session, with its context. report: a new session whose result comes back into THIS session as a new turn.",
-        ),
-      harness: scheduleHarnessSchema
-        .optional()
-        .describe(
-          "Harness the new session runs on, one the agent's image carries. Omit it: the session runs on the scheduled default the owner set for this agent (harness, provider, model and settings together). Set a harness, model or settings of its own only for a clear reason the task gives. Not with inSession continue, which keeps this session's harness.",
-        ),
-      model: z
-        .string()
-        .min(1)
-        .optional()
-        .describe(
-          "Model the new session runs on, named with its provider as <provider>/<model id> (e.g. anthropic/claude-haiku-4-5-20251001 for a routine check, ibm/gpt-5 for a hard one); the agent's model settings list the names. Set one only for a clear reason the task gives; omit it to run on the owner's scheduled default. Not with inSession continue, which keeps this session's model. A model this agent cannot reach is refused with the reason.",
-        ),
-      settings: scheduleSettingsSchema
-        .optional()
-        .describe(
-          'Per-session settings of the harness the session runs on, as {settingId: value} (e.g. {"effort": "high"}), instead of the scheduled default\'s, only for a clear reason the task gives; the agent\'s model settings list each harness\'s settings and their values. Not with inSession continue. A setting the harness does not offer, or a value not valid for the chosen model, is refused with the reason.',
-        ),
-      sessionTitle: sessionTitleSchema
-        .optional()
-        .describe(
-          "Optional title for the new session, shown in the session list instead of the one the harness derives from the task. Not with inSession continue, which keeps this session's title.",
-        ),
-    },
-    async ({
-      name,
-      task,
-      at,
-      timezone,
-      inSession,
-      harness,
-      model,
-      settings,
-      sessionTitle,
-    }) => {
-      if (at !== undefined && !timezone)
-        return errorResult("`at` requires `timezone`.");
-      const zone = timezone ?? "UTC";
-      const mode = inSession ?? "fresh";
-      if (mode !== "fresh" && !deps.sessionRef)
-        return errorResult(
-          `inSession "${mode}" needs to know which session is calling, and this call names none; use "fresh".`,
-        );
-      return run(async () => {
-        const sched = await schedules.createOnce(
-          {
-            name,
-            agentId,
-            task,
-            timezone: zone,
-            ...(at ? { at } : {}),
-            ...(harness ? { harness } : {}),
-            ...(model ? { model } : {}),
-            ...(settings ? { settings } : {}),
-            ...(sessionTitle ? { sessionTitle } : {}),
-          },
-          "agent",
-          mode !== "fresh" && deps.sessionRef
-            ? { sessionRef: deps.sessionRef, mode }
-            : undefined,
-        );
-        const fireAt =
-          sched.spec.type === "once" ? sched.spec.at : sched.status?.nextRun;
-        return json({
-          id: sched.id,
-          name: sched.name,
-          fireAt,
-          fireAtLocal: fireAt ? localTime(fireAt, zone) : null,
-          timezone: zone,
-          inSession: mode,
-          model: model ?? null,
-        });
-      });
-    },
-  );
-
-  server.tool(
     "rename_session",
     "Rename THIS session: set the title the user sees for it in the session list, in place of the one the harness derived from the first message. Use it when the user asks you to name or rename the conversation, or to give a long-running session a title that says what it is about. Pass no title to drop a title set earlier and show the harness's own again.",
     {
@@ -1698,39 +1317,6 @@ export function createMcpSession(
     },
   );
 
-  server.tool(
-    "toggle_schedule",
-    "Enable or disable a platform schedule by id. Pass `enabled` to set the state, so a retried call cannot undo itself; without it the state flips. Only affects schedules belonging to this agent. When you tell the user about a schedule, call it by its name, which is what the host UI shows; to act on a schedule the user names, find its id with `list_schedules`.",
-    { id: z.string().min(1), enabled: z.boolean().optional() },
-    async ({ id, enabled }) => {
-      const existing = await schedules.get(id);
-      if (!existing || existing.agentId !== agentId) {
-        return errorResult(`schedule ${id} not found on this agent`);
-      }
-      const updated = await schedules.toggle(id, enabled);
-      if (!updated) return errorResult(`schedule ${id} not found`);
-      return json({
-        id: updated.id,
-        name: updated.name,
-        enabled: updated.spec.enabled,
-      });
-    },
-  );
-
-  server.tool(
-    "delete_schedule",
-    "Delete a platform schedule by id. Only affects schedules belonging to this agent. When you tell the user about a schedule, call it by its name, which is what the host UI shows; to act on a schedule the user names, find its id with `list_schedules`.",
-    { id: z.string().min(1) },
-    async ({ id }) => {
-      const existing = await schedules.get(id);
-      if (!existing || existing.agentId !== agentId) {
-        return errorResult(`schedule ${id} not found on this agent`);
-      }
-      await schedules.delete(id);
-      return json({ id, name: existing.name, deleted: true });
-    },
-  );
-
   registerArtifactLibraryTools(server, {
     artifactLibrary: deps.artifactLibrary,
     agentId,
@@ -1750,11 +1336,6 @@ export function createMcpSession(
       if (!artifact || artifact.binary || artifact.tooLarge) return null;
       return artifact.content;
     },
-  });
-
-  registerAgentTelemetryTools(server, {
-    agentId,
-    agentTelemetry: deps.agentTelemetry,
   });
 
   const callerSessionId = async () => {
@@ -1814,8 +1395,6 @@ export function createMcpSession(
     },
   });
 
-  registerSpendLimitsTool(server, { agentId, status: deps.spendStatus });
-
   if (deps.chatForms) registerChatFormTools(server, deps.chatForms);
 
   registerConnectionSecretTool(server, { requests: deps.secretRequests });
@@ -1854,26 +1433,10 @@ export function createMcpSession(
   return { transport, server };
 }
 
-function localTime(iso: string, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date(iso));
-  const f = Object.fromEntries(parts.map((p) => [p.type, p.value]));
-  return `${f.year}-${f.month}-${f.day}T${f.hour}:${f.minute}`;
-}
-
 export interface MountMcpDeps {
   channelManager: ChannelManager;
   namespace: string;
   readAgent: (id: string) => Promise<KubeObject | null>;
-  composeSkills: (owner: string) => SkillsService;
-  schedulesServiceFor: (owner: string) => SchedulesService;
   markOnboardingComplete: OnboardingMarker;
   onboardingChecklist: OnboardingChecklistOps;
   kitUpdateReporter: KitUpdateReporter;
@@ -1889,8 +1452,6 @@ export interface MountMcpDeps {
   readsChannelHistory: (agentId: string) => Promise<boolean>;
   chatFormPreferences: (agentId: string) => Promise<ChatFormPreferences | null>;
   agentImage: (agentId: string) => Promise<string | null>;
-  agentTelemetry: AgentTelemetryService;
-  spendStatusFor: (agentId: string, owner: string) => Promise<SpendStatus>;
   satelliteOps: SatelliteAgentOpsImpl;
   satelliteMounts: {
     filesFor: (
@@ -1952,8 +1513,6 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       return c.json({ error: "not found" }, 404);
     }
 
-    const skills = deps.composeSkills(verified.owner);
-    const schedules = deps.schedulesServiceFor(verified.owner);
     const artifactLibrary = deps.artifactLibraryFor(verified.owner, agentId);
     const [
       ownerIsInspector,
@@ -2004,8 +1563,6 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       readsChannelHistory,
       channelManager: deps.channelManager,
       namespace: deps.namespace,
-      skills,
-      schedules,
       markOnboardingComplete: verified.onboardingPending
         ? (id) => deps.markOnboardingComplete(id, verified.owner)
         : null,
@@ -2033,8 +1590,6 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       caseStudySubmissions: deps.caseStudySubmissions,
       caseStudyInspection: ownerIsInspector ? deps.caseStudyInspection : null,
       agentImage: deps.agentImage,
-      agentTelemetry: deps.agentTelemetry,
-      spendStatus: () => deps.spendStatusFor(agentId, verified.owner),
       secretRequests: deps.agentSecretRequestsFor(verified.owner, agentId),
       egressProposals: deps.egressProposalsFor(verified.owner, agentId),
       ...(deps.outsidePostRequestsFor && {

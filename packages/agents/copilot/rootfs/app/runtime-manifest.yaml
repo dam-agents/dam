@@ -15,6 +15,12 @@ modelRouter:
   defaultModelEnv: [COPILOT_MODEL]
   sessionFromRunningTurn: true
 
+# Copilot sets no session id on its commands. A managed preToolUse hook
+# (/etc/github-copilot/policy.d/platform-session.json) prefixes every shell
+# command with PLATFORM_SESSION_ID, the id of the session the call runs in,
+# which is the platform session's id.
+sessionEnvVar: PLATFORM_SESSION_ID
+
 # Declared so the runtime answers initialize before any harness process runs.
 # Re-captured from the image pin by test:harness-initialize-capabilities. The
 # login method names the binary's own path, which differs per install, so the

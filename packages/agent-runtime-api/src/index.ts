@@ -264,6 +264,7 @@ export type {
   MergeMode,
   FileFormat,
   TriggerEventPayload,
+  OnceOriginSession,
   EventOutcome,
   EventStage,
   EventReportInput,

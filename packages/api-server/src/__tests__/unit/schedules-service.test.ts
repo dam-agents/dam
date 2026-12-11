@@ -353,7 +353,7 @@ describe("session choices on a schedule", () => {
           settings: { effort: "high" },
         },
         "agent",
-        { sessionRef: "sess-1", mode: "continue" },
+        { sessionId: "sess-1", mode: "continue" },
       ),
     ).rejects.toThrow(/keeps that session's harness, model and settings/);
   });

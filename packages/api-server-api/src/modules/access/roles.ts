@@ -25,6 +25,12 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * `agents:manage` on nothing that holds it, so it never renames or deletes
  * itself, its parent or a sibling.
  *
+ * `agent` also includes `skillPublish:manage`: the Agent opens a pull request
+ * that adds a skill it made to a GitHub source. Its own machine opens it,
+ * through its gateway with the GitHub access the Agent already holds, so it
+ * reaches no repository the Agent could not already write to. An editor, who
+ * can make the Agent act, holds it too.
+ *
  * `parentAgent` also includes `connections:manage`: a parent grants its
  * sub-agent a Connection, and takes it back. `agent` does not, so no Agent
  * changes its own. The permission alone grants no reach: the service that
@@ -63,7 +69,7 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * nothing that changes what the Agent holds or who reaches it, which stays
  * with the owner: its name, Connections, network rules and approvals,
  * channels, editors, Environment members, settings, environment variables,
- * full control of its machine, spend limits and published skills. An editor who talks to the
+ * full control of its machine and spend limits. An editor who talks to the
  * Agent makes it act with what the owner gave it, so naming an editor
  * trusts them with that.
  *
@@ -106,6 +112,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "satellites:read",
     "schedules:manage",
     "sessions:manage",
+    "skillPublish:manage",
     "skills:manage",
     "spend:read",
     "telegramChats:read",
@@ -129,6 +136,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "satellites:read",
     "schedules:manage",
     "sessions:read",
+    "skillPublish:manage",
     "skills:manage",
     "spend:read",
     "telegramChats:read",
@@ -164,13 +172,11 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
 };
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: What the key the platform issues to every Agent
- * holds until its owner narrows the Agent's grant of the platform's
- * Connection: everything its roles give, `agent` on itself and `parentAgent`
- * on its sub-agents. These are the roles' own lists, not a copy, so a
- * permission added to a role reaches every such key at once. An Agent Editor
- * holds all of `agent` and more, so a person the owner lets help never holds
- * less than the Agent does.
+ * UNIT_BOUNDARY_DESCRIPTION: The most the key the platform issues to an Agent
+ * may hold, with every switch of its grant of the platform's Connection
+ * granted: everything its roles give, `agent` on itself and `parentAgent` on
+ * its sub-agents. An Agent Editor holds all of `agent` and more, so a person
+ * the owner lets help never holds less than the Agent does.
  */
 export const PLATFORM_AGENT_KEY_SCOPES = {
   itself: ROLES.agent,

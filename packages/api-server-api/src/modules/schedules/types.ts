@@ -51,10 +51,11 @@ export interface ScheduleSpecRRule extends ScheduleSpecCommon {
 
 export type OnceSessionChoice = "fresh" | "continue" | "report";
 
-export interface ScheduleOnceOrigin {
-  sessionRef: string;
+export type ScheduleOnceOrigin = (
+  { sessionId: string } | { sessionRef: string }
+) & {
   mode: Exclude<OnceSessionChoice, "fresh">;
-}
+};
 
 export interface ScheduleSpecOnce extends ScheduleSpecCommon {
   type: "once";
@@ -105,8 +106,9 @@ export type ScheduleCreateRRuleInput = z.infer<
 export type ScheduleUpdateRRuleInput = z.infer<
   typeof scheduleUpdateRRuleInputSchema
 >;
-export type ScheduleCreateOnceInput = z.infer<
-  typeof scheduleCreateOnceInputSchema
+export type ScheduleCreateOnceInput = Omit<
+  z.infer<typeof scheduleCreateOnceInputSchema>,
+  "origin"
 >;
 export type ScheduleUpdateOnceInput = z.infer<
   typeof scheduleUpdateOnceInputSchema

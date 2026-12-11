@@ -385,11 +385,13 @@ To choose for one run, pass `--harness`, `--model` or `--setting`; see [Models a
 dam session list my-agent
 dam session show my-agent <session-id>
 dam session show my-agent <session-id> --follow
+dam session current
 ```
 
 `dam session list` finds the session; `--json` marks the one whose turn runs with `running: true`.
 `dam session show` prints when the running turn started and how long it has been going, then the session's messages and tool calls, newest last: each tool call with its tool, a summary of its command or input, its status and its duration.
 It works for every session: one a person drives, one from Slack or Telegram, or one a schedule started.
+`dam session current`, run inside an agent's session, prints that session's id, from the variable its harness sets; `--json` also names the variable.
 `--json` prints one object, `{ session, turn: { running, turnStartedAt, turnElapsedMs }, steps }`.
 `--follow` keeps printing new steps and the end of the turn until you stop it (Ctrl+C); with `--json`, one object per line.
 A long tool call is often the reason a turn is slow: look at its duration, or at the one still `in_progress`.
@@ -576,6 +578,11 @@ Pass `--mode allow-all`, `--write allow`, or `--tool <name>=allow` for a tool th
 A flag you leave out keeps that part of the agent's scope.
 Through a sign-in an agent reaches one account, given with `--account`; when the app is installed on one account only, you can leave it out.
 
+On the platform's own connection, `dam connection scope <connection> --agent <agent>` shows whether that agent acts as the user or as itself, and as itself which switches of its own key are on.
+`--switch-off <switch>` and `--switch-on <switch>` change the switches named and keep the rest, and `--all-switches-on` turns them all on; reading is always on, and a switch added later stays off until the user turns it on.
+A new agent has every switch but `create-sub-agents` and `apps`: making sub-agents and Apps is off until the user turns it on.
+Only the user, signed in, changes them: when you are an agent refused a call for its scopes, ask your owner.
+
 `dam connection disconnect <sign-in-id>` removes the sign-in or installation, and takes it from every agent that holds it.
 Without `--yes` it names those agents: show the user that list before you pass `--yes`.
 `dam connection reauth <sign-in>` signs in again, which renews the token of every agent that holds it.
@@ -631,11 +638,20 @@ It works only where the deployment trusts the Slack workspace for email pairing 
 These manage the skills a DAM agent carries, not the skills you have.
 
 ```sh
-dam skill source list
-dam skill catalog <source>
+dam skill source list --agent my-agent
+dam skill catalog <source> --agent my-agent
 dam skill install my-agent --source <source> --name <skill>
+dam skill uninstall my-agent --source <source> --name <skill>
 dam skill list my-agent
+dam skill publish my-agent --name <skill> --source <source>
 ```
+
+`catalog` with `--agent` marks each skill installed, not installed or with an update, and reads a private source through that agent.
+`install` takes the source's latest commit; run it again to update a skill.
+`publish` opens a pull request that adds a standalone skill, one `dam skill list` shows under Standalone, to a GitHub source.
+When you are a DAM agent, you manage your own skills: name yourself with `"$PLATFORM_AGENT_ID"`.
+A skill you install lands on your disk and your harness reads it from your next session.
+To publish one you wrote, put its directory with its `SKILL.md` in your skill path first.
 
 ### Spend
 
@@ -647,7 +663,12 @@ dam spend daily --days 30
 dam spend limit set my-agent --usd 10
 dam metrics my-agent
 dam telemetry show my-agent --session <session-id>
+dam telemetry export my-agent --signal logs --since 24
 ```
+
+`dam metrics` splits an agent's spend by model, by sub-agent and by session, and lists its latest calls with what each cost.
+`dam telemetry export` writes an agent's records, or with `--signal spans` its trace spans, as JSON lines, oldest first.
+When you are a DAM agent, read your own spend, limits, records and spans this way: name yourself with `"$PLATFORM_AGENT_ID"`.
 
 ### Satellites
 

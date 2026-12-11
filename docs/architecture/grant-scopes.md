@@ -1,6 +1,6 @@
 # Grant scopes
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
 A **grant** gives one Agent one [Connection](connections.md).
 A grant may carry a **scope**: what this Agent reaches through the Connection, which is less than the Connection's own credential reaches.
@@ -46,7 +46,7 @@ What an Agent does with it is then limited where the platform enforces: tool acc
 A scoped grant of the [DAM Connection](connection-presets.md#platform-preset-this-install-itself) lets an Agent call the platform **as itself**.
 Its derived credential is an API key that belongs to that one Agent.
 A call made with it is the Agent's call, and the security log names the Agent.
-It reads the Agent and manages the Agent's own schedules, inside the `agent` role ([access](access.md#api-keys)).
+It holds what the `agent` role gives on the Agent and the `parentAgent` role on its sub-agents ([access](access.md#api-keys)).
 
 Every Agent with a harness holds the Connection this way from its create.
 A grant made by any other path starts as itself too.
@@ -60,6 +60,25 @@ The platform issues this key when the scope is set.
 The owner sees it among their API keys, as a key that acts as the Agent, and can revoke it there.
 Clearing the scope, revoking the grant, or deleting the Agent or the Connection revokes it.
 
+### The switches of the Agent's key
+
+The grant lists what the owner grants that key, as one list of switches, the way an OAuth grant lists its scopes.
+A switch turns on one permission of the `agent` or `parentAgent` role, in plain words: five on the Agent itself and eight on its sub-agents.
+Every permission of the two roles that changes something has a switch; reading has none and is always on.
+The owner changes the list in the Agent's Connections in the web app, or with `dam connection scope <connection> --agent <agent> --switch-off <switch>`.
+In the web app the sub-agent switches are greyed out while "Create and delete sub-agents" is off.
+
+A new grant lists every switch but "Create and delete sub-agents" and "Manage its Apps", since each starts a machine.
+The owner turns them on for an Agent that needs them.
+An App is a sub-agent made under a permission of its own, so it has its own switch.
+The sub-agent switches are listed from the start, so turning sub-agents on gives the usual set at once.
+The grants that existed before the switches list every one, so no Agent lost a sub-agent or an App it used.
+A switch added to the platform later is in no grant until its owner ticks it.
+The key stores the permissions of the listed switches, under the same id and token, so a change leaves the gateway as it is.
+On each call it holds those and every read of its two roles, and nothing else.
+The service refuses a list that names anything but a switch.
+A change of the list decides every open machine link again, as revoking a key does.
+
 ### GitHub
 
 A grant of a GitHub sign-in or App installation carries repositories and permissions as its scope.
@@ -70,6 +89,7 @@ Its derived credential is a token GitHub makes for that scope ([github-connectio
 A [sub-agent](sub-agents.md), an [App](apps.md) included, that takes a Connection from its parent takes the parent's scope with it.
 It gets a derived credential of its own, never the parent's.
 On the DAM Connection a sub-agent always acts as itself, also when its parent acts as its owner.
+Its grant lists the switches of every new grant, whatever its parent's lists.
 Owner access never passes to a sub-agent, and the owner cannot give it to one.
 Its scoped grant is written with its credential before the sub-agent itself, so the sub-agent never holds the Connection's own, and its gateway is built once.
 
@@ -84,7 +104,8 @@ A later change of the parent's scope does not reach it.
 - A scope exists only where the issuer of the credential enforces it.
 - Only the platform issues a grant's derived key, and it belongs to that Agent alone.
 - A key never sets or clears a scope.
-- An Agent's own key acts only inside the `agent` role.
+- An Agent's own key acts only inside the `agent` role on itself and the `parentAgent` role on its sub-agents.
+- An Agent's own key never holds a switch its grant does not list.
 - An Agent with Agent Editors never acts as its owner.
 - A sub-agent never gets more than its parent's scope, never the parent's credential, and never its owner's access to the platform.
 

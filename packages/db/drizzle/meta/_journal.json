@@ -152,15 +152,22 @@
     {
       "idx": 21,
       "version": "7",
-      "when": 1796994883210,
-      "tag": "0021_ui_events",
+      "when": 1796995994589,
+      "tag": "0021_agent_key_switches",
       "breakpoints": true
     },
     {
       "idx": 22,
       "version": "7",
-      "when": 1796994884469,
-      "tag": "0022_ui_events_views",
+      "when": 1797003622945,
+      "tag": "0022_ui_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797003623992,
+      "tag": "0023_ui_events_views",
       "breakpoints": true
     }
   ]

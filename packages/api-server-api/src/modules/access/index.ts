@@ -60,3 +60,17 @@ export {
   type TargetKind,
 } from "./targets.js";
 export { denialError } from "./denial-error.js";
+export {
+  ALL_KEY_SWITCH_IDS,
+  APPS_SWITCH,
+  CREATE_SUB_AGENTS_SWITCH,
+  DEFAULT_KEY_SWITCH_IDS,
+  grantsEverySwitch,
+  KEY_SWITCHES,
+  keySwitchesOn,
+  keySwitchPermissions,
+  platformKeyScopes,
+  refuseKeySwitches,
+  type KeySwitch,
+  type KeySwitchSide,
+} from "./key-switches.js";
