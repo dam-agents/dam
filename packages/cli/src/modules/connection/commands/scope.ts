@@ -53,10 +53,22 @@ import {
 } from "../domain/github-scope.js";
 import { grantScopeKindOf } from "../domain/github-grant.js";
 import { scopeGrantToolAccess } from "./grant-tool-access.js";
-import { scopeGrantPlatformAccess } from "./grant-platform-access.js";
+import {
+  changesSwitches,
+  type KeySwitchChange,
+  refuseSwitchChange,
+  scopeGrantPlatformAccess,
+} from "./grant-platform-access.js";
 import { scopeGrantGithubAccess } from "./grant-github-access.js";
 
 const collect = (v: string, acc: string[]): string[] => [...acc, v];
+const collectList = (v: string, acc: string[]): string[] => [
+  ...acc,
+  ...v
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part !== ""),
+];
 
 interface ScopeOpts extends ScopeFlags {
   fullAccess?: boolean;
@@ -68,6 +80,9 @@ interface ScopeOpts extends ScopeFlags {
   resetTool: string[];
   asItself?: boolean;
   asOwner?: boolean;
+  switchOn: string[];
+  switchOff: string[];
+  allSwitchesOn?: boolean;
   server?: string;
   json?: boolean;
 }
@@ -143,11 +158,27 @@ export function buildScopeCommand(
     )
     .option(
       "--as-itself",
-      "with --agent, on the platform's own connection: the agent holds the connection as itself, with a key of its own, which the platform lets do nothing",
+      "with --agent, on the platform's own connection: the agent holds the connection as itself, with a key of its own",
     )
     .option(
       "--as-owner",
       "with --agent, on the platform's own connection: the agent calls the platform as you again, with everything you can do",
+    )
+    .option(
+      "--switch-off <switches>",
+      "with --agent, on the platform's own connection: switch off what the agent's own key may do, by switch, comma-separated (repeatable)",
+      collectList,
+      [] as string[],
+    )
+    .option(
+      "--switch-on <switches>",
+      "with --agent, on the platform's own connection: switch it back on, by switch, comma-separated (repeatable)",
+      collectList,
+      [] as string[],
+    )
+    .option(
+      "--all-switches-on",
+      "with --agent, on the platform's own connection: turn every switch on, so the key may do everything an agent may, now and as that grows",
     )
     .option(
       "--server <url>",
@@ -180,6 +211,8 @@ export function buildScopeCommand(
         "  dam connection scope slack --agent standup --write ask \\\n" +
         "      --tool slack_add_reaction=allow              # writes wait, reactions pass\n" +
         "  dam connection scope dam --agent helper --as-itself # it calls the platform as itself\n" +
+        "  dam connection scope dam --agent helper --switch-off sub-agent-schedules\n" +
+        "      # it may no longer manage its sub-agents' schedules\n" +
         "\nA GitHub sign-in or GitHub App installation is connected whole. What an\n" +
         "agent reaches through it is the scope on that agent's grant: set it with\n" +
         "--agent and the scope flags. An agent that does not hold it yet is given it\n" +
@@ -208,10 +241,13 @@ export function buildScopeCommand(
         "\nOn the platform's own connection, --agent shows whether that agent calls the\n" +
         "platform as you or as itself. Every agent holds it as itself unless you chose\n" +
         "otherwise, and `dam connection grant` gives it the same way. --as-itself\n" +
-        "gives an agent a key of its own, which the platform lets do nothing: every\n" +
-        "call made with it is refused, and the security log names the agent.\n" +
-        "--as-owner gives it your access and revokes its key. Only you can set this,\n" +
-        "signed in with `dam auth login`: an API key, and so an agent, is refused.\n",
+        "gives an agent a key of its own, which may do what an agent may on itself and\n" +
+        "its sub-agents; the security log names the agent. --as-owner gives it your\n" +
+        "access and revokes its key. As itself, the command lists the switches of its\n" +
+        "key: --switch-off and --switch-on change the ones you name and keep the rest,\n" +
+        "and --all-switches-on turns them all on. Reading is always on. A switch added\n" +
+        "after you chose is marked new and stays off until you turn it on. Only you can\n" +
+        "set this, signed in with `dam auth login`: an API key, and so an agent, is refused.\n",
     )
     .action(async (ref: string, opts: ScopeOpts) => {
       const json = opts.json ?? false;
@@ -271,14 +307,30 @@ export function buildScopeCommand(
             ? ("as-owner" as const)
             : null;
       const ownConnection = match.templateId === DAM_TEMPLATE_ID;
+      const switches: KeySwitchChange = {
+        on: opts.switchOn,
+        off: opts.switchOff,
+        allOn: opts.allSwitchesOn === true,
+      };
       if (
-        platformChange !== null &&
+        (platformChange !== null || changesSwitches(switches)) &&
         !(opts.agent !== undefined && ownConnection)
       ) {
         process.stderr.write(
-          "error: --as-itself and --as-owner set how one agent calls the platform; " +
+          "error: --as-itself, --as-owner and the switch flags set how one agent calls the platform; " +
             "pass them with --agent <agent> on the platform's own connection\n",
         );
+        process.exit(EXIT_INVALID_INPUT);
+      }
+      if (platformChange === "as-owner" && changesSwitches(switches)) {
+        process.stderr.write(
+          "error: the switches are of the agent's own key, and --as-owner takes that key away; pass one of them\n",
+        );
+        process.exit(EXIT_INVALID_INPUT);
+      }
+      const switchRefused = refuseSwitchChange(switches);
+      if (switchRefused !== null) {
+        process.stderr.write(`error: ${switchRefused}\n`);
         process.exit(EXIT_INVALID_INPUT);
       }
       if (opts.agent !== undefined && ownConnection) {
@@ -289,7 +341,7 @@ export function buildScopeCommand(
         ) {
           process.stderr.write(
             `error: ${match.name} is the platform's own connection: it has neither a scope nor tool access; ` +
-              "pass only --as-itself or --as-owner with --agent\n",
+              "pass only --as-itself, --as-owner or the switch flags with --agent\n",
           );
           process.exit(EXIT_INVALID_INPUT);
         }
@@ -300,6 +352,7 @@ export function buildScopeCommand(
           connection: match,
           agentRef: opts.agent,
           change: platformChange,
+          switches,
           json,
         });
       }
