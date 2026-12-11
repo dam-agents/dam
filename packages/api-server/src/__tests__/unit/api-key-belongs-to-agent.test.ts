@@ -6,7 +6,7 @@ vi.mock("jose", () => ({
   jwtVerify: vi.fn(),
 }));
 
-import type { Permission } from "api-server-api";
+import { PLATFORM_AGENT_KEY_SCOPES, type Permission } from "api-server-api";
 import {
   createAuth,
   logWsAttach,
@@ -17,7 +17,10 @@ import type { ApiKeyRow } from "../../modules/api-keys/domain/types.js";
 import { createAgentKeysCleanup } from "../../modules/api-keys/services/agent-keys-cleanup.js";
 import { createAgentKeyIssuer } from "../../modules/api-keys/services/agent-key-issuer.js";
 import type { NewApiKey } from "../../modules/api-keys/domain/types.js";
-import { createApiKeyValidator } from "../../modules/api-keys/services/api-key-validator.js";
+import {
+  agentKeyScopesOf,
+  createApiKeyValidator,
+} from "../../modules/api-keys/services/api-key-validator.js";
 import {
   signedIn,
   verified,
@@ -236,5 +239,39 @@ describe("issuing a key that belongs to an Agent", () => {
     await issue.revoke({ ownerSub: OWNER, id: issued.value.id });
     await issue.revoke({ ownerSub: OWNER, id: issued.value.id });
     expect(revoked).toEqual([issued.value.id]);
+  });
+
+  // TEST_SCENARIO: the owner narrows the grant: the same key, with its id and token, stores the switches turned on and reads them; clearing the narrowing lets it hold its roles again. A key the owner does not have is not narrowed.
+  it("narrows its key in place, and lets it hold its roles again", async () => {
+    const { issue, rows } = issuer();
+    const issued = await issue.issue({
+      ownerSub: OWNER,
+      agentId: AGENT,
+      name: "x",
+    });
+    if (!issued.ok) throw new Error("not issued");
+    const narrowing = {
+      itself: { on: ["schedules:manage"], off: ["skills:manage"] },
+      subAgents: { on: ["sessions:manage"], off: [] },
+    };
+    expect(
+      await issue.narrow({ ownerSub: OWNER, id: issued.value.id, narrowing }),
+    ).toBe(true);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: issued.value.id,
+      hash: "hash-1",
+      holdsRoles: true,
+      narrowed: true,
+      scopes: ["schedules:manage"],
+      subAgentScopes: ["sessions:manage"],
+    });
+    expect(agentKeyScopesOf(rows[0]!).itself).not.toContain("skills:manage");
+    await issue.narrow({ ownerSub: OWNER, id: issued.value.id, narrowing: null });
+    expect(rows[0]).toMatchObject({ narrowed: false, scopes: [] });
+    expect(agentKeyScopesOf(rows[0]!)).toBe(PLATFORM_AGENT_KEY_SCOPES);
+    expect(
+      await issue.narrow({ ownerSub: "kim", id: issued.value.id, narrowing }),
+    ).toBe(false);
   });
 });
