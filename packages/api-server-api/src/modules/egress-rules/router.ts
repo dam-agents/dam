@@ -116,4 +116,8 @@ export const egressRulesRouter = t.router({
   trustedHosts: onAgents({ permission: "platform:read" }).query(({ ctx }) =>
     ctx.egressRules.trustedHosts(),
   ),
+
+  insideHosts: onAgents({ permission: "platform:read" }).query(({ ctx }) =>
+    ctx.egressRules.insideHosts(),
+  ),
 });

@@ -2232,7 +2232,7 @@ export function createAgentsService(deps: {
       if (deps.presetSeeder) {
         await deps.presetSeeder.seed(
           infra.id,
-          input.egressPreset ?? "trusted",
+          input.restricted ? "none" : (input.egressPreset ?? "trusted"),
           owner,
         );
       }

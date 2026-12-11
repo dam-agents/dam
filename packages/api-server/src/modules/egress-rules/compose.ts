@@ -7,6 +7,8 @@ import {
 import { hostCopy } from "./domain/host-copy.js";
 import type { EgressRuleRow } from "./domain/types.js";
 import { createEgressRulesRepository } from "./infrastructure/egress-rules-repository.js";
+import { insideHostFor } from "./domain/inside-hosts.js";
+import { rulePortCovers } from "./domain/port-match.js";
 import {
   createEgressRulesService,
   type CreateEgressRulesServiceDeps,
@@ -78,8 +80,29 @@ export function createHostCopyAdapter(
     });
 }
 
-export function createEgressRuleMatchAdapter(db: Db) {
+// UNIT_BOUNDARY_DESCRIPTION: what the gate's rule lookup reads for a Restricted Agent: whether an Agent is one, and the install's hosts inside the organization.
+export interface RestrictedEgress {
+  isRestricted(agentId: string): Promise<boolean>;
+  insideHosts: readonly string[];
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the rule that speaks for a request, as the egress gate reads it. For a Restricted Agent no stored allowance speaks but the ones its Connections and the platform give: a deny rule refuses, a Connection's rule allows its host, the platform's rule allows the Agent's own Environments, a host inside the organization is allowed on its default port, and every other host is answered as outside, whatever allow rule is stored. So an allowance that reached the store by any path opens nothing on a Restricted Agent.
+export function createEgressRuleMatchAdapter(
+  db: Db,
+  restricted?: RestrictedEgress,
+) {
   const repo = createEgressRulesRepository(db);
+  const shown = (row: {
+    host: string;
+    port?: number | null | undefined;
+    method: string;
+    pathPattern: string;
+  }) => ({
+    host: row.host,
+    ...(row.port ? { port: row.port } : {}),
+    method: row.method,
+    pathPattern: row.pathPattern,
+  });
   return {
     async match(
       agentId: string,
@@ -89,18 +112,36 @@ export function createEgressRuleMatchAdapter(db: Db) {
       method: string,
       path: string,
     ) {
-      const row = await repo.findMatch(agentId, host, port, tls, method, path);
-      return row
-        ? {
-            verdict: row.verdict,
-            rule: {
-              host: row.host,
-              ...(row.port ? { port: row.port } : {}),
-              method: row.method,
-              pathPattern: row.pathPattern,
-            },
-          }
-        : null;
+      if (!restricted || !(await restricted.isRestricted(agentId))) {
+        const row = await repo.findMatch(
+          agentId,
+          host,
+          port,
+          tls,
+          method,
+          path,
+        );
+        return row ? { verdict: row.verdict, rule: shown(row) } : null;
+      }
+      const row = await repo.findMatch(
+        agentId,
+        host,
+        port,
+        tls,
+        method,
+        path,
+        "restricted",
+      );
+      if (row) return { verdict: row.verdict, rule: shown(row) };
+      const any = { method: "*", pathPattern: "*" };
+      const inside = insideHostFor(restricted.insideHosts, host);
+      return inside !== null && rulePortCovers(undefined, port, tls)
+        ? { verdict: "allow" as const, rule: { host: inside, ...any } }
+        : {
+            verdict: "deny" as const,
+            rule: { host, ...any },
+            outside: true as const,
+          };
     },
   };
 }

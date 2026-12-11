@@ -163,6 +163,7 @@
   "egressRules.create": "mutation egressRules:manage on agent, or egressAllowances:manage by input",
   "egressRules.currentPreset": "query egressRules:read on agent",
   "egressRules.get": "query egressRules:read on agent",
+  "egressRules.insideHosts": "query platform:read on agents",
   "egressRules.listForAgent": "query egressRules:read on agent",
   "egressRules.platformRule": "query egressRules:read on agent",
   "egressRules.restorePlatformRule": "mutation egressRules:manage on agent",

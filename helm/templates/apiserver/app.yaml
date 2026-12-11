@@ -635,6 +635,8 @@ spec:
             {{- end }}
             - name: TRUSTED_HOSTS_PATH
               value: /etc/platform/trusted-hosts
+            - name: INSIDE_HOSTS_PATH
+              value: /etc/platform/inside-hosts
             # agent templates are mounted from a ConfigMap and loaded
             # once at boot — not read dynamically via the K8s API.
             - name: AGENT_TEMPLATES_PATH
@@ -708,6 +710,10 @@ spec:
             - name: trusted-hosts
               mountPath: /etc/platform/trusted-hosts
               subPath: trusted-hosts
+              readOnly: true
+            - name: trusted-hosts
+              mountPath: /etc/platform/inside-hosts
+              subPath: inside-hosts
               readOnly: true
             # Whole-ConfigMap mount (no subPath): each `<id>.yaml` data key
             # surfaces as a file the api-server loads at boot.
@@ -803,6 +809,8 @@ spec:
             items:
               - key: trusted-hosts
                 path: trusted-hosts
+              - key: inside-hosts
+                path: inside-hosts
         - name: harness-templates
           configMap:
             name: {{ include "platform.fullname" . }}-harness-templates

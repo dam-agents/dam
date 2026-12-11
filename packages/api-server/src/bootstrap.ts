@@ -2504,6 +2504,19 @@ export async function bootstrap() {
   });
 
   const trustedHosts = loadTrustedHosts(config.trustedHostsPath);
+  /* UNIT_BOUNDARY_DESCRIPTION: what the egress gate reads for a Restricted Agent. An Agent counts as restricted when it carries the mark or the Agent that drives it does, so a sub-agent or an Environment that keeps rules of its own is held to its driver's constraint. The hosts inside the organization are read once, when the server starts. */
+  const restrictedParentOf = storedParentOf(db);
+  const restrictedEgress = {
+    insideHosts: loadTrustedHosts(config.insideHostsPath),
+    isRestricted: async (agentId: string) => {
+      const marked = async (id: string | null) =>
+        id !== null && (await agentsRepo.get(id))?.restricted === true;
+      return (
+        (await marked(agentId)) ||
+        (await marked(await restrictedParentOf(agentId)))
+      );
+    },
+  };
   const presetSeeder = createPresetSeederAdapter(db, trustedHosts);
   let egressIdentity: ReturnType<typeof createEgressIdentityResolver> | null =
     null;
@@ -2544,7 +2557,7 @@ export async function bootstrap() {
       identityOf: (agentId) => agentsRepo.resolveIdentity(agentId),
       environmentName: environmentNameLookup(db),
     })),
-    ruleMatcher: createEgressRuleMatchAdapter(db),
+    ruleMatcher: createEgressRuleMatchAdapter(db, restrictedEgress),
     promotionRulesOf: createPromotionRulesReader(db),
     sessionCategoryOf: async (agentId, sessionId) =>
       (await sessionDirectory.categorize([agentId], [sessionId])).get(
@@ -3150,6 +3163,7 @@ export async function bootstrap() {
     presetSeeder,
     platformAccess: agentKeys.access,
     trustedHosts,
+    insideHosts: restrictedEgress.insideHosts,
     agentCleanupHooks,
     environmentsFor: environments.environmentsFor,
     secretStore,
@@ -3228,7 +3242,7 @@ export async function bootstrap() {
     egressProposalsFor: (owner: string, agentId: string) =>
       composeEgressProposals({
         db,
-        ruleMatcher: createEgressRuleMatchAdapter(db),
+        ruleMatcher: createEgressRuleMatchAdapter(db, restrictedEgress),
         agentId,
         ownerSub: owner,
       }),

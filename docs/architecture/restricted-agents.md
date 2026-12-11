@@ -37,6 +37,31 @@ So the owner adds and removes a deny rule on a Restricted Agent, and answers one
 The constraint is read after the roles, so a caller with no right on the Agent is told that, as before.
 A Restricted Agent is made with web search control on.
 
+### What its network reaches
+
+The egress gate ([credential gateway](credential-gateway.md)) answers a Restricted Agent's request from four things only.
+
+- A deny rule of the Agent refuses the request.
+- A rule that one of its Connections gives allows that Connection's host.
+- The platform's own rule allows the Agent's Environments, until the owner removes it.
+- A host inside the organization is allowed, on the default port of its scheme.
+
+Any other host is outside, and the gate refuses the request at once, with a body that says why.
+The request never waits for the owner.
+An allow rule in the store is never read, whichever path wrote it.
+The platform's own services pass as they do for every Agent.
+
+The install lists the hosts inside the organization in the chart, as host names and `*.parent` wildcards.
+The chart refuses a bare `*`.
+The list is never copied to an Agent: the api-server reads it at start, so a change reaches every Restricted Agent with the next rollout.
+It is empty by default, so a Restricted Agent then reaches only its Connections.
+
+An Agent is held to this when it carries the mark, or when its parent or the Agent that drives it does.
+So a sub-agent or an Environment with rules of its own reaches no more than the Restricted Agent that started it.
+
+A Restricted Agent is made with no trusted public hosts.
+Its network settings show the inside hosts and offer only a deny rule.
+
 ### Who is offered one
 
 The internal `restricted-agents` [feature](features.md) decides whether the web UI offers a person a Restricted Agent.
@@ -52,15 +77,18 @@ A person's choice of a Restricted Agent in the create menu is recorded as the sa
 - Only the calls that make an Agent take the mark.
 - The mark of an Agent never changes.
 - No API call widens the network of a Restricted Agent, whoever makes it.
+- A stored allow rule never opens a host for a Restricted Agent, unless a Connection of the Agent or the platform gives it.
+- A Restricted Agent's request to a host outside the organization is refused and never waits.
 - The constraint never allows a call that the roles or the key's scopes deny.
 - The web UI offers a Restricted Agent only to a person with the feature on.
 
 ## Known limits
 
-- A Restricted Agent still gets the trusted public hosts when it is made, and its requests to other hosts wait as an ordinary Agent's do.
-- An answer given in Slack does not pass the access decision, so a remembered answer there is not refused yet.
-- The web UI still shows the rule and approval controls that the decision refuses; the web search controls follow it.
-- The mark does not pass to the Agents, schedules or Apps a Restricted Agent starts.
+- No person can approve one request to an outside host yet: every such request is refused.
+- A model provider's host is reached only through a Connection, since the trusted public hosts are not given.
+- An approval card of the web UI still offers a remembered answer, which the decision refuses.
+- The mark does not pass to the Agents, schedules or Apps a Restricted Agent starts; only its network constraint does.
+- A Restricted Agent made before this constraint keeps its stored trusted rules, which are no longer read.
 
 ## Related
 

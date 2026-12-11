@@ -1138,6 +1138,29 @@ describe("ext-authz gate", () => {
       );
       expect(body).toContain("api.anthropic.com");
     });
+
+    // TEST_SCENARIO: a Restricted Agent's request to a host outside its organization is refused at once and never waits for its owner, with a body that says the agent is restricted and that nobody can allow the host, so the agent does not ask for an approval that cannot come.
+    it("refuses a Restricted Agent's outside host with a body that says why", async () => {
+      const gate = gateWith(
+        async () => ({
+          verdict: "deny",
+          rule: { host: "api.anthropic.com", method: "*", pathPattern: "*" },
+          outside: true,
+        }),
+        async () => false,
+      );
+
+      const decision = await gate.gateRequest(providerHost);
+
+      expect(decision).toMatchObject({
+        verdict: "refuse",
+        basis: "outside",
+        response: { status: 403, headers: { "x-platform-refusal": "egress" } },
+      });
+      const body = typeof decision === "object" ? decision.response.body : "";
+      expect(body).toContain("this agent is restricted");
+      expect(body).toContain("api.anthropic.com is outside its organization");
+    });
   });
 
   describe("unattended channel turns", () => {

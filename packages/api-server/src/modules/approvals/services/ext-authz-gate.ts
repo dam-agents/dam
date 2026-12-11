@@ -45,6 +45,7 @@ export type ExtAuthzDecision =
       readonly basis:
         | "spend"
         | "rule"
+        | "outside"
         | "web-search"
         | "tool-access"
         | "hold-released"
@@ -104,7 +105,11 @@ export interface EgressRuleMatcher {
     tls: boolean,
     method: string,
     path: string,
-  ): Promise<{ verdict: ExtAuthzVerdict; rule: MatchedEgressRule } | null>;
+  ): Promise<{
+    verdict: ExtAuthzVerdict;
+    rule: MatchedEgressRule;
+    outside?: true;
+  } | null>;
 }
 
 export interface ProviderScopes {
@@ -428,9 +433,20 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             agentId: identity.agentId,
             target: host,
             decision: matched.verdict,
-            detail: { method, ...auditPath(path), basis: "rule", via },
+            detail: {
+              method,
+              ...auditPath(path),
+              basis: matched.outside ? "outside" : "rule",
+              via,
+            },
           },
         );
+        if (matched.outside)
+          return {
+            verdict: "refuse",
+            basis: "outside",
+            response: outsideRefusal(host),
+          };
         return matched.verdict === "deny"
           ? {
               verdict: "refuse",
@@ -725,6 +741,17 @@ function releasedRefusal(host: string): DeniedResponse {
       [PLATFORM_REFUSAL_HEADER]: "egress",
     },
     body: `The wait for the owner's answer about ${host} was ended in Slack, so the egress gateway did not send this request. The request was not denied: it still waits for the agent's owner, and the person who asked can ask again once the owner allows it.`,
+  };
+}
+
+function outsideRefusal(host: string): DeniedResponse {
+  return {
+    status: 403,
+    headers: {
+      "content-type": "text/plain",
+      [PLATFORM_REFUSAL_HEADER]: "egress",
+    },
+    body: `Blocked by the egress gateway, not the upstream: this agent is restricted, and ${host} is outside its organization. A restricted agent reaches only hosts inside the organization and the hosts of its connections. Nobody can allow this host for it.`,
   };
 }
 
