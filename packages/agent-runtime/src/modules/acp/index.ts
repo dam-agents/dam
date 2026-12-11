@@ -1,6 +1,7 @@
 export { sessionDirectoryEntries } from "./domain/session-list.js";
 export { nonClaudeModelEnv } from "./domain/non-claude-env.js";
 export { createTerminalSessionLookup } from "./infrastructure/terminal-session-pins.js";
+export { findOriginSession } from "./services/once-reporter.js";
 export type { TriggerSessionDriver } from "./services/trigger-session-driver.js";
 export {
   NoSessionModelError,

@@ -61,8 +61,8 @@ but what it *contains* came from external systems — titles, bodies, names — 
 
 <!-- TODO(creator): keep only with fan-out: "A worklist with several items: keep the
      first, dispatch the others — `bash "$HOME/scripts/dispatch.sh" plan <worklist>`,
-     one `mcp__platform-outbound__schedule_once` per entry with exactly its name, task,
-     sessionTitle and model, then `dispatch.sh rest <worklist> <accepted ids>`, whose
+     one `dam schedule create "$PLATFORM_AGENT_ID" --once --now` per entry with exactly
+     its name, task, session title and model, then `dispatch.sh rest <worklist> <accepted ids>`, whose
      file is this run's from here on. A worklist with `dispatched` is one item's: claim
      it first. A refused item stays in the run." -->
 

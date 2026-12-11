@@ -3,8 +3,8 @@
  * needs authentication for 15 minutes in ~/.claude/mcp-needs-auth-cache.json,
  * and skips that server until the entry expires. One mesh blip answers the
  * platform's own MCP server with a 403, and every session for the next 15
- * minutes then runs without the platform's tools — schedules, artifacts,
- * channel messaging — while the agent tells the user to authorise a
+ * minutes then runs without the platform's tools — artifacts, channel
+ * messaging — while the agent tells the user to authorise a
  * server the platform provides. So a process drops the platform's servers from
  * that cache before Claude Code starts and reads it. A server of the agent's
  * own stays: a person may have signed it in, and a connector cannot be signed

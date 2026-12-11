@@ -53,7 +53,7 @@ Include what applies; add domain checks from the design's effects list.
 
 **Judgment (agent side):**
 
-- Every designed schedule exists and is enabled (`mcp__platform-outbound__list_schedules`) with the cron ONBOARDING registered: a dead schedule is invisible to every other check (the log-gap check catches the past, this the future).
+- Every designed schedule exists and is enabled (`dam schedule list "$PLATFORM_AGENT_ID" --json`) with the cron ONBOARDING registered: a dead schedule is invisible to every other check (the log-gap check catches the past, this the future).
   Each must also be **firing**: `status.lastRun` within 1.5× its own cron's interval measured from that cron's last opportunity (a window-limited cron read on a Friday morning is judged against Thursday evening, not wall clock) and `lastResult` a success.
   Compare each against `kit.yaml` and the design: task text, `precheck` (missing on a gated run → it wakes the model on idle ticks; present on the audit → it is ungated by design), `model` = `run_model` (none under `default`) and `sessionTitle`; later kit edits never reach a live agent, so drift here is found only by this check.
   Report it; changing a schedule is the operator's call in the direct session.

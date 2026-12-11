@@ -32,7 +32,8 @@ When `dam` is missing or refuses you, say you cannot read your measured spend, a
 - `dam telemetry export "$PLATFORM_AGENT_ID" --signal logs --since <hours>`: your telemetry records as JSON lines, oldest first, with `--session <id>` for one session; `--signal spans` gives your trace spans.
   Errors and tool decisions show here; count them with `jq` rather than reading the file.
 - `dam spend status "$PLATFORM_AGENT_ID"`: your spend limits today and what is left.
-- `list_schedules` and `list_sessions`, on the `platform-outbound` MCP server: your schedules with their model, cadence, precheck, last result and decline count, and your sessions.
+- `dam schedule list "$PLATFORM_AGENT_ID" --json`: your schedules with their model, cadence, precheck, last result and decline count.
+- `list_sessions`, on the `platform-outbound` MCP server: your sessions.
 
 On disk: the session index `~/.platform/session-metadata.json` and each harness's own transcripts; how to read them is in `references/transcripts.md` (relative to this file).
 

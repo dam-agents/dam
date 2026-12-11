@@ -233,7 +233,7 @@ After checking no run lock is live:
 A trial scores one commit of the definition remote (a feature branch's head) without touching the permanent history: its results live only under `trials/<id>/`.
 
 - **Operator only**, in the direct session: "run a trial benchmark of <branch>".
-  That session **dispatches and never runs a trial itself** (it may have read a manifest): per branch it resolves the SHA on the remote and makes one `schedule_once` call with the model, a `sessionTitle` (`Run trial benchmark of <branch>`) and a task naming the trial id, commit and branch.
+  That session **dispatches and never runs a trial itself** (it may have read a manifest): per branch it resolves the SHA on the remote and runs one `dam schedule create "$PLATFORM_AGENT_ID" --once --now` with `--model`, a `--session-title` (`Run trial benchmark of <branch>`) and a task naming the trial id, commit and branch.
 - **In the trial session**: the run steps with `trials/<id>/` for lock, results and raw outputs, isolation seeded at `--commit <SHA>`, `trigger: "trial"`; it skips the skill refresh, `RESULTS.md`, the report regeneration and publishing.
   Phase 2 uses the production checkout's scorer, so a change to the scorer is not measured by its own trial.
 - **Compare**: render the trial's own mini report and report the index delta against the previous run of the same trial and the latest official run.

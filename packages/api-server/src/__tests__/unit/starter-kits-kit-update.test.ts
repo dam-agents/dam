@@ -187,6 +187,23 @@ describe("kit update", () => {
       expect(task).not.toContain(tool);
   });
 
+  // TEST_SCENARIO: the platform tools for schedules are gone, so the briefing has the agent create a declared schedule it lacks with `dam schedule create` on itself, a cron one with --cron, and names none of the removed tools.
+  it("creates a missing schedule through the dam CLI on the agent itself", async () => {
+    const h = harness(agent());
+    await h.updates.startUpdate("agent-1");
+    const task = (h.bumped[0]?.payload as { task: string }).task;
+    expect(task).toContain('dam schedule create "$PLATFORM_AGENT_ID"');
+    expect(task).toContain("--cron for a cron schedule");
+    for (const tool of [
+      "create_schedule",
+      "schedule_once",
+      "list_schedules",
+      "toggle_schedule",
+      "delete_schedule",
+    ])
+      expect(task).not.toContain(tool);
+  });
+
   // TEST_SCENARIO: nothing in the platform reports an update but the agent's own tool, so the briefing must not make the report wait on the user saying the update is finished — that is what left updates pending — and the closing instruction must be the last thing it reads.
   it("tells the agent to report the update itself, without waiting for the user", async () => {
     const h = harness(agent());

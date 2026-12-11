@@ -27,7 +27,6 @@ function replica() {
       spec: {},
     }),
     namespace: "platform",
-    schedulesServiceFor: () => ({}),
     artifactLibraryFor: () => ({}),
     carriesInspectorRole: async () => false,
     readsChannelHistory: async () => false,

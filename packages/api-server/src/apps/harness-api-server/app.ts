@@ -21,10 +21,6 @@ import {
   type SatellitesComposition,
 } from "../../modules/satellites/index.js";
 import type { AgentStateCache } from "../../modules/agents/infrastructure/agent-state-cache.js";
-import {
-  composeSchedulesForOwner,
-  type SchedulesBoot,
-} from "../../modules/schedules/index.js";
 import type { ArtifactLibraryFor } from "../../modules/artifact-library/index.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
 import {
@@ -63,7 +59,6 @@ export interface HarnessApiServerAppDeps {
   channelManager: ChannelManager;
   runtimeHello: RuntimeDeliveryService;
   sessionDirectory: SessionDirectoryService;
-  schedulesBoot: SchedulesBoot;
   artifacts: ArtifactService;
   agentsRepo: AgentsRepository;
   artifactLibraryFor: ArtifactLibraryFor;
@@ -98,7 +93,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     channelManager,
     runtimeHello,
     sessionDirectory,
-    schedulesBoot,
     artifacts,
     agentsRepo,
     artifactLibraryFor,
@@ -163,12 +157,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     channelManager,
     namespace: config.namespace,
     readAgent: (id) => deps.agentStateCache.get(id),
-    schedulesServiceFor: (owner) =>
-      composeSchedulesForOwner({
-        boot: schedulesBoot,
-        owner,
-        agentBinding: "*",
-      }).schedules,
     markOnboardingComplete,
     onboardingChecklist,
     kitUpdateReporter,

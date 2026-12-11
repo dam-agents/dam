@@ -60,6 +60,7 @@ import {
 import { recoverInterruptedTurns } from "./modules/acp/services/interrupted-turn-recovery.js";
 import {
   createTerminalSessionLookup,
+  findOriginSession,
   sessionDirectoryEntries,
 } from "./modules/acp/index.js";
 import { createWebSocketChannel } from "./modules/acp/infrastructure/create-websocket-channel.js";
@@ -657,7 +658,7 @@ const runtimeChannel = await composeRuntimeChannel({
   stateBackend,
   harnessClient,
   triggerDriver,
-  findSessionByRef: (ref) => sessionMetadata.findByRef(ref),
+  findOriginSession: (origin) => findOriginSession(sessionMetadata, origin),
   recordContinuation: (sessionId, scheduleId) =>
     sessionMetadata.recordContinuation(sessionId, scheduleId),
   readSessions: () =>

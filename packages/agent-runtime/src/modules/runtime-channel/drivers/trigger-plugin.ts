@@ -4,6 +4,7 @@ import type {
   EventHandler,
   EventOutcome,
   EventReportInput,
+  OnceOriginSession,
   Plugin,
   ScheduleResetEventPayload,
   TriggerEventPayload,
@@ -60,7 +61,7 @@ export function createTriggerPlugin(deps: {
   runPrecheck: PrecheckRunner;
   log: (msg: string) => void;
   reporter: EventReporter;
-  findSessionByRef?: (ref: string) => string | undefined;
+  findOriginSession?: (origin: OnceOriginSession) => string | undefined;
   recordContinuation?: (sessionId: string, scheduleId: string) => void;
   catalogListed?: () => Promise<void>;
 }): Plugin {
@@ -91,7 +92,7 @@ export function createTriggerPlugin(deps: {
     };
     const origin = payload.origin;
     if (origin?.mode === "continue") {
-      const originSession = deps.findSessionByRef?.(origin.sessionRef);
+      const originSession = deps.findOriginSession?.(origin);
       if (originSession) {
         const res = await deps.driver.start({
           task: continuationPrompt(origin.name, task),
@@ -114,7 +115,9 @@ export function createTriggerPlugin(deps: {
         mcpServers: payload.mcpServers,
         platformMeta: {
           ...platformMeta,
-          reportTo: origin.sessionRef,
+          ...("sessionId" in origin
+            ? { reportToSession: origin.sessionId }
+            : { reportTo: origin.sessionRef }),
           reportName: origin.name,
         },
         model,
