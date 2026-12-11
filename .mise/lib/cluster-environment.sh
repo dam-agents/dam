@@ -80,7 +80,7 @@ if [ -x /etc/init.d/k3s ]; then
     *) rc-service k3s "$1" ;;
   esac
 else
-  echo "this Environment's image has no k3s service" >&2
+  echo "this App's image has no k3s service" >&2
   exit 1
 fi
 SH
@@ -101,7 +101,7 @@ print(json.dumps(module.mcp("list_environments", {}) or []))'
 # env_describe: this Environment, out of env_list.
 env_describe() {
   env_list | jq -e --arg n "$CLUSTER_ENVIRONMENT" '.[] | select(.name == $n)' ||
-    { echo "FATAL: you own no Environment named $CLUSTER_ENVIRONMENT; platform-env list shows yours" >&2; return 1; }
+    { echo "FATAL: you own no App named $CLUSTER_ENVIRONMENT; platform-env list shows yours" >&2; return 1; }
 }
 
 # env_chart_values: the Environment's JSON on stdin. Prints the chart values
@@ -114,7 +114,7 @@ env_chart_values() {
     | (.endpoints // []) as $eps
     | [$names[] | select(. as $n | any($eps[]; .name == $n and (.url // "") != "") | not)] as $missing
     | if ($missing | length) > 0 then
-        error("the Environment needs the endpoints \($names | join(", ")), all on one port, and \($missing | join(", ")) is missing or has no address")
+        error("the App needs the endpoints \($names | join(", ")), all on one port, and \($missing | join(", ")) is missing or has no address")
       else . end
     | [$eps[] | select(.name as $n | $names | index($n))] as $ours
     | ([$ours[].port] | unique) as $ports
@@ -269,7 +269,7 @@ env_e2e_port() {
     flock 9
     [ ! -s "$ENV_DIR/e2e-port" ] || exit 0
     names="$(env_list | jq -r '.[].name')" ||
-      { echo "FATAL: cannot list this agent's Environments, so cannot tell which e2e ports are still taken" >&2; exit 1; }
+      { echo "FATAL: cannot list this agent's Apps, so cannot tell which e2e ports are still taken" >&2; exit 1; }
     names=" $(printf '%s\n' "$names" | xargs) "
     used=" "
     for f in "${ENV_DIR%/*}"/env-*/e2e-port; do
@@ -283,7 +283,7 @@ env_e2e_port() {
       echo "$p" > "$ENV_DIR/e2e-port"
       exit 0
     done
-    echo "FATAL: every port of $E2E_ENV_PORT_MIN-$E2E_ENV_PORT_MAX is taken by another of this agent's Environments, or listened on here" >&2
+    echo "FATAL: every port of $E2E_ENV_PORT_MIN-$E2E_ENV_PORT_MAX is taken by another of this agent's Apps, or listened on here" >&2
     exit 1
   ) 9>"${ENV_DIR%/*}/e2e-port.lock" || return 1
   cat "$ENV_DIR/e2e-port"
@@ -310,7 +310,7 @@ env_e2e_forward() {
   # k3s did, as e2e:loop's first run in a new Environment does, found none
   # then: it looks again now that the install has started it.
   [ -n "${ENV_API_PORT:-}" ] || env_tunnel || true
-  [ -n "${ENV_API_PORT:-}" ] || { echo "FATAL: no tunnel to the k3s API of Environment $CLUSTER_ENVIRONMENT, so no port to forward it from" >&2; return 1; }
+  [ -n "${ENV_API_PORT:-}" ] || { echo "FATAL: no tunnel to the k3s API of App $CLUSTER_ENVIRONMENT, so no port to forward it from" >&2; return 1; }
   api="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
   (umask 077 && sed "s#https://127.0.0.1:[0-9]*#https://127.0.0.1:$api#" "$KUBECONFIG" > "$ENV_E2E_KUBECONFIG")
   ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
@@ -319,12 +319,12 @@ env_e2e_forward() {
   for _ in $(seq 1 90); do
     (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && (exec 3<>"/dev/tcp/127.0.0.1/$api") 2>/dev/null && return 0
     kill -0 "$ENV_E2E_FORWARD_PID" 2>/dev/null || {
-      echo "FATAL: could not forward port $port from Environment $CLUSTER_ENVIRONMENT; another task of this lane, or a local e2e cluster, may hold it here" >&2
+      echo "FATAL: could not forward port $port from App $CLUSTER_ENVIRONMENT; another task of this lane, or a local e2e cluster, may hold it here" >&2
       return 1
     }
     sleep 1
   done
-  echo "FATAL: the forward of port $port from Environment $CLUSTER_ENVIRONMENT did not open in 90s" >&2
+  echo "FATAL: the forward of port $port from App $CLUSTER_ENVIRONMENT did not open in 90s" >&2
   return 1
 }
 env_e2e_forward_close() {
@@ -360,7 +360,7 @@ env_e2e_browser() {
   revision="$(jq -r '.browsers[] | select(.name == "chromium-headless-shell") | .revision' "$core/browsers.json")"
   dir=".cache/e2e-browser/$version"
   if ! env_ssh "test -f $dir/playwright-core/cli.js"; then
-    echo "Copying playwright-core $version into Environment $CLUSTER_ENVIRONMENT..."
+    echo "Copying playwright-core $version into App $CLUSTER_ENVIRONMENT..."
     tar -C "${core%/*}" -cz playwright-core | env_ssh "rm -rf $dir.new && mkdir -p $dir.new && tar -xzf - -C $dir.new && rm -rf $dir && mv $dir.new $dir" || return 1
   fi
   remote=$((E2E_PORT + 1000))
@@ -387,12 +387,12 @@ env_e2e_browser() {
       return 0
     }
     kill -0 "$ENV_E2E_BROWSER_PID" 2>/dev/null || {
-      echo "FATAL: the browser server did not start in Environment $CLUSTER_ENVIRONMENT, or port $remote is taken there" >&2
+      echo "FATAL: the browser server did not start in App $CLUSTER_ENVIRONMENT, or port $remote is taken there" >&2
       return 1
     }
     sleep 1
   done
-  echo "FATAL: the browser server in Environment $CLUSTER_ENVIRONMENT did not answer in 300s" >&2
+  echo "FATAL: the browser server in App $CLUSTER_ENVIRONMENT did not answer in 300s" >&2
   return 1
 }
 env_e2e_browser_close() {

@@ -1,6 +1,6 @@
 {
-  "title": "An Environment and who reaches it",
-  "desc": "The parent reaches its Environment over SSH on the Environment Link, which their VM runner joins. Visitors and other agents reach an Environment's endpoints only through the api-server's gate, which checks who may open it and relays to a declared port. An agent's gateway adds its Agent Key to every request for the environments domain.",
+  "title": "An App and who reaches it",
+  "desc": "The parent reaches its App over SSH on the App Link, which their VM runner joins. Visitors and other agents reach an App's endpoints only through the api-server's gate, which checks who may open it and relays to a declared port. An agent's gateway adds its Agent Key to every request for the Apps domain.",
   "zones": [
     {
       "label": "Platform",
@@ -55,9 +55,9 @@
       "col": 2,
       "row": 0,
       "kind": "workspace",
-      "title": "Environment",
+      "title": "App",
       "text": [
-        "The app and its endpoints",
+        "Its software and endpoints",
         "No harness"
       ],
       "code": "packages/agent-runtime/src/modules/environment-forward.ts#export function createEnvironmentForward("

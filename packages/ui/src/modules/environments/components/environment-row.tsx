@@ -5,6 +5,7 @@ import {
   Launch,
   Locked,
   TrashCan,
+  Upload,
   UserMultiple,
 } from "@carbon/icons-react";
 import type { EnvironmentView } from "api-server-api";
@@ -21,6 +22,7 @@ import { HOVER_ACTION } from "@/components/ui/hover-action";
 import { RowActionsMenu } from "@/components/ui/row-actions-menu";
 import { HintTooltip, Tooltip } from "@/components/ui/tooltip";
 import { treeIndent } from "@/components/ui/tree-guide";
+import { emitToast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 
 import { useStore } from "../../../store.js";
@@ -29,6 +31,7 @@ import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
 import { ArtifactDeletionChip } from "../../artifacts/components/artifact-badges.js";
 import {
   useDeleteEnvironment,
+  useExtendEnvironment,
   useSetEnvironmentAwake,
 } from "../api/mutations.js";
 import {
@@ -43,11 +46,11 @@ const ADDRESSES_INSET = 16;
 /**
  * UNIT_BOUNDARY_DESCRIPTION: One Environment as a row of the Artifacts list,
  * shaped like an artifact's: the sharing icon that opens its Share dialog,
- * its name, whether it runs, when it is deleted or that it is kept, whether it is kept awake, its agent, and one link per
+ * its name, whether it runs, whether it is a Preview with the time it has left or Published and kept, whether it is kept awake, its agent, and one link per
  * address that opens a new tab. A single address stays on the row. Several
  * addresses sit on a line under the row, each with its name, so the links
  * never crowd out the name; the line is open until someone folds it with the
- * row's chevron. The menu sets its expiry, keeps it awake or lets it sleep
+ * row's chevron. The menu publishes a Preview, sets its expiry, keeps it awake or lets it sleep
  * again, and deletes it. The icon says whether anyone beyond the owner and
  * the agent's editors may open it; an Environment is never public.
  */
@@ -67,6 +70,8 @@ export function EnvironmentRow({
   const showConfirm = useStore((s) => s.showConfirm);
   const remove = useDeleteEnvironment();
   const setAwake = useSetEnvironmentAwake();
+  const publish = useExtendEnvironment();
+  const preview = environment.expiresAt !== null;
   const awake = keptAwake(environment);
   const running = environment.state === "running";
   const links = environment.endpoints.filter((e) => e.url !== null);
@@ -83,8 +88,8 @@ export function EnvironmentRow({
     if (
       await showConfirm(
         "Its machine and disk are deleted, and its addresses stop answering. The agent can create it again.",
-        `Delete Environment “${environment.name}”?`,
-        { kind: "destructive", confirmLabel: "Delete Environment" },
+        `Delete App “${environment.name}”?`,
+        { kind: "destructive", confirmLabel: "Delete App" },
       )
     )
       remove.mutate({ id: environment.id });
@@ -125,10 +130,16 @@ export function EnvironmentRow({
             {environmentStateLabel(environment.state)}
           </Badge>
           {environment.expiresAt ? (
-            <ArtifactDeletionChip
-              expiresAt={environment.expiresAt}
-              className="text-xs text-muted-foreground"
-            />
+            <span
+              className="flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-muted-foreground"
+              data-testid="environment-preview"
+            >
+              Preview
+              <ArtifactDeletionChip
+                expiresAt={environment.expiresAt}
+                className="text-xs text-muted-foreground"
+              />
+            </span>
           ) : (
             <HintTooltip
               label={KEPT}
@@ -136,7 +147,7 @@ export function EnvironmentRow({
               className="shrink-0 gap-1 whitespace-nowrap text-xs text-muted-foreground"
             >
               <Calendar size={12} />
-              kept
+              Published
             </HintTooltip>
           )}
           {awake && (
@@ -190,6 +201,26 @@ export function EnvironmentRow({
               Share
             </DropdownMenuItem>
             <DropdownMenuSeparator />
+            {preview && (
+              <DropdownMenuItem
+                disabled={publish.isPending}
+                onSelect={() =>
+                  publish.mutate(
+                    { id: environment.id, expiresAt: "never" },
+                    {
+                      onSuccess: () =>
+                        emitToast({
+                          kind: "success",
+                          message: `${environment.name} is published: it is kept until you or the agent delete it.`,
+                        }),
+                    },
+                  )
+                }
+              >
+                <Upload size={14} />
+                Publish
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={() => onSetExpiry(environment)}>
               <Calendar size={14} />
               Set expiration
@@ -208,7 +239,7 @@ export function EnvironmentRow({
               onSelect={() => void handleDelete()}
             >
               <TrashCan size={14} />
-              Delete Environment
+              Delete App
             </DropdownMenuItem>
           </RowActionsMenu>
         </div>

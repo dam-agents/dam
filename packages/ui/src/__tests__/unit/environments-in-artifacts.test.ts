@@ -267,7 +267,13 @@ describe("Environments in the Artifacts list", () => {
     });
     expect(
       [...doc.querySelectorAll('[role="menuitem"]')].map((e) => e.textContent),
-    ).toEqual(["Share", "Set expiration", "Keep awake", "Delete Environment"]);
+    ).toEqual([
+      "Share",
+      "Publish",
+      "Set expiration",
+      "Keep awake",
+      "Delete App",
+    ]);
   });
 
   // TEST_SCENARIO: #6230 — a row with one address keeps its link on the row, with no name and no chevron; a row with no address has no link, no chevron and no line under it.
@@ -323,8 +329,8 @@ describe("Environments in the Artifacts list", () => {
     expect(visibleEnvironments([], { agentId: null, term: "" })).toEqual([]);
   });
 
-  // TEST_SCENARIO: #6318 AC-1 — an Environment kept with no expiry says in its row that it is kept, where a dated one shows the days it has left.
-  it("says a row kept with no expiry is kept", () => {
+  // TEST_SCENARIO: #6318 AC-1 — an Environment kept with no expiry says in its row that it is Published, where a dated one says Preview and the days it has left.
+  it("says a row with no expiry is Published, and a dated one a Preview", () => {
     const kept = environment("kept", "agent-dev", { expiresAt: null });
     const rows = [
       ...renderGroup([demo, kept]).querySelectorAll(
@@ -332,13 +338,49 @@ describe("Environments in the Artifacts list", () => {
       ),
     ];
 
+    const published = '[aria-label="Published — kept until deleted"]';
+    expect(rows[0]!.querySelector(published)).toBeNull();
     expect(
-      rows[0]!.querySelector('[aria-label="Kept until deleted"]'),
+      rows[0]!.querySelector('[data-testid="environment-preview"]')
+        ?.textContent,
+    ).toMatch(/^Preview.*3d/);
+    expect(rows[1]!.querySelector(published)?.textContent).toBe("Published");
+    expect(
+      rows[1]!.querySelector('[data-testid="environment-preview"]'),
     ).toBeNull();
-    expect(rows[0]!.textContent).toContain("3d");
-    expect(
-      rows[1]!.querySelector('[aria-label="Kept until deleted"]')?.textContent,
-    ).toBe("kept");
+  });
+
+  // TEST_SCENARIO: #6878 — a Preview's menu publishes it, which keeps it with no expiry; a Published one's menu offers no Publish, only an expiry that makes it a Preview again.
+  it("publishes a Preview from its menu, and offers no Publish once published", () => {
+    state.extended = [];
+    const kept = environment("kept", "agent-dev", { expiresAt: null });
+    const doc = mount(
+      createElement(EnvironmentsGroup, {
+        environments: [demo, kept],
+        showAgent: true,
+        collapsed: false,
+        onToggle: vi.fn(),
+      }),
+    );
+    const rows = [...doc.querySelectorAll('[data-testid="environment-row"]')];
+    const menuOf = (row: Element) => {
+      act(() => {
+        row
+          .querySelector('[data-testid="environment-actions"]')!
+          .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      });
+      return [...doc.querySelectorAll('[role="menuitem"]')];
+    };
+
+    const publish = menuOf(rows[0]!).find((e) => e.textContent === "Publish")!;
+    act(() => {
+      publish.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(state.extended).toEqual([{ id: demo.id, expiresAt: "never" }]);
+
+    const items = menuOf(rows[1]!).map((e) => e.textContent);
+    expect(items).not.toContain("Publish");
+    expect(items).toContain("Set expiration");
   });
 
   // TEST_SCENARIO: #6318 AC-3 — an Environment that never sleeps says in its row that it is kept awake, and its menu lets it sleep again; one that sleeps offers to keep it awake instead.
@@ -430,7 +472,7 @@ describe("an Environment's Share dialog", () => {
     );
     expect(
       kept.querySelector('[data-testid="environment-kept"]')?.textContent,
-    ).toBe("Kept until deleted — by you or dev.");
+    ).toBe("Published: kept until you or dev delete it.");
     expect(
       kept.querySelector('[data-testid="environment-kept-awake"]')?.textContent,
     ).toContain("Kept awake — it never sleeps");
@@ -841,8 +883,8 @@ describe("the agent's page", () => {
 });
 
 describe("an Environment's expiry", () => {
-  // TEST_SCENARIO: #6318 AC-1 — the owner opens an Environment's delete-after control and picks "Keep until deleted"; the text then says it is kept, not deleted on a date, and Save asks for no expiry, where before the control could only move the date.
-  it("offers Keep until deleted, says what it does, and saves no expiry", () => {
+  // TEST_SCENARIO: #6318 AC-1 — the owner opens an Environment's delete-after control and picks "Publish — keep until deleted"; the text then says it is kept, not deleted on a date, and Save asks for no expiry, where before the control could only move the date.
+  it("offers Publish, says what it does, and saves no expiry", () => {
     state.extended = [];
     const doc = mount(
       createElement(EnvironmentExpiryDialog, {
@@ -852,7 +894,7 @@ describe("an Environment's expiry", () => {
     );
     const select = doc.querySelector("select")!;
     expect([...select.options].map((o) => o.textContent)).toContain(
-      "Keep until deleted",
+      "Publish — keep until deleted",
     );
     const consequence = () =>
       doc.querySelector('[data-testid="expiry-consequence"]')!.textContent;
@@ -862,7 +904,9 @@ describe("an Environment's expiry", () => {
       select.value = "never";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    expect(consequence()).toMatch(/kept until you or the agent delete it/);
+    expect(consequence()).toMatch(
+      /published: it is kept until you or the agent delete it/,
+    );
     expect(consequence()).not.toMatch(/deleted on/);
     act(() => {
       [...doc.querySelectorAll("button")]
@@ -873,8 +917,8 @@ describe("an Environment's expiry", () => {
     expect(state.extended).toEqual([{ id: demo.id, expiresAt: "never" }]);
   });
 
-  // TEST_SCENARIO: an Environment already kept with no expiry opens on "Keep until deleted", with no current date to keep, and a date the owner picks gives it an expiry again.
-  it("opens a kept one on Keep until deleted, and gives it a date again", () => {
+  // TEST_SCENARIO: an Environment already kept with no expiry opens on "Publish — keep until deleted", with no current date to keep, and a date the owner picks gives it an expiry again.
+  it("opens a Published one on Publish, and gives it a date again", () => {
     state.extended = [];
     const doc = mount(
       createElement(EnvironmentExpiryDialog, {

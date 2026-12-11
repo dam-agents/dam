@@ -146,6 +146,6 @@ starterKits:
       adaevolve: { enabled: false, image: platform-skydiscover:latest }
       evox: { enabled: false, image: platform-skydiscover:latest }
 
-# Environment endpoints at `<endpoint>-<environment>.env.localhost:4444`.
+# App endpoints at `<endpoint>-<environment>.env.localhost:4444`.
 environments:
   domain: env.localhost

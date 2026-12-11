@@ -1,6 +1,6 @@
 # Agent processes
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 Besides the platform's own processes, a running agent holds the work its agent started.
 That is commands a turn waits on, jobs its harness runs in the background, jobs it detached from the harness, and commands it starts at every boot.
@@ -72,7 +72,7 @@ An agent whose status would otherwise say *Idle* says *Background work* while ke
 
 ### Keeping work
 
-Only **kept** work and an open [Environment Link](environments.md) keep the agent awake.
+Only **kept** work and an open [App Link](apps.md) keep the agent awake.
 Everything else survives the user leaving and dies at hibernation.
 Each Harness Task or Detached Process resolves who decided, in this order:
 
@@ -131,6 +131,6 @@ A stopped Harness Task is dropped from its Session's report, so a stale report c
 
 - [agent-lifecycle](agent-lifecycle.md#hibernate): the signals behind hibernation.
 - [sessions](sessions.md): Harness Leases and the Sessions a harness serves.
-- [environments](environments.md): the Environment Link.
+- [Apps](apps.md): the App Link.
 - [starter-kits](starter-kits.md): Startup Items a kit declares.
 - [vm-runner](vm-runner.md): how a machine boots openrc.

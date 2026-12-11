@@ -36,5 +36,5 @@ range="$(sed -n 's/^E2E_ENV_PORT_MIN=\([0-9]*\) E2E_ENV_PORT_MAX=\([0-9]*\)$/\1 
 [ -n "$range" ] || { echo ".mise/lib/cluster-environment.sh no longer sets E2E_ENV_PORT_MIN and E2E_ENV_PORT_MAX on one line; teach this check where they are" >&2; exit 1; }
 read -r min max <<< "$range"
 for p in "$port" "$artifact"; do
-  [ "$p" -lt "$min" ] || [ "$p" -gt "$max" ] || { echo "the Environments' e2e ports $min-$max hold $p, which the local lane or the artifact server listens on" >&2; exit 1; }
+  [ "$p" -lt "$min" ] || [ "$p" -gt "$max" ] || { echo "the Apps' e2e ports $min-$max hold $p, which the local lane or the artifact server listens on" >&2; exit 1; }
 done

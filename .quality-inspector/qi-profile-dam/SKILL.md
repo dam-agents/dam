@@ -111,7 +111,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
   To try again, mention @DAM <agent> in this thread before <time>.
   After that time, the step needs a new approval.* (no time after a rule); it mentions only people who are not the owner, so the owner's own thread gets no reply, and a thread gets none for a request that Stop ended there until the agent asks for it there again; `/dam logout` closes the owner's cards with *Slack was unlinked: answer in the app*.
   A request of a run nobody watches (a schedule fire) reaches the owner in Slack about a minute later, and not while the owner uses the web UI, which tells the server every minute while its tab is visible and used; a Slack-turn request still arrives at once.
-  An agent's open network rule for one of its Environments, which waits for the owner, is a row of the agent's background card.
+  An agent's open network rule for one of its Apps, which waits for the owner, is a row of the agent's background card.
   A harness's permission prompt in a run nobody watches (Bob asks before a write into `~/.bob`, also on Auto) is a row of the agent's background card after a minute, with the call's input, *Answer by …* and a button for each option the harness offered (*Allow once*, *Always allow*, *Deny*, *Always deny*).
   On a person's Slack mention or DM, with the feature on, such a prompt is a row of the turn card at once, with the same buttons, and the thread shows the line: no answer within the hold window reads *Expired: the call was refused*, Stop reads *The turn was stopped*, and *Don't wait* refuses the call at once and reads *The person who asked went on without it*; *Allow all once* never covers it.
   On any other Slack turn, or without the feature, the prompt is refused at once, and a prompt about the platform's own tools is still allowed with no row.
@@ -230,8 +230,8 @@ Builds published before these accounts were added have only `qa-owner`; there an
   With `false`, an agent is created, shown, shared and configured as usual, but none of its sessions starts: DAM reports that it "can't start" because the owner's VM runner cannot be scheduled.
   That message is this limit, not a product failure: an AC that needs an agent to start, reply or run a task (the Mock agent included) is `testable: no — no VM agents`; one that only checks what the UI offers or records stays testable.
   With `true`, that message, or an agent that never reaches running, is a finding like any other.
-- In a platform Environment (`env.sh where` says `environment`) the install is the same, at the same `localhost` address for the tests.
-  A build older than `0.0.0-main.9300` or `0.2.24` gets no public addresses there, so a kept Environment of such a build is no use to a person: release it (`env.sh release <label>`) instead of keeping it, and say so in the report.
+- In a platform App (`env.sh where` says `environment`) the install is the same, at the same `localhost` address for the tests.
+  A build older than `0.0.0-main.9300` or `0.2.24` gets no public addresses there, so a kept App of such a build is no use to a person: release it (`env.sh release <label>`) instead of keeping it, and say so in the report.
 - No email, no SSO federation, no real billing.
 
 ## Tested elsewhere
@@ -264,7 +264,7 @@ There is no build of a pull request: a change is tested after it merges, in the 
 ## Design
 
 - The words DAM retired are `design.retired_words` in `profile.json`, from its glossary.
-  "Sandbox" is still right for the machine an agent runs in (an Environment, a "sandbox image"), "image" for a picture or what an agent runs, and "shell" in *Bob Shell* or a shell command.
+  "Sandbox" is still right for the machine an agent runs in (an App, a "sandbox image"), "image" for a picture or what an agent runs, and "shell" in *Bob Shell* or a shell command.
 - The UI follows the system's light or dark theme until the user picks one under Settings → Appearance.
 
 ## CLI and API

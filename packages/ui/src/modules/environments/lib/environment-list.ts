@@ -21,8 +21,8 @@ export function environmentStateLabel(state: string): string {
   return "Not running";
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the row, the Share dialog and the delete-after control call an Environment with no expiry: kept, until someone deletes it.
-export const KEPT = "Kept until deleted";
+// UNIT_BOUNDARY_DESCRIPTION: what the row's Published marker and the delete-after control say of an Environment with no expiry.
+export const KEPT = "Published — kept until deleted";
 
 // UNIT_BOUNDARY_DESCRIPTION: what the row and the Share dialog call an Environment that never sleeps: kept awake, holding its memory on the owner's runner.
 export const KEPT_AWAKE = "Kept awake — it never sleeps";

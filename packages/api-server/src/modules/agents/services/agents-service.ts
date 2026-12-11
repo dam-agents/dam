@@ -1975,7 +1975,7 @@ export function createAgentsService(deps: {
         throw new TRPCError({
           code: "FORBIDDEN",
           message:
-            "A sub-agent has no sub-agents and makes no Environment: sub-agents are one level deep.",
+            "A sub-agent has no sub-agents and makes no App: sub-agents are one level deep.",
         });
       /* UNIT_BOUNDARY_DESCRIPTION: a child launched by an agent with web search control has its own gateway, so it carries the control too; without it, a sub-agent or an Environment would search where its launcher may not. The parent of a sub-agent counts as its launcher for this and for the scopes of its grants below, so what the owner restricted on the parent holds on the sub-agent. */
       const launcher = input.parentAgentId;
@@ -2502,8 +2502,7 @@ export function createAgentsService(deps: {
       if (owner === undefined || provisioner === undefined)
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
-          message:
-            "making an Environment requires an owner and its connections",
+          message: "making an App requires an owner and its connections",
         });
       /* UNIT_BOUNDARY_DESCRIPTION: an Environment is a sub-agent: its parent is read as an Agent of this request's account, and an Environment, a sub-agent or an Agent another Agent launched holds none. */
       const parent = await deps.repo.get(input.parentId, owner);
@@ -2569,7 +2568,7 @@ export function createAgentsService(deps: {
         await service.delete(id);
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
-          message: "the Environment lost its parent while it was made",
+          message: "the App lost its parent while it was made",
         });
       }
       securityLog("info", "agent.environment.create", {

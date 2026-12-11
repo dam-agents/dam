@@ -41,9 +41,9 @@ export function EnvironmentsGroup({
           className="flex h-full min-w-0 flex-1 items-center gap-1.5 px-3 text-left text-sm text-foreground"
         >
           <Cloud size={16} className="shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate">Environments</span>
+          <span className="min-w-0 flex-1 truncate">Apps</span>
           <span className="shrink-0 text-xs text-muted-foreground">
-            {count} Environment{count === 1 ? "" : "s"}
+            {count} App{count === 1 ? "" : "s"}
           </span>
         </button>
       </div>

@@ -47,7 +47,7 @@ export function buildLinkTicketCommand(deps: LinkTicketDeps): Command {
       if (!result.ok) {
         if (result.error.kind === "not-found") {
           process.stderr.write(
-            `error: \`${id}\` is not an agent this agent may enter: an agent enters only its own sub-agents and Environments\n`,
+            `error: \`${id}\` is not an agent this agent may enter: an agent enters only its own sub-agents and Apps\n`,
           );
           process.exit(EXIT_AGENT_NOT_RESOLVED);
         }

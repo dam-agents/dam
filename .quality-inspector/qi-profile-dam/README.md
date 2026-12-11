@@ -13,12 +13,12 @@ Contract: quality-inspector `docs/profile-contract.md`; engine configuration: `e
   Its image comes from `ghcr.io`, which `egress` names; the layers come from `pkg-containers.githubusercontent.com`, a GitHub host a profile may not name, which the `trusted` preset allows.
 - The **Mock** harness template (`mock_image`) is on by default: the scripted e2e mock agent, pinned to the source sha it was built from (`quay.io/dam-agents/mock` has no release tags).
   It carries the agent runtime of that sha, so bump it when a chart change needs a newer runtime: `mise run image:resolve -- source-sha mock` on main gives the tag.
-- `environment` — the platform Environment the inspector may run the nested install in (quality-inspector 3.45.0 or later; its `nested_target`).
+- `environment` — the platform App the inspector may run the nested install in (quality-inspector 3.45.0 or later; its `nested_target`).
   Its four endpoints `app`, `keycloak`, `share` and `content` share port 4400, where the engine's host-name bridge (`environment_bridge`, the chart's own Envoy image) listens and passes requests to the ingress on 4444.
-  The `@environment` overlay gives the chart those public addresses (`urls.*`, `scheme`) and keeps the inspector's own address on the backchannel, `http://localhost:4444`, which the inspector forwards over the Environment Link.
+  The `@environment` overlay gives the chart those public addresses (`urls.*`, `scheme`) and keeps the inspector's own address on the backchannel, `http://localhost:4444`, which the inspector forwards over the App Link.
   Its `tags` limit it to the builds with the backchannel (#5803): `0.0.0-main.9300` and later, `0.2.24` and later.
-  An older build in an Environment installs with the `localhost` addresses only: the tests run, but a person cannot sign in at the Environment's address.
-  `account: owner` — a person who opens a kept Environment signs in as the owner test account (`qa-owner`); its password stays in the inspector's `work/env/credentials.env`.
+  An older build in an App installs with the `localhost` addresses only: the tests run, but a person cannot sign in at the App's address.
+  `account: owner` — a person who opens a kept App signs in as the owner test account (`qa-owner`); its password stays in the inspector's `work/env/credentials.env`.
   No `storage`: the platform's default, because the owner's runner claim holds the inspector's own disk too.
 - The images the chart takes from `mirror.gcr.io` are in `egress`, so the nested product stays inside the inspector's egress, which is deny-by-default on GitHub.
 - The cert-manager and Gateway API manifests are `github.com` release files the inspector's kit opens (quality-inspector 3.1.0 or later); the `trusted` preset allows the hosts GitHub redirects them to, so `egress` names neither.
@@ -38,7 +38,7 @@ Contract: quality-inspector `docs/profile-contract.md`; engine configuration: `e
   Optional: without it a criterion that needs a real model is `blocked` (`SKILL.md` → *What the nested install cannot do*).
   `egress` names `litellm.cb.ete.res.ibm.com` host-wide, so the nested agent's model calls with that key pass the inspector's gate.
 - `design` (quality-inspector 3.52.0 or later) — what the design check of a pull request labeled `qa:design` knows of DAM's design system.
-  `.github/labeler.yml` puts the label on a pull request that changes `packages/ui`, `packages/keycloak-theme` or a page the api-server renders itself (the usage report, the Environment gate, the artifact viewer); a change to tests alone does not get it.
+  `.github/labeler.yml` puts the label on a pull request that changes `packages/ui`, `packages/keycloak-theme` or a page the api-server renders itself (the usage report, the App gate, the artifact viewer); a change to tests alone does not get it.
   DAM publishes no build of a pull request, so there is no `engine_config.pull_requests`: a change is tested after it merges, on main's build.
   The inspector's design check runs only on an open pull request's own build, so a labeled one waits, and the per-screen checks run for DAM only once the inspector can check a merged pull request on main; its weekly radar (`consistency_radar`) compares main's screens today.
   `tokens` are the custom properties Tailwind sets on `:root` from the `@theme` of `packages/ui/src/App.css`: colours `--color-*`, font sizes `--text-*`, corner radii `--radius-*`, and `--spacing` (4px), whose whole multiples count as tokens.
@@ -49,13 +49,16 @@ Contract: quality-inspector `docs/profile-contract.md`; engine configuration: `e
   - *Experiment* stays whole, and covers "Experiment SDK" and "experiment agent".
     No screen says it except the sign-in page's tagline ("Run AI-driven experiments…"), which a check of that page reports until the tagline or the table changes.
   - *sandbox / sandboxes* only in the phrases the rename to agent (#3397) replaced: `your sandbox(es)`, `Delete`, `Stop`, `Update` and `Configure sandbox`, `Sandbox actions`, `temporary sandbox`.
-    The machine sense stays right: the Environments section ("Sandboxes this agent creates"), the skills ("sandbox image"), the browser panel.
+    The machine sense stays right: the Apps section ("Sandboxes this agent creates"), the skills ("sandbox image"), the browser panel.
   - *Invocation*, *temporary agent*, *kept sub-agent* and *delegation* stay whole, each with its plural where it has one.
     *Driver* is matched only in *Driver SDK*, since the word alone is too common to match whole.
   - *image* is left out.
     Its picture sense ("pasted image") and its machine sense ("sandbox image", "runs a newer image") are both right on today's screens, and no phrase isolates the retired one, picking what to run.
   - *shell* is left out.
     "Bob Shell" is a provider's name and a schedule's precheck is "a shell command"; no screen ever called an agent a shell in a phrase a list could catch.
+  - *Environment* only in the phrases the rename to App (#6878) replaced: `Delete Environment`, `Environment members`, `No such Environment`, `from Environment`, `Choose who may open Environments`, and the plural *Environments* whole.
+    The process sense of the singular stays right: the agent settings' "Environment vars", the starter kit's "Environment" section, a connection's "Environment variable".
+    "From its Environment" is left out as well, since the variables tab says what the agent "reads from its environment".
 - `scenarios/` — the smoke regression suite: the journeys the inspector replays nightly, listed under [Smoke regression suite](#smoke-regression-suite).
 - `SKILL.md` — DAM from a tester's point of view: vocabulary, the test accounts and what each may do, what the nested install cannot do, and what the per-PR e2e suite already keeps true (`## Tested elsewhere`; a PR that adds or removes such a flow there updates the list).
   User-facing only — never implementation detail.

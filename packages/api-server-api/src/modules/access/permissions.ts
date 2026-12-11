@@ -84,16 +84,15 @@ export const PERMISSIONS = permissionTable({
   "egressRules:read": { about: "the hosts an Agent may reach" },
   "envVars:manage": { about: "an Agent's environment variables" },
   "environmentAddresses:read": {
-    about: "open an Environment at its addresses, through the gate",
+    about: "open an App at its addresses, through the gate",
   },
   "environmentMembers:manage": {
-    about: "who may open an Agent's Environments: people and other Agents",
+    about: "who may open an Agent's Apps: people and other Agents",
   },
   "environments:manage": {
-    about:
-      "keep an Agent's Environments awake, change when they expire, delete them",
+    about: "keep an Agent's Apps awake, change when they expire, delete them",
   },
-  "environments:read": { about: "Environments" },
+  "environments:read": { about: "Apps" },
   "feed:manage": {
     about: "dismiss what the owner's home feed asks attention for",
   },

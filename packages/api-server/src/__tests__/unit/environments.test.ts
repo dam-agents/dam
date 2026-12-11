@@ -257,12 +257,12 @@ describe("creating an Environment", () => {
     [
       { type: "ParentHoldsNone", why: "environment" },
       "BAD_REQUEST",
-      /an Environment cannot own Environments/,
+      /an App cannot own Apps/,
     ],
     [
       { type: "ParentHoldsNone", why: "subAgent" },
       "BAD_REQUEST",
-      /a sub-agent makes no Environment: an Environment is a sub-agent, and sub-agents are one level deep/,
+      /a sub-agent makes no App: an App is a sub-agent, and sub-agents are one level deep/,
     ],
     [
       { type: "NotHeld", connectionId: "conn-x" },
@@ -272,7 +272,7 @@ describe("creating an Environment", () => {
     [
       { type: "TooMany", limit: 3 },
       "PRECONDITION_FAILED",
-      /this agent already holds 3 sub-agents and Environments, the most it may; delete one first/,
+      /this agent already holds 3 sub-agents and Apps, the most it may; delete one first/,
     ],
   ] satisfies [EnvironmentAgentCreateError, string, RegExp][])(
     "answers the refusal %j with its own message",
@@ -308,7 +308,7 @@ describe("creating an Environment", () => {
     expect(agents.created[0]).toEqual({
       parentId: vmOwning.id,
       name: "dev · pr-42",
-      description: "Environment pr-42 of dev",
+      description: "App pr-42 of dev",
       hibernationTimeoutMin: 60,
       connectionIds: [],
     });
@@ -408,7 +408,7 @@ describe("creating an Environment", () => {
     expect(awake.idleTimeoutMin).toBe("never");
 
     await expect(service.setAwake("agent-nope", true)).rejects.toThrow(
-      /no such Environment/,
+      /no such App/,
     );
   });
 
@@ -664,7 +664,7 @@ describe("changing and deleting Environments", () => {
       service.setMembers("agent-foreign000000001", {
         emails: ["x@example.com"],
       }),
-    ).rejects.toThrow(/no such Environment/);
+    ).rejects.toThrow(/no such App/);
     expect(members.environmentLists.size).toBe(0);
   });
 
@@ -679,7 +679,7 @@ describe("changing and deleting Environments", () => {
 
     await mine.wake("a");
     expect(woken).toEqual([env.id]);
-    await expect(mine.wake("b")).rejects.toThrow(/no Environment named/);
+    await expect(mine.wake("b")).rejects.toThrow(/no App named/);
     expect(woken).toEqual([env.id]);
   });
 
@@ -698,11 +698,11 @@ describe("changing and deleting Environments", () => {
     });
 
     await expect(service.delete("agent-foreign000000001")).rejects.toThrow(
-      /no such Environment/,
+      /no such App/,
     );
     await expect(
       service.forOwningAgent(vmOwning.id!).delete("theirs"),
-    ).rejects.toThrow(/no Environment named/);
+    ).rejects.toThrow(/no App named/);
   });
 });
 
@@ -842,7 +842,7 @@ describe("agents on an Environment's lists", () => {
           emails: ["p@example.com"],
           agentIds: [id],
         }),
-      ).rejects.toThrow(`${id} is not an agent that can open an Environment`);
+      ).rejects.toThrow(`${id} is not an agent that can open an App`);
     expect(members.environmentLists.get(env.id)).toBeUndefined();
     expect(await service.lookupAgent("agent-env0000000000099")).toEqual({
       found: false,

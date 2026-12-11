@@ -31,7 +31,7 @@ export function useDeleteEnvironment() {
     ...trpc.environments.delete.mutationOptions(),
     meta: {
       ...invalidatesEnvironments,
-      errorToast: "Couldn't delete the Environment",
+      errorToast: "Couldn't delete the App",
     },
   });
 }
@@ -41,7 +41,7 @@ export function useSetAgentEnvironmentMembers() {
     ...trpc.environments.setAgentMembers.mutationOptions(),
     meta: {
       ...invalidatesEnvironments,
-      errorToast: "Couldn't save the agent's Environment members",
+      errorToast: "Couldn't save the agent's App members",
     },
   });
 }
@@ -51,7 +51,7 @@ export function useSetEnvironmentMembers() {
     ...trpc.environments.setMembers.mutationOptions(),
     meta: {
       ...invalidatesEnvironments,
-      errorToast: "Couldn't save who may open the Environment",
+      errorToast: "Couldn't save who may open the App",
     },
   });
 }

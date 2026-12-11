@@ -15,7 +15,7 @@ export function useEnvironments(owningAgentId: string | null) {
       owningAgentId ? { owningAgentId } : skipToken,
     ),
     staleTime: 5000,
-    meta: { errorToast: "Couldn't refresh Environments" },
+    meta: { errorToast: "Couldn't refresh Apps" },
   });
 }
 
@@ -25,7 +25,7 @@ export function useAllEnvironments(enabled: boolean) {
     ...trpc.environments.listAll.queryOptions(enabled ? undefined : skipToken),
     staleTime: 5000,
     refetchInterval: 15_000,
-    meta: { errorToast: "Couldn't refresh Environments" },
+    meta: { errorToast: "Couldn't refresh Apps" },
   });
 }
 
@@ -54,7 +54,7 @@ export function useAgentEnvironmentMembers(owningAgentId: string | null) {
     ...trpc.environments.agentMembers.queryOptions(
       owningAgentId ? { owningAgentId } : skipToken,
     ),
-    meta: { errorToast: "Couldn't load the agent's Environment members" },
+    meta: { errorToast: "Couldn't load the agent's App members" },
   });
 }
 
