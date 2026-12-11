@@ -1,6 +1,7 @@
 Feature: An agent on the platform
   Every agent holds the platform's own connection, and calls the platform through it with a key of its own.
-  With that key the agent acts as itself: it may do everything an agent may do on itself and on its sub-agents, and nothing on any other agent.
+  With that key the agent acts as itself: it may do what its owner switched on for it, on itself and on its sub-agents, and nothing on any other agent.
+  A new agent may do everything but make sub-agents and Apps.
 
   Rule: An agent holds the platform's connection as itself from the start
 
@@ -19,12 +20,14 @@ Feature: An agent on the platform
     Example: helper cannot delete scratch
       Given Ada has an agent called "scratch"
       And Ada has a running agent called "helper" that deletes "scratch" on the platform when it answers
+      And Ada has let "helper" make sub-agents
       When Ada sends "Delete scratch" to "helper"
       Then the platform refuses "helper"
       And Ada sees an agent called "scratch"
 
     Example: helper cannot make an agent
       Given Ada has a running agent called "helper" that makes an agent called "minion" on the platform when it answers
+      And Ada has let "helper" make sub-agents
       When Ada sends "Make minion" to "helper"
       Then the platform refuses "helper"
       And Ada has no agent called "minion"
@@ -40,6 +43,7 @@ Feature: An agent on the platform
 
     Example: builder cannot delete itself
       Given Ada has a running agent called "builder" that deletes "builder" on the platform when it answers
+      And Ada has let "builder" make sub-agents
       When Ada sends "Delete yourself" to "builder"
       Then the platform refuses "builder"
       And Ada sees an agent called "builder"
@@ -67,7 +71,15 @@ Feature: An agent on the platform
       Then the platform refuses "builder"
       And "scratch" has no schedule called "nightly"
 
-  @wip
+  # Apps are also an experimental feature the suite leaves off, which refuses
+  # the same call; the server's own tests hold that the key alone refuses it.
+  Rule: A new agent makes no App until its owner lets it
+
+    Example: builder cannot make an App
+      Given Ada has a running agent called "builder" that makes an App called "pr-1" on the platform when it answers
+      When Ada sends "Make pr-1" to "builder"
+      Then the platform refuses "builder"
+
   Rule: An owner switches what an agent may do on the platform as itself
 
     Example: builder cannot make a schedule for itself once Ada switches that off

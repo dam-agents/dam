@@ -11,6 +11,7 @@ import {
   type GrantDetails,
 } from "../../connections/components/default-accounts-callout.js";
 import { GrantGithubScopeDialog } from "../../connections/components/grant-github-scope-dialog.js";
+import { GrantPlatformKeyDialog } from "../../connections/components/grant-platform-key-dialog.js";
 import { GrantRivalryCallout } from "../../connections/components/grant-rivalry-callout.js";
 import {
   type GrantAgent,
@@ -20,6 +21,7 @@ import { useConnectionMaintenance } from "../../connections/hooks/use-connection
 import { useGrantRowScope } from "../../connections/hooks/use-grant-row-scope.js";
 import { useGrantRowToolAccess } from "../../connections/hooks/use-grant-row-tool-access.js";
 import type { CatalogProviderGroup } from "../../connections/lib/catalog-providers.js";
+import { isDamConnection } from "../../connections/lib/dam-connection.js";
 
 interface Props {
   groups: CatalogProviderGroup[];
@@ -141,6 +143,14 @@ export function GrantedConnectionsPanel({
           connection={editingScope}
           held={{ scope: grants?.get(editingScope.id)?.scope }}
           onGrantFull={() => {}}
+          onClose={() => setEditingScope(null)}
+        />
+      )}
+      {toolAccessFor && editingScope && isDamConnection(editingScope) && (
+        <GrantPlatformKeyDialog
+          agent={toolAccessFor}
+          connection={editingScope}
+          scope={grants?.get(editingScope.id)?.scope}
           onClose={() => setEditingScope(null)}
         />
       )}

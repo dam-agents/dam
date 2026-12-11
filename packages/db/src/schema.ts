@@ -1334,13 +1334,13 @@ export const apiKeys = pgTable(
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     revokedReason: text("revoked_reason"),
-    /* UNIT_BOUNDARY_DESCRIPTION: the key the platform issues to an Agent, which holds everything its `agent` and `parentAgent` roles give, read from the role table on every call, and stores no list of its own. Only the platform's issuer sets it; a key on no Agent, or one that stores a list, never has it. */
+    /* UNIT_BOUNDARY_DESCRIPTION: the key the platform issues to an Agent as the derived credential of its grant of the platform Connection. Its lists are the permissions of the switches the owner granted, and it holds those with every read of its `agent` and `parentAgent` roles, read from the role table on every call. Only the platform's issuer sets it, and only on a key that names an Agent. */
     holdsRoles: boolean("holds_roles").notNull().default(false),
   },
   (table) => [
     check(
-      "api_keys_holds_roles_stores_no_list",
-      sql`NOT ${table.holdsRoles} OR (${table.agentId} IS NOT NULL AND cardinality(${table.scopes}) = 0 AND coalesce(cardinality(${table.subAgentScopes}), 0) = 0)`,
+      "api_keys_holds_roles_names_agent",
+      sql`NOT ${table.holdsRoles} OR ${table.agentId} IS NOT NULL`,
     ),
     uniqueIndex("api_keys_hash_idx").on(table.hash),
     index("api_keys_owner_idx")

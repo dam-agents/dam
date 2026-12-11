@@ -7,6 +7,7 @@ import {
 import {
   harnessFamilySchema,
   isProtectedAgentEnvName,
+  platformOwnScope,
   type Agent,
   type AgentDefaultProvider,
   type AgentStart,
@@ -2054,7 +2055,7 @@ export function createAgentsService(deps: {
           for (const [id, scope] of inherited) scopes.set(id, scope);
         }
       }
-      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own, which the platform admits to nothing. A create that names the Connection gets the same, unless the platform's provisioning of the assistant's Agent says otherwise; a create with a launcher never does, so owner access never passes to a child. A sub-agent holds it only when its parent does: its create names it then, and gets none by default. An Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
+      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own, which holds what an Agent may do on itself and its sub-agents. A create that names the Connection gets the same, unless the platform's provisioning of the assistant's Agent says otherwise; a create with a launcher never does, so owner access never passes to a child. A sub-agent holds it only when its parent does: its create names it then, and gets none by default. An Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
       const platform =
         deps.grantProvisioner && input.environmentOf === undefined
           ? await deps.grantProvisioner.platformConnection()
@@ -2066,10 +2067,10 @@ export function createAgentsService(deps: {
         !scopes.has(platform)
       ) {
         if (grantSel.connectionIds.includes(platform)) {
-          scopes.set(platform, { kind: "platform", reach: "own" });
+          scopes.set(platform, platformOwnScope());
         } else if (input.parentAgentId === undefined) {
           grantSel.connectionIds.push(platform);
-          scopes.set(platform, { kind: "platform", reach: "own" });
+          scopes.set(platform, platformOwnScope());
           platformDefaulted = true;
         }
       }

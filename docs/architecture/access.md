@@ -1,6 +1,6 @@
 # Access
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
 Access decides who may do what on the platform, in the words of Google Cloud IAM.
 A **principal** proves itself with a **credential** and asks for one **permission** on one **resource**.
@@ -82,7 +82,7 @@ A key is made with only what it can ever use, or it is refused, naming the first
 - an Agent's key names one Agent its maker owns;
 - on that Agent, only what the `agent` role includes, and on its sub-agents only what the `parentAgent` role includes.
 
-The key the platform issues to an Agent stores no list: it is marked as holding everything its roles give, `agent` on itself and `parentAgent` on its sub-agents.
+The key the platform issues to an Agent holds every read of its roles, `agent` on itself and `parentAgent` on its sub-agents, and the [switches](grant-scopes.md#the-switches-of-the-agents-key) its grant lists.
 Only the platform marks a key so; a person's key and a key a person makes for an Agent never carry the mark.
 A stored name that is not a permission of the table allows nothing.
 Deleting an Agent revokes every key made for it.

@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import { CREATE_SUB_AGENTS_SWITCH } from "api-server-api";
 import { createBdd } from "playwright-bdd";
 
 import { test } from "../fixtures.js";
@@ -78,6 +79,16 @@ Given(
     await setup.agent(persona, name);
     await setup.subAgent(name, sub, { running: true });
   },
+);
+
+Given(
+  "{word} has let {string} make sub-agents",
+  async ({ given, person }, persona: Persona, agent: string) =>
+    given.connections.switchOnKey(
+      await person(persona),
+      agent,
+      CREATE_SUB_AGENTS_SWITCH,
+    ),
 );
 
 Given(

@@ -752,6 +752,7 @@ export type {
   SlackChannelChoices,
 } from "./modules/connections/types.js";
 export { credentialExpiresSoon } from "./modules/connections/credential-expiry.js";
+export { platformOwnScope } from "./modules/connections/types.js";
 export {
   authConfig as connectionAuthConfigSchema,
   connectionToolAccessRecord as connectionToolAccessRecordSchema,

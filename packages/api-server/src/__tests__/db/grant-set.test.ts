@@ -1,3 +1,4 @@
+import { platformOwnScope } from "api-server-api";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "db";
 import type { Connection, GrantScope } from "api-server-api";
@@ -27,7 +28,7 @@ function connection(id: string): Connection {
 }
 
 const ACCESS = { read: "allow" as const, write: "ask" as const, overrides: {} };
-const PRIOR_SCOPE: GrantScope = { kind: "platform", reach: "own" };
+const PRIOR_SCOPE: GrantScope = platformOwnScope();
 const OTHER_SCOPE: GrantScope = {
   kind: "github-sign-in",
   scope: { targetId: 42, repositoryIds: [7], permissions: {} },

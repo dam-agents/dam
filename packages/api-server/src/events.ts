@@ -535,7 +535,7 @@ export type FeatureFlagChanged = {
 
 export type ApiKeyChanged = {
   type: EventType.ApiKeyChanged;
-  action: "created" | "revoked";
+  action: "created" | "revoked" | "switched";
   actorSub: string;
   surface: string;
 };

@@ -1,6 +1,14 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: Where an MCP connection's tool access shows, per Agent. On an Agent's Connections the rows stay as they are, the line under the name says this Agent's access, Tool access opens the dialog for this Agent, and "Writes without asking" marks a grant that lets a tool write without asking. On the Connections page the row is the account only, with no mode and no connection-wide Tool access; "Used by N agents" opens a list inside the row with each Agent's access and its own Tool access, the Agents that write without asking first, six at first and the rest behind "Show N more", and the row counts the Agents that write without asking. Every tool rule counts, also one on a tool the tool list does not name. The platform connection's row instead says whether the Agent acts as the owner or as itself, and offers no button: the app has no way to make an Agent act as its owner.
-import type { ConnectionView, GrantToolAccess, ToolRule } from "api-server-api";
+// TEST_OVERVIEW: Where an MCP connection's tool access shows, per Agent. On an Agent's Connections the rows stay as they are, the line under the name says this Agent's access, Tool access opens the dialog for this Agent, and "Writes without asking" marks a grant that lets a tool write without asking. On the Connections page the row is the account only, with no mode and no connection-wide Tool access; "Used by N agents" opens a list inside the row with each Agent's access and its own Tool access, the Agents that write without asking first, six at first and the rest behind "Show N more", and the row counts the Agents that write without asking. Every tool rule counts, also one on a tool the tool list does not name. The platform connection's row instead says whether the Agent acts as the owner or as itself. Acting as its owner it offers no button: the app has no way to make an Agent act as its owner. Acting as itself, its owner gets Change, the switches granted to the Agent's own key, kept as one list.
+import {
+  ALL_KEY_SWITCH_IDS,
+  type ConnectionView,
+  type GrantScope,
+  type GrantToolAccess,
+  KEY_SWITCHES,
+  platformOwnScope,
+  type ToolRule,
+} from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -356,7 +364,14 @@ describe("an Agent's platform connection", () => {
     toolAccess: undefined,
   } as unknown as ConnectionView;
 
-  const panel = (actsAsItself: boolean, owner = true) =>
+  const panel = (
+    actsAsItself: boolean,
+    owner = true,
+    scope: GrantScope = {
+      ...platformOwnScope(),
+      switches: [...ALL_KEY_SWITCH_IDS],
+    },
+  ) =>
     createElement(GrantedConnectionsPanel, {
       groups: [
         {
@@ -374,9 +389,7 @@ describe("an Agent's platform connection", () => {
           {
             grantedAt: "2026-11-28T00:00:00Z",
             preferred: false,
-            ...(actsAsItself && {
-              scope: { kind: "platform", reach: "own" } as const,
-            }),
+            ...(actsAsItself && { scope }),
           },
         ],
       ]),
@@ -395,13 +408,105 @@ describe("an Agent's platform connection", () => {
     expect(byTestId(`grant-tool-access-${DAM.id}`)).toBeNull();
   });
 
-  // TEST_SCENARIO: with its own scope the Agent reaches the platform with its own key, so the row says it acts as itself and drops the warning colour. This row has no button either.
-  it("says it acts as itself, with no button to change it", () => {
+  // TEST_SCENARIO: with its own scope the Agent reaches the platform with its own key, so the row says it acts as itself and drops the warning colour. Its owner gets Change, which switches what that key may do.
+  it("says it acts as itself, and lets its owner change what its key may do", () => {
     render(panel(true));
     const line = byTestId(`catalog-connection-account-${DAM.id}`)!;
-    expect(line.textContent).toMatch(/^Acts as itself on /);
+    expect(line.textContent).toMatch(/^Acts as itself on [^·]+$/);
     expect(line.className).not.toContain("text-warning-fg");
-    expect(byTestId(`grant-scope-${DAM.id}`)).toBeNull();
+    expect(byTestId(`grant-scope-${DAM.id}`)!.textContent).toBe("Change");
+  });
+
+  const switchOf = (id: string) =>
+    byTestId(`platform-key-switch-${id}`)!.querySelector<HTMLButtonElement>(
+      '[role="switch"]',
+    )!;
+
+  const only = (...ids: string[]): GrantScope => ({
+    ...platformOwnScope(),
+    switches: ALL_KEY_SWITCH_IDS.filter((id) => !ids.includes(id)),
+  });
+
+  // TEST_SCENARIO: the issue's acceptance, in the app: Ada opens Change on builder's platform row, switches off managing its sub-agents' schedules and saves. The save sends the one list of switches still ticked, its own schedules among them.
+  it("saves the switches still ticked", async () => {
+    render(panel(true));
+    act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Platform access");
+    expect(dialog.textContent).toContain("platform · for Standup writer");
+    expect(dialog.querySelectorAll('[role="switch"]')).toHaveLength(13);
+    expect(byTestId("platform-key-group-itself-count")!.textContent).toBe(
+      "5/5",
+    );
+    expect(byTestId("grant-platform-key-summary")!.textContent).toBe(
+      "13 of 13 allowed",
+    );
+    expect(switchOf("sub-agent-schedules").getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    act(() => switchOf("sub-agent-schedules").click());
+    await act(async () => byTestId("grant-platform-key-submit")!.click());
+    expect(server.saved).toEqual([
+      {
+        agentId: "agent-standup",
+        connectionId: DAM.id,
+        scope: only("sub-agent-schedules"),
+      },
+    ]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  // TEST_SCENARIO: a grant made before a switch existed does not list it, so the dialog shows it unticked, as one the owner did not grant, and ticking it adds it to the list.
+  it("shows a switch the grant does not list unticked", async () => {
+    render(panel(true, true, only("apps")));
+    act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
+    expect(switchOf("apps").getAttribute("aria-checked")).toBe("false");
+    act(() => switchOf("apps").click());
+    await act(async () => byTestId("grant-platform-key-submit")!.click());
+    expect(server.saved).toEqual([
+      {
+        agentId: "agent-standup",
+        connectionId: DAM.id,
+        scope: only(),
+      },
+    ]);
+  });
+
+  // TEST_SCENARIO: a new grant has every switch but "Create and delete sub-agents" and "Manage its Apps": the row says two are off, both show unticked, and the sub-agent switches show ticked but greyed out until sub-agents are turned on.
+  it("shows a new grant with sub-agents and Apps off", () => {
+    render(panel(true, true, platformOwnScope()));
+    expect(
+      byTestId(`catalog-connection-account-${DAM.id}`)!.textContent,
+    ).toMatch(/· 2 of 13 permissions switched off$/);
+    act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
+    for (const id of ["create-sub-agents", "apps"])
+      expect(switchOf(id).getAttribute("aria-checked")).toBe("false");
+    expect(byTestId("platform-key-group-itself-count")!.textContent).toBe(
+      "3/5",
+    );
+    expect(byTestId("platform-key-group-subAgents-hint")).not.toBeNull();
+    expect(byTestId("grant-platform-key-summary")!.textContent).toBe(
+      "11 of 13 allowed",
+    );
+    expect(switchOf("schedules").getAttribute("aria-checked")).toBe("true");
+    for (const s of KEY_SWITCHES.filter((s) => s.side === "subAgents")) {
+      expect(switchOf(s.id).getAttribute("aria-checked")).toBe("true");
+      expect(switchOf(s.id).disabled).toBe(true);
+    }
+  });
+
+  // TEST_SCENARIO: a grant that leaves switches off says on its row how many; in the dialog the sub-agent switches are greyed out while "Create and delete sub-agents" is off.
+  it("greys the sub-agent switches while the agent may not make sub-agents", () => {
+    render(panel(true, true, only("skills", "apps")));
+    expect(
+      byTestId(`catalog-connection-account-${DAM.id}`)!.textContent,
+    ).toMatch(/· 2 of 13 permissions switched off$/);
+    act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
+    expect(switchOf("sub-agent-files").disabled).toBe(false);
+    act(() => switchOf("create-sub-agents").click());
+    for (const s of KEY_SWITCHES.filter((s) => s.side === "subAgents"))
+      expect(switchOf(s.id).disabled).toBe(true);
+    expect(switchOf("schedules").disabled).toBe(false);
   });
 
   // TEST_SCENARIO: the Connection is shown where no grant of this Agent is in view: on a card the Agent does not hold, or on the Connections page. The line says what an Agent that gets it does, acts as itself, in the normal colour; it does not say "Acts as you", which would read as if this Agent already did.
