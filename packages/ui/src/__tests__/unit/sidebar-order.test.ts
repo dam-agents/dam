@@ -121,6 +121,28 @@ describe("orderAfterMove", () => {
     ).toBeNull();
   });
 
+  // TEST_SCENARIO: a level of the list shows only its own Agents: the top level builder and scratch, builder's level tester and linter. A drop that would move an Agent from another level, or onto one, changes nothing, even when the stored order names both.
+  it("changes nothing for a drop across levels", () => {
+    const order = ["builder", "tester", "linter", "scratch"];
+    const top = ["builder", "scratch"];
+    const underBuilder = ["tester", "linter"];
+    expect(
+      orderAfterMove(order, top, "tester", { id: "scratch", after: true }),
+    ).toBeNull();
+    expect(
+      orderAfterMove(order, underBuilder, "tester", {
+        id: "scratch",
+        after: true,
+      }),
+    ).toBeNull();
+    expect(
+      orderAfterMove(order, underBuilder, "linter", {
+        id: "tester",
+        after: false,
+      }),
+    ).toEqual(["builder", "linter", "tester", "scratch"]);
+  });
+
   // TEST_SCENARIO: the api-server takes at most SIDEBAR_ORDER_MAX ids per list. A longer order drops ids that are not shown first, then the last ones, so the save never fails.
   it("keeps the order within the api-server's limit", () => {
     const hidden = Array.from({ length: SIDEBAR_ORDER_MAX }, (_, i) => `h${i}`);

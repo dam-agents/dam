@@ -17,6 +17,7 @@ import { SharedAgentIcon } from "./shared-agent-icon.js";
 
 interface Props {
   agent: AgentView;
+  orderScope: string;
   viewing: boolean;
   selected: boolean;
   current: boolean;
@@ -29,6 +30,7 @@ interface Props {
   onSelect: () => void;
   onOpenPeople: () => void;
   actions: ReactNode;
+  subAgents?: ReactNode;
 }
 
 const ACTIONS_PADDING = {
@@ -46,6 +48,7 @@ const HIDDEN_WHEN_REVEALED =
 
 export function SidebarAgentRow({
   agent,
+  orderScope,
   viewing,
   selected,
   current,
@@ -58,10 +61,11 @@ export function SidebarAgentRow({
   onSelect,
   onOpenPeople,
   actions,
+  subAgents,
 }: Props) {
   useAutoWakeOnSidebarOpen(agent, viewing);
   const drag = useOrderDrag({
-    scope: "agents",
+    scope: orderScope,
     id: agent.id,
     ready: orderReady,
     onMove,
@@ -171,6 +175,7 @@ export function SidebarAgentRow({
         </div>
         <OrderDropIndicator at={drag.indicator} />
       </div>
+      {subAgents}
     </li>
   );
 }

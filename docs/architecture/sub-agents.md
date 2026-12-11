@@ -62,7 +62,6 @@ A person's credential gets no ticket: a person has no machine.
 A ticket names the dialing machine, the target and the key it was decided with.
 The api-server takes the first and the last from the caller it authenticated, never from the request.
 The ticket is signed with the runner's **ticket key**, which only the api-server and that runner hold.
-It signs tickets, lists the open links and closes them; it creates, changes and deletes no machine.
 
 The runner accepts a ticket once, within half a minute, and only from the machine it names.
 It knows that machine from the socket the connection arrived on, not from the guest.
@@ -96,7 +95,12 @@ A later change to its parent's Connections, scopes, web search control or tool a
 The platform's automatic grants skip a sub-agent: the owner's first provider and the install's shared provider go to Agents of the account only.
 The web app says so on the Providers and network pages of a parent and of each sub-agent.
 Switching a Connection or a provider off on a parent names the sub-agents that hold it, and offers to remove it from them too.
-The platform's own Connection is left out of both: every sub-agent holds it as itself.
+
+### In the web app and the CLI
+
+The sidebar shows a sub-agent under its parent ([sidebar](sidebar.md#sub-agents)).
+Its General page names its parent and what the parent may do with it.
+Deleting an Agent names its sub-agents first, in the web app and in `dam agent delete`.
 
 ### In the chat
 
@@ -133,7 +137,7 @@ The orphan sweep ([persistence](persistence.md#lifetime)) forgets the records of
 - A key revoked on another replica, or just after its ticket was given, closes its link at the next minute.
 - An agent image from before link tickets opens no link until updated.
 - A runner that restarts forgets its used tickets, so one can open a second link in its last seconds.
-- The web app lists a sub-agent as an Agent of the account; only its settings pages name its parent.
+- The web app shows a sub-agent at the top level when the viewer does not list its parent.
 - A parent removed outside the platform's delete leaves its sub-agents as Agents of the account, which only the owner manages.
 - An Agent can learn that a name is taken in its account: a sub-agent with that name is refused.
 - The limit counts the sub-agents an Agent holds now, not how many it made and deleted.

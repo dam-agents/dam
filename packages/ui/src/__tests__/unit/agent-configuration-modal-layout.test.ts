@@ -50,6 +50,10 @@ vi.mock(
 vi.mock("../../modules/sandboxes/components/agent-usage-actions.js", () => ({
   AgentUsageActions: () => null,
 }));
+vi.mock("../../modules/agents/hooks/use-sub-agents.js", () => ({
+  useSubAgents: () => [],
+  useParentAgent: () => null,
+}));
 vi.mock("../../modules/sandboxes/hooks/use-agent-management.js", () => ({
   useAgentManagement: () => ({
     restart: vi.fn(),

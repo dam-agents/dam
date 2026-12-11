@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import type { AgentView } from "../../../types.js";
 import { ChatFormSettings } from "../../a2ui/components/chat-form-settings.js";
 import { EnvTab } from "../../agents/components/configure-agent/env-tab.js";
+import { SubAgentParentNotice } from "../../agents/components/sub-agent-parent-notice.js";
 import { holds, isLockedSection } from "../../agents/lib/agent-permissions.js";
 import type { AgentDisplay } from "../../agents/utils/agent-resolver.js";
 import { SecurityCheckLevelSetting } from "../../assistants/components/security-check-level-setting.js";
@@ -116,9 +117,12 @@ export function AgentConfiguration({
   const content = (
     <>
       {section === "setup" && (
-        <div className="mb-6" data-testid="agent-general-identity">
-          <SandboxIdentity agent={agent} />
-        </div>
+        <>
+          <div className="mb-6" data-testid="agent-general-identity">
+            <SandboxIdentity agent={agent} />
+          </div>
+          <SubAgentParentNotice agent={agent} />
+        </>
       )}
       {!SECTIONS_WITH_ACTIONS.has(section) && header()}
       <SectionBody

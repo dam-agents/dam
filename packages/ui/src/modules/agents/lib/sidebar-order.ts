@@ -46,6 +46,14 @@ function capped(order: string[], shown: ReadonlySet<string>): string[] {
   return kept.slice(0, SIDEBAR_ORDER_MAX);
 }
 
+/** UNIT_BOUNDARY_DESCRIPTION: the drag scope of one level of a list of Agents: `list` names the list, own or shared; `level` the parent whose sub-agents the level holds, or null for the top level. A row takes a drop only from its own level, so no drag moves an Agent between levels. */
+export function levelScope(
+  list: "own" | "shared",
+  level: string | null,
+): string {
+  return level === null ? list : `${list}:${level}`;
+}
+
 export function orderAfterMove(
   order: readonly string[],
   shown: readonly string[],
@@ -55,7 +63,7 @@ export function orderAfterMove(
   if (drop.id === id) return null;
   const stored = new Set(order);
   const all = [...shown.filter((item) => !stored.has(item)), ...order];
-  if (!all.includes(id) || !all.includes(drop.id)) return null;
+  if (!shown.includes(id) || !shown.includes(drop.id)) return null;
   const rest = all.filter((item) => item !== id);
   const at = rest.indexOf(drop.id) + (drop.after ? 1 : 0);
   return capped([...rest.slice(0, at), id, ...rest.slice(at)], new Set(shown));

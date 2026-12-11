@@ -17,3 +17,43 @@ export function parentOf(
   if (!parentId) return null;
   return agents.find((agent) => agent.id === parentId) ?? null;
 }
+
+export interface NestedAgent {
+  agent: AgentView;
+  subAgents: AgentView[];
+}
+
+/** UNIT_BOUNDARY_DESCRIPTION: a list of Agents as the sidebar shows it, one level deep: each Agent whose parent is not in the list, in the list's order, with the sub-agents in the list whose parent it is, in the list's order too. A sub-agent whose parent the list leaves out stands at the top level, and nothing nests two levels deep. */
+export function nestSubAgents(agents: readonly AgentView[]): NestedAgent[] {
+  const listed = new Set(agents.map((agent) => agent.id));
+  const roots = new Set(
+    agents
+      .filter((agent) => !agent.parentId || !listed.has(agent.parentId))
+      .map((agent) => agent.id),
+  );
+  const nested = (agent: AgentView) =>
+    !!agent.parentId && roots.has(agent.parentId);
+  return agents
+    .filter((agent) => !nested(agent))
+    .map((agent) => ({
+      agent,
+      subAgents: agents.filter(
+        (sub) => nested(sub) && sub.parentId === agent.id,
+      ),
+    }));
+}
+
+/** UNIT_BOUNDARY_DESCRIPTION: what the Delete action says goes with the Agent: its workspace and sessions, and the sub-agents the viewer lists, by name. */
+export function deleteDescription(
+  subAgents: readonly { name: string }[],
+): string {
+  const names = subAgents.map((sub) => sub.name);
+  if (names.length === 0)
+    return "Delete the agent with its workspace and sessions. There is no going back.";
+  const listed =
+    names.length === 1
+      ? names[0]
+      : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  const which = names.length === 1 ? "its sub-agent" : "its sub-agents";
+  return `Delete the agent with its workspace, its sessions and ${which} ${listed}. There is no going back.`;
+}
