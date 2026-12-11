@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 // TEST_OVERVIEW: Where an MCP connection's tool access shows, per Agent. On an Agent's Connections the rows stay as they are, the line under the name says this Agent's access, Tool access opens the dialog for this Agent, and "Writes without asking" marks a grant that lets a tool write without asking. On the Connections page the row is the account only, with no mode and no connection-wide Tool access; "Used by N agents" opens a list inside the row with each Agent's access and its own Tool access, the Agents that write without asking first, six at first and the rest behind "Show N more", and the row counts the Agents that write without asking. Every tool rule counts, also one on a tool the tool list does not name. The platform connection's row instead says whether the Agent acts as the owner or as itself. Acting as its owner it offers no button: the app has no way to make an Agent act as its owner. Acting as itself, its owner gets Change, the switches of what the Agent's own key may do.
 import {
-  KEY_SWITCHES,
-  keyNarrowingOf,
   type ConnectionView,
   type GrantScope,
   type GrantToolAccess,
+  KEY_SWITCHES,
+  keyNarrowingOf,
   type ToolRule,
 } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";

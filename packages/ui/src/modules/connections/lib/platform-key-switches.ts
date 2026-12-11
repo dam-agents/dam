@@ -1,11 +1,11 @@
 import {
   CREATE_SUB_AGENTS_SWITCH,
+  type GrantScope,
   KEY_SWITCHES,
+  type KeyNarrowing,
   keyNarrowingOf,
   keySwitchIsNew,
   keySwitchIsOn,
-  type GrantScope,
-  type KeyNarrowing,
 } from "api-server-api";
 
 import { ACTS_AS_ITSELF_SCOPE } from "./dam-connection.js";
