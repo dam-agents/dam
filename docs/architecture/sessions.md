@@ -125,7 +125,7 @@ A moved Session's old id finds nothing, and its earlier spend stays under that i
 
 - A Session runs one turn at a time, and the Session Controller is the only place a prompt waits.
 - An accepted prompt runs whether or not its sender is still connected, and a move or a restart keeps it.
-- A queued prompt is never failed for waiting, and shows at the bottom of the chat until it enters the conversation.
+- A queued prompt is never failed for waiting, and shows at the bottom of the chat until it enters the conversation, and never after.
 - A prompt never runs twice: a resend carries its prompt id, and the runtime ignores one it already holds.
 - A model never changes in the middle of a turn, and a prompt never runs on a substitute model the harness refused.
 - A Session message goes only into a Session of the Agent it names.
