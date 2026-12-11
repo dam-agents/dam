@@ -79,7 +79,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     maxFiles: config.kbShareMaxFiles,
   };
 
-
   const connectionsRepo = createConnectionsRepository(db);
   const kbMcp = composeKbShareServing({
     db,

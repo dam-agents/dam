@@ -1165,9 +1165,6 @@ export function createMcpSession(
     },
   );
 
-
-
-
   const callerSessionId = async () => {
     const ref = deps.sessionRef;
     if (!ref) return null;
@@ -1210,7 +1207,6 @@ export function createMcpSession(
         },
       ),
   });
-
 
   registerConnectionSecretTool(server, { requests: deps.secretRequests });
 
