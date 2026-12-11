@@ -244,7 +244,7 @@ describe("the migrations that give keys and grants their switches", () => {
     );
   const switches = sqlOf("0021_agent_key_switches.sql");
   const added = sqlOf(
-    "0022_key_switches_for_session_messages_and_owner_requests.sql",
+    "0023_key_switches_for_session_messages_and_owner_requests.sql",
   );
   const quoted = (fragment: string) =>
     [...fragment.matchAll(/'([^']+)'|"([^"]+)"/g)].map((m) => m[1] ?? m[2]);

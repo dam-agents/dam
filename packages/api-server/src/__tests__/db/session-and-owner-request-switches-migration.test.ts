@@ -9,7 +9,7 @@ import {
 
 // TEST_OVERVIEW: the release that moves the session and owner-request tools to the dam CLI, on a real database. A database is built up to the migration before it, given keys and grants of the platform's Connection as the release before left them, and keys a person made, and then migrated once more. Every platform grant gains the two new switches on the Agent itself; every key the platform issued gains their permissions there, and on its sub-agents where it holds `sessions:manage`; every other key gains both on each side that holds `sessions:manage`, and nothing else changes.
 
-const LAST_BEFORE = 21;
+const LAST_BEFORE = 22;
 
 let database: FreshDatabase;
 let client: ReturnType<typeof createDb>["sql"];
