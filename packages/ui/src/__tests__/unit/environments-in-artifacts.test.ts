@@ -83,8 +83,13 @@ vi.mock("../../store.js", () => ({
     }),
 }));
 
-const { visibleEnvironments, environmentStateLabel, sharedThroughAgent } =
-  await import("../../modules/environments/lib/environment-list.js");
+const {
+  visibleEnvironments,
+  environmentStateLabel,
+  sharedThroughAgent,
+  appLifetime,
+  appAudience,
+} = await import("../../modules/environments/lib/environment-list.js");
 const { EnvironmentsGroup } =
   await import("../../modules/environments/components/environments-group.js");
 const { EnvironmentShareDialog, ownMembersPhrase } =
@@ -215,11 +220,12 @@ describe("Environments in the Artifacts list", () => {
       return doc.querySelector('[role="tooltip"]')?.textContent;
     };
 
-    const label = row.querySelector(
-      '[data-testid="environment-state"]',
-    )!.parentElement!;
-    expect(label.textContent).toContain("busy");
-    expect(label.querySelector('[data-testid="environment-link"]')).toBeNull();
+    expect(row.textContent).toContain("busy");
+    expect(
+      [...row.querySelectorAll('[data-testid="environment-link"]')].every(
+        (link) => addresses()!.contains(link),
+      ),
+    ).toBe(true);
     const links = [
       ...addresses()!.querySelectorAll<HTMLAnchorElement>(
         '[data-testid="environment-link"]',
@@ -276,7 +282,7 @@ describe("Environments in the Artifacts list", () => {
     ]);
   });
 
-  // TEST_SCENARIO: #6230 — a row with one address keeps its link on the row, with no name and no chevron; a row with no address has no link, no chevron and no line under it.
+  // TEST_SCENARIO: #7554 — a card with one address makes its name the link, opening in a new tab, with no chevron; a card with no address has no link, no chevron and no line under it.
   it("keeps one address on the row, and adds nothing for none", () => {
     const single = environment("single", "agent-dev", {
       endpoints: [
@@ -293,9 +299,13 @@ describe("Environments in the Artifacts list", () => {
       row.querySelectorAll(`[data-testid="${testId}"]`).length;
 
     expect(count(rows[0]!, "environment-link")).toBe(1);
-    expect(
-      rows[0]!.querySelector('[data-testid="environment-link"]')!.textContent,
-    ).toBe("");
+    const link = rows[0]!.querySelector<HTMLAnchorElement>(
+      '[data-testid="environment-link"]',
+    )!;
+    expect([link.textContent, link.getAttribute("target")]).toEqual([
+      "single",
+      "_blank",
+    ]);
     expect(count(rows[1]!, "environment-link")).toBe(0);
     for (const row of rows) {
       expect(count(row, "environment-addresses-toggle")).toBe(0);
@@ -343,7 +353,7 @@ describe("Environments in the Artifacts list", () => {
     expect(
       rows[0]!.querySelector('[data-testid="environment-preview"]')
         ?.textContent,
-    ).toMatch(/^Preview.*3d/);
+    ).toMatch(/^Preview.*Expires in 3 days$/);
     expect(rows[1]!.querySelector(published)?.textContent).toBe("Published");
     expect(
       rows[1]!.querySelector('[data-testid="environment-preview"]'),
@@ -427,6 +437,56 @@ describe("Environments in the Artifacts list", () => {
     expect(
       ["running", "starting", "hibernated", "error"].map(environmentStateLabel),
     ).toEqual(["Running", "Starting", "Idle", "Not running"]);
+  });
+
+  // TEST_SCENARIO: #7554 — a card says how long a Preview has left in the largest whole unit, rounded up, and marks the last day; a card with no expiry is Published.
+  it("says the time a Preview has left, and none for a Published one", () => {
+    const now = Date.parse("2026-01-01T00:00:00Z");
+    const at = (ms: number) => new Date(now + ms).toISOString();
+    expect(
+      [
+        at(3 * 86_400_000),
+        at(86_400_000 + 1),
+        at(5 * 3_600_000 - 1),
+        at(3_600_000),
+        at(90_000),
+        at(-1),
+        null,
+      ].map((expiresAt) => appLifetime(expiresAt, now)),
+    ).toEqual([
+      { state: "Preview", left: "Expires in 3 days", soon: false },
+      { state: "Preview", left: "Expires in 2 days", soon: false },
+      { state: "Preview", left: "Expires in 5 hours", soon: true },
+      { state: "Preview", left: "Expires in 1 hour", soon: true },
+      { state: "Preview", left: "Expires in 2 minutes", soon: true },
+      { state: "Preview", left: "Expires in 1 minute", soon: true },
+      { state: "Published" },
+    ]);
+  });
+
+  // TEST_SCENARIO: #7554 — a card says Private when nobody but the owner and the agent's editors may open it, and otherwise counts the people, through the agent too, and the agents.
+  it("counts who may open an App", () => {
+    const audience = (
+      members: string[],
+      agentMemberCount: number,
+      agents: number,
+    ) =>
+      appAudience({
+        members,
+        agentMemberCount,
+        memberAgents: Array.from({ length: agents }, () => ({})),
+      });
+    expect([
+      audience([], 0, 0),
+      audience(["a@example.com"], 0, 0),
+      audience(["a@example.com"], 2, 1),
+      audience([], 0, 2),
+    ]).toEqual([
+      { shared: false, label: "Private" },
+      { shared: true, label: "1 person" },
+      { shared: true, label: "3 people, 1 agent" },
+      { shared: true, label: "2 agents" },
+    ]);
   });
 });
 
