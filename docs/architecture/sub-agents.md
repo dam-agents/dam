@@ -96,6 +96,11 @@ The web app says so on the Providers and network pages of a parent and of each s
 Switching a Connection or a provider off on a parent names the sub-agents that hold it, and offers to remove it from them too.
 The platform's own Connection is left out of both: every sub-agent holds it as itself.
 
+### In the chat
+
+`dam agent create --parent` and `dam run` print a `platform://agent` link, which the parent pastes into its reply.
+The chat shows it as an [Agent Card](chat-view.md#an-agent-the-reply-links-to).
+
 ### Limits, spend and deletion
 
 An Agent holds at most as many sub-agents as the install allows, ten by default, its Environments counted among them.

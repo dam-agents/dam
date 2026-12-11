@@ -162,7 +162,12 @@ let interrupt: (() => void) | null = null;
 async function dam(args: string[]): Promise<number> {
   const service = createSessionShowService({
     bootstrap: async () =>
-      ok({ host: relay.host, token: "tok", agentId: "agent-1" }),
+      ok({
+        host: relay.host,
+        token: "tok",
+        agentId: "agent-1",
+        agentName: "Builder",
+      }),
     now: () => new Date(NOW),
   });
   await buildSessionShowCommand({

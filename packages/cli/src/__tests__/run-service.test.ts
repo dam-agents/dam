@@ -22,10 +22,14 @@ import {
  * must reconnect, re-load the session, and finish from the pod's run-result
  * record — printing only the text it has not already printed. `get` reads the
  * record without running anything. Prompt-source resolution takes exactly one
- * of flag and file.
+ * of flag and file. Every outcome names the Agent the run went to, by its
+ * id and name, for the Agent link `dam run` prints.
  */
 
 type Frame = Record<string, unknown> & { method?: string; id?: number };
+
+const AGENT = { agentId: "agent-1", agentName: "Builder" };
+const RUN_AGENT = { id: "agent-1", name: "Builder" };
 
 interface FakeRelay {
   host: string;
@@ -93,7 +97,7 @@ function serviceFor(relay: FakeRelay): {
   const errors: string[] = [];
   const service = createRunService({
     bootstrap: () =>
-      Promise.resolve(ok({ host: relay.host, token: "t", agentId: "agent-1" })),
+      Promise.resolve(ok({ host: relay.host, token: "t", ...AGENT })),
     out: (text) => out.push(text),
     errOut: (text) => errors.push(text),
     reconnectBackoffMs: [10],
@@ -154,6 +158,7 @@ describe("run service", () => {
 
     expect(result).toEqual(
       ok({
+        agent: RUN_AGENT,
         kind: "completed",
         sessionId: "sess-1",
         stopReason: "end_turn",
@@ -205,6 +210,7 @@ describe("run service", () => {
 
     expect(result).toEqual(
       ok({
+        agent: RUN_AGENT,
         kind: "completed",
         sessionId: "sess-1",
         stopReason: "cancelled",
@@ -242,6 +248,7 @@ describe("run service", () => {
 
     expect(result).toEqual(
       ok({
+        agent: RUN_AGENT,
         kind: "completed",
         sessionId: "sess-1",
         stopReason: "end_turn",
@@ -421,7 +428,9 @@ describe("run service", () => {
       timeoutSeconds: 10,
     });
 
-    expect(result).toEqual(ok({ kind: "async-started", sessionId: "sess-1" }));
+    expect(result).toEqual(
+      ok({ agent: RUN_AGENT, kind: "async-started", sessionId: "sess-1" }),
+    );
     expect(printed()).toBe("");
   });
 
@@ -456,6 +465,7 @@ describe("run service", () => {
 
     expect(result).toEqual(
       ok({
+        agent: RUN_AGENT,
         kind: "completed",
         sessionId: "sess-1",
         stopReason: "end_turn",
@@ -560,9 +570,7 @@ describe("run service", () => {
     };
     const service = createRunService({
       bootstrap: () =>
-        Promise.resolve(
-          ok({ host: relay!.host, token: "t", agentId: "agent-1" }),
-        ),
+        Promise.resolve(ok({ host: relay!.host, token: "t", ...AGENT })),
       out: () => {},
       errOut: () => {},
       whyNotStarted: async () => "your VM agents' memory is full",

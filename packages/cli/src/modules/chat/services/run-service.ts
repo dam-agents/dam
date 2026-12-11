@@ -61,7 +61,7 @@ export type RunError =
   | { kind: "run-failed"; reason: string; sessionId?: string }
   | { kind: "agent-unreachable"; why: string | null; sessionId?: string };
 
-export type RunOutcome =
+type TurnOutcome =
   | {
       kind: "completed";
       sessionId: string;
@@ -70,6 +70,8 @@ export type RunOutcome =
     }
   | { kind: "async-started"; sessionId: string }
   | { kind: "timed-out"; sessionId: string };
+
+export type RunOutcome = TurnOutcome & { agent: { id: string; name: string } };
 
 export type GetOutcome =
   | { kind: "done"; result: PlatformRunResult }
@@ -111,6 +113,8 @@ export interface RunService {
     sessionId: string;
   }): Promise<Result<CancelOutcome, RunError>>;
 }
+
+type RunInput = Parameters<RunService["run"]>[0];
 
 export interface RunServiceDeps {
   bootstrap: (
@@ -392,13 +396,13 @@ export function createRunService(deps: RunServiceDeps): RunService {
     deadlineAt: number;
     received: string;
     out: (text: string) => void;
-  }): Promise<Result<RunOutcome, RunError>> {
+  }): Promise<Result<TurnOutcome, RunError>> {
     const { ctx, sessionId, promptId, deadlineAt } = opts;
     let backoffStep = 0;
 
     const finish = (
       result: PlatformRunResult,
-    ): Result<RunOutcome, RunError> => {
+    ): Result<TurnOutcome, RunError> => {
       const remainder = result.finalText.slice(opts.received.length);
       if (remainder.length > 0) opts.out(remainder);
       if (result.truncated)
@@ -475,97 +479,134 @@ export function createRunService(deps: RunServiceDeps): RunService {
     }
   }
 
-  return {
-    async run(input) {
-      const ctx = await deps.bootstrap(input.agentRef, input.serverFlag);
-      if (!ctx.ok) return ctx;
-      const deadlineAt = Date.now() + input.timeoutSeconds * 1000;
-      const promptId = randomUUID();
-      let sessionId: string | null = input.sessionId ?? null;
-      const streaming = input.async !== true;
-      let started = input.sessionId === undefined;
-      let received = "";
-      const out = (text: string): void => {
-        if (input.quiet !== true) deps.out(text);
-      };
+  async function runTurn(
+    ctx: BootstrapContext,
+    input: RunInput,
+  ): Promise<Result<TurnOutcome, RunError>> {
+    const deadlineAt = Date.now() + input.timeoutSeconds * 1000;
+    const promptId = randomUUID();
+    let sessionId: string | null = input.sessionId ?? null;
+    const streaming = input.async !== true;
+    let started = input.sessionId === undefined;
+    let received = "";
+    const out = (text: string): void => {
+      if (input.quiet !== true) deps.out(text);
+    };
 
-      const waiter = createWaiter();
-      const link = await connect(
-        ctx.value,
-        waiter,
-        () => sessionId,
-        (text) => {
-          if (!started || !streaming) return;
-          out(text);
-          received += text;
-        },
-        () => {
-          started = true;
-        },
-      );
-      if (link === null) return unreachable(ctx.value);
-      const { conn } = link;
-      let answered = false;
+    const waiter = createWaiter();
+    const link = await connect(
+      ctx,
+      waiter,
+      () => sessionId,
+      (text) => {
+        if (!started || !streaming) return;
+        out(text);
+        received += text;
+      },
+      () => {
+        started = true;
+      },
+    );
+    if (link === null) return unreachable(ctx);
+    const { conn } = link;
+    let answered = false;
 
-      let releaseInterrupt = (): void => {};
-      try {
-        if (sessionId === null) {
-          const created = await conn.request("session/new", {
-            cwd: ".",
-            mcpServers: [],
-            _meta: {
-              platform: {
-                mode: SessionMode.Chat,
-                type: SessionType.CliRun,
-                ...(input.choices && { ...input.choices, follows: null }),
-              },
+    let releaseInterrupt = (): void => {};
+    try {
+      if (sessionId === null) {
+        const created = await conn.request("session/new", {
+          cwd: ".",
+          mcpServers: [],
+          _meta: {
+            platform: {
+              mode: SessionMode.Chat,
+              type: SessionType.CliRun,
+              ...(input.choices && { ...input.choices, follows: null }),
             },
+          },
+        });
+        if (!created.ok)
+          return err({
+            kind: "run-failed" as const,
+            reason: `session could not be created: ${created.error.message}${noModelHint(created.error)}`,
           });
-          if (!created.ok)
-            return err({
-              kind: "run-failed" as const,
-              reason: `session could not be created: ${created.error.message}${noModelHint(created.error)}`,
-            });
-          sessionId = resultSessionId(created.result);
-          if (sessionId === null)
-            return err({
-              kind: "run-failed" as const,
-              reason: "the agent returned no session id",
-            });
-        } else {
-          const loaded = await loadSession(conn, sessionId);
-          if (!loaded.ok) return loaded;
-        }
-        const sid = sessionId;
+        sessionId = resultSessionId(created.result);
+        if (sessionId === null)
+          return err({
+            kind: "run-failed" as const,
+            reason: "the agent returned no session id",
+          });
+      } else {
+        const loaded = await loadSession(conn, sessionId);
+        if (!loaded.ok) return loaded;
+      }
+      const sid = sessionId;
 
-        releaseInterrupt =
-          deps.onInterrupt?.(() => {
-            deps.errOut("cancelling the run");
-            conn.notify("session/cancel", { sessionId: sid });
-          }) ?? ((): void => {});
+      releaseInterrupt =
+        deps.onInterrupt?.(() => {
+          deps.errOut("cancelling the run");
+          conn.notify("session/cancel", { sessionId: sid });
+        }) ?? ((): void => {});
 
-        void conn
-          .request("session/prompt", {
+      void conn
+        .request("session/prompt", {
+          sessionId: sid,
+          prompt: [{ type: "text", text: input.prompt }],
+          _meta: { platform: { promptId, surface: "cli" } },
+        })
+        .then((outcome) => {
+          waiter.push({ kind: "prompt-response", outcome });
+        });
+
+      for (;;) {
+        const event = await waiter.next(deadlineAt, conn.closed);
+        if (event === "timed-out")
+          return ok({ kind: "timed-out" as const, sessionId: sid });
+        if (event === "closed") {
+          deps.errOut(
+            answered
+              ? `connection lost while the agent works on; the run continues on the agent (session ${sid})`
+              : `connection lost mid-turn; the run continues on the agent (session ${sid})`,
+          );
+          return reconnectAndFinish({
+            ctx: ctx,
             sessionId: sid,
-            prompt: [{ type: "text", text: input.prompt }],
-            _meta: { platform: { promptId, surface: "cli" } },
-          })
-          .then((outcome) => {
-            waiter.push({ kind: "prompt-response", outcome });
+            promptId,
+            deadlineAt,
+            received,
+            out,
+          });
+        }
+
+        if (
+          event.kind === "run-ended" &&
+          (event.promptId === null || event.promptId === promptId)
+        )
+          return ok({
+            kind: "completed" as const,
+            sessionId: sid,
+            stopReason: event.stopReason,
+            text: received,
           });
 
-        for (;;) {
-          const event = await waiter.next(deadlineAt, conn.closed);
-          if (event === "timed-out")
-            return ok({ kind: "timed-out" as const, sessionId: sid });
-          if (event === "closed") {
+        if (event.kind === "prompt-response") {
+          const outcome = event.outcome;
+          if (outcome.ok) {
+            answered = true;
+            if (link.runEnded) continue;
+            return ok({
+              kind: "completed" as const,
+              sessionId: sid,
+              stopReason: stopReasonOf(outcome.result),
+              text: received,
+            });
+          }
+          if (outcome.error.message === "connection closed") {
             deps.errOut(
-              answered
-                ? `connection lost while the agent works on; the run continues on the agent (session ${sid})`
-                : `connection lost mid-turn; the run continues on the agent (session ${sid})`,
+              `connection lost mid-turn; the run continues on the agent (session ${sid})`,
             );
             return reconnectAndFinish({
-              ctx: ctx.value,
+              ctx: ctx,
               sessionId: sid,
               promptId,
               deadlineAt,
@@ -573,69 +614,42 @@ export function createRunService(deps: RunServiceDeps): RunService {
               out,
             });
           }
-
-          if (
-            event.kind === "run-ended" &&
-            (event.promptId === null || event.promptId === promptId)
-          )
-            return ok({
-              kind: "completed" as const,
-              sessionId: sid,
-              stopReason: event.stopReason,
-              text: received,
-            });
-
-          if (event.kind === "prompt-response") {
-            const outcome = event.outcome;
-            if (outcome.ok) {
-              answered = true;
-              if (link.runEnded) continue;
-              return ok({
-                kind: "completed" as const,
-                sessionId: sid,
-                stopReason: stopReasonOf(outcome.result),
-                text: received,
-              });
-            }
-            if (outcome.error.message === "connection closed") {
-              deps.errOut(
-                `connection lost mid-turn; the run continues on the agent (session ${sid})`,
-              );
-              return reconnectAndFinish({
-                ctx: ctx.value,
-                sessionId: sid,
-                promptId,
-                deadlineAt,
-                received,
-                out,
-              });
-            }
-            const queueFull =
-              typeof outcome.error.data === "object" &&
-              outcome.error.data !== null &&
-              (outcome.error.data as { code?: unknown }).code ===
-                PROMPT_QUEUE_FULL_CODE;
-            return err({
-              kind: "run-failed" as const,
-              reason: queueFull
-                ? "the session's prompt queue is full — try again later"
-                : `prompt failed: ${outcome.error.message}${noModelHint(outcome.error)}`,
-              sessionId: sid,
-            });
-          }
-
-          if (event.kind === "prompt-queued" && !started)
-            deps.errOut("prompt queued behind a running turn; waiting");
-          if (event.kind === "prompt-started") {
-            started = true;
-            if (input.async)
-              return ok({ kind: "async-started" as const, sessionId: sid });
-          }
+          const queueFull =
+            typeof outcome.error.data === "object" &&
+            outcome.error.data !== null &&
+            (outcome.error.data as { code?: unknown }).code ===
+              PROMPT_QUEUE_FULL_CODE;
+          return err({
+            kind: "run-failed" as const,
+            reason: queueFull
+              ? "the session's prompt queue is full — try again later"
+              : `prompt failed: ${outcome.error.message}${noModelHint(outcome.error)}`,
+            sessionId: sid,
+          });
         }
-      } finally {
-        releaseInterrupt();
-        conn.close();
+
+        if (event.kind === "prompt-queued" && !started)
+          deps.errOut("prompt queued behind a running turn; waiting");
+        if (event.kind === "prompt-started") {
+          started = true;
+          if (input.async)
+            return ok({ kind: "async-started" as const, sessionId: sid });
+        }
       }
+    } finally {
+      releaseInterrupt();
+      conn.close();
+    }
+  }
+
+  return {
+    async run(input) {
+      const ctx = await deps.bootstrap(input.agentRef, input.serverFlag);
+      if (!ctx.ok) return ctx;
+      const turn = await runTurn(ctx.value, input);
+      if (!turn.ok) return turn;
+      const agent = { id: ctx.value.agentId, name: ctx.value.agentName };
+      return ok({ ...turn.value, agent });
     },
 
     async get(input) {
