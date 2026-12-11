@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON
-//MISE description="Every harness preload and in-memory ACP patch targets the tool version its image pins, so a bump revisits it"
-//MISE sources=["bob/image.toml", "bob/rootfs/usr/local/lib/bob-acp-patch.mjs", "bob/rootfs/usr/local/lib/bob-mcp-file.mjs", "bob/rootfs/usr/local/lib/bob-outside-workspace.mjs", "codex/image.toml", "codex/rootfs/usr/local/share/codex-platform/codex-acp-patch.mjs", "pi-agent/image.toml", "pi-agent/rootfs/usr/local/share/pi-platform/pi-acp-patch.mjs", ".mise/tasks/check/harness-patch-pins"]
+//MISE description="Every harness preload and in-memory ACP patch, and every check run by hand on a pinned harness, targets the tool version its image pins, so a bump revisits it"
+//MISE sources=["bob/image.toml", "bob/rootfs/usr/local/lib/bob-acp-patch.mjs", "bob/rootfs/usr/local/lib/bob-mcp-file.mjs", "bob/rootfs/usr/local/lib/bob-outside-workspace.mjs", "codex/image.toml", "copilot/image.toml", ".mise/tasks/test/copilot-model-switch", "codex/rootfs/usr/local/share/codex-platform/codex-acp-patch.mjs", "pi-agent/image.toml", "pi-agent/rootfs/usr/local/share/pi-platform/pi-acp-patch.mjs", ".mise/tasks/check/harness-patch-pins"]
 //MISE outputs=[]
 //MISE cache.enabled=true
 import { readFileSync } from "node:fs";
@@ -53,6 +53,16 @@ const PINS = [
     constant: "PATCHED_VERSION",
     guidance:
       'See packages/agents/codex/README.md ("codex-acp patch") to drop any edits the release makes unnecessary; otherwise confirm the edits still apply and update PATCHED_VERSION.',
+  },
+  {
+    name: "copilot-model-switch",
+    tool: "npm:@github/copilot",
+    image: "copilot/image.toml",
+    inlineTable: true,
+    file: ".mise/tasks/test/copilot-model-switch",
+    constant: "COPILOT_VERSION",
+    guidance:
+      'Run `mise run //packages/agents:test:copilot-model-switch` with COPILOT_CLI naming the new Copilot; see packages/agents/copilot/README.md ("Model selection"), then update COPILOT_VERSION.',
   },
   {
     name: "pi-acp-patch",
