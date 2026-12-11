@@ -133,6 +133,14 @@ export async function acpRequest(
       ws.onopen = () =>
         send(1, "initialize", { protocolVersion: 1, clientCapabilities: {} });
       ws.onerror = () => reject(new Error(`${method}: the ACP relay failed`));
+      ws.onclose = (event) => {
+        clearTimeout(timer);
+        reject(
+          new Error(
+            `${method}: the ACP relay closed the connection (${event.code} ${event.reason})`,
+          ),
+        );
+      };
       ws.onmessage = (event) => {
         const frame = JSON.parse(String(event.data)) as {
           id?: number;

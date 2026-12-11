@@ -30,6 +30,53 @@ export type { Surface } from "./drivers/driver.js";
 const mockReplyEnv = "MOCK_DEFAULT_REPLY";
 const mockToolEnv = "MOCK_TOOL_CALL";
 const mockShellEnv = "MOCK_SHELL";
+const requireConnectionAddressEnv = "PLATFORM_REQUIRE_CONNECTION_ADDRESS";
+
+/** UNIT_BOUNDARY_DESCRIPTION: waits until the agent's harness reads `value` for `envName` (`null`: unset), so a change that restarts the agent's machine has restarted it by the time this returns. */
+async function untilHarnessSees(
+  world: World,
+  owner: Person,
+  agentId: string,
+  envName: string,
+  value: string | null,
+): Promise<void> {
+  let lastAnswer: Record<string, unknown> = { answer: "none yet" };
+  try {
+    await expect
+      .poll(
+        async () => {
+          try {
+            const got =
+              (await owner.api.e2e.getEnv.query({ agentId, name: envName }))
+                ?.value ?? null;
+            lastAnswer = { answer: got };
+            return got;
+          } catch (error) {
+            lastAnswer = { error: String(error) };
+            return null;
+          }
+        },
+        {
+          timeout: 120_000,
+          intervals: [250, 500, 1_000],
+          message: `${owner.persona}'s agent never took ${envName}`,
+        },
+      )
+      .toBe(value);
+  } catch (error) {
+    const why = await whyNotTaken(owner, agentId, lastAnswer);
+    world.note({
+      step: "agent never took its environment",
+      agentId,
+      envName,
+      ...why,
+    });
+    throw new Error(
+      `${owner.persona}'s agent never took ${envName}; it says ${JSON.stringify(why)}`,
+      { cause: error },
+    );
+  }
+}
 
 async function setAndVerifyEnv(
   world: World,
@@ -48,44 +95,8 @@ async function setAndVerifyEnv(
         .map(([envName, value]) => ({ name: envName, value: value! })),
     ],
   });
-  for (const [envName, value] of wanted) {
-    let lastAnswer: Record<string, unknown> = { answer: "none yet" };
-    try {
-      await expect
-        .poll(
-          async () => {
-            try {
-              const got =
-                (await owner.api.e2e.getEnv.query({ agentId, name: envName }))
-                  ?.value ?? null;
-              lastAnswer = { answer: got };
-              return got;
-            } catch (error) {
-              lastAnswer = { error: String(error) };
-              return null;
-            }
-          },
-          {
-            timeout: 120_000,
-            intervals: [250, 500, 1_000],
-            message: `${owner.persona}'s agent never took ${envName}`,
-          },
-        )
-        .toBe(value);
-    } catch (error) {
-      const why = await whyNotTaken(owner, agentId, lastAnswer);
-      world.note({
-        step: "agent never took its environment",
-        agentId,
-        envName,
-        ...why,
-      });
-      throw new Error(
-        `${owner.persona}'s agent never took ${envName}; it says ${JSON.stringify(why)}`,
-        { cause: error },
-      );
-    }
-  }
+  for (const [envName, value] of wanted)
+    await untilHarnessSees(world, owner, agentId, envName, value);
   for (const [envName, value] of wanted) {
     const expected =
       value === null ? `[env ${envName} unset]` : `[env ${envName}] ${value}`;
@@ -984,17 +995,23 @@ export const test = base.extend<
           if (ids.length > 0)
             await owner.api.approvals.dismissMany.mutate({ ids });
         });
-        if (requiresNaming !== undefined) {
+        // UNIT_BOUNDARY_DESCRIPTION: the machine reads whether the agent requires naming from its env, and an env change restarts the machine. So the change, and the undo that sets it back for the next example, each waits until the harness reads the new value: else the example's session deletes reach a machine that is still restarting.
+        const requireNaming = async (value: boolean) => {
           await owner.api.agents.setCredentialInjection.mutate({
             id,
-            requireConnectionAddress: requiresNaming,
+            requireConnectionAddress: value,
           });
-          world.undo.push(() =>
-            owner.api.agents.setCredentialInjection.mutate({
-              id,
-              requireConnectionAddress: true,
-            }),
+          await untilHarnessSees(
+            world,
+            owner,
+            id,
+            requireConnectionAddressEnv,
+            String(value),
           );
+        };
+        if (requiresNaming !== undefined) {
+          await requireNaming(requiresNaming);
+          if (!requiresNaming) world.undo.push(() => requireNaming(true));
         }
         world.note({ step: "agent ready", persona, name: unique, id });
       },
