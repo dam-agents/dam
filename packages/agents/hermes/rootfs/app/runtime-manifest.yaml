@@ -18,6 +18,12 @@ modelRouter:
 # than list chats with nothing to load.
 terminalSessionsUnlinked: true
 
+# Hermes's own HERMES_SESSION_ID reaches a command of an ACP turn empty.
+# hermes_platform.py gives every command of an ACP turn PLATFORM_SESSION_ID,
+# the ACP session's id, which is the platform session's id. A subagent the
+# turn delegates to runs without the turn's context, so its commands get none.
+sessionEnvVar: PLATFORM_SESSION_ID
+
 # Declared so the runtime answers initialize before any harness process runs.
 # Re-captured from the image pin by test:harness-initialize-capabilities. The
 # setup method opens Hermes's provider wizard, which the router makes moot.

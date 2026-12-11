@@ -1,3 +1,4 @@
+import contextvars
 import json
 import os
 import sys
@@ -11,6 +12,8 @@ PLATFORM_MCP = HOME / "platform-mcp.json"
 PLATFORM_SETTINGS = HOME / "platform-settings.json"
 DEFAULT_MODE = "dont_ask"
 ROUTER_PROVIDER = "platform"
+SESSION_ENV_VAR = "PLATFORM_SESSION_ID"
+_platform_session = contextvars.ContextVar("platform_session", default=None)
 
 
 def _router_url() -> str:
@@ -67,9 +70,40 @@ def write_config() -> None:
         yaml.dump(config, f)
 
 
+# A command finds its platform session through PLATFORM_SESSION_ID. Hermes's
+# own HERMES_SESSION_ID does not reach it: an ACP turn binds that variable to
+# "" in the context its tools run in. The turn binds its ACP session id as the
+# session key in that same context, so the key is kept beside it, and every
+# subprocess env Hermes builds in that context gets it. A context with no key,
+# such as a delegated subagent's thread, gets no PLATFORM_SESSION_ID at all,
+# so a command never carries another session's id.
+def bridge_platform_session(session_context, local_env) -> None:
+    bind = session_context.set_session_vars
+    inject = local_env._inject_session_context_env
+
+    def set_session_vars(*args, **kwargs):
+        _platform_session.set(kwargs.get("session_key") or None)
+        return bind(*args, **kwargs)
+
+    def inject_session_context_env(env):
+        inject(env)
+        session = _platform_session.get()
+        if session:
+            env[SESSION_ENV_VAR] = session
+        else:
+            env.pop(SESSION_ENV_VAR, None)
+
+    session_context.set_session_vars = set_session_vars
+    local_env._inject_session_context_env = inject_session_context_env
+
+
 def run_acp() -> None:
     from acp.schema import SetSessionConfigOptionResponse
     from acp_adapter import entry, server
+    from gateway import session_context
+    from tools.environments import local
+
+    bridge_platform_session(session_context, local)
 
     original = server.HermesACPAgent.set_config_option
     register_mcp = server.HermesACPAgent._register_session_mcp_servers
