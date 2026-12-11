@@ -29,6 +29,7 @@ import {
   errorReason,
   parseEnvFlag,
   validateAgentName,
+  unanswered,
 } from "./create-helpers.js";
 import { waitForRunningOrExit } from "./wait-or-exit.js";
 import { runCreateFromKit } from "./create-from-kit.js";
@@ -381,7 +382,7 @@ async function runCreate(
       process.exit(EXIT_RUNTIME_FAILURE);
     }
     const classified = classifyTrpcError(e);
-    if (!classified.ok && classified.error.kind === "auth-required") {
+    if (!classified.ok && unanswered(classified.error)) {
       printServiceError(classified.error, host);
       process.exit(EXIT_RUNTIME_FAILURE);
     }

@@ -29,7 +29,7 @@ Include what applies; add domain checks from the design's effects list.
 - **Structure verification**: re-run `scripts/verify-onboarding.sh` (offline), the script onboarding ends with: the cheapest catch for state files drifted out of shape or a `CONFIG.md` key the runtime can't see.
 - **Toolchain shims**: report every CLI behind a `mise` shim (`toolpath_shimmed`): it passes the dependency check while every process not sourcing the workaround pays the exec tax.
   The report reads what `toolpath_init` saw *before* shadowing anything, so an active workaround doesn't silence it; the finding is the image defect and keeps warning until real bin dirs precede the shim dir on `PATH` (§5a: reported, never absorbed).
-- **Cost reconciliation**: the week's estimated spend (tokens × the operator-maintained price table) beside the platform's attributed spend (`mcp__platform-outbound__get_metrics`, `days: 7`, `granularity: summary`).
+- **Cost reconciliation**: the week's estimated spend (tokens × the operator-maintained price table) beside the platform's attributed spend (`dam metrics "$PLATFORM_AGENT_ID" --since 168 --json`, its `totals`).
   Outside 0.5×–2× → warn with both figures: it detects a stale price row, it does not reconcile the two (the populations differ at the edges).
   A price row matches its own version only (`claude-opus-5` does not price `claude-opus-5-5`; pick the longest matching row); tokens under an unpriced model are **excluded and the cell marked `≥`**, a floor, never a guess, and the audit names the model.
   The busiest model in the attributed split is what the runs actually ran on: warn when it differs from `run_model`.
@@ -53,7 +53,7 @@ Include what applies; add domain checks from the design's effects list.
 
 **Judgment (agent side):**
 
-- Every designed schedule exists and is enabled (`mcp__platform-outbound__list_schedules`) with the cron ONBOARDING registered: a dead schedule is invisible to every other check (the log-gap check catches the past, this the future).
+- Every designed schedule exists and is enabled (`dam schedule list "$PLATFORM_AGENT_ID" --json`) with the cron ONBOARDING registered: a dead schedule is invisible to every other check (the log-gap check catches the past, this the future).
   Each must also be **firing**: `status.lastRun` within 1.5× its own cron's interval measured from that cron's last opportunity (a window-limited cron read on a Friday morning is judged against Thursday evening, not wall clock) and `lastResult` a success.
   Compare each against `kit.yaml` and the design: task text, `precheck` (missing on a gated run → it wakes the model on idle ticks; present on the audit → it is ungated by design), `model` = `run_model` (none under `default`) and `sessionTitle`; later kit edits never reach a live agent, so drift here is found only by this check.
   Report it; changing a schedule is the operator's call in the direct session.

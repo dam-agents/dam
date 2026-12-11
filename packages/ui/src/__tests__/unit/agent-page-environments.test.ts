@@ -160,21 +160,21 @@ it("shows the section only once the agent owns an Environment", () => {
 // TEST_SCENARIO: the agent's settings list Environments in their section navigation only once the agent owns one, and the section still opens with its content, so a stale link works.
 it("hides the navigation entry until the agent owns one, and still opens the section", () => {
   state.count = 0;
-  expect(renderPage("usage")).not.toContain("Environments");
-  expect(renderPage("environments")).toContain("ENVIRONMENTS-SECTION");
-  expect(renderPage("environments")).not.toContain(">Environments<");
+  expect(renderPage("usage")).not.toContain("Apps");
+  expect(renderPage("apps")).toContain("ENVIRONMENTS-SECTION");
+  expect(renderPage("apps")).not.toContain(">Apps<");
   state.count = 1;
-  expect(renderPage("usage")).toContain("Environments");
+  expect(renderPage("usage")).toContain("Apps");
 });
 
 // TEST_SCENARIO: with no Environment there is still a list of people to set before the first one exists, so the Manage card links to the section; once the agent owns one the section is in the navigation and the row goes, so nothing is offered twice. While the list loads the row waits, so it never flashes for an agent that has one.
 it("links to the section from the Manage card only while the agent has none", () => {
   state.count = 0;
   state.loading = false;
-  expect(renderRow()).toContain("Choose who may open Environments");
+  expect(renderRow()).toContain("Choose who may open Apps");
   state.count = 1;
-  expect(renderRow()).not.toContain("Choose who may open Environments");
+  expect(renderRow()).not.toContain("Choose who may open Apps");
   state.loading = true;
-  expect(renderRow()).not.toContain("Choose who may open Environments");
+  expect(renderRow()).not.toContain("Choose who may open Apps");
   state.loading = false;
 });

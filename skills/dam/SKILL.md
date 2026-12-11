@@ -279,12 +279,28 @@ dam agent delete tester --yes
   A sub-agent starts on its parent's tool approval, copied when it was made, as every session that picks none does.
 - When you are a DAM agent, you enter a sub-agent's machine with `ssh sub-<agent-id>`; `scp` and port forwards work the same way.
   Each connection opens on a one-time ticket the platform gives your own key, which the SSH helper asks for with `dam agent link-ticket`: you never run it yourself.
-  The platform refuses a ticket into any machine that is not your sub-agent's or your Environment's.
-- An Environment you make with the platform's `create_environment` tool is your sub-agent too, and counts toward the same limit.
-  It reaches only the hosts its own network rules and connections allow, none at first.
-  Copy your rules for a host to it with `dam network copy <environment-id> --host api.example.com`, and grant it a connection of yours with `dam connection grant <environment-id> --connection github`.
-  Its network approvals are its own, named after it; only the user gives it more than you hold.
+  The platform refuses a ticket into any machine that is not your sub-agent's or your App's.
+- An App you make is your sub-agent too, and counts toward the same limit: see [Apps](#apps).
 - Only a person disables and enables an agent: as an agent, `dam agent enable` on a sub-agent is refused.
+
+### Apps
+
+An App is a sandbox an agent makes to run software, such as a pull request's build, for people and other agents to open at an address of its own.
+The owner turns Apps on in the web app's Settings; until then `dam app create` is refused.
+
+- `dam app create pr-42 --endpoint app:3000:/healthz --start 'docker compose up -d'` makes one: each `--endpoint` is `name:port`, with the path that answers once it is ready, and gets its own address.
+  `--expires 48h`, `7d`, a date or `never` sets when it is deleted, a week by default; `--idle-timeout 4h` or `never` how long it may sit idle before it sleeps.
+  It prints the App's id, its addresses and `ssh app-<name>`.
+- Inside a DAM agent the Apps are your own; elsewhere name the agent with `--agent <agent>`.
+- `dam app list` shows your Apps and the ones other agents' owners shared with you; you see how many people may open each, never who.
+  Only people decide that, in the web app.
+- `dam app update pr-42 --expires never` publishes it; `--idle-timeout`, and `--ready app=/healthz` or `app=` to drop the path, change the rest.
+  The owner changes them too, and the last change wins.
+- `dam app wake pr-42` wakes it, and `dam app delete pr-42` deletes it with its disk.
+- Enter it with `ssh app-<name>`, which wakes it first; `scp`, port forwards and `docker save IMAGE | ssh app-<name> k3s ctr images import -` work.
+- It starts with no connections and no network rules, so it reaches no host at first.
+  Copy your rules for a host to it with `dam network copy <app-id> --host api.example.com`, and grant it a connection of yours with `dam connection grant <app-id> --connection github`.
+  Its network approvals are its own, named after it; only the user gives it more than you hold.
 
 ### Starter kits
 
@@ -369,11 +385,13 @@ To choose for one run, pass `--harness`, `--model` or `--setting`; see [Models a
 dam session list my-agent
 dam session show my-agent <session-id>
 dam session show my-agent <session-id> --follow
+dam session current
 ```
 
 `dam session list` finds the session; `--json` marks the one whose turn runs with `running: true`.
 `dam session show` prints when the running turn started and how long it has been going, then the session's messages and tool calls, newest last: each tool call with its tool, a summary of its command or input, its status and its duration.
 It works for every session: one a person drives, one from Slack or Telegram, or one a schedule started.
+`dam session current`, run inside an agent's session, prints that session's id, from the variable its harness sets; `--json` also names the variable.
 `--json` prints one object, `{ session, turn: { running, turnStartedAt, turnElapsedMs }, steps }`.
 `--follow` keeps printing new steps and the end of the turn until you stop it (Ctrl+C); with `--json`, one object per line.
 A long tool call is often the reason a turn is slow: look at its duration, or at the one still `in_progress`.
@@ -615,11 +633,20 @@ It works only where the deployment trusts the Slack workspace for email pairing 
 These manage the skills a DAM agent carries, not the skills you have.
 
 ```sh
-dam skill source list
-dam skill catalog <source>
+dam skill source list --agent my-agent
+dam skill catalog <source> --agent my-agent
 dam skill install my-agent --source <source> --name <skill>
+dam skill uninstall my-agent --source <source> --name <skill>
 dam skill list my-agent
+dam skill publish my-agent --name <skill> --source <source>
 ```
+
+`catalog` with `--agent` marks each skill installed, not installed or with an update, and reads a private source through that agent.
+`install` takes the source's latest commit; run it again to update a skill.
+`publish` opens a pull request that adds a standalone skill, one `dam skill list` shows under Standalone, to a GitHub source.
+When you are a DAM agent, you manage your own skills: name yourself with `"$PLATFORM_AGENT_ID"`.
+A skill you install lands on your disk and your harness reads it from your next session.
+To publish one you wrote, put its directory with its `SKILL.md` in your skill path first.
 
 ### Spend
 
@@ -631,7 +658,12 @@ dam spend daily --days 30
 dam spend limit set my-agent --usd 10
 dam metrics my-agent
 dam telemetry show my-agent --session <session-id>
+dam telemetry export my-agent --signal logs --since 24
 ```
+
+`dam metrics` splits an agent's spend by model, by sub-agent and by session, and lists its latest calls with what each cost.
+`dam telemetry export` writes an agent's records, or with `--signal spans` its trace spans, as JSON lines, oldest first.
+When you are a DAM agent, read your own spend, limits, records and spans this way: name yourself with `"$PLATFORM_AGENT_ID"`.
 
 ### Satellites
 
@@ -640,7 +672,7 @@ It exposes the user's machine, so start one only when the user asks for it.
 
 ## In the web app
 
-When the user asks where in the app to do something, answer with the page rather than a command, and name pages only as they are named here.
+When the user asks where in the web app to do something, answer with the page rather than a command, and name pages only as they are named here.
 
 - **Home**: their agents, the approvals waiting on them, **API spend** — **Today**, **This month**, which is the calendar month, and **Last month**, whose **Usage details** opens Settings › Usage — and the compute card showing the memory, storage and CPU their agents share, with each agent's share.
   The bell in the chat's top strip holds the outage alerts when a model provider fails their unattended work, and a banner across the top says when a provider is having problems.
@@ -651,7 +683,7 @@ When the user asks where in the app to do something, answer with the page rather
   **Settings › API keys**: the keys the user's tools use to act as them.
   **Settings › Usage**: spend over the dates they pick.
   **Settings › Schedules**: every schedule they have.
-- **Configure agent**, from an agent's row in the sidebar or in Home's list: **General**, which holds its name, avatar and description and the harness and model its sessions start on, then **People**, **Providers**, **Connections**, **Network access**, **Environment vars**, **Channels**, **Chat forms**, **Skills**, **Schedules**, **Usage**, and **Environments** where the install has them.
+- **Configure agent**, from an agent's row in the sidebar or in Home's list: **General**, which holds its name, avatar and description and the harness and model its sessions start on, then **People**, **Providers**, **Connections**, **Network access**, **Environment vars**, **Channels**, **Chat forms**, **Skills**, **Schedules**, **Usage**, and **Apps** where the install has them.
 
 For anything the map doesn't cover, say you don't know the way there, and offer a command only when this page or `dam <command> --help` shows one: never name a screen of your own.
 When you can't do something where the user is — in Slack, in a channel, in a chat — say so in one line and link the page here where it is done, rather than naming a screen or telling them to find it.
@@ -675,6 +707,7 @@ A secret is no exception: a connection's credential is entered on Settings › C
 | 10   | `dam terms status`: the current Terms of Use are not accepted           |
 | 11   | `dam run`: the turn ended some other way than finishing, e.g. cancelled |
 | 12   | `dam run`: not finished within `--timeout`; it keeps running            |
+| 13   | `dam app`: the agent has no App of that name                            |
 | 130  | Interrupted                                                             |
 
 ## When the CLI can't do it

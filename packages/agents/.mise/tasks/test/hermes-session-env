@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+#MISE description="Test that hermes_platform.py gives every command of a Hermes ACP turn the turn's ACP session id as PLATFORM_SESSION_ID, keeps two turns apart, and gives a command outside a turn none"
+#MISE sources=["hermes/rootfs/usr/local/share/hermes-platform/hermes_platform.py", ".mise/tasks/test/hermes-session-env"]
+#MISE cache.enabled=true
+#MISE outputs=[]
+import contextvars
+import importlib.util
+import os
+import sys
+import threading
+import types
+
+LAUNCHER = os.path.abspath(
+    os.path.join(
+        os.path.dirname(__file__),
+        "../../../hermes/rootfs/usr/local/share/hermes-platform/hermes_platform.py",
+    )
+)
+
+# TEST_OVERVIEW: Hermes 0.19.0's ACP turn calls gateway.session_context.set_session_vars(session_key=<ACP session id>)
+# in a context of its own, which binds HERMES_SESSION_ID to "", and every subprocess env Hermes builds goes through
+# tools.environments.local._inject_session_context_env, called by name from that module. Stand-ins of both modules
+# do the same here, so the launcher's bridge is checked without Hermes: a command of a turn gets PLATFORM_SESSION_ID,
+# each turn its own, Hermes's own variables stay as Hermes set them, and a command outside a turn gets none.
+# test:hermes-session-commands checks the same against the real Hermes.
+
+UNSET = object()
+hermes_session_id = contextvars.ContextVar("HERMES_SESSION_ID", default=UNSET)
+
+
+def set_session_vars(session_key="", session_id="", **_):
+    hermes_session_id.set(session_id)
+    return ["token"]
+
+
+def _inject_session_context_env(env):
+    value = hermes_session_id.get()
+    if value is UNSET:
+        env.pop("HERMES_SESSION_ID", None)
+    else:
+        env["HERMES_SESSION_ID"] = value
+
+
+def _make_run_env(base):
+    env = dict(base)
+    local._inject_session_context_env(env)
+    return env
+
+
+session_context = types.ModuleType("gateway.session_context")
+session_context.set_session_vars = set_session_vars
+local = types.ModuleType("tools.environments.local")
+local._inject_session_context_env = _inject_session_context_env
+local._make_run_env = _make_run_env
+ruamel = types.ModuleType("ruamel")
+ruamel_yaml = types.ModuleType("ruamel.yaml")
+ruamel_yaml.YAML = object
+sys.modules.update({"ruamel": ruamel, "ruamel.yaml": ruamel_yaml})
+sys.dont_write_bytecode = True
+
+spec = importlib.util.spec_from_file_location("hermes_platform", LAUNCHER)
+launcher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(launcher)
+launcher.bridge_platform_session(session_context, local)
+
+INHERITED = {"PATH": "/usr/bin", "PLATFORM_SESSION_ID": "inherited"}
+
+
+def turn(acp_session_id, results, ready=None, go=None):
+    def run():
+        tokens = session_context.set_session_vars(session_key=acp_session_id)
+        assert tokens == ["token"], tokens
+        if ready:
+            ready.set()
+            go.wait()
+        results[acp_session_id] = local._make_run_env(INHERITED)
+
+    contextvars.copy_context().run(run)
+
+
+# TEST_SCENARIO: A command of an ACP turn gets PLATFORM_SESSION_ID set to the turn's ACP session id, while
+# HERMES_SESSION_ID stays the "" Hermes binds, which is why the platform cannot read Hermes's own variable.
+results = {}
+turn("acp-a", results)
+env = results["acp-a"]
+assert env["PLATFORM_SESSION_ID"] == "acp-a", env
+assert env["HERMES_SESSION_ID"] == "", env
+assert env["PATH"] == "/usr/bin", env
+
+# TEST_SCENARIO: Two turns that run at once, each in its own context on its own thread, give their commands
+# their own ids, never each other's.
+ready_a, ready_b, go = threading.Event(), threading.Event(), threading.Event()
+both = {}
+threads = [
+    threading.Thread(target=turn, args=("acp-a", both, ready_a, go)),
+    threading.Thread(target=turn, args=("acp-b", both, ready_b, go)),
+]
+for t in threads:
+    t.start()
+ready_a.wait()
+ready_b.wait()
+go.set()
+for t in threads:
+    t.join()
+assert both["acp-a"]["PLATFORM_SESSION_ID"] == "acp-a", both
+assert both["acp-b"]["PLATFORM_SESSION_ID"] == "acp-b", both
+
+# TEST_SCENARIO: A command built outside any turn, as in a thread that does not carry the turn's context,
+# gets no PLATFORM_SESSION_ID, not even one the Hermes process inherited.
+outside = {}
+thread = threading.Thread(target=lambda: outside.update(local._make_run_env(INHERITED)))
+thread.start()
+thread.join()
+assert "PLATFORM_SESSION_ID" not in outside, outside
+
+print("hermes-session-env: a turn's commands carry its ACP session id, two turns stay apart, and a command outside a turn carries none")

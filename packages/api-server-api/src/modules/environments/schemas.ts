@@ -149,14 +149,55 @@ export const environmentSetAwakeInputSchema = z.object({
   awake: z.boolean(),
 });
 
-export const environmentExtendInputSchema = z.object({
-  id: z.string().min(1),
-  // UNIT_BOUNDARY_DESCRIPTION: the new expiry, or "never" to keep the Environment until someone deletes it.
-  expiresAt: z.union([z.iso.datetime(), z.literal("never")]),
+// UNIT_BOUNDARY_DESCRIPTION: when the platform deletes an App: an ISO date-time, capped at the install's maximum, or "never" to keep it until someone deletes it.
+export const environmentExpirySchema = z.union([
+  z.iso.datetime(),
+  z.literal("never"),
+]);
+
+// UNIT_BOUNDARY_DESCRIPTION: how long an App may sit idle before it sleeps, in whole minutes, capped at the install's maximum; "never" keeps it awake.
+export const environmentIdleTimeoutSchema = z.union([
+  z.number().int().min(1),
+  z.literal("never"),
+]);
+
+// UNIT_BOUNDARY_DESCRIPTION: a new App of the owning Agent: its name, the endpoints it serves on a port each, and what it starts with. It holds no Connection and no network rule: its parent passes those on afterwards, each only as the parent holds it.
+export const environmentCreateInputSchema = z.object({
+  owningAgentId: z.string().min(1),
+  name: environmentNameSchema,
+  endpoints: environmentEndpointsSchema,
+  // UNIT_BOUNDARY_DESCRIPTION: a command run in ~/work at every boot, as the App's first Startup Item.
+  start: z.string().min(1).max(4000).optional(),
+  storage: z
+    .string()
+    .regex(/^\d+Gi$/, "a size in Gi, such as 20Gi")
+    .optional(),
+  expiresAt: environmentExpirySchema.optional(),
+  idleTimeoutMin: environmentIdleTimeoutSchema.optional(),
 });
 
-// UNIT_BOUNDARY_DESCRIPTION: which of its parent's Connections an Environment starts with: `none`, or the ids named, each one its parent holds, granted once at create as the parent holds it.
-export const environmentConnectionsSchema = z.union([
-  z.literal("none"),
-  z.array(z.string().min(1)),
-]);
+// UNIT_BOUNDARY_DESCRIPTION: what changes on an App: its expiry, its idle timeout, and readiness paths by endpoint name, where null removes one. At least one is given.
+export const environmentUpdateInputSchema = z
+  .object({
+    id: z.string().min(1),
+    expiresAt: environmentExpirySchema.optional(),
+    idleTimeoutMin: environmentIdleTimeoutSchema.optional(),
+    ready: z
+      .record(
+        environmentEndpointNameSchema,
+        environmentReadyPathSchema.nullable(),
+      )
+      .optional(),
+  })
+  .refine(
+    (input) =>
+      input.expiresAt !== undefined ||
+      input.idleTimeoutMin !== undefined ||
+      input.ready !== undefined,
+    "nothing to change: give an expiry, an idle timeout or readiness paths",
+  );
+
+// UNIT_BOUNDARY_DESCRIPTION: the Agent whose shared Apps are listed: the Apps of other Agents whose lists name it.
+export const environmentSharedWithInputSchema = z.object({
+  agentId: z.string().min(1),
+});

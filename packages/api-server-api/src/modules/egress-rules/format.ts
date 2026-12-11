@@ -11,7 +11,7 @@ export function formatEgressRuleSource(source: EgressRuleSource): string {
   if (source === "preset:trusted") return "preset: trusted";
   if (source === "preset:all") return "preset: all";
   if (source === PLATFORM_ENVIRONMENTS_SOURCE)
-    return "added by the platform, for Environments shared with this agent";
+    return "added by the platform, for Apps shared with this agent";
   if (source.startsWith("connection:")) {
     return `from ${source.slice("connection:".length)}`;
   }

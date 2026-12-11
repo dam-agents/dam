@@ -24,6 +24,7 @@ export const platformSessionMetaSchema = z.object({
   threadTs: z.string().optional(),
   ref: z.string().optional(),
   reportTo: z.string().optional(),
+  reportToSession: z.string().optional(),
   reportName: z.string().optional(),
   fireEvent: z.string().optional(),
   harness: z.string().optional(),

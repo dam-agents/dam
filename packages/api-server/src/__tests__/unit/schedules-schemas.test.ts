@@ -146,6 +146,40 @@ describe("schedule contract schemas", () => {
     expect(once).toMatchObject({ legacyField: 42 });
   });
 
+  // TEST_SCENARIO: a new one-time schedule names the Session it is tied to by its id alone, while a stored one keeps the Session it names, by id or by the reference the removed tool recorded, so a schedule made before the change still lands where it was asked to.
+  it("names a one-time schedule's Session by id, and still reads a stored reference", () => {
+    const create = (origin: object) =>
+      scheduleCreateOnceInputSchema.safeParse({
+        name: "Once",
+        agentId: "a1",
+        timezone: "UTC",
+        task: "run",
+        origin,
+      }).success;
+    expect(create({ sessionId: "sess-1", mode: "continue" })).toBe(true);
+    expect(create({ sessionRef: "ref-1", mode: "continue" })).toBe(false);
+    expect(
+      create({ sessionId: "sess-1", sessionRef: "ref-1", mode: "report" }),
+    ).toBe(false);
+
+    const stored = (origin: object) =>
+      scheduleSpecSchema.parse({
+        version: "1",
+        type: "once",
+        at: "2026-06-12T10:30:00Z",
+        timezone: "UTC",
+        origin,
+        enabled: true,
+        createdBy: "agent",
+      });
+    expect(stored({ sessionId: "sess-1", mode: "report" })).toMatchObject({
+      origin: { sessionId: "sess-1", mode: "report" },
+    });
+    expect(stored({ sessionRef: "ref-1", mode: "continue" })).toMatchObject({
+      origin: { sessionRef: "ref-1", mode: "continue" },
+    });
+  });
+
   // TEST_SCENARIO: variant field order stays unchanged so multi-error validation paths emit in the original order.
   it("preserves key order across all command schemas", () => {
     const expected = [
@@ -167,7 +201,7 @@ describe("schedule contract schemas", () => {
       ],
       [
         "createOnce",
-        "name agentId at timezone task harness model settings profile platformSubagentProfile sessionTitle",
+        "name agentId at timezone task harness model settings profile platformSubagentProfile sessionTitle origin",
       ],
       [
         "updateOnce",

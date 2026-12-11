@@ -168,7 +168,12 @@ export const schedulesRouter = t.router({
     input: scheduleCreateOnceInputSchema,
     agent: (input) => agentRef(input.agentId),
   }).mutation(async ({ ctx, input }) => {
-    const sched = await ctx.schedules.createOnce(input, creatorOf(ctx.access));
+    const { origin, ...once } = input;
+    const sched = await ctx.schedules.createOnce(
+      once,
+      creatorOf(ctx.access),
+      ...(origin ? [origin] : []),
+    );
     return toView(sched);
   }),
 

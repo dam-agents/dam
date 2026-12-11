@@ -36,18 +36,30 @@ const STATE_LABELS: Readonly<Record<SpendLimitState, string>> = {
 const UNITS_NOTE =
   "The Agent spend limit, your spend limit (all Agents) and the spend ceiling count paid API spend in US dollars only. The Claude subscription and Bob count only in their Connection limits, for one Agent or for all your Agents.";
 
+/* UNIT_BOUNDARY_DESCRIPTION: whether a limit is set on another Agent than the one shown: a sub-agent's view lists its parent's limits, which count its calls too. */
+function isParents(limit: SpendLimitView, agentId: string | undefined) {
+  const scope = limit.scope;
+  return (
+    agentId !== undefined &&
+    (scope.kind === "agent" || scope.kind === "connection") &&
+    scope.agentId !== agentId
+  );
+}
+
 function limitName(
   limit: SpendLimitView,
   connectionNames: ReadonlyMap<string, string>,
+  agentId: string | undefined,
 ): string {
   const scope = limit.scope;
+  const whose = isParents(limit, agentId) ? "Parent's " : "";
   switch (scope.kind) {
     case "agent":
-      return "Agent spend limit";
+      return whose ? "Parent's Agent spend limit" : "Agent spend limit";
     case "owner":
       return "Your spend limit (all Agents)";
     case "connection":
-      return `${connectionNames.get(scope.connectionId) ?? scope.connectionId} spend limit`;
+      return `${whose}${connectionNames.get(scope.connectionId) ?? scope.connectionId} spend limit`;
     case "owner-connection":
       return `Your ${connectionNames.get(scope.connectionId) ?? scope.connectionId} spend limit (all Agents)`;
   }
@@ -56,10 +68,11 @@ function limitName(
 function limitRow(
   limit: SpendLimitView,
   connectionNames: ReadonlyMap<string, string>,
+  agentId: string | undefined,
 ): string[] {
   const money = (micros: number) => formatSpendAmount(micros, limit.unit);
   return [
-    limitName(limit, connectionNames),
+    limitName(limit, connectionNames, agentId),
     money(limit.amountMicros),
     String(limit.extensions),
     money(limit.effectiveMicros),
@@ -85,11 +98,32 @@ const BINDING_NAMES: Readonly<Record<SpendBindingKind, string>> = {
   ceiling: "the spend ceiling",
 };
 
-function stopsFirstLines(status: SpendStatus): string[] {
+const PARENTS_BINDING_NAMES = {
+  agent: "the parent's Agent spend limit",
+  connection: "the parent's limit on it",
+} as const;
+
+function bindingName(
+  status: SpendStatus,
+  first: SpendStatus["binding"][number]["stopsFirst"],
+  agentId: string | undefined,
+): string {
+  const limit = status.limits.find((l) => l.id === first.limitId);
+  return limit !== undefined &&
+    isParents(limit, agentId) &&
+    (first.kind === "agent" || first.kind === "connection")
+    ? PARENTS_BINDING_NAMES[first.kind]
+    : BINDING_NAMES[first.kind];
+}
+
+function stopsFirstLines(
+  status: SpendStatus,
+  agentId: string | undefined,
+): string[] {
   return status.binding.map(
     (binding) =>
       `Stops first on ${binding.connectionName ?? "all paid providers"}: ` +
-      `${BINDING_NAMES[binding.stopsFirst.kind]}, ${formatSpendAmount(binding.leftMicros, binding.unit)} left.`,
+      `${bindingName(status, binding.stopsFirst, agentId)}, ${formatSpendAmount(binding.leftMicros, binding.unit)} left.`,
   );
 }
 
@@ -97,6 +131,7 @@ function renderStatus(
   status: SpendStatus,
   subject: string,
   connectionNames: ReadonlyMap<string, string>,
+  agentId: string | undefined,
 ): string {
   const lines = [
     `${subject} on ${status.day} (UTC). The day resets at ${formatLocalResetTime(status.resetsAt)}.`,
@@ -134,10 +169,12 @@ function renderStatus(
         "LEFT",
         "STATE",
       ],
-      ...status.limits.map((limit) => limitRow(limit, connectionNames)),
+      ...status.limits.map((limit) =>
+        limitRow(limit, connectionNames, agentId),
+      ),
     ]) +
     (status.binding.length > 0
-      ? `\n${stopsFirstLines(status).join("\n")}\n`
+      ? `\n${stopsFirstLines(status, agentId).join("\n")}\n`
       : "") +
     `\n${UNITS_NOTE}\n`
   );
@@ -150,10 +187,16 @@ async function connectionNamesOf(
   if (!status.limits.some((limit) => "connectionId" in limit.scope)) {
     return new Map();
   }
+  const named = status.binding.flatMap((b) =>
+    b.connectionId !== null && b.connectionName !== null
+      ? [[b.connectionId, b.connectionName] as const]
+      : [],
+  );
   const listed = await trpcCall(() => trpc.connections.list.query());
-  return listed.ok
-    ? new Map(listed.value.map((c) => [c.id, c.name]))
-    : new Map();
+  return new Map([
+    ...named,
+    ...(listed.ok ? listed.value.map((c) => [c.id, c.name] as const) : []),
+  ]);
 }
 
 export function buildStatusCommand(
@@ -213,6 +256,7 @@ export function buildStatusCommand(
             result.value,
             agent ? agent.name : "All your Agents",
             await connectionNamesOf(result.value, trpc),
+            agent?.id,
           ),
           EXIT_SUCCESS,
         );

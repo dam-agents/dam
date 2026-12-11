@@ -1,18 +1,9 @@
-import {
-  cpSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb, runMigrations } from "db";
 import {
-  MIGRATIONS_FOLDER,
   freshDatabase,
+  migrationsUpTo,
   type FreshDatabase,
 } from "./fresh-database.js";
 
@@ -201,25 +192,6 @@ async function snapshot(): Promise<Snapshot> {
     ),
     otherTables: await otherTables(),
   };
-}
-
-function migrationsUpTo(last: number): string {
-  const dir = mkdtempSync(join(tmpdir(), "remove-invocations-"));
-  cpSync(MIGRATIONS_FOLDER, dir, { recursive: true });
-  const journalPath = join(dir, "meta", "_journal.json");
-  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
-    entries: { idx: number; tag: string }[];
-  };
-  const dropped = journal.entries.filter((e) => e.idx > last);
-  journal.entries = journal.entries.filter((e) => e.idx <= last);
-  writeFileSync(journalPath, `${JSON.stringify(journal, null, 2)}\n`);
-  for (const entry of dropped) rmSync(join(dir, `${entry.tag}.sql`));
-  const left = readdirSync(dir).filter((f) => f.endsWith(".sql"));
-  if (left.length !== last + 1)
-    throw new Error(
-      `expected ${last + 1} migrations in the copy, found ${left.length}`,
-    );
-  return dir;
 }
 
 /* TEST_SCENARIO: the rows the removed tools could leave behind. kid-a and kid-b are kept children of drv-1 that use its rules and an open network; kid-n is a kept child of drv-2, and kid-s one of drv-1 on the hosts it chose of its rules. Each of the others is kept out by one reason: kid-c's keep ran out, kid-e was reaped, kid-f was a one-off, kid-g was launched by kid-j, kid-g2's launch names another root, kid-h's launcher has a launch record of its own, kid-i's launcher is a sub-agent, kid-j launched kid-g, kid-k is an Environment's member with no launch, kid-l's launch record names another parent than its launch, kid-m1 already is a sub-agent and kid-m2 already has one. */
@@ -454,8 +426,8 @@ beforeAll(async () => {
   database = await freshDatabase({ migrated: false });
   client = createDb(database.url, { poolMax: 2 }).sql;
 
-  const upToBefore = migrationsUpTo(LAST_BEFORE);
-  const upToThis = migrationsUpTo(LAST_BEFORE + 1);
+  const upToBefore = migrationsUpTo(LAST_BEFORE, "remove-invocations");
+  const upToThis = migrationsUpTo(LAST_BEFORE + 1, "remove-invocations");
   try {
     await migrate(upToBefore);
     before.applied = await applied();

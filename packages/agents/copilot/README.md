@@ -105,6 +105,26 @@ Copilot does not drop a file it reaches both ways, so in any other layout the sc
 The runtime starts the chat process when the agent starts, so a work directory that becomes a repository later gets the link at the agent's next start.
 A regular file the owner put at that path is kept.
 
+## Session id on commands
+
+A command an agent runs, such as `dam`, finds its session through the variable the manifest's `sessionEnvVar` names.
+Copilot sets no session id on the commands its shell tool runs, so the image ships a `preToolUse` hook in Copilot's managed policy directory, [`/etc/github-copilot/policy.d/platform-session.json`](rootfs/etc/github-copilot/policy.d/platform-session.json).
+A user's settings cannot turn a managed hook off.
+For the shell tool, `bash`, [`copilot-session-env.mjs`](rootfs/usr/local/lib/copilot-session-env.mjs) answers with `modifiedArgs`: the call's own arguments, its command prefixed with `export PLATFORM_SESSION_ID=<session id>;`.
+The id is the `sessionId` of the hook's input, the ACP session's id, which is the platform session's id.
+The manifest names `PLATFORM_SESSION_ID`.
+
+Copilot denies a call whose hook crashes, times out or exits non-zero.
+So the hook answers `{}`, no change, for every other tool and for any input it cannot read, and the policy file falls back to `{}` when `node` cannot run.
+A subagent's call names the subagent's own session, so its command passes unchanged and carries no id.
+The prefix is part of the command Copilot runs, so a client that shows the command may show it too.
+The id only tells the platform where a command's work lands, and nothing uses it to decide access.
+
+`mise run //packages/agents:test:copilot-session-env` checks the hook and runs in CI.
+`mise run //packages/agents:test:copilot-session-hook`, with `COPILOT_CLI` naming a real Copilot, checks that a chat session's command carries the ACP session's id, and how Copilot shapes `toolArgs`.
+It installs the hook in the home's `~/.copilot/hooks`, so it does not show that Copilot reads `/etc/github-copilot/policy.d`.
+Its control scenario fails when Copilot sets the variable on its own, which is the moment to drop the hook.
+
 ## Startup network calls
 
 `COPILOT_OFFLINE=true` turns off GitHub authentication, telemetry, the web tools, the GitHub MCP server and the update check, so a Copilot start asks for no egress approval.

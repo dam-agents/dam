@@ -12,6 +12,7 @@ import {
   gitCommandOf,
   gitTraceEnv,
   PLATFORM_SESSION_ENV_VAR,
+  sessionEnvVarsEnv,
   sessionEnvVarsOf,
 } from "../../modules/changes/domain/git-trace.js";
 import { INERT_GITHUB_TOKEN } from "../../modules/skills/infrastructure/github-token.js";
@@ -363,6 +364,24 @@ describe("git trace", () => {
       ]),
     ).toEqual([PLATFORM_SESSION_ENV_VAR, "CODEX_THREAD_ID", "PI_SESSION_ID"]);
     expect(sessionEnvVarsOf([])).toEqual([PLATFORM_SESSION_ENV_VAR]);
+  });
+
+  /**
+   * TEST_SCENARIO: A command a harness starts finds every Session variable
+   * in PLATFORM_SESSION_ENV_VARS, comma-separated, in the order the trace
+   * and the Model Router read them, each once.
+   */
+  it("should list the Session variables for the commands a harness starts", () => {
+    expect(
+      sessionEnvVarsEnv(
+        sessionEnvVarsOf(["CODEX_THREAD_ID", "PLATFORM_SESSION_ID", undefined]),
+      ),
+    ).toEqual({
+      PLATFORM_SESSION_ENV_VARS: `${PLATFORM_SESSION_ENV_VAR},CODEX_THREAD_ID,PLATFORM_SESSION_ID`,
+    });
+    expect(sessionEnvVarsEnv(sessionEnvVarsOf([]))).toEqual({
+      PLATFORM_SESSION_ENV_VARS: PLATFORM_SESSION_ENV_VAR,
+    });
   });
 
   /**

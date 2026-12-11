@@ -67,7 +67,7 @@ ${
     ? `<form method="post" action="${escapeHtml(input.switchAccount.action)}"><input type="hidden" name="next" value="${escapeHtml(input.switchAccount.next)}"><button type="submit">Switch account</button></form>`
     : ""
 }
-<p class="brand">An Environment on ${escapeHtml(input.brandName)}</p>
+<p class="brand">An App on ${escapeHtml(input.brandName)}</p>
 </div></div>
 ${input.waitFor ? waitScript(input.waitFor) : ""}</body>
 </html>`;
@@ -97,7 +97,7 @@ function waitScript(wait: { statusPath: string; slowAfterMs: number }) {
     slow = true;
     document.title = "Still starting";
     document.getElementById("title").textContent = "Still starting";
-    document.getElementById("message").textContent = "The Environment is taking longer than usual. This page keeps checking and opens it as soon as it is ready.";
+    document.getElementById("message").textContent = "The App is taking longer than usual. This page keeps checking and opens it as soon as it is ready.";
   }
   function check() {
     if (!slow && Date.now() - started > c.slowAfterMs) stillStarting();

@@ -86,7 +86,8 @@ The definition is project-agnostic: everything specific to one deployment lives 
 
 - **Platform:** the DAM agent infrastructure — `$HOME` at `/home/agent` on a persistent
   disk, the platform's outbound auth proxy for tokens, and the
-  `mcp__platform-outbound__*` tools for schedules and channel messages.
+  `mcp__platform-outbound__*` tools for channel messages, and the `dam` CLI with the
+  platform's own connection for schedules.
 - **Identity:** the agent acts as the account behind its token — use a **dedicated
   machine/bot account**, never a personal one.
   <!-- TODO(creator): name the required scopes/permissions per integration, minimal set.

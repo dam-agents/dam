@@ -1223,7 +1223,6 @@ describe("what a session is told about its mounts", () => {
         spec: {},
       }),
       namespace: "platform",
-      composeSkills: () => ({}),
       schedulesServiceFor: () => ({}),
       artifactLibraryFor: () => ({}),
       carriesInspectorRole: async () => false,
@@ -1232,11 +1231,6 @@ describe("what a session is told about its mounts", () => {
       caseStudySubmissions: {},
       caseStudyInspection: {},
       agentImage: async () => null,
-      environmentCapabilities: async () => ({
-        environments: null,
-      }),
-      agentTelemetry: {},
-      spendStatusFor: async () => ({}),
       satelliteOps: { granted: async () => [] },
       satelliteMounts: {
         filesFor: async () => [

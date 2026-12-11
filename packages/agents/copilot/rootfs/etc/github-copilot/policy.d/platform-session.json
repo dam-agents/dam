@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "bash": "node /usr/local/lib/copilot-session-env.mjs 2>/dev/null || echo '{}'",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

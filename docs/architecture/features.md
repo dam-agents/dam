@@ -1,6 +1,6 @@
 # Features
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
 A **feature** is a per-user switch for a pre-release surface.
 It lets a person try a surface before it is part of the product.
@@ -14,7 +14,7 @@ A feature flag decides what a person sees, never what they may do.
 An **experimental feature** is one any person may try.
 The test is whether it is fine for a normal user to turn it on today.
 Its switch is under Settings › Experimental features, a tab that hides while it has no switch to offer.
-The one experimental feature today is [owner requests in Slack](slack-owner-requests.md).
+The experimental features today are [Apps](apps.md) and [owner requests in Slack](slack-owner-requests.md).
 
 An **internal feature** is one the team is still trying out, and most will not stay as they are.
 Its switch is on the Internal features page, which no navigation lists: only its address opens it.
@@ -25,7 +25,6 @@ The internal features today:
 
 - advanced connection types;
 - the processes panel ([agent-processes](agent-processes.md));
-- Environments ([environments](environments.md));
 - the Hermes harness;
 - GitHub Enterprise hosts ([github-connections](github-connections.md));
 - network approvals in the chat ([security-and-credentials](security-and-credentials.md));

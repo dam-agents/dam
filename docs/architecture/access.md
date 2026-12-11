@@ -29,7 +29,7 @@ A credential proves a principal:
 Resources form one tree: the install, then each account, then the account's Agents, then each Agent's sub-agents.
 An account is its owner's, and its id is never the owner's user id.
 What **holds** an Agent is the next resource up: its parent for a sub-agent, its account for any other Agent.
-Every other record, such as a Schedule, an Egress Rule, an Environment, an artifact or an Approval, belongs to one Agent or to the account.
+Every other record, such as a Schedule, an Egress Rule, an App, an artifact or an Approval, belongs to one Agent or to the account.
 The server reads which from the record, never from the request.
 
 ### Permissions and roles
@@ -48,18 +48,18 @@ A role is a fixed set of permissions a principal has on a resource, from a relat
 | `editor`      | a person on an Agent's Editor List   | that Agent and its sub-agents | working with it as its owner does, its sub-agents included, leaving the list                                               |
 | `agent`       | an Agent                             | itself                        | reading itself, managing its own work and its sub-agents                                                                   |
 | `parentAgent` | an Agent                             | its sub-agents                | reading them, driving their work, and granting them Connections, network rules and a spend limit ([granting](granting.md)) |
-| `viewer`      | a person or Agent a share list names | that Environment or artifact  | opening it, or reading it at its share link                                                                                |
+| `viewer`      | a person or Agent a share list names | that App or artifact          | opening it, or reading it at its share link                                                                                |
 | `admin`       | a Platform Operator, signed in       | the install                   | managing the install                                                                                                       |
 
 Nobody holds the `editor` role on an Agent that acts as its owner on this install, whatever its Editor List says ([agent-editors](agent-editors.md#an-agent-that-acts-as-its-owner)).
-Only `owner` reaches down the tree, and a role on an Agent covers its Environments and artifacts.
+Only `owner` reaches down the tree, and a role on an Agent covers its Apps and artifacts.
 An Agent has a role only on Agents of its own account, and elsewhere only `viewer`.
 No role an Agent can have gives it more to reach: no host, secret, Connection, money, or person who can make it act.
 The one thing an Agent makes is a sub-agent, and the service that makes it bounds it ([sub-agents](sub-agents.md)).
 
 ### Share lists
 
-A name on a share list is `viewer` on what it shares: an Environment, all of an Agent's, or a restricted artifact.
+A name on a share list is `viewer` on what it shares: an App, all of an Agent's, or a restricted artifact.
 No API call asks `viewer`, so the gate's and share host's sign-ins open nothing there.
 A live interactive page lets its viewer make the Agent act.
 
@@ -67,7 +67,7 @@ A live interactive page lets its viewer make the Agent act.
 
 A [sub-agent](sub-agents.md) is an Agent with a stored parent, another Agent of the same account.
 The parent has the `parentAgent` role on it, and an editor of the parent is an editor of it, unless the parent acts as its owner.
-An Environment's parent is the Agent it belongs to.
+An App's parent is the Agent it belongs to.
 Disabling and enabling an Agent is `availability:manage`, which only the owner and editors hold, so no Agent disables or enables one.
 
 ### API keys
@@ -111,7 +111,7 @@ A runtime procedure the server does not list needs `terminal:manage`, the permis
 A socket to an Agent (chat, runtime, browser) is decided when it opens, and its every runtime call is screened.
 It is decided again every minute; a refusal or a failed decision closes it.
 A link between two machines opens on a ticket this decision gives an Agent for `terminal:manage`, and is decided again the same way ([sub-agents](sub-agents.md#entering-a-sub-agents-machine)).
-The [Environment gate](environments.md) and the [share host](artifact-library.md) ask the same decision.
+The [App gate](apps.md) and the [share host](artifact-library.md) ask the same decision.
 
 ### Not found and forbidden
 

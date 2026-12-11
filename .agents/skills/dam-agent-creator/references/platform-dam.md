@@ -32,7 +32,7 @@ Platform constraints every generated file respects; cite them when a wish confli
 
 ## Scheduling
 
-- **Platform schedules only.** The kit declares them and apply creates them; otherwise MCP: `mcp__platform-outbound__list_schedules`, `create_schedule` (`sessionMode: fresh`), `toggle_schedule`, `delete_schedule`.
+- **Platform schedules only.** The kit declares them and apply creates them; otherwise the `dam` CLI on the agent's path: `dam schedule list "$PLATFORM_AGENT_ID"`, `dam schedule create "$PLATFORM_AGENT_ID"` (`--session-mode fresh`), `dam schedule enable` / `disable`, `dam schedule delete --yes`.
   Never an in-process cron or background loop: only platform schedules survive restarts and are visible to the operator.
 - A schedule may carry a **Precheck**: a shell command run before the fire whose exit code decides whether a turn happens (`0` allow, `1` decline, anything else fails open and runs).
   The pre-flight belongs there, so an idle occurrence wakes no model (`references/preflight.md` → **The Precheck**).
@@ -41,10 +41,10 @@ Platform constraints every generated file respects; cite them when a wish confli
 - Schedule names carry the agent prefix (`<agent-name>-<runtype>-<cadence>`), so the audit finds them and agents never collide.
 - A schedule also carries an optional **`model`** and **`sessionTitle`**.
   A schedule without `model` runs on the harness default, not on the agent's current model, so the definition pins one config key (`run_model`, missing = `default`) on every scheduled session, and the audit compares both what is registered and what the week's runs actually ran on.
-  `create_schedule` never updates: a schedule whose cron, task, precheck, model or title moved on is created anew and the old one deleted (ONBOARDING's reconcile table).
+  A cron schedule is never edited (`dam schedule update` takes RRULE ones only): a schedule whose cron, task, precheck, model or title moved on is created anew and the old one deleted (ONBOARDING's reconcile table).
   The kit schema carries neither field yet, so ONBOARDING re-registers the kit's schedules with them (`references/kit.md` → Schedules).
-- **One-time tasks**: `mcp__platform-outbound__schedule_once` runs a task exactly once, at `at` or immediately, in a fresh session with its own `model` and `sessionTitle`.
-  The platform caps them per agent (20 waiting and 30 created per hour by default); a refused call leaves the work with the caller.
+- **One-time tasks**: `dam schedule create "$PLATFORM_AGENT_ID" --once` runs a task exactly once, `--at` a local time or `--now`, in a fresh session with its own `--model` and `--session-title`.
+  The platform caps them per agent (20 waiting and 30 created per hour by default); a refused command leaves the work with the caller.
   It is how a run fans out (`references/architecture.md` → Fan-out) and how a run checks back on something in flight; never a recurring schedule left behind to delete.
 - **Session titles**: `mcp__platform-outbound__rename_session` names the running session, best-effort.
   A title is `<Verb> <object>` with ids only, composed by a script, never from item text (`references/preflight.md` → Designing the worklist).
@@ -69,14 +69,15 @@ Platform constraints every generated file respects; cite them when a wish confli
 - **Web search**: `mcp__platform-outbound__web_search` (a query in, up to eight results of title, url and snippet out) exists only for an agent with Web search control on, on an install with a search key.
   The owner may have to approve each search; an answer that the search still waits means "call again with the same query".
   A definition that needs search names this in its deployment checklist, and plans for a refused search in a scheduled run unless the owner set "Always allow".
-- **Spend ground truth**: `mcp__platform-outbound__get_metrics` (`days: 7`, `granularity: "summary"`) is the cost the platform attributed; the audit reconciles its own token estimate against it (`references/audit.md` → Cost reconciliation).
+- **Spend ground truth**: `dam metrics "$PLATFORM_AGENT_ID" --since 168 --json` (its `totals`) is the cost the platform attributed; the audit reconciles its own token estimate against it (`references/audit.md` → Cost reconciliation).
 - **The MCP endpoint from a script**: the `platform-outbound` server is stateless MCP over streamable HTTP, its URL in `$HOME/.mcp.json` (`mcpServers["platform-outbound"].url`, else `PLATFORM_MCP_URL`), and the machine's network identity is the credential, so a script can call a tool with no model in the loop (`curl` honours the machine's proxy).
   Reserved for the one designed exception to "scripts never act", the monitor's direct delivery and dashboard publish (`references/architecture.md` → Monitor): arguments and answers travel in files and on stdin, never argv; every request gets the time left under the Precheck budget; a call that went out with no answer is `unknown`, never a failure or a success.
 
 ## Harness facts (Claude Code on the platform)
 
 - **Tool definitions are the largest part of every request's prefix**, and tool search is not available through the platform's gateway, so the one lever is `permissions.deny` in the user settings: a bare tool name removes that definition from every request of every session and subagent (`references/architecture.md` → Harness adapters).
-  Platform prompts call tools too (onboarding, Kit Update: `list_schedules`, `create_schedule`, `report_kit_updated`, `cancel_kit_update`, `install_skill` with external skills), and those stay available.
+  Platform prompts call tools too (onboarding, Kit Update: `report_kit_updated`, `cancel_kit_update`), and those stay available.
+  Kit Update creates schedules with `dam schedule create` and installs external skills with `dam skill install` in a shell, so a definition never denies the `dam` CLI.
 - **The auto-mode permission classifier reads `autoMode` rules from user settings only** (`~/.claude/settings.json`), never from a project's `.claude/settings.json`: a definition cannot ship them, so the adapter's install script writes them per instance, tagged with the agent name and replacing only its own entries.
   That install script is not the file's only writer: the image's settings sync and agent-runtime write it too, so an install or refresh script follows the write rule ([starter kits](../../../../docs/architecture/starter-kits.md)): take `~/.claude/settings.json.lock` for the whole read-modify-write, read the file again once the lock is held, stage the replacement in `~/.claude/` (a `mktemp` file in `/tmp` is another filesystem, so `mv` copies and a reader can see half a file), and never write `{}` over a file the script could not read.
   The lock's text is `<pid>:<a word of your own>`, so shell takes it with an exclusive create (`set -o noclobber` with `printf '%s:kit' "$$"` into it) and removes it after the write.

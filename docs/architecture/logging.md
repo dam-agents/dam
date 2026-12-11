@@ -1,6 +1,6 @@
 # Logging
 
-Last verified: 2026-12-02
+Last verified: 2026-12-10
 
 The `api-server`, the `controller` and the `gateway` each write structured logs, one JSON object per line.
 The `api-server`'s logs also carry the **security audit trail**: a record at every security decision, so an investigator can tell who did what, to what, and whether it was allowed.
@@ -56,7 +56,7 @@ The trail covers:
 - **authorization lists:** egress rules, web search rules and Secret and Connection grants;
 - **credentials:** Secrets and Connections created or removed, and OAuth tokens minted;
 - **channels:** command authorization, turns, files delivered, agent posts, bindings and thread reads;
-- **privileged changes:** skills, schedules, agents, Environments, editors and agent keys.
+- **privileged changes:** skills, schedules, agents, Apps, editors and agent keys.
 
 Successful sign-ins are not on the trail.
 The `api-server` only verifies tokens that Keycloak already issued, so Keycloak's own event log is the record of sign-ins.

@@ -172,7 +172,7 @@
       },
       {
         "host": "ghcr.io",
-        "why": "the KVM device plugin's image an install inside an Environment needs"
+        "why": "the KVM device plugin's image an install inside an App needs"
       },
       {
         "host": "get.helm.sh",

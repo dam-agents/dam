@@ -39,7 +39,7 @@ unset GIVEN_ENVIRONMENT
 # values into a business Environment and run the suite there, so the lane goes
 # into an Environment only when an e2e task was given --environment.
 if [ -n "${E2E_LANE:-}" ] && [ -n "${CLUSTER_ENVIRONMENT:-}" ] && [ "${E2E_ENVIRONMENT:-}" != "$CLUSTER_ENVIRONMENT" ]; then
-  echo "FATAL: the e2e lane runs in an Environment only when its task is given --environment, and CLUSTER_ENVIRONMENT=$CLUSTER_ENVIRONMENT is set. Unset it, or pass --environment $CLUSTER_ENVIRONMENT." >&2
+  echo "FATAL: the e2e lane runs in an App only when its task is given --environment, and CLUSTER_ENVIRONMENT=$CLUSTER_ENVIRONMENT is set. Unset it, or pass --environment $CLUSTER_ENVIRONMENT." >&2
   exit 1
 fi
 
@@ -110,7 +110,7 @@ case "$CLUSTER_TARGET" in
     # publish. A branch slug never reaches it, and a name is refused rather than
     # dropped, since a caller that passed one meant another install.
     if [ -n "$CLUSTER_INSTALL_GIVEN" ] && [ "$CLUSTER_INSTALL_GIVEN" != default ]; then
-      echo "FATAL: an Environment holds one install, so '$CLUSTER_INSTALL_GIVEN' ($CLUSTER_INSTALL_ORIGIN) does not apply: 'cluster:install -- --environment $CLUSTER_ENVIRONMENT' always installs the default install there. Drop the name." >&2
+      echo "FATAL: an App holds one install, so '$CLUSTER_INSTALL_GIVEN' ($CLUSTER_INSTALL_ORIGIN) does not apply: 'cluster:install -- --environment $CLUSTER_ENVIRONMENT' always installs the default install there. Drop the name." >&2
       exit 1
     fi
     CLUSTER_INSTALL=""

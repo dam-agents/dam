@@ -5,27 +5,27 @@ import { trpc } from "../../../trpc.js";
 import { useFeatures } from "../../features/api/queries.js";
 
 export function useEnvironmentsEnabled(): boolean {
-  return useFeatures().data?.environments ?? false;
+  return useFeatures().data?.apps ?? false;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: an agent's Environments, for the surfaces that only need to know whether it has any: every create and delete touches the Environment's Agent and raises an agents hint, so the count needs no poll.
 export function useEnvironments(owningAgentId: string | null) {
   return useQuery({
-    ...trpc.environments.list.queryOptions(
+    ...trpc.apps.list.queryOptions(
       owningAgentId ? { owningAgentId } : skipToken,
     ),
     staleTime: 5000,
-    meta: { errorToast: "Couldn't refresh Environments" },
+    meta: { errorToast: "Couldn't refresh Apps" },
   });
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: every Environment of the signed-in owner, across their agents, polled while the Artifacts list shows them, because the agent's own update_environment changes only the row and raises no hint.
+// UNIT_BOUNDARY_DESCRIPTION: every Environment of the signed-in owner, across their agents, polled while the Artifacts list shows them, because the agent's own `dam app update` changes only the row and raises no hint.
 export function useAllEnvironments(enabled: boolean) {
   return useQuery({
-    ...trpc.environments.listAll.queryOptions(enabled ? undefined : skipToken),
+    ...trpc.apps.listAll.queryOptions(enabled ? undefined : skipToken),
     staleTime: 5000,
     refetchInterval: 15_000,
-    meta: { errorToast: "Couldn't refresh Environments" },
+    meta: { errorToast: "Couldn't refresh Apps" },
   });
 }
 
@@ -39,7 +39,7 @@ export function useAllEnvironments(enabled: boolean) {
  */
 export function useListedEnvironments(open: boolean) {
   const features = useFeatures();
-  const enabled = features.data?.environments ?? false;
+  const enabled = features.data?.apps ?? false;
   const query = useAllEnvironments(open && enabled);
   return {
     data: enabled ? (query.data ?? []) : [],
@@ -51,10 +51,10 @@ export function useListedEnvironments(open: boolean) {
 
 export function useAgentEnvironmentMembers(owningAgentId: string | null) {
   return useQuery({
-    ...trpc.environments.agentMembers.queryOptions(
+    ...trpc.apps.agentMembers.queryOptions(
       owningAgentId ? { owningAgentId } : skipToken,
     ),
-    meta: { errorToast: "Couldn't load the agent's Environment members" },
+    meta: { errorToast: "Couldn't load the agent's App members" },
   });
 }
 
@@ -63,9 +63,7 @@ export function useLookupAgent() {
   const queryClient = useQueryClient();
   return useCallback(
     (agentId: string) =>
-      queryClient.fetchQuery(
-        trpc.environments.lookupAgent.queryOptions({ agentId }),
-      ),
+      queryClient.fetchQuery(trpc.apps.lookupAgent.queryOptions({ agentId })),
     [queryClient],
   );
 }

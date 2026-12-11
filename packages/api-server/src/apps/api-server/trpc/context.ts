@@ -27,6 +27,7 @@ import { composeAssistantsForOwner } from "../../../modules/assistants/index.js"
 import { assistantProvisioningGuard } from "../../../modules/assistants/services/provisioning-guard-instance.js";
 import { createEgressRulesRepository } from "../../../modules/egress-rules/infrastructure/egress-rules-repository.js";
 import { createEnvironmentsRepository } from "../../../modules/environments/infrastructure/environments-repository.js";
+import { appsGatedByFeature } from "../../../modules/environments/services/apps-feature-gate.js";
 import { createEnforcement } from "../access/enforcement.js";
 import { createResourceResolver } from "../access/resources.js";
 import { contextBeforeDecision } from "./before-decision.js";
@@ -824,7 +825,10 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       },
       egressRules,
       webSearch,
-      environments: environmentsFor(owner),
+      environments: appsGatedByFeature(
+        environmentsFor(owner),
+        featureOn("apps"),
+      ),
       starterKits,
       kbShares,
       artifactLibrary,

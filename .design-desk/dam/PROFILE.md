@@ -23,7 +23,7 @@ Folder names in the code are internal: `sandboxes` is an agent's settings modal,
 
 - **Home** — what changed since the user last looked: agents, usage, spend.
 - **An agent's chat** — the conversation, with the Files and Artifacts sections beside it, which start closed and open from the agent menu on the agent's name, and a composer whose + menu reaches the agent's skills, schedules and connections.
-- **An agent's settings** — its harness, model, connections, schedules, skills, login items and environments, in one modal over whatever is on screen, which *Agent settings* opens from the chat's agent menu and from the Agent actions ⋮ of a sidebar row or a Home card; there is no settings page.
+- **An agent's settings** — its harness, model, connections, schedules, skills, login items and Apps, in one modal over whatever is on screen, which *Agent settings* opens from the chat's agent menu and from the Agent actions ⋮ of a sidebar row or a Home card; there is no settings page.
 - **Artifacts** — the library of published work, with sharing.
 - **Starter kits** — ready setups an agent is created from, under a banner of the kits the install features, on two tabs, the platform team's kits and the community's, under category headings; each card shows the kit's name, its short description and the connections it needs, a community card names its author, and the kit modal says who publishes the kit: the platform team or a named user.
 - **Settings** — providers, profiles, connections, API keys, usage, appearance.
@@ -111,7 +111,7 @@ Menus are portalled to the page body by the review bar; dialogs reuse `confirm-d
 
 ## What a live prototype can and cannot show
 
-A live prototype is a full install of the branch in an Environment, signed in with a demo account the agent shows on the Desk.
+A live prototype is a full install of the branch in an App, signed in with a demo account the agent shows on the Desk.
 It starts empty, like a new user's DAM: no agents, no artifacts, no providers.
 It has no model provider, no Slack and no GitHub, so an agent cannot run a turn; screens, navigation, dialogs, forms and empty states can all be tried.
 The install takes many minutes the first time; a later design change rebuilds only the UI.
