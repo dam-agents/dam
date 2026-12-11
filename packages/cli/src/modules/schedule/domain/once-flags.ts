@@ -21,6 +21,7 @@ export const SESSION_ID_VARIABLES = [
   "CLAUDE_CODE_SESSION_ID",
   "CODEX_THREAD_ID",
   "PI_SESSION_ID",
+  "HERMES_SESSION_ID",
 ] as const;
 
 /* UNIT_BOUNDARY_DESCRIPTION: the calling Session's id, from the first variable holding one, in the order PLATFORM_SESSION_ENV_VARS lists them (comma-separated), else in the order the harnesses this platform runs set theirs. A blank variable holds none. */
