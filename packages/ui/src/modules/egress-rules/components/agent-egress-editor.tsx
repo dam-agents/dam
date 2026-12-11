@@ -27,6 +27,11 @@ import { getUser } from "../../../auth.js";
 import { useStore } from "../../../store.js";
 import { SubAgentCopyNotice } from "../../agents/components/sub-agent-copy-notice.js";
 import { SubAgentReachNotice } from "../../agents/components/sub-agent-parent-notice.js";
+import {
+  useIsSubAgent,
+  useParentAgent,
+  useSubAgents,
+} from "../../agents/hooks/use-sub-agents.js";
 import { useAgentPageConnections } from "../../connections/api/queries.js";
 import type { SectionHeaderSlot } from "../../sandboxes/components/sandbox-home-header.js";
 import { useGuardedClose } from "../../sandboxes/hooks/use-guarded-close.js";
@@ -41,6 +46,7 @@ import {
   useEgressRulesForAgent,
   usePlatformRule,
 } from "../api/queries.js";
+import { denyRemovalQuestion, type SubAgentSide } from "../deny-removal.js";
 import {
   confirmStagedGatewayRestart,
   describeGatewayRestart,
@@ -99,6 +105,11 @@ export function AgentEgressEditor({
     [connections],
   );
   const me = getUser()?.profile.sub;
+  const isSubAgent = useIsSubAgent(agentId);
+  const parent = useParentAgent(agentId);
+  const subAgents = useSubAgents(agentId);
+  const side: SubAgentSide =
+    isSubAgent || parent ? "sub-agent" : subAgents.length > 0 ? "parent" : null;
 
   const revoke = async (rule: EgressRuleView) => {
     if (
@@ -107,6 +118,9 @@ export function AgentEgressEditor({
         agentId,
         { removeIds: [rule.id] },
         "Revoke and restart",
+        rule.verdict === "deny"
+          ? denyRemovalQuestion(formatHostPort(rule), side)
+          : undefined,
       )
     )
       revokeRule.mutate({ id: rule.id });
