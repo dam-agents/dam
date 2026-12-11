@@ -30,6 +30,8 @@ import type {
   SessionPair,
 } from "api-server-api";
 
+import { formatError } from "../../../core/format-error.js";
+import { getLogger } from "../../../core/logger.js";
 import {
   securityLog,
   type SecuritySurface,
@@ -105,12 +107,6 @@ interface ContentRef {
 
 export interface ArtifactLibraryServiceImpl extends ArtifactLibraryService {
   resolveContentRef(id: string, version?: number): Promise<ContentRef | null>;
-  recordTouch(input: {
-    agentId: string;
-    sessionId: string;
-    artifactId: string;
-    version: number;
-  }): Promise<boolean>;
 }
 
 export type ArtifactScope =
@@ -143,6 +139,8 @@ export interface ArtifactLibraryDeps {
   scanPage: (html: string) => PageScriptFacts;
   agentState?: (agentId: string) => Promise<PageAgentState>;
   promptChoices?: ArtifactPromptChoices;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent's runtime reported holding this Session in its session directory; a version is tied only to a Session its own Agent holds, never to one a caller merely names. */
+  sessionHeld?: (agentId: string, sessionId: string) => Promise<boolean>;
   validateChoice?: (
     agentId: string,
     pair: SessionPair | null,
@@ -321,6 +319,33 @@ export function createArtifactLibraryService(
   async function findArtifact(id: string): Promise<ArtifactRow | null> {
     const row = await repo.getArtifact(id, owner);
     return row && inScope(row) ? row : null;
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: ties a published version to the Session that published it, only when the artifact belongs to an Agent whose runtime reported holding that Session; otherwise the version stays unattributed. The version is already stored, so a failure here is logged and never undoes the publish. */
+  async function attributeToSession(
+    row: { id: string; version: number; agentId: string | null },
+    sessionId: string | undefined,
+  ): Promise<void> {
+    if (sessionId === undefined || row.agentId === null || !deps.sessionHeld)
+      return;
+    try {
+      if (!(await deps.sessionHeld(row.agentId, sessionId))) return;
+      await repo.attributeVersion({
+        artifactId: row.id,
+        version: row.version,
+        owner,
+        sessionId,
+      });
+    } catch (error) {
+      getLogger().warn(
+        {
+          artifactId: row.id,
+          version: row.version,
+          error: formatError(error),
+        },
+        "artifact_library.session_attribution_failed",
+      );
+    }
   }
 
   function inAgentScope(agentId: string): boolean {
@@ -860,6 +885,7 @@ export function createArtifactLibraryService(
         }
       }
       await deps.pageData.published(row);
+      await attributeToSession(row, input.sessionId);
       emit({
         type: EventType.ArtifactCreated,
         artifactId: id,
@@ -992,6 +1018,7 @@ export function createArtifactLibraryService(
           }
         }
         await deps.pageData.published(advanced);
+        await attributeToSession(advanced, input.sessionId);
         emit({
           type: EventType.ArtifactUpdated,
           artifactId: id,
@@ -1332,12 +1359,6 @@ export function createArtifactLibraryService(
         ownerSub: owner,
         agentId,
       });
-    },
-
-    async recordTouch({ agentId, sessionId, artifactId, version }) {
-      const artifact = await findArtifact(artifactId);
-      if (!artifact || artifact.agentId !== agentId) return false;
-      return repo.attributeVersion({ artifactId, version, owner, sessionId });
     },
   };
 }

@@ -2,7 +2,6 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import type {
   AgentsService,
-  ArtifactTouchService,
   RuntimeDeliveryService,
   SessionDirectoryService,
   SpendCallCostReader,
@@ -110,9 +109,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     maxFiles: config.kbShareMaxFiles,
   };
 
-  const mcpArtifactLibraryFor = (owner: string) =>
-    artifactLibraryFor(owner, "mcp");
-
   const kbShareOpsFor = (owner: string) =>
     composeKbShareAgentOps({
       owner,
@@ -193,9 +189,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     readAgent: (id) => deps.agentStateCache.get(id),
     hello: runtimeHello,
     sessionDirectory,
-    artifactTouchesFor: (owner): ArtifactTouchService => ({
-      recordTouch: (input) => mcpArtifactLibraryFor(owner).recordTouch(input),
-    }),
     kbPublish: kbPublishGate,
     toolApprovalsFor: deps.toolApprovalsFor,
     spendCalls: deps.spendCalls,

@@ -412,7 +412,6 @@ export type {
   ArtifactUploadTicket,
   ArtifactDownloadTicket,
   ArtifactLibraryService,
-  ArtifactTouchService,
   ArtifactCallAgentApiInput,
   ArtifactCallAgentApiResult,
   ArtifactSendPromptResult,
@@ -491,8 +490,6 @@ export {
   viewerEmailSchema,
   ARTIFACT_TITLE_MAX_LENGTH,
   INLINE_CONTENT_MAX_BYTES,
-  ARTIFACT_TOUCH_MARKER_VERSION,
-  artifactTouchPayloadSchema,
   VIEWER_ALLOWLIST_MAX,
 } from "./modules/artifact-library/schemas.js";
 export {

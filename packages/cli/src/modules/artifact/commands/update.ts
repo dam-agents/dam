@@ -12,8 +12,10 @@ import {
   fileNameOf,
   piecesOf,
   publishedJson,
+  publishingSessionOf,
   publishedText,
   readFileOrExit,
+  SESSION_OPTION,
   type ArtifactCommandDeps,
 } from "./shared.js";
 
@@ -25,6 +27,7 @@ interface UpdateOptions {
   ungroup?: boolean;
   sourcePath?: string;
   data: string[];
+  session?: string;
   server?: string;
   json?: boolean;
 }
@@ -60,14 +63,12 @@ export function buildUpdateCommand(deps: ArtifactCommandDeps): Command {
       collect,
       [] as string[],
     )
+    .option(...SESSION_OPTION)
     .option(
       "--server <url>",
       "override the configured server URL for this call",
     )
-    .option(
-      "--json",
-      "emit the artifact as JSON; a new version carries the marker that ties it to this session",
-    )
+    .option("--json", "emit the artifact as JSON, with its internal_link")
     .addHelpText(
       "after",
       "\nA new kind of file is a new artifact: an artifact's kind is settled when it is published.\n" +
@@ -91,6 +92,10 @@ export function buildUpdateCommand(deps: ArtifactCommandDeps): Command {
                 await readFileOrExit(file),
               );
         const data = await piecesOf(opts.data, sender);
+        const sessionId =
+          file === undefined
+            ? undefined
+            : publishingSessionOf(opts.session, process.env);
         const result = await trpcCall(() =>
           trpc.artifactLibrary.update.mutate({
             id,
@@ -102,14 +107,17 @@ export function buildUpdateCommand(deps: ArtifactCommandDeps): Command {
             ...(opts.ungroup ? { folderId: null } : {}),
             ...(opts.sourcePath ? { sourcePath: opts.sourcePath } : {}),
             ...(data.length > 0 ? { data } : {}),
+            ...(sessionId ? { sessionId } : {}),
           }),
         );
         exitOnServiceError(result, host);
-        const published = file !== undefined;
         return writeStdoutAndExit(
           opts.json
-            ? publishedJson(result.value, published)
-            : publishedText(published ? "Published" : "Updated", result.value),
+            ? publishedJson(result.value)
+            : publishedText(
+                file === undefined ? "Updated" : "Published",
+                result.value,
+              ),
           EXIT_SUCCESS,
         );
       },

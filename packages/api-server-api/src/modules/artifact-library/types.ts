@@ -104,6 +104,7 @@ export interface ArtifactCreateInput {
   expiresInHours?: number | null;
   sourcePath?: string;
   agentId?: string;
+  sessionId?: string;
 }
 
 export interface ArtifactUpdateInput {
@@ -116,6 +117,7 @@ export interface ArtifactUpdateInput {
   contentType?: string;
   sourcePath?: string;
   expectedVersion?: number;
+  sessionId?: string;
 }
 
 export interface ArtifactSharingInput {
@@ -217,15 +219,6 @@ export interface ArtifactPromptChoiceRow {
   id: string;
   title: string;
   choice: SessionChoiceSlots;
-}
-
-export interface ArtifactTouchService {
-  recordTouch(input: {
-    agentId: string;
-    sessionId: string;
-    artifactId: string;
-    version: number;
-  }): Promise<boolean>;
 }
 
 export type ArtifactCallAgentApiInput = z.infer<

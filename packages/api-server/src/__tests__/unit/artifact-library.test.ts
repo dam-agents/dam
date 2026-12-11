@@ -1463,3 +1463,117 @@ describe("library service — only the owner makes an interactive artifact publi
     });
   });
 });
+
+describe("library service — a version records only a Session its own Agent holds", () => {
+  async function serviceOver(
+    rows: ArtifactRow[],
+    held: readonly string[],
+    attributed: unknown[],
+  ) {
+    const { createArtifactLibraryService } =
+      await import("../../modules/artifact-library/services/artifact-library-service.js");
+    const asked: string[] = [];
+    const service = createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
+      ...idleAgentApiDeps(),
+      surface: "cli",
+      repo: {
+        ...fakeRepo(rows),
+        insertArtifact: (row) => {
+          const stored: ArtifactRow = {
+            ...row,
+            viewCount: 0,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
+          rows.push(stored);
+          return Promise.resolve(stored);
+        },
+        advanceVersion: (id, owner, _snapshot, patch) => {
+          const row = rows.find((a) => a.id === id && a.owner === owner);
+          if (!row) return Promise.resolve(null);
+          Object.assign(row, patch);
+          return Promise.resolve(row);
+        },
+        attributeVersion: (row) => {
+          attributed.push(row);
+          return Promise.resolve(true);
+        },
+      },
+      owner: "o1",
+      shareBaseUrl: "http://share.localhost",
+      artifacts: stubArtifacts({ put: () => Promise.resolve() }),
+      sessionHeld: (agentId, sessionId) => {
+        asked.push(`${agentId}/${sessionId}`);
+        return Promise.resolve(held.includes(`${agentId}/${sessionId}`));
+      },
+    });
+    return { service, asked };
+  }
+
+  // TEST_SCENARIO: a publish names the Session it came from; the version records it only when the artifact's own Agent holds that Session, and a Session the Agent does not hold leaves the version unattributed while the publish itself succeeds.
+  it("ties a new artifact's first version to a Session its Agent holds, and drops one it does not", async () => {
+    const attributed: unknown[] = [];
+    const { service, asked } = await serviceOver(
+      [],
+      ["agent-a/s-held"],
+      attributed,
+    );
+    const agent = { author: "agent" as const, agentId: "agent-a" };
+
+    const held = await service.create(
+      { title: "Report", content: "# r", sessionId: "s-held" },
+      agent,
+    );
+    const foreign = await service.create(
+      { title: "Other", content: "# o", sessionId: "s-of-another-agent" },
+      agent,
+    );
+
+    expect(foreign).toMatchObject({ version: 1, agentId: "agent-a" });
+    expect(asked).toEqual(["agent-a/s-held", "agent-a/s-of-another-agent"]);
+    expect(attributed).toEqual([
+      { artifactId: held.id, version: 1, owner: "o1", sessionId: "s-held" },
+    ]);
+  });
+
+  // TEST_SCENARIO: only a call that publishes a version records a Session: a new version is tied to it, a metadata change is not, and an owner's own upload, which belongs to no Agent, asks no runtime at all.
+  it("records the Session of a new version only, and never for an artifact of no Agent", async () => {
+    const rows = [
+      artifactRow({ id: "a1", agentId: "agent-a", kind: "markdown" }),
+      artifactRow({ id: "a2", agentId: null, kind: "markdown", slug: "s2" }),
+    ];
+    const attributed: unknown[] = [];
+    const { service, asked } = await serviceOver(
+      rows,
+      ["agent-a/s-held"],
+      attributed,
+    );
+
+    await service.update("a1", { content: "# v2", sessionId: "s-held" });
+    await service.update("a1", { title: "Renamed", sessionId: "s-held" });
+    await service.update("a2", { content: "# v2", sessionId: "s-held" });
+
+    expect(asked).toEqual(["agent-a/s-held"]);
+    expect(attributed).toEqual([
+      { artifactId: "a1", version: 2, owner: "o1", sessionId: "s-held" },
+    ]);
+  });
+
+  // TEST_SCENARIO: a publish without a Session asks no runtime and records nothing.
+  it("records nothing when the publish names no Session", async () => {
+    const attributed: unknown[] = [];
+    const { service, asked } = await serviceOver(
+      [],
+      ["agent-a/s-held"],
+      attributed,
+    );
+    await service.create(
+      { title: "Report", content: "# r" },
+      { author: "agent", agentId: "agent-a" },
+    );
+    expect(asked).toEqual([]);
+    expect(attributed).toEqual([]);
+  });
+});

@@ -25,7 +25,9 @@ Folders are the owner's: an Agent's key is refused them, and files an artifact i
 The owner sees the whole library on the **Artifacts** page, and an Agent's chat lists that Agent's artifacts alone.
 
 Every publish appends a version; the owner reads the whole history in the app, or edits a text artifact's current version.
-A version records who wrote it and, when known, the Session that produced it, which the Home feed shows.
+A version records who wrote it and, when known, the Session that produced it.
+The CLI sends the calling Session's id with a publish, and the version records it only when the artifact's Agent holds that Session in its [Session directory](metrics.md).
+The id only says where the version came from: the publish is authorized exactly as without it.
 Of two concurrent publishes, one wins and the other is refused.
 An owner's edit in the app names the version it changed and is refused when a newer one exists, so it never silently replaces an Agent's revision.
 
@@ -108,7 +110,7 @@ Sharing counts only when an artifact leaves private.
 - Only the owner, in the Share dialog, lifts a restriction or widens an interactive page's audience.
 - User content never runs on the app origin, and the by-link hosts share no cookie or token with it.
 - A vendor file an artifact page loads from cdnjs states the hash of that file.
-- A version is never misattributed: when the Session is unknown, it stays unattributed.
+- A version is never misattributed: when the Session is unknown, or not one of the artifact's Agent's own, it stays unattributed.
 
 ## Related
 

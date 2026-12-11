@@ -79,6 +79,9 @@ export const artifactIconSchema = z
   .trim()
   .refine(isArtifactIcon, ARTIFACT_ICON_RULE);
 
+/* UNIT_BOUNDARY_DESCRIPTION: the Session that publishes a version, which the version records when the artifact's own Agent reported holding that Session. It only says where the version came from: nothing decides access by it. */
+const publishingSessionSchema = z.string().trim().min(1).max(200);
+
 export const artifactCreateInputSchema = z
   .object({
     title: titleSchema,
@@ -94,6 +97,7 @@ export const artifactCreateInputSchema = z
     sourcePath: sourcePathSchema.optional(),
     agentId: z.string().min(1).optional(),
     data: pageDataPiecesSchema.optional(),
+    sessionId: publishingSessionSchema.optional(),
   })
   .refine((v) => (v.content == null) !== (v.uploadRef == null), {
     message: "provide exactly one of content or uploadRef",
@@ -112,6 +116,7 @@ export const artifactUpdateInputSchema = z
     sourcePath: sourcePathSchema.optional(),
     expectedVersion: z.number().int().positive().optional(),
     data: pageDataPiecesSchema.optional(),
+    sessionId: publishingSessionSchema.optional(),
   })
   .refine((v) => !(v.content != null && v.uploadRef != null), {
     message: "provide at most one of content or uploadRef",
@@ -156,24 +161,6 @@ export const folderUpdateInputSchema = z.object({
 export const folderIdInputSchema = z.object({ id: z.string().min(1) });
 
 export const artifactUploadInputSchema = z.object({ fileName: fileNameSchema });
-
-export const ARTIFACT_TOUCH_MARKER_VERSION = 1;
-
-const artifactTouchMarkerSchema = z.object({
-  v: z.literal(ARTIFACT_TOUCH_MARKER_VERSION),
-  artifactId: z.string().min(1),
-  version: z.number().int().positive(),
-});
-
-export const artifactTouchPayloadSchema = z.object({
-  platform_artifact_touch: artifactTouchMarkerSchema,
-});
-
-export const artifactTouchReportInputSchema = z.object({
-  sessionId: z.string().min(1).max(200),
-  artifactId: z.string().min(1),
-  version: z.number().int().positive(),
-});
 
 const artifactApiFailureReasonSchema = z.enum([
   "invalid-request",

@@ -133,6 +133,49 @@ describe("an Agent's key on the artifact library", () => {
     expect(artifactLibrary.create).toHaveBeenCalledTimes(1);
   });
 
+  // TEST_SCENARIO: the Session a publish names reaches the service with the version, and decides no access: publishing for a sub-agent or onto another Agent's artifact is refused the same with it.
+  it("passes the publishing Session on, and is refused the same with one", async () => {
+    const { api, artifactLibrary } = setup(agentKey);
+    await api.artifactLibrary.create({
+      title: "Report",
+      content: "# r",
+      sessionId: "s-1",
+    });
+    expect(artifactLibrary.create).toHaveBeenCalledWith(
+      { title: "Report", content: "# r", sessionId: "s-1" },
+      { author: "agent", agentId: SELF },
+      undefined,
+    );
+    await api.artifactLibrary.update({
+      id: "own",
+      content: "# v2",
+      sessionId: "s-1",
+    });
+    expect(artifactLibrary.update).toHaveBeenCalledWith(
+      "own",
+      { content: "# v2", sessionId: "s-1" },
+      { agentId: SELF },
+      undefined,
+    );
+    await expect(
+      api.artifactLibrary.create({
+        title: "x",
+        content: "y",
+        agentId: SUB,
+        sessionId: "s-1",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      api.artifactLibrary.update({ id: "sub", content: "z", sessionId: "s-1" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    for (const id of ["other", "owners", "foreign"])
+      await expect(
+        api.artifactLibrary.update({ id, content: "z", sessionId: "s-1" }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(artifactLibrary.create).toHaveBeenCalledTimes(1);
+    expect(artifactLibrary.update).toHaveBeenCalledTimes(1);
+  });
+
   // TEST_SCENARIO: the owner's folders are account data: an Agent's key is refused making, renaming and deleting them, while the owner signed in goes through.
   it("is refused the owner's folders", async () => {
     const { api, artifactLibrary } = setup(agentKey);

@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the `dam artifact` commands an agent publishes and reads its artifacts with, in place of the platform's artifact tools. A file goes inline when it is UTF-8 text that fits one call, and otherwise through a short-lived upload link whose size limit holds before any byte moves. A publish names the agent the CLI runs in, and its JSON carries the in-app link and, for a new version, the marker that ties it to the session. Page data is read from files, and a download saves the bytes the link serves.
+// TEST_OVERVIEW: the `dam artifact` commands an agent publishes and reads its artifacts with, in place of the platform's artifact tools. A file goes inline when it is UTF-8 text that fits one call, and otherwise through a short-lived upload link whose size limit holds before any byte moves. A publish names the agent the CLI runs in and, for a new version, the Session it runs in, and its JSON carries the in-app link. Page data is read from files, and a download saves the bytes the link serves.
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import { buildDownloadCommand } from "../modules/artifact/commands/download.js";
 import { buildGetCommand } from "../modules/artifact/commands/get.js";
 import { buildListCommand } from "../modules/artifact/commands/list.js";
 import { buildUpdateCommand } from "../modules/artifact/commands/update.js";
+import { SESSION_ID_VARIABLES } from "../modules/shared/calling-session.js";
 import type { ArtifactCommandDeps } from "../modules/artifact/commands/shared.js";
 import type { ArtifactTransfer } from "../modules/artifact/infrastructure/transfer.js";
 import type { TrpcClient } from "../modules/shared/trpc/trpc-client.js";
@@ -24,6 +25,7 @@ import {
 captureCommandOutput();
 
 const AGENT = "agent-0a1b";
+const SESSION = "s-calling";
 
 function artifact(overrides: Partial<LibraryArtifact> = {}): LibraryArtifact {
   return {
@@ -113,6 +115,9 @@ let dir: string;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "artifact-commands-"));
   vi.stubEnv("PLATFORM_AGENT_ID", AGENT);
+  vi.stubEnv("PLATFORM_SESSION_ENV_VARS", "");
+  for (const variable of SESSION_ID_VARIABLES) vi.stubEnv(variable, "");
+  vi.stubEnv("PLATFORM_SESSION_ID", SESSION);
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -123,7 +128,7 @@ async function file(name: string, content: string | Uint8Array) {
 }
 
 describe("dam artifact create", () => {
-  // TEST_SCENARIO: an agent publishes a Markdown report: the text goes inline under the file's own name, the agent it runs in is named, and the JSON carries the in-app link and the touch marker of version 1.
+  // TEST_SCENARIO: an agent publishes a Markdown report: the text goes inline under the file's own name, the agent and the Session it runs in are named, and the JSON carries the in-app link.
   it("publishes a text file inline as the agent it runs in", async () => {
     const { deps, library, transfer } = world();
     const path = await file("report.md", "# hi\n");
@@ -141,13 +146,36 @@ describe("dam artifact create", () => {
       fileName: "report.md",
       icon: "📈",
       agentId: AGENT,
+      sessionId: SESSION,
     });
     expect(transfer.put).not.toHaveBeenCalled();
     expect(JSON.parse(out)).toMatchObject({
       id: "art-1",
       internal_link: "platform://artifacts/art-1",
-      platform_artifact_touch: { v: 1, artifactId: "art-1", version: 1 },
     });
+    expect(commandOutput.stderr).not.toContain("no Session id");
+  });
+
+  // TEST_SCENARIO: --session names the Session over the calling one; with no id anywhere the artifact is still published, names no Session, and stderr says so.
+  it("names the Session --session gives, and publishes without one when none is found", async () => {
+    const { deps, library } = world();
+    const path = await file("report.md", "# hi\n");
+    await runCommand(buildCreateCommand(deps), [
+      path,
+      "--title",
+      "R",
+      "--session",
+      "s-named",
+    ]);
+    expect(library.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sessionId: "s-named" }),
+    );
+
+    vi.stubEnv("PLATFORM_SESSION_ID", "");
+    await runCommand(buildCreateCommand(deps), [path, "--title", "R"]);
+    expect(library.create).toHaveBeenCalledTimes(2);
+    expect(library.create.mock.calls[1]![0]).not.toHaveProperty("sessionId");
+    expect(commandOutput.stderr).toContain("no Session id");
   });
 
   // TEST_SCENARIO: a binary file is PUT to the upload link with the media type the server named, and the publish names the upload instead of carrying bytes.
@@ -224,8 +252,8 @@ describe("dam artifact create", () => {
 });
 
 describe("dam artifact update", () => {
-  // TEST_SCENARIO: a new version carries the touch marker; a metadata change publishes no version and carries none.
-  it("marks a new version and leaves a metadata change unmarked", async () => {
+  // TEST_SCENARIO: a new version names the Session it comes from; a metadata change publishes no version and names none.
+  it("names the Session of a new version only", async () => {
     const { deps, library } = world();
     const path = await file("report.md", "# v2\n");
     const published = await runCommand(buildUpdateCommand(deps), [
@@ -236,10 +264,9 @@ describe("dam artifact update", () => {
     expect(library.update).toHaveBeenLastCalledWith({
       id: "art-1",
       content: "# v2\n",
+      sessionId: SESSION,
     });
-    expect(JSON.parse(published)).toMatchObject({
-      platform_artifact_touch: { artifactId: "art-1", version: 2 },
-    });
+    expect(JSON.parse(published)).toMatchObject({ id: "art-1", version: 2 });
     const renamed = await runCommand(buildUpdateCommand(deps), [
       "art-1",
       "--title",
@@ -252,7 +279,7 @@ describe("dam artifact update", () => {
       title: "Final",
       folderId: null,
     });
-    expect(JSON.parse(renamed)).not.toHaveProperty("platform_artifact_touch");
+    expect(JSON.parse(renamed)).toMatchObject({ id: "art-1" });
   });
 });
 

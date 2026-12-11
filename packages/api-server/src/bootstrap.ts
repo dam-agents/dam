@@ -2112,6 +2112,8 @@ export async function bootstrap() {
       prompts: artifactPrompts,
       validateChoice: opts?.validateChoice,
       agentState: pageAgentState,
+      sessionHeld: (agentId, sessionId) =>
+        sessionDirectory.has(agentId, sessionId),
     }).artifactLibrary;
 
   const linkChannelArtifacts: LinkOutboundArtifacts = ({

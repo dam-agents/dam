@@ -489,6 +489,7 @@ dam artifact share <artifact-id> --private
 
 `create` publishes a file as a private artifact, and `update` with a file publishes a new version behind the same link; `get --json` carries a text artifact's source, and `download` saves any artifact's bytes.
 `list` and `create` act for the agent `--agent` names, or inside a DAM agent for that agent itself; a person at their own machine who names none lists their whole library.
+Inside an agent, a new version records the session it was published from; `--session <id>` names another of the agent's sessions.
 `data` reads and writes the page data of an interactive page, and `folder` manages the user's folders.
 `dam artifact delete` removes every version, the page data and the share link for good.
 Without flags, `dam artifact share` only shows who can open the artifact: its level, its link and its viewers.

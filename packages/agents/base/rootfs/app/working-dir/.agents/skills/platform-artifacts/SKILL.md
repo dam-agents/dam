@@ -33,7 +33,8 @@ dam artifact delete <id>
   When you update an artifact whose `icon` is null, pass one; otherwise leave `--icon` out and keep the one it has.
 - **Its kind is settled when you publish it.** `--type` names it, or the file's name and content do; no update changes it, so a different kind of file is a new artifact.
 - **A new version keeps the link.** `dam artifact update <id> <file>` publishes a version, and the share link shows only the newest; without a file, it changes only the title, icon, file name or folder.
-- **Pass `--json`** to `create` and `update`: the output carries `internal_link` and a marker that ties the version to this session, so the user's chat shows the artifact.
+- **Pass `--json`** to `create` and `update`: the output carries `internal_link`.
+  The version records the session it came from, which the command reads from your harness; `--session <id>` names another of your sessions.
   A text file up to 2 MB goes inline, and a bigger or binary one through an upload link, within the library's size limit.
 - **Link it in your reply.** Paste `internal_link` as a Markdown link, `[Weekly report](platform://artifacts/<id>)`, and the user sees a chip that opens it beside the chat.
   That link works only in the app's chat: in a Slack or Telegram message link `shareUrl` instead, and a private artifact has none, so say there that it must be shared first.

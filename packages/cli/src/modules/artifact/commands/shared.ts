@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import {
-  ARTIFACT_TOUCH_MARKER_VERSION,
   artifactInternalLink,
   INLINE_CONTENT_MAX_BYTES,
   type LibraryArtifact,
@@ -13,6 +12,10 @@ import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
 } from "../../shared/exit-codes.js";
+import {
+  callingSession,
+  NO_CALLING_SESSION,
+} from "../../shared/calling-session.js";
 import type { TrpcCommandDeps } from "../../shared/preflight.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
@@ -162,16 +165,28 @@ export function positiveInt(flag: string, min = 1) {
   };
 }
 
-/**
- * UNIT_BOUNDARY_DESCRIPTION: what a publish prints as JSON: the artifact, its
- * in-app link, the page check's warnings, and, when it published a version,
- * the touch marker. The runtime reads that marker from a finished tool call's
- * output and records which Session wrote the version, so an Agent's chat
- * shows the artifact.
- */
+export const SESSION_OPTION = [
+  "--session <id>",
+  "the Session this version comes from (default: the calling Session's, from $PLATFORM_SESSION_ID or the variable its harness sets)",
+] as const;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the Session a new version comes from: the one --session names, else the calling Session's own. It only says where the version came from; the server ties the version to it only when the artifact's own Agent holds that Session, and decides access as it would without it. With none, the version is published tied to no Session, and stderr says so. */
+export function publishingSessionOf(
+  named: string | undefined,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const sessionId =
+    named === undefined ? callingSession(env)?.sessionId : named.trim();
+  if (sessionId) return sessionId;
+  process.stderr.write(
+    `note: no Session id, so this version is tied to no Session: pass --session <id>, or ${NO_CALLING_SESSION}.\n`,
+  );
+  return undefined;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: what a publish prints as JSON: the artifact, its in-app link, and the page check's warnings. */
 export function publishedJson(
   artifact: LibraryArtifact & { pageWarnings?: string[] },
-  publishedVersion: boolean,
 ): string {
   const { pageWarnings, ...rest } = artifact;
   return `${JSON.stringify({
@@ -179,15 +194,6 @@ export function publishedJson(
     internal_link: artifactInternalLink(artifact.id),
     ...(pageWarnings && pageWarnings.length > 0
       ? { page_check_warnings: pageWarnings }
-      : {}),
-    ...(publishedVersion
-      ? {
-          platform_artifact_touch: {
-            v: ARTIFACT_TOUCH_MARKER_VERSION,
-            artifactId: artifact.id,
-            version: artifact.version,
-          },
-        }
       : {}),
   })}\n`;
 }

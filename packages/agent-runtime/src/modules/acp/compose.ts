@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import { parseQualifiedModel, type SessionSteering } from "api-server-api";
 import type { DocumentStoreBackend } from "../../core/document-store.js";
-import type { ArtifactTouch } from "./infrastructure/tool-call-outcome.js";
 import type { ToolActivity } from "../changes/index.js";
 import { leaseSpawnEnv, type LeaseEnvReader } from "../../core/runtime-env.js";
 import {
@@ -113,7 +112,6 @@ export interface ComposeAcpOptions {
   defaultHarness: string;
   harnesses: Readonly<Record<string, HarnessRuntime>>;
   keepPolicy: KeepPolicy;
-  onArtifactTouch: (touch: ArtifactTouch) => void;
   onToolActivity?: (activity: ToolActivity) => void;
   commandEnv?: Record<string, string>;
   onTurnOutcome?: (
@@ -553,7 +551,6 @@ export function composeAcp(opts: ComposeAcpOptions): {
         ...(harness?.loadTimeoutMs && {
           harnessLoadTimeoutMs: harness.loadTimeoutMs,
         }),
-        onArtifactTouch: opts.onArtifactTouch,
         ...(opts.onToolActivity && { onToolActivity: opts.onToolActivity }),
         agentRequests: scoped.agentRequests,
         ...(opts.permissionWaitMs && {

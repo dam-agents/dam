@@ -49,10 +49,6 @@ import {
 } from "api-server-api";
 
 import {
-  toolCallOutcomeIn,
-  type ArtifactTouch,
-} from "../../infrastructure/tool-call-outcome.js";
-import {
   createToolActivityReader,
   type ToolActivity,
 } from "../../../changes/index.js";
@@ -264,7 +260,6 @@ export interface AcpRuntimeDeps {
   runResults?: RunResultStore;
   sessionMcpServers?: (ref: string) => unknown[];
   onReportableTurnEnded?: (report: ReportableTurn) => void;
-  onArtifactTouch: (touch: ArtifactTouch) => void;
   onToolActivity?: (activity: ToolActivity) => void;
   agentRequests: AgentRequestObserver;
   onHarnessExited?: () => void;
@@ -2880,8 +2875,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         return;
       }
       if (!bootstrap.has(sessionId)) {
-        const outcome = toolCallOutcomeIn(frame);
-        if (outcome?.artifactTouch) deps.onArtifactTouch(outcome.artifactTouch);
         const activity = deps.onToolActivity && toolActivityIn(frame);
         if (activity) deps.onToolActivity?.(activity);
       }

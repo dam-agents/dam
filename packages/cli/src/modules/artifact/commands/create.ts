@@ -19,8 +19,10 @@ import {
   piecesOf,
   positiveInt,
   publishedJson,
+  publishingSessionOf,
   publishedText,
   readFileOrExit,
+  SESSION_OPTION,
   type ArtifactCommandDeps,
 } from "./shared.js";
 
@@ -36,6 +38,7 @@ interface CreateOptions {
   sourcePath?: string;
   data: string[];
   agent?: string;
+  session?: string;
   server?: string;
   json?: boolean;
 }
@@ -103,14 +106,12 @@ export function buildCreateCommand(deps: ArtifactCommandDeps): Command {
       "--agent <agent>",
       "the agent that publishes it, by name or id; the agent this runs in otherwise",
     )
+    .option(...SESSION_OPTION)
     .option(
       "--server <url>",
       "override the configured server URL for this call",
     )
-    .option(
-      "--json",
-      "emit the artifact as JSON, with its internal_link and the marker that ties the version to this session",
-    )
+    .option("--json", "emit the artifact as JSON, with its internal_link")
     .addHelpText(
       "after",
       "\nText up to 2 MB goes inline; a bigger or binary file goes through a short-lived upload link, up to the library's limit.\n" +
@@ -130,6 +131,7 @@ export function buildCreateCommand(deps: ArtifactCommandDeps): Command {
         );
       const host = await resolveActiveHost(deps, opts.server);
       const agentId = await agentIdOf(deps, host, opts.agent);
+      const sessionId = publishingSessionOf(opts.session, process.env);
       const trpc = deps.buildTrpc(host);
       const fileName = fileNameOf(file, opts.fileName);
       const sender = createSender(deps, trpc, host);
@@ -151,12 +153,13 @@ export function buildCreateCommand(deps: ArtifactCommandDeps): Command {
           ...(opts.sourcePath ? { sourcePath: opts.sourcePath } : {}),
           ...(agentId ? { agentId } : {}),
           ...(data.length > 0 ? { data } : {}),
+          ...(sessionId ? { sessionId } : {}),
         }),
       );
       exitOnServiceError(result, host);
       return writeStdoutAndExit(
         opts.json
-          ? publishedJson(result.value, true)
+          ? publishedJson(result.value)
           : publishedText("Published", result.value),
         EXIT_SUCCESS,
       );
