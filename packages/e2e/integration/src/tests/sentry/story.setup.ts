@@ -202,16 +202,15 @@ async function addConnection(page: Page, name: string): Promise<void> {
     .getByRole("alertdialog")
     .or(page.getByRole("dialog"))
     .last()
-    .getByRole("button")
-    .filter({ hasText: /restart|add|apply|confirm/i });
-  if (
-    (await restart.count()) &&
-    (await restart
-      .first()
-      .isEnabled({ timeout: 5_000 })
-      .catch(() => false))
-  )
-    await restart.first().click();
+    .getByRole("button", { name: /^(restart|apply) now\b/i })
+    .first();
+  const restartReady = await expect(restart)
+    .toBeEnabled({ timeout: 5_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  if (restartReady) await restart.click();
   await page.keyboard.press("Escape");
   await expect(
     page
