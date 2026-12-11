@@ -106,16 +106,18 @@ export interface IssueState {
 
 export function issueState(): IssueState {
   const view = JSON.parse(
-    gh("issue", "view", "1", "-R", repo, "--json", "state,labels,comments"),
+    gh("issue", "view", "1", "-R", repo, "--json", "state,labels"),
   ) as {
     state: string;
     labels: { name: string }[];
-    comments: { body: string }[];
   };
+  const comments = JSON.parse(
+    gh("api", `repos/${repo}/issues/1/comments?per_page=100`),
+  ) as { body: string }[];
   return {
     state: view.state,
     labels: view.labels.map((l) => l.name).sort(),
-    comments: view.comments.map((c) => c.body),
+    comments: comments.map((c) => c.body),
   };
 }
 
