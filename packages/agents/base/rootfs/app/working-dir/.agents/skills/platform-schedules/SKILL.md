@@ -60,6 +60,7 @@ A one-time task runs in a fresh session of its own unless you tie it to a sessio
 - `--in-session report` runs it in a fresh session and hands its result back to that session as a new turn.
 
 Either ties it to this session by default: the command reads this session's id from the variable your harness sets.
+`dam session current` prints that id, the same way.
 `--session <id>` names another of your sessions instead.
 When the command answers that it cannot tell the session, run the task fresh and put what it needs in its `--task`.
 A task that continues a session keeps that session's harness, model, settings and title, so it takes no `--harness`, `--model`, `--setting`, `--profile` or `--session-title`.
