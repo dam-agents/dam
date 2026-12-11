@@ -55,6 +55,16 @@ function keyAlgorithms(pem: string): {
   );
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the leaf's pointer to the key that signed it, copied from the identifier the intermediate carries for itself. A client that builds the chain compares the two byte for byte, and issuers derive that identifier in different ways, so one computed here from the key can differ from the intermediate's and make the client reject a good chain. An intermediate with no identifier gets no pointer, and the client matches by name. */
+function authorityKeyIdentifier(
+  intermediate: x509.X509Certificate,
+): x509.Extension[] {
+  const keyId = intermediate.getExtension(
+    x509.SubjectKeyIdentifierExtension,
+  )?.keyId;
+  return keyId ? [new x509.AuthorityKeyIdentifierExtension(keyId)] : [];
+}
+
 function pem(label: string, der: ArrayBuffer): string {
   const body =
     Buffer.from(der)
@@ -142,11 +152,7 @@ export function createFileSigningAuthority(deps: {
             new x509.SubjectAlternativeNameExtension([
               { type: "dns", value: hostName },
             ]),
-            await x509.AuthorityKeyIdentifierExtension.create(
-              authority.certificate.publicKey,
-              false,
-              crypto,
-            ),
+            ...authorityKeyIdentifier(authority.certificate),
           ],
         },
         crypto,

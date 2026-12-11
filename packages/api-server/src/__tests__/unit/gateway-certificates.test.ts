@@ -23,6 +23,8 @@ import {
 const SECRET_TYPE_URL =
   "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret";
 const MAX_NAMES = 2;
+/* UNIT_BOUNDARY_DESCRIPTION: a key identifier no one would derive from the key, as an issuer with its own derivation writes. */
+const INTERMEDIATE_KEY_ID = "00112233445566778899aabbccddeeff00112233";
 
 type SecretsClient = grpc.Client & {
   streamSecrets(): grpc.ClientDuplexStream<DiscoveryRequest, DiscoveryResponse>;
@@ -48,7 +50,10 @@ async function throwawayIntermediate(dir: string) {
     notBefore: new Date(Date.now() - 60_000),
     notAfter: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
     signingAlgorithm: { name: "ECDSA", hash: "SHA-256" },
-    extensions: [new x509.BasicConstraintsExtension(true, 0, true)],
+    extensions: [
+      new x509.BasicConstraintsExtension(true, 0, true),
+      new x509.SubjectKeyIdentifierExtension(INTERMEDIATE_KEY_ID),
+    ],
   });
   const certPath = join(dir, "tls.crt");
   const keyPath = join(dir, "tls.key");
@@ -166,7 +171,7 @@ describe("the certificate endpoint", () => {
     return secret;
   }
 
-  // TEST_SCENARIO: the sandbox trusts only the root, so the gateway must present the leaf with the intermediate after it, and the leaf must be what a client accepts for that one host: signed by the intermediate, valid now, for the asked name and no other, not a CA, with a key that matches it.
+  // TEST_SCENARIO: the sandbox trusts only the root, so the gateway must present the leaf with the intermediate after it, and the leaf must be what a client accepts for that one host: signed by the intermediate and pointing at the identifier the intermediate carries, which a client compares when it builds the chain, valid now, for the asked name and no other, not a CA, with a key that matches it.
   it("answers a Restricted Agent's gateway with a leaf for the name and the intermediate after it", async () => {
     const secret = await ask("vault", "api.github.com", 5000);
 
@@ -187,6 +192,11 @@ describe("the certificate endpoint", () => {
     expect(leaf.verify(intermediate.publicKey)).toBe(true);
     expect(leaf.checkIssued(intermediate)).toBe(true);
     expect(leaf.ca).toBe(false);
+    expect(
+      new x509.X509Certificate(blocks[0]!).getExtension(
+        x509.AuthorityKeyIdentifierExtension,
+      )?.keyId,
+    ).toBe(INTERMEDIATE_KEY_ID);
     expect(leaf.subjectAltName).toBe("DNS:api.github.com");
     expect(leaf.checkHost("api.github.com")).toBe("api.github.com");
     expect(leaf.checkHost("github.com")).toBeUndefined();
