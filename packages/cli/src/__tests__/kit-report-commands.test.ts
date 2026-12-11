@@ -1,5 +1,7 @@
-// TEST_OVERVIEW: The `dam kit` commands an agent made from a kit runs on itself, in place of the platform tools they replace: `onboarding checklist` sends each `<id>=<label>` step and prints the checklist the server keeps, `onboarding tick` ticks one, `onboarding complete` ends the onboarding, `report-update` reports a Kit Update done at its commit and `cancel-update` cancels it. None of them names an agent: the server acts on the agent whose key calls it. A step that is not `<id>=<label>` is refused before anything is sent, and a refusal from the server is printed.
-import { describe, expect, it, vi } from "vitest";
+// TEST_OVERVIEW: The `dam kit` commands that report an agent's kit work, in place of the platform tools they replace: `onboarding checklist` sends each `<id>=<label>` step and prints the checklist the server keeps, `onboarding tick` ticks one, `onboarding complete` ends the onboarding, `report-update` reports a Kit Update done at its commit and `cancel-update` cancels it. Each names the agent: the one `--agent` names, else the agent it runs in, from PLATFORM_AGENT_ID; with neither, nothing is sent. A step that is not `<id>=<label>` is refused before anything is sent, and a refusal from the server is printed.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentService } from "../modules/agent/index.js";
+import type { AgentView } from "../modules/agent/domain/agent-view.js";
 import {
   buildCancelUpdateCommand,
   buildOnboardingChecklistCommand,
@@ -23,6 +25,20 @@ import {
 captureCommandOutput();
 
 const COMMIT = "b".repeat(40);
+const AGENT = "agent-00000000000000a1";
+const OTHER = "agent-00000000000000b2";
+
+const agents = {
+  list: async () => ({
+    ok: true,
+    value: [
+      { id: OTHER, name: "reviewer", channels: [] },
+    ] as unknown as AgentView[],
+  }),
+} as unknown as AgentService;
+
+beforeEach(() => vi.stubEnv("PLATFORM_AGENT_ID", AGENT));
+afterEach(() => vi.unstubAllEnvs());
 
 function deps() {
   const steps = [
@@ -40,12 +56,13 @@ function deps() {
     starterKits,
     deps: {
       ...okPreflightDeps(),
+      createAgentService: () => agents,
       buildTrpc: () => ({ starterKits }) as unknown as TrpcClient,
     },
   };
 }
 
-describe("dam kit, on the agent itself", () => {
+describe("dam kit, reporting an agent's kit work", () => {
   // TEST_SCENARIO: a step's id is what comes before the first "=", its label all that follows; a step with no id or no label is not a step.
   it("reads a step as <id>=<label>", () => {
     expect(parseStep("slack=Invite the bot = your channel")).toEqual({
@@ -57,7 +74,7 @@ describe("dam kit, on the agent itself", () => {
     expect(parseStep("repo")).toBeUndefined();
   });
 
-  // TEST_SCENARIO: the checklist sends every step, with no agent named, and prints the checklist the server keeps, ticked steps marked.
+  // TEST_SCENARIO: the checklist sends every step, for the agent it runs in, and prints the checklist the server keeps, ticked steps marked.
   it("sets the onboarding checklist and prints it", async () => {
     const { starterKits, deps: d } = deps();
     const out = await runCommand(buildOnboardingChecklistCommand(d), [
@@ -65,6 +82,7 @@ describe("dam kit, on the agent itself", () => {
       "slack=Invite the bot = your channel",
     ]);
     expect(starterKits.setOnboardingChecklist.mutate).toHaveBeenCalledWith({
+      agentId: AGENT,
       steps: [
         { id: "repo", label: "Tell me which repository to watch" },
         { id: "slack", label: "Invite the bot = your channel" },
@@ -87,7 +105,7 @@ describe("dam kit, on the agent itself", () => {
     expect(starterKits.setOnboardingChecklist.mutate).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: tick, complete, report-update and cancel-update each call their one procedure with no agent named, the commit as given.
+  // TEST_SCENARIO: tick, complete, report-update and cancel-update each call their one procedure for the agent it runs in, the commit as given.
   it("ticks, completes, reports and cancels", async () => {
     const { starterKits, deps: d } = deps();
     const ticked = await runCommand(buildOnboardingTickCommand(d), [
@@ -95,6 +113,7 @@ describe("dam kit, on the agent itself", () => {
       "--json",
     ]);
     expect(starterKits.completeOnboardingStep.mutate).toHaveBeenCalledWith({
+      agentId: AGENT,
       id: "repo",
     });
     expect(JSON.parse(ticked)).toEqual({
@@ -103,24 +122,50 @@ describe("dam kit, on the agent itself", () => {
     expect(await runCommand(buildOnboardingCompleteCommand(d), [])).toContain(
       "Onboarding marked complete",
     );
-    expect(starterKits.completeOnboarding.mutate).toHaveBeenCalledWith();
+    expect(starterKits.completeOnboarding.mutate).toHaveBeenCalledWith({
+      agentId: AGENT,
+    });
     expect(await runCommand(buildReportUpdateCommand(d), [COMMIT])).toBe(
       `Kit update to ${COMMIT} recorded.\n`,
     );
     expect(starterKits.reportUpdated.mutate).toHaveBeenCalledWith({
+      agentId: AGENT,
       commit: COMMIT,
     });
     expect(await runCommand(buildCancelUpdateCommand(d), [])).toBe(
       "Kit update cancelled.\n",
     );
-    expect(starterKits.cancelUpdate.mutate).toHaveBeenCalledWith();
+    expect(starterKits.cancelUpdate.mutate).toHaveBeenCalledWith({
+      agentId: AGENT,
+    });
   });
 
-  // TEST_SCENARIO: a refusal from the server, such as a person running the command, is printed and exits 1.
+  // TEST_SCENARIO: --agent names another agent by name, and the call carries its id; with no --agent outside an agent's sandbox the command asks for one and sends nothing.
+  it("acts on the agent --agent names, and asks for one outside a sandbox", async () => {
+    const { starterKits, deps: d } = deps();
+    await runCommand(buildOnboardingCompleteCommand(d), [
+      "--agent",
+      "reviewer",
+    ]);
+    expect(starterKits.completeOnboarding.mutate).toHaveBeenCalledWith({
+      agentId: OTHER,
+    });
+    vi.stubEnv("PLATFORM_AGENT_ID", "");
+    const empty = deps();
+    await runCommand(
+      buildCancelUpdateCommand(empty.deps),
+      [],
+      EXIT_INVALID_INPUT,
+    );
+    expect(commandOutput.stderr).toContain("--agent <agent>");
+    expect(empty.starterKits.cancelUpdate.mutate).not.toHaveBeenCalled();
+  });
+
+  // TEST_SCENARIO: a refusal from the server, such as a key whose owner switched schedules off, is printed and exits 1.
   it("prints the server's refusal", async () => {
     const { starterKits, deps: d } = deps();
     const refusal = Object.assign(
-      new Error("Only an agent calls this, on itself, with its own key."),
+      new Error("The key does not hold schedules:manage."),
       { data: { code: "FORBIDDEN" } },
     );
     starterKits.completeOnboarding.mutate.mockRejectedValueOnce(refusal);
@@ -130,7 +175,7 @@ describe("dam kit, on the agent itself", () => {
       EXIT_RUNTIME_FAILURE,
     );
     expect(commandOutput.stderr).toContain(
-      "Only an agent calls this, on itself, with its own key.",
+      "The key does not hold schedules:manage.",
     );
     expect(commandOutput.stdout).toBe("");
   });

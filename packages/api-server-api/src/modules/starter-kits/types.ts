@@ -141,8 +141,8 @@ export interface StarterKitsService {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: What an Agent made from a Starter Kit reports of
- * the kit work the platform gave it, each on itself alone: the checklist of
+ * UNIT_BOUNDARY_DESCRIPTION: What is reported of the kit work the platform
+ * gave an Agent made from a Starter Kit, each on that one Agent: the checklist of
  * what its onboarding needs from the person, each step the person has done,
  * the end of its onboarding, which lets its schedules run, and the end of a
  * Kit Update the person started, done or cancelled. Each refuses an Agent

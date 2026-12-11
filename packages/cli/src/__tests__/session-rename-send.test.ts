@@ -133,10 +133,10 @@ describe("dam session send", () => {
     s.sendMessage.mockRejectedValueOnce(
       TRPCClientError.from({
         error: {
-          code: -32003,
+          code: -32012,
           message:
-            "only the Agent itself sends a message from one of its sessions into another; prompt the session instead",
-          data: { code: "FORBIDDEN" },
+            "this agent's runtime is too old to take messages between sessions; apply its image update first",
+          data: { code: "PRECONDITION_FAILED" },
         },
       } as never),
     );
@@ -150,6 +150,6 @@ describe("dam session send", () => {
       sessionId: "sess-other",
       text: "hi",
     });
-    expect(commandOutput.stderr).toContain("only the Agent itself");
+    expect(commandOutput.stderr).toContain("runtime is too old");
   });
 });

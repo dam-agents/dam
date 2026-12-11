@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: an Agent's sessions through the platform's procedures, decided by the real enforcement point: an Agent's own key lists, renames and messages its own sessions; a parent lists and renames its sub-agent's sessions as it already could through the sub-agent's chat socket, and sends no message there; an Agent's key on an Agent that is neither itself nor its sub-agent is refused all three; a person who may talk to the Agent renames its sessions and sends no message between them.
+// TEST_OVERVIEW: an Agent's sessions through the platform's procedures, decided by the real enforcement point: an Agent's own key lists, renames and messages its own sessions; a parent lists, renames and messages its sub-agent's sessions, as it already could prompt them through the sub-agent's chat socket; an Agent's key on an Agent that is neither itself nor its sub-agent is refused all three; a person who may talk to the Agent renames and messages its sessions.
 import { TRPCError } from "@trpc/server";
 import {
   PLATFORM_AGENT_KEY_SCOPES,
@@ -120,31 +120,34 @@ describe("an Agent's sessions through the platform", () => {
     expect(await send(tester, "builder")).toBe("NOT_FOUND");
   });
 
-  // TEST_SCENARIO: builder lists and renames tester's sessions, which it already reaches with `sessions:manage` through tester's chat socket, and sends no message there: a message between sessions reads as coming from another session of the same Agent.
-  it("lets a parent list and rename its sub-agent's sessions and message none", async () => {
+  // TEST_SCENARIO: builder lists, renames and messages tester's sessions, which it already reaches with `sessions:manage` through tester's chat socket.
+  it("lets a parent list, rename and message its sub-agent's sessions", async () => {
     const builder = platformKey("builder");
     expect(await list(builder, "tester")).toBe("allowed");
     expect(await rename(builder, "tester")).toBe("allowed");
-    expect(await send(builder, "tester")).toBe("FORBIDDEN");
+    expect(await send(builder, "tester")).toBe("allowed");
   });
 
-  // TEST_SCENARIO: the owner signed in and an editor rename the Agent's sessions, as they already do in the web app, and are refused a message between its sessions; nothing reaches the service.
-  it("lets a person rename a session and send no message between sessions", async () => {
+  // TEST_SCENARIO: the owner signed in and an editor rename the Agent's sessions and send a message into one, as they could already prompt it; the service gets the message as asked, and a person of another account is refused.
+  it("lets a person who may talk to the Agent rename and message its sessions", async () => {
     for (const person of [
       signedIn("ada"),
       signedIn("ben", { email: "ben@example.test" }),
     ]) {
       expect(await rename(person, "builder")).toBe("allowed");
       const { call, agentSessions } = api(person);
-      await expect(
-        call.sendMessage({
-          agentId: "builder",
-          sessionId: "s-2",
-          text: "hi",
-        }),
-      ).rejects.toMatchObject({ code: "FORBIDDEN" });
-      expect(agentSessions.sendMessage).not.toHaveBeenCalled();
+      await call.sendMessage({
+        agentId: "builder",
+        sessionId: "s-2",
+        text: "hi",
+      });
+      expect(agentSessions.sendMessage).toHaveBeenCalledWith({
+        agentId: "builder",
+        sessionId: "s-2",
+        text: "hi",
+      });
     }
+    expect(await send(signedIn("kim"), "builder")).toBe("NOT_FOUND");
   });
 
   // TEST_SCENARIO: a key that names `sessions:read` alone lists the sessions and renames none: renaming takes `sessionMessages:manage`, which reading does not include.

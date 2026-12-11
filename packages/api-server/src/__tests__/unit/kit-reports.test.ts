@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: What an Agent made from a Starter Kit reports of its kit work, through the API with its own key: its onboarding checklist, a ticked step, the end of its onboarding, and the end of a Kit Update, done or cancelled. Each acts on the Agent the key belongs to and on no other: the Agent is never an input, so a parent's key reaches only the parent, and a person, the owner included, is refused. The Agent's key needs `schedules:manage` on itself.
+// TEST_OVERVIEW: What is reported of an Agent made from a Starter Kit, through the API: its onboarding checklist, a ticked step, the end of its onboarding, and the end of a Kit Update, done or cancelled. Each acts on the Agent the input names, with the inputs bounded as the tools bounded them, and the service refuses a report of work the platform did not start. Who may report on which Agent is held in agent-work-access.test.ts.
 import { describe, expect, it, vi } from "vitest";
 import type { Authenticated, KitReportsService } from "api-server-api";
 import { appRouter } from "api-server-api/router";
@@ -6,8 +6,6 @@ import { markTermsProven } from "api-server-api/trpc";
 import {
   agentKeyCaller,
   callerContext,
-  signedIn,
-  userKeyCaller,
   type AccessWorld,
 } from "../helpers/caller-context.js";
 import { composeKitReportsForOwner } from "../../modules/starter-kits/index.js";
@@ -32,13 +30,15 @@ function setup(caller: Authenticated, world: AccessWorld = {}) {
   return { api: appRouter.createCaller(ctx).starterKits, kitReports };
 }
 
+const AGENT = { agentId: "agent-a" };
+
 async function everyReport(api: ReturnType<typeof setup>["api"]) {
   return Promise.allSettled([
-    api.setOnboardingChecklist({ steps: STEPS }),
-    api.completeOnboardingStep({ id: "repo" }),
-    api.completeOnboarding(),
-    api.reportUpdated({ commit: COMMIT }),
-    api.cancelUpdate(),
+    api.setOnboardingChecklist({ ...AGENT, steps: STEPS }),
+    api.completeOnboardingStep({ ...AGENT, id: "repo" }),
+    api.completeOnboarding(AGENT),
+    api.reportUpdated({ ...AGENT, commit: COMMIT }),
+    api.cancelUpdate(AGENT),
   ]);
 }
 
@@ -53,8 +53,8 @@ function calledFor(kitReports: ReturnType<typeof setup>["kitReports"]) {
 }
 
 describe("an Agent's kit reports", () => {
-  // TEST_SCENARIO: the Agent's own key reaches each report on itself, with its own id, and the checklist comes back as the service keeps it.
-  it("reports on the Agent the key belongs to", async () => {
+  // TEST_SCENARIO: the Agent's own key reaches each report on the Agent the input names, and the checklist comes back as the service keeps it.
+  it("reports on the Agent the input names", async () => {
     const { api, kitReports } = setup(
       agentKeyCaller("agent-a", ["schedules:manage"]),
     );
@@ -72,45 +72,6 @@ describe("an Agent's kit reports", () => {
     expect(calledFor(kitReports)).toEqual(Array(5).fill("agent-a"));
   });
 
-  // TEST_SCENARIO: a person is refused every report, signed in or with a key that holds every permission, and no report is made.
-  it("refuses a person, the owner included", async () => {
-    for (const caller of [
-      signedIn("owner-1"),
-      userKeyCaller(["schedules:manage", "kits:manage", "agents:manage"]),
-    ]) {
-      const { api, kitReports } = setup(caller);
-      const results = await everyReport(api);
-      expect(
-        results.map((r) =>
-          r.status === "rejected" ? (r.reason as { code: string }).code : "ok",
-        ),
-      ).toEqual(Array(5).fill("FORBIDDEN"));
-      expect(calledFor(kitReports)).toEqual([]);
-    }
-  });
-
-  // TEST_SCENARIO: a parent's key holding `schedules:manage` on its sub-agent reports only on itself: no call can name the sub-agent.
-  it("never reaches a sub-agent through its parent's key", async () => {
-    const { api, kitReports } = setup(
-      agentKeyCaller("builder", ["schedules:manage"], {
-        subAgents: ["schedules:manage"],
-      }),
-      { parents: { tester: "builder" } },
-    );
-    await everyReport(api);
-    expect(calledFor(kitReports)).toEqual(Array(5).fill("builder"));
-  });
-
-  // TEST_SCENARIO: an Agent's key the owner narrowed to leave out `schedules:manage` makes no report.
-  it("refuses an Agent's key without schedules:manage", async () => {
-    const { api, kitReports } = setup(
-      agentKeyCaller("agent-a", ["agents:read", "artifacts:manage"]),
-    );
-    const results = await everyReport(api);
-    expect(results.map((r) => r.status)).toEqual(Array(5).fill("rejected"));
-    expect(calledFor(kitReports)).toEqual([]);
-  });
-
   // TEST_SCENARIO: the inputs keep the tools' bounds: at most twenty steps, ids of at most 64 characters, and a full 40-character commit.
   it("keeps the bounds of a checklist and of a commit", async () => {
     const { api, kitReports } = setup(
@@ -121,13 +82,13 @@ describe("an Agent's kit reports", () => {
       label: "Step",
     }));
     await expect(
-      api.setOnboardingChecklist({ steps: many }),
+      api.setOnboardingChecklist({ ...AGENT, steps: many }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(
-      api.completeOnboardingStep({ id: "x".repeat(65) }),
+      api.completeOnboardingStep({ ...AGENT, id: "x".repeat(65) }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(
-      api.reportUpdated({ commit: "b".repeat(12) }),
+      api.reportUpdated({ ...AGENT, commit: "b".repeat(12) }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(calledFor(kitReports)).toEqual([]);
   });

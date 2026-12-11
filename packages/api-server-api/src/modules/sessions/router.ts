@@ -1,8 +1,5 @@
-import { TRPCError } from "@trpc/server";
-
 import { agentRef, onAgent } from "../../access-procedures.js";
 import { t } from "../../trpc.js";
-import { actingAgentOf } from "../access/targets.js";
 import {
   agentSessionsListInputSchema,
   sessionRenameInputSchema,
@@ -14,10 +11,8 @@ import {
  * platform rather than through the Agent's own runtime socket, which takes
  * `sessions:manage`. Listing them is reading the Agent's sessions. Renaming
  * one and sending a message into one take `sessionMessages:manage`, which
- * opens nothing else. A message between sessions is framed for the
- * receiving session as coming from another session of the same Agent, so
- * only the Agent itself sends one; everyone else who may talk to the Agent
- * prompts the session instead.
+ * opens nothing else. The message names its sender only when the service
+ * finds that sender among the same Agent's own sessions.
  */
 export const sessionsRouter = t.router({
   list: onAgent({
@@ -36,13 +31,5 @@ export const sessionsRouter = t.router({
     permission: "sessionMessages:manage",
     input: sessionSendMessageInputSchema,
     agent: (input) => agentRef(input.agentId),
-  }).mutation(({ ctx, input }) => {
-    if (actingAgentOf(ctx.access) !== input.agentId)
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message:
-          "only the Agent itself sends a message from one of its sessions into another; prompt the session instead",
-      });
-    return ctx.agentSessions.sendMessage(input);
-  }),
+  }).mutation(({ ctx, input }) => ctx.agentSessions.sendMessage(input)),
 });

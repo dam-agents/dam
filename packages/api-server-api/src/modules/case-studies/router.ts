@@ -1,6 +1,7 @@
 import { t } from "../../trpc.js";
-import { onAgentItself, onAgents } from "../../access-procedures.js";
+import { agentRef, onAgent, onAgents } from "../../access-procedures.js";
 import {
+  caseStudyAgentInputSchema,
   caseStudyIdInputSchema,
   caseStudyInspectionFilterSchema,
   caseStudySubmitInputSchema,
@@ -18,32 +19,39 @@ export const caseStudiesRouter = t.router({
     .input(caseStudyIdInputSchema)
     .mutation(({ ctx, input }) => ctx.caseStudies.release(input.id)),
 
-  /* UNIT_BOUNDARY_DESCRIPTION: an Agent submits its own edition, a document for its owner that only the owner sees and releases, as it makes an artifact: on `artifacts:manage` on itself, from its own key alone. */
-  submit: onAgentItself({ permission: "artifacts:manage" })
-    .input(caseStudySubmitInputSchema)
-    .mutation(({ ctx, input }) =>
-      ctx.caseStudyAgent.submit(ctx.agentItself, input),
-    ),
-  baseline: onAgentItself({ permission: "caseStudies:read" }).query(
-    async ({ ctx }) => ({
-      edition: await ctx.caseStudyAgent.baseline(ctx.agentItself),
-    }),
+  /* UNIT_BOUNDARY_DESCRIPTION: an Agent's edition, a document for its owner that only the owner sees and releases, submitted as an artifact is made: on `artifacts:manage` on the Agent the input names. */
+  submit: onAgent({
+    permission: "artifacts:manage",
+    input: caseStudySubmitInputSchema.extend(caseStudyAgentInputSchema.shape),
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input: { agentId, ...edition } }) =>
+    ctx.caseStudyAgent.submit(agentId, edition),
   ),
-  /* UNIT_BOUNDARY_DESCRIPTION: the editions released across the install, for an Agent whose owner carries the platform's inspector role; its service refuses every other Agent. */
-  released: onAgentItself({ permission: "caseStudies:read" })
-    .input(caseStudyInspectionFilterSchema)
-    .query(async ({ ctx, input }) => ({
-      editions: await ctx.caseStudyAgent.released(
-        ctx.agentItself,
-        toCaseStudyInspectionFilter(input),
-      ),
-    })),
-  releasedEdition: onAgentItself({ permission: "caseStudies:read" })
-    .input(caseStudyIdInputSchema)
-    .query(async ({ ctx, input }) => ({
-      edition: await ctx.caseStudyAgent.releasedEdition(
-        ctx.agentItself,
-        input.id,
-      ),
-    })),
+  baseline: onAgent({
+    permission: "caseStudies:read",
+    input: caseStudyAgentInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).query(async ({ ctx, input }) => ({
+    edition: await ctx.caseStudyAgent.baseline(input.agentId),
+  })),
+  /* UNIT_BOUNDARY_DESCRIPTION: the editions released across the install, through an Agent whose owner carries the platform's inspector role; its service refuses every other Agent. */
+  released: onAgent({
+    permission: "caseStudies:read",
+    input: caseStudyInspectionFilterSchema.extend(
+      caseStudyAgentInputSchema.shape,
+    ),
+    agent: (input) => agentRef(input.agentId),
+  }).query(async ({ ctx, input: { agentId, ...filter } }) => ({
+    editions: await ctx.caseStudyAgent.released(
+      agentId,
+      toCaseStudyInspectionFilter(filter),
+    ),
+  })),
+  releasedEdition: onAgent({
+    permission: "caseStudies:read",
+    input: caseStudyIdInputSchema.extend(caseStudyAgentInputSchema.shape),
+    agent: (input) => agentRef(input.agentId),
+  }).query(async ({ ctx, input }) => ({
+    edition: await ctx.caseStudyAgent.releasedEdition(input.agentId, input.id),
+  })),
 });

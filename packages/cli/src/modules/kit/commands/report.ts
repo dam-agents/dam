@@ -1,6 +1,11 @@
 import { Command } from "commander";
 import type { OnboardingStep } from "api-server-api";
 
+import type { AgentService } from "../../agent/index.js";
+import {
+  AGENT_OPTION,
+  agentIdOrCallingAgentOrExit,
+} from "../../agent/commands/calling-agent.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import {
   resolveActiveHost,
@@ -12,14 +17,16 @@ import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 
-type Opts = { server?: string; json?: boolean };
+type Opts = { server?: string; json?: boolean; agent?: string };
 
-const ITSELF =
-  "Run it as the agent itself: it acts on the agent whose key runs it, and on no other.";
+export type KitReportDeps = TrpcCommandDeps & {
+  createAgentService: (host: string) => AgentService;
+};
 
-function selfCommand(name: string, description: string): Command {
+function reportCommand(name: string, description: string): Command {
   return new Command(name)
-    .description(`${description}. ${ITSELF}`)
+    .description(description)
+    .option(...AGENT_OPTION)
     .option(
       "--server <url>",
       "override the configured server URL for this call",
@@ -27,12 +34,18 @@ function selfCommand(name: string, description: string): Command {
 }
 
 async function call<T>(
-  deps: TrpcCommandDeps,
+  deps: KitReportDeps,
   opts: Opts,
-  fn: (trpc: TrpcClient) => Promise<T>,
+  fn: (trpc: TrpcClient, agentId: string) => Promise<T>,
 ): Promise<T> {
   const host = await resolveActiveHost(deps, opts.server);
-  const result = await trpcCall(() => fn(deps.buildTrpc(host)));
+  const agentId = await agentIdOrCallingAgentOrExit(
+    deps.createAgentService,
+    host,
+    opts.agent,
+    "name the agent made from the kit with --agent <agent>",
+  );
+  const result = await trpcCall(() => fn(deps.buildTrpc(host), agentId));
   exitOnServiceError(result, host);
   return result.value;
 }
@@ -67,12 +80,10 @@ function printSteps(steps: OnboardingStep[], opts: Opts): Promise<never> {
   );
 }
 
-export function buildOnboardingChecklistCommand(
-  deps: TrpcCommandDeps,
-): Command {
-  return selfCommand(
+export function buildOnboardingChecklistCommand(deps: KitReportDeps): Command {
+  return reportCommand(
     "checklist",
-    "Declare what this agent's onboarding needs from the person, one step each, so they watch its progress; run it again to add, rename or drop steps, and the steps you keep stay ticked",
+    "Declare what an agent's onboarding needs from the person, one step each, so they watch its progress; run it again to add, rename or drop steps, and the steps you keep stay ticked",
   )
     .argument(
       "<step...>",
@@ -92,8 +103,9 @@ export function buildOnboardingChecklistCommand(
         );
         process.exit(EXIT_INVALID_INPUT);
       }
-      const kept = await call(deps, opts, (trpc) =>
+      const kept = await call(deps, opts, (trpc, agentId) =>
         trpc.starterKits.setOnboardingChecklist.mutate({
+          agentId,
           steps: steps as { id: string; label: string }[],
         }),
       );
@@ -101,28 +113,28 @@ export function buildOnboardingChecklistCommand(
     });
 }
 
-export function buildOnboardingTickCommand(deps: TrpcCommandDeps): Command {
-  return selfCommand(
+export function buildOnboardingTickCommand(deps: KitReportDeps): Command {
+  return reportCommand(
     "tick",
-    "Tick one step of this agent's onboarding checklist, the moment the person has supplied or done it",
+    "Tick one step of an agent's onboarding checklist, the moment the person has supplied or done it",
   )
     .argument("<id>", "the step's id")
     .option("--json", "emit { steps } as JSON")
     .action(async (id: string, opts: Opts) => {
-      const steps = await call(deps, opts, (trpc) =>
-        trpc.starterKits.completeOnboardingStep.mutate({ id }),
+      const steps = await call(deps, opts, (trpc, agentId) =>
+        trpc.starterKits.completeOnboardingStep.mutate({ agentId, id }),
       );
       return printSteps(steps, opts);
     });
 }
 
-export function buildOnboardingCompleteCommand(deps: TrpcCommandDeps): Command {
-  return selfCommand(
+export function buildOnboardingCompleteCommand(deps: KitReportDeps): Command {
+  return reportCommand(
     "complete",
-    "Mark this agent's onboarding complete, once every value its kit needs is collected and written where it belongs; until then the platform holds every schedule of the agent",
+    "Mark an agent's onboarding complete, once every value its kit needs is collected and written where it belongs; until then the platform holds every schedule of the agent",
   ).action(async (opts: Opts) => {
-    await call(deps, opts, (trpc) =>
-      trpc.starterKits.completeOnboarding.mutate(),
+    await call(deps, opts, (trpc, agentId) =>
+      trpc.starterKits.completeOnboarding.mutate({ agentId }),
     );
     return writeStdoutAndExit(
       "Onboarding marked complete. Schedules on this agent are now live.\n",
@@ -131,15 +143,15 @@ export function buildOnboardingCompleteCommand(deps: TrpcCommandDeps): Command {
   });
 }
 
-export function buildReportUpdateCommand(deps: TrpcCommandDeps): Command {
-  return selfCommand(
+export function buildReportUpdateCommand(deps: KitReportDeps): Command {
+  return reportCommand(
     "report-update",
-    "Report this agent's Kit Update done: its checkout holds the commit the update targets and nothing is left to ask the person, even when they declined every change",
+    "Report an agent's Kit Update done: its checkout holds the commit the update targets and nothing is left to ask the person, even when they declined every change",
   )
     .argument("<commit>", "the full commit the update targets")
     .action(async (commit: string, opts: Opts) => {
-      await call(deps, opts, (trpc) =>
-        trpc.starterKits.reportUpdated.mutate({ commit }),
+      await call(deps, opts, (trpc, agentId) =>
+        trpc.starterKits.reportUpdated.mutate({ agentId, commit }),
       );
       return writeStdoutAndExit(
         `Kit update to ${printable(commit)} recorded.\n`,
@@ -148,12 +160,14 @@ export function buildReportUpdateCommand(deps: TrpcCommandDeps): Command {
     });
 }
 
-export function buildCancelUpdateCommand(deps: TrpcCommandDeps): Command {
-  return selfCommand(
+export function buildCancelUpdateCommand(deps: KitReportDeps): Command {
+  return reportCommand(
     "cancel-update",
-    "Cancel this agent's Kit Update when the person wants to stop without finishing it; the agent stays on the commit it was on",
+    "Cancel an agent's Kit Update when the person wants to stop without finishing it; the agent stays on the commit it was on",
   ).action(async (opts: Opts) => {
-    await call(deps, opts, (trpc) => trpc.starterKits.cancelUpdate.mutate());
+    await call(deps, opts, (trpc, agentId) =>
+      trpc.starterKits.cancelUpdate.mutate({ agentId }),
+    );
     return writeStdoutAndExit("Kit update cancelled.\n", EXIT_SUCCESS);
   });
 }

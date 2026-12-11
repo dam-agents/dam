@@ -56,8 +56,8 @@ export interface CaseStudySubmissionReceipt {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: What an Agent does with case studies on itself
- * alone: submit this week's edition, which only its owner sees until the
+ * UNIT_BOUNDARY_DESCRIPTION: What is done with one Agent's case studies:
+ * submit this week's edition, which only its owner sees until the
  * owner releases it; read its last edition before this week, the baseline of
  * the next; and, only when its owner carries the platform's inspector role,
  * read the editions released across the install. A refused inspection reads

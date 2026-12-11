@@ -1,5 +1,5 @@
-// TEST_OVERVIEW: The `dam case-study` commands an agent runs on itself, in place of the platform tools they replace: `submit` sends the edition's text, read from a file or stdin, with its window and artifact, `baseline` shows the last edition before this week or says there is none, and `released` lists the released editions with the filters given, or shows one with its text. None of them names the calling agent.
-import { describe, expect, it, vi } from "vitest";
+// TEST_OVERVIEW: The `dam case-study` commands, in place of the platform tools they replace: `submit` sends the edition's text, read from a file or stdin, with its window and artifact, `baseline` shows the last edition before this week or says there is none, and `released` lists the released editions with the filters given, or shows one with its text. Each names the agent it runs in, from PLATFORM_AGENT_ID, unless `--agent` names another.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CaseStudyEdition } from "api-server-api";
 import {
   buildBaselineCommand,
@@ -16,6 +16,11 @@ import {
 } from "./command-harness.js";
 
 captureCommandOutput();
+
+const AGENT = "agent-00000000000000a1";
+
+beforeEach(() => vi.stubEnv("PLATFORM_AGENT_ID", AGENT));
+afterEach(() => vi.unstubAllEnvs());
 
 const EDITION: CaseStudyEdition = {
   id: "ed-1",
@@ -52,6 +57,9 @@ function deps(read: (path: string) => string = () => "# This week\n") {
     readContent,
     deps: {
       ...okPreflightDeps(),
+      createAgentService: () => {
+        throw new Error("an agent id needs no lookup");
+      },
       buildTrpc: () => ({ caseStudies }) as unknown as TrpcClient,
       readContent,
     },
@@ -59,7 +67,7 @@ function deps(read: (path: string) => string = () => "# This week\n") {
 }
 
 describe("dam case-study", () => {
-  // TEST_SCENARIO: submit reads the edition from the file given and sends it with its window and artifact.
+  // TEST_SCENARIO: submit reads the edition from the file given and sends it with its window and artifact, for the agent it runs in.
   it("submits the edition read from a file", async () => {
     const { caseStudies, readContent, deps: d } = deps();
     const out = await runCommand(buildSubmitCommand(d), [
@@ -74,6 +82,7 @@ describe("dam case-study", () => {
     ]);
     expect(readContent).toHaveBeenCalledWith("edition.md");
     expect(caseStudies.submit.mutate).toHaveBeenCalledWith({
+      agentId: AGENT,
       content: "# This week\n",
       window_start: "2026-12-07",
       window_end: "2026-12-11",
@@ -97,9 +106,16 @@ describe("dam case-study", () => {
     expect(caseStudies.submit.mutate).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: the baseline says there is none, and its JSON carries a null edition.
+  // TEST_SCENARIO: the baseline of the agent --agent names says there is none, and its JSON carries a null edition.
   it("shows that there is no baseline", async () => {
-    const { deps: d } = deps();
+    const { caseStudies, deps: d } = deps();
+    await runCommand(buildBaselineCommand(d), [
+      "--agent",
+      "agent-00000000000000c3",
+    ]);
+    expect(caseStudies.baseline.query).toHaveBeenCalledWith({
+      agentId: "agent-00000000000000c3",
+    });
     expect(await runCommand(buildBaselineCommand(d), [])).toBe(
       "No edition before this week.\n",
     );
@@ -114,16 +130,18 @@ describe("dam case-study", () => {
     const list = await runCommand(buildReleasedCommand(d), [
       "--week-of",
       "2026-12-02",
-      "--agent",
+      "--submitted-by",
       "agent-z",
     ]);
     expect(caseStudies.released.query).toHaveBeenCalledWith({
+      agentId: AGENT,
       week_of: "2026-12-02",
       agent_id: "agent-z",
     });
     expect(list).toContain("ed-1  agent agent-z  week of 2026-11-30");
     const one = await runCommand(buildReleasedCommand(d), ["ed-1"]);
     expect(caseStudies.releasedEdition.query).toHaveBeenCalledWith({
+      agentId: AGENT,
       id: "ed-1",
     });
     expect(one).toContain("# Week\nDone.\n");

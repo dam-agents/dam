@@ -3,6 +3,10 @@ import type { KbShareView } from "api-server-api";
 
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import {
+  AGENT_OPTION,
+  agentIdOrCallingAgentOrExit,
+} from "../../agent/commands/calling-agent.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import {
   resolveActiveHost,
@@ -70,20 +74,27 @@ export function buildStatusCommand(deps: Deps): Command {
     });
 }
 
-export function buildRefreshCommand(deps: TrpcCommandDeps): Command {
+export function buildRefreshCommand(deps: Deps): Command {
   return new Command("refresh")
     .description(
-      "Publish this knowledge base's shared snapshot again now, so those it is shared with see its latest content without waiting for the automatic refresh. Only a knowledge base that is already shared; nothing starts a new share. It acts on the knowledge base whose key runs it, and on no other",
+      "Publish a knowledge base's shared snapshot again now, so those it is shared with see its latest content without waiting for the automatic refresh. Only a knowledge base that is already shared; nothing starts a new share",
     )
+    .option(...AGENT_OPTION)
     .option(
       "--server <url>",
       "override the configured server URL for this call",
     )
     .option("--json", "emit { share } as JSON")
-    .action(async (opts: Opts) => {
+    .action(async (opts: Opts & { agent?: string }) => {
       const host = await resolveActiveHost(deps, opts.server);
+      const agentId = await agentIdOrCallingAgentOrExit(
+        deps.createAgentService,
+        host,
+        opts.agent,
+        "name the knowledge base with --agent <agent>",
+      );
       const result = await trpcCall(() =>
-        deps.buildTrpc(host).kbShares.republish.mutate(),
+        deps.buildTrpc(host).kbShares.republish.mutate({ agentId }),
       );
       exitOnServiceError(result, host);
       if (opts.json)

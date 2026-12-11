@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: The `dam kb` commands, in place of the platform tools they replace: `status` reads the share of the knowledge base it names, and says when it is not shared; `refresh` asks the server to publish the calling knowledge base's share again, naming no agent, and prints the share it reports.
+// TEST_OVERVIEW: The `dam kb` commands, in place of the platform tools they replace: `status` reads the share of the knowledge base it names, and says when it is not shared; `refresh` asks the server to publish the share of the knowledge base it runs in, or the one `--agent` names, again, and prints the share it reports.
 import { describe, expect, it, vi } from "vitest";
 import type { KbShareView } from "api-server-api";
 import type { AgentService } from "../modules/agent/index.js";
@@ -80,12 +80,23 @@ describe("dam kb", () => {
     expect(out).toContain("12 documents");
   });
 
-  // TEST_SCENARIO: refresh names no agent and prints the share the server reports.
+  // TEST_SCENARIO: refresh names the knowledge base it runs in, from PLATFORM_AGENT_ID, or the one --agent names by name, and prints the share the server reports.
   it("publishes the share again", async () => {
-    const { kbShares, deps: d } = deps(SHARE);
-    const out = await runCommand(buildRefreshCommand(d), []);
-    expect(kbShares.republish.mutate).toHaveBeenCalledWith();
-    expect(out).toContain("Publishing again.");
-    expect(out).toContain("Publish: publishing");
+    vi.stubEnv("PLATFORM_AGENT_ID", "agent-00000000000000a1");
+    try {
+      const { kbShares, deps: d } = deps(SHARE);
+      const out = await runCommand(buildRefreshCommand(d), []);
+      expect(kbShares.republish.mutate).toHaveBeenCalledWith({
+        agentId: "agent-00000000000000a1",
+      });
+      expect(out).toContain("Publishing again.");
+      expect(out).toContain("Publish: publishing");
+      await runCommand(buildRefreshCommand(d), ["--agent", "handbook"]);
+      expect(kbShares.republish.mutate).toHaveBeenLastCalledWith({
+        agentId: HANDBOOK.id,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

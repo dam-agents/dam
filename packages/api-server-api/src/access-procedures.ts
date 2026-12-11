@@ -1,4 +1,3 @@
-import { TRPCError } from "@trpc/server";
 import type { z } from "zod";
 
 import type { Permission } from "./modules/access/permissions.js";
@@ -7,7 +6,7 @@ import { t } from "./trpc.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: How a procedure declares its access: the one
- * permission it needs and the resource that permission applies to. These six
+ * permission it needs and the resource that permission applies to. These five
  * are the only way a procedure reaches the services: each hands the request
  * to the one enforcement point (`ctx.enforce`), which finds the resource,
  * decides, records the decision, and gives the procedure the services of what
@@ -48,35 +47,6 @@ export function onAgent<TSchema extends z.ZodType>(rule: {
         return agent === null ? { on: "agents" } : { on: "agent", agent };
       }),
     );
-}
-
-export const AGENT_ITSELF_ONLY =
-  "Only an agent calls this, on itself, with its own key.";
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: A procedure an Agent calls on itself alone, with
- * its own key: a report of work the platform gave it, such as its onboarding.
- * The Agent is the one authentication proved, never an input, so no call
- * names another Agent: a parent never reaches its sub-agent here, and a
- * person, the owner included, is refused before anything is decided. The
- * decision is then the permission on that Agent, as `onAgent` makes it, so
- * the switches on the Agent's key still apply. The procedure is given the
- * Agent's id as `agentItself`.
- */
-export function onAgentItself(rule: { permission: Permission }) {
-  return t.procedure.meta({ permission: rule.permission, on: "agent" }).use(
-    t.middleware(async ({ ctx, path, type, next }) => {
-      const { principal, credential } = ctx.caller;
-      if (principal.kind !== "agent" || credential.kind !== "agentKey")
-        throw new TRPCError({ code: "FORBIDDEN", message: AGENT_ITSELF_ONLY });
-      const allowed = await ctx.enforce(
-        rule.permission,
-        { on: "agent", agent: { kind: "agent", agentId: principal.id } },
-        { path, type },
-      );
-      return next({ ctx: { ...allowed, agentItself: principal.id } });
-    }),
-  );
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: A procedure that renames or deletes one Agent. It is decided on what holds that Agent, its parent for a sub-agent, else its account, and never on the Agent, so no Agent renames or deletes itself. */

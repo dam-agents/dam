@@ -2,9 +2,9 @@
  * TEST_OVERVIEW: Knowledge base share freeze and existing-share maintenance.
  * Creating new shares must be refused with PRECONDITION_FAILED, while
  * existing active shares stay inspectable, refreshable (including narrowing
- * share roots), rotatable, and revocable. A knowledge base republishes its own
- * share with its own key, which reaches no other Agent's share and creates
- * none.
+ * share roots), rotatable, and revocable. A knowledge base's share is
+ * republished on `artifacts:manage` on that knowledge base, with its roots
+ * unchanged, and republishing creates none.
  */
 import { TRPCError } from "@trpc/server";
 import type { Agent, Authenticated } from "api-server-api";
@@ -181,7 +181,7 @@ describe("kb-shares service freeze", () => {
         ownerSub: "user-1",
       }),
     );
-    const republished = await caller.kbShares.republish();
+    const republished = await caller.kbShares.republish({ agentId: "kb-1" });
     expect(republished.agentId).toBe("kb-1");
     expect(republished.roots).toEqual(["wiki", "notes"]);
     expect(requestFlush).toHaveBeenCalledWith("kb-1");
@@ -198,40 +198,41 @@ describe("kb-shares service freeze", () => {
       null,
       agentKeyCaller("kb-1", ["artifacts:manage"], { ownerSub: "user-1" }),
     );
-    await expect(caller.kbShares.republish()).rejects.toMatchObject({
+    await expect(
+      caller.kbShares.republish({ agentId: "kb-1" }),
+    ).rejects.toMatchObject({
       code: "NOT_FOUND",
       message: "this knowledge base is not shared",
     });
     expect(requestFlush).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: Republishing is the knowledge base's own: the owner signed in is refused, a parent's key republishes only itself and never its sub-agent, and the knowledge base's key without the permission is refused.
-  it("refuses every caller but the knowledge base's own key", async () => {
+  // TEST_SCENARIO: Republishing takes `artifacts:manage` on the knowledge base: the owner signed in republishes it, a parent's key, which holds no `artifacts:manage` on its sub-agent, is refused, and so is the knowledge base's own key without the permission.
+  it("republishes for whoever manages the knowledge base's artifacts", async () => {
     const owner = makeHarness(ACTIVE_ROW);
-    await expect(owner.caller.kbShares.republish()).rejects.toMatchObject({
-      code: "FORBIDDEN",
-    });
+    await expect(
+      owner.caller.kbShares.republish({ agentId: "kb-1" }),
+    ).resolves.toMatchObject({ agentId: "kb-1" });
+    expect(owner.requestFlush).toHaveBeenCalledWith("kb-1");
     const parent = makeHarness(
       ACTIVE_ROW,
       agentKeyCaller("builder", ["artifacts:manage"], {
-        subAgents: ["artifacts:manage"],
+        subAgents: ["artifacts:read", "knowledge:read"],
         ownerSub: "user-1",
       }),
       { parents: { "kb-1": "builder" } },
     );
-    await expect(parent.caller.kbShares.republish()).rejects.toMatchObject({
-      code: "NOT_FOUND",
-      message: "knowledge base not found",
-    });
+    await expect(
+      parent.caller.kbShares.republish({ agentId: "kb-1" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(parent.requestFlush).not.toHaveBeenCalled();
     const narrowed = makeHarness(
       ACTIVE_ROW,
       agentKeyCaller("kb-1", ["knowledge:read"], { ownerSub: "user-1" }),
     );
-    await expect(narrowed.caller.kbShares.republish()).rejects.toMatchObject({
-      code: "FORBIDDEN",
-    });
-    expect(owner.requestFlush).not.toHaveBeenCalled();
+    await expect(
+      narrowed.caller.kbShares.republish({ agentId: "kb-1" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(narrowed.requestFlush).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,11 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
-import { onAgentItself, onAgents, onAccount } from "../../access-procedures.js";
+import {
+  agentRef,
+  onAccount,
+  onAgent,
+  onAgents,
+} from "../../access-procedures.js";
 import { toAgentView } from "../agents/view.js";
 import {
   kitUpdateAgentInputSchema,
@@ -73,30 +78,42 @@ export const starterKitsRouter = t.router({
     .input(kitUpdateAgentInputSchema)
     .mutation(({ ctx, input }) => ctx.starterKits.skipUpdate(input.agentId)),
 
-  /* UNIT_BOUNDARY_DESCRIPTION: an Agent's onboarding holds its schedules until it is complete, so what it reports of its onboarding, and of a Kit Update, which brings the kit's schedules too, is decided on `schedules:manage` on itself, from its own key alone. */
-  setOnboardingChecklist: onAgentItself({ permission: "schedules:manage" })
-    .input(onboardingChecklistInputSchema)
-    .mutation(({ ctx, input }) =>
-      ctx.kitReports.setOnboardingChecklist(ctx.agentItself, input.steps),
-    ),
-
-  completeOnboardingStep: onAgentItself({ permission: "schedules:manage" })
-    .input(onboardingStepInputSchema)
-    .mutation(({ ctx, input }) =>
-      ctx.kitReports.completeOnboardingStep(ctx.agentItself, input.id),
-    ),
-
-  completeOnboarding: onAgentItself({
+  /* UNIT_BOUNDARY_DESCRIPTION: an Agent's onboarding holds its schedules until it is complete, so what is reported of its onboarding, and of a Kit Update, which brings the kit's schedules too, is decided on `schedules:manage` on the Agent the input names: whoever may manage its schedules may report it. */
+  setOnboardingChecklist: onAgent({
     permission: "schedules:manage",
-  }).mutation(({ ctx }) => ctx.kitReports.completeOnboarding(ctx.agentItself)),
-
-  reportUpdated: onAgentItself({ permission: "schedules:manage" })
-    .input(kitUpdateReportInputSchema)
-    .mutation(({ ctx, input }) =>
-      ctx.kitReports.reportUpdated(ctx.agentItself, input.commit),
-    ),
-
-  cancelUpdate: onAgentItself({ permission: "schedules:manage" }).mutation(
-    ({ ctx }) => ctx.kitReports.cancelUpdate(ctx.agentItself),
+    input: onboardingChecklistInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) =>
+    ctx.kitReports.setOnboardingChecklist(input.agentId, input.steps),
   ),
+
+  completeOnboardingStep: onAgent({
+    permission: "schedules:manage",
+    input: onboardingStepInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) =>
+    ctx.kitReports.completeOnboardingStep(input.agentId, input.id),
+  ),
+
+  completeOnboarding: onAgent({
+    permission: "schedules:manage",
+    input: kitUpdateAgentInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) =>
+    ctx.kitReports.completeOnboarding(input.agentId),
+  ),
+
+  reportUpdated: onAgent({
+    permission: "schedules:manage",
+    input: kitUpdateReportInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) =>
+    ctx.kitReports.reportUpdated(input.agentId, input.commit),
+  ),
+
+  cancelUpdate: onAgent({
+    permission: "schedules:manage",
+    input: kitUpdateAgentInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) => ctx.kitReports.cancelUpdate(input.agentId)),
 });
