@@ -14,6 +14,6 @@ export function composeCostReviewPrompt(): string {
     "",
     `Use your ${COST_REVIEW_SKILL} skill to find out where your spend went over the last 7 days and what would cut it most. Answer here in the chat.`,
     "Recommend changes and offer to make the ones you can. Do not change your schedules, instructions, skills or settings until the owner says yes.",
-    `If you do not have the ${COST_REVIEW_SKILL} skill, say so, then review your spend with the get_metrics tool as well as you can.`,
+    `If you do not have the ${COST_REVIEW_SKILL} skill, say so, then review your spend as well as you can with \`dam metrics "$PLATFORM_AGENT_ID" --since 168\`.`,
   ].join("\n");
 }

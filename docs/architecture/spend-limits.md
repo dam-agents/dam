@@ -1,6 +1,6 @@
 # Spend limits
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
 DAM measures what each model call costs in the agent's own gateway, for every harness and provider.
 That number is **Metered Spend**: the agent cannot change it, because the meter runs only in parts the agent does not control.
@@ -124,9 +124,9 @@ The owner gets one message per limit level, in Slack or else Telegram, with a li
 ### Screens
 
 The owner sets each limit in the agent's settings, or in Settings for the limits over all agents.
-The api-server works out which limit stops an agent first, so the screens, `dam spend status` and the agent's own tool agree.
-An agent reads its own limits and spend through a platform tool, a sub-agent its parent's limits too.
-It has no tool to set, clear or continue a limit.
+The api-server works out which limit stops an agent first, so the screens and `dam spend status` agree.
+An agent reads its own limits and spend with `dam spend status`, a sub-agent its parent's limits too, named as the parent's.
+It sets no limit on itself and continues none.
 
 ## Guarantees
 

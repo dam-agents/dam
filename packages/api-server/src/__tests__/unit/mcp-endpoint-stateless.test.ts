@@ -35,8 +35,6 @@ function replica() {
     caseStudySubmissions: {},
     caseStudyInspection: {},
     agentImage: async () => null,
-    agentTelemetry: {},
-    spendStatusFor: async () => ({}),
     satelliteOps: { granted: async () => [] },
     satelliteMounts: {
       filesFor: async () => [],

@@ -11,7 +11,7 @@ You recommend, and offer to make the changes you can make yourself; you change n
 
 ## Rules
 
-- **Numbers come from tools and commands**, never from memory or guesses: `get_metrics` for money, the session index and transcripts for what happened.
+- **Numbers come from tools and commands**, never from memory or guesses: `dam metrics` for money, the session index and transcripts for what happened.
   Say which source each number came from.
 - **Units never add up.** Paid dollars (`usd`), subscription value (`usd_list`, not a bill), Bobcoins (`bobcoin`) and free providers stay apart.
   A provider shown at $0 may be unpriced, not free.
@@ -21,29 +21,32 @@ You recommend, and offer to make the changes you can make yourself; you change n
 - **Leave this review out.** The session you are in now is not part of what you review.
 - **Say what you could not see**: a harness whose transcripts you could not read, a short window, a small sample.
 
-## Tools
+## Commands and tools
 
-On the `platform-outbound` MCP server; fetch a missing schema with ToolSearch, e.g. `select:mcp__platform-outbound__get_metrics`.
+The `dam` CLI reads what the platform measured; name yourself with `"$PLATFORM_AGENT_ID"`.
+When `dam` is missing or refuses you, say you cannot read your measured spend, and review from the transcripts alone.
 
-- `get_metrics`: measured spend for you only.
-  `days` (≤30) or `hours`; `granularity` = `summary` (totals, per model), `session` (a row per session), `call` (a row per model call with its cost and `contextTokens`), `subagent` (a row per sub-agent of yours).
-- `get_logs`, `get_spans`: your telemetry records and trace spans, filtered by `sessionId`; errors and tool decisions show here.
-- `list_schedules`: your schedules with their model, cadence, precheck, last result and decline count.
-- `list_sessions`, `describe_spend_limits`.
+- `dam metrics "$PLATFORM_AGENT_ID" --since 168 --json`: your measured spend over the last 7 days.
+  It carries `totals`, `byModel`, `bySubAgent` (a row per sub-agent of yours), `sessions` (a row per session) and `calls` (your latest model calls, each with its cost and `contextTokens`; `--limit` up to 1000).
+  `--session <id>` narrows the sessions and the calls to one session.
+- `dam telemetry export "$PLATFORM_AGENT_ID" --signal logs --since <hours>`: your telemetry records as JSON lines, oldest first, with `--session <id>` for one session; `--signal spans` gives your trace spans.
+  Errors and tool decisions show here; count them with `jq` rather than reading the file.
+- `dam spend status "$PLATFORM_AGENT_ID"`: your spend limits today and what is left.
+- `list_schedules` and `list_sessions`, on the `platform-outbound` MCP server: your schedules with their model, cadence, precheck, last result and decline count, and your sessions.
 
 On disk: the session index `~/.platform/session-metadata.json` and each harness's own transcripts; how to read them is in `references/transcripts.md` (relative to this file).
 
 ## Procedure
 
-1. **Where the money went.** `get_metrics` with `days: 7`, first `summary`, then `granularity: "session"` with `limit: 200`.
+1. **Where the money went.** Save `dam metrics "$PLATFORM_AGENT_ID" --since 168 --json` to `metrics.json` and read its totals, models and sub-agents first.
    Join the session rows with the session index to group spend by kind (scheduled, channel, chat) and by schedule (`references/transcripts.md` has the join).
    Rank the groups by their share of spend.
 2. **Look inside the biggest groups.** For the top two or three, read a few runs each: the cheapest, a typical one and the most expensive.
    For each run note what it was asked, what it did, whether it found any work, which tool calls failed or were retried, and how long the context grew.
-   Use `get_metrics` with `granularity: "call"` and `sessionId` on an expensive run: the first call's `contextTokens` is what every call starts from; steady growth after it is history piling up.
+   Run `dam metrics "$PLATFORM_AGENT_ID" --session <id> --json` on an expensive run: in its `calls`, the first call's `contextTokens` is what every call starts from; steady growth after it is history piling up.
 3. **What every call carries.** On Claude Code, run `cd ~/work && claude -p --no-session-persistence "/context"`: it lists the tokens of the system prompt, tools, MCP tools, memory files and skills that every call starts with, without a model call and without leaving a session behind.
    On other harnesses use the first-call `contextTokens` from step 2.
-4. **Repeats.** Look for the same failing command, error or workaround across runs (`get_logs` for the window, then the transcripts).
+4. **Repeats.** Look for the same failing command, error or workaround across runs (`dam telemetry export` for the window, then the transcripts).
    A detour that costs cents once costs real money when a schedule repeats it every few minutes.
 
 What to look for, as examples only (use your judgement on what you find):
