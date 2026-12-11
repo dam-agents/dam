@@ -1223,7 +1223,6 @@ describe("what a session is told about its mounts", () => {
         spec: {},
       }),
       namespace: "platform",
-      composeSkills: () => ({}),
       schedulesServiceFor: () => ({}),
       artifactLibraryFor: () => ({}),
       carriesInspectorRole: async () => false,

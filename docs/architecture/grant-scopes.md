@@ -1,6 +1,6 @@
 # Grant scopes
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
 A **grant** gives one Agent one [Connection](connections.md).
 A grant may carry a **scope**: what this Agent reaches through the Connection, which is less than the Connection's own credential reaches.
@@ -46,7 +46,7 @@ What an Agent does with it is then limited where the platform enforces: tool acc
 A scoped grant of the [DAM Connection](connection-presets.md#platform-preset-this-install-itself) lets an Agent call the platform **as itself**.
 Its derived credential is an API key that belongs to that one Agent.
 A call made with it is the Agent's call, and the security log names the Agent.
-It reads the Agent and manages the Agent's own schedules, inside the `agent` role ([access](access.md#api-keys)).
+It reads the Agent, manages the Agent's own schedules and skills, and publishes a skill the Agent made, inside the `agent` role ([access](access.md#api-keys)).
 
 Every Agent with a harness holds the Connection this way from its create.
 A grant made by any other path starts as itself too.

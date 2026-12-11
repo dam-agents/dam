@@ -25,6 +25,12 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * `agents:manage` on nothing that holds it, so it never renames or deletes
  * itself, its parent or a sibling.
  *
+ * `agent` also includes `skillPublish:manage`: the Agent opens a pull request
+ * that adds a skill it made to a GitHub source. Its own machine opens it,
+ * through its gateway with the GitHub access the Agent already holds, so it
+ * reaches no repository the Agent could not already write to. An editor, who
+ * can make the Agent act, holds it too.
+ *
  * `parentAgent` also includes `connections:manage`: a parent grants its
  * sub-agent a Connection, and takes it back. `agent` does not, so no Agent
  * changes its own. The permission alone grants no reach: the service that
@@ -63,7 +69,7 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * nothing that changes what the Agent holds or who reaches it, which stays
  * with the owner: its name, Connections, network rules and approvals,
  * channels, editors, Environment members, settings, environment variables,
- * full control of its machine, spend limits and published skills. An editor who talks to the
+ * full control of its machine and spend limits. An editor who talks to the
  * Agent makes it act with what the owner gave it, so naming an editor
  * trusts them with that.
  *
@@ -106,6 +112,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "satellites:read",
     "schedules:manage",
     "sessions:manage",
+    "skillPublish:manage",
     "skills:manage",
     "spend:read",
     "telegramChats:read",
@@ -129,6 +136,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "satellites:read",
     "schedules:manage",
     "sessions:read",
+    "skillPublish:manage",
     "skills:manage",
     "spend:read",
     "telegramChats:read",
