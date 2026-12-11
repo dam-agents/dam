@@ -443,8 +443,15 @@ export type EnvironmentAgentCreateResult =
 
 export type AgentListScope = "mine" | "all";
 
+/* UNIT_BOUNDARY_DESCRIPTION: why an Editor List was not saved: the Agent is not the caller's, the list names the owner, or the list names someone while the Agent acts as its owner on this install, which every editor could then do too. Nothing was saved in any of these cases. */
 export type SetAgentEditorsError =
-  { type: "AgentNotFound" } | { type: "OwnEmail" };
+  { type: "AgentNotFound" } | { type: "OwnEmail" } | { type: "ActsAsOwner" };
+
+/* UNIT_BOUNDARY_DESCRIPTION: an Agent Editor the release took off an Agent, and when: the Agent acted as its owner on this install, so it could not stay shared. Its owner reads these on the Agent's People page. */
+export interface RemovedAgentEditor {
+  email: string;
+  removedAt: string;
+}
 
 export type SetAgentEditorsResult =
   { ok: true; value: string[] } | { ok: false; error: SetAgentEditorsError };
@@ -462,6 +469,8 @@ export interface AgentsService {
   /* UNIT_BOUNDARY_DESCRIPTION: how the caller stands to an Agent it has just made in its own account: its owner, with no editors yet. */
   accessToNewAgent: (id: string) => Promise<AgentAccess>;
   setEditors: (id: string, editors: string[]) => Promise<SetAgentEditorsResult>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent Editors the release took off one of the caller's Agents because it acted as its owner; null for an Agent that is not the caller's. */
+  removedEditors: (id: string) => Promise<RemovedAgentEditor[] | null>;
   leave: (id: string) => Promise<LeaveAgentResult>;
   runtimeFleet: (agentIds?: readonly string[]) => Promise<RuntimeFleet>;
   get: (id: string) => Promise<Agent | null>;

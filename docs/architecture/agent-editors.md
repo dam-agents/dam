@@ -1,6 +1,6 @@
 # Agent editors
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 An Agent has exactly one owner, who can name **Agent Editors**: other people who work on the Agent with them.
 The Agent's **Editor List** holds them, and an Agent with at least one editor is a **Shared Agent**, shown as **Shared**.
@@ -35,6 +35,20 @@ So editors reach a Shared Agent only in the web UI, never through the CLI or an 
 No role on an Agent reads exactly like an Agent that does not exist.
 The web UI lists the caller's own agents and the ones shared with them, each with the caller's role, the owner's name and what the caller may do.
 
+### An Agent that acts as its owner
+
+An Agent that holds the [DAM Connection](grant-scopes.md#the-dam-connection) as its owner is never shared.
+Every editor could make it act as the owner on everything the owner holds, far beyond this one Agent.
+So the platform refuses an Editor List that names anyone for such an Agent; taking every editor off is always allowed.
+It also refuses to make an Agent that has editors act as its owner, on every path that would.
+Both writes hold the Agent's grant lock and read the other's state under it, so two changes at once cannot both pass.
+The access decision is the second wall: a name on the Editor List of such an Agent gives no `editor` role ([access](access.md)).
+An Agent that acts as itself is shared as before.
+
+The release that brought this rule took the editors off every Agent that was both, and recorded each removal.
+The Agent's People page names whom it took off and when.
+It says why the Agent cannot be shared, and how to share it: make it act as itself first.
+
 ### What an editor's change runs on
 
 An editor's change runs in the owner's account, bound to that one Agent, and names the editor as the person acting.
@@ -56,9 +70,10 @@ The chat relay writes the signed-in person into every prompt as its **Sender**, 
 It replaces whatever the client wrote there, because only the relay knows who is signed in.
 The runtime keeps each Sender, and the person who started the Session, in the Session's metadata ([sessions](sessions.md)).
 A Sender keeps the email they had at the time, so a person removed later is still named.
-Only a person is a Sender: a prompt the platform makes has none.
+Only a person, or the parent of a [sub-agent](sub-agents.md#who-may-do-what), is a Sender: a prompt the platform makes has none.
 
 The chat marks a change of Sender with a divider that names the person, or "You".
+A parent is named by its name, or "An agent" to a viewer who does not list it.
 A running turn, a queued prompt and a tool call's verdict name their person when it is not the viewer.
 A Session that only one person wrote to looks as it always did.
 
@@ -72,6 +87,7 @@ The agent's **People** settings show who can do what with the Agent, as one ladd
 Its rows are the owner, the editors, the Agent itself, and anyone who can put text in front of it.
 The owner edits the list in the editors' row, beside what an editor can read and do, environment variables included.
 The owner's view names the connections a chat or a schedule works with, and warns when the Agent acts as its owner on this install.
+Such an Agent offers no way to add an editor, and says why.
 An editor reads the same ladder in general terms.
 An editor finds the Agent under **Shared with me**, with a Shared badge and its owner's name.
 In the sidebar's tree, a Shared Agent's group starts folded, and unfolding it wakes the Agent ([sidebar](sidebar.md#shared-agents-in-the-tree)).
@@ -87,6 +103,7 @@ When an editor loses access while the Agent is open, the page goes home and says
 - No role on an Agent reads exactly like an Agent that does not exist.
 - An editor never changes what the Agent holds or who can reach it, and never sees a secret of the owner's connections.
 - Only the owner changes the Editor List, deletes the Agent, or changes its settings.
+- An Agent that acts as its owner on this install has no editor, and no write makes an Agent both shared and acting as its owner.
 - Only the relay writes a Sender, and attribution never depends on the Agent being shared now.
 - Every change of the list, every change an editor makes and every refusal is an audit record naming the editor and the owner ([logging](logging.md)).
 
@@ -99,6 +116,7 @@ When an editor loses access while the Agent is open, the page goes home and says
 - Two people saving the whole Editor List at once: the last save wins.
 - The owner is not told when an editor changes something; the audit trail names the editor.
 - Matching depends on the identity provider marking emails verified.
+- A Slack or Telegram channel where other people talk to an Agent that acts as its owner is not refused yet.
 
 ## Related
 

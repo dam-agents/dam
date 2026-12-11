@@ -599,6 +599,7 @@ describe("custom MCP OAuth client", () => {
 describe("discoverMcp", () => {
   function service(callbackUrl = CALLBACK) {
     return createConnectionsService({
+      agentHasEditors: async () => false,
       signedIn: true,
       parentOf: noConnectionsParent,
       mcpToolLister: fakeMcpToolLister(),

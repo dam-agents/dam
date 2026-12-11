@@ -13,7 +13,7 @@ import {
 } from "../../modules/environments/gate/environment-gate.js";
 import { createAgentWake } from "../../modules/agents/infrastructure/agent-wake.js";
 import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
-import { roleOpensFor } from "../helpers/environment-roles.js";
+import { environmentResourceFor } from "../helpers/environment-roles.js";
 
 const DOMAIN = "env.test";
 const HOST = `app-pr-1-abcdef.${DOMAIN}`;
@@ -99,12 +99,11 @@ async function world(
     frontDoorUrl: () => "http://share.test/e/x",
     signOutUrl: () => "http://share.test/out",
     repo: { getByHost: async (h) => (h === record.host ? record : null) },
-    agentMembers: async () => [],
-    environmentMembers: async () => [],
-    roleOpens: roleOpensFor("owner-sub"),
-    memberAgents: async () => [],
+    environmentResource: environmentResourceFor("owner-sub"),
     agentOfKey: async (key) =>
-      key === OWNING_KEY ? { agentId: record.owningAgentId } : null,
+      key === OWNING_KEY
+        ? { agentId: record.owningAgentId, ownerSub: "owner-sub" }
+        : null,
     recordAgentVisit: async () => {},
     signIn: {
       redeemHandoff: async () => null,

@@ -89,10 +89,25 @@ describe("dam agent create --parent", () => {
       expect(create).not.toHaveBeenCalled();
       expect(listTemplates).not.toHaveBeenCalled();
       expect(out).toBe(
-        `✓ Created agent "tester" (${tester.id}), a sub-agent of "builder". State: starting.\n`,
+        `✓ Created agent "tester" (${tester.id}), a sub-agent of "builder". State: starting.\n` +
+          `[tester](platform://agent?id=${tester.id})\n`,
       );
     },
   );
+
+  /** TEST_SCENARIO: the last line is the link the agent pastes into its
+   * reply for the chat to show the sub-agent's card. A new sub-agent has no
+   * session yet, so the link names the Agent alone; the brackets and
+   * backslashes of its name are escaped, so they cannot end the link's text
+   * early. */
+  it("prints the sub-agent's link, with no session and its name escaped", async () => {
+    const { run, createSubAgent } = setup();
+    createSubAgent.mockResolvedValue({ ...tester, name: "a]b[c\\" });
+    const out = await run(["--parent", "builder"], EXIT_SUCCESS);
+    expect(out.split("\n").at(-2)).toBe(
+      `[a\\]b\\[c\\\\](platform://agent?id=${tester.id})`,
+    );
+  });
 
   /** TEST_SCENARIO: the flags a sub-agent takes are sent as they are, and
    * --json prints what the server answered, parent included. */

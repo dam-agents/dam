@@ -1,5 +1,5 @@
-// TEST_OVERVIEW: An agent's People page says who can do what with it, as one ladder from most to least: its owner, its Agent Editors, the agent itself, and anyone who can put text in front of it. The owner's view names the connections a chat or a schedule works with and warns when the agent acts as the owner on the platform, also while that is not known yet; an editor's view names neither and says it in general. The owner edits the Editor List in its row; an editor can only leave.
-import type { AgentAccess } from "api-server-api";
+// TEST_OVERVIEW: An agent's People page says who can do what with it, as one ladder from most to least: its owner, its Agent Editors, the agent itself, and anyone who can put text in front of it. The owner's view names the connections a chat or a schedule works with and warns when the agent acts as the owner on the platform, also while that is not known yet; an editor's view names neither and says it in general. The owner edits the Editor List in its row; an editor can only leave. An agent that acts as its owner can have no Agent Editors: its row says why and how to share it anyway, offers no way to add one, and names who the platform took off it.
+import type { AgentAccess, RemovedAgentEditor } from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,7 @@ const hooks = vi.hoisted(() => ({
   dam: "not-held" as DamHold,
   acting: null as string[] | null,
   email: "ada@example.com",
+  removed: [] as RemovedAgentEditor[],
 }));
 
 vi.mock("../../auth.js", () => ({
@@ -22,6 +23,9 @@ vi.mock("../../modules/agents/hooks/use-holds-dam-connection.js", () => ({
 }));
 vi.mock("../../modules/agents/hooks/use-acting-connection-names.js", () => ({
   useActingConnectionNames: () => hooks.acting,
+}));
+vi.mock("../../modules/agents/api/queries.js", () => ({
+  useRemovedAgentEditors: () => ({ data: hooks.removed }),
 }));
 vi.mock("../../modules/agents/api/mutations.js", () => ({
   useSetAgentEditors: () => ({ isPending: false, mutate: () => {} }),
@@ -59,6 +63,7 @@ beforeEach(() => {
   hooks.dam = "not-held";
   hooks.acting = null;
   hooks.email = "ada@example.com";
+  hooks.removed = [];
 });
 
 describe("the ladder's rows", () => {
@@ -130,12 +135,12 @@ describe("the connections the Editors row names", () => {
 });
 
 describe("the agent itself", () => {
-  // TEST_SCENARIO: an agent that holds the platform connection as its owner, or one not known yet, is a warning that everyone on the page can act as the owner on the platform.
+  // TEST_SCENARIO: an agent that holds the platform connection as its owner, or one not known yet, is a warning that the agent and whoever steers it can act as the owner on the platform, and the reason it can have no Agent Editors.
   it.each<DamHold>(["held", "unknown"])("warns when the hold is %s", (dam) => {
     const row = rowOf(owner(dam), "agent");
     expect(row.tone).toBe("warning");
     expect(row.text).toMatch(
-      /holds the Acme connection as you, so it, and everyone on this page, can act as you on Acme/,
+      /holds the Acme connection as you, so it, and anyone who can put text in front of it, can act as you on Acme\. That is why it can have no Agent Editors\./,
     );
   });
 
@@ -189,5 +194,57 @@ describe("the People page", () => {
     expect(html).toContain("you (bea@example.com)");
     expect(html.match(/>Leave</g)).toHaveLength(1);
     expect(html).not.toContain('role="note"');
+  });
+});
+
+describe("the People page of an agent that acts as its owner", () => {
+  const owned = (editors: string[]) =>
+    page({ role: "owner", editors, permissions: [] } as AgentAccess);
+
+  // TEST_SCENARIO: Ada's agent holds the platform connection as her and has no editors. Its Editors row says it can't have any and why, and how to share it: make it act as itself in Connections. There is no field to add an editor.
+  it("says why it has no editors, and offers no way to add one", () => {
+    hooks.dam = "held";
+    const html = owned([]);
+    expect(html).toContain('data-testid="people-acts-as-owner"');
+    expect(html).toContain("This agent can&#x27;t have Agent Editors.");
+    expect(html).toMatch(
+      /It acts as you on Acme, so anyone who edits it could act as you too\./,
+    );
+    expect(html).toMatch(
+      /make it act as itself first: in Connections, remove the\s*Acme connection and add it again/,
+    );
+    expect(html).not.toContain('data-testid="viewer-email-input"');
+  });
+
+  // TEST_SCENARIO: an editor is still on the list, as only a write from before could leave it. The owner can take them off, and the field to add one is off.
+  it("lets the owner take off an editor still listed, and add none", () => {
+    hooks.dam = "held";
+    const html = owned(["bea@example.com"]);
+    expect(html).toContain('aria-label="Remove bea@example.com"');
+    expect(html).toMatch(/<input[^>]*disabled=""[^>]*viewer-email-input/);
+  });
+
+  // TEST_SCENARIO: an agent that acts as itself shows no such notice, and its owner adds editors as before.
+  it("says nothing of it for an agent that acts as itself", () => {
+    const html = owned([]);
+    expect(html).not.toContain("people-acts-as-owner");
+    expect(html).toContain('data-testid="viewer-email-input"');
+    expect(html).not.toMatch(/<input[^>]*disabled=""[^>]*viewer-email-input/);
+  });
+
+  // TEST_SCENARIO: the platform took Bea off when the agent acted as Ada. Ada reads whom it took off, also once the agent acts as itself again, so she knows whom to add back.
+  it("names the editors the platform took off", () => {
+    hooks.removed = [
+      { email: "bea@example.com", removedAt: "2026-12-01T10:00:00.000Z" },
+    ];
+    for (const dam of ["held", "not-held"] as const) {
+      hooks.dam = dam;
+      const html = owned([]);
+      expect(html).toContain('data-testid="people-removed-editors"');
+      expect(html).toContain(
+        "Acme took these Agent Editors off because this agent acted as you:",
+      );
+      expect(html).toContain("bea@example.com");
+    }
   });
 });

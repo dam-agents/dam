@@ -44,7 +44,11 @@ async function dam(
   return { ...out, exitCode, run };
 }
 
+const agent = { id: "agent-00000000000000a1", name: "my-agent" };
+const link = `[my-agent](platform://agent?id=${agent.id}&session=sess-1)\n`;
+
 const completed: RunOutcome = {
+  agent,
   kind: "completed",
   sessionId: "sess-1",
   stopReason: "end_turn",
@@ -62,13 +66,15 @@ describe("dam run output", () => {
   });
 
   /**
-   * TEST_SCENARIO: an ordinary run ends with the stop reason and the
-   * session id on stderr, and writes nothing of its own to stdout.
+   * TEST_SCENARIO: an ordinary run ends with the stop reason, the session id
+   * and the Agent's link on stderr, and writes nothing of its own to
+   * stdout. The link names the Agent and the session, for the agent to
+   * paste into its reply so the chat shows the Agent's card on it.
    */
-  it("names the session on stderr after a finished run", async () => {
+  it("names the session and links it on stderr after a finished run", async () => {
     const { stdout, stderr, exitCode } = await dam(completed, []);
 
-    expect(stderr).toBe("stopReason: end_turn\nsession: sess-1\n");
+    expect(stderr).toBe(`stopReason: end_turn\nsession: sess-1\n${link}`);
     expect(stdout).toBe("");
     expect(exitCode).toBe(0);
   });
@@ -78,21 +84,36 @@ describe("dam run output", () => {
    * beside the command that checks it.
    */
   it("names the session on stderr after a timeout", async () => {
-    const { stderr } = await dam({ kind: "timed-out", sessionId: "sess-1" }, [
-      "--timeout",
-      "1",
-    ]);
+    const { stderr } = await dam(
+      { agent, kind: "timed-out", sessionId: "sess-1" },
+      ["--timeout", "1"],
+    );
 
     expect(stderr).toContain("dam run get my-agent sess-1\n");
-    expect(stderr).toMatch(/\nsession: sess-1\n$/);
+    expect(stderr.endsWith(`\nsession: sess-1\n${link}`)).toBe(true);
+  });
+
+  /**
+   * TEST_SCENARIO: an `--async` run prints its session id alone on stdout,
+   * for a script, and links the Agent on that session on stderr.
+   */
+  it("links the session of an --async run on stderr", async () => {
+    const { stdout, stderr } = await dam(
+      { agent, kind: "async-started", sessionId: "sess-1" },
+      ["--async"],
+    );
+
+    expect(stdout).toBe("sess-1\n");
+    expect(stderr.endsWith(`\nsession: sess-1\n${link}`)).toBe(true);
   });
 
   /**
    * TEST_SCENARIO: `--json` prints the finished run as one object on
-   * stdout, and keeps the exit code of its stop reason.
+   * stdout, and keeps the exit code of its stop reason. The object stays as
+   * it was: no Agent link is added to it or beside it.
    */
   it("prints the session id, stop reason and answer under --json", async () => {
-    const { stdout, exitCode, run } = await dam(
+    const { stdout, stderr, exitCode, run } = await dam(
       { ...completed, stopReason: "max_tokens" },
       ["--json"],
     );
@@ -104,6 +125,7 @@ describe("dam run output", () => {
       stopReason: "max_tokens",
       text: "Hi there!",
     });
+    expect(stderr).not.toContain("platform://agent");
     expect(exitCode).not.toBe(0);
   });
 
@@ -113,7 +135,7 @@ describe("dam run output", () => {
    */
   it("prints a pending run under --json --async", async () => {
     const { stdout } = await dam(
-      { kind: "async-started", sessionId: "sess-1" },
+      { agent, kind: "async-started", sessionId: "sess-1" },
       ["--json", "--async"],
     );
 

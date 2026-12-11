@@ -559,6 +559,16 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
   }
 
   /**
+   * UNIT_BOUNDARY_DESCRIPTION: a provider granted or given a new key moments
+   * ago is refused until the agent's gateway holds that key, and the catalog
+   * lists it again every second meanwhile, so a turn on it waits for that
+   * listing like a turn waits for a model, within the same bound, and is
+   * refused only when the wait is over.
+   */
+  const keyPending = (failed: { failure: ListingFailure }): boolean =>
+    failed.failure.kind === "key-pending";
+
+  /**
    * UNIT_BOUNDARY_DESCRIPTION: a turn on a model whose provider failed to list
    * is refused at once with what that provider said, and the catalog is nudged
    * to list again, which the refusal never waits for.
@@ -924,6 +934,7 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
         if (resolved === null) {
           const failed = listingFailed(choice);
           if (failed !== null) {
+            if (keyPending(failed) && holdForModel(real, data)) return;
             deps.retrySoon?.();
             refuse(real, frame.id, providerListingFailed(failed));
             return;
@@ -1031,6 +1042,7 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     if (submits) {
       const state = modelState(choice);
       if (state.kind === "listing") {
+        if (keyPending(state.failed) && holdForModel(real, data)) return;
         refuseListing(
           real,
           frame,
@@ -1382,9 +1394,10 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
         const state = modelState(
           settleModel(sessionId, { follow: true, freeze: false }),
         );
-        return state.kind === "listing"
-          ? { ready: false, refusal: providerListingFailed(state.failed) }
-          : { ready: state.kind === "ready" };
+        if (state.kind !== "listing") return { ready: state.kind === "ready" };
+        return keyPending(state.failed) && !modelWaitOver
+          ? { ready: false }
+          : { ready: false, refusal: providerListingFailed(state.failed) };
       };
       const decided = decide();
       if (decided.refusal !== undefined) {

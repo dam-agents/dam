@@ -194,6 +194,7 @@ function makeService(
   });
   const { engine, calls } = makeEngine(respond);
   const svc = createConnectionsService({
+    agentHasEditors: async () => false,
     signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),

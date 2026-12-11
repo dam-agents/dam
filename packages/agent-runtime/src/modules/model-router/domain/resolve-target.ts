@@ -48,9 +48,10 @@ const serves = (
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the refusal for a model whose provider's listing
  * failed, written for the person who owns the key: the provider's own status
- * (401 and 403 for a rejected or denied key, 503 when it could not be reached)
- * so a 403 is never typed as an authentication error, and without the router's
- * prefix.
+ * (401 and 403 for a rejected or denied key, 503 when it could not be reached
+ * or the gateway does not hold its new key yet) so a 403 is never typed as an
+ * authentication error, nor a key the gateway is still taking as a rejected
+ * one, and without the router's prefix.
  */
 const listingRefusal = (
   provider: CatalogProvider,

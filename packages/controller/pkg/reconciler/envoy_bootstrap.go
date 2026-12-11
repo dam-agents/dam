@@ -1142,12 +1142,18 @@ func dynamicForwardProxyCluster(name string, dnsCache ev, withTLS bool, trustedC
 			"typed_config": ev{
 				"@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext",
 				"common_tls_context": ev{
+					"tls_params":         upstreamTLSParams(),
 					"validation_context": ev{"trusted_ca": ev{"filename": trustedCA}},
 				},
 			},
 		}
 	}
 	return c
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what every TLS connection the gateway dials offers the site. Envoy's client default stops at TLS 1.2, where BoringSSL accepts an ECDSA server certificate only on a curve the client offers for key exchange, and Envoy offers X25519 and P-256 alone, so a site whose certificate has a P-384 key, such as `mcp.figma.com` since December 2026, failed every handshake with `BAD_ECC_CERT` and every request with `503 UF`. TLS 1.3 judges the certificate by signature algorithm instead, where P-384 is offered, and it is what curl and browsers negotiate with the same sites.
+func upstreamTLSParams() ev {
+	return ev{"tls_maximum_protocol_version": "TLSv1_3"}
 }
 
 func pinnedTCPCluster(name, host string, port int) ev {
@@ -1183,6 +1189,7 @@ func buildUpstreamCluster(c envoyHostChain, trustedCA string, apiserverHost stri
 				"sni":           c.Host,
 				"auto_host_sni": false,
 				"common_tls_context": ev{
+					"tls_params": upstreamTLSParams(),
 					"validation_context": ev{
 						"trusted_ca":                    ev{"filename": trustedCA},
 						"match_typed_subject_alt_names": []any{ev{"san_type": "DNS", "matcher": ev{"exact": c.Host}}},
@@ -1229,6 +1236,7 @@ func buildOTelExportCluster(p bootstrapParams) ev {
 				"@type": "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext",
 				"sni":   p.OTel.CollectorHost,
 				"common_tls_context": ev{
+					"tls_params":         upstreamTLSParams(),
 					"validation_context": ev{"trusted_ca": ev{"filename": p.UpstreamTrustedCA}},
 				},
 			},

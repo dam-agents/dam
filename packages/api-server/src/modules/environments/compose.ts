@@ -1,4 +1,4 @@
-import type { GateVisitor } from "./domain/gate.js";
+import type { AgentVisitor } from "./domain/gate.js";
 import type { Redis } from "ioredis";
 import type { Hono } from "hono";
 import { createRedisTtlStore } from "../../core/ttl-store.js";
@@ -26,9 +26,10 @@ import {
   createMembersRepository,
   type MembersRepository,
 } from "./infrastructure/members-repository.js";
+import { createEnvironmentResources } from "./services/environment-resource.js";
 import { agentServiceAddress } from "../agents/infrastructure/k8s.js";
 import type { Db } from "db";
-import type { AgentsService } from "api-server-api";
+import type { AgentResource, AgentsService } from "api-server-api";
 import type { RuntimeMutator } from "../runtime-delivery/index.js";
 import { workspaceCommandEvent } from "../runtime-delivery/index.js";
 import {
@@ -63,6 +64,8 @@ export interface ComposeEnvironmentsDeps {
   // UNIT_BOUNDARY_DESCRIPTION: which of some Agents have a stored parent: every sub-agent, an Environment included.
   withParent: (agentIds: readonly string[]) => Promise<ReadonlySet<string>>;
   editorsOf: (owningAgentId: string) => Promise<string[]>;
+  // UNIT_BOUNDARY_DESCRIPTION: an Agent as the one access decision reads it, by its id alone, whoever's it is: null when it does not exist.
+  agentResource: (agentId: string) => Promise<AgentResource | null>;
   describeAgent: AgentDirectory["describe"];
 }
 
@@ -148,6 +151,7 @@ export function composeEnvironmentsOver(
       repo,
       members,
       editorsOf: deps.editorsOf,
+      agentResource: deps.agentResource,
       directory,
       agents: deps.agentsFor(owner),
       config: deps.config,
@@ -260,9 +264,9 @@ export interface ComposeEnvironmentGateDeps {
   stampActivity: (agentId: string) => Promise<void>;
   namespace: string;
   brandName: string;
-  // UNIT_BOUNDARY_DESCRIPTION: see EnvironmentGateDeps.roleOpens.
-  roleOpens: (owningAgentId: string, visitor: GateVisitor) => Promise<boolean>;
-  agentOfKey: (key: string) => Promise<{ agentId: string } | null>;
+  // UNIT_BOUNDARY_DESCRIPTION: an Agent as the one access decision reads it, by its id alone, whoever's it is: null when it does not exist.
+  agentResource: (agentId: string) => Promise<AgentResource | null>;
+  agentOfKey: (key: string) => Promise<AgentVisitor | null>;
 }
 
 export interface EnvironmentGateComposition {
@@ -294,17 +298,10 @@ export function composeEnvironmentGate(
   const shareBase = deps.shareBaseUrl.replace(/\/+$/, "");
   const repo = createEnvironmentsRepository(deps.db);
   const members = createMembersRepository(deps.db);
-  const agentMembers = (owningAgentId: string) =>
-    members.ofAgent(owningAgentId);
-  const environmentMembers = (environmentId: string) =>
-    members.ofEnvironment(environmentId);
-  const memberAgents = async (record: {
-    agentId: string;
-    owningAgentId: string;
-  }) => [
-    ...(await members.agentsOfAgent(record.owningAgentId)),
-    ...(await members.agentsOfEnvironment(record.agentId)),
-  ];
+  const environmentResource = createEnvironmentResources({
+    agentResource: deps.agentResource,
+    members,
+  });
   const signIn: EnvironmentSignIn = createEnvironmentSignIn({
     handoffs: createRedisTtlStore(deps.redis, "env:handoff", HANDOFF_TTL_MS),
     sessions: createRedisTtlStore(deps.redis, "env:session", SESSION_TTL_MS),
@@ -334,10 +331,7 @@ export function composeEnvironmentGate(
     signOutUrl: (address) =>
       deps.share.logoutUrl(`${FRONT_DOOR_PREFIX}${address}`),
     repo,
-    agentMembers,
-    environmentMembers,
-    roleOpens: deps.roleOpens,
-    memberAgents,
+    environmentResource,
     agentOfKey: deps.agentOfKey,
     recordAgentVisit: (environmentId, agentId) =>
       members.recordVisit(environmentId, agentId, new Date()),
@@ -357,9 +351,7 @@ export function composeEnvironmentGate(
     domain,
     addressUrl,
     repo,
-    agentMembers,
-    environmentMembers,
-    roleOpens: deps.roleOpens,
+    environmentResource,
     signIn,
     share: deps.share,
     brandName: deps.brandName,

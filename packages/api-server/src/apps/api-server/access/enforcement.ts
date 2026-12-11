@@ -239,6 +239,13 @@ function accountIdOf(principal: Principal, resource: Resource) {
     .with({ kind: "install" }, () => ownAccountOf(principal).id)
     .with({ kind: "account" }, (account) => account.id)
     .with({ kind: "agent" }, (agent) => agent.account.id)
+    .with(
+      { kind: "environment" },
+      (environment) => environment.agent.account.id,
+    )
+    .with({ kind: "artifact" }, ({ holder }) =>
+      holder.kind === "agent" ? holder.account.id : holder.id,
+    )
     .exhaustive();
 }
 

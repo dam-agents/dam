@@ -15,6 +15,7 @@ import type {
   SecretRequestTicket,
   ToolMode,
 } from "api-server-api";
+import { TRPCClientError } from "@trpc/client";
 import type { Result } from "../result.js";
 import type { AgentService } from "../modules/agent/index.js";
 import type { AgentGrant } from "../modules/connection/domain/default-account.js";
@@ -85,6 +86,14 @@ function unwrap<T>(res: Result<T, TransportError | AuthRequiredError>): T {
   if (res.error.kind === "auth-required") {
     throw new AuthRequiredAtTransportError(res.error.reason);
   }
+  if (res.error.serverCode !== undefined)
+    throw TRPCClientError.from({
+      error: {
+        code: -32000,
+        message: res.error.reason,
+        data: { code: res.error.serverCode },
+      },
+    } as never);
   throw new Error(res.error.reason);
 }
 

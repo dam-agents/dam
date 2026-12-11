@@ -93,7 +93,8 @@ export function failedBareListingFor(
  * key starts with the hint the app already recognises, so it passes through as
  * written and names where the key is replaced. A 403 is a key the provider
  * accepts and does not let list, so it asks for the permission alone and never
- * for a new key; a provider that could not be reached asks for neither. Each
+ * for a new key; a provider that could not be reached asks for neither, and
+ * neither does one whose key the agent's gateway does not hold yet. Each
  * ends by saying the send is worth making again once that is fixed. No HTTP
  * codes, and no word from inside the router or its catalog.
  */
@@ -103,6 +104,8 @@ export function listingFailureMessage(
 ): string {
   if (failure.kind === "unreachable")
     return `${displayName} could not be reached to list its models, so the agent can't answer. Try again in a few minutes, then send the message again.`;
+  if (failure.kind === "key-pending")
+    return `${displayName} was connected to this agent moments ago, and its key is not in use yet, so the agent can't answer. Send the message again in a minute.`;
   return failure.httpStatus === 403
     ? `${displayName} denied the key this agent uses permission to list its models, so the agent can't answer. Check the key and its permissions in Settings › Providers, then send the message again.`
     : AUTH_ERROR_HINT;

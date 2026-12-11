@@ -29,6 +29,7 @@ import { NavTreeRowsSkeleton } from "./nav-tree-skeleton.js";
 
 interface Props {
   agent: AgentView;
+  orderScope: string;
   rows: GroupRows;
   read: TreeRead;
   alerts: GroupAlerts;
@@ -56,6 +57,7 @@ interface Props {
  */
 export function NavTreeGroup({
   agent,
+  orderScope,
   rows,
   read,
   alerts,
@@ -134,6 +136,7 @@ export function NavTreeGroup({
     >
       <NavTreeGroupHeader
         agent={agent}
+        orderScope={orderScope}
         folded={folded}
         hasRows={hasRows}
         alert={folded && hasUnreadOrFailed(alerts)}

@@ -10,5 +10,8 @@ export function uiEditors(): EditorsDriver {
     async remove() {
       test.skip(true, "no UI driver for an agent's editors yet");
     },
+    async tryToName() {
+      test.skip(true, "no UI driver for an agent's editors yet");
+    },
   };
 }

@@ -26,6 +26,7 @@ configureLogger({ level: "error", write: () => {} });
 
 function makeService() {
   return createConnectionsService({
+    agentHasEditors: async () => false,
     signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),

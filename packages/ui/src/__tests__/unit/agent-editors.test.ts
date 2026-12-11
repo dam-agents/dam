@@ -29,6 +29,7 @@ const row = (editors: string[]) =>
       TooltipProvider,
       null,
       createElement(SidebarAgentRow, {
+        orderScope: "own",
         agent: {
           id: "a-1",
           name: "Release helper",

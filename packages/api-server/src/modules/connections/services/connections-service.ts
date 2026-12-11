@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { TRPCError } from "@trpc/server";
 import {
   parseKbShareString,
+  SHARED_NOT_AS_OWNER,
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
   displayNameForTemplate,
   PROVIDER_TEMPLATE_IDS,
@@ -181,6 +182,7 @@ import {
   mintGitHubAppToken,
 } from "./github-app.js";
 import type { XactLock } from "../../../core/xact-lock.js";
+import { agentGrantLockKey } from "../domain/agent-grant-lock.js";
 import {
   oauthAccessToken,
   refreshOAuthAccessToken,
@@ -346,6 +348,8 @@ export function createConnectionsService(deps: {
   brandName: string;
   connectionLock: XactLock;
   isOwnedAgent: (agentId: string) => Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent's Editor List names anyone, read as stored now. A write that makes the Agent act as its owner asks it under the Agent's grant lock, which naming an editor holds too. */
+  agentHasEditors: (agentId: string) => Promise<boolean>;
   resolveKbShare: (
     shareId: string,
     presentedSecret: string | null,
@@ -724,7 +728,7 @@ export function createConnectionsService(deps: {
   ): Promise<void> {
     for (const agentId of agentIds) {
       try {
-        await deps.connectionLock(`agent:connections:${agentId}`, async () => {
+        await deps.connectionLock(agentGrantLockKey(agentId), async () => {
           const grantedConnections =
             await deps.repo.listConnectionsForAgent(agentId);
           await deps.fanOut.apply({
@@ -1798,6 +1802,28 @@ export function createConnectionsService(deps: {
       : null;
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: the one check of every write that makes an Agent act as its owner on this install: refused while the Agent has Agent Editors, since each of them could then act as the owner too. The caller holds the Agent's grant lock, under which naming an editor is checked against the same grants, so the two writes never pass each other. */
+  async function refuseAsOwnerWhileShared(
+    agentId: string,
+    connectionId: string,
+  ): Promise<void> {
+    if (!(await deps.agentHasEditors(agentId))) return;
+    securityLog("warn", "connection.as_owner_refused", {
+      category: "authz-list",
+      actor: deps.grantCheck.principal.id,
+      actorKind: deps.grantCheck.principal.kind,
+      agentId,
+      target: connectionId,
+      decision: "deny",
+      result: "failure",
+      reason: "agent-has-editors",
+    });
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: SHARED_NOT_AS_OWNER,
+    });
+  }
+
   /* UNIT_BOUNDARY_DESCRIPTION: writes one set of an Agent's grants under the caller's `agent:connections:<agentId>` lock, and answers the Connections it granted. It is the part of `applyGrants` that must not take a lock of its own, so a caller that already holds that lock, such as `setGrantChannels`, writes through it rather than nesting. */
   async function writeGrantSet(input: {
     agentId: string;
@@ -1905,6 +1931,12 @@ export function createConnectionsService(deps: {
       return [{ held, scope, derivedKey }];
     });
     if (input.boundary !== null && rescopes.length > 0) throw staleSet();
+    for (const id of toGrant)
+      if (
+        isDamConnection(ownerById.get(id)!.templateId) &&
+        !input.issued.has(id)
+      )
+        await refuseAsOwnerWhileShared(input.agentId, id);
     const given = new Set(toGrant);
     const fanOutInput = {
       agentId: input.agentId,
@@ -2091,20 +2123,18 @@ export function createConnectionsService(deps: {
         issued,
         touched,
       );
-      grantedNew = await deps.connectionLock(
-        `agent:connections:${agentId}`,
-        () =>
-          writeGrantSet({
-            agentId,
-            desiredFrom,
-            scopes,
-            asOwner,
-            issued,
-            touched,
-            starting,
-            channels: opts.channels,
-            boundary,
-          }),
+      grantedNew = await deps.connectionLock(agentGrantLockKey(agentId), () =>
+        writeGrantSet({
+          agentId,
+          desiredFrom,
+          scopes,
+          asOwner,
+          issued,
+          touched,
+          starting,
+          channels: opts.channels,
+          boundary,
+        }),
       );
     } catch (err) {
       await releaseUnnamed(agentId, touched);
@@ -2556,7 +2586,11 @@ export function createConnectionsService(deps: {
       );
       return;
     }
-    await deps.repo.setGrantScope(conn.id, agentId, null, null);
+    await deps.connectionLock(agentGrantLockKey(agentId), async () => {
+      if (isDamConnection(conn.templateId))
+        await refuseAsOwnerWhileShared(agentId, conn.id);
+      await deps.repo.setGrantScope(conn.id, agentId, null, null);
+    });
     await fanOutToAgents(
       conn.id,
       [agentId],
@@ -3488,7 +3522,7 @@ export function createConnectionsService(deps: {
           message: "connection not found",
         });
       }
-      await deps.connectionLock(`agent:connections:${agentId}`, async () => {
+      await deps.connectionLock(agentGrantLockKey(agentId), async () => {
         const granted = await deps.repo.listConnectionsForAgent(agentId);
         if (!granted.some((c) => c.id === connectionId)) {
           throw new TRPCError({
@@ -4329,49 +4363,42 @@ export function createConnectionsService(deps: {
         deps.signedIn,
         input.agentId,
       );
-      await deps.connectionLock(
-        `agent:connections:${input.agentId}`,
-        async () => {
-          const held = (await deps.repo.listAgentGrants(input.agentId)).find(
-            (g) => g.connectionId === conn.id,
-          );
-          if (!held && channels === null) throw notGranted();
-          if (!held) {
-            await writeGrantSet({
-              agentId: input.agentId,
-              desiredFrom: (current) => [...current, conn.id],
-              scopes: new Map(),
-              asOwner: undefined,
-              issued: new Map(),
-              touched: new Set(),
-              starting,
-              channels: new Map([[conn.id, channels!]]),
-              boundary,
-            });
-          }
-          if (
-            !(await deps.repo.setGrantChannels(
-              conn.id,
-              input.agentId,
-              channels,
-            ))
-          )
-            throw notGranted();
-          securityLog("info", "connection.grant_channels_update", {
-            category: "authz-list",
-            actor: deps.ownerId,
-            actorKind: "user",
+      await deps.connectionLock(agentGrantLockKey(input.agentId), async () => {
+        const held = (await deps.repo.listAgentGrants(input.agentId)).find(
+          (g) => g.connectionId === conn.id,
+        );
+        if (!held && channels === null) throw notGranted();
+        if (!held) {
+          await writeGrantSet({
             agentId: input.agentId,
-            target: conn.id,
-            result: "success",
-            detail: {
-              templateId: conn.templateId,
-              from: held?.channels?.length ?? null,
-              to: channels === null ? null : channels.length,
-            },
+            desiredFrom: (current) => [...current, conn.id],
+            scopes: new Map(),
+            asOwner: undefined,
+            issued: new Map(),
+            touched: new Set(),
+            starting,
+            channels: new Map([[conn.id, channels!]]),
+            boundary,
           });
-        },
-      );
+        }
+        if (
+          !(await deps.repo.setGrantChannels(conn.id, input.agentId, channels))
+        )
+          throw notGranted();
+        securityLog("info", "connection.grant_channels_update", {
+          category: "authz-list",
+          actor: deps.ownerId,
+          actorKind: "user",
+          agentId: input.agentId,
+          target: conn.id,
+          result: "success",
+          detail: {
+            templateId: conn.templateId,
+            from: held?.channels?.length ?? null,
+            to: channels === null ? null : channels.length,
+          },
+        });
+      });
     },
 
     async listSlackChannels(input): Promise<SlackChannelChoices> {

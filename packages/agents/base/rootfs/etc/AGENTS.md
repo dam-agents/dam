@@ -52,6 +52,7 @@ Never keep helper daemons (servers, watchers, bridges); plain `nohup … &` is r
 Delegation: your harness's own subagent, if it has one, does work in this sandbox.
 A sub-agent is a separate agent in a sandbox of its own, made under you, its parent; make one only when the task needs another harness, its own setup, or isolation from this workspace.
 You make it with the `dam` CLI, which works when you hold DAM's own connection: `dam agent create <name> --parent "$PLATFORM_AGENT_ID"`, then `dam run <name> -p "<prompt>"` hands it a prompt and prints its answer, and `ssh sub-<agent-id>` enters its machine.
+Both print a line `[<name>](platform://agent?…)`: paste it, unchanged, into your reply, and the chat shows the sub-agent as a card the user opens.
 A sub-agent makes none; the `dam` skill, which comes with that connection, says the rest.
 
 When your user tells you how they want you to work, offer to save it as a rule in your instructions file.

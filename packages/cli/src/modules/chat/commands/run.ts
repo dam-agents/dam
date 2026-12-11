@@ -20,6 +20,7 @@ import {
 import { describeChatError } from "./chat.js";
 import { errorMessage } from "../../shared/error-message.js";
 import { parseSettingFlags } from "../../shared/setting-flags.js";
+import { agentLinkLine } from "../../agent/domain/agent-link.js";
 
 const END_TURN = "end_turn";
 
@@ -198,13 +199,17 @@ export function buildRunCommand(deps: { runService: RunService }): Command {
         }
 
         const outcome = result.value;
+        const link = opts.json
+          ? ""
+          : `${agentLinkLine(outcome.agent, outcome.sessionId)}\n`;
         if (opts.json)
           process.stdout.write(`${JSON.stringify(runJson(outcome))}\n`);
         if (outcome.kind === "async-started") {
           if (!opts.json) process.stdout.write(`${outcome.sessionId}\n`);
           process.stderr.write(
             `run started; poll it with: dam run get ${agentRef} ${outcome.sessionId}\n` +
-              `session: ${outcome.sessionId}\n`,
+              `session: ${outcome.sessionId}\n` +
+              link,
           );
           return;
         }
@@ -212,7 +217,8 @@ export function buildRunCommand(deps: { runService: RunService }): Command {
           process.stderr.write(
             `timed out waiting; the run continues on the agent\n` +
               `check it with: dam run get ${agentRef} ${outcome.sessionId}\n` +
-              `session: ${outcome.sessionId}\n`,
+              `session: ${outcome.sessionId}\n` +
+              link,
           );
           process.exitCode = EXIT_RUN_TIMEOUT;
           return;
@@ -220,7 +226,8 @@ export function buildRunCommand(deps: { runService: RunService }): Command {
         if (!opts.json && !stdoutEndedWithNewline) process.stdout.write("\n");
         process.stderr.write(
           `stopReason: ${outcome.stopReason ?? "unknown"}\n` +
-            `session: ${outcome.sessionId}\n`,
+            `session: ${outcome.sessionId}\n` +
+            link,
         );
         process.exitCode = stopExitCode(outcome.stopReason);
       },

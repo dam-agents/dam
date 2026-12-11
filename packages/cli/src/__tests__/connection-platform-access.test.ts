@@ -1,12 +1,20 @@
-// TEST_OVERVIEW: How one Agent calls the platform, set as the Agent's own scope on its grant of the platform's own connection. With --agent the scope command shows it; --as-itself gives the Agent a key of its own, with which it can read itself and change nothing, and --as-owner gives it its owner's access again. The flags apply to that one connection and one Agent, and what the server stored is what the command reports.
-import { DAM_TEMPLATE_ID, type GrantScope } from "api-server-api";
+// TEST_OVERVIEW: How one Agent calls the platform, set as the Agent's own scope on its grant of the platform's own connection. With --agent the scope command shows it; --as-itself gives the Agent a key of its own, with which it can read itself and change nothing, and --as-owner gives it its owner's access again. The flags apply to that one connection and one Agent, and what the server stored is what the command reports. The server refuses --as-owner on an Agent with Agent Editors, and the command passes its reason on.
+import {
+  DAM_TEMPLATE_ID,
+  SHARED_NOT_AS_OWNER,
+  type GrantScope,
+} from "api-server-api";
 
 const OWN_SCOPE: GrantScope = { kind: "platform", reach: "own" };
 import { describe, expect, it, vi } from "vitest";
 import type { AgentView } from "../modules/agent/domain/agent-view.js";
 import { buildScopeCommand } from "../modules/connection/commands/scope.js";
 import type { AgentGrant } from "../modules/connection/domain/default-account.js";
-import { EXIT_INVALID_INPUT } from "../modules/shared/exit-codes.js";
+import {
+  EXIT_INVALID_INPUT,
+  EXIT_RUNTIME_FAILURE,
+} from "../modules/shared/exit-codes.js";
+import { err } from "../result.js";
 import {
   captureOutput,
   type ConnectionStubs,
@@ -105,6 +113,27 @@ describe("dam connection scope --agent on the platform's own connection", () => 
       scope: null,
     });
     expect(out).toContain("helper acts as you");
+  });
+
+  // TEST_SCENARIO: the Agent has Agent Editors, so the server refuses to make it act as its owner, since each editor could then act as the owner too. The command says why in the server's words, reports nothing as set, and fails.
+  it("passes on the refusal for an agent with editors", async () => {
+    const svc = {
+      ...service([grant(true)]),
+      setGrantScope: vi.fn(async () =>
+        err({
+          kind: "transport" as const,
+          reason: SHARED_NOT_AS_OWNER,
+          serverCode: "PRECONDITION_FAILED",
+        }),
+      ),
+    };
+    const out = await run(
+      scope(svc),
+      ["dam", "--agent", "helper", "--as-owner"],
+      EXIT_RUNTIME_FAILURE,
+    );
+    expect(output.stderr).toBe(`error: ${SHARED_NOT_AS_OWNER}\n`);
+    expect(out).not.toContain("✓ Set");
   });
 
   // TEST_SCENARIO: a script reads the result. The JSON names the kind and carries the access as stored, null when the Agent acts as its owner.

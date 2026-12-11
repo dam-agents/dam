@@ -1,4 +1,14 @@
 import crypto from "node:crypto";
+import {
+  accountOfUser,
+  authorize,
+  callerOfSignIn,
+  rolesOn,
+  type AgentPrincipal,
+  type Authenticated,
+  type EnvironmentResource,
+  type Permission,
+} from "api-server-api";
 import type { EnvironmentRecord } from "./environment.js";
 
 // UNIT_BOUNDARY_DESCRIPTION: the path every Environment address reserves for the hand-off of its session, the steps of a sign-in and its sign-out; the relay never forwards it to the app.
@@ -150,28 +160,100 @@ export function portOf(urlTemplate: string | null): number | null {
 export type AccessDecision =
   { allow: true } | { allow: false; reason: "not-signed-in" | "not-allowed" };
 
-// UNIT_BOUNDARY_DESCRIPTION: the Agent an Agent Key named, as the gate admits it.
+// UNIT_BOUNDARY_DESCRIPTION: the Agent an Agent Key named, and the owner the key was made for, as the gate admits it.
 export interface AgentVisitor {
   agentId: string;
+  ownerSub: string;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a person at an Environment's address, as the access decision is asked about them: who they are, and their email only when their identity provider verified it. */
+export interface GateVisitor {
+  sub: string;
+  email: string | null;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the one permission the gate asks of anyone at an Environment's address. Its own sign-in and an Agent Key are asked nothing else, so neither opens anything on the API. */
+export const OPENS_ENVIRONMENT =
+  "environmentAddresses:read" satisfies Permission;
+
+/* UNIT_BOUNDARY_DESCRIPTION: a person at an address as the access decision reads them: signed in, never a platform operator here, with the email only when it is verified. */
+export function personAtAddress(visitor: GateVisitor): Authenticated {
+  return callerOfSignIn({
+    sub: visitor.sub,
+    email: visitor.email,
+    emailVerified: visitor.email !== null,
+    operator: false,
+  });
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: An Agent at an address as the access decision
+ * reads it: the Agent its Agent Key names, in the account of the owner the
+ * key was made for. The key is asked for nothing but opening Environments, so
+ * it names that one permission, on the Agent as itself; the scopes of the
+ * Agent's API keys play no part at the gate.
+ */
+export function agentAtAddress(agent: AgentVisitor): Authenticated {
+  return {
+    principal: {
+      kind: "agent",
+      id: agent.agentId,
+      account: {
+        kind: "account",
+        id: accountOfUser(agent.ownerSub),
+        owner: agent.ownerSub,
+      },
+    },
+    credential: {
+      kind: "agentKey",
+      id: agent.agentId,
+      scopes: { itself: [OPENS_ENVIRONMENT], subAgents: [] },
+    },
+  };
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: Whether a caller opens an Environment, as the
+ * one access decision answers for `environmentAddresses:read` on it: its
+ * owner, the editors of its Agent and that Agent itself by their roles on the
+ * Agent, and the people and Agents its lists name, who hold `viewer` on it.
+ * An Environment whose Agent no longer exists is no resource, and opens to
+ * nobody.
+ */
+export function opensEnvironment(
+  caller: Authenticated,
+  environment: EnvironmentResource | null,
+): boolean {
+  return (
+    environment !== null &&
+    authorize(caller, OPENS_ENVIRONMENT, environment).allowed
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether an Environment is shared with an Agent: the Agent holds `viewer` on it, from a list that names it, and it is not one of the Agent's own. */
+export function sharedWithAgent(
+  agent: AgentPrincipal,
+  environment: EnvironmentResource,
+): boolean {
+  return (
+    environment.agent.id !== agent.id &&
+    rolesOn(agent, environment).includes("viewer")
+  );
 }
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Whether an Agent, named by its key, may open an
- * Environment: its Owning Agent always, as its owner may; any other Agent
- * only when an Agent list of the Environment or of its Owning Agent names
- * it. Being of the same owner, or the agent of someone on a list, counts for
- * nothing. A key that named no Agent is refused, not sent to sign in, since
- * no sign-in could help.
+ * Environment, by the one access decision. A key that named no Agent is
+ * refused, not sent to sign in, since no sign-in could help.
  */
 export function decideAgentAccess(
-  record: Pick<EnvironmentRecord, "owningAgentId">,
-  memberAgents: readonly string[],
+  environment: EnvironmentResource | null,
   visitor: AgentVisitor | null,
 ): AccessDecision {
   if (!visitor) return { allow: false, reason: "not-allowed" };
-  if (visitor.agentId === record.owningAgentId) return { allow: true };
-  if (memberAgents.includes(visitor.agentId)) return { allow: true };
-  return { allow: false, reason: "not-allowed" };
+  return opensEnvironment(agentAtAddress(visitor), environment)
+    ? { allow: true }
+    : { allow: false, reason: "not-allowed" };
 }
 
 /**
@@ -188,34 +270,25 @@ export function effectiveAccess(
   return [...new Set(lists.flat().map(normalize))];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: a person at an Environment's address, as the access decision is asked about them: who they are, and their email only when their identity provider verified it. */
-export interface GateVisitor {
-  sub: string;
-  email: string | null;
-}
-
 /**
- * UNIT_BOUNDARY_DESCRIPTION: Who may open an Environment: a person whose role
- * on its Owning Agent allows `environments:read`, which the one access
- * decision answers (its owner and the Agent's editors), and anyone whose
- * identity provider verified an email on the members' lists. A session made
- * for another address counts as no session, so a cookie carried to another
- * Environment opens nothing; a session without a verified email matches no
- * list.
+ * UNIT_BOUNDARY_DESCRIPTION: Whether a person with a session at an address
+ * may open its Environment, by the one access decision. A session made for
+ * another address counts as no session, so a cookie carried to another
+ * Environment opens nothing.
  */
-export async function decideAccess(
-  opensByRole: (visitor: GateVisitor) => Promise<boolean>,
-  members: readonly string[],
+export function decideAccess(
+  environment: EnvironmentResource | null,
   session: EnvironmentSession | null,
   address: string,
-): Promise<AccessDecision> {
+): AccessDecision {
   if (!session || session.address !== address)
     return { allow: false, reason: "not-signed-in" };
-  if (await opensByRole({ sub: session.sub, email: session.email }))
-    return { allow: true };
-  const email = session.email?.trim().toLowerCase();
-  if (email && members.includes(email)) return { allow: true };
-  return { allow: false, reason: "not-allowed" };
+  return opensEnvironment(
+    personAtAddress({ sub: session.sub, email: session.email }),
+    environment,
+  )
+    ? { allow: true }
+    : { allow: false, reason: "not-allowed" };
 }
 
 const SAME_ORIGIN_BASE = "https://address.invalid";

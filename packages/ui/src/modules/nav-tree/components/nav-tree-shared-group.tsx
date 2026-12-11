@@ -5,12 +5,14 @@ import type { AgentView } from "../../../types.js";
 import { SidebarAgentActions } from "../../agents/components/sidebar-agent-actions.js";
 import { useAutoWakeOnSidebarOpen } from "../../agents/hooks/use-auto-wake-on-sidebar-open.js";
 import { holds } from "../../agents/lib/agent-permissions.js";
+import { levelScope } from "../../agents/lib/sidebar-order.js";
 import { useStartSession } from "../../sessions/hooks/use-start-session.js";
 import { NavTreeGroupHeader } from "./nav-tree-group-header.js";
 import { NavTreeSharedRows } from "./nav-tree-shared-rows.js";
 
 interface Props {
   agent: AgentView;
+  level: string | null;
   unfolded: boolean;
   onUnfoldChange: (unfolded: boolean) => void;
   stopped: string | null;
@@ -32,6 +34,7 @@ const noReorder = () => {};
  */
 export function NavTreeSharedGroup({
   agent,
+  level,
   unfolded: wanted,
   onUnfoldChange,
   stopped,
@@ -63,6 +66,7 @@ export function NavTreeSharedGroup({
     >
       <NavTreeGroupHeader
         agent={agent}
+        orderScope={levelScope("shared", level)}
         folded={!unfolded}
         hasRows={canUnfold}
         alert={false}

@@ -38,6 +38,7 @@ A GitHub sign-in, a GitHub token, and most connections that sign in through a br
 A GitHub App installation acts as its bot, `<app>[bot]`, and reaches only the repositories it is installed on.
 The connection to this DAM install itself, the one with `templateId` `dam`, acts as the agent itself by default: every agent holds it with a key of its own, which lets it work only on itself and its sub-agents, such as its own schedules, skills, artifacts and Environments, and never change its connections, network rules or any other agent.
 Where the user ran `dam connection scope <that connection> --agent <agent> --as-owner`, that agent runs every `dam` command as the user; the same command without the flag shows which it is.
+Such an agent is never shared: the platform refuses `--as-owner` on an agent with editors, and refuses editors on an agent that acts as the user.
 In `dam connection list <agent> --json`, `check.account` names the account a checked connection acts as; when a connection has no check, ask the user whose account it is.
 
 An agent acts as someone only through a credential it holds or reaches: a connection, a satellite, or a secret left inside it.
@@ -85,6 +86,9 @@ dam satellite list --json
 - `grantedAgentIds` in `dam satellite list` names the agents that reach each satellite.
 
 When anyone besides the user steers the agent, or will after the change, also [check what the agent's instructions say](#check-what-the-agents-instructions-say).
+
+A parent can use everything its sub-agents hold, their connections and network rules included.
+So before you grant a sub-agent anything its parent does not hold, check the parent and who steers it, and tell the user they can use it too.
 
 `dam channel slack connect`, `dam connection grant`, `dam satellite grant` and `dam agent create --kit` also print a `warning:` on stderr when the change lets anyone besides the user use a connection or satellite, in every output mode: pass it on.
 

@@ -343,6 +343,7 @@ function makeService(
   const github = makeGitHub();
   const fannedOut: string[] = [];
   const svc = createConnectionsService({
+    agentHasEditors: async () => false,
     signedIn: true,
     parentOf: noConnectionsParent,
     mcpToolLister: fakeMcpToolLister(),

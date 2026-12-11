@@ -24,6 +24,10 @@ import {
 import { ViewerListEditor } from "../../artifacts/components/viewer-list-editor.js";
 import { sameViewers } from "../../artifacts/lib/viewer-allowlist.js";
 import { useAgentManagement } from "../hooks/use-agent-management.js";
+import {
+  ActsAsYouEditorsNotice,
+  RemovedEditorsNote,
+} from "./owner-editors-notes.js";
 
 type EditorAccess = Extract<AgentAccess, { role: "editor" }>;
 
@@ -48,6 +52,7 @@ export function PeopleSection({ agent }: { agent: AgentView }) {
     .exhaustive();
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the owner's ladder. While the agent acts as them on the platform, the Editors row says why it has no Agent Editors and offers no way to add one; an editor still listed, which only a write from before could leave, can be taken off. */
 function OwnerPeople({
   agent,
   editors,
@@ -56,10 +61,12 @@ function OwnerPeople({
   editors: string[];
 }) {
   const ownEmail = signedInEmail();
+  const dam = useHoldsDamConnection(agent);
+  const actsAsYou = dam === "held";
   const rows = peopleLadder(
     {
       viewer: "owner",
-      dam: useHoldsDamConnection(agent),
+      dam,
       actingConnections: useActingConnectionNames(agent.id) ?? [],
     },
     getBrand().name,
@@ -73,7 +80,19 @@ function OwnerPeople({
             {ownEmail ? `you (${ownEmail})` : "you"}
           </p>
         ),
-        editors: <EditorListForm agentId={agent.id} saved={editors} />,
+        editors: (
+          <>
+            {actsAsYou && <ActsAsYouEditorsNotice />}
+            {(!actsAsYou || editors.length > 0) && (
+              <EditorListForm
+                agentId={agent.id}
+                saved={editors}
+                adding={!actsAsYou}
+              />
+            )}
+            <RemovedEditorsNote agentId={agent.id} />
+          </>
+        ),
       }}
     />
   );
@@ -132,13 +151,15 @@ function Ladder({
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the Editor List as saved, the owner's edits to it, and their Save. An email typed but not yet added keeps Save off, so the owner never saves a list without the person they meant to add.
+// UNIT_BOUNDARY_DESCRIPTION: the Editor List as saved, the owner's edits to it, and their Save. An email typed but not yet added keeps Save off, so the owner never saves a list without the person they meant to add. Without `adding`, the owner can only take people off.
 function EditorListForm({
   agentId,
   saved,
+  adding,
 }: {
   agentId: string;
   saved: string[];
+  adding: boolean;
 }) {
   const save = useSetAgentEditors();
   const [edited, setEdited] = useState<string[] | null>(null);
@@ -155,6 +176,7 @@ function EditorListForm({
         draft={draft}
         onDraftChange={setDraft}
         inputLabel="Editor email address"
+        adding={adding}
         {...(emails.length === 0 && {
           caption:
             "Only you can change this agent. Add people to let them help.",
