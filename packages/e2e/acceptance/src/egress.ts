@@ -5,7 +5,7 @@ import type { EgressRequest } from "./drivers/driver.js";
 export function requestOf(text: string): EgressRequest {
   const [method, target] = text.split(/\s+/, 2);
   const url = new URL(
-    target!.startsWith("http") ? target! : `https://${target!}`,
+    /^https?:\/\//.test(target!) ? target! : `https://${target!}`,
   );
   return {
     method: method!,
