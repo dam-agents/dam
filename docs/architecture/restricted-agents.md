@@ -46,8 +46,7 @@ The egress gate ([credential gateway](credential-gateway.md)) answers a Restrict
 - The platform's own rule allows the Agent's Environments, until the owner removes it.
 - A host inside the organization is allowed, on the default port of its scheme.
 
-Any other host is outside, and the gate refuses the request at once, with a body that says why.
-The request never waits for the owner.
+Any other host is outside: the request is refused, or waits for the owner with its content, as described below.
 An allow rule in the store is never read, whichever path wrote it.
 The platform's own services pass as they do for every Agent.
 
@@ -61,6 +60,21 @@ So a sub-agent or an Environment with rules of its own reaches no more than the 
 
 A Restricted Agent is made with no trusted public hosts.
 Its network settings show the inside hosts and offer only a deny rule.
+
+### A person approves one outside request
+
+A request to an outside host that the gateway decrypted and sent whole waits for the owner, like any held request.
+The approval carries the method, the address, every header the agent sent and the whole body.
+The owner answers allow once or deny, and nothing else is offered.
+The answer covers that request only: the approval is filed under a digest of all the request carries, so a request that differs in one byte waits on its own.
+The same request sent again while the first waits joins it.
+The content is kept only while the approval waits, and it is never logged.
+
+A request whose body is over 64 KiB cannot be shown whole, so the check refuses it at once and says so.
+A request the gateway did not decrypt is refused the same way.
+A request nobody can answer, such as one of a scheduled run, is refused as an ordinary Agent's is.
+
+Each web search of a Restricted Agent waits for the owner with its query, since web search control is always on and a rule that allows searches is never written.
 
 ### Certificates for its gateway
 
@@ -107,7 +121,8 @@ A person's choice of a Restricted Agent in the create menu is recorded as the sa
 - The mark of an Agent never changes.
 - No API call widens the network of a Restricted Agent, whoever makes it.
 - A stored allow rule never opens a host for a Restricted Agent, unless a Connection of the Agent or the platform gives it.
-- A Restricted Agent's request to a host outside the organization is refused and never waits.
+- A Restricted Agent's request to a host outside the organization is sent only after its owner allowed that one request, having been shown all of it.
+- The content of a held request is dropped when the approval is answered or expires.
 - The api-server signs a gateway certificate only for a Restricted Agent's gateway, and never for a name of the cluster's own.
 - No request of a Restricted Agent leaves its gateway undecrypted.
 - A Restricted Agent is never served by its owner's shared gateway.
@@ -116,11 +131,9 @@ A person's choice of a Restricted Agent in the create menu is recorded as the sa
 
 ## Known limits
 
-- No person can approve one request to an outside host yet: every such request is refused.
 - Software that pins a server's certificate, or ignores the sandbox's trusted roots, cannot connect through a Restricted Agent's gateway.
 - A sub-agent of a Restricted Agent keeps a pass-through gateway: its outside requests are refused by server name, with a failed handshake and no reason.
 - A model provider's host is reached only through a Connection, since the trusted public hosts are not given.
-- An approval card of the web UI still offers a remembered answer, which the decision refuses.
 - The mark does not pass to the Agents, schedules or Apps a Restricted Agent starts; only its network constraint does.
 - A Restricted Agent made before this constraint keeps its stored trusted rules, which are no longer read.
 

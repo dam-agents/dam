@@ -161,6 +161,7 @@ export async function startExtAuthzGrpcApp(
             ? { sessionId: spend?.sessionId ?? null }
             : undefined,
           body: httpReq ? gatewayBodyOf(httpReq) : undefined,
+          headers: httpReq?.headers,
           connectionId:
             httpReq?.headers[CONNECTION_EGRESS_ADDRESS_HEADER] ?? null,
           tlsHost: sni ? stripPort(sni) : null,

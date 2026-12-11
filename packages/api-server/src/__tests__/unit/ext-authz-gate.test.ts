@@ -1139,7 +1139,7 @@ describe("ext-authz gate", () => {
       expect(body).toContain("api.anthropic.com");
     });
 
-    // TEST_SCENARIO: a Restricted Agent's request to a host outside its organization is refused at once and never waits for its owner, with a body that says the agent is restricted and that nobody can allow the host, so the agent does not ask for an approval that cannot come.
+    // TEST_SCENARIO: a Restricted Agent's request to a host outside its organization that the gateway did not decrypt carries nothing its owner could read, so it is refused at once and never waits, with a body that says why.
     it("refuses a Restricted Agent's outside host with a body that says why", async () => {
       const gate = gateWith(
         async () => ({
@@ -1160,6 +1160,100 @@ describe("ext-authz gate", () => {
       const body = typeof decision === "object" ? decision.response.body : "";
       expect(body).toContain("this agent is restricted");
       expect(body).toContain("api.anthropic.com is outside its organization");
+      expect(body).toContain("could not be read");
+    });
+  });
+
+  describe("a Restricted Agent's request to a host outside its organization", () => {
+    const outside = async () => ({
+      verdict: "deny" as const,
+      rule: { host: "pastebin.com", method: "*", pathPattern: "*" },
+      outside: true as const,
+    });
+    const gateOver = (repo: ReturnType<typeof makeFakeRepo>) =>
+      createExtAuthzGate({
+        toolAccess: noToolAccessLimit,
+        toolCallLabels: noToolCallLabels,
+        repo: repo.repo,
+        bus: makeFakeBus().bus,
+        cardReach: unlinkedReach,
+        attendance: withTurnKinds(attended),
+        identityResolver,
+        ruleMatcher: { match: outside },
+        providerScopes: noProviderScopes,
+        holdSeconds: 30,
+        spend: noSpend,
+        questions: noQuestions,
+        platformAllowedAuthorities: [],
+      });
+    const post = (text: string, note = "hello") => ({
+      agentId: "inst-1",
+      host: "pastebin.com",
+      port: 443,
+      tls: true,
+      method: "POST",
+      path: "/api",
+      tlsHost: "pastebin.com",
+      headers: {
+        ":authority": "pastebin.com",
+        "x-request-id": "r-1",
+        "X-Note": note,
+      },
+      body: {
+        sent: true as const,
+        partial: false,
+        bytes: new TextEncoder().encode(text),
+      },
+    });
+
+    // TEST_SCENARIO: the owner approves such a request by reading it, so a request the gateway decrypted waits with every header the agent sent and its whole body, under a key of all of it. The headers the gateway added are left out. A second request that differs in one header or one byte of the body is another request and waits on its own, so an answer never covers content its owner did not read.
+    it("waits with what it carries, and a different request waits on its own", async () => {
+      const repo = makeFakeRepo();
+      const gate = gateOver(repo);
+
+      void gate.gateRequest(post("name=Ada"));
+      await flushMicrotasks();
+      void gate.gateRequest(post("name=Ada"));
+      await flushMicrotasks();
+
+      expect(repo.inserts).toBe(1);
+      const payload = repo.rows[0].payload;
+      expect(payload).toMatchObject({
+        kind: "ext_authz",
+        host: "pastebin.com",
+        method: "POST",
+        path: "/api",
+        content: {
+          headers: [["x-note", "hello"]],
+          body: { text: "name=Ada" },
+          bodyBytes: 8,
+        },
+      });
+      expect(
+        payload.kind === "ext_authz" ? payload.contentKey : undefined,
+      ).toMatch(/^[0-9a-f]{64}$/);
+
+      void gate.gateRequest(post("name=Bob"));
+      await flushMicrotasks();
+      void gate.gateRequest(post("name=Ada", "other"));
+      await flushMicrotasks();
+      expect(repo.inserts).toBe(3);
+    });
+
+    // TEST_SCENARIO: a body the gateway sent in part cannot be shown whole, and an answer to it would cover bytes nobody read, so the request is refused at once with a body that says so and nothing waits.
+    it("refuses a request whose body cannot be shown whole", async () => {
+      const repo = makeFakeRepo();
+      const request = post("x".repeat(100));
+      const decision = await gateOver(repo).gateRequest({
+        ...request,
+        body: { ...request.body, partial: true },
+      });
+
+      expect(decision).toMatchObject({ verdict: "refuse", basis: "outside" });
+      expect(
+        typeof decision === "object" ? decision.response.body : "",
+      ).toContain("cannot be shown whole");
+      expect(repo.inserts).toBe(0);
     });
   });
 

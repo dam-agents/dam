@@ -30,6 +30,17 @@ interface ExtAuthzPayload {
   viaAgentId?: string;
   viaEnvironment?: string;
   refusedIn?: RefusedIn;
+  // UNIT_BOUNDARY_DESCRIPTION: set on a request of a Restricted Agent to a host outside its organization: a digest of the whole request, so an answer covers that request and no other, and only one answer at a time can be given: allow once or deny.
+  contentKey?: string;
+  // UNIT_BOUNDARY_DESCRIPTION: what such a request carries, for the owner to read before answering. Kept only while the approval waits.
+  content?: EgressRequestContent;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the headers and the body of a held request, as the agent sent them. A body that is not text is carried as base64.
+export interface EgressRequestContent {
+  headers: [name: string, value: string][];
+  body: { text: string } | { base64: string } | null;
+  bodyBytes: number;
 }
 
 export type AcpPermissionOptionKind =

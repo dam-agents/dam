@@ -1,0 +1,61 @@
+import { createHash } from "node:crypto";
+import type { EgressRequestContent } from "api-server-api";
+import type { GatewayBody } from "./check-body.js";
+
+const decoder = new TextDecoder("utf-8", { fatal: true });
+
+/* UNIT_BOUNDARY_DESCRIPTION: the headers the gateway adds on the way to the check, which the agent did not send and the upstream does not get from the agent. */
+const GATEWAY_HEADER = /^(:|x-envoy-|x-forwarded-proto$|x-request-id$)/;
+
+export type ShownRequest =
+  | { kind: "whole"; key: string; content: EgressRequestContent }
+  | { kind: "too-large" }
+  | { kind: "unseen" };
+
+// UNIT_BOUNDARY_DESCRIPTION: a request as its owner is shown it before answering, or why it cannot be shown. `whole` carries every header the agent sent and the whole body, with a key that is a digest of all of it and of the method and address, so two requests share a key only when they are the same request. `too-large` is a request whose body the gateway sent in part, or declared and did not send: an answer to it would cover bytes nobody read. `unseen` is a request the gateway did not decrypt, of which only the host is known.
+export function shownRequestOf(input: {
+  method: string;
+  host: string;
+  port: number;
+  path: string;
+  headers: Readonly<Record<string, string>> | undefined;
+  body: GatewayBody | undefined;
+}): ShownRequest {
+  if (!input.headers || input.method === "*" || input.method === "CONNECT")
+    return { kind: "unseen" };
+  if (input.body?.sent === false && input.body.declared)
+    return { kind: "too-large" };
+  if (input.body?.sent && input.body.partial) return { kind: "too-large" };
+  const bytes = input.body?.sent ? input.body.bytes : new Uint8Array();
+  const headers = Object.entries(input.headers)
+    .filter(([name]) => !GATEWAY_HEADER.test(name.toLowerCase()))
+    .map(([name, value]): [string, string] => [name.toLowerCase(), value])
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const key = createHash("sha256")
+    .update(
+      JSON.stringify([
+        input.method,
+        input.host,
+        input.port,
+        input.path,
+        headers,
+      ]),
+    )
+    .update("\0")
+    .update(bytes)
+    .digest("hex");
+  return {
+    kind: "whole",
+    key,
+    content: { headers, body: bodyOf(bytes), bodyBytes: bytes.length },
+  };
+}
+
+function bodyOf(bytes: Uint8Array): EgressRequestContent["body"] {
+  if (bytes.length === 0) return null;
+  try {
+    return { text: decoder.decode(bytes) };
+  } catch {
+    return { base64: Buffer.from(bytes).toString("base64") };
+  }
+}
