@@ -107,7 +107,7 @@ describe("a sub-agent's General page", () => {
       }),
     );
     expect(shown).toBe(
-      "This agent is a sub-agent of builder. Its parent can run work in it, enter its terminal, give it connections the parent holds, copy the parent's network hosts to it, and delete it. It is deleted when its parent is deleted.",
+      "This agent is a sub-agent of builder. Its parent can run work in it, enter its terminal, give it connections the parent holds, copy the parent's network hosts to it, and delete it. It is deleted when its parent is deleted. Its parent can use everything this agent can reach, its connections and network rules included, and so can anyone who can steer its parent.",
     );
     expect(shown).not.toMatch(/expire/i);
   });
@@ -134,10 +134,10 @@ describe("a sub-agent's General page", () => {
     ).toMatch(/^This agent is a sub-agent of another agent\. /);
   });
 
-  // TEST_SCENARIO: an Agent with no parent shows nothing.
+  // TEST_SCENARIO: an Agent with no parent and no sub-agents shows nothing.
   it("shows nothing on an Agent with no parent", () => {
     expect(
-      text(createElement(SubAgentParentNotice, { agent: agent("builder") })),
+      text(createElement(SubAgentParentNotice, { agent: agent("scratch") })),
     ).toBe("");
   });
 });

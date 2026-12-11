@@ -26,6 +26,7 @@ import { Select } from "@/components/ui/select";
 import { getUser } from "../../../auth.js";
 import { useStore } from "../../../store.js";
 import { SubAgentCopyNotice } from "../../agents/components/sub-agent-copy-notice.js";
+import { SubAgentReachNotice } from "../../agents/components/sub-agent-parent-notice.js";
 import { useAgentPageConnections } from "../../connections/api/queries.js";
 import type { SectionHeaderSlot } from "../../sandboxes/components/sandbox-home-header.js";
 import { useGuardedClose } from "../../sandboxes/hooks/use-guarded-close.js";
@@ -115,6 +116,11 @@ export function AgentEgressEditor({
     <>
       {header()}
       <SubAgentCopyNotice
+        agentId={agentId}
+        section="network"
+        className="mb-4"
+      />
+      <SubAgentReachNotice
         agentId={agentId}
         section="network"
         className="mb-4"

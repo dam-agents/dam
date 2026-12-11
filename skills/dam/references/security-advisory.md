@@ -86,6 +86,9 @@ dam satellite list --json
 
 When anyone besides the user steers the agent, or will after the change, also [check what the agent's instructions say](#check-what-the-agents-instructions-say).
 
+A parent can use everything its sub-agents hold, their connections and network rules included.
+So before you grant a sub-agent anything its parent does not hold, check the parent and who steers it, and tell the user they can use it too.
+
 `dam channel slack connect`, `dam connection grant`, `dam satellite grant` and `dam agent create --kit` also print a `warning:` on stderr when the change lets anyone besides the user use a connection or satellite, in every output mode: pass it on.
 
 When the set-up is yours to choose, choose the safer one from the table below.

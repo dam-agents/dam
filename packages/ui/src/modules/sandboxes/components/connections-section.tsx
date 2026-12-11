@@ -4,6 +4,7 @@ import { getBrand } from "../../../brand.js";
 import { useStore } from "../../../store.js";
 import { useAgent } from "../../agents/api/queries.js";
 import { OwnerOnlyNotice } from "../../agents/components/owner-only-notice.js";
+import { SubAgentReachNotice } from "../../agents/components/sub-agent-parent-notice.js";
 import { ownerName } from "../../agents/lib/agent-permissions.js";
 import { useSetPreferredConnection } from "../../connections/api/mutations.js";
 import { ConnectionAudienceNotice } from "../../connections/components/connection-audience-notice.js";
@@ -67,6 +68,11 @@ export function ConnectionsSection({
   return (
     <>
       {header()}
+      <SubAgentReachNotice
+        agentId={agentId}
+        section="connections"
+        className="mb-6"
+      />
       {access && !managesConnections && (
         <OwnerOnlyNotice
           title="Only the owner changes connections."
