@@ -59,7 +59,11 @@ def test_onboarding_writes_the_rules_to_dam(dam):
     run(dam, store, state)
 
     listed, get, put, reread = dam.requests
-    assert (listed["method"], listed["path"], listed["auth"]) == ("GET", "/internal/sentry/agents", f"Bearer {TOKEN}")
+    assert (listed["method"], listed["path"], listed["auth"]) == (
+        "GET",
+        "/internal/sentry/agents?include=sentry-off",
+        f"Bearer {TOKEN}",
+    )
     assert (reread["method"], reread["path"]) == ("GET", get["path"]), "what the platform holds after the write is read"
     assert (get["method"], get["path"], get["auth"]) == (
         "GET",
@@ -352,6 +356,29 @@ def test_the_listing_gives_the_details_of_an_agent_with_sentry_on_only(dam):
     ]
 
 
+def test_an_api_server_older_than_the_flag_lists_the_agents_with_sentry_on_as_before(dam, caplog):
+    """An api-server from before ``include=sentry-off`` ignores the flag and lists only the Agents
+    with Sentry on, with no ``sentry`` key. The onboarder takes each as Sentry on, as it did
+    before: it onboards them, and an Agent missing from the list is dropped as deleted."""
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    dam.ignores_include = True
+    dam.connections["agent-w"] = [github()]
+    dam.connections["agent-x"] = [github()]
+    dam.holding(cr("agent-w", sentry=True), cr("agent-x", sentry=True), cr("agent-off", sentry=False))
+    assert SentryAgents(SentryApi(dam.url, TOKEN)).agents() == [
+        {"metadata": {"name": "agent-w"}, "spec": {"name": "agent-w", "description": WORKBENCH, "sentry": True}},
+        {"metadata": {"name": "agent-x"}, "spec": {"name": "agent-x", "description": WORKBENCH, "sentry": True}},
+    ]
+    store, state = FakeState(), {}
+    run(dam, store, state)
+    assert {a: e["status"] for a, e in state.items()} == {"agent-w": "decided", "agent-x": "decided"}
+    dam.agents = [cr("agent-w", sentry=True), cr("agent-x", sentry=False)]
+    run(dam, store, state)
+    assert set(state) == {"agent-w"}
+    dropped = [json.loads(r.getMessage()) for r in caplog.records if '"dropped"' in r.getMessage()]
+    assert {d["agent"]: d["reason"] for d in dropped} == {"agent-x": "deleted"}
+
+
 def test_the_fingerprint_of_an_agent_with_sentry_on_is_the_one_it_had_before_agents_with_sentry_off_were_listed(dam):
     """Listing Agents with Sentry off changes no fingerprint of an Agent with Sentry on, so the
     change onboards no Agent again. The value is the fingerprint before that change; only a change
@@ -426,7 +453,7 @@ def test_an_agent_onboarded_from_its_resource_is_not_onboarded_again_from_the_ap
         "item-with-a-number-id",
         "item-with-an-empty-id",
         "item-not-an-object",
-        "item-without-sentry",
+        "items-with-and-without-sentry",
         "item-with-a-string-sentry",
         "sentry-on-without-a-name",
         "sentry-on-with-a-number-description",
@@ -452,7 +479,12 @@ def test_a_list_of_agents_it_cannot_read_fails_the_step_and_drops_no_agent(dam, 
         "item-with-a-number-id": {"agents": [{"id": 7}]},
         "item-with-an-empty-id": {"agents": [{"id": ""}]},
         "item-not-an-object": {"agents": ["agent-w"]},
-        "item-without-sentry": {"agents": [{"id": "agent-w", "name": "agent-w", "description": WORKBENCH}]},
+        "items-with-and-without-sentry": {
+            "agents": [
+                {"id": "agent-w", "name": "agent-w", "description": WORKBENCH},
+                {"id": "agent-off", "sentry": False},
+            ]
+        },
         "item-with-a-string-sentry": {
             "agents": [{"id": "agent-w", "name": "agent-w", "description": WORKBENCH, "sentry": "true"}]
         },

@@ -81,13 +81,15 @@ class _Served:
 class FakeApi(_Served):
     """the internal Sentry API: answers from ``agents`` and ``connections`` and records every request.
     ``agents`` are the Agent resources the install holds (``cr``); ``GET /internal/sentry/agents``
-    answers those with Sentry on, as the api-server does. ``agents_status`` answers that GET with an
-    error, ``agents_body`` with a body of its own."""
+    answers them as the api-server does (``listed_agents``); ``ignores_include`` answers as an
+    api-server older than the ``include=sentry-off`` flag. ``agents_status`` answers that GET with
+    an error, ``agents_body`` with a body of its own."""
 
     def __init__(self) -> None:
         self.agents: list[dict] = []
         self.agents_status = 200
         self.agents_body: object = None
+        self.ignores_include = False
         self.connections: dict[str, list[dict]] = {}
         self.requests: list[dict] = []
         self.get_status = 200
@@ -122,12 +124,13 @@ class FakeApi(_Served):
                 self._record()
                 if not self._authorized():
                     return
-                if self.path == "/internal/sentry/agents":
+                path, _, query = self.path.partition("?")
+                if path == "/internal/sentry/agents":
                     if fake.agents_status != 200:
                         return _answer(self, fake.agents_status, {"error": "internal", "message": "store down"})
                     if fake.agents_body is not None:
                         return _answer(self, 200, fake.agents_body)
-                    return _answer(self, 200, {"agents": fake.listed_agents()})
+                    return _answer(self, 200, {"agents": fake.listed_agents(query)})
                 if self.path == "/internal/sentry/company-policy":
                     return _answer(self, 200, fake.policy)
                 m = re.fullmatch(r"/internal/sentry/agents/([^/]+)/policy", self.path)
@@ -199,23 +202,29 @@ class FakeApi(_Served):
         self.agents = list(crs)
         return self
 
-    def listed_agents(self) -> list[dict]:
-        """Every Agent, as the api-server lists them: the details only of those with Sentry on."""
-        return [
-            {
-                "id": a["metadata"]["name"],
-                "name": a["spec"].get("name") or a["metadata"]["name"],
-                "description": a["spec"].get("description") or "",
-                "sentry": True,
-            }
-            if a.get("spec", {}).get("sentry") is True
-            else {"id": a["metadata"]["name"], "sentry": False}
-            for a in self.agents
-        ]
+    def listed_agents(self, query: str = "") -> list[dict]:
+        """The Agents as the api-server lists them. With ``include=sentry-off``, every Agent, the
+        details only of those with Sentry on; without it, or from an api-server older than the
+        flag (``ignores_include``), only the Agents with Sentry on. The older one sends no
+        ``sentry`` key."""
+        include_off = query == "include=sentry-off" and not self.ignores_include
+        listed = []
+        for a in self.agents:
+            agent_id = a["metadata"]["name"]
+            if a.get("spec", {}).get("sentry") is True:
+                item = {
+                    "id": agent_id,
+                    "name": a["spec"].get("name") or agent_id,
+                    "description": a["spec"].get("description") or "",
+                }
+                listed.append(item if self.ignores_include else {**item, "sentry": True})
+            elif include_off:
+                listed.append({"id": agent_id, "sentry": False})
+        return listed
 
     def agent_requests(self) -> list[dict]:
         """The requests other than the list of Agents each loop starts with."""
-        return [r for r in self.requests if r["path"] != "/internal/sentry/agents"]
+        return [r for r in self.requests if r["path"].partition("?")[0] != "/internal/sentry/agents"]
 
     def agent_policy(self, agent_id: str) -> dict:
         return self.agent_policies.get(agent_id) or {"text": "", "version": 0, "rulesVersion": None, "rules": []}

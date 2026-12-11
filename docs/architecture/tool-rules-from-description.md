@@ -40,10 +40,12 @@ A group's shows beside its Default, and a rule from the description or copied fr
 The onboarding writes through an API of the api-server's own, `/internal/sentry`.
 It is served on a port of its own (Helm `apiServer.sentry.port`) that the api-server's Service publishes and no ingress routes to, so it is reachable in the cluster only.
 Every request carries the install's service token as a bearer, or is refused with 401.
-`GET /internal/sentry/agents` answers `{ agents }`, every Agent.
+`GET /internal/sentry/agents?include=sentry-off` answers `{ agents }`, every Agent.
 An Agent with Sentry on is `{ id, name, description, sentry: true }`: the name is the id when the Agent has none, and the description is as stored (the onboarder trims it).
 An Agent with Sentry off is only `{ id, sentry: false }`, so Sentry sees none of its details.
 The onboarder then logs it as turned off rather than deleted.
+Without the flag the answer lists only the Agents with Sentry on, which is what an onboarder from before the flag reads.
+An api-server from before the flag ignores it and sends no `sentry` key, so the onboarder takes every item as Sentry on.
 It reads them from the Agent store in charge, and a store it cannot read fails the request rather than answering an empty list.
 `GET /internal/sentry/agents/{agentId}/tool-rules` answers `{ agentId, connections }`, one entry per MCP Connection the Agent holds: `{ connection, name, template, host, tools, operations, rules }`.
 `tools` is null until the server's list was read, else one entry per tool, `{ name, readOnly, description? }`, with the description the server gives.

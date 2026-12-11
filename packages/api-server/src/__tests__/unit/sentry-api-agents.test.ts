@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the in-cluster Sentry API's list of Agents, over HTTP. `GET /internal/sentry/agents` answers every Agent: one with Sentry on with its id, its name (its id when it has none), its description as stored (the onboarder trims it, as it did the custom resource's) and `sentry: true`, and one with Sentry off with only its id and `sentry: false`, so Sentry sees no detail of an Agent it does not govern and its onboarding tells an Agent turned off from one deleted, and so Sentry's onboarding learns about Agents from the store `agentStore.authority` puts in charge and not from the Kubernetes API. The answer is the same whether the Agents are read from their custom resources (`crd`) or from the control rows they were copied into (`postgres`, `contract`), so a switch onboards no Agent again. A store that cannot be read fails the request and is never answered as an empty list; every request without the install's service token is refused.
+// TEST_OVERVIEW: the in-cluster Sentry API's list of Agents, over HTTP. `GET /internal/sentry/agents?include=sentry-off` answers every Agent: one with Sentry on with its id, its name (its id when it has none), its description as stored (the onboarder trims it, as it did the custom resource's) and `sentry: true`, and one with Sentry off with only its id and `sentry: false`, so Sentry sees no detail of an Agent it does not govern and its onboarding tells an Agent turned off from one deleted. Without the flag it answers only the Agents with Sentry on, which is what an onboarder from before the flag reads. And so Sentry's onboarding learns about Agents from the store `agentStore.authority` puts in charge and not from the Kubernetes API. The answer is the same whether the Agents are read from their custom resources (`crd`) or from the control rows they were copied into (`postgres`, `contract`), so a switch onboards no Agent again. A store that cannot be read fails the request and is never answered as an empty list; every request without the install's service token is refused.
 import { describe, expect, it } from "vitest";
 import { createSentryApi } from "../../apps/sentry-api/app.js";
 import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
@@ -100,8 +100,8 @@ function world(list: () => Promise<ReturnType<typeof fromResources>>) {
     companyPolicy: { read: reject, write: reject },
     agentPolicy: { read: reject, write: reject },
   });
-  return (token: string | null = TOKEN) =>
-    app.request("/internal/sentry/agents", {
+  return (token: string | null = TOKEN, query = "?include=sentry-off") =>
+    app.request(`/internal/sentry/agents${query}`, {
       headers: token !== null ? { authorization: `Bearer ${token}` } : {},
     });
 }
@@ -128,6 +128,17 @@ describe("the Sentry API's list of Agents", () => {
     const body = await (await world(async () => fromResources())()).text();
     for (const detail of ['"Off"', '"Unset"', '"x"', '"y"'])
       expect(body).not.toContain(detail);
+  });
+
+  // TEST_SCENARIO: an onboarder from before `include=sentry-off` asks without it, and takes every Agent it is given as Sentry on. Without the flag the answer is the list it read before: only the Agents with Sentry on, each with its id, name and description. The extra `sentry: true` is a key that onboarder does not read.
+  it("lists only the Agents with Sentry on without the flag", async () => {
+    for (const query of ["", "?include=other"]) {
+      const answer = await world(async () => fromResources())(TOKEN, query);
+      expect(answer.status).toBe(200);
+      expect(await answer.json()).toEqual({
+        agents: LISTED_AGENTS.filter((agent) => agent.sentry),
+      });
+    }
   });
 
   // TEST_SCENARIO: under `postgres` and `contract` the Agents come from the control rows they were copied into; a row's id is its resource's name, so the answer is the same as from the resources and a switch onboards no Agent again.

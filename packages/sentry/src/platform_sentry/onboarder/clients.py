@@ -90,25 +90,34 @@ class SentryApi(JsonApi):
         """Every Agent, as the platform's Agent store holds it, whichever store
         ``agentStore.authority`` puts in charge: ``{id, name, description, sentry: true}`` for an
         Agent with Sentry on, and only ``{id, sentry: false}`` for one with Sentry off, whose
-        details Sentry never sees. Raises ``MalformedAnswer`` for a body with no ``agents`` list,
-        an item without a string id or a boolean ``sentry``, or an Agent with Sentry on whose name
-        or description is not a string, and ``ApiError`` or the transport error when it is not
-        answered with a 2xx: never an empty list for an answer it could not read."""
+        details Sentry never sees. It asks with ``include=sentry-off``. An api-server from before
+        that flag ignores it and lists only the Agents with Sentry on, with no ``sentry`` key: when
+        no item has the key, every item is taken as Sentry on, as the onboarder did before.
+        Raises ``MalformedAnswer`` for a body with no ``agents`` list, an item without a string
+        id, a ``sentry`` that is not a boolean, an answer where some items have ``sentry`` and
+        some do not, or an Agent with Sentry on whose name or description is not a string, and
+        ``ApiError`` or the transport error when it is not answered with a 2xx: never an empty
+        list for an answer it could not read."""
         path = "/internal/sentry/agents"
-        answer = self._call("GET", path)
+        answer = self._call("GET", f"{path}?include=sentry-off")
         items = answer.get("agents") if isinstance(answer, dict) else None
         if not isinstance(items, list):
             raise MalformedAnswer("GET", path, "the answer has no agents list")
         for i, item in enumerate(items):
             if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]:
                 raise MalformedAnswer("GET", path, f"agent {i} has no string id")
-            if not isinstance(item.get("sentry"), bool):
+        flagged = [("sentry" in item) for item in items]
+        if any(flagged) and not all(flagged):
+            raise MalformedAnswer("GET", path, "some agents have a sentry flag and some do not")
+        listed = [item if "sentry" in item else {**item, "sentry": True} for item in items]
+        for item in listed:
+            if not isinstance(item["sentry"], bool):
                 raise MalformedAnswer("GET", path, f"agent {item['id']}'s sentry is not a boolean")
             if item["sentry"]:
                 for key in ("name", "description"):
                     if not isinstance(item.get(key), str):
                         raise MalformedAnswer("GET", path, f"agent {item['id']}'s {key} is not a string")
-        return items
+        return listed
 
     def connections(self, agent_id: str) -> list[dict]:
         """The agent's MCP Connections, each with its host, the tools the platform read from the
