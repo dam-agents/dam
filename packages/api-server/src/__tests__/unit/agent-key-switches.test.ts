@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the switches an owner grants an Agent's own platform key (#7425, ADR-143): the switches stay inside the `agent` and `parentAgent` roles and cover every change those roles allow; the grant stores one list of switch ids and a new grant gets them all; the key holds every read of its roles and the permissions of the granted switches, nothing else; the access decision refuses what a switch not granted would allow; and the migration gives every key and grant of this release every switch.
+// TEST_OVERVIEW: the switches an owner grants an Agent's own platform key (#7425, ADR-143): the switches stay inside the `agent` and `parentAgent` roles and cover every change those roles allow; the grant stores one list of switch ids and a new grant gets them all; the key holds every read of its roles and the permissions of the granted switches, nothing else; the access decision refuses what a switch not granted would allow; and the migrations together give every key and grant that existed before switches every switch there is now.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -58,9 +58,9 @@ const allBut = (...ids: string[]) =>
   ALL_KEY_SWITCH_IDS.filter((id) => !ids.includes(id));
 
 describe("the switches on an agent's key", () => {
-  // TEST_SCENARIO: the grant offers thirteen switches, five on the Agent itself and eight on its sub-agents, each with its own id and plain words; no switch names a permission its role there does not include, so none can give the key more than the two roles.
+  // TEST_SCENARIO: the grant offers fifteen switches, seven on the Agent itself and eight on its sub-agents, each with its own id and plain words; no switch names a permission its role there does not include, so none can give the key more than the two roles.
   it("stay inside the roles", () => {
-    expect(keySwitchesOn("itself")).toHaveLength(5);
+    expect(keySwitchesOn("itself")).toHaveLength(7);
     expect(keySwitchesOn("subAgents")).toHaveLength(8);
     expect(new Set(ALL_KEY_SWITCH_IDS).size).toBe(KEY_SWITCHES.length);
     for (const s of KEY_SWITCHES) {
@@ -87,6 +87,8 @@ describe("the switches on an agent's key", () => {
       "schedules",
       "skills",
       "artifacts",
+      "session-messages",
+      "owner-requests",
       "sub-agent-sessions",
       "sub-agent-files",
       "sub-agent-terminal",
@@ -234,40 +236,50 @@ describe("the key the platform issues, as authentication reads it", () => {
   });
 });
 
-describe("the migration that gives keys and grants their switches", () => {
-  const sql = readFileSync(
-    fileURLToPath(
-      new URL(
-        "../../../../db/drizzle/0021_agent_key_switches.sql",
-        import.meta.url,
-      ),
-    ),
-    "utf8",
+describe("the migrations that give keys and grants their switches", () => {
+  const sqlOf = (file: string) =>
+    readFileSync(
+      fileURLToPath(new URL(`../../../../db/drizzle/${file}`, import.meta.url)),
+      "utf8",
+    );
+  const switches = sqlOf("0021_agent_key_switches.sql");
+  const added = sqlOf(
+    "0022_key_switches_for_session_messages_and_owner_requests.sql",
   );
   const quoted = (fragment: string) =>
     [...fragment.matchAll(/'([^']+)'|"([^"]+)"/g)].map((m) => m[1] ?? m[2]);
+  const between = (text: string, from: string, to: string) => {
+    const start = text.indexOf(from);
+    return text.slice(start, text.indexOf(to, start));
+  };
 
-  // TEST_SCENARIO: every key the platform issued and every platform grant existing before this release gets every switch of the table, so nothing any Agent may do changes on the update.
-  it("grants every switch of this release", () => {
+  // TEST_SCENARIO: every key the platform issued and every platform grant existing before switches gets every switch of the table from the two migrations together: the first wrote the switches of its release, the second adds the two new switches to every grant and their permissions to every key, so nothing any Agent may do changes on either update.
+  it("grant every switch there is to what existed before switches", () => {
     const every = keySwitchPermissions(ALL_KEY_SWITCH_IDS);
-    const keys = sql.slice(sql.indexOf("UPDATE api_keys"));
+    const keys = switches.slice(switches.indexOf("UPDATE api_keys"));
+    const newPermissions = quoted(between(added, "unnest(ARRAY[", "]::text[]"));
     expect(
-      quoted(
-        keys.slice(
-          keys.indexOf("SET scopes"),
-          keys.indexOf("sub_agent_scopes"),
-        ),
-      ),
-    ).toEqual(every.itself);
+      new Set([
+        ...quoted(between(keys, "SET scopes", "sub_agent_scopes")),
+        ...newPermissions,
+      ]),
+    ).toEqual(new Set(every.itself));
     expect(
-      quoted(
-        keys.slice(keys.indexOf("sub_agent_scopes ="), keys.indexOf("WHERE")),
-      ),
-    ).toEqual(every.subAgents);
-    const grants = sql.slice(sql.indexOf("UPDATE connection_grants"));
-    expect(
-      quoted(grants.slice(grants.indexOf("'["), grants.indexOf("]'") + 2))[0],
-    ).toBe(JSON.stringify([...ALL_KEY_SWITCH_IDS]).replace(/,/g, ", "));
+      new Set([
+        ...quoted(between(keys, "sub_agent_scopes =", "WHERE")),
+        ...newPermissions,
+      ]),
+    ).toEqual(new Set(every.subAgents));
+    const grants = switches.slice(switches.indexOf("UPDATE connection_grants"));
+    const first = JSON.parse(
+      quoted(grants.slice(grants.indexOf("'["), grants.indexOf("]'") + 2))[0]!,
+    ) as string[];
+    const second = JSON.parse(
+      quoted(between(added, "jsonb_array_elements_text(", "::jsonb"))[0]!,
+    ) as string[];
+    expect([...first, ...second].sort()).toEqual(
+      [...ALL_KEY_SWITCH_IDS].sort(),
+    );
     expect(PLATFORM_AGENT_KEY_SCOPES.itself).toBe(ROLES.agent);
   });
 });

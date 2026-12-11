@@ -25,6 +25,9 @@ import {
   connectionFinishOAuthInputSchema,
   connectionUpdateInputSchema,
   connectionRequestSecretInputSchema,
+  agentSecretOptionsInputSchema,
+  agentSecretRequestInputSchema,
+  agentSecretRequestStatusInputSchema,
   secretRequestIdInputSchema,
   secretRequestSubmitInputSchema,
 } from "./schemas.js";
@@ -199,6 +202,29 @@ export const connectionsRouter = t.router({
   cancelSecretRequest: onAccount({ permission: "credentials:manage" })
     .input(secretRequestIdInputSchema)
     .mutation(({ ctx, input }) => ctx.secretRequests.cancel(input.requestId)),
+
+  /* UNIT_BOUNDARY_DESCRIPTION: an Agent's owner asked to type a secret for that Agent on the secret page, as the Agent asked through its tool before: what may be asked and the state of a request are read on `connections:read`; asking takes `ownerRequests:manage`. Each answers a link, an id or a state, never a secret, and the request is narrowed as an Agent's is: a new Connection's secret goes only to its template's preset hosts, a new secret only to a Connection granted to that Agent, and a Connection the page makes is granted to it. */
+  agentSecretOptions: onAgent({
+    permission: "connections:read",
+    input: agentSecretOptionsInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).query(({ ctx, input }) => ctx.agentSecretRequests.options(input.agentId)),
+
+  requestAgentSecret: onAgent({
+    permission: "ownerRequests:manage",
+    input: agentSecretRequestInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input: { agentId, ...asked } }) =>
+    ctx.agentSecretRequests.request(agentId, asked),
+  ),
+
+  agentSecretRequestStatus: onAgent({
+    permission: "connections:read",
+    input: agentSecretRequestStatusInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).query(({ ctx, input }) =>
+    ctx.agentSecretRequests.status(input.agentId, input.requestId),
+  ),
 
   getAgentConnections: onAgent({
     permission: "connections:read",

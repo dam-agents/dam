@@ -46,10 +46,6 @@ import { BLOCK_EXAMPLES, BLOCK_REFERENCE } from "./block-reference.js";
 import type { ArtifactLibraryServiceImpl } from "../../modules/artifact-library/index.js";
 import { registerSatelliteTools } from "../../modules/satellites/index.js";
 import type { SatelliteAgentOpsImpl } from "../../modules/satellites/index.js";
-import { registerConnectionSecretTool } from "../../modules/connections/mcp-tools.js";
-import type { AgentSecretRequests } from "../../modules/connections/services/agent-secret-requests.js";
-import { registerEgressProposalTool } from "../../modules/approvals/mcp-tools.js";
-import type { EgressProposals } from "../../modules/approvals/services/egress-proposals.js";
 import type { OutsidePostRequests } from "../../modules/approvals/services/outside-post-requests.js";
 import { outsidePostAnswer } from "./outside-post-answer.js";
 import { registerWebSearchTool } from "../../modules/web-search/mcp-tools.js";
@@ -163,8 +159,6 @@ export interface McpSessionDeps {
     waitDeadlineMs: number;
   } | null;
   mountInstructions?: string | null;
-  secretRequests: AgentSecretRequests;
-  egressProposals: EgressProposals;
   outsidePostRequests?: OutsidePostRequests;
   webSearch?: AgentWebSearch | null;
 }
@@ -1208,10 +1202,6 @@ export function createMcpSession(
       ),
   });
 
-  registerConnectionSecretTool(server, { requests: deps.secretRequests });
-
-  registerEgressProposalTool(server, { proposals: deps.egressProposals });
-
   if (deps.webSearch)
     registerWebSearchTool(server, {
       webSearch: deps.webSearch,
@@ -1263,11 +1253,6 @@ export interface MountMcpDeps {
     isPresent: (agentId: string) => Promise<boolean>;
   };
   satelliteWaitDeadlineMs: number;
-  agentSecretRequestsFor: (
-    owner: string,
-    agentId: string,
-  ) => AgentSecretRequests;
-  egressProposalsFor: (owner: string, agentId: string) => EgressProposals;
   outsidePostRequestsFor?: (
     owner: string,
     agentId: string,
@@ -1353,8 +1338,6 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       requestSignal: c.req.raw.signal,
       knowledgeBase: verified.kbShareRoots !== undefined,
       agentHome: deps.agentHome,
-      secretRequests: deps.agentSecretRequestsFor(verified.owner, agentId),
-      egressProposals: deps.egressProposalsFor(verified.owner, agentId),
       ...(deps.outsidePostRequestsFor && {
         outsidePostRequests: deps.outsidePostRequestsFor(
           verified.owner,

@@ -35,8 +35,6 @@ function replica() {
       isPresent: async () => false,
     },
     satelliteWaitDeadlineMs: 240_000,
-    agentSecretRequestsFor: () => ({}),
-    egressProposalsFor: () => ({}),
   } as unknown as MountMcpDeps);
   return app;
 }
@@ -106,6 +104,17 @@ describe("per-agent MCP endpoint — stateless across replicas", () => {
       names.filter((n) =>
         ["list_sessions", "send_session_message", "rename_session"].includes(n),
       ),
+    ).toEqual([]);
+  });
+
+  // TEST_SCENARIO: an agent asks its owner for a secret with `dam connection request-secret` and proposes a network rule with `dam network propose`, so the endpoint registers neither tool it once had.
+  it("lists no tool that asks the owner", async () => {
+    const { json } = await rpc(replica(), "tools/list");
+    const names = (json.result.tools as { name: string }[]).map((t) => t.name);
+
+    expect(names).toContain("reply");
+    expect(
+      names.filter((n) => ["connection_secret", "egress_proposal"].includes(n)),
     ).toEqual([]);
   });
 });

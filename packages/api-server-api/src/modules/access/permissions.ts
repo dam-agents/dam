@@ -131,6 +131,10 @@ export const PERMISSIONS = permissionTable({
     about: "start, stop, restart and update an Agent",
   },
   "metrics:read": { about: "an Agent's metrics" },
+  "ownerRequests:manage": {
+    about:
+      "ask an Agent's owner to type a secret for it or to allow a network rule for it",
+  },
   "platform:read": {
     about: "what the install offers: templates, harnesses, providers, features",
   },

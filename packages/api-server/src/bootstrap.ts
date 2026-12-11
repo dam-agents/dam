@@ -353,7 +353,6 @@ import {
 import { composeAgentKeys } from "./modules/agent-keys/index.js";
 import {
   composeApprovalsSystem,
-  composeEgressProposals,
   composeOutsidePostRequests,
   composeSpendLimitQuestions,
   composeToolApprovalReports,
@@ -394,7 +393,6 @@ import {
 } from "./modules/web-search/compose.js";
 import {
   composeConnectionsAtBoot,
-  composeAgentSecretRequests,
   composeConnectionsForOwner,
   createConnectionGrantsCleanupHook,
   createConnectionNames,
@@ -3209,22 +3207,6 @@ export async function bootstrap() {
   const harnessDeps = {
     toolApprovalsFor: (owner: string) =>
       composeToolApprovalReports(approvalsRelay, owner),
-    agentSecretRequestsFor: (owner: string, agentId: string) =>
-      composeAgentSecretRequests({
-        ownerId: owner,
-        agentId,
-        db,
-        uiBaseUrl: config.uiBaseUrl,
-        stores: connectionsBoot.secretRequestStores,
-        templates: connectionsBoot.templates,
-      }),
-    egressProposalsFor: (owner: string, agentId: string) =>
-      composeEgressProposals({
-        db,
-        ruleMatcher: createEgressRuleMatchAdapter(db),
-        agentId,
-        ownerSub: owner,
-      }),
     outsidePostRequestsFor: (owner: string, agentId: string) =>
       composeOutsidePostRequests({ db, agentId, ownerSub: owner }),
     ...(webSearchProvider

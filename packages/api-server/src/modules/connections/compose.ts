@@ -4,6 +4,7 @@ import {
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
   createModelDiscovery,
   damKeyName,
+  type AgentSecretRequestsService,
   type ApiKeysService,
   type Connection,
   type ConnectionsService,
@@ -537,6 +538,29 @@ export function composeAgentSecretRequests(opts: {
     templates: opts.templates,
     repo: createConnectionsRepository(opts.db),
   });
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the Secret Requests made for the owner's Agents through the API, each for the one Agent the call names, after the enforcement point decided the call on that Agent. Each request is narrowed as an Agent's own is, and nothing here returns a secret. */
+export function composeAgentSecretRequestsForOwner(opts: {
+  ownerId: string;
+  db: Db;
+  uiBaseUrl: string;
+  stores: SecretRequestStores;
+  templates: ReturnType<typeof createConnectionTemplateRegistry>;
+}): AgentSecretRequestsService {
+  const forAgent = (agentId: string) =>
+    composeAgentSecretRequests({ ...opts, agentId });
+  return {
+    options: (agentId) => forAgent(agentId).options(),
+    request: (agentId, input) =>
+      "connectionId" in input
+        ? forAgent(agentId).request({
+            action: "update",
+            connectionId: input.connectionId,
+          })
+        : forAgent(agentId).requestNew(input),
+    status: (agentId, requestId) => forAgent(agentId).status(requestId),
+  };
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the platform Connection's key port for one owner: the owner's own key it is minted with, and the keys it issues for that owner's Agents as the derived credentials of their scoped grants, each named after its Agent. Both are the owner's API keys, so the owner sees and can revoke them. */

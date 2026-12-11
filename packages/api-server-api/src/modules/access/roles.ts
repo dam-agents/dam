@@ -29,9 +29,15 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * sessions and sends a message from one of them into another, and nothing
  * else; it lists them with `sessions:read`. It holds no `sessions:manage`, so
  * it never prompts itself or uses its own runtime's files, browser or
- * changes. Every role that holds `sessions:manage` holds it too, so nobody
- * who renamed or messaged a session before loses it, and only the Agent
- * itself sends a message between its sessions.
+ * changes. Every role that holds `sessions:manage` holds it too: whoever may
+ * prompt the Agent could already have it rename or message a session.
+ *
+ * `agent` also includes `ownerRequests:manage`: the Agent asks its owner to
+ * type a secret for it on the platform's page, or to allow a network rule for
+ * it, as an approval. The Agent never sees the secret and writes no rule:
+ * only the owner's answer adds a Connection or a rule. Every role that holds
+ * `sessions:manage` holds it too, as whoever may prompt the Agent could
+ * already have it ask.
  *
  * `agent` also includes `skillPublish:manage`: the Agent opens a pull request
  * that adds a skill it made to a GitHub source. Its own machine opens it,
@@ -115,6 +121,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "knowledge:read",
     "lifecycle:manage",
     "metrics:read",
+    "ownerRequests:manage",
     "platform:read",
     "profiles:read",
     "satellites:read",
@@ -140,6 +147,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "harnessConfig:read",
     "knowledge:read",
     "metrics:read",
+    "ownerRequests:manage",
     "platform:read",
     "profiles:read",
     "satellites:read",
@@ -166,6 +174,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "knowledge:read",
     "lifecycle:manage",
     "metrics:read",
+    "ownerRequests:manage",
     "profiles:read",
     "satellites:read",
     "schedules:manage",

@@ -48,6 +48,15 @@ import { buildPresetCommand as buildEgressPresetCommand } from "./modules/egress
 import { buildRevokeCommand as buildEgressRevokeCommand } from "./modules/egress/commands/revoke.js";
 import { buildTrustedHostsCommand as buildEgressTrustedHostsCommand } from "./modules/egress/commands/trusted-hosts.js";
 import { buildUpdateCommand as buildEgressUpdateCommand } from "./modules/egress/commands/update.js";
+import {
+  buildProposalStatusCommand as buildEgressProposalStatusCommand,
+  buildProposeCommand as buildEgressProposeCommand,
+} from "./modules/egress/commands/propose.js";
+import {
+  buildRequestSecretCommand as buildConnectionRequestSecretCommand,
+  buildSecretOptionsCommand as buildConnectionSecretOptionsCommand,
+  buildSecretStatusCommand as buildConnectionSecretStatusCommand,
+} from "./modules/connection/commands/agent-secret.js";
 import { buildFileGetCommand } from "./modules/file/commands/get.js";
 import { buildFileListCommand } from "./modules/file/commands/list.js";
 import { buildFilePutCommand } from "./modules/file/commands/put.js";
@@ -238,6 +247,8 @@ export function compose(): Command {
         buildEgressPresetCommand(base),
         buildEgressApplyPresetCommand(base),
         buildEgressTrustedHostsCommand(base),
+        buildEgressProposeCommand(base),
+        buildEgressProposalStatusCommand(base),
       ],
     ),
     group(
@@ -265,6 +276,9 @@ export function compose(): Command {
         buildConnectionGrantCommand(base),
         buildConnectionRevokeCommand(base),
         buildConnectionDefaultCommand(base),
+        buildConnectionSecretOptionsCommand(base),
+        buildConnectionRequestSecretCommand(base),
+        buildConnectionSecretStatusCommand(base),
       ],
     ),
     group(

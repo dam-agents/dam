@@ -99,6 +99,7 @@ export const DAM_KEY_PERMISSIONS: readonly Permission[] = [
   "knowledge:read",
   "lifecycle:manage",
   "metrics:read",
+  "ownerRequests:manage",
   "platform:read",
   "preferences:read",
   "profiles:manage",

@@ -15,7 +15,10 @@ import type {
 import type { AttentionService } from "./modules/attention/types.js";
 import type { CostReviewsService } from "./modules/cost-reviews/types.js";
 import type { SecurityChecksService } from "./modules/security-checks/types.js";
-import type { ApprovalsService } from "./modules/approvals/types.js";
+import type {
+  ApprovalsService,
+  EgressProposalsService,
+} from "./modules/approvals/types.js";
 import type {
   SatellitesService,
   SatelliteWorkerOps,
@@ -27,6 +30,7 @@ import type {
 import type { ChannelsService } from "./modules/channels/types.js";
 import type { ChatFormPreferencesService } from "./modules/chat-forms/preferences.js";
 import type {
+  AgentSecretRequestsService,
   ConnectionsService,
   SecretRequestsService,
 } from "./modules/connections/types.js";
@@ -78,12 +82,14 @@ export interface ApiContext {
   channels: ChannelsService;
   connections: ConnectionsService;
   secretRequests: SecretRequestsService;
+  agentSecretRequests: AgentSecretRequestsService;
   skills: SkillsService;
   approvals: ApprovalsService;
   attention: AttentionService;
   costReviews: CostReviewsService;
   securityChecks: SecurityChecksService;
   egressRules: EgressRulesService;
+  egressProposals: EgressProposalsService;
   webSearch: WebSearchService;
   environments: EnvironmentsService;
   starterKits: StarterKitsService;

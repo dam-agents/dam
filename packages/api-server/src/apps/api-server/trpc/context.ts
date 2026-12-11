@@ -88,11 +88,15 @@ import { composeFilesModule } from "../../../modules/files/files-service.js";
 import { composeAgentSessions } from "../../../modules/agent-sessions/index.js";
 import {
   damKeyPortOf,
+  composeAgentSecretRequestsForOwner,
   composeConnectionsForOwner,
   composeSecretRequestsForOwner,
 } from "../../../modules/connections/compose.js";
 import { oauthCallbackUrl } from "../../../modules/connections/domain/oauth-callback-url.js";
-import { composeApprovalsService } from "../../../modules/approvals/compose.js";
+import {
+  composeApprovalsService,
+  composeEgressProposalsForOwner,
+} from "../../../modules/approvals/compose.js";
 import { composeAttentionService } from "../../../modules/attention/compose.js";
 import { composeCostReviewsForOwner } from "../../../modules/cost-reviews/index.js";
 import { composeSecurityChecksForOwner } from "../../../modules/assistant-schedules/index.js";
@@ -103,6 +107,7 @@ import {
   composeEgressRulesModule,
   createConnectionRulesSyncAdapter,
   composeBoundaryReach,
+  createEgressRuleMatchAdapter,
   createEgressRuleWriterAdapter,
   createKitRulesSeederAdapter,
 } from "../../../modules/egress-rules/compose.js";
@@ -318,6 +323,18 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       connections,
       agentName: async (agentId) =>
         (await agentsRepo.get(agentId, owner))?.name ?? null,
+    });
+    const agentSecretRequests = composeAgentSecretRequestsForOwner({
+      ownerId: owner,
+      db,
+      uiBaseUrl: config.uiBaseUrl,
+      stores: connectionsBoot.secretRequestStores,
+      templates: connectionsBoot.templates,
+    });
+    const egressProposals = composeEgressProposalsForOwner({
+      db,
+      ruleMatcher: createEgressRuleMatchAdapter(db),
+      ownerSub: owner,
     });
     const { budgets, storageGate } = composeBudgetsModule({
       k8s: k8sClient,
@@ -827,6 +844,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       },
       connections,
       secretRequests,
+      agentSecretRequests,
       skills,
       approvals,
       attention,
@@ -844,6 +862,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         },
       },
       egressRules,
+      egressProposals,
       webSearch,
       environments: appsGatedByFeature(
         environmentsFor(owner),

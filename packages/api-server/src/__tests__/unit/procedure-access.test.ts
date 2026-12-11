@@ -116,7 +116,7 @@ describe("the access every procedure declares", () => {
     });
   });
 
-  // TEST_SCENARIO: an Agent holds `sessionMessages:manage` on itself, so every procedure that asks for it is listed here: renaming one of an Agent's sessions, and sending a message from one of them into another, which only the Agent itself may send. No runtime call asks for it. A new procedure fails here until a person has read what it lets an Agent do to its own sessions.
+  // TEST_SCENARIO: an Agent holds `sessionMessages:manage` on itself, so every procedure that asks for it is listed here: renaming one of an Agent's sessions, and sending a message into one of them. No runtime call asks for it. A new procedure fails here until a person has read what it lets an Agent do to its own sessions.
   it("asks for sessionMessages:manage in two procedures only, each decided on the Agent", () => {
     expect(
       Object.fromEntries(
@@ -131,6 +131,23 @@ describe("the access every procedure declares", () => {
       "sessions.sendMessage": "agent",
     });
     expect(RUNTIME_PERMISSIONS).not.toContain("sessionMessages:manage");
+  });
+
+  // TEST_SCENARIO: an Agent holds `ownerRequests:manage` on itself, so every procedure that asks for it is listed here: asking the owner to type a secret for the Agent, and proposing a network rule for it, each answered by the owner alone. No runtime call asks for it. A new procedure fails here until a person has read what it lets an Agent ask.
+  it("asks for ownerRequests:manage in two procedures only, each decided on the Agent", () => {
+    expect(
+      Object.fromEntries(
+        procedures
+          .filter(
+            ([, { access }]) => access?.permission === "ownerRequests:manage",
+          )
+          .map(([path, { access }]) => [path, access?.on]),
+      ),
+    ).toEqual({
+      "connections.requestAgentSecret": "agent",
+      "egressRules.propose": "agent",
+    });
+    expect(RUNTIME_PERMISSIONS).not.toContain("ownerRequests:manage");
   });
 
   // TEST_SCENARIO: a procedure that needs only a read permission is a query or a subscription, never a mutation, so whoever may read can never change anything through it.

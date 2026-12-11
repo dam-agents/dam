@@ -754,6 +754,11 @@ export type {
   SecretRequestTicket,
   SecretRequestView,
   SecretRequestsService,
+  AgentSecretConnection,
+  AgentSecretInput,
+  AgentSecretOptions,
+  AgentSecretRequestsService,
+  AgentSecretTemplate,
   SlackChannelChoice,
   SlackChannelChoices,
 } from "./modules/connections/types.js";
@@ -941,6 +946,10 @@ export {
 } from "./modules/approvals/tool-call-titles.js";
 export { egressProposalInputSchema } from "./modules/approvals/schemas.js";
 export type { EgressProposalInput } from "./modules/approvals/schemas.js";
+export type {
+  EgressProposalState,
+  EgressProposalsService,
+} from "./modules/approvals/types.js";
 export {
   acpNativeRowId,
   answerableOption,

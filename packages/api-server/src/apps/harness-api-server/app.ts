@@ -22,8 +22,6 @@ import {
 import { createConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
 import { mountMcpRoutes } from "./mcp-endpoint.js";
-import type { AgentSecretRequests } from "../../modules/connections/services/agent-secret-requests.js";
-import type { EgressProposals } from "../../modules/approvals/services/egress-proposals.js";
 import type { OutsidePostRequests } from "../../modules/approvals/services/outside-post-requests.js";
 import type { AgentWebSearch } from "../../modules/web-search/services/platform-search.js";
 import { mountAgentKbRoutes } from "./kb-endpoint.js";
@@ -49,11 +47,6 @@ export interface HarnessApiServerAppDeps {
   satellitesBoot: SatellitesComposition;
   secretStore: SecretStore;
   toolApprovalsFor: (owner: string) => ToolApprovalReports;
-  agentSecretRequestsFor: (
-    owner: string,
-    agentId: string,
-  ) => AgentSecretRequests;
-  egressProposalsFor: (owner: string, agentId: string) => EgressProposals;
   outsidePostRequestsFor: (
     owner: string,
     agentId: string,
@@ -123,8 +116,6 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
         deps.satellitesBoot.fileChannel.isPresent(agentId),
     },
     satelliteWaitDeadlineMs: config.satelliteWaitDeadlineMs,
-    agentSecretRequestsFor: deps.agentSecretRequestsFor,
-    egressProposalsFor: deps.egressProposalsFor,
     outsidePostRequestsFor: deps.outsidePostRequestsFor,
     ...(deps.webSearchFor ? { webSearchFor: deps.webSearchFor } : {}),
   });
