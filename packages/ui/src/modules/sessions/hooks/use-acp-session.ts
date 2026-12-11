@@ -16,7 +16,7 @@ import {
 import { emitToast } from "../../../lib/toast.js";
 import { queryClient } from "../../../query-client.js";
 import { useStore } from "../../../store.js";
-import type { Attachment, MessagePart } from "../../../types.js";
+import type { Attachment, Message, MessagePart } from "../../../types.js";
 import { connectionWentAway } from "../../acp/close-race.js";
 import {
   classifyResumeError,
@@ -113,6 +113,23 @@ function retryCannotHelp(e: unknown): boolean {
   return (
     unstoredSessionPrompts(e) !== null ||
     classifyResumeError(e) === "connection"
+  );
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: What a return keeps of the chat's own messages
+ * when its load answers: the sends still unconfirmed or waiting, which the
+ * loaded history cannot know yet. A send the history already holds has
+ * started, so neither it nor its reply placeholder is kept, and the
+ * conversation never shows a message twice or a started one as waiting.
+ */
+function stillLocal(fresh: Message[], current: Message[]): Message[] {
+  const loaded = new Set(fresh.map((m) => m.id));
+  return current.filter(
+    (m) =>
+      (m.unconfirmed !== undefined || m.queued === true) &&
+      !loaded.has(m.id) &&
+      !(m.promptId !== undefined && loaded.has(m.promptId)),
   );
 }
 
@@ -276,9 +293,7 @@ export function useAcpSession(
           wanted,
         );
         if (useStore.getState().sessionId !== sid) return;
-        const local = useStore
-          .getState()
-          .messages.filter((m) => m.unconfirmed !== undefined || m.queued);
+        const local = stillLocal(fresh, useStore.getState().messages);
         setMessages(local.length === 0 ? fresh : [...fresh, ...local]);
         setDrawnFromCopy((current) => (current === sid ? null : current));
         for (const record of readUndelivered(draftKey(selectedAgent, sid)))

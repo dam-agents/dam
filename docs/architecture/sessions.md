@@ -1,6 +1,6 @@
 # Sessions
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
 A **Session** is one conversation with an agent's harness, with its own lifecycle and metadata.
 agent-runtime serves every Session inside the agent's machine: it runs the harness processes, decides when each prompt reaches the harness, and keeps the log viewers read.
@@ -124,7 +124,7 @@ A moved Session's old id finds nothing, and its earlier spend stays under that i
 
 - A Session runs one turn at a time, and the Session Controller is the only place a prompt waits.
 - An accepted prompt runs whether or not its sender is still connected, and a move or a restart keeps it.
-- A queued prompt is never failed for waiting, and shows at the bottom of the chat until it enters the conversation.
+- A queued prompt is never failed for waiting, and shows at the bottom of the chat until it enters the conversation, and never after.
 - A prompt never runs twice: a resend carries its prompt id, and the runtime ignores one it already holds.
 - A model never changes in the middle of a turn, and a prompt never runs on a substitute model the harness refused.
 - An agent reaches only its own Sessions with a Session message, and the platform resolves the sender.
