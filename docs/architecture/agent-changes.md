@@ -1,6 +1,6 @@
 # Agent changes
 
-Last verified: 2026-12-09
+Last verified: 2026-12-11
 
 An agent often works in more than one git repository in one Session: its main checkout, worktrees, clones of other repositories and temporary clones.
 The **Changes Panel** shows the git state of all of them, the way a pull request shows a diff.
@@ -56,9 +56,20 @@ A file, not a socket, so a stalled reader never blocks a git command.
 The runtime reads each file once its process has exited, keeps the command, the worktree, the outcome and the Session, and deletes the file.
 The trace can hold a commit message or a credential passed on the command line, and the runtime never logs or keeps any of it.
 
-The trace names the Session through an environment variable.
-A chat harness sets its own id on its shell commands, and each harness's runtime manifest names that variable, so a new harness needs no runtime change.
-For a harness that sets none, a command links to the only Session running a turn, and to nobody when several are.
+The trace names the Session through an environment variable that every harness sets on its shell commands.
+Each harness's runtime manifest names that variable, so a new harness needs no runtime change:
+
+- Claude Code, Codex and Pi set their own id on each command.
+- Bob sets none, so an in-memory patch of its bundle sets `PLATFORM_SESSION_ID` to the id of the Session's root task.
+- Copilot sets none, so a managed `preToolUse` hook puts `PLATFORM_SESSION_ID` in front of each shell command.
+- Hermes's own variable reaches a command empty, so its launcher sets `PLATFORM_SESSION_ID` from the chat turn's ACP session id.
+- A terminal Session sets `HARNESS_SESSION_ID` on its whole process tree.
+
+agent-runtime sets `PLATFORM_SESSION_ENV_VARS` on every harness process it starts: the names of all these variables, comma-separated, in the order they are read.
+So a command such as `dam` finds its Session the same way on every harness.
+The Model Router reads the same variables to book a model call that a script or a nested run started.
+The id only says where work lands: an agent can put any value in its own commands, so nothing uses it to decide access.
+A command that carries no id, such as one a Hermes or Copilot subagent runs, links to the only Session running a turn, and to nobody when several are.
 
 That record is per Session, survives a restart of the machine, and is bounded.
 A Session's pull request is the open pull request of a branch that Session pushed, looked up on the remote the branch tracks.
@@ -85,6 +96,7 @@ When the agent commits in another Change Set, the panel stays where the user is 
 - The runtime never logs or keeps a git command line.
 - A pull request lookup goes through the agent's own GitHub connection and the credential gateway.
 - A Session links only a pull request whose branch it pushed.
+- No access decision reads a Session variable.
 
 ## Related
 
