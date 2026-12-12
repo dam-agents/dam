@@ -296,6 +296,31 @@ func TestTheGatewaySpreadReachesAnAwakeGatewayWhenItNextSleeps(t *testing.T) {
 	assert.Len(t, asleep.Spec.Template.Spec.TopologySpreadConstraints, 1, "the sleeping gateway takes it, for its next start")
 }
 
+// TEST_SCENARIO: the #2817 race. A reconcile renders the gateway while a Connection Secret still exists and writes that render after the Secret is deleted, so the pod waits on a mount that never appears. The next render drops the Secret, its template hash differs from the one the stale write stamped, and the StatefulSet is written again without the dead reference: the unchanged-hash skip never keeps a stale render.
+func TestAGatewayWrittenFromAStaleRenderLosesTheDeletedSecretAtTheNextRender(t *testing.T) {
+	ctx := context.Background()
+	r, client := setupReconciler(t, agentCR())
+	stale := BuildGatewayStatefulSet("my-agent", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), []corev1.Secret{credSecret("platform-conn-deleted", "api.example.com")}, nil, gatewayChoices{})
+	require.NoError(t, r.applyStatefulSet(ctx, stale, true))
+	require.Contains(t, volumeNames(getStatefulSet(t, r, stale.Name)), "cred-platform-conn-deleted")
+
+	client.ClearActions()
+	current := BuildGatewayStatefulSet("my-agent", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
+	require.NoError(t, r.applyStatefulSet(ctx, current.DeepCopy(), true))
+	assert.Equal(t, 1, countActions(client.Actions(), "update", "statefulsets"))
+	healed := getStatefulSet(t, r, current.Name)
+	assert.NotContains(t, volumeNames(healed), "cred-platform-conn-deleted")
+	assert.Equal(t, templateHash(current.Spec.Template, current.Spec.UpdateStrategy), healed.Annotations[annStatefulSetTemplate])
+}
+
+func volumeNames(ss *appsv1.StatefulSet) []string {
+	names := make([]string, 0, len(ss.Spec.Template.Spec.Volumes))
+	for _, v := range ss.Spec.Template.Spec.Volumes {
+		names = append(names, v.Name)
+	}
+	return names
+}
+
 // TEST_SCENARIO: a gateway's ControllerRevisions are never read: the controller re-renders the desired state and no path rolls one back, and the StatefulSet controller never prunes the revision a rollout is using, so a new gateway keeps none of them.
 func TestANewGatewayStatefulSetKeepsNoRevisionHistory(t *testing.T) {
 	ctx := context.Background()

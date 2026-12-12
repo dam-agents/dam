@@ -16,6 +16,8 @@ import { harnessName } from "../../lib/fixtures.js";
 
 const agentName = "e2e-gateway-wedge";
 const deadSecret = "platform-conn-deleted";
+const templateHashAnnotation = "agent-platform.ai/statefulset-template";
+const staleRenderHash = "stale-render";
 
 function statefulSetField(name: string, jsonpath: string): string {
   return kubectlOrEmpty(
@@ -130,7 +132,7 @@ test("a gateway wedged on a deleted credential Secret heals itself (#2817)", asy
       })
       .toBe(true);
 
-    await test.step("wedge the gateway on a Secret that does not exist", async () => {
+    await test.step("wedge the gateway on a Secret that does not exist, as a stale render writes it", async () => {
       scaleController(0);
       kubectl(
         "-n",
@@ -141,6 +143,11 @@ test("a gateway wedged on a deleted credential Secret heals itself (#2817)", asy
         "--type=json",
         "-p",
         JSON.stringify([
+          {
+            op: "add",
+            path: `/metadata/annotations/${templateHashAnnotation.replace("/", "~1")}`,
+            value: staleRenderHash,
+          },
           {
             op: "add",
             path: "/spec/template/spec/volumes/-",
