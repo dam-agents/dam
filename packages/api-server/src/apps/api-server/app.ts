@@ -1,4 +1,3 @@
-import { restrictedHarnessRefusal } from "../../modules/harness-config/index.js";
 import type { Duplex } from "node:stream";
 import { serve } from "@hono/node-server";
 import { Hono, type MiddlewareHandler } from "hono";
@@ -41,6 +40,7 @@ import { createUiRoutes } from "./routes/ui.js";
 import { createApiContextFactory } from "./trpc/context.js";
 import { createTrpcHttpRoutes } from "./trpc/http.js";
 import { createTrpcWsEndpoint } from "./trpc/ws.js";
+import { restrictedHarnessRefusal } from "../../modules/harness-config/index.js";
 
 export const securityHeaders: MiddlewareHandler = async (c, next) => {
   await next();

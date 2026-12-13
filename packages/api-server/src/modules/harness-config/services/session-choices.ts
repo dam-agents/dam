@@ -1,4 +1,3 @@
-import { restrictedHarnessRefusal } from "../domain/restricted-harness.js";
 import {
   type HarnessCapability,
   routesByModelName,
@@ -25,6 +24,7 @@ import {
   harnessesOf,
   sessionModelSupported,
 } from "./harness-config-service.js";
+import { restrictedHarnessRefusal } from "../domain/restricted-harness.js";
 
 export interface SessionChoices {
   harness?: string;
