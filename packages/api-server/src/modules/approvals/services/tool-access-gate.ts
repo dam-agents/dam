@@ -25,12 +25,19 @@ export interface ToolAccessConnection {
   readonly templateId: string;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the channel limit's own check of one tool call, made before the tool-access policy is asked: refused by a channel-limited grant, named by `connection`, or not refused. */
+/* UNIT_BOUNDARY_DESCRIPTION: the channel limit's own check of one tool call, made before the tool-access policy is asked: refused by a channel-limited grant, named by `connection`; else the own tool rule of a channel-limited grant the policy cannot see on the host, for a read of one of its channels, with its rank, or null. */
 export type ToolAccessChannelStep =
   | { readonly refused: true; readonly connection: ToolAccessConnection }
-  | { readonly refused: false };
+  | {
+      readonly refused: false;
+      readonly unseen: {
+        readonly rule: ToolRule;
+        readonly connection: ToolAccessConnection;
+        readonly rank: number;
+      } | null;
+    };
 
-// UNIT_BOUNDARY_DESCRIPTION: what limits the tool calls of one request. The fields name the Connection a refusal names when it is about no single tool. `channelLimited` says a channel limit limits the request, which also refuses its resources and prompts requests. `channelStep` is the channel limit's check of one call. `deciders` are the Connections to ask the tool-access policy about for the Agent's tool rules (null: every grant on the host). `subject` answers one of the Agent's Connections whose grants decide the request, by id, or null. `attributed` answers the Connection a call with a rule goes to.
+// UNIT_BOUNDARY_DESCRIPTION: what limits the tool calls of one request. The fields name the Connection a refusal names when it is about no single tool. `channelLimited` says a channel limit limits the request, which also refuses its resources and prompts requests. `channelStep` is the channel limit's check of one call. `deciders` are the Connections to ask the tool-access policy about for the Agent's tool rules (null: every grant on the host), none when the policy sees no grant of the Agent there. `rank` answers a grant's place among those that decide the request, for a tie. `subject` answers one of the Agent's Connections whose grants decide the request, by id, or null. `attributed` answers the Connection a call with a rule goes to.
 export interface ToolAccessRules extends ToolAccessConnection {
   readonly channelLimited: boolean;
   channelStep(tool: string, args: unknown): ToolAccessChannelStep;
@@ -40,6 +47,7 @@ export interface ToolAccessRules extends ToolAccessConnection {
     rule: ToolRule,
     deciding: ToolAccessConnection,
   ): ToolAccessConnection;
+  rank(connectionId: string): number;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the question the tool-access policy answers for one tool call: the Agent, the Connection whose grant decides it or null for every grant on the host, the host the limit was found on, and the tool. Operations and people are later parts of the input, sent empty. */
@@ -143,6 +151,7 @@ interface DecidedRule {
   readonly rule: "allow" | "ask" | "block" | "undecided";
   readonly connection: ToolAccessConnection;
   readonly reason: string;
+  readonly rank?: number;
 }
 
 function ruleOfDecision(
@@ -165,6 +174,7 @@ function ruleOfDecision(
     rule,
     connection: limit.attributed(rule, connection),
     reason: decision.reason,
+    rank: limit.rank(connection.connectionId),
   };
 }
 
@@ -386,6 +396,12 @@ export function createToolAccessGate(deps: {
     }
 
     const ruleOf = async (tool: string): Promise<DecidedRule> => {
+      if (limit.deciders.length === 0)
+        return {
+          rule: "allow",
+          connection: limit.attributed("allow", limit),
+          reason: "the policy sees no grant of the Agent on this host",
+        };
       let strictest: DecidedRule | undefined;
       for (const connection of limit.deciders) {
         const decided = ruleOfDecision(
@@ -416,10 +432,24 @@ export function createToolAccessGate(deps: {
         ),
       ),
     );
-    const ruled = named.map((call) => ({
-      ...call,
-      ...decided.get(call.name)!,
-    }));
+    const ruled = stepped.map((call) => {
+      const policy = decided.get(call.name)!;
+      const unseen = call.step.refused ? null : call.step.unseen;
+      return {
+        ...call,
+        ...(policy.rule !== "undecided" &&
+        unseen &&
+        (STRICTNESS[unseen.rule] > STRICTNESS[policy.rule] ||
+          (STRICTNESS[unseen.rule] === STRICTNESS[policy.rule] &&
+            unseen.rank < (policy.rank ?? Infinity)))
+          ? {
+              rule: unseen.rule,
+              connection: unseen.connection,
+              reason: "the own tool rule of a channel-limited grant",
+            }
+          : policy),
+      };
+    });
 
     const [undecided] = ruled.filter((call) => call.rule === "undecided");
     if (undecided)

@@ -29,7 +29,7 @@ Setting the mode clears each grant's own access, so all Agents follow the mode.
 
 The gateway reads the request body on the Connection's MCP host and finds the tool calls ([security-and-credentials](security-and-credentials.md#the-egress-gate)).
 A request that names one Connection gets that grant's rules; any other request gets, for each tool, the strictest rule among the Agent's grants on the host.
-A grant limited to some Slack channels is checked first, in the api-server, before the policy is asked ([connections](connections.md#channel-limit)).
+A grant limited to some Slack channels is checked first, in the api-server, before the policy is asked ([connections](connections.md#channel-limit)). The policy's data holds a Connection only on its own MCP server's host. A limited grant that the channel limit places on another host keeps its own tool rule there, read from its rows in the api-server.
 A blocked tool is refused with an error the agent can read.
 A call of a tool that asks becomes a **tool-call approval**, shown where network approvals show and also in Slack ([slack-owner-requests](slack-owner-requests.md)).
 The owner answers approve once or deny once; nothing is remembered.
