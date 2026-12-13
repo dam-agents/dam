@@ -23,7 +23,12 @@ export type RestrictedModelRefusalReason =
       readonly provider: string;
     }
   | { readonly kind: "unreadable" }
-  | { readonly kind: "model-api-host"; readonly host: string };
+  | {
+      readonly kind: "rerouted";
+      readonly key: string;
+      readonly provider: string;
+    }
+  | { readonly kind: "claude-code-host" };
 
 const REFUSAL = "restricted-model";
 const LEAD =
@@ -44,8 +49,10 @@ function reasonText(reason: RestrictedModelRefusalReason): string {
       return `Only model calls and model lists reach ${reason.provider} from it, and ${shown(reason.path)} is neither. It was not sent.`;
     case "unreadable":
       return "The model call could not be read whole, so the models it names could not be checked. It was not sent.";
-    case "model-api-host":
-      return `${shown(reason.host)} is a model provider outside the organization. It was not sent.`;
+    case "rerouted":
+      return `The call sets ${shown(reason.key)}, which could send it from ${reason.provider} to another model provider. It was not sent.`;
+    case "claude-code-host":
+      return "api.anthropic.com is a model provider outside the organization. It was not sent.";
   }
 }
 

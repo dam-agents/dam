@@ -1,7 +1,3 @@
-import {
-  createRestrictedModelGate,
-  type RestrictedModelPorts,
-} from "./services/restricted-model-gate.js";
 import type { Db } from "db";
 import type {
   ApprovalsService,
@@ -88,6 +84,10 @@ import {
   createHeldPrompts,
   type HeldPrompts,
 } from "./services/held-prompts.js";
+import {
+  createRestrictedModelGate,
+  type RestrictedModelPorts,
+} from "./services/restricted-model-gate.js";
 
 interface ComposeApprovalsServiceDeps {
   db: Db;

@@ -353,14 +353,17 @@ export function createProviderEgressScopes(db: Db): {
   };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which of a Restricted Agent's provider Connections that serve In-house Models a request goes to, and whether the models it names are in-house there. The gateway's address step names the Connection when the request carries its address; otherwise the request's host picks it, from the hosts each granted Connection reaches. The verdict comes from the same listing the model pickers read.
+const bareHost = (host: string): string =>
+  canonicalEgressHost(host).replace(/\.$/, "");
+
+// UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which provider Connection serving In-house Models a Restricted Agent's request goes to, and whether the models it names are in-house there. The gateway's address step names the agent's grant when the request carries its address; otherwise the request's host picks it, from the hosts each of the owner's such Connections reaches, granted or not, read from the Connection itself. So a request that another Connection adds a key to is still checked. The verdict comes from the same listing the model pickers read.
 export function createRestrictedModelConnections(
   db: Db,
   catalog: Pick<ProviderModelCatalog, "inHouse">,
 ): {
   providerConnection(
     agentId: string,
-    request: { connectionId: string | null; host: string },
+    request: { connectionId: string | null; host: string; ownerSub: string },
   ): Promise<{
     name: string;
     inHouse(models: readonly string[]): Promise<InHouseVerdict>;
@@ -372,19 +375,24 @@ export function createRestrictedModelConnections(
       c.kind === "egress-allow" ||
       c.kind === "egress-inject" ||
       c.kind === "egress-sign"
-        ? [canonicalEgressHost(c.host)]
+        ? [bareHost(c.host)]
         : [],
     );
   return {
     async providerConnection(agentId, request) {
-      const served = (await repo.listConnectionsForAgent(agentId)).filter((c) =>
-        inHouseModels.servedBy(c.templateId),
-      );
-      const host = canonicalEgressHost(request.host);
+      const servedBy = (c: Connection) => inHouseModels.servedBy(c.templateId);
+      const addressed =
+        request.connectionId !== null
+          ? (await repo.listConnectionsForAgent(agentId)).find(
+              (c) => c.id === request.connectionId && servedBy(c),
+            )
+          : undefined;
+      const host = bareHost(request.host);
       const connection =
-        (request.connectionId !== null
-          ? served.find((c) => c.id === request.connectionId)
-          : undefined) ?? served.find((c) => hostsOf(c).includes(host));
+        addressed ??
+        (await repo.listByOwner(request.ownerSub)).find(
+          (c) => servedBy(c) && hostsOf(c).includes(host),
+        );
       if (!connection) return null;
       return {
         name: displayNameForTemplate(connection.templateId) ?? connection.name,

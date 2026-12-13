@@ -253,6 +253,25 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         return "deny";
       };
 
+      if (deps.restrictedModels) {
+        const kept = await deps.restrictedModels.check({
+          agentId,
+          ownerSub: identity.ownerSub,
+          via,
+          method,
+          host,
+          path,
+          body,
+          connectionId: connectionId ?? null,
+        });
+        if (!kept.pass)
+          return {
+            verdict: "refuse",
+            basis: "restricted-model",
+            response: kept.response,
+          };
+      }
+
       if (spendCall) {
         const spend = await deps.spend.checkCall({
           ...spendCall,
@@ -292,25 +311,6 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             response: spend.response,
           };
         }
-      }
-
-      if (deps.restrictedModels) {
-        const kept = await deps.restrictedModels.check({
-          agentId,
-          ownerSub: identity.ownerSub,
-          via,
-          method,
-          host,
-          path,
-          body,
-          connectionId: connectionId ?? null,
-        });
-        if (!kept.pass)
-          return {
-            verdict: "refuse",
-            basis: "restricted-model",
-            response: kept.response,
-          };
       }
 
       if (modelCall && deps.webSearch) {
