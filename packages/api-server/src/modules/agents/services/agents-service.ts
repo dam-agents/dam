@@ -1989,12 +1989,14 @@ export function createAgentsService(deps: {
         });
       /* UNIT_BOUNDARY_DESCRIPTION: a child launched by an agent with web search control has its own gateway, so it carries the control too; without it, a sub-agent or an Environment would search where its launcher may not. The parent of a sub-agent counts as its launcher for this and for the scopes of its grants below, so what the owner restricted on the parent holds on the sub-agent. */
       const launcher = input.parentAgentId;
-      if (
-        launcher !== undefined &&
-        (await deps.repo.get(launcher))?.spec.webSearchControl === true
-      )
+      const launcherAgent =
+        launcher !== undefined ? await deps.repo.get(launcher) : null;
+      if (launcherAgent?.spec.webSearchControl === true)
         spec.webSearchControl = true;
-      if (input.restricted) spec.webSearchControl = true;
+      /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent or an App of a Restricted Agent is restricted too, so every limit that reads the mark holds on it and it is never a way around one. The mark is inherited from the parent, not chosen: no caller can make the child unrestricted, and no feature of the caller decides it. */
+      const restricted =
+        input.restricted === true || launcherAgent?.restricted === true;
+      if (restricted) spec.webSearchControl = true;
 
       const providerConnectionId = input.providerConnectionId;
       /* UNIT_BOUNDARY_DESCRIPTION: a create that names its provider, or the model it starts on, chose for itself, so the default for new agents decides only where it names that same provider and the create names no model; a sub-agent's inherited provider is the platform's choice, not its caller's, and keeps the rule it had. */
@@ -2182,7 +2184,7 @@ export function createAgentsService(deps: {
 
       const createAnnotations: Record<string, string> = {};
       if (input.kind) createAnnotations[ANN_AGENT_KIND] = input.kind;
-      if (input.restricted) createAnnotations[ANN_RESTRICTED] = "true";
+      if (restricted) createAnnotations[ANN_RESTRICTED] = "true";
       if (input.kbShareRoots && input.kbShareRoots.length > 0)
         createAnnotations[ANN_KB_SHARE_ROOTS] = input.kbShareRoots.join(",");
       if (input.starterKit)
@@ -2237,7 +2239,7 @@ export function createAgentsService(deps: {
       if (deps.presetSeeder) {
         await deps.presetSeeder.seed(
           infra.id,
-          input.restricted ? "none" : (input.egressPreset ?? "trusted"),
+          restricted ? "none" : (input.egressPreset ?? "trusted"),
           owner,
         );
       }
