@@ -146,7 +146,7 @@ export function AgentEgressEditor({
   const agent = useAgent(agentId);
   const restricted = agent?.restricted === true;
   const opens =
-    agent === null || holds(agent.access, "egressAllowances:manage");
+    agent !== null && holds(agent.access, "egressAllowances:manage");
   const { data: insideHosts = EMPTY_HOSTS } = useInsideHosts(restricted);
 
   const revoke = async (rule: EgressRuleView) => {
