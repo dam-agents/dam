@@ -165,6 +165,8 @@ export interface OwnerRequestView {
   } | null;
   /* UNIT_BOUNDARY_DESCRIPTION: set on a request its owner answers by reading all it carries, which a Restricted Agent's request to a host outside its organization is. A card shows a request's address and not its content, so such a request is placed on no card and waits in the web UI. */
   readOnWeb?: true;
+  /* UNIT_BOUNDARY_DESCRIPTION: set when the request's owner does not hold the permission that opens the Agent's network, as on a Restricted Agent. A card then offers no button that would remember an allowance. */
+  noRememberedAllow?: true;
   search: {
     query: string | null;
     followUps: number;
@@ -497,8 +499,9 @@ function networkRuleButtons(input: {
     : network.path === "*" && paths.size === 1
       ? host
       : `these ${String(paths.size)} paths on ${host}`;
+  const remembers = !input.views.some((view) => view.noRememberedAllow);
   return [
-    ...(onePath
+    ...(onePath && remembers
       ? [
           button({
             label: "Always allow this path",
@@ -516,20 +519,24 @@ function networkRuleButtons(input: {
           }),
         ]
       : []),
-    button({
-      label: "Allow whole host",
-      actionId: OWNER_REQUEST_APPROVE_HOST_ACTION,
-      requests: ids,
-      ...(first.restart.host
-        ? {
-            confirm: confirmOf({
-              title: "Restart network access?",
-              text: `Every later request to ${host} goes through. ${RESTART_NOTE}`,
-              confirm: "Allow and restart",
-            }),
-          }
-        : {}),
-    }),
+    ...(remembers
+      ? [
+          button({
+            label: "Allow whole host",
+            actionId: OWNER_REQUEST_APPROVE_HOST_ACTION,
+            requests: ids,
+            ...(first.restart.host
+              ? {
+                  confirm: confirmOf({
+                    title: "Restart network access?",
+                    text: `Every later request to ${host} goes through. ${RESTART_NOTE}`,
+                    confirm: "Allow and restart",
+                  }),
+                }
+              : {}),
+          }),
+        ]
+      : []),
     button({
       label: "Always deny…",
       actionId: OWNER_REQUEST_DENY_FOREVER_ACTION,
@@ -557,11 +564,15 @@ function searchRuleButtons(input: {
   const ids = ruled.map((view) => view.id);
   const agent = input.views[0]?.agentName ?? "the agent";
   return [
-    button({
-      label: "Always allow web search",
-      actionId: OWNER_REQUEST_APPROVE_PATH_ACTION,
-      requests: ids,
-    }),
+    ...(ruled.some((view) => view.noRememberedAllow)
+      ? []
+      : [
+          button({
+            label: "Always allow web search",
+            actionId: OWNER_REQUEST_APPROVE_PATH_ACTION,
+            requests: ids,
+          }),
+        ]),
     button({
       label: "Always deny web search…",
       actionId: OWNER_REQUEST_DENY_FOREVER_ACTION,
@@ -968,9 +979,13 @@ export function promptRow(
     {
       type: "actions",
       elements: [
-        ...prompt.options.map((option) =>
-          button({ ...PROMPT_BUTTONS[option], requests: [view.id] }),
-        ),
+        ...prompt.options
+          .filter(
+            (option) => option !== "allow_always" || !view.noRememberedAllow,
+          )
+          .map((option) =>
+            button({ ...PROMPT_BUTTONS[option], requests: [view.id] }),
+          ),
         openInAppButton(appUrl),
       ],
     },

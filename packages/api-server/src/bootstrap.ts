@@ -24,6 +24,7 @@ import {
 } from "db";
 import { type TriggerEventPayload } from "agent-runtime-api";
 import {
+  authorize,
   ChannelType,
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
 } from "api-server-api";
@@ -2184,6 +2185,26 @@ export async function bootstrap() {
     },
   };
 
+  /* UNIT_BOUNDARY_DESCRIPTION: the access decision an API call that opens an Agent's network gets, asked for the person a channel answers as. A linked person presses a button as themselves, so they are decided as a person signed in. */
+  const opensNetwork = async (ownerSub: string, agentId: string) => {
+    const resource = await agentResource(agentId);
+    return (
+      resource !== null &&
+      authorize(
+        {
+          principal: {
+            kind: "user",
+            id: ownerSub,
+            verifiedEmail: null,
+            operator: false,
+          },
+          credential: { kind: "session" },
+        },
+        "egressAllowances:manage",
+        resource,
+      ).allowed
+    );
+  };
   let ownerRequestPorts: OwnerRequestPorts | null = null;
   let heldPrompts: HeldPrompts | null = null;
   const slackOwnerRequestPorts: OwnerRequestPortsForSlack = {
@@ -2204,6 +2225,11 @@ export async function bootstrap() {
             JSON.stringify(release),
           ),
     decide: async ({ requestId, answer, ownerSub, slackUserId, teamId }) => {
+      if (answer === "approve-path" || answer === "approve-host") {
+        const asked = await ownerRequestPorts?.view(requestId);
+        if (asked && !(await opensNetwork(ownerSub, asked.agentId)))
+          return "forbidden";
+      }
       const { service } = composeApprovalsService({
         db,
         ownerSub,
@@ -2563,6 +2589,7 @@ export async function bootstrap() {
     })),
     ruleMatcher: createEgressRuleMatchAdapter(db, restrictedEgress),
     promotionRulesOf: createPromotionRulesReader(db),
+    opensNetwork,
     sessionCategoryOf: async (agentId, sessionId) =>
       (await sessionDirectory.categorize([agentId], [sessionId])).get(
         sessionId,

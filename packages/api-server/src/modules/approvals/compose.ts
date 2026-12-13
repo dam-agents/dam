@@ -148,6 +148,8 @@ interface ComposeApprovalsSystemDeps {
   promotionRulesOf: (
     agentId: string,
   ) => Promise<readonly (PromotionRule & { id: string })[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the access decision on the permission that opens an Agent's network, for a request's owner. A view of a request carries its answer, so a channel offers a remembered allowance only to an owner who holds it. */
+  opensNetwork?: (ownerSub: string, agentId: string) => Promise<boolean>;
   sessionCategoryOf?: (
     agentId: string,
     sessionId: string,
@@ -227,6 +229,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     releaseTurnWaits: (agentId, release) =>
       releaseTurnWaits({ bus: deps.bus, releases }, agentId, release),
     promotionRulesOf: deps.promotionRulesOf,
+    ...(deps.opensNetwork ? { opensNetwork: deps.opensNetwork } : {}),
     ...(deps.sessionCategoryOf
       ? { sessionCategoryOf: deps.sessionCategoryOf }
       : {}),

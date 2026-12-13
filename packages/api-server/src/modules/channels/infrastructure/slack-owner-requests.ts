@@ -83,7 +83,8 @@ export const OWNER_REQUESTS_OFF: OwnerRequestsOptIn = {
 
 export type DecidedAnswer = Exclude<OwnerAnswer, "dismiss">;
 
-export type DecideResult = "applied" | "not-actionable" | "conflict";
+export type DecideResult =
+  "applied" | "not-actionable" | "conflict" | "forbidden";
 
 export interface AddressedTurnThread {
   turnKey: string;
@@ -1396,6 +1397,10 @@ export function createSlackOwnerRequests(deps: {
       if (results.includes("conflict"))
         await note(
           "A rule for this host already says the opposite. Change it in the agent's network settings in the app.",
+        );
+      else if (results.includes("forbidden"))
+        await note(
+          "An answer for this agent can't be saved. Allow or deny this one request.",
         );
       else if (results.includes("failed"))
         await note("That didn't work. Try again.");
