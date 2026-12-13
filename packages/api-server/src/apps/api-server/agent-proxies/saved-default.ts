@@ -16,6 +16,25 @@ const named = (platform: Platform, key: string): string | undefined => {
 };
 
 /**
+ * UNIT_BOUNDARY_DESCRIPTION: the harness a `session/new` request names, with
+ * the request's id; null for any other frame, and for one that names none,
+ * which runs on the agent's saved chat default.
+ */
+export function sessionNewHarness(
+  frame: unknown,
+): { id: string | number | null; harness: string } | null {
+  if (!isObject(frame) || frame.method !== "session/new") return null;
+  const id = frame.id;
+  if (typeof id !== "string" && typeof id !== "number" && id !== null)
+    return null;
+  const params = isObject(frame.params) ? frame.params : {};
+  const meta = isObject(params._meta) ? params._meta : {};
+  const platform: Platform = isObject(meta.platform) ? meta.platform : {};
+  const harness = named(platform, "harness");
+  return harness === undefined ? null : { id, harness };
+}
+
+/**
  * UNIT_BOUNDARY_DESCRIPTION: a client that starts a Session through the ACP
  * relay without naming a model, such as `dam run`, a script or an older CLI,
  * gets the agent's chat default, or with nothing saved the automatic model,

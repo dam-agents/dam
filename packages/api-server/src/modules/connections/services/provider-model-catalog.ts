@@ -251,6 +251,9 @@ export function createProviderModelCatalog(deps: {
 
     async read(connections, harnesses, options) {
       const inHouseOnly = options?.inHouseOnly === true;
+      const offered = inHouseOnly
+        ? harnesses.harnesses.filter((h) => h.runsRestricted === true)
+        : harnesses.harnesses;
       const current = now().getTime();
       const providers = await Promise.all(
         connections
@@ -266,7 +269,7 @@ export function createProviderModelCatalog(deps: {
               displayName:
                 displayNameForTemplate(connection.templateId) ??
                 connection.name,
-              harnesses: harnesses.harnesses
+              harnesses: offered
                 .filter((h) =>
                   harnessFits(harnesses, h.name, type, connection.templateId),
                 )
@@ -356,7 +359,7 @@ export function createProviderModelCatalog(deps: {
             };
           }),
       );
-      const capabilities = harnesses.harnesses.map((h) => {
+      const capabilities = offered.map((h) => {
         const facts = shipped[h.name];
         return (
           (facts && harnessCapabilityOf(facts)) || {
@@ -370,9 +373,7 @@ export function createProviderModelCatalog(deps: {
         defaultHarness: harnesses.default,
         modelRouter:
           capabilities.length > 0 &&
-          harnesses.harnesses.every(
-            (h) => shipped[h.name]?.modelRouter === true,
-          ),
+          offered.every((h) => shipped[h.name]?.modelRouter === true),
         harnesses: capabilities,
         providers: providers.filter((p) => p !== null),
       };

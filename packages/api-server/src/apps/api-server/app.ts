@@ -1,3 +1,4 @@
+import { restrictedHarnessRefusal } from "../../modules/harness-config/index.js";
 import type { Duplex } from "node:stream";
 import { serve } from "@hono/node-server";
 import { Hono, type MiddlewareHandler } from "hono";
@@ -194,6 +195,10 @@ export function startApiServerApp(deps: ApiServerDeps) {
     deps.sessionPresence,
     deps.firePair,
     deps.runBoundary,
+    async (agentId, harness) =>
+      (await deps.agentsRepo.get(agentId))?.restricted === true
+        ? restrictedHarnessRefusal(deps.harnessCatalog, harness)
+        : undefined,
   );
   const browserStreamRelay = createBrowserStreamRelay(
     config.namespace,

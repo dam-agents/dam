@@ -2,6 +2,9 @@
 # Other drivers keep the defaults of the base manifest.
 manifestVersion: 1
 
+# Offered to a Restricted Agent: it runs on the In-house Models the agent holds.
+restricted: true
+
 # Hermes reaches the router as one custom OpenAI-compatible provider over Chat
 # Completions. Its calls carry no session marker, so the router books an
 # unmarked call to the one Hermes session running a turn, if only one is.

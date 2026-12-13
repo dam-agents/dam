@@ -4,6 +4,9 @@
 # never Claude's `default` alias — that resolves to a model the account can't reach.
 manifestVersion: 1
 
+# Offered to a Restricted Agent: it runs on the In-house Models the agent holds.
+restricted: true
+
 # Claude Code's gateway model discovery keeps ids containing "claude",
 # lowercased, so every catalog name reaches it as claude/<alias>/<id>.
 # claudeTiers: the runtime fills the ANTHROPIC_DEFAULT_*_MODEL tier variables.

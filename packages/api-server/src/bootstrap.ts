@@ -410,6 +410,7 @@ import {
   listGitHubParentsGrantedTo,
   createProviderEgressScopes,
   createRestrictedModelConnections,
+  listRestrictedHarnesses,
   createToolAccessConnections,
   createToolCallLabels,
   listConnectionGrantAgentIds,
@@ -802,9 +803,11 @@ export async function bootstrap() {
     : createAgentsRepository(k8sClient, createLiveAgentStateCache(k8sClient));
 
   const templatesRepo = createTemplatesRepository(config.agentTemplatesPath);
+  const restrictedHarnesses = listRestrictedHarnesses();
   const harnessCatalog = createHarnessCatalog(
     config.harnesses,
     (await templatesRepo.get(DEFAULT_TEMPLATE_ID)) !== null,
+    (harness) => restrictedHarnesses.has(harness),
   );
   const resolvedCatalog = createResolvedCatalogRepository(db);
   const kitGitHosts = createGitHosts({
@@ -1707,7 +1710,7 @@ export async function bootstrap() {
     clearDmOptOut: slackDmBridges.clearOptOut,
     cleanupHooks: [],
     readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
-    install: agentsInstallSettings(config),
+    install: { ...agentsInstallSettings(config), restrictedHarnesses },
     api,
     resolveSlackWorkspace: (slackChannelId) =>
       resolveSlackWorkspace(slackChannelId),
@@ -2679,6 +2682,8 @@ export async function bootstrap() {
       getCapabilities: capabilitiesOf,
       ownerCatalog: ownerCatalogOf,
       firePair,
+      isRestricted: async (agentId) =>
+        (await agentsRepo.get(agentId))?.restricted === true,
     }),
     boundary: runBoundary,
     bullConnection,

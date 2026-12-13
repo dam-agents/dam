@@ -203,6 +203,18 @@ export function composeConnectionsAtBoot(
   };
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the harnesses whose manifest, as the api-server image ships it, offers them to a Restricted Agent.
+export function listRestrictedHarnesses(): ReadonlySet<string> {
+  const facts = loadShippedHarnessFacts({
+    log: (m) => getLogger().warn(m),
+  });
+  return new Set(
+    Object.values(facts).flatMap((f) =>
+      f.restricted === true ? [f.name] : [],
+    ),
+  );
+}
+
 export function createConnectionGrantsCleanupHook(
   db: Db,
 ): (agentId: string) => Promise<void> {

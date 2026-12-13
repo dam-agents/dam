@@ -792,6 +792,8 @@ export function createAgentsService(deps: {
   agentServiceStatus: AgentServiceStatusClient;
   agentDefaultLimits: DefaultResourceLimits;
   defaultHarness?: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: the harnesses offered to a Restricted Agent. Absent, a restricted create keeps the harness it would get. */
+  restrictedHarnesses?: ReadonlySet<string>;
   telemetry?: boolean;
   storageGate?: StorageGatePort;
   /** UNIT_BOUNDARY_DESCRIPTION: what a new Agent starts on: the owner's default profile (its name), else the base default (no name); its harness, the Connection a new Agent on that harness is granted in place of the harness's provider order, and the binding of the Agent's chat default to it, which answers why it did not bind; null while there is none to offer. */
@@ -1003,6 +1005,29 @@ export function createAgentsService(deps: {
         code: "CONFLICT",
         message: `you already have an agent named "${name}"`,
       });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent runs only a harness offered to it. A create that names another is refused; one that names none and would start on another starts on the install's default harness, or is refused when that is not offered either. */
+  function restrictedHarness(
+    spec: Record<string, unknown>,
+    named: string | undefined,
+  ): void {
+    const offered = deps.restrictedHarnesses;
+    const harness = spec.harness;
+    if (!offered || typeof harness !== "string" || offered.has(harness)) return;
+    const fallback = deps.defaultHarness;
+    if (
+      named === undefined &&
+      fallback !== undefined &&
+      offered.has(fallback)
+    ) {
+      spec.harness = fallback;
+      return;
+    }
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `A restricted agent runs internal models only, and the ${harness} harness is not offered to it.`,
+    });
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: the harness the default Template boots a create on that names none: one the provider it names runs, the default for new agents' harness first, then the install's, then the provider's first in catalog order; without a named provider, the default's harness, else the install's. */
@@ -2000,6 +2025,7 @@ export function createAgentsService(deps: {
       /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's gateway sends the body of every model call to the egress check, which refuses a call on a model that is not in-house; web search control is the switch that makes the gateway send them. A create marked restricted also starts on the shared CurveBender: no provider or model is picked for it by default, so its first hello grants that CurveBender, and a model the create names is not used. A restricted child keeps the provider and model its parent gives it. */
       if (restricted) spec.webSearchControl = true;
       const startsInHouse = input.restricted === true;
+      if (restricted) restrictedHarness(spec, input.harness);
 
       const providerConnectionId = input.providerConnectionId;
       /* UNIT_BOUNDARY_DESCRIPTION: a create that names its provider, or the model it starts on, chose for itself, so the default for new agents decides only where it names that same provider and the create names no model; a sub-agent's inherited provider is the platform's choice, not its caller's, and keeps the rule it had. */

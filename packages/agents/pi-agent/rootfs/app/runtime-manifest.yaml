@@ -3,6 +3,9 @@
 # defaults of the base manifest.
 manifestVersion: 1
 
+# Offered to a Restricted Agent: it runs on the In-house Models the agent holds.
+restricted: true
+
 # Pi picks the API per model, so it reaches every provider the router serves.
 # Bedrock has paths and a stream of its own, so a session on a Bedrock model
 # runs in a Pi process of its own on Pi's Bedrock provider, with the router as

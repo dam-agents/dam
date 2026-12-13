@@ -691,6 +691,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       specHarness: async (agentId) =>
         (await agentsRepo.get(agentId))?.spec.harness,
       hiddenHarnesses: async () => hiddenHarnessesFor(await features.flags()),
+      isRestricted: async (agentId) =>
+        (await agentsRepo.get(agentId))?.restricted === true,
     });
     const scope = artifactScopeOf(access.agents);
     const artifactLibrary = artifactLibraryFor(owner, surface, {

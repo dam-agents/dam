@@ -36,6 +36,7 @@ import {
   type LentSubagent,
 } from "../domain/session-pair.js";
 import { harnessFits } from "../../templates/index.js";
+import { restrictedHarnessRefusal } from "../domain/restricted-harness.js";
 import { NoDefaultModelError } from "../domain/no-default-model.js";
 import type { RuntimeMutator } from "../../runtime-delivery/index.js";
 import type { HarnessConfigSnapshotRepo } from "../infrastructure/snapshot-repo.js";
@@ -59,9 +60,20 @@ export function createHarnessConfigService(deps: {
   ownerCatalog: (agentId: string) => Promise<OwnerModelCatalogView>;
   specHarness: (agentId: string) => Promise<string | undefined>;
   hiddenHarnesses: () => Promise<ReadonlySet<string>>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the agent is a Restricted Agent, which runs only the harnesses offered to it. Absent, no agent is. */
+  isRestricted?: (agentId: string) => Promise<boolean>;
   publishDefaults: PublishSessionDefaults;
   resolveProfile: ProfileResolver;
 }): HarnessConfigService {
+  async function refuseRestrictedHarness(
+    agentId: string,
+    harness: string,
+  ): Promise<void> {
+    if (!(await deps.isRestricted?.(agentId))) return;
+    const refusal = restrictedHarnessRefusal(deps.catalog, harness);
+    if (refusal) throw new TRPCError({ code: "BAD_REQUEST", message: refusal });
+  }
+
   async function requireOwned(agentId: string): Promise<void> {
     if (!(await deps.isOwnedAgent(agentId))) {
       throw new TRPCError({ code: "NOT_FOUND", message: "agent not found" });
@@ -71,10 +83,15 @@ export function createHarnessConfigService(deps: {
   return {
     async status(agentId) {
       await requireOwned(agentId);
-      const [capabilities, hidden] = await Promise.all([
+      const [capabilities, hidden, restricted] = await Promise.all([
         deps.getCapabilities(agentId),
         deps.hiddenHarnesses(),
+        deps.isRestricted?.(agentId) ?? false,
       ]);
+      const offered = (harness: string) =>
+        !hidden.has(harness) &&
+        (!restricted ||
+          restrictedHarnessRefusal(deps.catalog, harness) === undefined);
       return {
         supported: harnessConfigSupported(capabilities),
         catalog: harnessConfigCatalogOf(capabilities),
@@ -83,7 +100,7 @@ export function createHarnessConfigService(deps: {
         followsDefaults: followsDefaults(capabilities),
         defaultHarness: defaultHarnessOf(capabilities),
         harnesses:
-          harnessesOf(capabilities)?.filter((h) => !hidden.has(h.name)) ?? null,
+          harnessesOf(capabilities)?.filter((h) => offered(h.name)) ?? null,
       };
     },
 
@@ -115,6 +132,7 @@ export function createHarnessConfigService(deps: {
             code: "PRECONDITION_FAILED",
             message: `this agent's image does not carry the ${change.harness} harness; apply its image update first`,
           });
+        await refuseRestrictedHarness(agentId, change.harness);
       }
       /* UNIT_BOUNDARY_DESCRIPTION: the change the Agent is sent and the
        * declaration the panel shows commit together under the snapshot lock, so
@@ -335,6 +353,7 @@ export function createHarnessConfigService(deps: {
         code: "BAD_REQUEST",
         message: `this agent does not carry the ${pair.harness} harness`,
       });
+    await refuseRestrictedHarness(agentId, pair.harness);
     const granted = await deps.pairRepo.grantedProviders(agentId);
     if (pair.model === null)
       throw new TRPCError({
