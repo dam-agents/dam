@@ -1,13 +1,16 @@
 import { TRPCError } from "@trpc/server";
 
 import type { Denial } from "./authorize.js";
+import { KEY_SWITCHES, type KeySwitch } from "./key-switches.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: How a denial reaches the caller. A principal
  * with no role on an Agent is told the Agent does not exist, the same answer
  * as for an Agent nobody has, so a denial never shows that someone else's
  * Agent is there. Every other denial is FORBIDDEN, with a sentence naming the
- * permission it lacks and why.
+ * permission it lacks and why. An Agent's key that lacks a permission one of
+ * its owner's switches turns on is told which switch, and that only its owner
+ * turns it on, so the Agent asks for the right one instead of guessing.
  */
 export function denialError(denial: Denial): TRPCError {
   const { permission, principal, resource, reason } = denial;
@@ -23,9 +26,17 @@ export function denialError(denial: Denial): TRPCError {
       case "signedInOnly":
         return `Only a person signed in may use "${permission}".`;
       case "scopeLacks":
-        return principal.kind === "agent"
-          ? `This agent's key does not hold "${permission}" there.`
-          : `This key does not hold "${permission}".`;
+        if (principal.kind !== "agent")
+          return `This key does not hold "${permission}".`;
+        return withSwitch(
+          `This agent's key does not hold "${permission}" there.`,
+          switchFor(
+            permission,
+            resource.kind === "agent" && resource.id !== principal.id
+              ? "subAgents"
+              : "itself",
+          ),
+        );
       case "noRole":
       case "roleLacks":
         if (principal.kind === "agent")
@@ -39,4 +50,21 @@ export function denialError(denial: Denial): TRPCError {
           : "This account is not yours.";
     }
   }
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the switch that turns a permission on, on the side the denied call acted on, or on the other side when only that one has it; undefined when no switch turns it on. */
+function switchFor(
+  permission: Denial["permission"],
+  side: KeySwitch["side"],
+): KeySwitch | undefined {
+  const turning = KEY_SWITCHES.filter((s) =>
+    s.permissions.includes(permission),
+  );
+  return turning.find((s) => s.side === side) ?? turning[0];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the refusal of an Agent's key, followed by the switch that would allow it and where its owner turns that switch on. */
+function withSwitch(refusal: string, on: KeySwitch | undefined): string {
+  if (on === undefined) return refusal;
+  return `${refusal} Its owner allows it with the switch "${on.label}" (${on.id}), in the Platform access of the platform's own connection, on the agent's Connections, or with \`dam connection scope <connection> --agent <agent> --switch-on ${on.id}\`; only the owner, signed in, turns it on.`;
 }
