@@ -65,6 +65,7 @@ Only the owner gives it more than the parent holds.
 A host no rule decides files an approval of the App's own, which names it.
 The verdict becomes the App's rule, and no other Agent's.
 Its web searches are its own too, under the [web search control](web-search-control.md) copied from its parent.
+An App of a [Restricted Agent](restricted-agents.md) is restricted.
 
 ### Addresses and the gate
 

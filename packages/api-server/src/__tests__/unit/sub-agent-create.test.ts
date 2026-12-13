@@ -40,6 +40,7 @@ interface Stored {
   owner: string;
   templateId?: string;
   spec?: Record<string, unknown>;
+  annotations?: Record<string, string>;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: an account with its Agents, its table of parents and what the parent holds, behind the real Agents service. `agents` and `parents` are the stored state a test reads back. */
@@ -72,6 +73,7 @@ function world(
             "agent-platform.ai/template": stored.templateId,
           }),
         },
+        ...(stored.annotations && { annotations: stored.annotations }),
       },
       spec: {
         name: id,
@@ -115,10 +117,10 @@ function world(
           .map(([id, stored]) => infra(id, stored)),
       get: read,
       getLive: read,
-      create: async (spec, owner, id) => {
+      create: async (spec, owner, id, _templateId, annotations) => {
         if (opts.createFails) throw new Error("the cluster refused the Agent");
-        agents.set(id, { owner, spec });
-        return infra(id, { owner, spec });
+        agents.set(id, { owner, spec, annotations });
+        return infra(id, { owner, spec, annotations });
       },
       delete: async (id) => agents.delete(id),
     }),
@@ -556,6 +558,66 @@ describe("deleting a parent", () => {
     await w.agents.delete("builder");
 
     expect([...w.stored.keys()]).toEqual(["kims-sub"]);
+  });
+});
+
+describe("a child of a Restricted Agent", () => {
+  const RESTRICTED = { "agent-platform.ai/restricted": "true" };
+  const restrictedBuilder = () =>
+    world({
+      agents: {
+        builder: {
+          owner: ADA,
+          spec: { harness: "claude-code" },
+          annotations: RESTRICTED,
+        },
+      },
+    });
+
+  // TEST_SCENARIO: builder is a Restricted Agent and makes a sub-agent, whose create names no mark: it cannot, its fields are a closed list. The sub-agent carries the mark, as an Agent a person made restricted does.
+  it("is a sub-agent that carries the mark", async () => {
+    const w = restrictedBuilder();
+
+    const made = await w.agents.createSubAgent(tester);
+
+    if (!made.ok) throw new Error("expected a sub-agent");
+    expect(made.value.restricted).toBe(true);
+    expect(w.stored.get(made.value.id)!.annotations).toMatchObject(RESTRICTED);
+  });
+
+  // TEST_SCENARIO: builder is a Restricted Agent and makes an App. The App carries the mark.
+  it("is an App that carries the mark", async () => {
+    const w = restrictedBuilder();
+
+    const made = await w.agents.createEnvironment(pr42);
+
+    if (!made.ok) throw new Error("expected an App");
+    expect(made.value.restricted).toBe(true);
+  });
+
+  // TEST_SCENARIO: a create under a Restricted Agent that says restricted: false still makes a restricted child: the mark is inherited, not chosen.
+  it("cannot be made unrestricted", async () => {
+    const w = restrictedBuilder();
+
+    const made = await w.agents.create({
+      name: "child",
+      restricted: false,
+      parentAgentId: "builder",
+    });
+
+    expect(made.restricted).toBe(true);
+  });
+
+  // TEST_SCENARIO: an unrestricted builder makes a sub-agent and an App; neither carries the mark.
+  it("is not marked when its parent is not", async () => {
+    const w = world();
+
+    const sub = await w.agents.createSubAgent(tester);
+    const app = await w.agents.createEnvironment(pr42);
+
+    if (!sub.ok || !app.ok) throw new Error("expected both");
+    expect(sub.value.restricted).toBe(false);
+    expect(app.value.restricted).toBe(false);
   });
 });
 
