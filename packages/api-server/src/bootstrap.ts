@@ -409,6 +409,7 @@ import {
   listConnectionsDerivedForAgent,
   listGitHubParentsGrantedTo,
   createProviderEgressScopes,
+  createRestrictedModelConnections,
   createToolAccessConnections,
   createToolCallLabels,
   listConnectionGrantAgentIds,
@@ -2592,6 +2593,14 @@ export async function bootstrap() {
         sessionId,
       ) ?? null,
     providerScopes: createProviderEgressScopes(db),
+    restrictedModels: {
+      isRestricted: async (agentId) =>
+        (await agentsRepo.get(agentId))?.restricted === true,
+      ...createRestrictedModelConnections(
+        db,
+        connectionsBoot.providerModelCatalog,
+      ),
+    },
     toolAccessConnections: createToolAccessConnections(
       db,
       connectionsBoot.templates,

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { hasRepeatedKey } from "./repeated-key.js";
 
 export type JsonRpcId = string | number | null;
 
@@ -22,50 +23,6 @@ export type McpRequestBody =
     };
 
 const TOOL_CALL_METHOD = "tools/call";
-
-function stringEnd(text: string, start: number): number {
-  let i = start + 1;
-  while (text[i] !== '"') i += text[i] === "\\" ? 2 : 1;
-  return i + 1;
-}
-
-function nextToken(text: string, from: number): string | undefined {
-  let i = from;
-  while (
-    text[i] === " " ||
-    text[i] === "\t" ||
-    text[i] === "\n" ||
-    text[i] === "\r"
-  )
-    i++;
-  return text[i];
-}
-
-function hasRepeatedKey(validJson: string): boolean {
-  const open: (Set<string> | null)[] = [];
-  let i = 0;
-  while (i < validJson.length) {
-    const c = validJson[i];
-    if (c === "{") open.push(new Set());
-    else if (c === "[") open.push(null);
-    else if (c === "}" || c === "]") open.pop();
-    else if (c === '"') {
-      const end = stringEnd(validJson, i);
-      const keys = open[open.length - 1];
-      if (keys && nextToken(validJson, end) === ":") {
-        const key = (
-          JSON.parse(validJson.slice(i, end)) as string
-        ).toLowerCase();
-        if (keys.has(key)) return true;
-        keys.add(key);
-      }
-      i = end;
-      continue;
-    }
-    i++;
-  }
-  return false;
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

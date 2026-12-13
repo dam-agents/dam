@@ -27,6 +27,7 @@ import {
 } from "./hold-route.js";
 import type { GatewayBody } from "../domain/check-body.js";
 import type { WebSearchGate } from "./web-search-gate.js";
+import type { RestrictedModelGate } from "./restricted-model-gate.js";
 import type { ToolAccessGate } from "./tool-access-gate.js";
 import { unheldConnectionRefusal } from "../domain/tool-access-refusal.js";
 import { createToolCallHold, type ToolCallLabels } from "./tool-call-hold.js";
@@ -49,6 +50,7 @@ export type ExtAuthzDecision =
         | "rule"
         | "outside"
         | "web-search"
+        | "restricted-model"
         | "tool-access"
         | "hold-released"
         | "allow-once-taken";
@@ -140,6 +142,7 @@ interface CreateExtAuthzGateDeps {
   spend: Pick<SpendCheck, "checkCall">;
   questions: SpendLimitQuestions;
   webSearch?: WebSearchGate;
+  restrictedModels?: RestrictedModelGate;
   toolAccess: ToolAccessGate;
   toolCallLabels: ToolCallLabels;
   holdSeconds: number;
@@ -289,6 +292,25 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             response: spend.response,
           };
         }
+      }
+
+      if (deps.restrictedModels) {
+        const kept = await deps.restrictedModels.check({
+          agentId,
+          ownerSub: identity.ownerSub,
+          via,
+          method,
+          host,
+          path,
+          body,
+          connectionId: connectionId ?? null,
+        });
+        if (!kept.pass)
+          return {
+            verdict: "refuse",
+            basis: "restricted-model",
+            response: kept.response,
+          };
       }
 
       if (modelCall && deps.webSearch) {

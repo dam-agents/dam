@@ -1,3 +1,7 @@
+import {
+  createRestrictedModelGate,
+  type RestrictedModelPorts,
+} from "./services/restricted-model-gate.js";
 import type { Db } from "db";
 import type {
   ApprovalsService,
@@ -141,6 +145,7 @@ interface ComposeApprovalsSystemDeps {
     /* UNIT_BOUNDARY_DESCRIPTION: what checks a search's query for personal data and secrets. Left out, the platform's own patterns do. */
     inspector?: QueryInspector;
   };
+  restrictedModels: RestrictedModelPorts;
   wrapperFrameSender: WrapperFrameSender;
   holdSeconds: number;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an owner's approve once outlives the client that asked, for a hold window after the answer: so for an owner with owner requests in Slack on; false keeps the rule from before that feature. */
@@ -160,6 +165,11 @@ interface ComposeApprovalsSystemDeps {
 }
 
 export { turnReleaseChannelOf } from "./services/held-verdict.js";
+export type {
+  InHouseCheck,
+  RestrictedModelPorts,
+  RestrictedProviderConnection,
+} from "./services/restricted-model-gate.js";
 export type { OwnerRequestPorts } from "./services/owner-request-ports.js";
 export type { GatewayBody } from "./domain/check-body.js";
 export type {
@@ -213,6 +223,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
       control: deps.webSearch.control,
       platformSearch: deps.webSearch.platformSearch,
     }),
+    restrictedModels: createRestrictedModelGate(deps.restrictedModels),
     toolAccess: createToolAccessGate({
       connections: deps.toolAccessConnections,
     }),
