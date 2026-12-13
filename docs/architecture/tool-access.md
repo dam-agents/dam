@@ -119,37 +119,7 @@ A sidecar restarted empty is refilled as soon as a decision finds no data.
 
 Ask once acts as ask always until remembered answers exist.
 The gate sends each call's operations in the policy's input, and asks once for each tool and set of operations in a body.
-
-### The people the Agent acts for
-
-The policy's input names the people the Agent acts for, so a rule can depend on the person who asked.
-A call is decided for the people of the Session that made it, not for every open turn of the Agent.
-They come from the chat relay's record of open turns, kept per Session, which the gate reads in the same process ([agent-editors](agent-editors.md#who-did-what)): the Sender of each running prompt of that Session, and anyone who steered it.
-Each person is their Keycloak username and the realm roles in the token they signed in with, which the api-server verified when the relay socket opened.
-A sign-in with an API key carries no realm roles.
-
-The runtime gives each Session an opaque **Session reference**.
-A Connection's call names its Session by the **Session token**, in the header `x-platform-session-token`, never by the plain reference.
-The token is a JWT signed with HMAC-SHA256 that names the Agent, the Session reference and when it was issued.
-The api-server signs it with a key only it holds, the install Secret `<release>-apiserver-session-tokens`, which the chart generates and keeps across upgrades.
-The runtime asks for a Session's token on the Agent's own harness route (`sessionTokens.v1.issue`), which the mesh admits only from that Agent's gateway, and the api-server signs it for the Agent the route names.
-A harness reads an entry's headers once for the life of a Session, so the token is per Session, not per turn, and has no expiry.
-The runtime waits for it before it sends the Session's `session/new`, `session/load` or `session/resume`, and frames to the harness after that one wait behind it, in order; when the api-server gives none within five seconds, the Session starts without one.
-
-Every Connection's entry the runtime writes carries the token, and the platform's own entry carries the plain reference, which the platform's own MCP server reads for its tools.
-A harness that takes MCP servers in its `session/new`, `session/load` and `session/resume` gets every entry there with its header, and a harness whose entries name variables, as Pi's do, gets the reference on the platform's entry of its file and the token on every Connection's, filled in per Session.
-Bob lets its own file outrank a Session's entries, so its chat process hides from the file every entry the runtime wrote, as it hides the platform's own.
-The gateway's check hands the token to the gate, and each Connection's chain removes it, and the reference, before the call goes upstream, so the server the Connection names never sees either.
-
-The gate checks the token's signature and that its Agent is the calling Agent, then asks the Agent's runtime which Session its reference names (`sessions.byRef`) and keeps the answer.
-A call with no token, a malformed, altered or wrongly signed one, one signed for another Agent, one whose reference the runtime does not know or cannot answer for, a scheduled run's or a channel turn without a signed-in Sender acts for nobody, and gives people null, even while someone's turn is open in another Session.
-The gate never reads a plain reference for a Connection's call, so a reference a call claims decides nothing.
-
-The token keeps a call from naming a Session it was not given: nobody can guess one, alter its reference to another Session's or its Agent to another Agent, or make one without the api-server's key.
-It does not separate the Sessions of one Agent from each other.
-They share the Agent's machine, so a process there can read the tokens of all its Sessions, and can ask the Agent's harness route for the token of any reference it knows.
-So this attributes calls correctly for an Agent that behaves, and it is not a boundary between Sessions of one Agent.
-No rule reads the people yet.
+The input also names the people the Agent acts for ([call-attribution](call-attribution.md)).
 
 ## Guarantees
 
@@ -158,8 +128,6 @@ No rule reads the people yet.
 - The gateway reads which grants limit a request on every request, uncached; an access it cannot read blocks every tool.
 - A call the policy cannot decide is refused with a retry: sidecar unreachable, no decision, or a decision from data older than the last change.
 - Approve once sends at most one call, only while the Agent still holds the Connection.
-- The people the Agent acts for are the Senders the relay stamped and the realm roles of their verified sign-in, never a Sender the client claims.
-- A Connection's tool call is decided for the people of a Session only when it carries a Session token the api-server signed for the calling Agent; any other call acts for nobody.
 
 ## Related
 
