@@ -484,6 +484,38 @@ export async function attachProviderToBareAgents(
     throw new AggregateError(failed, `${failed.length} agent(s) not attached`);
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: turns web search control on for every
+ * Restricted Agent that does not have it, such as one made before the
+ * control was part of the mark. Its gateway sends model call bodies only
+ * with the control on, and the egress check refuses every model call of a
+ * Restricted Agent it cannot read, so without this such an agent could run
+ * nothing. Each change restarts that agent's gateway once, as the owner's own
+ * switch does; an agent that fails is retried at the next run, and the rest
+ * go on.
+ */
+export async function turnOnRestrictedModelChecks(
+  repo: Pick<AgentsRepository, "list" | "updateSpec">,
+  runtimeMutator: Pick<RuntimeMutator, "bump" | "enqueueAfterCommit">,
+): Promise<void> {
+  const failed: unknown[] = [];
+  for (const agent of await repo.list()) {
+    if (!agent.restricted || agent.spec.webSearchControl === true) continue;
+    try {
+      await repo.updateSpec(agent.id, agent.owner, { webSearchControl: true });
+      await runtimeMutator.bump(agent.id, []);
+      await runtimeMutator.enqueueAfterCommit(agent.id);
+    } catch (err) {
+      failed.push(err);
+    }
+  }
+  if (failed.length > 0)
+    throw new AggregateError(
+      failed,
+      `${failed.length} restricted agent(s) not given model checks`,
+    );
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: which of some Agents act as their owner on this install, from their grants of the platform Connection. */
 function actingAsOwnerReader(db: Db): ActingAsOwner {
   const connections = createConnectionsRepository(db);

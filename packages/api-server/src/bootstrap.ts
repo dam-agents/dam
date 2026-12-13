@@ -98,6 +98,7 @@ import {
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,
+  turnOnRestrictedModelChecks,
   connectionGrantProvisioner,
   createAgentsRepository,
   createAgentRegistrySecretPort,
@@ -1371,6 +1372,9 @@ export async function bootstrap() {
     "connection-account-label-backfill",
     3_600_000,
     () => connectionsBoot.accountLabelBackfill.tickOnce(),
+  );
+  await periodicJobs.register("restricted-agent-model-checks", 3_600_000, () =>
+    turnOnRestrictedModelChecks(agentsRepo, runtimeDelivery.runtimeMutator),
   );
 
   const { service: termsService, isAcceptedPort: isTermsAccepted } =
