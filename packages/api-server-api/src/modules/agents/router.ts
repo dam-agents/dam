@@ -184,7 +184,7 @@ export const agentsRouter = t.router({
       .with({ type: "ParentHoldsNone", why: "environment" }, () => {
         throw new TRPCError({
           code: "FORBIDDEN",
-          message: "An Environment has no sub-agents.",
+          message: "An App has no sub-agents.",
         });
       })
       .with({ type: "NoProvider" }, ({ harness }) => {

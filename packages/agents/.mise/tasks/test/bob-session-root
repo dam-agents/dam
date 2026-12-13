@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+//MISE description="Test that the bob acp patch gives the commands of every Bob task the id of its session's root task, through a fake Bob shaped like the bundle it edits"
+//MISE sources=["bob/rootfs/usr/local/lib/bob-acp-patch.mjs", "bob/rootfs/usr/local/lib/bob-preload-lib.mjs", ".mise/tasks/test/bob-session-root"]
+//MISE cache.enabled=true
+//MISE outputs=[]
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// TEST_OVERVIEW: bob-acp-patch.mjs edits Bob 2.1.0's bundle as it loads. A fake Bob at a dist/bob.js beside a package.json of that version holds every text the patch edits: the startup and compaction edits in a comment, and Bob's task class field and its four execute_command spawns as working code. Through the patch, a command of a root task, of a subagent, of a subtask's subagent and of a task loaded from the store sees the root task's id as PLATFORM_SESSION_ID, and a command of a task with no id sees none, even when the Bob process inherited one. CI runs it; bob-session-env checks the same against the real Bob.
+
+const patch = fileURLToPath(new URL("../../../bob/rootfs/usr/local/lib/bob-acp-patch.mjs", import.meta.url));
+const root = mkdtempSync(join(tmpdir(), "bob-session-root-"));
+const pkg = join(root, "node_modules/@ibm/bob");
+mkdirSync(join(pkg, "dist"), { recursive: true });
+const fakeBob = (version) => {
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@ibm/bob", version, type: "module" }));
+  writeFileSync(
+    join(pkg, "dist/bob.js"),
+    `/* ${[
+      'startupMode:l?"startInBackground":"blockUntilReady"',
+      "if(l&&t_t(f.getSpend().contextTokens,l,o))",
+      "if(t.cancelled())return;e.replaceMessagesWithSummary(F,{autoTriggered:u})",
+    ].join("\n")} */
+import { execFileSync } from "node:child_process";
+let next = 0;
+class Gw{id="task-"+ ++next;taskType="normal";parentTaskId;messages=[];env;constructor(){this.env={id:this.id}}
+setParentTaskId(t){this.parentTaskId=t}
+static fork(t){let a=new Gw;return a.taskType="subtask",a.parentTaskId=t.id,a}
+fromSerializable(t){return this.id=t.id,this.env=t.env,this.parentTaskId=t.parentTaskId,this}}
+const sh = (spawnOptions) => execFileSync("/bin/sh", ["-c", 'printf %s "\${PLATFORM_SESSION_ID-unset}"'], { encoding: "utf8", ...spawnOptions });
+const spawns = [
+  (t) => sh({env:{...process.env}}),
+  (t) => sh({env:{...process.env}}),
+  (t) => sh({env:{...process.env}}),
+  (t) => sh({env:{...process.env}}),
+];
+const seen = (task) => [...new Set(spawns.map((spawn) => spawn({ env: task.env })))].join("|");
+const session = new Gw();
+session.env.id = session.id = "acp-session";
+const subagent = new Gw();
+subagent.setParentTaskId(session.id);
+const subtask = Gw.fork(session);
+const nested = new Gw();
+nested.setParentTaskId(subtask.id);
+const loaded = new Gw().fromSerializable({ id: "stored-subtask", env: { id: "stored-subtask" }, parentTaskId: session.id });
+const reparented = new Gw();
+reparented.setParentTaskId(session.id);
+reparented.setParentTaskId(undefined);
+console.log(JSON.stringify({
+  session: seen(session),
+  subagent: seen(subagent),
+  nested: seen(nested),
+  loaded: seen(loaded),
+  reparented: seen(reparented) === reparented.id,
+  noId: seen({ env: {} }),
+}));
+`,
+  );
+};
+const run = () => {
+  const result = spawnSync(process.execPath, [join(pkg, "dist/bob.js")], {
+    env: { PATH: process.env.PATH, HOME: root, PLATFORM_SESSION_ID: "inherited", NODE_OPTIONS: `--import=${patch}` },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return { out: JSON.parse(result.stdout), err: result.stderr };
+};
+
+try {
+  // TEST_SCENARIO: Every command of a session's task tree, through all four of Bob's spawns, sees the session's root task id: the root itself, a subagent of it, a subagent of a subtask the root forked, and a subtask loaded from the store with its parent. A task whose parent was cleared is a root of its own, and a task that names no id gets no PLATFORM_SESSION_ID at all, so the value the Bob process inherited never leaks into a command.
+  fakeBob("2.1.0");
+  const { out, err } = run();
+  assert.equal(err, "");
+  assert.deepEqual(out, {
+    session: "acp-session",
+    subagent: "acp-session",
+    nested: "acp-session",
+    loaded: "acp-session",
+    reparented: true,
+    noId: "unset",
+  });
+
+  // TEST_SCENARIO: A Bob of another version is left as it is, said once on stderr, so its commands carry what the Bob process inherited and the patch's edits are never applied to a bundle they were not written for.
+  fakeBob("2.1.1");
+  const other = run();
+  assert.equal(other.out.session, "inherited");
+  assert.match(other.err, /bob-acp-patch: not applied: Bob 2\.1\.1 is not the 2\.1\.0 it targets/);
+  console.log("bob-session-root: every task's commands carry its session's root task id, and another Bob is left alone");
+} finally {
+  rmSync(root, { recursive: true, force: true });
+}

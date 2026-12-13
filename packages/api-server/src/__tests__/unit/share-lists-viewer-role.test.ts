@@ -45,7 +45,7 @@ const before = {
         },
         credential: { kind: "session" },
       };
-      return authorize(person, "environments:read", agent).allowed;
+      return authorize(person, "apps:read", agent).allowed;
     };
   },
 

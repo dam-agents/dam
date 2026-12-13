@@ -105,7 +105,7 @@ describe("dam agent link-ticket (integration)", () => {
         expect(r.exitCode).not.toBe(0);
         expect(r.stdout).toBe("");
         expect(r.stderr).toContain(
-          "an agent enters only its own sub-agents and Environments",
+          "an agent enters only its own sub-agents and Apps",
         );
       },
     );

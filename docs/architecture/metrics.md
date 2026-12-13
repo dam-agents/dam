@@ -1,6 +1,6 @@
 # Metrics (spend read path)
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
 The **metrics** subsystem reads per-call model telemetry from the telemetry store that [observability](observability.md) fills.
 It backs the recent-call detail in `dam metrics` and an agent's own read of its runs: numbers, logs and spans.
@@ -30,14 +30,13 @@ A provider that does not answer reads as unavailable, never as zero.
 
 ### The agent's own read
 
-Three platform tools serve an agent rather than a person:
+An agent reads its own runs through the [CLI](cli.md), with the key of its own the platform issues it, as a person does:
 
-- `get_metrics`: spend totals and the per-model split over a window, with optional rows per Session, per call or per sub-agent.
-- `get_logs`: every record the agent emitted, so errors and tool decisions are reachable.
-- `get_spans`: the span structure of a run, read from the trace store, so it also answers for a harness that exports traces alone.
+- `dam metrics`: spend totals and the per-model, per-sub-agent and per-Session split over a window, with the latest calls.
+- `dam telemetry export`: every record the agent emitted, so errors and tool decisions are reachable, or the span structure of its runs.
+- `dam spend status`: its spend limits today and what is left.
 
-Each tool is pinned server-side to the calling agent: the agent names no id, so it reads only its own runs.
-That pinning rests on the gateway's identity, which the agent cannot forge.
+The agent names itself, and its key reads only itself and its sub-agents ([access](access.md#api-keys)).
 The cost figures come from Metered Spend and answer on every deployment.
 The per-call rows, the logs and the spans come from the telemetry store.
 
@@ -85,7 +84,7 @@ The agent's own read answers that telemetry is not available, as a success, so a
 
 - Attribution is gateway-stamped and unforgeable; the counters are what the agent reported, and the read does not verify them.
 - An agent can only pollute its own telemetry, never make it appear under another user or read another user's.
-- An agent's tools read only that agent's own runs.
+- An agent's own key reads only that agent's runs and those of its sub-agents.
 - A read never widens past the caller's owned agents, and narrowing an argument can only shrink the scope.
 - Deleting an agent never removes its history from its owner's owned set.
 - Without a telemetry store, the overview read fails rather than returning an empty call list.

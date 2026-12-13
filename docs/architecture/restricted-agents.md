@@ -37,7 +37,7 @@ A person's choice of a Restricted Agent in the create menu is recorded as the sa
 ## Known limits
 
 - Nothing is enforced on a Restricted Agent yet.
-- The mark does not pass to the Agents, schedules or Environments a Restricted Agent starts.
+- The mark does not pass to the Agents, schedules or Apps a Restricted Agent starts.
 
 ## Related
 

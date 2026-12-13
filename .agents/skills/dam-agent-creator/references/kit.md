@@ -111,7 +111,7 @@ schedules:
   Every scheduled run gets one except the audit, whose worklist always carries work; the monitor's is `precheck.sh monitor`.
 - The apply form shows each precheck with its schedule, to keep, replace or drop.
 - **The kit schema has no `model` or `sessionTitle`** (`references/platform-dam.md` → Scheduling), so a kit-created schedule starts on the platform's default model and untitled.
-  ONBOARDING's reconcile compares every designed schedule on `name`, cron, `task`, `precheck`, `model` and `sessionTitle`; a differing one is created corrected and the old id deleted (`create_schedule` never updates).
+  ONBOARDING's reconcile compares every designed schedule on `name`, cron, `task`, `precheck`, `model` and `sessionTitle`; a differing one is created corrected and the old id deleted (`dam schedule update` never edits a cron schedule).
   Declare the fields in the kit and drop the reconcile step for them once the schema carries them.
 - A cron is the platform's default cadence; an instance's window or timezone is its own (`work/CONFIG.md`), registered by ONBOARDING.
   Default to 24/7 at the active interval (`references/preflight.md` → Cadence).

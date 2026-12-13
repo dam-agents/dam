@@ -10,7 +10,7 @@ function browser(slowAfterMs = 300_000) {
   const html = renderGatePage({
     brandName: "Test",
     title: "Starting…",
-    body: "The Environment is starting.",
+    body: "The App is starting.",
     waitFor: { statusPath: STATUS, slowAfterMs },
   });
   const script = html.slice(
@@ -26,7 +26,7 @@ function browser(slowAfterMs = 300_000) {
     reloads: 0,
     title: "Starting…",
     heading: "Starting…",
-    message: "The Environment is starting.",
+    message: "The App is starting.",
   };
   const element = (key: "heading" | "message") => ({
     set textContent(v: string) {
@@ -131,7 +131,7 @@ describe("the loading page", () => {
     const html = renderGatePage({
       brandName: "Test",
       title: "Did not start",
-      body: "The Environment could not be started.",
+      body: "The App could not be started.",
       retry: "/.platform/start?next=%2F",
     });
 

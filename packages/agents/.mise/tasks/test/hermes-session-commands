@@ -1,0 +1,87 @@
+#!/usr/bin/env node
+//MISE description="Test (with the real Hermes, when HERMES_CLI names its hermes entry point) that a command of a Hermes chat session started through hermes_platform.py carries the session's ACP id as PLATFORM_SESSION_ID, and that Hermes's own HERMES_SESSION_ID reaches it empty"
+//MISE sources=["hermes/rootfs/usr/local/share/hermes-platform/hermes_platform.py", "hermes/image.toml", "test-lib/acp-client.mjs", ".mise/tasks/test/hermes-session-commands"]
+//MISE outputs=[]
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { acpClient, allowPermission } from "../../../test-lib/acp-client.mjs";
+
+// TEST_OVERVIEW: The real `hermes acp`, started through hermes_platform.py as harness-chat starts it, runs against a fake Model Router that answers a prompt with one call of Hermes's terminal tool. The command writes the PLATFORM_SESSION_ID and the HERMES_SESSION_ID it sees to a file. The first must be the id session/new returned, which is the platform session's id. The second is the reason for the launcher's bridge: Hermes 0.19.0 binds it to "" for an ACP turn's tools. Skipped when HERMES_CLI names no hermes entry point, since the repository does not vendor Hermes.
+
+const cli = process.env.HERMES_CLI;
+if (!cli) {
+  console.log("hermes-session-commands: skipped, set HERMES_CLI=<path to the hermes entry point> to run against the real harness");
+  process.exit(0);
+}
+const python = join(dirname(realpathSync(cli)), "python");
+const launcher = fileURLToPath(new URL("../../../hermes/rootfs/usr/local/share/hermes-platform/hermes_platform.py", import.meta.url));
+const MODEL = "ibm/gpt-5.5";
+const home = mkdtempSync(join(tmpdir(), "hermes-session-commands-"));
+const work = join(home, "work");
+const written = join(home, "session-ids");
+mkdirSync(work);
+
+const chunk = (delta, finish = null) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", model: MODEL, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+const text = (m) => (typeof m?.content === "string" ? m.content : JSON.stringify(m?.content ?? ""));
+const router = createServer((req, res) => {
+  if (req.method === "GET") {
+    res.setHeader("content-type", "application/json");
+    return res.end(JSON.stringify({ object: "list", data: [{ id: MODEL, object: "model" }] }));
+  }
+  let body = "";
+  req.on("data", (d) => { body += d; });
+  req.on("end", () => {
+    const json = JSON.parse(body || "{}");
+    if (!json.stream) {
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify({ id: "c", object: "chat.completion", model: json.model, choices: [{ index: 0, message: { role: "assistant", content: "Title" }, finish_reason: "stop" }], usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 } }));
+    }
+    const messages = json.messages ?? [];
+    const asked = text([...messages].reverse().find((m) => m?.role === "user")).includes("RUN_COMMAND");
+    const terminal = (json.tools ?? []).some((t) => t?.function?.name === "terminal");
+    res.setHeader("content-type", "text/event-stream");
+    if (asked && terminal && messages.at(-1)?.role !== "tool") {
+      const command = `printf '%s|%s' "\${PLATFORM_SESSION_ID-unset}" "\${HERMES_SESSION_ID-unset}" > '${written}'`;
+      return res.end(
+        chunk({ role: "assistant", content: null, tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "terminal", arguments: JSON.stringify({ command }) } }] }) +
+          chunk({}, "tool_calls") +
+          "data: [DONE]\n\n",
+      );
+    }
+    res.end(chunk({ role: "assistant", content: "done" }) + chunk({}, "stop") + "data: [DONE]\n\n");
+  });
+});
+router.listen(0, "127.0.0.1");
+await once(router, "listening");
+
+const env = {
+  PATH: process.env.PATH, HOME: home, NO_PROXY: "127.0.0.1,localhost", HERMES_DISABLE_LAZY_INSTALLS: "1",
+  PLATFORM_MODEL_ROUTER_URL: `http://127.0.0.1:${router.address().port}`, PLATFORM_MODEL: MODEL,
+};
+
+try {
+  // TEST_SCENARIO: A chat session's terminal command sees PLATFORM_SESSION_ID set to the id session/new returned, while Hermes's own HERMES_SESSION_ID reaches it empty. When the second part fails, Hermes gives its commands the ACP session's id on its own: point the manifest's sessionEnvVar at HERMES_SESSION_ID and drop the bridge, see packages/agents/hermes/README.md, "Session id on commands".
+  const c = acpClient(python, [launcher, "acp"], { env, cwd: work, name: "hermes", onRequest: allowPermission });
+  try {
+    await c.request("initialize", { protocolVersion: 1, clientCapabilities: { fs: {} }, clientInfo: { name: "dam", version: "0" } }, 60_000);
+    const { sessionId } = await c.request("session/new", { cwd: work, mcpServers: [] }, 60_000);
+    await c.request("session/set_config_option", { sessionId, configId: "model", value: `custom:platform:${MODEL}` }, 60_000);
+    const answered = await c.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "RUN_COMMAND: run the command you are given, then reply done." }] }, 120_000);
+    assert.equal(answered.stopReason, "end_turn");
+    for (let i = 0; i < 100 && !existsSync(written); i++) await new Promise((r) => setTimeout(r, 100));
+    const [platform, hermesOwn] = readFileSync(written, "utf8").split("|");
+    assert.equal(platform, sessionId, "the command did not carry the ACP session's id");
+    assert.equal(hermesOwn, "", "Hermes's own HERMES_SESSION_ID is no longer empty in an ACP turn: revisit the bridge");
+  } finally {
+    await c.close();
+  }
+  console.log("hermes-session-commands: a chat session's command carries its ACP session id, and Hermes's own variable reaches it empty");
+} finally {
+  router.close();
+  rmSync(home, { recursive: true, force: true });
+}

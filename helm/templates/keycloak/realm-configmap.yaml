@@ -204,12 +204,12 @@ data:
       "clientScopes": [
         {
           "name": "environments",
-          "description": "Use the Environments you may open",
+          "description": "Use the Apps you may open",
           "protocol": "openid-connect",
           "attributes": {
             "include.in.token.scope": "true",
             "display.on.consent.screen": "true",
-            "consent.screen.text": "Use the Environments you may open, as you"
+            "consent.screen.text": "Use the Apps you may open, as you"
           },
           "protocolMappers": [
             {
@@ -237,7 +237,7 @@ data:
         "profiles": [
           {
             "name": "dam-environments",
-            "description": "One Environment per sign-in, with PKCE",
+            "description": "One App per sign-in, with PKCE",
             "executors": [
               { "executor": "dam-environments", "configuration": {} },
               { "executor": "pkce-enforcer", "configuration": { "auto-configure": "true" } }

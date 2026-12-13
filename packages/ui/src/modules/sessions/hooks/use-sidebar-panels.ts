@@ -14,6 +14,7 @@ import {
   DEFAULT_PANEL_WEIGHT,
   type DividerPair,
   dividerPairs,
+  openPanelGrow,
   type PanelMeasure,
   panelStyle,
   panelWeightOrDefault,
@@ -141,7 +142,7 @@ export function useSidebarPanels(
       ref: panelRef(id),
       style: panelStyle(
         panels.some((panel) => panel.id === id && panel.open),
-        weights[id],
+        openPanelGrow(panels, weights, id),
       ),
       className: dragging ? undefined : PANEL_TRANSITION,
     }),

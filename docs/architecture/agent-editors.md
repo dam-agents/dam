@@ -1,6 +1,6 @@
 # Agent editors
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
 An Agent has exactly one owner, who can name **Agent Editors**: other people who work on the Agent with them.
 The Agent's **Editor List** holds them, and an Agent with at least one editor is a **Shared Agent**, shown as **Shared**.
@@ -14,12 +14,13 @@ A Channel Binding never makes an Agent shared; that is Shared Access ([channels]
 An editor has the `editor` role on the Agent ([access](access.md)), and works with the Agent as its owner does.
 They chat, start and continue its sessions, and answer the tool calls it asks to approve in the chat.
 They change the files in its home, start, stop, restart and update it, and answer and stop its sub-agents.
-They manage its schedules, skills, artifacts, chat forms and Environments, read the rest of it, and may take themselves off the Editor List.
+They manage its schedules, skills, artifacts, chat forms and Apps, read the rest of it, and may take themselves off the Editor List.
+They publish a skill it made as a pull request, as the Agent itself may.
 They make, rename and delete its [sub-agents](sub-agents.md), and are editors of each.
 
 What changes what the Agent holds, or who can reach it, stays with the owner.
 That covers its name and deletion, its connections and credential injection, its network rules and network approvals, and its Channel Bindings.
-Its Editor List, Environment members, settings, environment variables, spend limits and skill publishing stay with the owner too.
+Its Editor List, App members, settings, environment variables and spend limits stay with the owner too.
 An editor who chats makes the Agent act with everything its owner gave it, so naming an editor trusts them with that.
 
 ### The Editor List
@@ -125,5 +126,5 @@ When an editor loses access while the Agent is open, the page goes home and says
 - [home-feed](home-feed.md): why read state stays the owner's.
 - [sidebar](sidebar.md): what an editor sees of a Shared Agent in the tree.
 - [access](access.md): roles, permissions and the one decision.
-- [environments](environments.md): how an editor opens the Agent's Environments.
+- [Apps](apps.md): how an editor opens the Agent's Apps.
 - [logging](logging.md): the audit records.

@@ -13,6 +13,7 @@ Feature: An agent's sub-agents
 
     Example: builder makes tester
       Given Ada has a running agent called "builder" that makes a sub-agent called "tester" on the platform when it answers
+      And Ada has let "builder" make sub-agents
       When Ada sends "Make tester" to "builder"
       Then "tester" is a sub-agent of "builder"
 
@@ -26,6 +27,7 @@ Feature: An agent's sub-agents
     Example: builder cannot make a sub-agent under scratch
       Given Ada has an agent called "scratch"
       And Ada has a running agent called "builder" that makes a sub-agent called "tester" under "scratch" on the platform when it answers
+      And Ada has let "builder" make sub-agents
       When Ada sends "Make tester" to "builder"
       Then the platform refuses "builder"
       And Ada has no agent called "tester"
@@ -35,11 +37,20 @@ Feature: An agent's sub-agents
       When Ada makes a sub-agent called "tester" under "builder"
       Then "tester" is a sub-agent of "builder"
 
+  Rule: A new agent makes no sub-agent until its owner lets it
+
+    Example: builder cannot make tester until Ada lets it
+      Given Ada has a running agent called "builder" that makes a sub-agent called "tester" on the platform when it answers
+      When Ada sends "Make tester" to "builder"
+      Then the platform refuses "builder"
+      And Ada has no agent called "tester"
+
   Rule: A sub-agent starts with the platform's connection as itself when its parent holds it, and with no other connection of its parent's
 
     Example: tester holds the platform's connection and not builder's weather connection
       Given Ada has a connection called "weather" to "api.weather.test"
       And Ada has a running agent called "builder" that makes a sub-agent called "tester" on the platform when it answers
+      And Ada has let "builder" make sub-agents
       And Ada has granted "weather" to "builder"
       When Ada sends "Make tester" to "builder"
       Then "tester" is a sub-agent of "builder"
@@ -73,12 +84,14 @@ Feature: An agent's sub-agents
 
     Example: builder deletes tester
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
+      And Ada has let "builder" make sub-agents
       And "builder" deletes "tester" on the platform when it answers
       When Ada sends "Delete tester" to "builder"
       Then Ada has no agent called "tester"
 
     Example: builder renames tester to checker
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
+      And Ada has let "builder" make sub-agents
       And "builder" renames "tester" to "checker" on the platform when it answers
       When Ada sends "Rename tester" to "builder"
       Then Ada sees an agent called "checker"
@@ -108,6 +121,7 @@ Feature: An agent's sub-agents
     Example: builder cannot delete probe, a sub-agent of scratch
       Given Ada has an agent called "scratch" with a sub-agent called "probe"
       And Ada has a running agent called "builder" that deletes "probe" on the platform when it answers
+      And Ada has let "builder" make sub-agents
       When Ada sends "Delete probe" to "builder"
       Then the platform refuses "builder"
       And Ada sees an agent called "probe"
@@ -207,15 +221,13 @@ Feature: An agent's sub-agents
 
     Example: builder cannot make a third sub-agent where the install allows two
       Given Ada has a running agent called "builder" with a sub-agent called "tester"
+      And Ada has let "builder" make sub-agents
       And "builder" has a sub-agent called "checker"
       And "builder" makes a sub-agent called "linter" on the platform when it answers
       When Ada sends "Make linter" to "builder"
       Then the platform refuses "builder"
       And Ada has no agent called "linter"
 
-  # Waits for the owner's switches on an agent's key (#7425): until then an
-  # agent's key holds everything its roles grant.
-  @skip @wip
   Rule: An owner switches what an agent may do on its sub-agents apart from what it may do on itself
 
     Example: builder cannot make a schedule for tester once Ada switches that off

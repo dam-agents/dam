@@ -76,7 +76,7 @@ Workload images extend the shim through `model-gateway.d/*.sh` (Nous does, for i
 
 ## The platform's MCP server
 
-Every session carries the platform's own MCP server beside the ones its connections add, and that is where schedules, artifacts and channel messaging come from.
+Every session carries the platform's own MCP server beside the ones its connections add, and that is where artifacts and channel messaging come from.
 Claude Code caches a server that answered as if it needs authentication in `~/.claude/mcp-needs-auth-cache.json` and skips it for 15 minutes; each `claude` process reads that file once, when it starts.
 One mesh blip — a `403` with `RBAC: access denied` from the Istio policy — therefore left every session of an agent on dam-dev without those tools until the entry expired, and Claude Code told the user to authorise the server in `/mcp` or its connector settings, which no DAM agent has.
 So [`forget-platform-mcp-auth.mjs`](rootfs/usr/local/lib/forget-platform-mcp-auth.mjs) drops the platform's own servers (`platform-outbound`, `knowledge-bases`) from that cache, and it runs once per `claude` process: [`harness-claude`](rootfs/usr/local/bin/harness-claude) is what `harness-chat` names in `CLAUDE_CODE_EXECUTABLE`, so each session's own `claude` prunes before it reads the cache, and `harness-terminal` prunes for the terminal's.

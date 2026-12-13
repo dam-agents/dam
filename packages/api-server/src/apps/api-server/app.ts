@@ -179,7 +179,7 @@ export function startApiServerApp(deps: ApiServerDeps) {
       const watched = events$().subscribe((event) => {
         if (
           event.type === EventType.ApiKeyChanged &&
-          event.action === "revoked"
+          event.action !== "created"
         )
           onRevoked();
       });

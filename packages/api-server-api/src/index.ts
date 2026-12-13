@@ -698,13 +698,6 @@ export {
 } from "./modules/case-studies/schemas.js";
 
 export {
-  agentMetricsInputSchema,
-  agentTelemetryInputSchema,
-} from "./modules/metrics/schemas.js";
-export {
-  AGENT_TELEMETRY_DEFAULT_DAYS,
-  AGENT_TELEMETRY_MAX_DAYS,
-  AGENT_TELEMETRY_MAX_LIMIT,
   METRICS_MAX_LIMIT,
   METRICS_MAX_SINCE_HOURS,
 } from "./modules/metrics/constants.js";
@@ -759,6 +752,7 @@ export type {
   SlackChannelChoices,
 } from "./modules/connections/types.js";
 export { credentialExpiresSoon } from "./modules/connections/credential-expiry.js";
+export { platformOwnScope } from "./modules/connections/types.js";
 export {
   authConfig as connectionAuthConfigSchema,
   connectionToolAccessRecord as connectionToolAccessRecordSchema,
@@ -1265,7 +1259,8 @@ export type {
   AgentEnvironmentMembersView,
   AgentEnvironmentView,
   EnvironmentAgentLookup,
-  EnvironmentConnections,
+  EnvironmentCreateRequest,
+  EnvironmentUpdateRequest,
   EnvironmentEndpoint,
   EnvironmentMemberAgent,
   EnvironmentView,
@@ -1275,7 +1270,11 @@ export type {
 export {
   ENVIRONMENT_EXPIRY_DEFAULT_DAYS,
   ENVIRONMENT_EXPIRY_MAX_DAYS,
-  environmentConnectionsSchema,
+  environmentCreateInputSchema,
+  environmentUpdateInputSchema,
+  environmentExpirySchema,
+  environmentIdleTimeoutSchema,
+  environmentSharedWithInputSchema,
   environmentEndpointNameSchema,
   environmentEndpointsSchema,
   environmentNameSchema,

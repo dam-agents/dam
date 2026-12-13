@@ -1,5 +1,8 @@
 import { TRPCError } from "@trpc/server";
 import {
+  ALL_KEY_SWITCH_IDS,
+  DEFAULT_KEY_SWITCH_IDS,
+  platformOwnScope,
   ASSISTANT_ONBOARDING_RULES,
   assistantInstructions,
 } from "api-server-api";
@@ -149,6 +152,7 @@ function fakeKeys() {
     },
   };
   const agentIssued: string[] = [];
+  const switched: { id: string; switches: string[] }[] = [];
   const mintFor = (agentId: string) => {
     const id = `agent-key-${agentId}-${agentIssued.length + 1}`;
     agentIssued.push(id);
@@ -159,12 +163,16 @@ function fakeKeys() {
     issue: async (agentId: string) =>
       agentId === "agent-not-owned" ? null : mintFor(agentId),
     issueForNewAgent: async (agentId: string) => mintFor(agentId),
+    grantSwitches: async (id: string, switches: readonly string[]) => {
+      switched.push({ id, switches: [...switches] });
+    },
   };
   return {
     keys,
     directory,
     agentMint,
     agentIssued,
+    switched,
     calls,
     revoked,
     live,
@@ -834,7 +842,7 @@ describe("the minted key", () => {
 });
 
 describe("a new grant of the platform connection", () => {
-  const OWN = { kind: "platform", reach: "own" } as const;
+  const OWN = platformOwnScope();
 
   // TEST_SCENARIO: an owner, an API key or a starter kit adds the platform Connection to an Agent, by a set or by a change, and names no scope. The Agent holds it as itself: its grant is written with its own scope and a key of its own, and the Connection's own key, which acts as the owner, is not what its gateway gets.
   it("is held as the Agent itself, by a set and by a change", async () => {
@@ -956,7 +964,7 @@ describe("a new grant of the platform connection", () => {
 });
 
 describe("the platform connection of Agents made before every Agent held it", () => {
-  const OWN = { kind: "platform", reach: "own" } as const;
+  const OWN = platformOwnScope();
 
   // TEST_SCENARIO: from an earlier release, a sub-agent and an Environment each took the platform Connection from a parent that acts as its owner, so each holds the owner's key. The parent, which no Agent launched, also holds it so. The pass narrows the two children to their own scope, each with a key of its own, leaves the parent as it is, and gives an Environment that never held the Connection nothing.
   it("narrows a child that took its owner's access from its parent", async () => {
@@ -1100,7 +1108,7 @@ describe("the platform connection of Agents made before every Agent held it", ()
 });
 
 describe("an agent's own scope on the platform connection", () => {
-  const SCOPE = { kind: "platform", reach: "own" } as const;
+  const SCOPE = platformOwnScope();
 
   async function optedIn(
     opts: Parameters<typeof harness>[1] = {},
@@ -1476,8 +1484,130 @@ describe("an agent's own scope on the platform connection", () => {
   });
 });
 
+describe("the switches an owner grants an agent's own key", () => {
+  const ALL = [...ALL_KEY_SWITCH_IDS];
+  const without = (...ids: string[]) => ({
+    ...platformOwnScope(),
+    switches: ALL.filter((id) => !ids.includes(id)),
+  });
+
+  async function asItself(): Promise<
+    ReturnType<typeof harness> & { id: string }
+  > {
+    const h = harness(BASE_URL);
+    const id = (await h.svc.ensureDamConnection())!;
+    await h.svc.setAgentConnections("agent-1", [id]);
+    return { ...h, id };
+  }
+
+  // TEST_SCENARIO: a new grant of the platform Connection, held as the Agent itself, is written with the default switches, sub-agents and Apps off, and its key is given them before the grant names it.
+  it("grants the default switches to a new grant", async () => {
+    const { store, keys, id } = await asItself();
+    expect(store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(
+      platformOwnScope(),
+    );
+    expect(keys.switched).toEqual([
+      { id: keys.agentIssued[0], switches: [...DEFAULT_KEY_SWITCH_IDS] },
+    ]);
+  });
+
+  // TEST_SCENARIO: Ada takes one switch from an agent that acts as itself. Its one key gets the list she granted and keeps its id, so the gateway changes nothing; the grant keeps the list for the app and the CLI to read back.
+  it("gives the agent's one key the switches its grant lists", async () => {
+    const { svc, store, keys, id } = await asItself();
+    const scope = without("sub-agent-schedules");
+    await svc.setGrantScope({ agentId: "agent-1", connectionId: id, scope });
+    expect(keys.agentIssued).toHaveLength(1);
+    expect(keys.switched.at(-1)).toEqual({
+      id: keys.agentIssued[0],
+      switches: scope.switches,
+    });
+    expect(store.grantScopes.get(`${id}|agent-1`)).toEqual({
+      scope,
+      derivedKey: "agent-agent-1",
+    });
+    const grants = await svc.getAgentConnections("agent-1");
+    expect(
+      grants.connections.find((c) => c.connectionId === id)?.scope,
+    ).toEqual(scope);
+  });
+
+  // TEST_SCENARIO: Ada gives an agent that acts as her a key of its own with some switches: the key is issued and given exactly those switches before the grant names it.
+  it("gives a key it issues its switches before the grant names it", async () => {
+    const h = harness(BASE_URL);
+    const id = (await h.svc.ensureDamConnection())!;
+    await h.svc.setAgentConnections("agent-1", [id], {
+      asOwner: new Set([id]),
+    });
+    const scope = without("skills", "apps");
+    await h.svc.setGrantScope({ agentId: "agent-1", connectionId: id, scope });
+    expect(h.keys.agentIssued).toHaveLength(1);
+    expect(h.keys.switched).toEqual([
+      { id: h.keys.agentIssued[0], switches: scope.switches },
+    ]);
+    expect(h.store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(scope);
+  });
+
+  // TEST_SCENARIO: no input gives the key a permission outside the switches: an id no switch has, a raw permission, or a switch named twice is refused, and neither the key nor the grant changes.
+  it("refuses a list with anything but switch ids, and changes nothing", async () => {
+    const { svc, store, keys, id } = await asItself();
+    const before = keys.switched.length;
+    for (const switches of [
+      ["install:manage"],
+      ["schedules:manage"],
+      ["not-a-switch"],
+      ["skills", "skills"],
+    ])
+      await expect(
+        svc.setGrantScope({
+          agentId: "agent-1",
+          connectionId: id,
+          scope: { ...platformOwnScope(), switches },
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(keys.switched).toHaveLength(before);
+    expect(store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(
+      platformOwnScope(),
+    );
+  });
+
+  // TEST_SCENARIO: an agent whose owner took some switches grants its sub-agent the platform Connection. The switches say what the parent may do and stay with it: the sub-agent acts as itself with a key of its own, granted the default switches, as every new grant is.
+  it("keeps the granted switches with the agent they were granted to", async () => {
+    const { store, id } = await asItself();
+    const owner = harness(BASE_URL, { store });
+    const scope = without("sub-agent-schedules", "skills");
+    await owner.svc.setGrantScope({
+      agentId: "agent-1",
+      connectionId: id,
+      scope,
+    });
+    const asAgent = harness(BASE_URL, {
+      store,
+      signedIn: false,
+      grantCheck: {
+        principal: { kind: "agent", id: "agent-1" },
+        parentOf: async (agentId) => (agentId === "sub-1" ? "agent-1" : null),
+        reaches: async () => () => true,
+      },
+    });
+    await asAgent.svc.updateAgentConnections("sub-1", {
+      grant: [id],
+      revoke: [],
+    });
+    expect(store.grantScopes.get(`${id}|sub-1`)?.scope).toEqual(
+      platformOwnScope(),
+    );
+    expect(asAgent.keys.switched).toEqual([
+      {
+        id: asAgent.keys.agentIssued[0],
+        switches: [...DEFAULT_KEY_SWITCH_IDS],
+      },
+    ]);
+    expect(store.grantScopes.get(`${id}|agent-1`)?.scope).toEqual(scope);
+  });
+});
+
 describe("the platform connection as its owner, on an Agent with editors", () => {
-  const SCOPE = { kind: "platform", reach: "own" } as const;
+  const SCOPE = platformOwnScope();
 
   /* UNIT_BOUNDARY_DESCRIPTION: a harness whose agent-1 has Agent Editors, with a grant lock that records which keys are held, so a test sees what the check reads under it. */
   function shared() {

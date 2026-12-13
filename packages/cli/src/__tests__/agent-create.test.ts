@@ -1,4 +1,5 @@
 // TEST_OVERVIEW: Scripted agent creation requires a model-provider Connection and includes its grant in the create request before waiting for readiness.
+import { TRPCClientError } from "@trpc/client";
 import { describe, expect, it, vi } from "vitest";
 import type { ConnectionView } from "api-server-api";
 import { buildCreateCommand } from "../modules/agent/commands/create.js";
@@ -225,6 +226,23 @@ describe("dam agent create provider selection (#3786)", () => {
       );
     },
   );
+
+  // TEST_SCENARIO: the create never reaches the server, as when a gateway restarts under it. The command says it could not reach the server, in the words every other command uses, and makes nothing further.
+  it("says it cannot reach the server when the create got no answer", async () => {
+    const { run, create, getAgent } = setup();
+    create.mockRejectedValue(
+      new TRPCClientError("fetch failed", {
+        cause: new TypeError("fetch failed"),
+      }),
+    );
+    await run(["--wait"], EXIT_RUNTIME_FAILURE);
+    expect(getAgent).not.toHaveBeenCalled();
+    expect(process.stderr.write).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^error: cannot reach server `[^`]+`: fetch failed\n$/,
+      ),
+    );
+  });
 
   it("creates by id without listing connections when credential reads are forbidden", async () => {
     const { run, create, listConnections } = setup();

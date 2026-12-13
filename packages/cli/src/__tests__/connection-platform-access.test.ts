@@ -1,11 +1,13 @@
-// TEST_OVERVIEW: How one Agent calls the platform, set as the Agent's own scope on its grant of the platform's own connection. With --agent the scope command shows it; --as-itself gives the Agent a key of its own, with which it can read itself and change nothing, and --as-owner gives it its owner's access again. The flags apply to that one connection and one Agent, and what the server stored is what the command reports. The server refuses --as-owner on an Agent with Agent Editors, and the command passes its reason on.
+// TEST_OVERVIEW: How one Agent calls the platform, set as the Agent's own scope on its grant of the platform's own connection. With --agent the scope command shows it; --as-itself gives the Agent a key of its own, which holds what an agent may do, and --as-owner gives it its owner's access again; --switch-off, --switch-on and --all-switches-on change the one list of switches its grant gives, keeping every switch they do not name. The flags apply to that one connection and one Agent, and what the server stored is what the command reports. The server refuses --as-owner on an Agent with Agent Editors, and the command passes its reason on.
 import {
   DAM_TEMPLATE_ID,
+  ALL_KEY_SWITCH_IDS,
+  platformOwnScope,
   SHARED_NOT_AS_OWNER,
   type GrantScope,
 } from "api-server-api";
 
-const OWN_SCOPE: GrantScope = { kind: "platform", reach: "own" };
+const OWN_SCOPE: GrantScope = platformOwnScope();
 import { describe, expect, it, vi } from "vitest";
 import type { AgentView } from "../modules/agent/domain/agent-view.js";
 import { buildScopeCommand } from "../modules/connection/commands/scope.js";
@@ -47,11 +49,19 @@ const own = view({
   authKind: "header",
 });
 
-const grant = (itself: boolean): AgentGrant => ({
+const EVERY: GrantScope = {
+  ...platformOwnScope(),
+  switches: [...ALL_KEY_SWITCH_IDS],
+};
+const grant = (itself: boolean, held: GrantScope = EVERY): AgentGrant => ({
   connectionId: "conn-dam",
   grantedAt: "2026-11-26T09:00:00Z",
   preferred: false,
-  ...(itself && { scope: OWN_SCOPE }),
+  ...(itself && { scope: held }),
+});
+const allBut = (...off: string[]): GrantScope => ({
+  ...platformOwnScope(),
+  switches: ALL_KEY_SWITCH_IDS.filter((id) => !off.includes(id)),
 });
 
 const service = (...reads: (readonly AgentGrant[])[]) => {
@@ -79,9 +89,9 @@ describe("dam connection scope --agent on the platform's own connection", () => 
     expect(svc.setGrantScope).not.toHaveBeenCalled();
   });
 
-  // TEST_SCENARIO: the owner gives the Agent its own identity. The command sends the one access the first step knows, for that Agent's grant alone, and reports what the server stored.
+  // TEST_SCENARIO: the owner gives the Agent its own identity. The command sends the scope of a new grant, sub-agents and Apps off, for that Agent's grant alone, and reports what the server stored.
   it("makes an agent call the platform as itself", async () => {
-    const svc = service([grant(false)], [grant(true)]);
+    const svc = service([grant(false)], [grant(true, OWN_SCOPE)]);
     const out = await run(scope(svc), [
       "dam",
       "--agent",
@@ -93,8 +103,8 @@ describe("dam connection scope --agent on the platform's own connection", () => 
       connectionId: "conn-dam",
       scope: OWN_SCOPE,
     });
-    expect(out).toBe(
-      "✓ Set dam (conn-dam): helper acts as itself, with a key of its own, which the platform lets do nothing\n",
+    expect(out).toMatch(
+      /^✓ Set dam \(conn-dam\): helper acts as itself, with a key of its own: 2 of 13 switches are off\n {2}On itself:\n {4}off {2}create-sub-agents/,
     );
   });
 
@@ -138,7 +148,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
 
   // TEST_SCENARIO: a script reads the result. The JSON names the kind and carries the access as stored, null when the Agent acts as its owner.
   it("emits the stored access as JSON", async () => {
-    const svc = service([grant(false)], [grant(true)]);
+    const svc = service([grant(false)], [grant(true, OWN_SCOPE)]);
     const out = await run(scope(svc), [
       "dam",
       "--agent",
@@ -192,6 +202,85 @@ describe("dam connection scope --agent on the platform's own connection", () => 
     expect(output.stderr).toContain(
       "with --agent <agent> on the platform's own connection",
     );
+    expect(svc.setGrantScope).not.toHaveBeenCalled();
+  });
+
+  // TEST_SCENARIO: the issue's acceptance, from the CLI: Ada switches off managing schedules on helper's sub-agents. The command sends the one list of switches without it, and lists the switches as the server stored them.
+  it("switches off one thing the agent's key may do", async () => {
+    const after = allBut("sub-agent-schedules");
+    const svc = service([grant(true)], [grant(true, after)]);
+    const out = await run(scope(svc), [
+      "dam",
+      "--agent",
+      "helper",
+      "--switch-off",
+      "sub-agent-schedules",
+    ]);
+    expect(svc.setGrantScope).toHaveBeenCalledExactlyOnceWith({
+      agentId: HELPER,
+      connectionId: "conn-dam",
+      scope: after,
+    });
+    expect(out).toContain("1 of 13 switches are off");
+    expect(out).toMatch(
+      / {4}off {2}sub-agent-schedules +Manage their schedules\n/,
+    );
+    expect(out).toMatch(/ {4}on {3}schedules +Manage its schedules\n/);
+  });
+
+  // TEST_SCENARIO: a switch change keeps what it does not name, and --all-switches-on grants every switch there is at once.
+  it("keeps the switches it does not name, and narrows nothing with all on", async () => {
+    const svc = service(
+      [grant(true, allBut("skills", "sub-agent-files"))],
+      [grant(true, allBut("sub-agent-files"))],
+    );
+    await run(scope(svc), [
+      "dam",
+      "--agent",
+      "helper",
+      "--switch-on",
+      "skills",
+    ]);
+    expect(svc.setGrantScope).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scope: allBut("sub-agent-files") }),
+    );
+    const again = service(
+      [grant(true, allBut("skills", "sub-agent-files"))],
+      [grant(true)],
+    );
+    await run(scope(again), ["dam", "--agent", "helper", "--all-switches-on"]);
+    expect(again.setGrantScope).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scope: EVERY }),
+    );
+  });
+
+  // TEST_SCENARIO: --as-itself on an agent that already acts as itself keeps its switches rather than turning them all on.
+  it("keeps the switches on --as-itself", async () => {
+    const narrowed = allBut("apps");
+    const svc = service([grant(true, narrowed)], [grant(true, narrowed)]);
+    await run(scope(svc), ["dam", "--agent", "helper", "--as-itself"]);
+    expect(svc.setGrantScope).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scope: narrowed }),
+    );
+  });
+
+  // TEST_SCENARIO: the switch flags name only switches, never a raw permission, never one both on and off, and never with --as-owner, which takes the key away; each mistake is named before the server is asked.
+  it.each([
+    [
+      ["--switch-off", "schedules:manage"],
+      'no switch is called "schedules:manage"',
+    ],
+    [["--switch-off", "apps", "--switch-on", "apps"], "both name"],
+    [["--switch-off", "apps", "--as-owner"], "pass one of them"],
+    [["--switch-off", "apps", "--all-switches-on"], "leave out --switch-off"],
+  ])("refuses a switch change it cannot send: %j", async (flags, message) => {
+    const svc = service([grant(true)]);
+    await run(
+      scope(svc),
+      ["dam", "--agent", "helper", ...flags],
+      EXIT_INVALID_INPUT,
+    );
+    expect(output.stderr).toContain(message);
     expect(svc.setGrantScope).not.toHaveBeenCalled();
   });
 

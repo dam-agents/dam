@@ -55,7 +55,7 @@ export const appRouter = t.router({
   securityChecks: securityChecksRouter,
   egressRules: egressRulesRouter,
   webSearch: webSearchRouter,
-  environments: environmentsRouter,
+  apps: environmentsRouter,
   starterKits: starterKitsRouter,
   kbShares: kbSharesRouter,
   artifactLibrary: artifactLibraryRouter,

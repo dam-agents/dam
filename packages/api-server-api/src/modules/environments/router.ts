@@ -3,11 +3,13 @@ import { onAgent, agentRef, onAccount } from "../../access-procedures.js";
 import {
   environmentAgentLookupInputSchema,
   environmentAgentMembersInputSchema,
-  environmentExtendInputSchema,
+  environmentCreateInputSchema,
   environmentIdInputSchema,
   environmentListInputSchema,
   environmentMembersInputSchema,
   environmentSetAwakeInputSchema,
+  environmentSharedWithInputSchema,
+  environmentUpdateInputSchema,
 } from "./schemas.js";
 import type { AgentRef } from "../access/targets.js";
 
@@ -15,21 +17,54 @@ function environmentTarget(environmentId: string): AgentRef {
   return { kind: "environment", environmentId };
 }
 
+function expiryOf(expiresAt: string | undefined): Date | "never" | undefined {
+  if (expiresAt === undefined || expiresAt === "never") return expiresAt;
+  return new Date(expiresAt);
+}
+
 export const environmentsRouter = t.router({
+  // UNIT_BOUNDARY_DESCRIPTION: makes an App of the owning Agent, while its owner has the Apps feature on. It holds no Connection and no network rule; its parent passes those on afterwards, each only as the parent holds it.
+  create: onAgent({
+    permission: "apps:manage",
+    input: environmentCreateInputSchema,
+    agent: (input) => agentRef(input.owningAgentId),
+  }).mutation(({ ctx, input }) => {
+    const { owningAgentId, expiresAt, ...rest } = input;
+    const expires = expiryOf(expiresAt);
+    return ctx.environments.create(
+      owningAgentId,
+      { ...rest, ...(expires === undefined ? {} : { expiresAt: expires }) },
+      ctx.caller.principal,
+    );
+  }),
+
+  // UNIT_BOUNDARY_DESCRIPTION: an Agent's own Apps as the Agent reads them: how many may open each, never who, since only people decide that.
+  ofAgent: onAgent({
+    permission: "apps:read",
+    input: environmentListInputSchema,
+    agent: (input) => agentRef(input.owningAgentId),
+  }).query(({ ctx, input }) => ctx.environments.ofAgent(input.owningAgentId)),
+
+  sharedWith: onAgent({
+    permission: "apps:read",
+    input: environmentSharedWithInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).query(({ ctx, input }) => ctx.environments.sharedWith(input.agentId)),
+
   list: onAgent({
-    permission: "environments:read",
+    permission: "apps:read",
     input: environmentListInputSchema,
     agent: (input) => agentRef(input.owningAgentId),
   }).query(({ ctx, input }) => {
     return ctx.environments.list(input.owningAgentId);
   }),
 
-  listAll: onAccount({ permission: "environments:read" }).query(({ ctx }) =>
+  listAll: onAccount({ permission: "apps:read" }).query(({ ctx }) =>
     ctx.environments.listAll(),
   ),
 
   agentMembers: onAgent({
-    permission: "environments:read",
+    permission: "apps:read",
     input: environmentListInputSchema,
     agent: (input) => agentRef(input.owningAgentId),
   }).query(({ ctx, input }) => {
@@ -37,7 +72,7 @@ export const environmentsRouter = t.router({
   }),
 
   setAgentMembers: onAgent({
-    permission: "environmentMembers:manage",
+    permission: "appMembers:manage",
     input: environmentAgentMembersInputSchema,
     agent: (input) => agentRef(input.owningAgentId),
   }).mutation(({ ctx, input }) => {
@@ -48,7 +83,7 @@ export const environmentsRouter = t.router({
   }),
 
   setMembers: onAgent({
-    permission: "environmentMembers:manage",
+    permission: "appMembers:manage",
     input: environmentMembersInputSchema,
     agent: (input) => environmentTarget(input.id),
   }).mutation(({ ctx, input }) =>
@@ -59,23 +94,31 @@ export const environmentsRouter = t.router({
   ),
 
   // UNIT_BOUNDARY_DESCRIPTION: names the Agent an id a person typed into a list stands for, before they save it. An id is unguessable, so its holder already knew it; the answer says no more than the Public Agent Page does for the same id.
-  lookupAgent: onAccount({ permission: "environments:read" })
+  lookupAgent: onAccount({ permission: "apps:read" })
     .input(environmentAgentLookupInputSchema)
     .query(({ ctx, input }) => ctx.environments.lookupAgent(input.agentId)),
 
-  extend: onAgent({
-    permission: "environments:manage",
-    input: environmentExtendInputSchema,
+  update: onAgent({
+    permission: "apps:manage",
+    input: environmentUpdateInputSchema,
     agent: (input) => environmentTarget(input.id),
-  }).mutation(({ ctx, input }) =>
-    ctx.environments.extend(
-      input.id,
-      input.expiresAt === "never" ? "never" : new Date(input.expiresAt),
-    ),
-  ),
+  }).mutation(({ ctx, input }) => {
+    const { id, expiresAt, ...rest } = input;
+    const expires = expiryOf(expiresAt);
+    return ctx.environments.update(id, {
+      ...rest,
+      ...(expires === undefined ? {} : { expiresAt: expires }),
+    });
+  }),
+
+  wake: onAgent({
+    permission: "apps:manage",
+    input: environmentIdInputSchema,
+    agent: (input) => environmentTarget(input.id),
+  }).mutation(({ ctx, input }) => ctx.environments.wake(input.id)),
 
   setAwake: onAgent({
-    permission: "environments:manage",
+    permission: "apps:manage",
     input: environmentSetAwakeInputSchema,
     agent: (input) => environmentTarget(input.id),
   }).mutation(({ ctx, input }) =>
@@ -83,8 +126,10 @@ export const environmentsRouter = t.router({
   ),
 
   delete: onAgent({
-    permission: "environments:manage",
+    permission: "apps:manage",
     input: environmentIdInputSchema,
     agent: (input) => environmentTarget(input.id),
-  }).mutation(({ ctx, input }) => ctx.environments.delete(input.id)),
+  }).mutation(({ ctx, input }) =>
+    ctx.environments.delete(input.id, ctx.caller.principal),
+  ),
 });

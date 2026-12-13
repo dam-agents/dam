@@ -1,10 +1,11 @@
 // TEST_OVERVIEW: the grants a new Agent starts with that name a credential of their own are written, with that credential, before the Agent is, and the Agent's first spec names each of them only together with its credential, so its gateway is built once and never holds a Connection's own, wider credential. That holds for a Connection a child's launcher holds with a scope, for a scope the create itself names, and for every GitHub sign-in or installation, whose own credential no Agent gets. A launcher's scope wins over one the create names; any other Connection is granted as before. The platform Connection is held as the owner only by a child whose launcher holds it so.
+import { platformOwnScope } from "api-server-api";
 import type { GrantScope } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 
 import { stubAgentsService } from "../helpers/agents-service-stub.js";
 
-const OWN: GrantScope = { kind: "platform", reach: "own" };
+const OWN: GrantScope = platformOwnScope();
 
 function launcherHolding(
   scopes: Map<string, GrantScope>,
@@ -195,7 +196,7 @@ describe("a child of an Agent with a scoped grant", () => {
     await under.agents.create({
       ...child,
       connectionScopes: {
-        "conn-platform": { kind: "platform", reach: "own" },
+        "conn-platform": platformOwnScope(),
         "conn-slack": REPO,
       },
     });

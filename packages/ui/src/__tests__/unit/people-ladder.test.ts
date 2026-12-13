@@ -83,9 +83,7 @@ describe("the ladder's rows", () => {
     const { text } = rowOf(owner("not-held"), "editors");
     expect(text).toMatch(/^Chat with it in every session, yours included/);
     expect(text).toMatch(/Read and change its files, start and stop it/);
-    expect(text).toMatch(
-      /manage its schedules, skills, artifacts and Environments/,
-    );
+    expect(text).toMatch(/manage its schedules, skills, artifacts and Apps/);
     expect(text).toMatch(
       /change none of what it holds or who reaches it: its settings, connections, network and editors/,
     );
@@ -149,7 +147,7 @@ describe("the agent itself", () => {
     const row = rowOf(owner("not-held"), "agent");
     expect(row.tone).toBe("neutral");
     expect(row.text).toMatch(
-      /never acts as you on Acme: it works only on itself and its sub-agents, such as its schedules, skills, artifacts and Environments/,
+      /never acts as you on Acme: it works only on itself and its sub-agents, such as its schedules, skills, artifacts and Apps/,
     );
   });
 

@@ -164,11 +164,17 @@ export const PLATFORM_MCP_ENTRY_NAME = "platform-outbound";
 export const onceOriginMode = z.enum(["continue", "report"]);
 export type OnceOriginMode = z.infer<typeof onceOriginMode>;
 
-export const onceOrigin = z.object({
-  sessionRef: z.string().min(1),
-  mode: onceOriginMode,
-  name: z.string().min(1),
-});
+/* UNIT_BOUNDARY_DESCRIPTION: the Session a one-time task was scheduled from, by its id; a schedule stored before ids names it by the reference the platform tool recorded, and still resolves by it. */
+export const onceOriginSession = z.union([
+  z.object({ sessionId: z.string().min(1) }),
+  z.object({ sessionRef: z.string().min(1) }),
+]);
+export type OnceOriginSession = z.infer<typeof onceOriginSession>;
+
+export const onceOrigin = z.intersection(
+  onceOriginSession,
+  z.object({ mode: onceOriginMode, name: z.string().min(1) }),
+);
 export type OnceOrigin = z.infer<typeof onceOrigin>;
 
 export const triggerEventPayload = z.object({

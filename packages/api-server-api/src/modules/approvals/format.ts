@@ -22,7 +22,7 @@ export function describeApprovalPayload(payload: ApprovalPayload): {
     return {
       title: `${payload.method} ${payload.host}${payload.port ? `:${payload.port}` : ""}`,
       subtitle: payload.viaEnvironment
-        ? `${payload.path} · from Environment ${payload.viaEnvironment}`
+        ? `${payload.path} · from App ${payload.viaEnvironment}`
         : payload.viaAgentId
           ? `${payload.path} · via ${payload.viaAgentId}`
           : payload.path,
@@ -44,7 +44,7 @@ export function describeApprovalPayload(payload: ApprovalPayload): {
     return {
       title: `${payload.tool} on ${payload.connectionName}`,
       subtitle: payload.viaEnvironment
-        ? `from Environment ${payload.viaEnvironment}`
+        ? `from App ${payload.viaEnvironment}`
         : payload.viaAgentId
           ? `via ${payload.viaAgentId}`
           : "",

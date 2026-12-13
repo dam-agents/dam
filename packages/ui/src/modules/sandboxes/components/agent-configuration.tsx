@@ -50,7 +50,7 @@ const SECTIONS_WITH_ACTIONS: ReadonlySet<SandboxSection> = new Set([
   "browser",
   "environment",
   "schedules",
-  "environments",
+  "apps",
 ]);
 
 interface Props {
@@ -85,7 +85,7 @@ export function AgentConfiguration({
   });
   const sections = SECTIONS.filter(
     (e) =>
-      (agentHasEnvironments || e.section !== "environments") &&
+      (agentHasEnvironments || e.section !== "apps") &&
       (agent.requireConnectionAddress === true || e.section !== "browser"),
   );
   const locked = new Set(
@@ -214,7 +214,7 @@ function SectionBody({
         onResumeSession={onOpenSession}
       />
     ))
-    .with("environments", () => (
+    .with("apps", () => (
       <AgentEnvironmentsSection agentId={agent.id} header={header} />
     ))
     .with("usage", () => <SandboxUsageSection agentId={agent.id} />)

@@ -54,11 +54,13 @@ import {
   createGitTraceReader,
   gitTraceEnv,
   PULL_REQUEST_TTL_MS,
+  sessionEnvVarsEnv,
   sessionEnvVarsOf,
 } from "./modules/changes/index.js";
 import { recoverInterruptedTurns } from "./modules/acp/services/interrupted-turn-recovery.js";
 import {
   createTerminalSessionLookup,
+  findOriginSession,
   sessionDirectoryEntries,
 } from "./modules/acp/index.js";
 import { createWebSocketChannel } from "./modules/acp/infrastructure/create-websocket-channel.js";
@@ -542,7 +544,10 @@ const {
   permissionWaitMs: () => permissionWaitMs,
   onToolActivity: ({ sessionId }) =>
     void gitTraces.drain().then(() => changes.onToolCallSettled(sessionId)),
-  gitTraceEnv: gitTraceEnv(gitTraceDir, sessionEnvVars),
+  commandEnv: {
+    ...gitTraceEnv(gitTraceDir, sessionEnvVars),
+    ...sessionEnvVarsEnv(sessionEnvVars),
+  },
   onTurnOutcome: (sessionId, end) =>
     scheduleRunReport.turnOutcome(sessionId, end),
   sessionRepositories: changes.repositoriesOf,
@@ -653,7 +658,7 @@ const runtimeChannel = await composeRuntimeChannel({
   stateBackend,
   harnessClient,
   triggerDriver,
-  findSessionByRef: (ref) => sessionMetadata.findByRef(ref),
+  findOriginSession: (origin) => findOriginSession(sessionMetadata, origin),
   recordContinuation: (sessionId, scheduleId) =>
     sessionMetadata.recordContinuation(sessionId, scheduleId),
   readSessions: () =>

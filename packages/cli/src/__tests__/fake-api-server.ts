@@ -18,6 +18,7 @@ import {
   type ApiContext,
   type Authenticated,
   type Permission,
+  type Target,
 } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { ownedAgents } from "./owned-agents.js";
@@ -58,8 +59,8 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
 export interface FakeApiServerOptions {
   agents?: Partial<AgentsService>;
   ctx?: Record<string, unknown>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the permissions the fake server refuses, as the enforcement point refuses a key that does not hold them; every other call is allowed. */
-  refuses?: (permission: Permission) => boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: the permissions the fake server refuses, as the enforcement point refuses a key that does not hold them, given what the call names them on; every other call is allowed. */
+  refuses?: (permission: Permission, target: Target) => boolean;
   version?: { serverVersion: string; minClientVersion: string };
   expectAuthorization?: string;
   onRequest?: (
@@ -103,8 +104,8 @@ export async function startFakeApiServer(
     },
   }) as unknown as ApiContext;
 
-  target.enforce = async (permission: Permission) => {
-    if (opts.refuses?.(permission))
+  target.enforce = async (permission: Permission, on: Target) => {
+    if (opts.refuses?.(permission, on))
       throw new TRPCError({
         code: "FORBIDDEN",
         message: `This key does not hold "${permission}".`,

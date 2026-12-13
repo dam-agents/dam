@@ -1,6 +1,6 @@
 # VM runner
 
-Last verified: 2026-12-09
+Last verified: 2026-12-10
 
 A **VM Runner** is the pod that runs one owner's agents, each as a microVM of its own.
 There is one runner per owner: the controller creates it for the first Agent, [scales it to zero](vm-runner-scale-to-zero.md) while idle, and removes it with the last.
@@ -74,7 +74,7 @@ The runner publishes each guest's agent port on a port of its pod, and the agent
 A port it cannot bind is retried until it binds, while the machine runs.
 Its NetworkPolicy admits callers only from the api-server, the controller and the metrics collector.
 
-### The Environment Link
+### The App Link
 
 The runner joins machines over vsock, with nothing through the pod network.
 It joins two only on a link ticket from the api-server ([sub-agents](sub-agents.md#entering-a-sub-agents-machine)).

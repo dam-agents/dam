@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Stage an image tar or OCI layout on the node for the VM runners, as a flattened tree plus its launch record"
-#USAGE arg "<image>" help="An image tar, as the :oci tasks write, or the OCI layout a layout-only build leaves; in an Environment, the reference the node holds the image under"
-#USAGE flag "--environment <name>" help="Stage on this agent's Environment of that name, from the image its node holds"
+#USAGE arg "<image>" help="An image tar, as the :oci tasks write, or the OCI layout a layout-only build leaves; in an App, the reference the node holds the image under"
+#USAGE flag "--environment <name>" help="Stage on this agent's App of that name, from the image its node holds"
 #USAGE flag "--name <name>" help="Stage for this install (default: this worktree's)"
 # It lands under the read-only image directory the runners mount, by the name
 # the image carries.

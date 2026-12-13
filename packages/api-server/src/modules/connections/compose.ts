@@ -572,6 +572,9 @@ export function damKeyPortOf(
           agentId,
           name: `${damKeyName(brandName)} · ${agentId}`,
         }),
+      grantSwitches: async (id, switches) => {
+        await apiKeys.agentKeys.grantSwitches({ ownerSub, id, switches });
+      },
     },
   );
 }

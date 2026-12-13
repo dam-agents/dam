@@ -21,7 +21,7 @@ A body too long to send whole is refused, since a check that read only part of i
 
 The gateway and the gate both read the setting from the Agent's definition, so they always agree.
 Turning the setting on or off restarts that agent's gateway, a few seconds without egress, and the UI warns first.
-A sub-agent, an [Environment](environments.md) included, has a gateway of its own and starts with its parent's setting ([sub-agents](sub-agents.md#what-a-new-sub-agent-holds)).
+A sub-agent, an [App](apps.md) included, has a gateway of its own and starts with its parent's setting ([sub-agents](sub-agents.md#what-a-new-sub-agent-holds)).
 
 ### The gate reads the call
 
@@ -50,7 +50,7 @@ On an install with no search key, a Codex agent then has no web search, and the 
 For a search, the gate first reads the agent's **web search rule**: one per agent, allow or deny, never keyed on a query, because the agent writes the query.
 An allow rule does not answer a query that looks sensitive: the [query check](web-search-query-check.md) holds it for the owner.
 The rule is stored apart from the agent's egress rules, so no egress rule lets a search through.
-An Environment's search is its own, as its network requests are, and its approval names the Environment.
+An App's search is its own, as its network requests are, and its approval names the App.
 
 With no rule, a search in a run nobody attends is refused at once, following [owner requests in Slack](slack-owner-requests.md).
 The refusal leaves its approval for the owner, and says how to add a rule that lets such runs search.

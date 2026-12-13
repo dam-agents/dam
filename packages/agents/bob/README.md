@@ -7,13 +7,13 @@ The harness ships in the default image every harness Template boots, built by `/
 
 ## Stack
 
-| Component          | Source                                                        | Purpose                                                                                                                                                                                                              |
-| ------------------ | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Harness            | `@ibm/bob` 2.1.0 (npm, as a mise `npm:` tool)                 | `bob acp` is the ACP agent for chat sessions; `bob chat` is the TUI for terminal sessions                                                                                                                            |
-| Settings bootstrap | [`bob-settings.mjs`](rootfs/app/bob-settings.mjs)             | Translates the platform's `BOB_*` env pins into `~/.bob/settings/settings.json`, and re-asserts the platform and agent instructions rules links and the terminal-session pin hook; runs before either surface starts |
-| Session ref        | [`bob-mcp-file.mjs`](rootfs/usr/local/lib/bob-mcp-file.mjs)   | Preloaded into `bob acp` only: hides the file's platform MCP entry from Bob, so the per-session entry carrying the session ref is the one Bob uses (see [Session ref](#session-ref))                                 |
-| MCP startup        | [`bob-acp-patch.mjs`](rootfs/usr/local/lib/bob-acp-patch.mjs) | Preloaded into `bob acp` only: starts the servers of `mcp.json` in the background, so one that never gets ready cannot hold every chat session back (see [MCP startup](#mcp-startup))                                |
-| Storage            | `/home/agent`, on the machine's disk                          | Bob's task history lives in SQLite under `~/.bob/db/bob.db`; settings under `~/.bob/settings/`; survives restarts and hibernation                                                                                    |
+| Component          | Source                                                        | Purpose                                                                                                                                                                                                                                                                                 |
+| ------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Harness            | `@ibm/bob` 2.1.0 (npm, as a mise `npm:` tool)                 | `bob acp` is the ACP agent for chat sessions; `bob chat` is the TUI for terminal sessions                                                                                                                                                                                               |
+| Settings bootstrap | [`bob-settings.mjs`](rootfs/app/bob-settings.mjs)             | Translates the platform's `BOB_*` env pins into `~/.bob/settings/settings.json`, and re-asserts the platform and agent instructions rules links and the terminal-session pin hook; runs before either surface starts                                                                    |
+| Session ref        | [`bob-mcp-file.mjs`](rootfs/usr/local/lib/bob-mcp-file.mjs)   | Preloaded into `bob acp` only: hides the file's platform MCP entry from Bob, so the per-session entry carrying the session ref is the one Bob uses (see [Session ref](#session-ref))                                                                                                    |
+| MCP startup        | [`bob-acp-patch.mjs`](rootfs/usr/local/lib/bob-acp-patch.mjs) | Preloaded into `bob acp` only: starts the servers of `mcp.json` in the background, so one that never gets ready cannot hold every chat session back (see [MCP startup](#mcp-startup)), and gives every command the session's id (see [Session id on commands](#session-id-on-commands)) |
+| Storage            | `/home/agent`, on the machine's disk                          | Bob's task history lives in SQLite under `~/.bob/db/bob.db`; settings under `~/.bob/settings/`; survives restarts and hibernation                                                                                                                                                       |
 
 ## ACP
 
@@ -51,7 +51,7 @@ The platform uses that for one server, its own, so each chat session calls the p
 The platform MCP server learns which session calls it from the `x-platform-session-ref` header.
 agent-runtime gives every session an opaque ref and adds the platform entry, with that header, to the `mcpServers` of each `session/new`, `session/load` and `session/resume` it sends.
 Bob registers it, but keeps one server per name and lets an entry of `~/.bob/settings/mcp.json` outrank one a session carried, and the mcp-entry driver writes the platform entry there under the same name for the terminal's `bob chat`.
-Left alone, the file's entry wins and every Bob chat session calls the platform tools anonymously: a `schedule_once` with `inSession: continue` is refused.
+Left alone, the file's entry wins and every Bob chat session calls the platform tools anonymously: a `rename_session` is refused, as it cannot tell which session to rename.
 
 So `harness-chat` always preloads [`bob-mcp-file.mjs`](rootfs/usr/local/lib/bob-mcp-file.mjs) into `bob acp`.
 It wraps Bob's reads of that one file to drop `platform-outbound`, and its writes (and renames or copies onto the file) to put the entry back from the file on disk, so a `bob mcp add` from a chat session never loses it.
@@ -90,6 +90,22 @@ A cancel during that compaction made Bob replace the whole history with an empty
 Bob 2.1.0 keeps the history when the compaction was cancelled, but it still starts a compaction in a loop already cancelled and still replaces the history with an empty summary.
 The same patch therefore makes two more edits: a loop already cancelled starts no compaction, and a compaction that produced an empty summary leaves the history as it was.
 Drop them once a Bob release does both on its own.
+
+### Session id on commands
+
+A command an agent runs, such as `dam`, finds its session through the variable the manifest's `sessionEnvVar` names.
+Bob 2.1.0 sets no session id on the commands it runs: `execute_command` starts each one with Bob's own environment, and Bob's hooks cannot change it.
+So the same patch makes two more edits, and the manifest names `PLATFORM_SESSION_ID`.
+Each `execute_command` spawn, in the foreground or the background, gets `PLATFORM_SESSION_ID` set to the id of its task's root task.
+The root task's id is the session's id (see [ACP](#acp)).
+A subagent or a subtask is a task of its own under the root, so a command it runs carries the session's id too, never its own.
+Bob keeps a task's parent in one field, and the patch notes each parent as Bob sets it.
+A command whose task names no id gets no `PLATFORM_SESSION_ID`, even when the Bob process inherited one.
+The id only tells the platform where a command's work lands, and nothing uses it to decide access.
+
+`mise run //packages/agents:test:bob-session-root` checks the patch with a fake Bob and runs in CI.
+`mise run //packages/agents:test:bob-session-env`, with `BOB_CLI` naming a real Bob, checks a command in the foreground, in the background and in a subagent.
+Its control scenario fails when Bob sets the variable on its own, which is the moment to drop these edits.
 
 ### Send now and a running command
 

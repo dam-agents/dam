@@ -33,7 +33,7 @@ import type { ProfileResolver } from "../profiles/index.js";
 const ACTIVITY_STAMP_TTL_MS = 60 * 60 * 1000;
 
 const ONCE_RETENTION_DAYS = 30;
-const DEFAULT_AGENT_ONCE_LIMITS: AgentOnceLimits = {
+export const DEFAULT_AGENT_ONCE_LIMITS: AgentOnceLimits = {
   maxOpen: 20,
   maxPerHour: 30,
 };

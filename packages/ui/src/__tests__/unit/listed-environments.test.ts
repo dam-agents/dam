@@ -10,7 +10,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
-  features: { environments: true } as { environments: boolean } | undefined,
+  features: { apps: true } as { apps: boolean } | undefined,
   listAll: (() => new Promise(() => {})) as () => Promise<unknown>,
 }));
 
@@ -22,10 +22,10 @@ vi.mock("../../modules/features/api/queries.js", () => ({
 }));
 vi.mock("../../trpc.js", () => ({
   trpc: {
-    environments: {
+    apps: {
       listAll: {
         queryOptions: (input: unknown) => ({
-          queryKey: ["environments", "listAll"],
+          queryKey: ["apps", "listAll"],
           queryFn: input === skipToken ? skipToken : () => state.listAll(),
         }),
       },
@@ -74,7 +74,7 @@ async function listed(): Promise<() => Listed> {
 describe("the owner's Environments as a list reads them", () => {
   // TEST_SCENARIO: while the Environments are on their way the list reads as loading, never as empty.
   it("reads as loading while the query is pending", async () => {
-    state.features = { environments: true };
+    state.features = { apps: true };
     state.listAll = () => new Promise(() => {});
     const read = await listed();
 
@@ -91,7 +91,7 @@ describe("the owner's Environments as a list reads them", () => {
 
   // TEST_SCENARIO: a failed load with nothing to show reads as failed, so the list offers a retry instead of saying there is nothing.
   it("reads as failed when the query failed with no data", async () => {
-    state.features = { environments: true };
+    state.features = { apps: true };
     state.listAll = () => Promise.reject(new Error("down"));
     const read = await listed();
 
@@ -100,7 +100,7 @@ describe("the owner's Environments as a list reads them", () => {
 
   // TEST_SCENARIO: with the feature off there are no Environments to wait for: the list is settled and empty.
   it("is settled and empty with the feature off", async () => {
-    state.features = { environments: false };
+    state.features = { apps: false };
     const read = await listed();
 
     expect(read()).toMatchObject({ loading: false, failed: false, data: [] });
@@ -108,7 +108,7 @@ describe("the owner's Environments as a list reads them", () => {
 
   // TEST_SCENARIO: a settled load gives the Environments, neither loading nor failed.
   it("gives the Environments once loaded", async () => {
-    state.features = { environments: true };
+    state.features = { apps: true };
     state.listAll = () => Promise.resolve([{ id: "agent-demo" }]);
     const read = await listed();
 

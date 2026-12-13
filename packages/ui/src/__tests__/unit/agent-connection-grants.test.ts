@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // TEST_OVERVIEW: The Agent's Connection grants, shared by its Connections section and the chat's + menu, send only the change on every grant or revoke, and the server applies it to the grants it holds. Two quick switches both land, one at a time, and when the first write fails the second carries none of its change, and the shown list takes back only the failed change. While the Agent's access has not loaded the hook offers no change at all, and the + menu draws no switch until the grants have loaded, since a switch drawn before would show off and its click would drop what the Agent holds.
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { platformOwnScope } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -249,10 +250,7 @@ describe("a grant of the platform Connection", () => {
     act(() => grants.toggleGrant("c-lin", true));
     await settle();
     expect(server.release.length).toBeGreaterThan(0);
-    expect(grants.grants.get("c-dam")?.scope).toEqual({
-      kind: "platform",
-      reach: "own",
-    });
+    expect(grants.grants.get("c-dam")?.scope).toEqual(platformOwnScope());
     expect(grants.grants.has("c-lin")).toBe(true);
     expect(grants.grants.get("c-lin")?.scope).toBeUndefined();
   });

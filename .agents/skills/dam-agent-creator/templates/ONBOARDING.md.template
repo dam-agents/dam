@@ -58,7 +58,7 @@ fires while the dialog is still open.
 
 1. **Sanity-check every integration** the design needs before touching anything.
    <!-- TODO(creator): one read-only probe per integration, e.g. `gh api user --jq .login`
-        (also yields the bot login for the config dialog), a list_schedules call, a
+        (also yields the bot login for the config dialog), a `dam schedule list` call, a
         channel connection check. On failure: stop and tell the operator which
         connection/token is broken. Also verify the token scopes and the CLI commands
         the design's runs actually need (both specified once, in README) — a missing
@@ -266,7 +266,7 @@ immutable keys).
 
 **Kit path: the platform already created these** from `kit.yaml`, so this step is a
 reconciliation, not a creation. Either way, start from
-`mcp__platform-outbound__list_schedules` and compare **full names**. Every schedule here
+`dam schedule list "$PLATFORM_AGENT_ID" --json` and compare **full names**. Every schedule here
 also carries `model: <run_model>` (none under `default`) and the `sessionTitle` its
 sub-step names; the kit cannot declare those two yet, so a kit-created schedule is
 re-registered with them here. For each schedule this step defines:
@@ -275,7 +275,7 @@ re-registered with them here. For each schedule this step defines:
 | --- | --- |
 | absent | create it |
 | same `name`, same cron, `task`, `precheck`, `model` and `sessionTitle` as this step derives | keep it; a suggested one stays off until the operator asks |
-| same `name`, different cron, `task`, `precheck`, `model` or `sessionTitle` | create the corrected one, then `delete_schedule` the old id — `create_schedule` never updates |
+| same `name`, different cron, `task`, `precheck`, `model` or `sessionTitle` | create the corrected one, then `dam schedule delete <old id> --yes` — a cron schedule is never edited |
 
 A registered schedule this step does **not** define (a renamed run type, an older
 definition version) → report it to the operator and let them decide; never delete it on

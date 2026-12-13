@@ -38,7 +38,7 @@ export function approvalSubjectName(
   if (named !== undefined) return named;
   const payload = approval.payload;
   return "viaEnvironment" in payload && payload.viaEnvironment
-    ? `Environment ${payload.viaEnvironment}`
+    ? `App ${payload.viaEnvironment}`
     : undefined;
 }
 
@@ -84,7 +84,7 @@ function fromEnvironment(
   payload: { viaEnvironment?: string },
 ): string {
   return payload.viaEnvironment
-    ? `${line}, from its Environment ${payload.viaEnvironment}`
+    ? `${line}, from its App ${payload.viaEnvironment}`
     : line;
 }
 

@@ -89,7 +89,7 @@ export function clampIdleTimeout(
   if (!Number.isInteger(minutes) || minutes < 1)
     return {
       error:
-        'the idle timeout must be at least one minute, or "never" to keep the Environment awake',
+        'the idle timeout must be at least one minute, or "never" to keep the App awake',
     };
   return Math.min(minutes, maxMin);
 }

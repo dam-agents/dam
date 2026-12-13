@@ -20,7 +20,7 @@ type LinkTicketDeps = {
  * the one-time ticket that lets the calling Agent's machine open one link
  * into another Agent's machine, and prints it alone, for the program that
  * shows it to the VM runner. Its caller is `ssh sub-<id>` and
- * `ssh env-<name>` inside an Agent's machine. It takes the Agent's id as it
+ * `ssh app-<name>` inside an Agent's machine. It takes the Agent's id as it
  * is, with no lookup by name, since it runs once for every connection. The
  * platform gives a ticket only to an Agent's own key, for a machine that
  * Agent may control; every other caller gets the platform's
@@ -47,7 +47,7 @@ export function buildLinkTicketCommand(deps: LinkTicketDeps): Command {
       if (!result.ok) {
         if (result.error.kind === "not-found") {
           process.stderr.write(
-            `error: \`${id}\` is not an agent this agent may enter: an agent enters only its own sub-agents and Environments\n`,
+            `error: \`${id}\` is not an agent this agent may enter: an agent enters only its own sub-agents and Apps\n`,
           );
           process.exit(EXIT_AGENT_NOT_RESOLVED);
         }

@@ -1,18 +1,9 @@
-import {
-  cpSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb, runMigrations } from "db";
 import {
-  MIGRATIONS_FOLDER,
   freshDatabase,
+  migrationsUpTo,
   type FreshDatabase,
 } from "./fresh-database.js";
 
@@ -28,25 +19,6 @@ const migrate = (folder: string): Promise<void> => {
   quiet.searchParams.set("client_min_messages", "warning");
   return runMigrations(quiet.toString(), folder);
 };
-
-function migrationsUpTo(last: number): string {
-  const dir = mkdtempSync(join(tmpdir(), "owner-agent-never-shared-"));
-  cpSync(MIGRATIONS_FOLDER, dir, { recursive: true });
-  const journalPath = join(dir, "meta", "_journal.json");
-  const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
-    entries: { idx: number; tag: string }[];
-  };
-  const dropped = journal.entries.filter((e) => e.idx > last);
-  journal.entries = journal.entries.filter((e) => e.idx <= last);
-  writeFileSync(journalPath, `${JSON.stringify(journal, null, 2)}\n`);
-  for (const entry of dropped) rmSync(join(dir, `${entry.tag}.sql`));
-  const left = readdirSync(dir).filter((f) => f.endsWith(".sql"));
-  if (left.length !== last + 1)
-    throw new Error(
-      `expected ${last + 1} migrations in the copy, found ${left.length}`,
-    );
-  return dir;
-}
 
 /* TEST_SCENARIO: legacy-both holds the platform Connection with a grant from before scopes, no scope and no key; cleared-both had its scope cleared, so it holds a key but no scope; both of them have editors. only-shared holds the platform Connection as itself and has editors. only-owner acts as its owner and has none. other-null holds another Connection with no scope, which is no platform Connection, and has editors. */
 const SEED = `
@@ -75,8 +47,8 @@ let before: number;
 beforeAll(async () => {
   database = await freshDatabase({ migrated: false });
   client = createDb(database.url, { poolMax: 2 }).sql;
-  const upToBefore = migrationsUpTo(LAST_BEFORE);
-  const upToThis = migrationsUpTo(LAST_BEFORE + 1);
+  const upToBefore = migrationsUpTo(LAST_BEFORE, "owner-agent-never-shared");
+  const upToThis = migrationsUpTo(LAST_BEFORE + 1, "owner-agent-never-shared");
   try {
     await migrate(upToBefore);
     await client.unsafe(SEED);

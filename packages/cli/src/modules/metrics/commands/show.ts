@@ -3,6 +3,7 @@ import {
   METRICS_MAX_LIMIT,
   METRICS_MAX_SINCE_HOURS,
   SPEND_SESSIONS_MAX,
+  type SpendAmount,
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
@@ -30,6 +31,33 @@ import {
   UNKNOWN_MODEL_NOTE,
 } from "../domain/spend-window.js";
 
+/* UNIT_BOUNDARY_DESCRIPTION: one line per sub-agent, in the order the server ranked them, from rows that carry one unit each, so a sub-agent that spent in two units is still one line. */
+function subAgentRows(
+  rows: readonly {
+    agentId: string;
+    agentName: string | null;
+    calls: number;
+    unit: SpendAmount["unit"];
+    costMicros: number;
+  }[],
+): { name: string; calls: number; amounts: SpendAmount[] }[] {
+  const byAgent = new Map<
+    string,
+    { name: string; calls: number; amounts: SpendAmount[] }
+  >();
+  for (const r of rows) {
+    const line = byAgent.get(r.agentId) ?? {
+      name: r.agentName ?? r.agentId,
+      calls: 0,
+      amounts: [],
+    };
+    line.calls += r.calls;
+    line.amounts.push({ unit: r.unit, costMicros: r.costMicros });
+    byAgent.set(r.agentId, line);
+  }
+  return [...byAgent.values()];
+}
+
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
 const wholeNumberUpTo = (raw: string, max: number): number | null => {
@@ -46,7 +74,7 @@ export function buildMetricsCommand(
 ): Command {
   return new Command("metrics")
     .description(
-      "Show an Agent's measured spend — by model and by session — and its recent calls",
+      "Show an Agent's measured spend — by model, by sub-agent and by session — and its recent calls",
     )
     .argument("<agent>", "Agent Ref — name or 'agent-…' ID")
     .option(
@@ -202,6 +230,14 @@ export function buildMetricsCommand(
             ? breakdown.value.totals
             : (narrowed?.amounts ?? []);
         const byModel = narrowed === undefined ? breakdown.value.byModel : null;
+        const bySubAgent =
+          narrowed === undefined
+            ? breakdown.value.byCallingAgent.filter(
+                (r) => r.agentId !== agent.id,
+              )
+            : null;
+        const otherSubAgents =
+          narrowed === undefined ? breakdown.value.otherSubAgents : null;
 
         const read = breakdown.value.window;
         const shownDays = read
@@ -221,6 +257,8 @@ export function buildMetricsCommand(
               measuredSince: metering.value.startedAt,
               totals,
               byModel,
+              bySubAgent,
+              otherSubAgents,
               sessions: sessionRows,
               sessionsTruncated: sessions.value.truncated,
               calls,
@@ -285,6 +323,31 @@ export function buildMetricsCommand(
               ]),
             ])}${unknownModelNote}\n`
           : "";
+        const subAgents =
+          bySubAgent && bySubAgent.length > 0
+            ? `SPEND BY SUB-AGENT\n${renderTable([
+                ["SUB-AGENT", "CALLS", "SPEND"],
+                ...subAgentRows(bySubAgent).map((r) => [
+                  r.name,
+                  String(r.calls),
+                  spendText(r.amounts),
+                ]),
+                ...(otherSubAgents && otherSubAgents.count > 0
+                  ? [
+                      [
+                        `${otherSubAgents.count} more`,
+                        String(
+                          otherSubAgents.amounts.reduce(
+                            (n, r) => n + r.calls,
+                            0,
+                          ),
+                        ),
+                        spendText(otherSubAgents.amounts),
+                      ],
+                    ]
+                  : []),
+              ])}\n`
+            : "";
         const bySession = renderFittedTable(
           [
             "SESSION",
@@ -333,7 +396,7 @@ export function buildMetricsCommand(
             ])
           : `${NO_CALL_TELEMETRY}\n`;
         return writeStdoutAndExit(
-          `${summary}\n${models}SESSIONS\n${bySession}\nRECENT CALLS (context per call)\n${recent}`,
+          `${summary}\n${models}${subAgents}SESSIONS\n${bySession}\nRECENT CALLS (context per call)\n${recent}`,
           EXIT_SUCCESS,
         );
       },

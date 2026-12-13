@@ -1,3 +1,4 @@
+import { platformOwnScope } from "api-server-api";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createDb, sql } from "db";
 import type { Connection } from "api-server-api";
@@ -24,7 +25,7 @@ configureLogger({ level: "error", write: () => {} });
 const OWNER = "sub-ada";
 const AGENT = "agent-shared-race";
 const BEN = "ben@example.test";
-const OWN = { kind: "platform", reach: "own" } as const;
+const OWN = platformOwnScope();
 
 function platformConnection(id: string, templateId = "dam"): Connection {
   return {

@@ -55,10 +55,7 @@ it("refreshes the assistant's record on an agents hint", async () => {
 // TEST_SCENARIO: an Environment is created as an Agent, so its create and delete arrive as an agents hint; that hint must refetch the owning agent's Environments too, since their list decides whether the Environments surfaces show at all and a new one must appear without waiting for the next poll.
 it("refreshes the Environments on an agents hint", async () => {
   const environments = counter();
-  await watch(
-    trpc.environments.list.queryKey({ owningAgentId: "A" }),
-    environments.fn,
-  );
+  await watch(trpc.apps.list.queryKey({ owningAgentId: "A" }), environments.fn);
 
   await invalidateForLiveEvent({ topic: "agents", agentId: "A" });
 

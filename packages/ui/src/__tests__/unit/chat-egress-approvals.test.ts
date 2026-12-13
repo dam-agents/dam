@@ -123,7 +123,7 @@ describe("approvalDetail", () => {
           },
         }),
       ),
-    ).toBe("registry.npmjs.org (any path), from its Environment pr-42");
+    ).toBe("registry.npmjs.org (any path), from its App pr-42");
   });
 
   // TEST_SCENARIO: a sub-agent proposes a rule for itself. The proposal is its own, under its own agent id, and its card shows the rule it would write, like any agent's proposal.
@@ -166,7 +166,7 @@ describe("approvalSubjectName", () => {
         }),
         nameOf,
       ),
-    ).toBe("Environment pr-42");
+    ).toBe("App pr-42");
     expect(approvalSubjectName(egress({ agentId: "gone" }), nameOf)).toBe(
       undefined,
     );

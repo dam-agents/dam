@@ -173,8 +173,7 @@ export interface GateVisitor {
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the one permission the gate asks of anyone at an Environment's address. Its own sign-in and an Agent Key are asked nothing else, so neither opens anything on the API. */
-export const OPENS_ENVIRONMENT =
-  "environmentAddresses:read" satisfies Permission;
+export const OPENS_ENVIRONMENT = "appAddresses:read" satisfies Permission;
 
 /* UNIT_BOUNDARY_DESCRIPTION: a person at an address as the access decision reads them: signed in, never a platform operator here, with the email only when it is verified. */
 export function personAtAddress(visitor: GateVisitor): Authenticated {
@@ -214,7 +213,7 @@ export function agentAtAddress(agent: AgentVisitor): Authenticated {
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Whether a caller opens an Environment, as the
- * one access decision answers for `environmentAddresses:read` on it: its
+ * one access decision answers for `appAddresses:read` on it: its
  * owner, the editors of its Agent and that Agent itself by their roles on the
  * Agent, and the people and Agents its lists name, who hold `viewer` on it.
  * An Environment whose Agent no longer exists is no resource, and opens to

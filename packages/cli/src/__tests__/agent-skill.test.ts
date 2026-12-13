@@ -15,7 +15,10 @@ import * as exitCodes from "../modules/shared/exit-codes.js";
  * program that `compose()` builds, every flag on such a command must belong to
  * that command, and every flag mentioned on its own must exist somewhere in the
  * CLI. SKILL.md's exit-code table must list exactly the codes the CLI defines,
- * and the CLI version it names must be this package's version.
+ * and the CLI version it names must be this package's version. The skills the
+ * platform ships into every agent, and the one that designs agents, tell an
+ * agent to run the CLI in place of the platform tools it once called, so every
+ * `dam …` command they name must resolve the same way.
  */
 
 const SKILL_DIR = resolve(
@@ -119,6 +122,37 @@ function check(invocation: string): string | undefined {
   }
   return undefined;
 }
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+const PLATFORM_SKILL_DIRS = [
+  "packages/agents/base/rootfs/app/working-dir/.agents/skills/platform-schedules",
+  "packages/agents/base/rootfs/app/working-dir/.agents/skills/agent-cost-review",
+  "packages/agents/base/rootfs/usr/local/share/dam-skills/agent-case-study",
+  ".agents/skills/dam-agent-creator",
+];
+
+function pagesOf(dir: string): string {
+  const root = resolve(REPO, dir);
+  return readdirSync(root, { recursive: true, encoding: "utf-8" })
+    .filter((path) => /\.md(\.template)?$/.test(path))
+    .map((path) => readFileSync(resolve(root, path), "utf-8"))
+    .join("\n");
+}
+
+describe("the platform's skills that run the CLI", () => {
+  /** TEST_SCENARIO: an agent runs these commands as the skill writes them, in place of the platform tools they replaced, so each command and flag named must exist on the command it is given to. */
+  it.each(PLATFORM_SKILL_DIRS)(
+    "%s names only commands and flags the CLI has",
+    (dir) => {
+      const found = invocations(pagesOf(dir));
+      expect(found.length).toBeGreaterThan(0);
+      const broken = found
+        .map((invocation) => ({ invocation, problem: check(invocation) }))
+        .filter((r) => r.problem !== undefined);
+      expect(broken).toEqual([]);
+    },
+  );
+});
 
 describe("the dam skill", () => {
   /** TEST_SCENARIO: an agent copies these commands verbatim, so a renamed or removed command or flag must fail here before the skill ships with it. */

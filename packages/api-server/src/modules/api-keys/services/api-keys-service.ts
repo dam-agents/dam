@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { emit, EventType } from "../../../events.js";
 import { TRPCError } from "@trpc/server";
 import {
+  grantsEverySwitch,
   keyScopeRefusalMessage,
   refuseAgentKeyScopes,
   refuseUserKeyScopes,
@@ -52,7 +53,15 @@ function rowToView(r: ApiKeyRow): ApiKeyView {
     name: r.name,
     ...(r.agentId === null
       ? { scopes: permissionsOfStoredNames(r.scopes) }
-      : viewOfAgentKey(r.agentId, agentKeyScopesOf(r), r.holdsRoles)),
+      : viewOfAgentKey(
+          r.agentId,
+          agentKeyScopesOf(r),
+          r.holdsRoles &&
+            grantsEverySwitch({
+              itself: permissionsOfStoredNames(r.scopes),
+              subAgents: permissionsOfStoredNames(r.subAgentScopes),
+            }),
+        )),
     expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
     createdAt: r.createdAt.toISOString(),
     lastUsedAt: r.lastUsedAt ? r.lastUsedAt.toISOString() : null,

@@ -144,7 +144,7 @@ The install's **name** comes from the worktree's branch, so `mise run cluster:in
 Each install answers on a port of its own — the first free one of 4400–4499, which one Lima port-forward rule carries to this host — and the repository's own checkout is the default install at [localhost:4444](http://localhost:4444), so nothing changes for a single checkout.
 On a Mac each install also runs its own VM runner, so agents boot in every install.
 
-A sandbox host and an Environment hold one install, the default one; `cluster:install -- --environment <name>` installs into an Environment and refuses a name.
+A sandbox host and an App hold one install, the default one; `cluster:install -- --environment <name>` installs into an App and refuses a name.
 The [cluster-ops skill's Where and which](.agents/skills/cluster-ops/SKILL.md#where-and-which) has the name rule and what each target gets.
 
 ```sh

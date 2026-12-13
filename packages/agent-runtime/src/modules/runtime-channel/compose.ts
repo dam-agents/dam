@@ -10,6 +10,7 @@ import type {
   HelloResult,
   HarnessConfigCurrent,
   HarnessConfigService,
+  OnceOriginSession,
   Plugin,
   RuntimeChannelService,
   SessionDefaultsEventPayload,
@@ -100,7 +101,7 @@ export interface ComposeRuntimeChannelOpts {
   triggerDriver: TriggerSessionDriver;
   onSessionDefaults: (defaults: SessionDefaultsEventPayload) => void;
   onStartupItems: (payload: StartupItemsEventPayload) => Promise<void>;
-  findSessionByRef?: (ref: string) => string | undefined;
+  findOriginSession?: (origin: OnceOriginSession) => string | undefined;
   recordContinuation?: (sessionId: string, scheduleId: string) => void;
   readSessions: () => readonly SessionDirectoryEntry[];
   plugins: readonly Plugin[];
@@ -183,8 +184,8 @@ export async function composeRuntimeChannel(
       }),
       log,
       reporter,
-      ...(opts.findSessionByRef
-        ? { findSessionByRef: opts.findSessionByRef }
+      ...(opts.findOriginSession
+        ? { findOriginSession: opts.findOriginSession }
         : {}),
       ...(opts.recordContinuation
         ? { recordContinuation: opts.recordContinuation }

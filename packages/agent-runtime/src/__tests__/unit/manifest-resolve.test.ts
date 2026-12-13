@@ -1,3 +1,4 @@
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -157,17 +158,27 @@ describe("shipped agent manifests resolve", () => {
   });
 
   /**
-   * TEST_SCENARIO: Each shipped harness names the variable it sets on its
-   * shell commands, so git's trace can name the Session behind a commit; a
-   * harness that sets none, Bob, declares none.
+   * TEST_SCENARIO: Every shipped harness names the variable its shell
+   * commands carry the Session's id in, so git's trace, the Model Router
+   * and a command such as `dam` find the Session on every harness. Claude
+   * Code, Codex and Pi set their own; Bob's patch, Copilot's hook and
+   * Hermes's launcher set PLATFORM_SESSION_ID. Only the base manifest, which
+   * runs no harness, declares none.
    */
   it("every shipped manifest names its Session variable", () => {
     const expected: Record<string, string | undefined> = {
-      bob: undefined,
+      base: undefined,
+      bob: "PLATFORM_SESSION_ID",
       "claude-code": "CLAUDE_CODE_SESSION_ID",
       codex: "CODEX_THREAD_ID",
+      copilot: "PLATFORM_SESSION_ID",
+      hermes: "PLATFORM_SESSION_ID",
       "pi-agent": "PI_SESSION_ID",
     };
+    const shipped = readdirSync(agentsDir).filter((agent) =>
+      existsSync(join(agentsDir, agent, "rootfs/app/runtime-manifest.yaml")),
+    );
+    expect(shipped.sort()).toEqual(Object.keys(expected).sort());
     for (const [agent, name] of Object.entries(expected)) {
       const manifest = loadManifest(
         join(agentsDir, agent, "rootfs/app/runtime-manifest.yaml"),

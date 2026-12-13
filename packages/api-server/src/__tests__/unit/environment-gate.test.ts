@@ -528,7 +528,7 @@ describe("the Environment gate", () => {
     w.owners.list = [];
     const res = await w.request(`app-pr-1-abcdef.${DOMAIN}`, "/", { cookie });
     expect(res.status).toBe(403);
-    expect(res.body).toContain("no longer on this Environment");
+    expect(res.body).toContain("no longer on this App");
   });
 
   // TEST_SCENARIO: a person on the agent's Environment Members opens every Environment of that agent; a person the owner added to one Environment opens that one and is refused at the agent's other Environment. Emails compare trimmed and lowercased.
@@ -1078,7 +1078,7 @@ describe("an agent at the Environment gate", () => {
   it("admits an agent a list names, and no other", async () => {
     const refused = await (await world()).request(host, "/", keyed(QA_KEY));
     expect(refused.status).toBe(403);
-    expect(refused.body).toContain("not on this Environment&#39;s list");
+    expect(refused.body).toContain("not on this App&#39;s list");
 
     const w = await world({ memberAgents: ["agent-qa"] });
     for (let i = 0; i < 3; i++)

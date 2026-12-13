@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: who opens an Environment by a role on its Owning Agent is answered by the one access decision, for `environmentAddresses:read` on the Environment: the owner and an editor matched by a verified email do, a stranger and an editor whose email is not verified do not, and an Owning Agent that no longer exists opens to nobody.
+// TEST_OVERVIEW: who opens an Environment by a role on its Owning Agent is answered by the one access decision, for `appAddresses:read` on the Environment: the owner and an editor matched by a verified email do, a stranger and an editor whose email is not verified do not, and an Owning Agent that no longer exists opens to nobody.
 import { accountOfUser, type EnvironmentResource } from "api-server-api";
 import { describe, expect, it } from "vitest";
 import {

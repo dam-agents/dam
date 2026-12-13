@@ -141,6 +141,27 @@
       "when": 1796929579471,
       "tag": "0019_owner_agent_never_shared",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796978768531,
+      "tag": "0020_apps_are_named_apps",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796995994589,
+      "tag": "0021_agent_key_switches",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797005559557,
+      "tag": "0022_grants_drop_unused_machine_switches",
+      "breakpoints": true
     }
   ]
 }

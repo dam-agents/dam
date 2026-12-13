@@ -60,7 +60,10 @@ import {
 } from "./services/session-setting-frames.js";
 import type { AgentRequestObserver } from "./services/acp-runtime/pending-agent-requests.js";
 import { createChatFormFixer } from "./services/chat-form-fixer.js";
-import { createOnceReporter } from "./services/once-reporter.js";
+import {
+  createOnceReporter,
+  findOriginSession,
+} from "./services/once-reporter.js";
 import {
   createBackgroundWorkRegistry,
   type BackgroundWorkRegistry,
@@ -112,7 +115,7 @@ export interface ComposeAcpOptions {
   keepPolicy: KeepPolicy;
   onArtifactTouch: (touch: ArtifactTouch) => void;
   onToolActivity?: (activity: ToolActivity) => void;
-  gitTraceEnv?: Record<string, string>;
+  commandEnv?: Record<string, string>;
   onTurnOutcome?: (
     sessionId: string,
     end: { stopReason: string | null; error: string | null },
@@ -530,7 +533,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
                 },
                 scoped.pair().native !== undefined,
               ),
-              ...opts.gitTraceEnv,
+              ...opts.commandEnv,
             },
           });
         },
@@ -589,7 +592,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
   });
   reportTurn = createOnceReporter({
     driver: triggerDriver,
-    findSessionByRef: (ref) => sessionMetadata.findByRef(ref),
+    findOriginSession: (origin) => findOriginSession(sessionMetadata, origin),
     log: (msg) => opts.log?.(msg),
   });
   const sessions = createSessionsService({

@@ -117,9 +117,7 @@ export function usePaletteInput(): PaletteInput {
     artifacts,
     kits: kits ?? [],
     settingsTabs: tabs,
-    sections: SECTIONS.filter(
-      (e) => environments || e.section !== "environments",
-    ),
+    sections: SECTIONS.filter((e) => environments || e.section !== "apps"),
     channels: agentsData?.availableChannels ?? {},
     browserOpen: chatAgent?.requireConnectionAddress
       ? dock?.kind === "browser" && dock.agentId === chatAgent.id

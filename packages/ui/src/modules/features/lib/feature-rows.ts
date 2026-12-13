@@ -20,10 +20,10 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
       description:
         "See what runs in your agent, what keeps it awake, and what finished while you were away.",
     },
-    environments: {
-      label: "Environments",
+    apps: {
+      label: "Apps",
       description:
-        "Let your agents run sandboxes of their own and keep them: Environments for other people and agents to open, such as one per pull request. They sleep when unused and expire.",
+        "Let your agents run sandboxes of their own and keep them: Apps for other people and agents to open, such as one per pull request. They sleep when unused and expire.",
     },
     hermes: {
       label: "Hermes harness",

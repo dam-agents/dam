@@ -44,7 +44,7 @@ export function AgentEnvironmentsSection({
           className="text-sm text-muted-foreground"
           data-testid="environments-in-artifacts"
         >
-          The agent&apos;s Environments are in{" "}
+          The agent&apos;s Apps are in{" "}
           <button
             type="button"
             className="text-accent hover:underline"
@@ -60,8 +60,8 @@ export function AgentEnvironmentsSection({
           data-testid="environments-with-owner"
         >
           The agent&apos;s owner opens, shares, extends and deletes each of its
-          Environments in their Artifacts list. You open every one as a member
-          of this list does.
+          Apps in their Artifacts list. You open every one as a member of this
+          list does.
         </p>
       )}
     </>
@@ -86,11 +86,11 @@ function AgentEnvironmentMembers({ agentId }: { agentId: string }) {
 
   return (
     <div className="mb-6 flex flex-col gap-2" data-testid="environment-access">
-      <SectionLabel>Environment members</SectionLabel>
+      <SectionLabel>App members</SectionLabel>
       <p className="text-sm text-muted-foreground">
-        They open every Environment this agent creates, signed in with this
-        email, as you and the agent&apos;s editors do. Only people change this
-        list; the agent cannot.
+        They open every App this agent creates, signed in with this email, as
+        you and the agent&apos;s editors do. Only people change this list; the
+        agent cannot.
       </p>
       {saved.data === undefined ? (
         <p className="text-sm text-muted-foreground">
@@ -165,14 +165,14 @@ function MembersForm({
         inputLabel="Member email address"
         {...(emails.length === 0 && {
           caption:
-            "Only you and the agent's editors can open this agent's Environments.",
+            "Only you and the agent's editors can open this agent's Apps.",
         })}
       />
       <p className="mt-2 text-sm font-medium text-foreground">Agents</p>
       <p className="text-xs text-muted-foreground">
-        An agent named here opens every Environment this agent creates, from its
-        own sandbox, as itself — another user&apos;s too. This agent always
-        opens its own.
+        An agent named here opens every App this agent creates, from its own
+        sandbox, as itself — another user&apos;s too. This agent always opens
+        its own.
       </p>
       <AgentMembersEditor
         agents={agents}

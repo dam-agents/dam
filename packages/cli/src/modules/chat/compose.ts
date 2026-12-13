@@ -6,6 +6,7 @@ import { startFailure } from "../agent/commands/wait-or-exit.js";
 import { buildChatCommand } from "./commands/chat.js";
 import { buildRunCommand, trackStdout } from "./commands/run.js";
 import { buildSessionListCommand } from "./commands/session-list.js";
+import { buildSessionCurrentCommand } from "./commands/session-current.js";
 import { buildSessionShowCommand } from "./commands/session-show.js";
 import { createAcpSessionClient } from "./infrastructure/acp-session-client.js";
 import { createChatConsole } from "./infrastructure/chat-console.js";
@@ -65,6 +66,9 @@ export function composeChatModule({
   sessionParent.addCommand(buildSessionListCommand({ chatService }), {
     isDefault: true,
   });
+  sessionParent.addCommand(
+    buildSessionCurrentCommand({ env: () => process.env }),
+  );
   sessionParent.addCommand(
     buildSessionShowCommand({
       sessionShowService: createSessionShowService({ bootstrap }),

@@ -1,6 +1,6 @@
 # Schedules
 
-Last verified: 2026-12-09
+Last verified: 2026-12-11
 
 A **Schedule** is a task attached to an Agent that fires on its own: a recurrence or a single moment, and a task prompt.
 A recurring Schedule may carry a **Precheck**, a shell command that decides each occurrence before any model wakes.
@@ -12,7 +12,7 @@ The api-server owns the Schedule rows, the queue that arms them and the decision
 agent-runtime owns what a fire becomes: the Precheck it runs first, the Session it opens and the verdict it reports.
 Everything in between belongs to [runtime delivery](runtime-delivery.md), and waking the Agent belongs to [agent-lifecycle](agent-lifecycle.md).
 
-The owner sees every Schedule that runs on their behalf in one list across their Agents, including the ones an Agent set up for itself in chat.
+The owner sees every Schedule in one list across their Agents, including those an Agent set up for itself.
 
 ### Recurrence
 
@@ -52,11 +52,11 @@ A Precheck that never finishes, or a Session that fails to open, loses that occu
 ### Precheck
 
 Most fires of a periodic check, such as "did a new pull request land?", find nothing to do.
-Asking that through a model is the most expensive way to answer it, so the Precheck moves the question out of the turn.
+The Precheck answers that before any model wakes.
 
 The Precheck runs in the machine, in the workspace, with the runtime's environment.
 So it reaches GitHub or an API with the same injected credentials the agent gets.
-It is told the Schedule, the occurrence and the time of the last fire that actually ran, so "anything new since last time?"
+It is told the Schedule, the occurrence and the last fire that ran, so "anything new?"
 needs no bookkeeping.
 
 The exit code is the verdict, split the way `grep` splits it:
@@ -116,13 +116,13 @@ A single occurrence has no next one to make up for a lost fire, which changes fo
 - **Nothing may skip it.** It takes no Precheck and no quiet hours, and the onboarding hold does not apply.
   A spend limit only delays it until the limit resets.
 
-An agent may tie a one-time schedule to the Session that scheduled it.
-*Continue* runs the task as a new turn in that Session, keeping its context.
-*Report* runs it in a fresh Session and hands the result back to the scheduling Session.
-agent-runtime gives each Session its own reference to the platform's tools, so the tie names the Session for certain.
+An agent may tie a one-time schedule to one of its Sessions by the Session's id: `dam schedule create --in-session` reads the calling Session's, or takes `--session <id>`.
+*Continue* runs the task as a new turn there, keeping its context; *report* runs it fresh and hands the result back there.
+The id only picks where the task lands among the Agent's own Sessions; one naming none runs the task fresh, and drops its report.
+A schedule stored before ids names its Session by reference, and still resolves by it.
 The turn runs unattended, even in a person's chat with no tab open.
 
-Agent-created one-time schedules are capped in how many may wait and how many may be made in an hour, so a buggy task cannot schedule itself without end.
+One-time schedules an Agent's key makes are capped in how many may wait and may be made in an hour, so a buggy task cannot schedule itself without end.
 
 ## On-demand run
 

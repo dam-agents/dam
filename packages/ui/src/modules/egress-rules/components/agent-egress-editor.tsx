@@ -232,10 +232,10 @@ export function AgentEgressEditor({
                       className="px-4 pt-1 text-xs text-muted-foreground"
                       data-testid="egress-platform-note"
                     >
-                      Lets this agent open the Environments shared with it, from
-                      its sandbox. Its gateway sends its key with these
-                      requests, and each Environment decides whether to let it
-                      in. Remove it to turn that off; you can restore it here.
+                      Lets this agent open the Apps shared with it, from its
+                      sandbox. Its gateway sends its key with these requests,
+                      and each App decides whether to let it in. Remove it to
+                      turn that off; you can restore it here.
                     </p>
                   )}
                   {g.rules.map((r) => (
@@ -542,7 +542,7 @@ function RuleRow({
       : rule.source === "inbox"
         ? formatEgressRuleSource(rule.source)
         : group === "platform"
-          ? "for Environments"
+          ? "for Apps"
           : null;
   return (
     <div className="@container flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm">
@@ -612,8 +612,7 @@ function RemovedPlatformRule({ agentId }: { agentId: string }) {
       }
     >
       <p className="px-4 py-2.5 text-sm text-muted-foreground">
-        Removed: this agent cannot open Environments shared with it (
-        {platform.host}).
+        Removed: this agent cannot open Apps shared with it ({platform.host}).
       </p>
     </ListGroup>
   );

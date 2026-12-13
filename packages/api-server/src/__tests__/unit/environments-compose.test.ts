@@ -10,6 +10,14 @@ import {
   type ListedAgent,
 } from "../../modules/environments/compose.js";
 import type { RuntimeMutator } from "../../modules/runtime-delivery/index.js";
+import type { Principal } from "api-server-api";
+
+const BY: Principal = {
+  kind: "user",
+  id: "alice",
+  verifiedEmail: null,
+  operator: false,
+};
 
 const NOW = new Date();
 const PAST = new Date(NOW.getTime() - 60_000);
@@ -300,12 +308,15 @@ describe("the start command", () => {
     const { events, composition } = world([]);
     const env = await composition
       .environmentsFor("alice")
-      .forOwningAgent("agent-owning")
-      .create({
-        name: "pr-1",
-        endpoints: [{ name: "app", port: 80 }],
-        start: "echo 'hi' && $HOME/run",
-      })
+      .create(
+        "agent-owning",
+        {
+          name: "pr-1",
+          endpoints: [{ name: "app", port: 80 }],
+          start: "echo 'hi' && $HOME/run",
+        },
+        BY,
+      )
       .catch((e: unknown) => e);
 
     expect(env).not.toBeInstanceOf(Error);
