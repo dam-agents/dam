@@ -1,9 +1,12 @@
 import type { GrantCheck } from "./domain/grant-escalation.js";
 import type { Db } from "db";
 import {
+  canonicalEgressHost,
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
   createModelDiscovery,
   damKeyName,
+  displayNameForTemplate,
+  inHouseModels,
   type AgentSecretRequestsService,
   type ApiKeysService,
   type Connection,
@@ -65,6 +68,7 @@ import {
 } from "./services/connections-service.js";
 import {
   createProviderModelCatalog,
+  type InHouseVerdict,
   type ProviderModelCatalog,
 } from "./services/provider-model-catalog.js";
 import { loadShippedHarnessFacts } from "./infrastructure/shipped-harness-manifests.js";
@@ -337,6 +341,47 @@ export function createProviderEgressScopes(db: Db): {
   };
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which of a Restricted Agent's provider Connections that serve In-house Models a request goes to, and whether the models it names are in-house there. The gateway's address step names the Connection when the request carries its address; otherwise the request's host picks it, from the hosts each granted Connection reaches. The verdict comes from the same listing the model pickers read.
+export function createRestrictedModelConnections(
+  db: Db,
+  catalog: Pick<ProviderModelCatalog, "inHouse">,
+): {
+  providerConnection(
+    agentId: string,
+    request: { connectionId: string | null; host: string },
+  ): Promise<{
+    name: string;
+    inHouse(models: readonly string[]): Promise<InHouseVerdict>;
+  } | null>;
+} {
+  const repo = createConnectionsRepository(db);
+  const hostsOf = (connection: Connection): string[] =>
+    connection.contributions.flatMap((c) =>
+      c.kind === "egress-allow" ||
+      c.kind === "egress-inject" ||
+      c.kind === "egress-sign"
+        ? [canonicalEgressHost(c.host)]
+        : [],
+    );
+  return {
+    async providerConnection(agentId, request) {
+      const served = (await repo.listConnectionsForAgent(agentId)).filter((c) =>
+        inHouseModels.servedBy(c.templateId),
+      );
+      const host = canonicalEgressHost(request.host);
+      const connection =
+        (request.connectionId !== null
+          ? served.find((c) => c.id === request.connectionId)
+          : undefined) ?? served.find((c) => hostsOf(c).includes(host));
+      if (!connection) return null;
+      return {
+        name: displayNameForTemplate(connection.templateId) ?? connection.name,
+        inHouse: (models) => catalog.inHouse(connection, models),
+      };
+    },
+  };
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which grant limits the tool calls of a request of an Agent to a host, and the rule of each tool. Any MCP Connection with a Secret can limit its own MCP host, so it reads the Agent's granted Connections with each grant's tool access once for each request, with no cache, and the owner's change holds from the next request. The one read answers every host the check looks up, and whether the Agent holds a limiting grant on any host, for a request whose real host the gateway did not say.
 export function createToolAccessConnections(
   db: Db,
@@ -480,6 +525,8 @@ export function composeConnectionsForOwner(opts: {
     slackChannelLister: createSlackChannelLister(),
     connectionLock,
     isOwnedAgent: (agentId) => opts.agentsRepo.isOwnedBy(agentId, opts.ownerId),
+    isRestrictedAgent: async (agentId) =>
+      (await opts.agentsRepo.get(agentId))?.restricted === true,
     agentHasEditors: async (agentId) =>
       (await editors.list(agentId)).length > 0,
     resolveKbShare: createKbShareResolver(opts.db),

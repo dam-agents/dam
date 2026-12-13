@@ -622,6 +622,7 @@ describe("discoverMcp", () => {
       oauthCallbackUrl: callbackUrl,
       brandName: "Test",
       connectionLock: (_key, fn) => fn(),
+      isRestrictedAgent: async () => false,
       isOwnedAgent: async () => true,
       resolveKbShare: unused(),
     });

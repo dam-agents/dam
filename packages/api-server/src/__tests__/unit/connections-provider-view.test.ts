@@ -89,6 +89,7 @@ function makeService(
     slackChannelLister: unused(),
     ...(newAgentProvider && { newAgentProvider }),
     harnesses: { default: defaultHarness, harnesses: CATALOG },
+    isRestrictedAgent: async () => false,
     isOwnedAgent: async () => true,
     ownerId: "owner",
     grantCheck: ownerGrantCheck(),

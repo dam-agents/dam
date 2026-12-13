@@ -8,6 +8,7 @@ import {
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
   displayNameForTemplate,
   PROVIDER_TEMPLATE_IDS,
+  inHouseModels,
   providerTypeForTemplateId,
   type ConnectionStatus,
   SHARED_KB_TEMPLATE_ID,
@@ -350,6 +351,7 @@ export function createConnectionsService(deps: {
   brandName: string;
   connectionLock: XactLock;
   isOwnedAgent: (agentId: string) => Promise<boolean>;
+  isRestrictedAgent: (agentId: string) => Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent's Editor List names anyone, read as stored now. A write that makes the Agent act as its owner asks it under the Agent's grant lock, which naming an editor holds too. */
   agentHasEditors: (agentId: string) => Promise<boolean>;
   resolveKbShare: (
@@ -1804,6 +1806,35 @@ export function createConnectionsService(deps: {
       : null;
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent runs only In-house Models, so it is never given a model provider that serves none: Anthropic, OpenAI, Bedrock or Bob. This holds for every principal that grants, the owner included. Taking a grant back is never refused. */
+  async function refuseOutsideProviders(
+    agentId: string,
+    added: readonly Connection[],
+    restricted: boolean,
+  ): Promise<void> {
+    if (!restricted) return;
+    const outside = added.find(
+      (c) =>
+        PROVIDER_TEMPLATE_IDS.has(c.templateId) &&
+        !inHouseModels.servedBy(c.templateId),
+    );
+    if (outside === undefined) return;
+    securityLog("warn", "connection.restricted_grant_refused", {
+      category: "authz-list",
+      actor: deps.grantCheck.principal.id,
+      actorKind: deps.grantCheck.principal.kind,
+      agentId,
+      target: outside.id,
+      decision: "deny",
+      result: "failure",
+      reason: "provider-not-in-house",
+    });
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `This agent is restricted, so it runs internal models only, and "${outside.name}" serves none. It was not added.`,
+    });
+  }
+
   /* UNIT_BOUNDARY_DESCRIPTION: the one check of every write that makes an Agent act as its owner on this install: refused while the Agent has Agent Editors, since each of them could then act as the owner too. The caller holds the Agent's grant lock, under which naming an editor is checked against the same grants, so the two writes never pass each other. */
   async function refuseAsOwnerWhileShared(
     agentId: string,
@@ -2044,6 +2075,7 @@ export function createConnectionsService(deps: {
       asOwner?: ReadonlySet<string>;
       channels?: ReadonlyMap<string, readonly string[]>;
       forNewAgent?: boolean;
+      restricted?: boolean;
     } = {},
   ): Promise<void> {
     const forNewAgent = opts.forNewAgent === true;
@@ -2065,6 +2097,15 @@ export function createConnectionsService(deps: {
     const beforeGrants = await deps.repo.listAgentGrants(agentId);
     const before = new Set(beforeGrants.map((g) => g.connectionId));
     const desired = new Set(desiredFrom([...before]));
+    await refuseOutsideProviders(
+      agentId,
+      [...desired]
+        .filter((id) => !before.has(id))
+        .map((id) => ownedById.get(id))
+        .filter((c): c is Connection => c !== undefined),
+      opts.restricted ??
+        (!forNewAgent && (await deps.isRestrictedAgent(agentId))),
+    );
     const boundary = await grantBoundary(
       deps.grantCheck,
       deps.signedIn,
@@ -3124,8 +3165,11 @@ export function createConnectionsService(deps: {
   }
 
   const service: Omit<ConnectionsService, "listAndReconcileConnections"> = {
-    async modelCatalog(agentId) {
+    async modelCatalog(agentId, options) {
       const owned = await deps.repo.listByOwner(deps.ownerId);
+      const inHouseOnly =
+        options?.inHouseOnly === true ||
+        (agentId !== undefined && (await deps.isRestrictedAgent(agentId)));
       const granted =
         agentId === undefined
           ? null
@@ -3137,6 +3181,7 @@ export function createConnectionsService(deps: {
       return deps.providerModelCatalog.read(
         granted ? owned.filter((c) => granted.has(c.id)) : owned,
         deps.harnesses,
+        { inHouseOnly },
       );
     },
 

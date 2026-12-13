@@ -52,6 +52,7 @@ export {
   withNativePin,
   lookupPrice,
   MIN_CONTEXT_WINDOW,
+  inHouseModels,
   modelDialect,
   modelDiscoverySources,
   modelDiscoverySpec,

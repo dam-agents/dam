@@ -2,6 +2,7 @@ import {
   aliasForTemplateId,
   displayNameForTemplate,
   harnessFits,
+  inHouseModels,
   layerMetadata,
   listingForTemplate,
   MIN_CONTEXT_WINDOW,
@@ -39,14 +40,25 @@ interface KeptListing {
   status: ProviderListingStatus;
   listedAt: string | null;
   entries: CatalogEntry[];
+  vllmUpstream: ReadonlySet<string>;
   fetchedAt: number;
 }
+
+export type InHouseVerdict =
+  | { readonly kind: "in-house" }
+  | { readonly kind: "outside"; readonly model: string }
+  | { readonly kind: "unknown" };
 
 export interface ProviderModelCatalog {
   read(
     connections: readonly Connection[],
     harnesses: Pick<HarnessCatalog, "default" | "harnesses">,
+    options?: { inHouseOnly?: boolean },
   ): Promise<OwnerModelCatalogView>;
+  inHouse(
+    connection: Connection,
+    upstreamIds: readonly string[],
+  ): Promise<InHouseVerdict>;
 }
 
 /**
@@ -95,6 +107,7 @@ export function createProviderModelCatalog(deps: {
         status: "unavailable",
         listedAt: previous?.listedAt ?? null,
         entries: previous?.entries ?? [],
+        vllmUpstream: previous?.vllmUpstream ?? new Set(),
         fetchedAt: now().getTime(),
       });
       return;
@@ -110,6 +123,7 @@ export function createProviderModelCatalog(deps: {
         status: "unavailable",
         listedAt: previous?.listedAt ?? null,
         entries: previous?.entries ?? [],
+        vllmUpstream: previous?.vllmUpstream ?? new Set(),
         fetchedAt: now().getTime(),
       });
       return;
@@ -139,6 +153,9 @@ export function createProviderModelCatalog(deps: {
       status: "listed",
       listedAt: now().toISOString(),
       entries,
+      vllmUpstream: new Set(
+        discovered.filter((m) => m.vllmUpstream === true).map((m) => m.id),
+      ),
       fetchedAt: now().getTime(),
     });
   };
@@ -212,11 +229,33 @@ export function createProviderModelCatalog(deps: {
   };
 
   return {
-    async read(connections, harnesses) {
+    async inHouse(connection, upstreamIds) {
+      if (inHouseModels.wholeProvider(connection.templateId))
+        return { kind: "in-house" };
+      const listing = listingForTemplate(connection.templateId);
+      if (!listing || !inHouseModels.servedBy(connection.templateId))
+        return { kind: "outside", model: upstreamIds[0] ?? "" };
+      const known = await listed(connection, listing, now().getTime());
+      if (!known?.listedAt) return { kind: "unknown" };
+      const outside = upstreamIds.find(
+        (id) =>
+          !inHouseModels.includes(
+            connection.templateId,
+            known.vllmUpstream.has(id),
+          ),
+      );
+      return outside === undefined
+        ? { kind: "in-house" }
+        : { kind: "outside", model: outside };
+    },
+
+    async read(connections, harnesses, options) {
+      const inHouseOnly = options?.inHouseOnly === true;
       const current = now().getTime();
       const providers = await Promise.all(
-        connections.map(
-          async (connection): Promise<ProviderCatalogView | null> => {
+        connections
+          .filter((c) => !inHouseOnly || inHouseModels.servedBy(c.templateId))
+          .map(async (connection): Promise<ProviderCatalogView | null> => {
             const type = providerTypeForTemplateId(connection.templateId);
             const alias = aliasForTemplateId(connection.templateId);
             if (!type || !alias) return null;
@@ -287,7 +326,14 @@ export function createProviderModelCatalog(deps: {
               };
             }
             const known = await listed(connection, listing, current);
-            const entries = known?.entries ?? [];
+            const entries = (known?.entries ?? []).filter(
+              (entry) =>
+                !inHouseOnly ||
+                inHouseModels.includes(
+                  connection.templateId,
+                  known?.vllmUpstream.has(entry.upstreamId),
+                ),
+            );
             return {
               ...base,
               status: known?.status ?? "unavailable",
@@ -308,8 +354,7 @@ export function createProviderModelCatalog(deps: {
                     : [],
               })),
             };
-          },
-        ),
+          }),
       );
       const capabilities = harnesses.harnesses.map((h) => {
         const facts = shipped[h.name];

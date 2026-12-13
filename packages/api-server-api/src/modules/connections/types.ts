@@ -464,7 +464,10 @@ export interface ConnectionsService {
   listTemplates(): Promise<ConnectionTemplateView[]>;
 
   /** UNIT_BOUNDARY_DESCRIPTION: every provider Connection the owner holds, or with `agentId` only those granted to that agent. */
-  modelCatalog(agentId?: string): Promise<OwnerModelCatalogView>;
+  modelCatalog(
+    agentId?: string,
+    options?: { inHouseOnly?: boolean },
+  ): Promise<OwnerModelCatalogView>;
 
   listConnections(): Promise<ConnectionView[]>;
 
@@ -594,6 +597,7 @@ export interface ConnectionsService {
     opts?: {
       scopes?: ReadonlyMap<string, GrantScope>;
       asOwner?: ReadonlySet<string>;
+      restricted?: boolean;
     },
   ): Promise<{
     grantedConnectionIds: string[];

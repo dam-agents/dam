@@ -174,6 +174,7 @@ describe("provider balance source", () => {
       oauthCallbackUrl: "https://app.example/callback",
       brandName: "Test",
       connectionLock: (_key, fn) => fn(),
+      isRestrictedAgent: async () => false,
       isOwnedAgent: async () => true,
       resolveKbShare: unused(),
     });

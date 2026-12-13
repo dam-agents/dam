@@ -103,6 +103,7 @@ describe("an Agent that acts as its owner, on a real database", () => {
       agentHasEditors: slowly(
         async (agentId: string) => (await editors.list(agentId)).length > 0,
       ),
+      isRestrictedAgent: async () => false,
       isOwnedAgent: async () => true,
       fanOut: unused<ContributionFanOut>({ apply: async () => {} }),
       brandName: "Acme",

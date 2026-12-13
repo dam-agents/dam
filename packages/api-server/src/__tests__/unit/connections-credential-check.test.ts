@@ -50,6 +50,7 @@ function makeService(initial: CredentialProbeOutcome) {
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),
     harnesses: { default: "claude-code", harnesses: [] },
+    isRestrictedAgent: async () => false,
     isOwnedAgent: async () => true,
     ownerId: "owner",
     grantCheck: ownerGrantCheck(),

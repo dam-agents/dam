@@ -316,6 +316,7 @@ describe("the owner's provider model catalog", () => {
             providers: [],
           };
         },
+        inHouse: async () => ({ kind: "unknown" }),
       },
     });
     await svc.modelCatalog("agent-1");
