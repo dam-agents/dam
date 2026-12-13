@@ -85,8 +85,7 @@ The service decides the rest from the parent:
 - a parent with no provider makes sub-agents with none, and the owner's default provider is never used;
 - it holds the platform's own Connection as itself only when its parent holds it;
 - it holds no other Connection, and starts with no network rule;
-- it starts with its parent's web search control and its parent's tool approval;
-- it is a [Restricted Agent](restricted-agents.md) when its parent is one.
+- it takes its parent's web search control, tool approval and [restricted mark](restricted-agents.md).
 
 A harness or a model that no provider of the parent runs is refused, and nothing is made.
 Its parent or the owner grants it more ([granting](granting.md)).
