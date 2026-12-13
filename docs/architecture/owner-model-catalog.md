@@ -1,6 +1,6 @@
 # Owner model catalog
 
-Last verified: 2026-12-07
+Last verified: 2026-12-13
 
 The **owner catalog** lists the models of every model provider Connection an owner holds, with no agent involved.
 The api-server keeps it beside each agent's own catalog.
@@ -21,6 +21,7 @@ The owner catalog uses the same listing rules, parser and metadata as the [per-a
 A LiteLLM-based proxy is listed from LiteLLM's model info, which gives each model's context window, reasoning and vision.
 So a model newer than the vendored price table still runs with its real limits.
 When model info fails, the proxy is listed from the plain model list, with the price table's metadata.
+Model info also says whether each model's upstream is a vLLM server, which decides an [In-house Model](restricted-agent-models.md); a model listed from the plain list is not one.
 Harness fit comes from the shipped harness catalog, and a model known to hold too small a context is left out of the harnesses it would otherwise fit.
 A model is named the plain `<alias>/<id>` a session stores; the runtime renders each harness's own spelling when it starts.
 
@@ -34,6 +35,7 @@ A chat picker lists the owner's other providers like the agent's own.
 Picking one of their models, or a profile on one, asks to connect that provider to the agent.
 The prompt warns that the agent can then use all of the provider's models.
 The provider is granted before the pick applies.
+A [Restricted Agent](restricted-agent-models.md)'s catalog, the unattached providers included, holds only In-house Models, their providers and the harnesses offered to it.
 
 ### Shipped harness capabilities
 
@@ -42,6 +44,7 @@ The api-server reads these from the agent runtime manifests copied into its imag
 A manifest the image lacks leaves that harness without capabilities rather than failing the catalog.
 This is what lets Settings › Profiles offer effort, mode and tier choices with no agent.
 A harness whose feature flag is off is left out of the list ([features](features.md)).
+A manifest that says `restricted: true` offers its harness to a Restricted Agent.
 
 ### Cost and freshness
 

@@ -1,6 +1,6 @@
 # Web search control
 
-Last verified: 2026-12-10
+Last verified: 2026-12-13
 
 A model provider can run a web search for the model inside a model call.
 That search leaves from the provider's network, so the agent's egress rules never see it or the query the model wrote.
@@ -22,6 +22,7 @@ A body too long to send whole is refused, since a check that read only part of i
 The gateway and the gate both read the setting from the Agent's definition, so they always agree.
 Turning the setting on or off restarts that agent's gateway, a few seconds without egress, and the UI warns first.
 A sub-agent, an [App](apps.md) included, has a gateway of its own and starts with its parent's setting ([sub-agents](sub-agents.md#what-a-new-sub-agent-holds)).
+A [Restricted Agent](restricted-agent-models.md) has the setting on from its create, and it cannot be turned off, since the egress check reads the agent's model calls from these bodies.
 
 ### The gate reads the call
 
