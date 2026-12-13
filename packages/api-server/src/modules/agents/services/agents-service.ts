@@ -825,6 +825,7 @@ export function createAgentsService(deps: {
         connectionIds: string[];
         scopes?: ReadonlyMap<string, GrantScope>;
         asOwner?: ReadonlySet<string>;
+        restricted?: boolean;
       },
     ): Promise<{
       grantedConnectionIds: string[];
@@ -1996,11 +1997,14 @@ export function createAgentsService(deps: {
       /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent or an App of a Restricted Agent is restricted too, so every limit that reads the mark holds on it and it is never a way around one. The mark is inherited from the parent, not chosen: no caller can make the child unrestricted, and no feature of the caller decides it. */
       const restricted =
         input.restricted === true || launcherAgent?.restricted === true;
+      /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's gateway sends the body of every model call to the egress check, which refuses a call on a model that is not in-house; web search control is the switch that makes the gateway send them. A create marked restricted also starts on the shared CurveBender: no provider or model is picked for it by default, so its first hello grants that CurveBender, and a model the create names is not used. A restricted child keeps the provider and model its parent gives it. */
       if (restricted) spec.webSearchControl = true;
+      const startsInHouse = input.restricted === true;
 
       const providerConnectionId = input.providerConnectionId;
       /* UNIT_BOUNDARY_DESCRIPTION: a create that names its provider, or the model it starts on, chose for itself, so the default for new agents decides only where it names that same provider and the create names no model; a sub-agent's inherited provider is the platform's choice, not its caller's, and keeps the rule it had. */
       const startsOnDefault =
+        !startsInHouse &&
         newDefault?.harness === spec.harness &&
         (providerConnectionId === undefined ||
           input.noDefaultProvider === true ||
@@ -2012,7 +2016,8 @@ export function createAgentsService(deps: {
       const ordered =
         providerConnectionId === undefined &&
         templateId !== undefined &&
-        !input.noDefaultProvider
+        !input.noDefaultProvider &&
+        !startsInHouse
           ? ((await deps.grantProvisioner?.defaultProviders(
               input.connectionIds ?? [],
               {
@@ -2095,7 +2100,7 @@ export function createAgentsService(deps: {
       const startHarness =
         typeof spec.harness === "string" ? spec.harness : null;
       const startPair = await chatDefaultAtCreate(
-        input,
+        startsInHouse ? { ...input, model: undefined } : input,
         startHarness,
         startsOnDefault === null ? providerConnectionId : undefined,
         grantSel.connectionIds,
@@ -2121,6 +2126,7 @@ export function createAgentsService(deps: {
             connectionIds,
             ...(scopes.size > 0 ? { scopes } : {}),
             ...(asOwner.size > 0 ? { asOwner } : {}),
+            ...(restricted ? { restricted: true } : {}),
           });
         let first: Awaited<ReturnType<typeof grant>> | null;
         try {

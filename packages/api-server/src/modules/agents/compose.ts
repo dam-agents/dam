@@ -366,6 +366,7 @@ export function connectionGrantProvisioner(
       connections.grantNewAgent(agentId, sel.connectionIds, {
         ...(sel.scopes ? { scopes: sel.scopes } : {}),
         ...(sel.asOwner ? { asOwner: sel.asOwner } : {}),
+        ...(sel.restricted ? { restricted: true } : {}),
       }),
     ungrantBeforeCreate: (agentId) => connections.ungrantNewAgent(agentId),
     async applyAfterCreate(agentId, sel) {
