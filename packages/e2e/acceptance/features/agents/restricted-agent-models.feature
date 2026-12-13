@@ -1,6 +1,7 @@
 Feature: A restricted agent's models
   A restricted agent runs only on in-house models, and sees no other model or provider.
-  A model is in-house when IBM LiteLLM or Curve Bender serves it from a vLLM server of its own, and every model of the shared CurveBender is.
+  A model of IBM LiteLLM or Curve Bender is in-house when its model info names a vLLM server as its upstream.
+  Every model of the shared CurveBender is in-house.
 
   # Every Rule is skipped as well as marked @wip: the suite's install has no
   # IBM LiteLLM or CurveBender, and the steps need calls that land with the
