@@ -3,7 +3,8 @@
 Last verified: 2026-12-06
 
 **Tool access** is what one Agent may do with one MCP Connection's tools; it belongs to the grant.
-Each tool has a **tool rule**: allow sends the call, ask always holds every call for the owner, ask once holds the first call and remembers its answer, and block refuses it.
+Each tool has a **tool rule**: allow sends the call, and block refuses it.
+Ask always holds every call for the owner; ask once holds the first call and remembers its answer.
 The gateway enforces it on the Connection's MCP host; a policy in the api-server's OPA sidecar decides each call.
 
 ## How it works
@@ -33,44 +34,7 @@ The api-server reads a call's operations from the shape of its arguments only (`
 It reads which arguments are present and whether one such as `method` or `state` holds an action word, never what an issue says.
 A call doing several operations yields all of them; a shape nothing knows is the **unknown operation**.
 
-A tool's operations are data: `tool-operations.json` in `api-server-api`, keyed by tool name.
-The api-server, the UI and the CLI check it against `ToolOperationsDefinition` on load.
-Each tool lists its operations in screen order, each with the condition on the arguments under which a call does it:
-
-- `{ "present": "labels" }`: the argument is present, whatever its value;
-- `{ "equals": { "argument": "state", "words": ["closed"] } }`: the argument's value is one of the words, trimmed and in any letter case;
-- `{ "all": [...] }`, `{ "any": [...] }` and `{ "not": ... }`: all, any or none of other conditions.
-
-A call does each operation whose condition holds.
-A call that matches none is the unknown operation.
-So is a call that matches the tool's optional `unknown` condition, such as a `state` word the tool lacks.
-A tool not in the data yields no operations.
-A value is only compared with its condition's words, and the answer holds only operation names: no other value is read or kept.
-Argument names and words are written trimmed and lower case; no operation is named `unknown`.
-
-GitHub's `issue_write` creates an issue with `method: create`.
-With `method: update` it closes or reopens from `state`, and assigns, relabels or edits from the arguments present; an update with none edits.
-To add a tool every Connection knows, add its entry to the file.
-The gate, the tool access screen and the CLI all read it, with no code change.
-
-A Template can also supply the operations of its MCP server's tools, in the same format, in its `toolOperations` field.
-The registry checks them against `ToolOperationsDefinition` when it loads the Template.
-A definition the schema refuses, or one on a Template with no MCP Connection, fails the load, naming the Template's id.
-A Connection's operations are the shipped ones with its Template's own over them (`shippedToolOperationsWith`).
-A tool the Template defines takes the Template's operations in place of the shipped ones, for that Template's Connections only; every other tool keeps what ships.
-A Connection whose Template defines none, a custom MCP server's included, gets the shipped ones alone.
-A ticket server's Template could define `ticket_write` so:
-
-```ts
-toolOperations: {
-  ticket_write: {
-    operations: [
-      { name: "resolve", when: { equals: { argument: "action", words: ["resolve"] } } },
-      { name: "comment", when: { present: "comment" } },
-    ],
-  },
-},
-```
+Which arguments make which operation is data, shipped and per Template ([tool-operations](tool-operations.md)).
 
 Every reader of operations reads the Connection's own.
 The gate reads a call by the operations of the Connections that decide it: the named Connection's and each channel-limited grant's on the host.
@@ -103,20 +67,11 @@ The owner approves once or denies once.
 Under ask always nothing is remembered, and the next call asks again.
 No answer within the hold window refuses it.
 
+A custom MCP server with no auth has no Secret, so the gateway does not read its requests; every tool is allowed.
+
 ### Ask once
 
-An ask once rule asks on its first call, and its answer becomes the rule's **remembered answer**: the verdict, who gave it and when.
-Later calls follow it without asking: a remembered allow sends the call on to the egress rules, and a remembered deny refuses it with a text that says it was denied before.
-An answer covers exactly what its rule covers, the read tools, every other tool, one tool or one operation of a tool, and holds until it is reset; it never expires.
-Answers are stored in a table of their own, one per rule, and go with their rule: a rule that is deleted, written again or set to another mode drops its answer.
-Saving a tool access writes again only the rules it changes, so the answers of the others stay.
-**Ask again**, on the remembered answer in the tool access dialog, forgets it, and the next call asks.
-
-The approval of a call held for an ask once rule names the rules its answer is remembered for, and its card says the answer will be remembered, in the app and in Slack.
-The answer releases the held call at once, and every identical call that joined the same approval: approve once lets them all through, since the remembered allow would.
-The approvals service then writes the answer, which reaches the policy like any other change.
-For now anyone who can use the Agent may answer and reset: the owner and its editors, the person asking included.
-A custom MCP server with no auth has no Secret, so the gateway does not read its requests; every tool is allowed.
+An ask once rule holds its first call, then follows the answer it remembers, until Ask again ([ask-once](ask-once.md)).
 
 ### The policy
 
@@ -132,8 +87,8 @@ It pushes again after any write that can change a decision: a tool rule, a grant
 Each change takes a new data version, larger than any earlier one; the gate refuses a decision from an older one.
 A sidecar restarted empty is refilled as soon as a decision finds no data.
 
-Each row goes with its id and its remembered answer, and an ask once row with an answer gives that answer's verdict.
-A decision names the ask once rules without an answer that the call read, the rules of each of its operations included, so the gate can hold the call for them, the answer it followed, so a refusal can say it was denied before, and the operation that decided it, so a refusal can name it.
+Each row goes with its id and its remembered answer ([ask-once](ask-once.md#in-the-policy)).
+A decision names the operation that decided it, so a refusal can name it.
 The gate sends each call's operations in the policy's input, and asks once for each tool and set of operations in a body.
 The input also names the people the Agent acts for ([call-attribution](call-attribution.md)).
 
@@ -141,8 +96,6 @@ The input also names the people the Agent acts for ([call-attribution](call-attr
 
 - A new grant never starts looser than its Connection's tool mode.
 - Only the Connection's owner sets a grant's tool access; every change goes to the security log.
-- Every remembered answer, and every reset of one (Ask again or a change of the rule's mode), is written to the security log.
-- No rule is decided by an answer given under another mode.
 - The gateway reads which grants limit a request on every request, uncached; an access it cannot read blocks every tool.
 - A call the policy cannot decide is refused with a retry: sidecar unreachable, no decision, or a decision from data older than the last change.
 - Approve once sends at most one call, only while the Agent still holds the Connection.
@@ -150,5 +103,7 @@ The input also names the people the Agent acts for ([call-attribution](call-attr
 ## Related
 
 - [connections](connections.md): Connections, grants, their MCP servers.
+- [ask-once](ask-once.md): how an ask once rule remembers, follows and forgets its answer.
+- [tool-operations](tool-operations.md): how the operations of a tool are defined, shipped and per Template.
 - [security-and-credentials](security-and-credentials.md): the egress gate running the tool-access step.
 - [slack-owner-requests](slack-owner-requests.md): how a tool-call approval reaches the owner on Slack.
