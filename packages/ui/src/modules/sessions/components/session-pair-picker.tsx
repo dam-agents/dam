@@ -11,7 +11,6 @@ import type {
   SessionChoiceSlots,
   SessionPair,
 } from "api-server-api";
-import { inHouseModels } from "api-server-api";
 import { useEffect, useState } from "react";
 
 import {
@@ -22,7 +21,6 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 
 import { useStore } from "../../../store.js";
-import { useAgent } from "../../agents/api/queries.js";
 import { RestrictedModelsNote } from "../../agents/components/restricted-models-note.js";
 import { useProfiles } from "../../profiles/api/queries.js";
 import {
@@ -218,13 +216,9 @@ export function SessionPairPicker(props: Props) {
   const chosen = edit || target ? null : picked;
   const [fromProfile, setFromProfile] = usePickedProfile(agentId ?? "");
   /* UNIT_BOUNDARY_DESCRIPTION: with no agent, only a target lists profiles: the owner's default for new agents may name one, a profile's own editor may not. */
-  const { data: listedProfiles = [] } = useProfiles(
+  const { data: profiles = [] } = useProfiles(
     agentId ?? (target ? undefined : null),
   );
-  const restricted = useAgent(agentId)?.restricted === true;
-  const profiles = restricted
-    ? listedProfiles.filter((p) => inHouseModels.servedBy(p.providerTemplate))
-    : listedProfiles;
   const setPair = useStore((s) => s.setNextSessionPair);
 
   const connections = useProviderConnections(agentId);

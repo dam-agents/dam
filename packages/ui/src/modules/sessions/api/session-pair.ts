@@ -17,10 +17,10 @@ import { useStore } from "../../../store.js";
 import { trpc } from "../../../trpc.js";
 import { agentTrpc } from "../../agents/agent-trpc.js";
 import {
+  useAgent,
   useAgentConnections,
   useIsAgentOperable,
 } from "../../agents/api/queries.js";
-import { useAgent } from "../../agents/api/queries.js";
 import { useAgentPageConnections } from "../../connections/api/queries.js";
 import { askToRestartAfterSave } from "../../processes/lib/ask-restart-after-save.js";
 import { modelGroups, sameModel } from "../lib/catalog-groups.js";

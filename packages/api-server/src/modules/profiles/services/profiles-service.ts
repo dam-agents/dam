@@ -249,6 +249,14 @@ export async function bindNewAgentDefault(
     : "the agent already holds a chat default";
 }
 
+export type RestrictedProfileFit = (profile: {
+  harness: string;
+  providerTemplate: string;
+  model: string;
+  subagentProviderTemplate: string | null;
+  subagentModel: string | null;
+}) => boolean;
+
 export function createProfilesService(
   deps: OwnerDeps & {
     agentBinding: readonly string[] | "*";
@@ -257,6 +265,8 @@ export function createProfilesService(
     republish: (agentId: string) => Promise<string | null>;
     /* UNIT_BOUNDARY_DESCRIPTION: why values saved as a default could not run with their settings, as an agent's chat default checks them, or null. */
     settingsProblem: (pair: SessionPair) => Promise<string | null>;
+    /* UNIT_BOUNDARY_DESCRIPTION: for a Restricted Agent, which profiles it can run: their harness is offered to it and every model they name is in-house. Null for any other agent, which lists every profile. */
+    restrictedFit?: (agentId: string) => Promise<RestrictedProfileFit | null>;
   },
 ): ProfilesService {
   const { repo, owner, catalog } = deps;
@@ -365,16 +375,20 @@ export function createProfilesService(
         repo.references(owner, agentIds),
       ]);
       const agentId = input?.agentId;
+      const fits =
+        agentId !== undefined ? await deps.restrictedFit?.(agentId) : undefined;
       return Promise.all(
-        rows.map(async (row) => {
-          if (agentId === undefined) return view(row, refs);
-          const resolved = await deps.resolve({ profileId: row.id, agentId });
-          return view(row, refs, {
-            available: !resolved?.unavailable || resolved.attachable,
-            reason: resolved?.unavailable ?? null,
-            attachable: resolved?.attachable ?? false,
-          });
-        }),
+        rows
+          .filter((row) => !fits || fits(row))
+          .map(async (row) => {
+            if (agentId === undefined) return view(row, refs);
+            const resolved = await deps.resolve({ profileId: row.id, agentId });
+            return view(row, refs, {
+              available: !resolved?.unavailable || resolved.attachable,
+              reason: resolved?.unavailable ?? null,
+              attachable: resolved?.attachable ?? false,
+            });
+          }),
       );
     },
 
