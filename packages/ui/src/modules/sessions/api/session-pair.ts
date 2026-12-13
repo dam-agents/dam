@@ -20,6 +20,7 @@ import {
   useAgentConnections,
   useIsAgentOperable,
 } from "../../agents/api/queries.js";
+import { useAgent } from "../../agents/api/queries.js";
 import { useAgentPageConnections } from "../../connections/api/queries.js";
 import { askToRestartAfterSave } from "../../processes/lib/ask-restart-after-save.js";
 import { modelGroups, sameModel } from "../lib/catalog-groups.js";
@@ -175,10 +176,12 @@ export function useProviderConnections(agentId: string | null): {
   const { data: grants, isError: grantsFailed } = useAgentConnections(agentId);
   const { data: connections, isError: connectionsFailed } =
     useAgentPageConnections(agentId);
+  const restricted = useAgent(agentId)?.restricted === true;
   return {
     ...grantedProviderRefs(
       (grants?.connections ?? []).map((g) => g.connectionId),
       connections ?? [],
+      restricted,
     ),
     loaded: grants !== undefined && connections !== undefined,
     failed: grantsFailed || connectionsFailed,

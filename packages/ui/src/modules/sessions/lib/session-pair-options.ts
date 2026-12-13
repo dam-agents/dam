@@ -2,6 +2,7 @@ import {
   aliasForProviderType,
   harnessFits,
   type HarnessView,
+  inHouseModels,
   parseQualifiedModel,
   type ProviderPresetType,
   providerTypeForTemplateId,
@@ -108,10 +109,11 @@ export function nextPair(
 export function grantedProviderRefs(
   grantedIds: readonly string[],
   connections: readonly { id: string; name: string; templateId: string }[],
+  restricted = false,
 ): { granted: ProviderConnectionRef[]; owned: ProviderConnectionRef[] } {
   const owned = connections.flatMap((c) => {
     const type = providerTypeForTemplateId(c.templateId);
-    return type
+    return type && (!restricted || inHouseModels.servedBy(c.templateId))
       ? [
           {
             id: c.id,
