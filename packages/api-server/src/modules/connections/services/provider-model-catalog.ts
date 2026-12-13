@@ -40,7 +40,8 @@ interface KeptListing {
   status: ProviderListingStatus;
   listedAt: string | null;
   entries: CatalogEntry[];
-  vllmUpstream: ReadonlySet<string>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the listed models whose model info names a vLLM upstream, from the last listing that read model info; null while none has, so a listing from the plain model list never clears what model info said. */
+  vllmUpstream: ReadonlySet<string> | null;
   fetchedAt: number;
 }
 
@@ -107,7 +108,7 @@ export function createProviderModelCatalog(deps: {
         status: "unavailable",
         listedAt: previous?.listedAt ?? null,
         entries: previous?.entries ?? [],
-        vllmUpstream: previous?.vllmUpstream ?? new Set(),
+        vllmUpstream: previous?.vllmUpstream ?? null,
         fetchedAt: now().getTime(),
       });
       return;
@@ -123,7 +124,7 @@ export function createProviderModelCatalog(deps: {
         status: "unavailable",
         listedAt: previous?.listedAt ?? null,
         entries: previous?.entries ?? [],
-        vllmUpstream: previous?.vllmUpstream ?? new Set(),
+        vllmUpstream: previous?.vllmUpstream ?? null,
         fetchedAt: now().getTime(),
       });
       return;
@@ -153,9 +154,11 @@ export function createProviderModelCatalog(deps: {
       status: "listed",
       listedAt: now().toISOString(),
       entries,
-      vllmUpstream: new Set(
-        discovered.filter((m) => m.vllmUpstream === true).map((m) => m.id),
-      ),
+      vllmUpstream: discovered.some((m) => m.vllmUpstream !== undefined)
+        ? new Set(
+            discovered.filter((m) => m.vllmUpstream === true).map((m) => m.id),
+          )
+        : (previous?.vllmUpstream ?? null),
       fetchedAt: now().getTime(),
     });
   };
@@ -236,13 +239,10 @@ export function createProviderModelCatalog(deps: {
       if (!listing || !inHouseModels.servedBy(connection.templateId))
         return { kind: "outside", model: upstreamIds[0] ?? "" };
       const known = await listed(connection, listing, now().getTime());
-      if (!known?.listedAt) return { kind: "unknown" };
+      if (!known?.listedAt || !known.vllmUpstream) return { kind: "unknown" };
+      const vllm = known.vllmUpstream;
       const outside = upstreamIds.find(
-        (id) =>
-          !inHouseModels.includes(
-            connection.templateId,
-            known.vllmUpstream.has(id),
-          ),
+        (id) => !inHouseModels.includes(connection.templateId, vllm.has(id)),
       );
       return outside === undefined
         ? { kind: "in-house" }
@@ -334,7 +334,7 @@ export function createProviderModelCatalog(deps: {
                 !inHouseOnly ||
                 inHouseModels.includes(
                   connection.templateId,
-                  known?.vllmUpstream.has(entry.upstreamId),
+                  known?.vllmUpstream?.has(entry.upstreamId),
                 ),
             );
             return {
