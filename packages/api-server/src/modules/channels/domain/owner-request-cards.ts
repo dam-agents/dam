@@ -740,7 +740,7 @@ function pathLine(view: OwnerRequestView): Clipped {
   return { text: line.text, cut: line.cut || (query?.cut ?? false) };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the row of every network request to one host from one source, or every web search from one source, on a background card: "Blocked on <host>", its paths with their query strings while they wait, the waiting ones first (up to five, then how many more), how many times the agent was blocked there today, the sub-agent or Environment, and the expiry of the newest waiting request. While a request waits it offers Allow once and Deny for the waiting requests whose paths the row lists, so a click answers only what the owner saw; a waiting request past the five paths keeps waiting and moves up when the row is drawn again. It always offers the rule buttons and "Dismiss" until every request settled. A row whose requests the gate refused at once says so and where, and offers no Allow once. When a cut hides part of a listed path or query, the row says so once.
+// UNIT_BOUNDARY_DESCRIPTION: the row of every network request to one host from one source, or every web search from one source, on a background card: "Blocked on <host>", its paths with their query strings while they wait, the waiting ones first (up to five, then how many more), how many times the agent was blocked there today, the sub-agent or Environment, and the expiry of the newest waiting request. While a request waits it offers Allow once and Deny for the waiting requests whose paths the row lists, so a click answers only what the owner saw; a waiting request past the five paths keeps waiting and moves up when the row is drawn again. It always offers the rule buttons and "Dismiss" until every request settled. Once every request settled the title no longer says "blocked": it reads "Request to <host>" or "Web search", above the outcome. A row whose requests the gate refused at once says so and where, and offers no Allow once. When a cut hides part of a listed path or query, the row says so once.
 export function hostRow(
   rows: readonly CardRow[],
   appUrl: string,
@@ -760,8 +760,14 @@ export function hostRow(
   );
   if (open.length === 0) {
     const last = rows.at(-1)!;
+    const settled = clipped(
+      search
+        ? "Web search"
+        : `Request to ${visible(first.network ? hostLabel(first.network) : (first.host ?? "a host"))}`,
+      SUMMARY_MAX,
+    );
     return [
-      { type: "section", text: plainText(title.text) },
+      { type: "section", text: plainText(settled.text) },
       ...contextOf([outcomeLine(last)]),
     ];
   }
@@ -1211,7 +1217,7 @@ function requestCount(n: number): string {
 
 // UNIT_BOUNDARY_DESCRIPTION: the note a click on a card leaves in it, as one plain-text line that stays until the card is drawn again: Slack may hide a private note in the owner's DM with the app.
 function noteBlock(note: string): SlackBlock {
-  return { type: "context", elements: [plainText(cut(note, 3000))] };
+  return { type: "section", text: plainText(`⚠️ ${cut(note, 2900)}`) };
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a card in the owner's DM, as text and blocks: the turn card holds the requests of the agent's addressed Slack turns, one row per request, names its threads by the people who started them, and says that the agent waits in Slack, with the count of rows a person in a thread still waits for, while there is one, else that it asked in Slack; the background card holds the agent's other requests, with one row per host and source for network requests and one per source for web searches. Rows that still wait come first, then rule rows, then settled rows, at most ten, then a count with "Open in app". The note of the click that drew the card goes under the header, or last on a call card. Agent-written text never appears as Slack markup, and a call card's notification text names only the agent and the Connection.
