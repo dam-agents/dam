@@ -10,25 +10,25 @@ Feature: A restricted agent's models
   @skip @wip
   Rule: A new restricted agent runs on the shared CurveBender
 
-    Example: vault starts on CurveBender
+    Example: vault starts on the shared CurveBender
       Given Ada has the restricted agents feature turned on
       When Ada makes a restricted agent, known here as "vault"
-      Then "vault" runs on the model "cb/rits/thinkingmachines/Inkling-2-Small"
+      Then "vault" runs on a model of the shared CurveBender
 
   @skip @wip
-  Rule: A restricted agent is offered only in-house models
+  Rule: A restricted agent shows no model or provider outside the organization
 
     @ui
-    Example: Ada sees only vault's in-house models
-      Given Ada has a running restricted agent called "vault"
-      And "vault" holds Ada's IBM LiteLLM provider
+    Example: Ada sees nothing of her Anthropic provider in vault
+      Given Ada has an Anthropic provider connected
+      And Ada has a running restricted agent called "vault"
       When Ada looks at the models of "vault"
-      Then Ada sees the model "ibm/rits/moonshotai/Kimi-K2.5"
-      And Ada sees no model "ibm/azure/gpt-5.5"
+      Then Ada sees no Anthropic model
+      And Ada is offered no Anthropic provider for "vault"
       And Ada sees that "vault" runs internal models only
 
   @skip @wip
-  Rule: A restricted agent holds no provider that serves only outside models
+  Rule: Nobody gives a restricted agent a provider with no in-house model
 
     Example: Ada cannot give vault her Anthropic provider
       Given Ada has a running restricted agent called "vault"
@@ -42,8 +42,8 @@ Feature: A restricted agent's models
     Example: vault's call to an outside model of IBM LiteLLM is refused
       Given Ada has a running restricted agent called "vault"
       And "vault" holds Ada's IBM LiteLLM provider
-      When Ada asks "vault" to call the model "azure/gpt-5.5" on IBM LiteLLM
-      Then Ada sees that "vault" was refused, because "azure/gpt-5.5" is not an in-house model
+      When Ada asks "vault" to call a model of IBM LiteLLM that is not in-house
+      Then Ada sees that "vault" was refused, because that model is not in-house
 
     Example: vault cannot reach Anthropic's API
       Given Ada has a running restricted agent called "vault"
@@ -52,10 +52,9 @@ Feature: A restricted agent's models
       And Ada sees no waiting network approval of "vault"
 
   @skip @wip
-  Rule: A restricted agent is offered only the harnesses that run restricted
+  Rule: A restricted agent is not offered a harness that cannot run restricted
 
     Example: Ada is not offered Copilot for a restricted agent
       Given Ada has the restricted agents feature turned on
       When Ada looks at the harnesses for a restricted agent
-      Then Ada is offered "Claude Code", "Codex", "Pi" and "Hermes"
-      And Ada is not offered "Copilot"
+      Then Ada is not offered "Copilot"
