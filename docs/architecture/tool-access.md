@@ -57,6 +57,8 @@ A request naming one Connection gets that grant's rules; any other gets, per too
 A grant limited to some Slack channels is checked first, before the policy is asked ([connections](connections.md#channel-limit)).
 The policy's data holds a Connection only on its own MCP server's host.
 Where the channel limit places a limited grant on another host, the api-server applies the grant's own tool rule and refuses a tool it has operation rules for.
+The policy decides every call of an Agent with Sentry on and cannot place such a grant.
+So for that Agent the grant refuses the reads of its channels instead, whatever its own rule says.
 A blocked tool is refused with an error the agent reads.
 When a rule of one operation decided the call, the texts name that operation ("the close operation of the tool "issue_write""), the strictest when the call does several.
 Those texts are the error, the approval card in the app and in Slack, and the refusal of a held call.

@@ -14,6 +14,7 @@ import {
   undecidedToolCalls,
   unheldConnectionRefusal,
   unnamedToolCall,
+  unplacedGrantRefusal,
   unreadableRequestRefusal,
   unreadOperationRulesRefusal,
   type ToolAccessRefusal,
@@ -26,7 +27,7 @@ export interface ToolAccessConnection {
   readonly templateId: string;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the channel limit's own check of one tool call, made before the tool-access policy is asked: refused by a channel-limited grant, named by `connection`, `by` its channel limit or by rules for single operations of the tool that the policy cannot apply to it on this host; else the own tool rule of a channel-limited grant the policy cannot see on the host, for a read of one of its channels, with its rank, or null. */
+/* UNIT_BOUNDARY_DESCRIPTION: the channel limit's own check of one tool call, made before the tool-access policy is asked: refused by a channel-limited grant, named by `connection`, `by` its channel limit or by rules for single operations of the tool that the policy cannot apply to it on this host; else the own tool rule of a channel-limited grant the policy cannot see on the host, for a read of one of its channels, with its rank, or null. For an Agent with Sentry on, whose every call the policy decides, `unplaced` names instead the first such grant, which refuses the call, since the policy cannot place it. */
 export type ToolAccessChannelStep =
   | {
       readonly refused: true;
@@ -40,6 +41,7 @@ export type ToolAccessChannelStep =
         readonly connection: ToolAccessConnection;
         readonly rank: number;
       } | null;
+      readonly unplaced?: ToolAccessConnection;
     };
 
 // UNIT_BOUNDARY_DESCRIPTION: what limits the tool calls of one request. The fields name the Connection a refusal names when it is about no single tool. `channelLimited` says a channel limit limits the request, which also refuses its resources and prompts requests. `channelStep` is the channel limit's check of one call. `deciders` are the Connections to ask the tool-access policy about for the Agent's tool rules (null: every grant on the host), none when the policy sees no grant of the Agent there. `rank` answers a grant's place among those that decide the request, for a tie. `subject` answers one of the Agent's Connections whose grants decide the request, by id, or null. `attributed` answers the Connection a call with a rule goes to. `operationsOfCall` reads the operations of one call from its arguments as those Connections read them, each with its Template's own operations over the shipped ones.
@@ -514,6 +516,31 @@ export function createToolAccessGate(deps: {
         ),
         {
           basis: "operation-rules",
+          tools: refused
+            .slice(0, MAX_LOGGED_TOOLS)
+            .map((name) => name.slice(0, MAX_LOGGED_NAME)),
+        },
+      );
+    }
+
+    const unplaced = stepped.flatMap((call) =>
+      !call.step.refused && call.step.unplaced
+        ? [{ ...call, connection: call.step.unplaced }]
+        : [],
+    );
+    const [firstUnplaced] = unplaced;
+    if (firstUnplaced) {
+      const refused = unplaced.map((call) => call.name);
+      return refuse(
+        input,
+        firstUnplaced.connection,
+        "tool-access-unplaced-grant",
+        unplacedGrantRefusal(
+          { ...firstUnplaced.connection, host: found.host },
+          { refused, ids, batch: request.batch },
+        ),
+        {
+          basis: "channel-limit-unplaced",
           tools: refused
             .slice(0, MAX_LOGGED_TOOLS)
             .map((name) => name.slice(0, MAX_LOGGED_NAME)),

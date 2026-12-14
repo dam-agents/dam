@@ -177,6 +177,27 @@ export function channelLimitRefusal(
   return jsonRpcErrors(message, input.ids, input.batch);
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call of an Agent with Sentry on that reaches a grant its owner limited to some channels, where the tool-access policy, which decides every call of such an Agent, cannot place that grant. The call is refused whatever the grant's own rule says: the text says the platform's gateway refused it, names the Connection, says it is limited to some channels and that the policy cannot place it, names at most five refused tools and then how many more there are, and says who can change the grant and where.
+export function unplacedGrantRefusal(
+  limit: ToolAccessLimit,
+  input: {
+    refused: readonly string[];
+    ids: readonly JsonRpcId[];
+    batch: boolean;
+  },
+): ToolAccessRefusal {
+  const atMost = input.refused.slice(0, MAX_SHOWN_TOOLS);
+  const more = input.refused.length - atMost.length;
+  const named = `${toolList(atMost)}${more > 0 ? ` and ${more} more` : ""}`;
+  const refused =
+    input.refused.length === 1
+      ? `the call of "${shown(input.refused[0]!)}" was`
+      : `the calls of ${named} were`;
+  const unsent = input.batch ? " No request of this batch was sent." : "";
+  const message = `Refused by the platform's egress gateway, not by ${limit.host}: the Connection "${limit.connectionName}" is limited to the channels its owner picked, and the tool access of an agent with Sentry is decided by the policy, which cannot place this Connection's grant, so ${refused} not made.${unsent} Only the owner can change the grant, signed in, in this agent's Connections.`;
+  return jsonRpcErrors(message, input.ids, input.batch);
+}
+
 function operationsOf(call: {
   tool: string;
   operations: readonly string[];

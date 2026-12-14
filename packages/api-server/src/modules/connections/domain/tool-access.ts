@@ -34,7 +34,7 @@ export interface LimitingConnection {
   readonly templateId: string;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the channel limit's own check of one tool call, made before the tool-access policy is asked. `refused`: a channel-limited grant refuses the call, and `connection` is that grant; `by` says why: `channel`, the call is not a read of one of its channels, or `operation rules`, the grant is one the policy cannot see on this host and has rules for single operations of the tool, which only the policy reads. Otherwise `unseen` is the strictest rule, other than allow, that a channel-limited grant the policy cannot see on this host gives a read of one of its channels: the grant's own tool rule, with the Connection the call goes to and the grant's `rank`; null when no such grant gives one. An ask once rule there asks as ask always does. */
+/* UNIT_BOUNDARY_DESCRIPTION: the channel limit's own check of one tool call, made before the tool-access policy is asked. `refused`: a channel-limited grant refuses the call, and `connection` is that grant; `by` says why: `channel`, the call is not a read of one of its channels, or `operation rules`, the grant is one the policy cannot see on this host and has rules for single operations of the tool, which only the policy reads. Otherwise `unseen` is the strictest rule, other than allow, that a channel-limited grant the policy cannot see on this host gives a read of one of its channels: the grant's own tool rule, with the Connection the call goes to and the grant's `rank`; null when no such grant gives one. An ask once rule there asks as ask always does. For an Agent with Sentry on (`everyGrant`), the policy decides every call and no such grant's own rule is read: `unplaced` is the first channel-limited grant the policy cannot see that gives the call a rule, which refuses it, and `unseen` is null. */
 export type ChannelStep =
   | {
       readonly refused: true;
@@ -48,6 +48,7 @@ export type ChannelStep =
         readonly connection: LimitingConnection;
         readonly rank: number;
       } | null;
+      readonly unplaced?: LimitingConnection;
     };
 
 /* UNIT_BOUNDARY_DESCRIPTION: what limits the tool calls of one request. The fields name the Connection that a refusal names when it is about no single tool. `channelLimited` says a channel limit is one of those limits, which refuses the reads that are not channel reads. `channelStep` is the channel limit's check of one call. The tool-access policy decides the Agent's own tool rules: `deciders` are the Connections the gate asks it about, the one the request names (or null) and each other channel-limited grant of the Agent on the host, each only when the policy sees a grant there. `rank` answers the place of a grant among those that decide the request, which breaks a tie between two equally strict rules, the first one winning. `subject` answers one of the Agent's Connections whose grants decide the request, by id, or null when that Connection is not one of them. `attributed` answers the Connection a call with a rule goes to: a block to the grant that gave it; an ask to the Connection the request names, else that grant; an allow to the Connection the request names, else the one this limit names. `operationsOfCall` reads the operations of one call of the request as those Connections read them (see `toolAccessFor`). */
@@ -543,12 +544,17 @@ export function toolAccessFor(
         rank: number;
       } | null = null;
       let unread: LimitingConnection | null = null;
+      let unplaced: LimitingConnection | undefined;
       for (const [rank, grant] of subjects.entries()) {
         if (grant.channels === null) continue;
         const decided = ruleInChannelLimit(grant, tool, args);
         if (decided.channelLimit)
           return { refused: true, by: "channel", connection: grant.connection };
         if (grant.seen) continue;
+        if (opts.everyGrant === true) {
+          unplaced ??= grant.connection;
+          continue;
+        }
         if (operationRulesOf(grant.access).some((rule) => rule.tool === tool))
           unread ??= grant.connection;
         else if (STRICTNESS[decided.rule] > STRICTNESS[unseen?.rule ?? "allow"])
@@ -560,7 +566,7 @@ export function toolAccessFor(
       }
       if (unread)
         return { refused: true, by: "operation rules", connection: unread };
-      return { refused: false, unseen };
+      return { refused: false, unseen, ...(unplaced ? { unplaced } : {}) };
     },
     deciders: named
       ? [named, ...subjects.filter((grant) => grant.channels !== null)]
