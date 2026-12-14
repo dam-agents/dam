@@ -252,6 +252,7 @@ dam agent create my-agent --wait --json
 ### Sub-agents
 
 A sub-agent is an agent made under another one, its parent, to hand work to.
+An agent makes one only while its owner has turned on its `create-sub-agents` switch ("Create and delete sub-agents", see [Connections](#connections)), which a new agent does not have; no Settings switch or feature turns it on, so when the create is refused, ask your owner for that switch.
 
 ```sh
 dam agent create tester --parent builder --description "Runs the tests" --wait
@@ -300,7 +301,7 @@ dam agent delete tester --yes
 ### Apps
 
 An App is a sandbox an agent makes to run software, such as a pull request's build, for people and other agents to open at an address of its own.
-The owner turns Apps on in the web app's Settings; until then `dam app create` is refused.
+The owner turns Apps on in the web app's Settings, and turns on the agent's `apps` switch ("Manage its Apps", see [Connections](#connections)), which a new agent does not have; until both are on `dam app create` is refused.
 
 - `dam app create pr-42 --endpoint app:3000:/healthz --start 'docker compose up -d'` makes one: each `--endpoint` is `name:port`, with the path that answers once it is ready, and gets its own address.
   `--expires 48h`, `7d`, a date or `never` sets when it is deleted, a week by default; `--idle-timeout 4h` or `never` how long it may sit idle before it sleeps.

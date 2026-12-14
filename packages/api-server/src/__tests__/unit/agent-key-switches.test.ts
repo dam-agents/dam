@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the switches an owner grants an Agent's own platform key (#7425, ADR-143): the switches stay inside the `agent` and `parentAgent` roles and cover every change those roles allow; the grant stores one list of switch ids and a new grant gets them all; the key holds every read of its roles and the permissions of the granted switches, nothing else; the access decision refuses what a switch not granted would allow; and the migrations together give every key and grant that existed before switches every switch there is now.
+// TEST_OVERVIEW: the switches an owner grants an Agent's own platform key (#7425, ADR-143): the switches stay inside the `agent` and `parentAgent` roles and cover every change those roles allow; the grant stores one list of switch ids and a new grant gets them all; the key holds every read of its roles and the permissions of the granted switches, nothing else; the access decision refuses what a switch not granted would allow; a refusal for a switch not granted names that switch, on the side the call acted on; and the migrations together give every key and grant that existed before switches every switch there is now.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -7,6 +7,7 @@ import {
   ALL_KEY_SWITCH_IDS,
   ALL_PERMISSIONS,
   authorize,
+  denialError,
   DEFAULT_KEY_SWITCH_IDS,
   grants,
   grantScopeSchema,
@@ -181,6 +182,47 @@ describe("an agent's key", () => {
     expect(authorize(keyOf(scopes), "sessions:manage", tester).allowed).toBe(
       true,
     );
+  });
+
+  // TEST_SCENARIO: the refusal an agent reads names the switch its owner turns on, and says only the owner does: making a sub-agent names "Create and delete sub-agents", making an App "Manage its Apps", and a schedule on a sub-agent the switch on its sub-agents, not the one on itself. A user's key is told only the permission it lacks.
+  it("is told which switch its owner turns on", () => {
+    const scopes = heldWith(...DEFAULT_KEY_SWITCH_IDS);
+    const refusal = (decision: ReturnType<typeof authorize>): string => {
+      if (decision.allowed) throw new Error("expected a refusal");
+      return denialError(decision.denial).message;
+    };
+    const subAgent = refusal(
+      authorize(keyOf(scopes), "agents:manage", builder),
+    );
+    expect(subAgent).toContain(
+      '"Create and delete sub-agents" (create-sub-agents)',
+    );
+    expect(subAgent).toContain("--switch-on create-sub-agents");
+    expect(subAgent).toContain("only the owner, signed in, turns it on");
+    expect(refusal(authorize(keyOf(scopes), "apps:manage", builder))).toContain(
+      '"Manage its Apps" (apps)',
+    );
+    const onTester = refusal(
+      authorize(
+        keyOf(heldWith(...allBut("sub-agent-schedules"))),
+        "schedules:manage",
+        tester,
+      ),
+    );
+    expect(onTester).toContain("(sub-agent-schedules)");
+    expect(
+      denialError({
+        principal: {
+          kind: "user",
+          id: "ada",
+          verifiedEmail: null,
+          operator: false,
+        },
+        permission: "agents:manage",
+        resource: { kind: "agent", id: "builder" },
+        reason: "scopeLacks",
+      }).message,
+    ).toBe('This key does not hold "agents:manage".');
   });
 
   // TEST_SCENARIO: a switch id the table no longer has, or a stored permission no switch of its side turns on, gives the key nothing.
