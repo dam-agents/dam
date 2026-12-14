@@ -238,7 +238,7 @@ export const agentsRouter = t.router({
     },
   }).mutation(({ ctx, input }) => updated(ctx, input)),
 
-  /* UNIT_BOUNDARY_DESCRIPTION: turns Sentry on or off for an Agent: on, Sentry fills in the Agent's tool rules from its description, and again whenever the description changes. Only who may set the Agent's tool access may turn it: the owner, never an editor or an Agent. */
+  /* UNIT_BOUNDARY_DESCRIPTION: turns Sentry on or off for an Agent: on, the rules of the company security policy decide the Agent's tool calls. Only who may set the Agent's tool access may turn it: the owner, never an editor or an Agent. */
   setSentry: onAgent({
     permission: "credentials:manage",
     input: agentSetSentryInputSchema,

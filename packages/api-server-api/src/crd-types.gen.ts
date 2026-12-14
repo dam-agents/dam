@@ -222,9 +222,9 @@ export interface AgentSpecCR {
    */
   secretRef?: string;
   /**
-   * Sentry tells Sentry's onboarding, which watches Agents, to fill in the
-   * agent's tool rules from its description, and again when the description
-   * changes. The gateway and the agent's machine do not read it.
+   * Sentry puts the agent's tool calls under the rules of the company
+   * security policy. The api-server reads the switch from its own records;
+   * the gateway and the agent's machine do not read this field.
    */
   sentry?: boolean;
   /**

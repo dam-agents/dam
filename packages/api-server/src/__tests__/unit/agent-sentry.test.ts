@@ -11,7 +11,7 @@ describe("an agent's Sentry switch", () => {
     vi.restoreAllMocks();
   });
 
-  // TEST_SCENARIO: a new agent has Sentry off, with no field on its spec, so its tool rules are not filled in from its description.
+  // TEST_SCENARIO: a new agent has Sentry off, with no field on its spec, so the rules of the company security policy do not decide its calls.
   it("is off on a new agent", async () => {
     const { agents, persist } = stubAgentsService();
     await agents.create(create);

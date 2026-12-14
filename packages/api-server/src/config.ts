@@ -293,7 +293,7 @@ const configSchema = z.object({
   extAuthzPort: z.coerce.number().default(4002),
   /* UNIT_BOUNDARY_DESCRIPTION: the OPA sidecar that decides the tool access of every MCP tool call the egress gate checks, on the pod's loopback. The chart runs it beside the api-server; an api-server that cannot reach it refuses every call a grant limits. */
   opaUrl: z.url().default("http://127.0.0.1:8181"),
-  /* UNIT_BOUNDARY_DESCRIPTION: Sentry, the install's onboarding that fills in an Agent's tool rules from its description (Helm apiServer.sentry). Enabled shows each Agent's switch, under the install's name for it. The token is the bearer Sentry presents to the in-cluster API `/internal/sentry`, served on a port of its own that no ingress routes to; unset, that API is not served. */
+  /* UNIT_BOUNDARY_DESCRIPTION: Sentry, which splits the install's company security policy into rules that decide the tool calls of each Agent with Sentry on (Helm apiServer.sentry). Enabled shows each Agent's switch, under the install's name for it. The token is the bearer Sentry presents to the in-cluster API `/internal/sentry`, served on a port of its own that no ingress routes to; unset, that API is not served. */
   sentryEnabled: z
     .enum(["true", "false"])
     .default("false")

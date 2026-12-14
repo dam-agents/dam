@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the Agent's Sentry switch in its General settings. It shows only on an install that has Sentry, under the name the install gives it, and says what it does: fill in the agent's tool rules from its description, marked as such, with a rule the person changes staying theirs. Its text never names how the rules are decided. A person who may not change the agent's Connections sees it switched off from their hands.
+// TEST_OVERVIEW: the Agent's Sentry switch in its General settings. It shows only on an install that has Sentry, under the name the install gives it, and says what it does: put the agent's tool calls under the company security policy, whose rules the person sees read-only beside their own. Its text never names how the rules are decided. A person who may not change the agent's Connections sees it switched off from their hands.
 import { type Permission, ROLES } from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -41,12 +41,12 @@ describe("the Sentry card", () => {
     expect(render(undefined)).toBe("");
   });
 
-  // TEST_SCENARIO: an install that names it "Sentry" shows the switch under that name, on, with the generic text about rules from the description, and no word of the mechanism.
+  // TEST_SCENARIO: an install that names it "Sentry" shows the switch under that name, on, with the generic text about the company security policy, and no word of the mechanism.
   it("shows the install's name and what it does", () => {
     const html = render({ name: "Sentry" });
     expect(html).toContain("Sentry");
-    expect(html).toContain("tool rules from its description");
-    expect(html).toContain("from the description");
+    expect(html).toContain("under the company security");
+    expect(html).toContain("read-only");
     expect(html).toMatch(/aria-checked="true"/);
     expect(html).not.toMatch(/disabled=""/);
     expect(html).not.toMatch(/OPA|Rego|sidecar|aiac/);
