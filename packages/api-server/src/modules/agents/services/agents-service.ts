@@ -776,7 +776,7 @@ export function createAgentsService(deps: {
   repo: AgentsRepository;
   /* UNIT_BOUNDARY_DESCRIPTION: the one check of a write only the owner makes; it refuses an Agent, and a person's API key on a sub-agent. */
   refuseUndecidable: RefuseUndecidable;
-  /* UNIT_BOUNDARY_DESCRIPTION: an Agent's Sentry switch changed, which decides whether the company security policy's rules apply to its calls, so the tool-access policy's data is pushed again. */
+  /* UNIT_BOUNDARY_DESCRIPTION: an Agent's Sentry switch changed, or a sub-agent or App was stored, which takes the switch of the Agent that launched it; either decides whether the company security policy's rules apply to calls, so the tool-access policy's data is pushed again. */
   sentryChanged?: () => void;
   agentEnvRepo: AgentEnvRepository;
   agentIdleTimeoutMinutes: number;
@@ -2233,6 +2233,8 @@ export function createAgentsService(deps: {
         }
         infra = resumed;
       }
+
+      if (input.parentAgentId !== undefined) deps.sentryChanged?.();
 
       const userEnv = dropProtectedEnvs([...templateEnv, ...(input.env ?? [])]);
       if (userEnv.length > 0)

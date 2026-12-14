@@ -12,6 +12,8 @@ The rules are read-only everywhere: only the policy's text changes them.
 
 An install turns Sentry on with Helm `apiServer.sentry.enabled`, which shows each Agent's Sentry switch in its General settings.
 Only the Agent's owner turns the switch, and it is off on a new Agent.
+A sub-agent or App has Sentry on while the Agent that launched it has, whether it was made before or after that switch was turned.
+With `apiServer.sentry.enabled` false no Agent has Sentry on, whatever its stored switch says.
 Sentry reaches the api-server through the Sentry API, `/internal/sentry`, on a port of its own (Helm `apiServer.sentry.port`).
 The api-server's Service publishes that port, and no ingress routes to it.
 Every request carries the install's service token as a bearer, or is refused with 401.
@@ -50,9 +52,10 @@ For a call nobody is behind, it says so, and it says only an Operator changes th
 
 The rules reach the policy's data with the tool rules, under `company`.
 The Agents that have Sentry on are under `sentry_agents`.
-A write of the rules, or a change of an Agent's Sentry switch, pushes a new data version.
+A write of the rules, a change of an Agent's Sentry switch, or a new sub-agent or App pushes a new data version.
 A grant limited to some channels that the policy cannot place refuses the calls of an Agent with Sentry on ([tool-access](tool-access.md#at-the-gateway)).
 A request of such an Agent is checked on every host it names, the TLS server name and the Host header, and the strictest outcome stands.
+A call that asks on both hosts is refused, since one approval answers one Connection's ask.
 A TLS request of such an Agent without a server name is refused with a retry while the Agent holds a grant.
 
 ### In the tool access dialog

@@ -98,6 +98,7 @@ import {
   composeParentPayer,
   composeParentRowsCleanup,
   composeStoredParents,
+  composeSentryAgents,
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,
@@ -1336,11 +1337,12 @@ export async function bootstrap() {
         : {}),
     },
   });
-  const agentHasSentry = async (agentId: string) =>
-    config.sentryEnabled &&
-    (await agentsRepo.get(agentId).catch(() => null))?.spec.sentry === true;
-  const sentryAgentsNow = async () =>
-    (await agentsRepo.list()).filter((agent) => agent.spec.sentry === true);
+  const sentryAgents = composeSentryAgents({
+    db,
+    enabled: config.sentryEnabled,
+    agents: agentsRepo,
+  });
+  const agentHasSentry = sentryAgents.has;
   const companyPolicy = composeCompanyPolicyModule({
     db,
     agentNames: async () =>
@@ -1365,18 +1367,12 @@ export async function bootstrap() {
     opaUrl: config.opaUrl,
     data: {
       read: async () => {
-        const [tools, rules, sentryAgents] = await Promise.all([
+        const [tools, rules, sentryOn] = await Promise.all([
           toolAccessData.read(),
           companyPolicy.readRules(),
-          sentryAgentsNow(),
+          sentryAgents.now(),
         ]);
-        return {
-          ...tools,
-          ...companyRulesDataOf(
-            rules,
-            sentryAgents.map((agent) => agent.id),
-          ),
-        };
+        return { ...tools, ...companyRulesDataOf(rules, sentryOn) };
       },
     },
     log: (message) => getLogger().warn(message),
@@ -1796,6 +1792,7 @@ export async function bootstrap() {
     viewer: null,
     refuseUndecidable: platformRefuseUndecidable("platform"),
     resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
+    sentryChanged: () => void toolPolicy.sync.changed(),
     db,
     readTemplateSpec: async () => null,
     runtimeMutator: runtimeDelivery.runtimeMutator,
@@ -3185,6 +3182,7 @@ export async function bootstrap() {
         harnessCatalog,
       ),
       agentAccess: agentKeys.access,
+      sentryChanged: () => void toolPolicy.sync.changed(),
     }).agents;
 
   const readAgentCapabilities = (agentId: string) =>

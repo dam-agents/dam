@@ -82,6 +82,7 @@ The rules are data: the api-server pushes the tool rule rows, a Connection's mod
 Each Connection also carries what the database lacks: its MCP host, its Template's default mode and its read tools.
 The policy answers allow, ask or deny, with its reason, the rules behind the verdict, and the data version used.
 The database stays the source of truth and says which grants limit a request; the policy says what each call gets.
+A read of an Agent's Sentry switch that fails, its own or its launcher's, refuses the request; it never counts as off.
 Its table tests run in OPA (`mise run //helm:check:policy`).
 
 The api-server keeps the sidecar's copy in step: it pushes the full data on start and every 30 seconds.
