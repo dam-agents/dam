@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the Agent's Sentry switch in its General settings. It shows only on an install that has Sentry, under the name the install gives it, and says what it does: put the agent's tool calls under the company security policy, whose rules the person sees read-only beside their own. Its text never names how the rules are decided. A person who may not change the agent's Connections sees it switched off from their hands.
+// TEST_OVERVIEW: the Agent's Sentry switch in its General settings. It shows only on an install that has Sentry, under the name the install gives it, and says what it does: put the agent's tool calls under the company security policy and the agent's own policy, whose rules the person sees read-only beside their own. Its text never names how the rules are decided. A person who may not change the agent's Connections sees it switched off from their hands.
 import { type Permission, ROLES } from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";

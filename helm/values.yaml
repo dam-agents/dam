@@ -2057,8 +2057,9 @@ apiServer:
         memory: 32Mi
       limits:
         memory: 512Mi
-  # -- Sentry, which splits the install's company security policy into rules
-  # that decide the tool calls of each Agent with Sentry on. Off by default:
+  # -- Sentry, which splits the install's company security policy, and each
+  # Agent's own policy, into rules that decide the tool calls of each Agent
+  # with Sentry on. Off by default:
   # an owner then sees no Sentry switch
   # on an Agent, and the api-server mounts no `/internal/sentry` API.
   sentry:
@@ -2069,8 +2070,8 @@ apiServer:
     name: Sentry
     description: ""
     # A Secret in the release namespace whose `token` key Sentry's onboarding
-    # presents as a bearer to read the company security policy and write the
-    # rules split from it through the in-cluster API
+    # presents as a bearer to read the company security policy and each
+    # Agent's policy and write the rules split from them through the in-cluster API
     # `/internal/sentry` on the api-server. Empty, or the Secret missing: that
     # API is not served.
     serviceTokenSecret: ""
