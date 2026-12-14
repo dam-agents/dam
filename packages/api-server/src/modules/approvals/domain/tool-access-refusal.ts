@@ -144,6 +144,28 @@ function operationsOf(call: {
   return `the ${words.slice(0, -1).join(", ")} and ${words.at(-1)!} operations of the tool "${shown(call.tool)}"`;
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a read of a picked channel on a channel-limited grant that the tool-access policy cannot see on this host, when the grant has rules for single operations of the tool. Only the policy reads those rules, so the call is refused rather than decided without them. The text says the platform's gateway refused it, names the Connection and the tool, says why, and says what the owner can change.
+export function unreadOperationRulesRefusal(
+  limit: ToolAccessLimit,
+  input: {
+    refused: readonly string[];
+    ids: readonly JsonRpcId[];
+    batch: boolean;
+  },
+): ToolAccessRefusal {
+  const atMost = input.refused.slice(0, MAX_SHOWN_TOOLS);
+  const more = input.refused.length - atMost.length;
+  const tools =
+    input.refused.length === 1
+      ? `the tool "${shown(input.refused[0]!)}"`
+      : `the tools ${toolList(atMost)}${more > 0 ? ` and ${more} more` : ""}`;
+  const unsent = input.batch
+    ? " No request of this batch was sent."
+    : " So it was not sent.";
+  const message = `Refused by the platform's egress gateway, not by ${limit.host}: the Connection "${limit.connectionName}" is limited to some Slack channels and has rules for single operations of ${tools}, and the gateway cannot apply such rules to it on this host.${unsent} The owner can set one rule for the whole tool instead, signed in, in this agent's Connections.`;
+  return jsonRpcErrors(message, input.ids, input.batch);
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call whose tool access the gateway could not decide: the policy that decides it could not be reached, gave no decision, or decided from rules older than the last change. Nothing is sent, so the gate fails closed, and since the policy is filled again within seconds the text asks for a retry. A call of one or more operations of a tool names them. It answers every request of the body, in the same shape as a refusal of a blocked tool.
 export function undecidedToolCalls(
   limit: ToolAccessLimit,

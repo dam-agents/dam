@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: a channel-limited grant that the tool-access policy's data cannot hold on the host the request goes to, at the tool-access gate with the chart's policy in a real OPA. The policy's data holds a Connection only on its own MCP server's host, once for the whole install, while the channel limit places a limited grant on its Template's MCP host when the Connection has no server of its own, on every host when the Template names none either, and on both hosts when they differ. On a read of one of its picked channels such a grant keeps its own tool rule, decided in the api-server; the stricter rule wins, and of two equally strict rules the grant first in order. Every grant the policy sees on the host is still decided by the policy. A second Agent that holds the same Connection without a limit is decided as if the limited grant were not there. Each expected value is the outcome of the gate before the tool-access policy, for the same grants and request.
+// TEST_OVERVIEW: a channel-limited grant that the tool-access policy's data cannot hold on the host the request goes to, at the tool-access gate with the chart's policy in a real OPA. The policy's data holds a Connection only on its own MCP server's host, once for the whole install, while the channel limit places a limited grant on its Template's MCP host when the Connection has no server of its own, on every host when the Template names none either, and on both hosts when they differ. On a read of one of its picked channels such a grant keeps its own tool rule, decided in the api-server; the stricter rule wins, and of two equally strict rules the grant first in order. Every grant the policy sees on the host is still decided by the policy. A second Agent that holds the same Connection without a limit is decided as if the limited grant were not there. Such a grant with rules for single operations of the called tool refuses the call, since only the policy reads those rules; a seen grant with the same rules is decided by the policy. Each expected value is the outcome of the gate before the tool-access policy, for the same grants and request.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Connection, GrantToolAccess, ToolRule } from "api-server-api";
 import {
@@ -97,7 +97,12 @@ afterAll(async () => {
 
 async function check(
   own: GrantedConnection[],
-  request: { host: string; named?: string; channel?: string },
+  request: {
+    host: string;
+    named?: string;
+    channel?: string;
+    batch?: readonly { name: string; channel: string }[];
+  },
   others: Record<string, GrantedConnection[]> = {},
 ): Promise<string> {
   const gate = createToolAccessGate({
@@ -126,31 +131,47 @@ async function check(
       sent: true,
       partial: false,
       bytes: new TextEncoder().encode(
-        JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: {
-            name: "slack_read_channel",
-            arguments: { channel_id: request.channel ?? GENERAL },
-          },
-        }),
+        JSON.stringify(
+          request.batch
+            ? request.batch.map((call, index) => ({
+                jsonrpc: "2.0",
+                id: index + 1,
+                method: "tools/call",
+                params: {
+                  name: call.name,
+                  arguments: { channel_id: call.channel },
+                },
+              }))
+            : {
+                jsonrpc: "2.0",
+                id: 1,
+                method: "tools/call",
+                params: {
+                  name: "slack_read_channel",
+                  arguments: { channel_id: request.channel ?? GENERAL },
+                },
+              },
+        ),
       ),
     },
   });
   if (outcome.kind === "hold")
     return `hold ${outcome.toolCall.connection.connectionId}`;
   if (outcome.kind === "pass") return `pass ${outcome.connectionIds.join(",")}`;
-  const message = JSON.parse(outcome.response.body).error.message as string;
+  const answer = JSON.parse(outcome.response.body) as
+    { error: { message: string } } | { error: { message: string } }[];
+  const message = (Array.isArray(answer) ? answer[0]! : answer).error.message;
   const connection =
     /on the Connection "([^"]+)"|the Connection "([^"]+)"/.exec(message);
   const kind = message.includes("could not decide")
     ? "undecided"
-    : message.includes("picked")
-      ? "channel-limit"
-      : message.includes("is blocked")
-        ? "blocked"
-        : "other";
+    : message.includes("rules for single operations")
+      ? "operation-rules"
+      : message.includes("picked")
+        ? "channel-limit"
+        : message.includes("is blocked")
+          ? "blocked"
+          : "other";
   return `refuse ${kind} ${connection?.[1] ?? connection?.[2] ?? ""}`;
 }
 
@@ -260,5 +281,60 @@ describe("two Agents sharing one Connection", () => {
     ];
     expect(await check(own, { host: SLACK }, other)).toBe("hold a");
     expect(await check(own, { host: SLACK, named: "c" }, other)).toBe("hold c");
+  });
+});
+
+describe("a channel-limited grant the policy cannot see, with rules for single operations", () => {
+  const c = (
+    operations: GrantToolAccess["operations"],
+    opts: { server?: string; templateId?: string } = {},
+  ): GrantedConnection => {
+    const grant = grantOf("c", {
+      rule: "allow",
+      channels: [GENERAL],
+      inject: SLACK,
+      ...opts,
+    });
+    return { ...grant, toolAccess: { ...accessOf("allow"), operations } };
+  };
+
+  // TEST_SCENARIO: C is unseen on the Slack host (no server of its own) and has a rule for one operation of the read tool, block or allow. Either way a picked read of that tool is refused with the reason, beside an allow-all grant A the policy sees and alone, named or not; a rule for an operation of another tool does not refuse it.
+  it("refuses a call of a tool with rules per operation and says why", async () => {
+    for (const rule of ["block", "allow"] as const) {
+      const ruled = c({ slack_read_channel: { history: rule } });
+      expect(await check([allowAll(), ruled], { host: SLACK })).toBe(
+        "refuse operation-rules c-name",
+      );
+      expect(await check([ruled], { host: SLACK, named: "c" })).toBe(
+        "refuse operation-rules c-name",
+      );
+    }
+    const other = c({ slack_post_message: { thread: "block" } });
+    expect(await check([allowAll(), other], { host: SLACK })).toBe("pass c");
+  });
+
+  // TEST_SCENARIO: with its own server on the Slack host, the policy sees C there and decides its rules per operation (a read of no operation takes the strictest of them). With its own server on another host, the policy cannot see C on the Slack host, where the channel limit still places it, and the same rules refuse the call.
+  it("leaves the same grant to the policy where the policy sees it", async () => {
+    const operations = { slack_read_channel: { history: "block" as const } };
+    const seen = c(operations, { server: SLACK });
+    expect(await check([seen], { host: SLACK })).toBe("refuse blocked c-name");
+    const elsewhere = c(operations, { server: OTHER });
+    expect(await check([allowAll(SLACK), elsewhere], { host: SLACK })).toBe(
+      "refuse operation-rules c-name",
+    );
+  });
+
+  // TEST_SCENARIO: a batch of an unpicked-channel read and a picked read of the ruled tool: the channel limit's refusal comes first.
+  it("refuses under the channel limit first in a batch", async () => {
+    const ruled = c({ slack_read_channel: { history: "block" } });
+    expect(
+      await check([allowAll(), ruled], {
+        host: SLACK,
+        batch: [
+          { name: "slack_read_channel", channel: GENERAL },
+          { name: "slack_read_channel", channel: "C9999999999" },
+        ],
+      }),
+    ).toBe("refuse channel-limit c-name");
   });
 });
