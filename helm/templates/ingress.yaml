@@ -23,6 +23,7 @@
 {{- $shareHost := include "platform.url.host" (include "platform.url.share" .) -}}
 {{- $contentHost := include "platform.url.host" (include "platform.url.content" .) -}}
 {{- $apiSvc := include "platform.apiserver.fullname" . -}}
+{{- $kcSvc := include "platform.keycloak.fullname" . -}}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -49,66 +50,23 @@ spec:
            of both go to the api-server, which host-gates each onto its own
            app; the content app has no other routes. */}}
     {{- range $host := list $shareHost $contentHost }}
-    - host: {{ $host }}
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ $apiSvc }}
-                port:
-                  name: http
+    {{- include "platform.ingress.hostRule" (dict "host" $host "service" $apiSvc) | nindent 4 }}
     {{- end }}
     {{- if $uiHost }}
-    - host: {{ $uiHost }}
-      http:
-        paths:
-          {{- include "platform.ingress.appPaths" $ | nindent 10 }}
+    {{- include "platform.ingress.hostRule" (dict "host" $uiHost "service" $apiSvc) | nindent 4 }}
     {{- end }}
     {{- if and .Values.keycloak.enabled $keycloakHost }}
-    - host: {{ $keycloakHost }}
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ include "platform.keycloak.fullname" . }}
-                port:
-                  name: http
+    {{- include "platform.ingress.hostRule" (dict "host" $keycloakHost "service" $kcSvc) | nindent 4 }}
     {{- end }}
     {{- /* The backchannel's hosts: the app, Keycloak, and the share and
            content hosts, whose requests the api-server host-gates onto the
            apps built for the backchannel. */}}
     {{- if .Values.backchannel.enabled }}
-    {{- range $host := list (include "platform.backchannel.url" (dict "root" $ "sub" "share")) (include "platform.backchannel.url" (dict "root" $ "sub" "content")) }}
-    - host: {{ include "platform.url.host" $host }}
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ $apiSvc }}
-                port:
-                  name: http
+    {{- range $url := list (include "platform.backchannel.url" (dict "root" $ "sub" "share")) (include "platform.backchannel.url" (dict "root" $ "sub" "content")) (include "platform.backchannel.url" (dict "root" $)) }}
+    {{- include "platform.ingress.hostRule" (dict "host" (include "platform.url.host" $url) "service" $apiSvc) | nindent 4 }}
     {{- end }}
-    - host: {{ include "platform.url.host" (include "platform.backchannel.url" (dict "root" $)) }}
-      http:
-        paths:
-          {{- include "platform.ingress.appPaths" $ | nindent 10 }}
     {{- if .Values.keycloak.enabled }}
-    - host: {{ include "platform.url.host" (include "platform.backchannel.url" (dict "root" $ "sub" "keycloak")) }}
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ include "platform.keycloak.fullname" . }}
-                port:
-                  name: http
+    {{- include "platform.ingress.hostRule" (dict "host" (include "platform.url.host" (include "platform.backchannel.url" (dict "root" $ "sub" "keycloak"))) "service" $kcSvc) | nindent 4 }}
     {{- end }}
     {{- end }}
     {{- /* The catch-all app rule (host-less) has an Ingress of its own
@@ -117,22 +75,10 @@ spec:
     {{- /* Convention-based rules: bare `${domain}` is the single app host. */ -}}
     {{- range $domain := $domains }}
     {{- if not $uiHost }}
-    - host: {{ $domain }}
-      http:
-        paths:
-          {{- include "platform.ingress.appPaths" $ | nindent 10 }}
+    {{- include "platform.ingress.hostRule" (dict "host" $domain "service" $apiSvc) | nindent 4 }}
     {{- end }}
     {{- if and $.Values.keycloak.enabled (not $keycloakHost) }}
-    - host: {{ printf "keycloak.%s" $domain }}
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ include "platform.keycloak.fullname" $ }}
-                port:
-                  name: http
+    {{- include "platform.ingress.hostRule" (dict "host" (printf "keycloak.%s" $domain) "service" $kcSvc) | nindent 4 }}
     {{- end }}
     {{- end }}
 {{- end }}

@@ -1,4 +1,8 @@
-import type { AcpPermissionOption } from "api-server-api";
+import type {
+  AcpPermissionOption,
+  ApprovalPayload,
+  OwnerRoute,
+} from "api-server-api";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
 import type { PendingApprovalRow } from "../domain/types.js";
 import type { RedisBus } from "../../../core/redis-bus.js";
@@ -24,7 +28,14 @@ interface RecordAcpNativePendingInput {
   args: unknown;
   idsWhole?: boolean;
   options: readonly AcpPermissionOption[];
+  expiresAt?: Date;
+  ownerRoute?: OwnerRoute;
+  slackTurn?: SlackTurnOfPrompt;
 }
+
+export type SlackTurnOfPrompt = NonNullable<
+  Extract<ApprovalPayload, { kind: "acp_native" }>["slackTurn"]
+>;
 
 export interface ApprovalsRelayService {
   recordAcpNativePending(
@@ -54,6 +65,10 @@ interface SettleAbsentInput {
 interface CreateApprovalsRelayServiceDeps {
   repo: ApprovalsRepository;
   bus: RedisBus;
+}
+
+function routeOf(row: PendingApprovalRow): { ownerRoute?: OwnerRoute } {
+  return row.ownerRoute ? { ownerRoute: row.ownerRoute } : {};
 }
 
 function describesSameRequest(
@@ -98,6 +113,7 @@ async function expireSupersededRows(
       agentId: row.agentId,
       ownerSub: row.ownerSub,
       resolution: "superseded",
+      ...routeOf(row),
     });
   }
 }
@@ -138,6 +154,7 @@ export function createApprovalsRelayService(
         agentId: row.agentId,
         ownerSub: row.ownerSub,
         resolution: verdict,
+        ...routeOf(row),
       });
       return "settled";
     },
@@ -159,6 +176,7 @@ export function createApprovalsRelayService(
         agentId: row.agentId,
         ownerSub: row.ownerSub,
         resolution: "expired",
+        ...routeOf(row),
       });
       return "settled";
     },
@@ -181,7 +199,10 @@ export function createApprovalsRelayService(
           kind: o.kind,
         })),
         ...(input.idsWhole === true && { optionsWhole: true as const }),
+        ...(input.slackTurn && { slackTurn: input.slackTurn }),
       };
+      const expiresAt =
+        input.expiresAt ?? new Date(Date.now() + ACP_NATIVE_TTL_MS);
       const written = await deps.repo.insertIfAbsent({
         id: rowId,
         type: "acp_native",
@@ -189,17 +210,33 @@ export function createApprovalsRelayService(
         ownerSub: input.ownerSub,
         sessionId: input.sessionId,
         payload,
-        expiresAt: new Date(Date.now() + ACP_NATIVE_TTL_MS),
+        expiresAt,
+        ...(input.ownerRoute && { ownerRoute: input.ownerRoute }),
       });
       if (!written) {
         const held = await deps.repo.getPending(rowId);
-        return held && describesSameRequest(held, payload) ? rowId : null;
+        if (!held || !describesSameRequest(held, payload)) return null;
+        if (
+          input.ownerRoute &&
+          held.status === "pending" &&
+          held.ownerRoute === null &&
+          (await deps.repo.raiseRoute(rowId, expiresAt, input.ownerRoute))
+        )
+          emit({
+            type: EventType.ApprovalRouteRaised,
+            approvalId: rowId,
+            agentId: held.agentId,
+            ownerSub: held.ownerSub,
+            ownerRoute: input.ownerRoute,
+          });
+        return rowId;
       }
       emit({
         type: EventType.ApprovalRequested,
         approvalId: rowId,
         agentId: input.agentId,
         ownerSub: input.ownerSub,
+        ...(input.ownerRoute && { ownerRoute: input.ownerRoute }),
       });
       if (input.toolCallId !== undefined)
         await expireSupersededRows(deps.repo, rowId, input).catch((err) => {

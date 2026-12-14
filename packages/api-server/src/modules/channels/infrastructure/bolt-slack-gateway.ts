@@ -1,9 +1,11 @@
-import { App, LogLevel, SocketModeReceiver } from "@slack/bolt";
+import { App, SocketModeReceiver } from "@slack/bolt";
+import { OWNER_REQUEST_METADATA } from "../domain/owner-request-cards.js";
 import { z } from "zod";
 import { formatError } from "../../../core/format-error.js";
 import { agentActionOf } from "../domain/channel-blocks.js";
 import { FileTooLargeError } from "./slack-gateway.js";
 import { keepSocketModeConnected } from "./socket-mode-reconnect.js";
+import { fixedTextLogger } from "./sdk-logs.js";
 import { fetchWithCurrentAppToken } from "./slack-app-token-fetch.js";
 import type { SlackAppTokenSource } from "../services/slack-app-token-source.js";
 import { renderSlackPostText } from "./slack-post-text.js";
@@ -40,6 +42,7 @@ type ViewsOpenArgs = Parameters<BoltApp["client"]["views"]["open"]>[0];
 type ChatStopStreamArgs = Parameters<
   BoltApp["client"]["chat"]["stopStream"]
 >[0];
+type ViewsPublishArgs = Parameters<BoltApp["client"]["views"]["publish"]>[0];
 
 export interface BoltSlackGatewayDeps {
   resolveBotToken: SlackTokenResolver;
@@ -86,6 +89,14 @@ function socketModeAuth(source: SlackAppTokenSource) {
 function slackRefusal(err: unknown): string | null {
   const data = (err as { data?: { error?: unknown } } | null)?.data;
   return typeof data?.error === "string" ? data.error : null;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the one Slack refusal the gateway acts on, kept
+ * for a log line. Any other value Slack writes is its own text and is dropped
+ * with the error that carried it. */
+function deadCredentialCode(err: unknown): string {
+  const refusal = slackRefusal(err);
+  return refusal !== null && DEAD_CREDENTIAL.has(refusal) ? `, ${refusal}` : "";
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: What Slack must have said about a person for the
@@ -160,6 +171,12 @@ function directMessageUserOf(
 ): string | null {
   if (!channel.is_im || !("user" in channel)) return null;
   return typeof channel.user === "string" ? channel.user : null;
+}
+
+function notOwnerRequestCard(message: {
+  metadata?: { event_type?: string };
+}): boolean {
+  return message.metadata?.event_type !== OWNER_REQUEST_METADATA;
 }
 
 function toSlackMessage(
@@ -272,6 +289,26 @@ async function postFileBytes(
   }
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: a click is the Home tab's only when it is a button
+ * of a `home` view that Slack handed over as a view: a modal's control and a
+ * message's button arrive the same way and belong to their own surface, so they
+ * are never judged as this page. */
+export function homeActionOf(
+  body: {
+    type?: string;
+    view?: { type?: string } | null;
+    container?: { type?: string } | null;
+  },
+  action: { type: string; action_id?: unknown },
+): { actionId: string } | null {
+  if (body.type !== "block_actions") return null;
+  if (body.view?.type !== "home" || body.container?.type !== "view")
+    return null;
+  if (action.type !== "button" || typeof action.action_id !== "string")
+    return null;
+  return { actionId: action.action_id };
+}
+
 export function createBoltSlackGateway(
   deps: BoltSlackGatewayDeps,
 ): SlackGateway {
@@ -370,16 +407,17 @@ export function createBoltSlackGateway(
     async start(handlers: SlackGatewayHandlers): Promise<boolean> {
       if (app) return true;
 
+      const logger = fixedTextLogger("slack");
       const receiver = new SocketModeReceiver({
         ...socketModeAuth(deps.appToken),
-        logLevel: LogLevel.INFO,
+        logger,
         autoReconnectEnabled: false,
       });
       const bolt = new App({
         receiver,
         socketMode: true,
         ignoreSelf: false,
-        logLevel: LogLevel.INFO,
+        logger,
         authorize: async ({ teamId }) => {
           const auth = await testedAuthFor(teamId ?? NO_WORKSPACE);
           if (!auth) throw new Error(`${INSTALL_TOKEN_MISSING}: ${teamId}`);
@@ -496,6 +534,23 @@ export function createBoltSlackGateway(
         });
       });
 
+      bolt.event("app_home_opened", async ({ event, context }) => {
+        const opened = event as {
+          tab?: string;
+          user: string;
+          team?: string;
+          channel?: string;
+        };
+        /* UNIT_BOUNDARY_DESCRIPTION: Slack sends this for the Messages tab as
+         * well, and only the Home tab is the page this app draws. */
+        if (opened.tab !== "home") return;
+        await handlers.onHomeOpened({
+          teamId: opened.team ?? context.teamId ?? NO_WORKSPACE,
+          userId: opened.user,
+          ...(opened.channel ? { channel: opened.channel } : {}),
+        });
+      });
+
       bolt.command(deps.commandName, async ({ command, ack, respond }) => {
         await handlers.onCommand(
           {
@@ -508,7 +563,11 @@ export function createBoltSlackGateway(
           },
           (response) =>
             response
-              ? ack({ response_type: "ephemeral", text: response.text })
+              ? ack({
+                  response_type: "ephemeral",
+                  text: response.text,
+                  ...(response.blocks ? { blocks: response.blocks } : {}),
+                })
               : ack(),
           async (text, blocks) => {
             await respond({
@@ -537,6 +596,22 @@ export function createBoltSlackGateway(
 
       bolt.action(/.+/, async ({ ack, body, action, context, respond }) => {
         await ack();
+        const clicker = {
+          userId: body.user.id,
+          teamId: context.teamId ?? body.team?.id ?? NO_WORKSPACE,
+        };
+        const homeAction = homeActionOf(body, action);
+        /* UNIT_BOUNDARY_DESCRIPTION: a Home click must name the workspace and the
+         * person it was made in; one Slack gave no team for is not a click this
+         * page acts on, since the write it starts is keyed by both. */
+        if (
+          homeAction !== null &&
+          clicker.teamId !== NO_WORKSPACE &&
+          clicker.userId !== ""
+        ) {
+          await handlers.onHomeAction({ ...homeAction, ...clicker });
+          return;
+        }
         if (body.type !== "block_actions" || !body.channel) return;
         const channel = body.channel;
         if (!("action_id" in action)) return;
@@ -592,6 +667,13 @@ export function createBoltSlackGateway(
                 : { delete_original: true }) as Parameters<typeof respond>[0],
             );
           },
+          async (text) => {
+            await respond({
+              response_type: "ephemeral",
+              replace_original: false,
+              text,
+            });
+          },
         );
       });
 
@@ -623,7 +705,9 @@ export function createBoltSlackGateway(
       });
 
       bolt.error(async (error) => {
-        process.stderr.write(`[slack] Bolt error: ${error}\n`);
+        process.stderr.write(
+          `[slack] Bolt reported an error${deadCredentialCode(error)}\n`,
+        );
       });
 
       app = bolt;
@@ -633,7 +717,7 @@ export function createBoltSlackGateway(
       } catch (err) {
         app = null;
         process.stderr.write(
-          `[slack] Failed to start Slack bot: ${formatError(err)}\n`,
+          `[slack] Failed to start Slack bot${deadCredentialCode(err)}\n`,
         );
         return false;
       }
@@ -682,6 +766,17 @@ export function createBoltSlackGateway(
           : {}),
       } as ChatPostMessageArgs);
       return res.ts ? { ts: res.ts } : null;
+    },
+
+    async publishHome(args) {
+      if (!app) throw new Error("slack app not started");
+      const token = await tokenFor(args.teamId);
+      if (!token) throw new Error(INSTALL_TOKEN_MISSING);
+      await app.client.views.publish({
+        token,
+        user_id: args.userId,
+        view: args.view as unknown as ViewsPublishArgs["view"],
+      });
     },
 
     async updateMessage(args) {
@@ -815,10 +910,13 @@ export function createBoltSlackGateway(
         ...(args.oldest ? { oldest: args.oldest } : {}),
         ...(args.latest ? { latest: args.latest } : {}),
         ...(args.inclusive ? { inclusive: true } : {}),
+        include_all_metadata: true,
       });
       const self = await selfOf(args.teamId);
       return {
-        messages: (replies.messages ?? []).map((m) => toSlackMessage(self, m)),
+        messages: (replies.messages ?? [])
+          .filter(notOwnerRequestCard)
+          .map((m) => toSlackMessage(self, m)),
         hasMore: Boolean(
           replies.has_more || replies.response_metadata?.next_cursor,
         ),
@@ -869,9 +967,12 @@ export function createBoltSlackGateway(
           ...(args.oldest ? { oldest: args.oldest } : {}),
           ...(args.latest ? { latest: args.latest } : {}),
           ...(cursor ? { cursor } : {}),
+          include_all_metadata: true,
         });
         newestFirst.push(
-          ...(history.messages ?? []).map((m) => toSlackMessage(self, m)),
+          ...(history.messages ?? [])
+            .filter(notOwnerRequestCard)
+            .map((m) => toSlackMessage(self, m)),
         );
         cursor = history.response_metadata?.next_cursor || undefined;
         const olderRemain = Boolean(history.has_more || cursor);

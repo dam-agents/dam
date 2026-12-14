@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
+import { match } from "ts-pattern";
 import { z } from "zod";
 import {
   MODEL_REFUSED_BY_HARNESS_REASON,
+  type OnceOriginSession,
   type PendingRestart,
   type Sender,
   type Session,
@@ -10,6 +12,8 @@ import {
 import {
   buildPlatformSenderRecordedNotification,
   buildPlatformTurnStartedNotification,
+  buildPlatformQueueRecordNotification,
+  platformLineAddressSchema,
   buildPlatformVerdictRecordedNotification,
   stampedSenderOf,
   buildPlatformQueueChangedNotification,
@@ -19,7 +23,6 @@ import {
   capInlineImages,
   buildPlatformTurnEndedNotification,
   jsonRpcErrorDetails,
-  platformContinuedFromSchema,
   platformRemoveQueuedParamsSchema,
   platformSteerQueuedParamsSchema,
   platformRewriteFromParamsSchema,
@@ -38,7 +41,6 @@ import {
   steeringSupported,
   type PromptBlock,
   type SessionSteering,
-  type PlatformContinuedFrom,
   type PlatformTurnEndedParams,
   type JsonRpcResponse,
   type PlatformRewriteFromParams,
@@ -49,16 +51,11 @@ import {
 import {
   toolCallOutcomeIn,
   type ArtifactTouch,
-  type SubAgentSpawn,
 } from "../../infrastructure/tool-call-outcome.js";
 import {
   createToolActivityReader,
   type ToolActivity,
 } from "../../../changes/index.js";
-import {
-  carriesContinuedFrom,
-  frameContinuedFrom,
-} from "../../domain/continued-from.js";
 import { frameDirectTurn, isDirectSurface } from "../../domain/direct-turn.js";
 import {
   isNonNullObject,
@@ -99,7 +96,8 @@ import {
 } from "../../infrastructure/session-metadata-store.js";
 import type { RunResultStore } from "../../infrastructure/run-result-store.js";
 import type { UndeliveredPromptStore } from "../../infrastructure/undelivered-prompt-store.js";
-import type { ContinuedFromStore } from "../../infrastructure/continued-from-store.js";
+import type { ReplayLogs } from "../../infrastructure/replay-log-store.js";
+import { withReplayLog } from "./replay-history.js";
 import type { ActiveTurnStore } from "../../infrastructure/active-turn-store.js";
 import type {
   BackgroundWorkRegistry,
@@ -132,7 +130,23 @@ import {
   createSessionBootstrap,
   type SessionCapabilities,
 } from "./session-bootstrap.js";
-import { createSessionTranscript } from "./session-transcript.js";
+import {
+  createSessionTranscript,
+  type SessionTranscript,
+} from "./session-transcript.js";
+import {
+  createSessionController,
+  type SessionController,
+} from "../session-controller.js";
+import {
+  createPromptQueueStore,
+  type PromptQueueStore,
+} from "../prompt-queue-store.js";
+import {
+  promptStateIn,
+  waitingFromLog,
+  type WaitingPrompt,
+} from "../../domain/queue-records.js";
 import { MAX_RESUME_ATTEMPTS } from "../interrupted-turn-recovery.js";
 import { platformOf, withPlatform } from "../../domain/platform-meta.js";
 import { verdictOf, withoutAnsweredBy } from "../../domain/attribution.js";
@@ -146,9 +160,9 @@ const CALL_DRAIN_MS = 10 * 1000;
 const DEFAULT_WARM_START_TIMEOUT_MS = 15 * 1000;
 const DEFAULT_SPAWN_WORK_TIMEOUT_MS = 5 * 1000;
 
-const DEFAULT_LOG_BYTES_CAP = 2 * 1024 * 1024;
+export const DEFAULT_LOG_BYTES_CAP = 10 * 1024 * 1024;
 
-const DEFAULT_REPLAY_TAIL_EVENTS = 200;
+export const DEFAULT_REPLAY_TAIL_EVENTS = 200;
 
 const DEFAULT_HARNESS_LOAD_TIMEOUT_MS = 30 * 1000;
 
@@ -181,14 +195,20 @@ export interface AcpRuntime {
   status(): AcpRuntimeStatus;
   isSessionRunning(sessionId: string): boolean;
   hasSessionWork(sessionId: string): boolean;
-  toolCallsOpen(sessionId: string): boolean;
-  harnessBusy(sessionId: string): boolean;
-  sessionFrames(sessionId: string): { frames: string[]; truncated: boolean };
+  markTurnFailed(sessionId: string): void;
+  sessionFrames(sessionId: string): {
+    frames: string[];
+    truncated: boolean;
+    partial: boolean;
+  };
   resetSession(sessionId: string): void;
   markSessionCold(sessionId: string): void;
   releaseSession(sessionId: string): void;
   syncSessionSettings(sessionId: string): void;
   holdsSessions(): boolean;
+  engagedChannelsFor(sessionId: string): ClientChannel[];
+  holdsSession(sessionId: string): boolean;
+  resumeQueue(sessionId: string): void;
   refreshEnv(opts: { force: boolean }): void;
   recycleForConfig(): void;
   harnesses(): RunningHarness[];
@@ -208,6 +228,7 @@ export interface AcpRuntimeDeps {
   workingDir: string;
   log?: (msg: string) => void;
   orphanTtlMs?: number;
+  permissionTtlMs?: () => number | undefined;
   envForceRecycleMs?: number;
   idleReapDelayMs?: number;
   envReadyAtBoot?: boolean;
@@ -218,6 +239,13 @@ export interface AcpRuntimeDeps {
   beforeFirstPrompt?: (sessionId: string) => Promise<unknown>;
   logBytesCap?: number;
   replayTailEvents?: number;
+  transcript?: SessionTranscript;
+  controller?: SessionController;
+  queues?: PromptQueueStore;
+  owns?: (sessionId: string) => boolean;
+  originOf?: (channel: ClientChannel) => unknown;
+  channelFor?: (origin: unknown) => ClientChannel | null;
+  unattended?: (sessionId: string) => boolean;
   harnessLoadTimeoutMs?: number;
   historyProvider?: HistoryProvider;
   sessionCut?: SessionCutProvider;
@@ -231,24 +259,19 @@ export interface AcpRuntimeDeps {
   harnessState?: HarnessStatePort;
   presumeIdleMs?: number;
   undeliveredPrompts: UndeliveredPromptStore;
-  continuedFrom: ContinuedFromStore;
+  replayLogs?: ReplayLogs;
   activeTurns: ActiveTurnStore;
   runResults?: RunResultStore;
   sessionMcpServers?: (ref: string) => unknown[];
   onReportableTurnEnded?: (report: ReportableTurn) => void;
-  isTerminalSessionActive?: (sessionId: string) => boolean;
   onArtifactTouch: (touch: ArtifactTouch) => void;
-  onSubAgentSpawn?: (spawn: SubAgentSpawn) => void;
   onToolActivity?: (activity: ToolActivity) => void;
-  // UNIT_BOUNDARY_DESCRIPTION: a sub-agent run's turn starts, the run its prompt names: a run whose prompt waited behind another turn of its session starts here, not when it was queued.
-  onInvocationTurn?: (sessionId: string, run: string) => void;
   agentRequests: AgentRequestObserver;
   onHarnessExited?: () => void;
   onTurnOutcome?: (
     sessionId: string,
     end: { stopReason: string | null; error: string | null },
   ) => void;
-  onResultAccepted?: (sessionId: string) => void;
   onChatFormFix?: (sessionId: string, prompt: string) => void;
   sessionSettingFrames?: (sessionId: string) => SessionSettingFrame[];
   modelSettingConfig?: string;
@@ -274,7 +297,7 @@ export const MESSAGE_SURFACE = "message";
 
 export interface ReportableTurn {
   sessionId: string;
-  reportTo: string;
+  reportTo: OnceOriginSession;
   reportName: string;
   text: string;
   truncated: boolean;
@@ -294,7 +317,6 @@ interface OutboundMapping {
   promptSessionId: string | null;
   attachSessionId: string | null;
   platformMeta: PlatformSessionMeta | null;
-  continuedFrom?: PlatformContinuedFrom;
   rehydrate?: boolean;
   settingSessionId?: string;
   critical?: boolean;
@@ -377,8 +399,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     const fate = promptScheduler.submit({ ...submission, frame });
     if (fate !== "refused") return fate;
     outboundIdToClient.delete(submission.outboundId);
-    if (carriesContinuedFrom(frame))
-      deps.continuedFrom.markUnsent(submission.sessionId);
     return fate;
   }
   let waitingAttaches = 0;
@@ -411,6 +431,10 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   };
 
   const autonomousTurns = createAutonomousTurns({
+    onStarted: (sessionId, turnId) => {
+      deps.sessionMetadata?.clearFailed(sessionId);
+      announceTurnStart(sessionId, undefined, undefined, turnId);
+    },
     onEnded: (sessionId, turnId) =>
       transcript.append(
         sessionId,
@@ -449,6 +473,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     }),
     log: (msg) => deps.log?.(msg),
   });
+
+  function markTurnFailed(sessionId: string): void {
+    if (promptScheduler.hasTurnInFlight(sessionId)) return;
+    deps.sessionMetadata?.markFailed(sessionId);
+  }
 
   function finishHeldRun(sessionId: string): void {
     const held = heldRuns.get(sessionId);
@@ -509,8 +538,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       deps.activeTurns.remove(sessionId);
   }
 
+  const leaseToken = {};
+  const queueStore = deps.queues ?? createPromptQueueStore();
   const promptScheduler = createPromptScheduler({
     sendToAgent: (frame) => sendToHarness(frame),
+    queues: queueStore.view(deps.owns ?? (() => true)),
+    bind: (entry) => bindHere(entry),
+    whenLogged: (sessionId, send) => whenLogged(sessionId, send),
     modeRoleOf: (entry) => entry.modeRole ?? null,
     onTurnStarted: ({
       sessionId,
@@ -521,11 +555,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       queuedAt,
       frame,
       sender,
-      source,
     }) => {
+      harnessOpen.add(sessionId);
       autonomousTurns.end(sessionId);
-      const invocationRun = platformString(source, "invocationRun");
-      if (invocationRun) deps.onInvocationTurn?.(sessionId, invocationRun);
       finishHeldRun(sessionId);
       interruptSteers.onTurnStarted(sessionId);
       generating.add(sessionId);
@@ -539,7 +571,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         queuedAt === undefined ? channel : null,
         echoId,
       );
-      announceTurnStart(sessionId, sender);
+      announceTurnStart(sessionId, sender, promptId ?? undefined, turnId);
+      deps.sessionMetadata?.clearFailed(sessionId);
       if (sender !== undefined) recordSender(sessionId, echoId, sender);
       deps.activeTurns.record(
         sessionId,
@@ -599,29 +632,28 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     },
     onTurnInterrupted: (sessionId, turn) => {
       turnSenders.delete(sessionId);
-      if (harnessGone)
+      if (harnessGone) {
         deps.onTurnOutcome?.(sessionId, {
           stopReason: null,
           error: `${harnessGone} mid-turn`,
         });
+        markTurnFailed(sessionId);
+      }
       const unstoredPrompt = processExiting
         ? undefined
         : deps.activeTurns.promptOf(sessionId);
-      if (unstoredPrompt) {
+      if (unstoredPrompt)
         deps.undeliveredPrompts.remember(sessionId, [unstoredPrompt]);
-        deps.continuedFrom.markUnsent(sessionId);
-      }
       if (!turn.runPrompt && !isRunSession(sessionId)) return;
       recordRun(sessionId, turn.promptId, null);
     },
     canStart: ({ sessionId }) =>
-      !harnessColdSessions.has(sessionId) &&
-      !registeringSessions.has(sessionId),
-    sessionLoaded: (sessionId) => !harnessColdSessions.has(sessionId),
+      !harnessCold(sessionId) && !registeringSessions.has(sessionId),
+    sessionLoaded: (sessionId) => !harnessCold(sessionId),
     onQueueDropped(sessionId, dropped, cause) {
       const recordedAt = new Date().toISOString();
-      if (dropped.some((entry) => carriesContinuedFrom(entry.frame)))
-        deps.continuedFrom.markUnsent(sessionId);
+      for (const entry of dropped)
+        recordQueue(sessionId, entry.promptId, "undelivered");
       deps.undeliveredPrompts.remember(
         sessionId,
         dropped.map((entry) =>
@@ -640,6 +672,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           stopReason: null,
           error: `${harnessGone} before it took the prompt`,
         });
+      const harnessRefused = match(cause)
+        .with("harness-refused", () => true)
+        .with("session-forgotten", "scheduler-cleared", () => false)
+        .exhaustive(() => false);
+      if (harnessGone || harnessRefused) markTurnFailed(sessionId);
     },
   });
 
@@ -683,17 +720,31 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   });
 
   const sessionIsRunning = (sessionId: string): boolean =>
-    promptScheduler.hasTurnInFlight(sessionId) ||
-    (deps.isTerminalSessionActive?.(sessionId) ?? false);
+    promptScheduler.hasTurnInFlight(sessionId);
 
-  const transcript = createSessionTranscript({
-    logBytesCap,
-    replayTailEvents: deps.replayTailEvents ?? DEFAULT_REPLAY_TAIL_EVENTS,
-    engagedChannelsFor,
-  });
+  const transcript =
+    deps.transcript ??
+    createSessionTranscript({
+      logBytesCap,
+      replayTailEvents: deps.replayTailEvents ?? DEFAULT_REPLAY_TAIL_EVENTS,
+      engagedChannelsFor,
+      ...(deps.replayLogs && { files: deps.replayLogs }),
+      onChange: (sessionId, holds) =>
+        controller.transcriptChanged(sessionId, holds),
+      ...(deps.log && { log: deps.log }),
+    });
+  const controller =
+    deps.controller ??
+    createSessionController({
+      holds: (sessionId) => transcript.metadataOf(sessionId).cached,
+      deleted: (sessionId) =>
+        deps.sessionMetadata?.isTombstoned(sessionId) === true,
+      ...(deps.log && { log: deps.log }),
+    });
 
   const pendingRequests = createPendingAgentRequests({
     orphanTtlMs,
+    permissionTtlMs: () => deps.permissionTtlMs?.() ?? orphanTtlMs,
     channelsFor(sessionId) {
       return sessionId === null
         ? [...engagedSessions.keys()]
@@ -744,7 +795,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       return undelivered;
     },
     queueOf(sessionId) {
-      return promptScheduler.snapshot(sessionId);
+      return promptScheduler.listing(sessionId);
     },
     supersededFor(sessionId) {
       return [...(supersededEchoes.get(sessionId) ?? [])];
@@ -760,9 +811,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     },
     turnSenderOf(sessionId) {
       return turnSenders.get(sessionId);
-    },
-    continuedFromOf(sessionId) {
-      return deps.continuedFrom.readFor(sessionId);
     },
     engage(channel, sessionId) {
       engage(channel, sessionId);
@@ -781,9 +829,23 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     log(msg) {
       deps.log?.(msg);
     },
-    historyProvider: deps.historyProvider,
+    historyProvider: deps.replayLogs
+      ? withReplayLog({
+          files: deps.replayLogs,
+          ...(deps.historyProvider && { inner: deps.historyProvider }),
+          pageBytes: logBytesCap,
+          unstored: (sessionId) =>
+            deps.sessionMetadata?.get(sessionId)?.unstored === true,
+          onSource: (sessionId, source, positions, older, epoch) =>
+            transcript.fillSource(sessionId, source, positions, older, epoch),
+          onWaiting: (sessionId, waiting) =>
+            waitingBeforeRebuild.set(sessionId, waiting),
+          log: deps.log ?? (() => {}),
+        })
+      : deps.historyProvider,
+    historyPageFrames: deps.replayTailEvents ?? DEFAULT_REPLAY_TAIL_EVENTS,
     onProviderServed(sessionId) {
-      harnessColdSessions.add(sessionId);
+      markHarnessCold(sessionId);
       deps.sessionMetadata?.markStored(sessionId);
     },
     harnessLoadOrphaned(sessionId) {
@@ -792,11 +854,33 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     onLoadOrphaned(sessionId, outboundId) {
       orphanLoad(sessionId, outboundId);
     },
+    onFillStarted: (sessionId) => controller.fillStarted(sessionId),
+    ...(deps.replayLogs && { files: deps.replayLogs }),
+    onFillEnded: (sessionId, filled) => {
+      controller.fillEnded(sessionId, filled);
+      if (filled) restoreQueue(sessionId);
+    },
     mcpServersFor,
   });
 
   const idleReapTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a Session is cold in this lease when it was
+   * marked cold (served from history, reset, lost or closed by the harness),
+   * or when the agent's one Session Transcript holds it and this lease's
+   * harness has not opened it: the transcript kept it after an idle close, or
+   * another lease ran it. A load is served from the transcript, and the next
+   * prompt opens the Session in the harness first.
+   */
   const harnessColdSessions = new Set<string>();
+  const harnessOpen = new Set<string>();
+  const harnessCold = (sessionId: string): boolean =>
+    harnessColdSessions.has(sessionId) ||
+    (!harnessOpen.has(sessionId) && transcript.metadataOf(sessionId).cached);
+  function markHarnessCold(sessionId: string): void {
+    harnessColdSessions.add(sessionId);
+    harnessOpen.delete(sessionId);
+  }
   const registeringSessions = new Set<string>();
   /**
    * UNIT_BOUNDARY_DESCRIPTION: a new Session's first prompt waits in the
@@ -832,7 +916,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
 
   function isRunSession(sessionId: string): boolean {
     const meta = deps.sessionMetadata?.get(sessionId)?.meta;
-    return meta?.type === SessionType.CliRun || meta?.reportTo !== undefined;
+    return (
+      meta?.type === SessionType.CliRun ||
+      meta?.reportTo !== undefined ||
+      meta?.reportToSession !== undefined
+    );
   }
 
   const unconfirmedRefs = new Map<string, string>();
@@ -868,12 +956,18 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     buffer: { text: string; truncated: boolean } | undefined,
   ): void {
     const meta = deps.sessionMetadata?.get(sessionId)?.meta;
-    if (!meta?.reportTo) return;
-    const { reportTo, reportName, ...rest } = meta;
+    if (!meta) return;
+    const { reportTo, reportToSession, reportName, ...rest } = meta;
+    const target: OnceOriginSession | undefined = reportToSession
+      ? { sessionId: reportToSession }
+      : reportTo
+        ? { sessionRef: reportTo }
+        : undefined;
+    if (!target) return;
     deps.sessionMetadata?.set(sessionId, rest);
     deps.onReportableTurnEnded?.({
       sessionId,
-      reportTo,
+      reportTo: target,
       reportName: reportName ?? "one-time task",
       text: buffer?.text ?? "",
       truncated: buffer?.truncated ?? false,
@@ -930,7 +1024,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     runTextBuffers.set(sessionId, buffer);
   }
   const supersededEchoes = new Map<string, Set<string>>();
-  const rewritingSessions = new Set<string>();
   const cuttingSessions = new Set<string>();
 
   function supersedeEcho(sessionId: string, id: string): void {
@@ -1025,6 +1118,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     const error = (frame as { error?: unknown }).error;
     if (error === undefined) {
       harnessColdSessions.delete(sessionId);
+      harnessOpen.add(sessionId);
       appliedSettings.delete(sessionId);
       syncSettings(sessionId);
       promptScheduler.onSessionReady(sessionId);
@@ -1125,7 +1219,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   }
 
   function syncSettings(sessionId: string, first = false): void {
-    if (harnessColdSessions.has(sessionId)) return;
+    if (harnessCold(sessionId) || !transcript.metadataOf(sessionId).cached)
+      return;
     const applied = appliedSettings.get(sessionId) ?? new Map<string, string>();
     appliedSettings.set(sessionId, applied);
     const block: PromptSubmission[] = [];
@@ -1213,9 +1308,10 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     outboundIdToClient.clear();
     for (const channel of engagedSessions.keys()) {
       channel.close(close.code, close.message);
+      transcript.dropChannel(channel);
     }
     engagedSessions.clear();
-    transcript.clear();
+    if (!deps.transcript) transcript.clear();
     bootstrap.clear();
     pendingRequests.clear();
     for (const t of idleReapTimers.values()) clearTimeout(t);
@@ -1232,11 +1328,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         ...heldRuns.keys(),
         ...harnessActivity.busySessions(),
       ])) {
-        if (harnessGone && !promptScheduler.hasTurnInFlight(sessionId))
+        if (harnessGone && !promptScheduler.hasTurnInFlight(sessionId)) {
           deps.onTurnOutcome?.(sessionId, {
             stopReason: null,
             error: `${harnessGone} in its Autonomous Turn`,
           });
+          markTurnFailed(sessionId);
+        }
         dropHarnessWork(sessionId);
       }
     heldRuns.clear();
@@ -1251,6 +1349,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     generating.clear();
     turnModels.clear();
     harnessColdSessions.clear();
+    harnessOpen.clear();
     appliedSettings.clear();
     rehydratingSessions.clear();
     harnessGone = null;
@@ -1282,8 +1381,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   }
 
   function describeBusy(): string {
+    const waiting = promptScheduler.waitingWork();
     return (
       `${promptScheduler.activeTurnCount()} turn(s), ` +
+      `${waiting.queuedPrompts} queued prompt(s), ` +
+      `${waiting.steers} steer(s) in flight, ` +
+      `${waiting.settings} session setting(s) not yet applied, ` +
       `${pendingRequests.size()} pending request(s), ` +
       `${unansweredCalls().length} call(s) in flight, ` +
       `${harnessActivity.busySessions().length} harness turn(s) after a prompt, ` +
@@ -1387,16 +1490,222 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     }
   }
 
-  function announceTurnStart(sessionId: string, sender?: Sender): void {
+  function announceTurnStart(
+    sessionId: string,
+    sender?: Sender,
+    promptId?: string,
+    turnId?: string | null,
+  ): void {
     if (sender === undefined) turnSenders.delete(sessionId);
     else turnSenders.set(sessionId, sender);
-    const line = JSON.stringify(
-      buildPlatformTurnStartedNotification({
-        sessionId,
-        ...(sender !== undefined && { sender }),
-      }),
+    transcript.append(
+      sessionId,
+      JSON.stringify(
+        buildPlatformTurnStartedNotification({
+          sessionId,
+          ...(sender !== undefined && { sender }),
+          ...(promptId !== undefined && { promptId }),
+          ...(turnId !== null && turnId !== undefined && { turnId }),
+        }),
+      ),
     );
-    for (const channel of engagedViewersOf(sessionId)) channel.send(line);
+  }
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a prompt's queue record in the Session's log,
+   * written when the prompt is accepted and on each change while it waits,
+   * so the queue outlives a crash, a restart and a move. A prompt with no id
+   * has no record: nothing could match it to the message it becomes.
+   */
+  function recordQueue(
+    sessionId: string,
+    promptId: string | null,
+    state: "queued" | "edited" | "removed" | "undelivered",
+    detail: {
+      prompt?: unknown;
+      editable?: boolean;
+      steerable?: boolean;
+      unattended?: boolean;
+      sender?: Sender;
+    } = {},
+  ): void {
+    if (promptId === null) return;
+    transcript.append(
+      sessionId,
+      JSON.stringify(
+        buildPlatformQueueRecordNotification({
+          sessionId,
+          promptId,
+          state,
+          at: new Date().toISOString(),
+          ...(Array.isArray(detail.prompt) && {
+            prompt: detail.prompt as unknown[],
+          }),
+          ...(detail.editable !== undefined && { editable: detail.editable }),
+          ...(detail.steerable !== undefined && {
+            steerable: detail.steerable,
+          }),
+          ...(detail.unattended !== undefined && {
+            unattended: detail.unattended,
+          }),
+          ...(detail.sender !== undefined && { sender: detail.sender }),
+        }),
+      ),
+    );
+  }
+
+  function whenLogged(sessionId: string, send: () => void): void {
+    if (!deps.replayLogs?.isWritable(sessionId)) {
+      send();
+      return;
+    }
+    deps.replayLogs.written(sessionId).then(send, send);
+  }
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a waiting prompt lives in the agent's one
+   * queue store, not in this lease, so the lease that runs it may not be the
+   * one that accepted it: a Session moves between leases with its queue, and
+   * after a restart a prompt comes back from the log with no lease at all.
+   * Before this lease sends a prompt it takes it over: a request id of its
+   * own, mapped back to the sender's connection on this lease.
+   */
+  function bindHere(entry: PromptSubmission): void {
+    if (entry.boundTo === leaseToken) return;
+    const channel =
+      (entry.origin !== undefined && deps.channelFor?.(entry.origin)) ||
+      entry.channel;
+    const outboundId = nextOutboundId++;
+    mapOutbound(outboundId, {
+      channel,
+      originalId: entry.originalId,
+      method: "session/prompt",
+      promptSessionId: entry.sessionId,
+      platformMeta: null,
+    });
+    entry.frame = promptFrameFor(
+      entry.source ?? entry.frame,
+      entry.sessionId,
+      outboundId,
+    );
+    entry.channel = channel;
+    entry.outboundId = outboundId;
+    entry.boundTo = leaseToken;
+  }
+
+  function releaseQueued(sessionId: string): void {
+    for (const entry of queueStore.entries(sessionId)) {
+      if (entry.boundTo !== leaseToken) continue;
+      outboundIdToClient.delete(entry.outboundId);
+      entry.boundTo = undefined;
+    }
+  }
+
+  const waitingBeforeRebuild = new Map<string, WaitingPrompt[]>();
+  const detachedChannel: ClientChannel = {
+    send: () => {},
+    close: () => {},
+    isOpen: () => false,
+    onMessage: () => {},
+    onClose: () => {},
+  };
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: after a restart the agent's queue is empty and
+   * the log holds what waited. The first time a Session is filled after it,
+   * its whole Replay Log is scanned for queue records, keeping no other line,
+   * since a prompt may have waited behind more output than the fill brings
+   * into memory; the prompts
+   * the log leaves waiting, and that are not queued or running already, are
+   * queued again with no sender, in the order they were queued, and run as
+   * their turns come. Their records are already in the log, so none is
+   * written twice.
+   */
+  function restoreQueue(sessionId: string): void {
+    const kept = waitingBeforeRebuild.get(sessionId);
+    waitingBeforeRebuild.delete(sessionId);
+    if (!queueStore.claimRestore(sessionId)) return;
+    if (kept !== undefined) {
+      requeue(sessionId, kept, true);
+      return;
+    }
+    const whole = deps.replayLogs?.hasFile(sessionId)
+      ? deps.replayLogs
+          .readAfter(sessionId, 0, {
+            maxLines: Number.MAX_SAFE_INTEGER,
+            maxBytes: Number.MAX_SAFE_INTEGER,
+            keep: (line) =>
+              line.includes("platform/queueRecord") ||
+              line.includes("user_message_chunk"),
+          })
+          .catch(() => null)
+      : Promise.resolve(null);
+    void whole.then((read) => {
+      const lines = read
+        ? read.lines.map((entry) => entry.line)
+        : transcript.lines(sessionId).frames;
+      requeue(sessionId, waitingFromLog(lines));
+    });
+  }
+
+  function requeue(
+    sessionId: string,
+    found: WaitingPrompt[],
+    recordAgain = false,
+  ): void {
+    const known = new Set(
+      queueStore.entries(sessionId).map((entry) => entry.promptId),
+    );
+    const running = promptScheduler.activeTurnId(sessionId);
+    const waiting = found.filter(
+      (record) => !known.has(record.promptId) && record.promptId !== running,
+    );
+    if (waiting.length === 0) return;
+    deps.log?.(
+      `restored ${String(waiting.length)} queued prompt(s) for ${sessionId} from its log`,
+    );
+    for (const record of waiting) {
+      if (recordAgain)
+        recordQueue(sessionId, record.promptId, "queued", {
+          prompt: record.prompt,
+          editable: record.editable,
+          steerable: record.steerable,
+          unattended: record.unattended,
+          ...(record.sender !== undefined && { sender: record.sender }),
+        });
+      const source = {
+        jsonrpc: "2.0",
+        id: null,
+        method: "session/prompt",
+        params: { sessionId, prompt: record.prompt },
+      };
+      promptScheduler.submit({
+        sessionId,
+        channel: detachedChannel,
+        outboundId: -1,
+        originalId: null,
+        frame: source,
+        promptId: record.promptId,
+        source,
+        typed: record.prompt,
+        blocks: queueableBlocks(record.prompt),
+        editable: record.editable,
+        steerable: record.steerable,
+        unattended: record.unattended,
+        queuedAt: record.at,
+        ...(record.sender !== undefined && { sender: record.sender }),
+      });
+    }
+    resumeQueue(sessionId);
+  }
+
+  function resumeQueue(sessionId: string): void {
+    if (!promptScheduler.hasWork(sessionId)) return;
+    if (harnessCold(sessionId)) {
+      if (!rehydratingSessions.has(sessionId)) startHarnessRehydrate(sessionId);
+      return;
+    }
+    promptScheduler.onSessionReady(sessionId);
   }
 
   function recordSender(
@@ -1439,7 +1748,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     source: unknown,
     sessionId: string,
     outboundId: number,
-    carryContinuedFrom = false,
   ): object {
     const forward = stripPlatformMeta(source);
     const framed =
@@ -1447,11 +1755,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       deps.sessionMetadata?.get(sessionId)?.meta.threadTs !== undefined
         ? frameDirectTurn(forward)
         : forward;
-    const seed = carryContinuedFrom
-      ? deps.continuedFrom.readFor(sessionId)
-      : deps.continuedFrom.takeUnsent(sessionId);
-    const seeded = seed ? frameContinuedFrom(framed, seed) : framed;
-    return rewriteCwd({ ...seeded, id: outboundId }, deps.workingDir);
+    return rewriteCwd({ ...framed, id: outboundId }, deps.workingDir);
   }
 
   function updateQueuedPrompt(
@@ -1459,23 +1763,20 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     { promptId, prompt }: PlatformUpdateQueuedParams,
     sender: Sender | null,
   ): boolean {
-    return promptScheduler.update(sessionId, promptId, (entry) => {
+    const updated = promptScheduler.update(sessionId, promptId, (entry) => {
       const source = isNonNullObject(entry.source) ? entry.source : {};
       const params = isNonNullObject(source.params) ? source.params : {};
       const edited = { ...source, params: { ...params, prompt } };
       return {
         source: edited,
-        frame: promptFrameFor(
-          edited,
-          sessionId,
-          entry.outboundId,
-          carriesContinuedFrom(entry.frame),
-        ),
+        frame: promptFrameFor(edited, sessionId, entry.outboundId),
         typed: prompt,
         blocks: queueableBlocks(prompt),
         sender: sender ?? entry.sender,
       };
     });
+    if (updated) recordQueue(sessionId, promptId, "edited", { prompt });
+    return updated;
   }
 
   function answerQueueEdit(
@@ -1707,7 +2008,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         code: REWRITE_REFUSED_CODE,
       };
     if (
-      rewritingSessions.has(sessionId) ||
+      controller.isRewriting(sessionId) ||
       promptScheduler.hasWork(sessionId) ||
       pendingRequests.hasFor(sessionId) ||
       bootstrap.has(sessionId)
@@ -1721,8 +2022,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
 
   function retireSession(sessionId: string): void {
     deps.sessionMetadata?.tombstone(sessionId);
+    transcript.discard(sessionId);
     deps.undeliveredPrompts.forgetSession(sessionId);
-    deps.continuedFrom.forgetSession(sessionId);
     deps.activeTurns.remove(sessionId);
     deps.runResults?.forgetSession(sessionId);
     heldRuns.delete(sessionId);
@@ -1750,14 +2051,14 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       fail(refusal.message, refusal.code);
       return;
     }
-    rewritingSessions.add(oldId);
+    controller.rewriteStarted(oldId);
     const failRewrite = (message: string, code?: string): void => {
-      rewritingSessions.delete(oldId);
+      controller.rewriteEnded(oldId);
       fail(message, code);
     };
     void rewriteCutFor(oldId, params).then(({ cut, history }) => {
       if (cut.kind === "absent") {
-        rewritingSessions.delete(oldId);
+        controller.rewriteEnded(oldId);
         sendToChannel(
           channel,
           JSON.stringify({ jsonrpc: "2.0", id, result: { sessionId: oldId } }),
@@ -1888,6 +2189,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           );
           return;
         }
+        harnessOpen.add(newId);
         if (fresh)
           transcript.cacheMetadata(
             newId,
@@ -1904,13 +2206,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
               fail("the rewritten session could not be loaded");
               return;
             }
-            rewritingSessions.delete(oldId);
+            controller.rewriteEnded(oldId);
             const meta = {
               ...(deps.sessionMetadata?.get(oldId)?.meta ?? {}),
               ref,
               ...(params.title !== undefined && { customTitle: params.title }),
             };
-            deps.continuedFrom.copy(oldId, newId, !fresh);
             if (params.mode === "rewind") {
               deps.sessionMetadata?.adopt(newId, oldId, meta);
               deps.sessionMetadata?.copyAttribution(newId, oldId, {
@@ -1958,7 +2259,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   ): void {
     const sid = params.sessionId;
     const failRewrite = (message: string, code?: string): void => {
-      rewritingSessions.delete(sid);
+      controller.rewriteEnded(sid);
       fail(message, code);
     };
     const viewers = [...engagedViewersOf(sid)];
@@ -1969,7 +2270,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           failRewrite(error ?? "the rewound session could not be loaded");
           return;
         }
-        rewritingSessions.delete(sid);
+        controller.rewriteEnded(sid);
         if (params.title !== undefined) {
           const meta = deps.sessionMetadata?.get(sid)?.meta ?? {};
           deps.sessionMetadata?.set(sid, {
@@ -2027,7 +2328,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   function endCut(sessionId: string): void {
     cuttingSessions.delete(sessionId);
     if (
-      harnessColdSessions.has(sessionId) &&
+      harnessCold(sessionId) &&
       !rehydratingSessions.has(sessionId) &&
       promptScheduler.hasWork(sessionId)
     )
@@ -2038,7 +2339,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     sessionId: string,
     done: (closed: boolean) => void,
   ): void {
-    if (harnessColdSessions.has(sessionId)) {
+    if (harnessCold(sessionId)) {
       done(true);
       return;
     }
@@ -2048,7 +2349,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     }
     requestFromHarness("session/close", { sessionId }, (frame) => {
       const failed = (frame as { error?: unknown }).error !== undefined;
-      if (!failed) harnessColdSessions.add(sessionId);
+      if (!failed) markHarnessCold(sessionId);
       done(!failed);
     });
   }
@@ -2068,11 +2369,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     viewers: readonly ClientChannel[],
     done: (loaded: boolean) => void,
   ): void {
-    harnessColdSessions.add(sessionId);
+    markHarnessCold(sessionId);
     appliedSettings.delete(sessionId);
     autonomousTurns.end(sessionId);
     localCommandEchoes.end(sessionId);
-    transcript.forget(sessionId);
+    transcript.discard(sessionId);
     openToolCalls.delete(sessionId);
     generating.delete(sessionId);
     supersededEchoes.delete(sessionId);
@@ -2126,10 +2427,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       ...(sender !== undefined && { sender }),
     });
     if (fate === "refused") return;
-    if (
-      harnessColdSessions.has(sessionId) &&
-      !rehydratingSessions.has(sessionId)
-    )
+    if (harnessCold(sessionId) && !rehydratingSessions.has(sessionId))
       startHarnessRehydrate(sessionId);
   }
 
@@ -2137,7 +2435,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     const line = JSON.stringify(
       buildPlatformQueueChangedNotification({
         sessionId,
-        items: promptScheduler.snapshot(sessionId),
+        items: promptScheduler.listing(sessionId),
       }),
     );
     for (const channel of engagedViewersOf(sessionId)) channel.send(line);
@@ -2223,7 +2521,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
   }
 
   function tearDownSession(sessionId: string): void {
-    if (sessionCloseSupported && !harnessColdSessions.has(sessionId)) {
+    if (sessionCloseSupported && !harnessCold(sessionId)) {
       sendToHarness({
         jsonrpc: "2.0",
         id: nextOutboundId++,
@@ -2232,6 +2530,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       });
     }
     harnessColdSessions.delete(sessionId);
+    harnessOpen.delete(sessionId);
     appliedSettings.delete(sessionId);
     rehydratingSessions.delete(sessionId);
     const rehydrateTimer = rehydrateTimers.get(sessionId);
@@ -2240,7 +2539,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     rehydrateLoadIds.delete(sessionId);
     autonomousTurns.end(sessionId);
     localCommandEchoes.end(sessionId);
-    transcript.forget(sessionId);
     openToolCalls.delete(sessionId);
     generating.delete(sessionId);
     supersededEchoes.delete(sessionId);
@@ -2256,6 +2554,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       clearTimeout(reap);
       idleReapTimers.delete(sessionId);
     }
+    if (deps.unattended?.(sessionId) === true) transcript.release(sessionId);
   }
 
   function reapIdleSessionNow(sessionId: string): void {
@@ -2365,15 +2664,15 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
             mapping.method === "session/load" ||
             mapping.method === "session/resume";
           const result = (frame as { result?: unknown }).result;
-          if (cacheable && result !== undefined) {
+          if (
+            cacheable &&
+            result !== undefined &&
+            !(mapping.rehydrate && !transcript.metadataOf(sidForChannel).cached)
+          ) {
             transcript.cacheMetadata(sidForChannel, result);
           }
-          if (
-            mapping.method === "session/new" &&
-            sidFromResult &&
-            mapping.continuedFrom !== undefined
-          )
-            deps.continuedFrom.save(sidFromResult, mapping.continuedFrom);
+          if (cacheable && result !== undefined && !mapping.rehydrate)
+            harnessOpen.add(sidForChannel);
           if (
             mapping.method === "session/new" &&
             sidFromResult &&
@@ -2419,11 +2718,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
             mapping.attachSessionId,
             (frame as { error?: unknown }).error === undefined,
           );
-          if (mapping.rehydrate) {
-            finishHarnessRehydrate(mapping.attachSessionId, frame);
-          } else if (mapping.method === "session/load") {
-            bootstrap.onLoadResponse(mapping.attachSessionId, frame);
-          }
           if (
             (mapping.method === "session/load" ||
               mapping.method === "session/resume") &&
@@ -2438,6 +2732,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           ) {
             appliedSettings.delete(mapping.attachSessionId);
             syncSettings(mapping.attachSessionId);
+          }
+          if (mapping.rehydrate) {
+            finishHarnessRehydrate(mapping.attachSessionId, frame);
+          } else if (mapping.method === "session/load") {
+            bootstrap.onLoadResponse(mapping.attachSessionId, frame);
           }
         }
 
@@ -2472,10 +2771,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
             deps.log?.(
               `harness lost session ${sid}; the next prompt loads it back`,
             );
-            harnessColdSessions.add(sid);
+            markHarnessCold(sid);
           }
           const { turnEnded, promptId, turnId, runPrompt, steered } =
-            promptScheduler.onPromptResponse(sid, outboundId);
+            promptScheduler.onPromptResponse(sid, outboundId, {
+              deferNext: true,
+            });
           if (turnEnded) {
             openToolCalls.delete(sid);
             generating.delete(sid);
@@ -2522,6 +2823,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
               }),
             ),
           );
+          if (turnEnded) void transcript.settle(sid);
           if (chatFormFix !== null)
             deps.onChatFormFix?.(sid, chatFormFix.prompt);
           if (turnEnded && (runPrompt || isRunSession(sid))) {
@@ -2545,6 +2847,16 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
                       .filter(Boolean)
                       .join(": "),
             });
+          const promptWaitsForReload =
+            lost && promptScheduler.listing(sid).length > 0;
+          if (
+            turnEnded &&
+            (lost || error !== undefined) &&
+            !promptWaitsForReload &&
+            !interruptSteers.clientCancelled(sid)
+          )
+            markTurnFailed(sid);
+          if (turnEnded) promptScheduler.startNext(sid);
           maybeCloseIdleSession(sid);
         }
         lease.maybeRecycle();
@@ -2567,12 +2879,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       ) {
         return;
       }
-      const outcome = toolCallOutcomeIn(frame);
-      if (outcome?.accepted) deps.onResultAccepted?.(outcome.sessionId);
       if (!bootstrap.has(sessionId)) {
+        const outcome = toolCallOutcomeIn(frame);
         if (outcome?.artifactTouch) deps.onArtifactTouch(outcome.artifactTouch);
-        if (outcome?.subAgentSpawn)
-          deps.onSubAgentSpawn?.(outcome.subAgentSpawn);
         const activity = deps.onToolActivity && toolActivityIn(frame);
         if (activity) deps.onToolActivity?.(activity);
       }
@@ -2620,8 +2929,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           accumulateRunText(sessionId, text);
         const update = sessionUpdateKind(frame);
         const promptTurn = promptScheduler.activeTurnId(sessionId);
-        if (text !== null && promptTurn !== null)
-          chatFormChecks.text(promptTurn, text);
+        if (promptTurn !== null) {
+          if (text !== null)
+            chatFormChecks.text(promptTurn, text, agentMessageIdOf(frame));
+          else if (breaksTextPart(frame)) chatFormChecks.breakText(promptTurn);
+        }
         transcript.append(
           sessionId,
           logged,
@@ -2635,10 +2947,75 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     }
   }
 
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a prompt for a Session that is not Ready
+   * waits in the Session Controller and is handled again once the Session is
+   * Ready, so it always follows the history it was sent after. A prompt for a
+   * Session not in memory, closed and evicted or never opened here, starts its
+   * load: it never reaches the harness before the transcript holds the
+   * history, so the Replay Log never starts over with only the new turn. A
+   * load that fails refuses the prompt.
+   */
+  const heldPromptIds = new Set<string>();
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a chat resends a prompt it has no confirmation
+   * for, after a reload, with the same prompt id. A prompt id this runtime
+   * already holds, waiting, running, held for its Session's load, or waiting
+   * or started in the Session's log, is answered as a duplicate and never
+   * runs twice; one the log says was removed, refused or undelivered is new.
+   */
+  function promptAlreadyHere(sessionId: string, promptId: string): boolean {
+    if (heldPromptIds.has(`${sessionId}:${promptId}`)) return true;
+    if (promptScheduler.activeTurnId(sessionId) === promptId) return true;
+    if (queueStore.entries(sessionId).some((e) => e.promptId === promptId))
+      return true;
+    const state = promptStateIn(transcript.lines(sessionId).frames, promptId);
+    return state === "waiting" || state === "started";
+  }
+
+  function holdPromptUntilReady(
+    channel: ClientChannel,
+    id: JsonRpcId,
+    sessionId: string,
+    data: string,
+  ): void {
+    engage(channel, sessionId);
+    const promptId = platformString(parseFrame(data), "promptId");
+    const held = promptId === null ? null : `${sessionId}:${promptId}`;
+    if (held !== null) heldPromptIds.add(held);
+    controller.whenReady(
+      sessionId,
+      () => {
+        if (held !== null) heldPromptIds.delete(held);
+        handleClientMessage(channel, data);
+      },
+      (message) => {
+        if (held !== null) heldPromptIds.delete(held);
+        sendToChannel(
+          channel,
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            error: { code: -32000, message },
+          }),
+        );
+      },
+    );
+    if (controller.stateOf(sessionId) !== "unknown") return;
+    bootstrap.fill(sessionId, () => {});
+  }
+
   function handleClientMessage(channel: ClientChannel, data: string): void {
     const frame = parseFrame(data);
     if (!frame) {
       deps.log?.(`dropping non-JSON client message: ${data}`);
+      return;
+    }
+    if (!engagedSessions.has(channel)) {
+      deps.log?.(
+        "dropping a client frame that came after the runtime let its connection go",
+      );
       return;
     }
 
@@ -2680,6 +3057,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           ? promptScheduler.remove(paramsSid, parsed.data.promptId)
           : null;
         if (removed !== null) {
+          recordQueue(paramsSid, removed.promptId, "removed");
           outboundIdToClient.delete(removed.outboundId);
           if (removed.originalId !== null)
             sendToChannel(
@@ -2693,6 +3071,50 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         }
         answerQueueEdit(channel, frame.id, removed !== null);
         return;
+      }
+
+      const sentPromptId =
+        method === "session/prompt" ? platformString(frame, "promptId") : null;
+      if (
+        paramsSid &&
+        sentPromptId !== null &&
+        promptAlreadyHere(paramsSid, sentPromptId)
+      ) {
+        deps.log?.(
+          `ignored a prompt sent again for ${paramsSid}: ${sentPromptId} is already here`,
+        );
+        sendToChannel(
+          channel,
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: frame.id,
+            result: { _meta: { platform: { duplicate: true } } },
+          }),
+        );
+        return;
+      }
+
+      if (
+        (method === "session/prompt" || method === STEER_METHOD) &&
+        paramsSid &&
+        !orphanedHarnessLoads.has(paramsSid)
+      ) {
+        const effects = controller.meet(paramsSid, "prompt");
+        if (effects.includes("refuse")) {
+          sendToChannel(
+            channel,
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: frame.id,
+              error: { code: -32000, message: "the session was deleted" },
+            }),
+          );
+          return;
+        }
+        if (effects.includes("holdUntilReady")) {
+          holdPromptUntilReady(channel, frame.id, paramsSid, data);
+          return;
+        }
       }
 
       if (method === STEER_METHOD) {
@@ -2814,6 +3236,37 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         return;
       }
 
+      if (method === "platform/reloadHistory" && paramsSid) {
+        if (
+          promptScheduler.hasWork(paramsSid) ||
+          bootstrap.has(paramsSid) ||
+          pendingRequests.hasFor(paramsSid) ||
+          harnessActivity.isBusy(paramsSid) ||
+          deps.backgroundWork.hasWork(paramsSid)
+        ) {
+          sendToChannel(
+            channel,
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: frame.id,
+              error: {
+                code: -32000,
+                message:
+                  "the Session is busy; reload its history once its work ends",
+              },
+            }),
+          );
+          return;
+        }
+        tearDownSession(paramsSid);
+        transcript.discard(paramsSid);
+        sendToChannel(
+          channel,
+          JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: {} }),
+        );
+        return;
+      }
+
       if (method === "platform/deleteSession" && paramsSid) {
         retireSession(paramsSid);
         sendToChannel(
@@ -2845,14 +3298,20 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       if (method === "session/load" && paramsSid) {
         const replayBefore = platformString(frame, "replayBefore");
         const loadToken = platformString(frame, "loadToken") ?? undefined;
+        if (platformOf(frame)?.ownEchoes === true)
+          transcript.wantOwnEchoes(channel);
         if (replayBefore !== null) {
           bootstrap.requestPage(channel, frame.id, paramsSid, replayBefore, {
             loadToken,
           });
         } else {
+          const since = platformLineAddressSchema.safeParse(
+            platformOf(frame)?.since,
+          );
           bootstrap.requestLoad(channel, frame.id, paramsSid, {
             tail: platformOf(frame)?.tail === true,
             loadToken,
+            ...(since.success && { since: since.data }),
           });
         }
         return;
@@ -2903,23 +3362,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       const promptSessionId = method === "session/prompt" ? paramsSid : null;
       if (promptSessionId !== null) deps.onPrompt?.();
 
-      const continuedFrom =
-        method === "session/new" ? extractContinuedFrom(frame) : undefined;
-      if (continuedFrom === null) {
-        sendToChannel(
-          channel,
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: frame.id,
-            error: {
-              code: -32602,
-              message:
-                "the sub-agent's prompt or result is too large to continue from",
-            },
-          }),
-        );
-        return;
-      }
       const platformMeta =
         method === "session/new" ? newSessionMeta(frame) : null;
       const promptId =
@@ -2948,7 +3390,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         method,
         promptSessionId,
         platformMeta,
-        ...(continuedFrom !== undefined && { continuedFrom }),
         ...(settingSessionId !== null && { settingSessionId }),
       });
 
@@ -2969,6 +3410,20 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           (frame as { params?: unknown }).params,
           "sender",
         );
+        const editable = surface === "ui";
+        const steerable = surface === "ui" || surface === MESSAGE_SURFACE;
+        const unattended =
+          nonViewerChannels.has(channel) &&
+          (isMachineSession(promptSessionId) ||
+            surface === SCHEDULE_SURFACE ||
+            surface === MESSAGE_SURFACE);
+        recordQueue(promptSessionId, promptId, "queued", {
+          prompt: typedPrompt,
+          editable,
+          steerable,
+          unattended,
+          ...(sender !== null && { sender }),
+        });
         const fate = submitPrompt(rewritten, {
           sessionId: promptSessionId,
           channel,
@@ -2979,23 +3434,24 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           source: frame,
           typed: typedPrompt,
           blocks: queueableBlocks(typedPrompt),
-          editable: surface === "ui",
-          steerable: surface === "ui" || surface === MESSAGE_SURFACE,
-          unattended:
-            nonViewerChannels.has(channel) &&
-            (isMachineSession(promptSessionId) ||
-              surface === SCHEDULE_SURFACE ||
-              surface === MESSAGE_SURFACE),
+          editable,
+          steerable,
+          unattended,
+          origin: deps.originOf?.(channel),
+          boundTo: leaseToken,
           ...(sender !== null && { sender }),
         });
-        if (fate === "refused") return;
+        if (fate === "refused") {
+          recordQueue(promptSessionId, promptId, "removed");
+          return;
+        }
         if (
           retryOf !== null &&
           deps.undeliveredPrompts.forget(promptSessionId, retryOf)
         )
           supersedeEcho(promptSessionId, retryOf);
         if (
-          harnessColdSessions.has(promptSessionId) &&
+          harnessCold(promptSessionId) &&
           !rehydratingSessions.has(promptSessionId)
         ) {
           startHarnessRehydrate(promptSessionId);
@@ -3027,7 +3483,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         });
         if (
           fate === "queued" &&
-          harnessColdSessions.has(settingSessionId) &&
+          harnessCold(settingSessionId) &&
           !rehydratingSessions.has(settingSessionId)
         )
           startHarnessRehydrate(settingSessionId);
@@ -3098,16 +3554,10 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       return promptScheduler.hasWork(sessionId);
     },
 
+    markTurnFailed,
+
     isSessionRunning(sessionId) {
       return sessionIsRunning(sessionId);
-    },
-
-    toolCallsOpen(sessionId) {
-      return (openToolCalls.get(sessionId)?.size ?? 0) > 0;
-    },
-
-    harnessBusy(sessionId) {
-      return harnessActivity.isBusy(sessionId);
     },
 
     sessionFrames(sessionId) {
@@ -3116,11 +3566,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
 
     resetSession(sessionId) {
       tearDownSession(sessionId);
+      transcript.forget(sessionId);
       deps.log?.(`reset session ${sessionId}`);
     },
 
     markSessionCold(sessionId) {
-      harnessColdSessions.add(sessionId);
+      markHarnessCold(sessionId);
       appliedSettings.delete(sessionId);
     },
 
@@ -3129,9 +3580,22 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     },
 
     releaseSession(sessionId) {
+      releaseQueued(sessionId);
       tearDownSession(sessionId);
       for (const sessions of engagedSessions.values())
         sessions.delete(sessionId);
+    },
+
+    engagedChannelsFor,
+
+    resumeQueue,
+
+    holdsSession(sessionId) {
+      return (
+        hasEngagedChannel(sessionId) ||
+        harnessOpen.has(sessionId) ||
+        promptScheduler.hasWork(sessionId)
+      );
     },
 
     holdsSessions() {
@@ -3141,7 +3605,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         runtimeBusy() ||
         waitingAttaches > 0 ||
         outboundIdToClient.size > 0 ||
-        (sessionCloseSupported && transcript.sessionCount() > 0)
+        (sessionCloseSupported && harnessOpen.size > 0)
       );
     },
 
@@ -3175,15 +3639,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       lease.shutdown();
     },
   };
-}
-
-function extractContinuedFrom(
-  frame: unknown,
-): PlatformContinuedFrom | null | undefined {
-  const raw = platformOf(frame)?.continuedFrom;
-  if (raw === undefined) return undefined;
-  const parsed = platformContinuedFromSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
 }
 
 function extractPlatformMeta(frame: unknown): PlatformSessionMeta | null {
@@ -3527,6 +3982,38 @@ function extractAgentTextChunk(frame: unknown): string | null {
   const content = update.content;
   if (!isNonNullObject(content) || content.type !== "text") return null;
   return typeof content.text === "string" ? content.text : null;
+}
+
+function agentMessageIdOf(frame: unknown): string | undefined {
+  const messageId = sessionUpdateOf(frame)?.messageId;
+  return typeof messageId === "string" && messageId !== ""
+    ? messageId
+    : undefined;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: an update the chat shows between two texts of a
+ * reply — a tool call, a thought, an image — ends the text part before it, and
+ * the chat renders each text part on its own.
+ */
+function breaksTextPart(frame: unknown): boolean {
+  const update = sessionUpdateOf(frame);
+  const content = isNonNullObject(update?.content) ? update.content : null;
+  switch (update?.sessionUpdate) {
+    case "tool_call":
+      return true;
+    case "agent_thought_chunk":
+      return (
+        content?.type === "image" ||
+        (content?.type === "text" &&
+          typeof content.text === "string" &&
+          content.text !== "")
+      );
+    case "agent_message_chunk":
+      return content?.type === "image";
+    default:
+      return false;
+  }
 }
 
 function extractParamsSessionId(frame: unknown): string | null {

@@ -47,6 +47,22 @@ export function listAgentIdsByOwner(db: Db, pseudo: SubPseudonymizer) {
   };
 }
 
+export function ownsRegisteredAgent(db: Db, pseudo: SubPseudonymizer) {
+  return async (agentId: string, rawSub: string): Promise<boolean> => {
+    const rows = await db
+      .select({ id: agents.id })
+      .from(agents)
+      .where(
+        and(
+          eq(agents.id, agentId),
+          eq(agents.ownerSub, pseudo.hashSub(rawSub)),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  };
+}
+
 export function listLiveAgentIds(db: Db) {
   return async (): Promise<string[]> => {
     const rows = await db
@@ -69,22 +85,6 @@ export function recordAgentStarterKit(db: Db, pseudo: SubPseudonymizer) {
       .onConflictDoUpdate({
         target: agents.id,
         set: { starterKit: row.starterKit },
-      });
-  };
-}
-
-export function recordAgentSpawnedBy(db: Db, pseudo: SubPseudonymizer) {
-  return async (row: AgentRegistryRow & { spawnedByAgentId: string }) => {
-    await db
-      .insert(agents)
-      .values({
-        id: row.id,
-        ownerSub: pseudo.hashSub(row.ownerSub),
-        spawnedByAgentId: row.spawnedByAgentId,
-      })
-      .onConflictDoUpdate({
-        target: agents.id,
-        set: { spawnedByAgentId: row.spawnedByAgentId },
       });
   };
 }

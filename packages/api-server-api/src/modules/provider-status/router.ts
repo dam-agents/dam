@@ -1,6 +1,8 @@
 import { t } from "../../trpc.js";
-import { readAgentProcedure } from "../../auth-procedures.js";
+import { onAgents } from "../../access-procedures.js";
 
 export const providerStatusRouter = t.router({
-  list: readAgentProcedure.query(({ ctx }) => ctx.providerStatus.view()),
+  list: onAgents({ permission: "platform:read" }).query(({ ctx }) =>
+    ctx.providerStatus.view(),
+  ),
 });

@@ -5,7 +5,7 @@ import type { ComponentProps } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip } from "@/components/ui/tooltip";
 
-import { editorsTooltip } from "../lib/agent-editors.js";
+import { editorsOf, editorsTooltip } from "../lib/agent-editors.js";
 
 export function SharedBadge(props: ComponentProps<typeof Badge>) {
   return (
@@ -28,7 +28,7 @@ export function SharedBadge(props: ComponentProps<typeof Badge>) {
  * on the agent.
  */
 export function SharedAgentBadge({ access }: { access: AgentAccess }) {
-  const tooltip = editorsTooltip(access.editors);
+  const tooltip = editorsTooltip(editorsOf(access));
   return (
     <Tooltip
       side="bottom"

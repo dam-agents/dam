@@ -20,6 +20,22 @@ export function sessionEnvVarsOf(
 }
 
 /**
+ * UNIT_BOUNDARY_DESCRIPTION: the one list a command reads to find its
+ * Session. agent-runtime sets PLATFORM_SESSION_ENV_VARS on every harness
+ * process it starts, so each command a harness runs, such as `dam`, inherits
+ * the names of every Session variable, comma-separated, in the order
+ * sessionEnvVarsOf gives them. The value is only a pointer to where work
+ * lands: an agent can set or forge it, so nothing reads it to decide access.
+ */
+export const SESSION_ENV_VARS_LIST_VAR = "PLATFORM_SESSION_ENV_VARS";
+
+export function sessionEnvVarsEnv(
+  sessionEnvVars: readonly string[],
+): Record<string, string> {
+  return { [SESSION_ENV_VARS_LIST_VAR]: sessionEnvVars.join(",") };
+}
+
+/**
  * UNIT_BOUNDARY_DESCRIPTION: the git commands that record work on a branch.
  * A command that only reads, such as status or log, links nothing, and
  * neither does checkout: switching to a branch is not working on it. Nor

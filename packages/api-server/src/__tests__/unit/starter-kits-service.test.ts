@@ -94,6 +94,7 @@ function fakeAgent(id: string, extra: Partial<Agent> = {}): Agent {
     state: "starting",
     effectiveHibernationTimeoutMin: 30,
     stopRequested: false,
+    disabled: false,
     overBudget: false,
     podRestarts: 0,
     contributionFailures: [],
@@ -101,6 +102,7 @@ function fakeAgent(id: string, extra: Partial<Agent> = {}): Agent {
     workspaceFailures: [],
     features: { liveUpdates: false },
     channels: [],
+    restricted: false,
     ...extra,
   };
 }
@@ -278,6 +280,7 @@ function makeHarness(
     kitClaim: { claim: async () => true, release: async () => {} },
     kitSeed: NO_KIT_SEED,
     linkedKits,
+    featured: [],
     sessionPair: async () => undefined,
     runtimeMutator: {
       async bump(agentId, events) {
@@ -381,6 +384,91 @@ describe("starter kits: apply", () => {
     ]);
     expect(calls.woken).toEqual(["agent-1"]);
     expect(calls.deleted).toEqual([]);
+  });
+
+  // TEST_SCENARIO: a kit's page carries the digest of the resolution it showed, and the apply that names it sets up that same resolution.
+  it("applies the resolution its apply names by digest", async () => {
+    const { service, calls } = makeHarness(LOADED);
+    const shown = await service.get("platform", "code-reviewer");
+    expect(shown?.reviewedDigest).toMatch(/^[0-9a-f]{64}$/);
+
+    await service.apply({ ...APPLY, reviewedDigest: shown!.reviewedDigest! });
+
+    expect(calls.created).toHaveLength(1);
+  });
+
+  // TEST_SCENARIO: a catalog refresh re-resolves a kit's external seed at an unchanged kit commit. An apply that names the resolution a person reviewed is refused, and creates no agent.
+  it("refuses an apply whose kit changed after it was reviewed", async () => {
+    const row: LoadedKit = {
+      ...LOADED,
+      kit: kit({
+        seed: {
+          url: "https://github.com/acme/code-guardian",
+          ref: "v1.4.0",
+          commit: "a".repeat(40),
+          into: "work",
+        },
+      }),
+    };
+    const { service, calls } = makeHarness(row);
+    const shown = await service.get("platform", "code-reviewer");
+    row.kit = {
+      ...row.kit,
+      seed: { ...row.kit.seed!, commit: "b".repeat(40) },
+    };
+
+    await expect(
+      service.apply({ ...APPLY, reviewedDigest: shown!.reviewedDigest! }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(calls.created).toEqual([]);
+  });
+
+  // TEST_SCENARIO: a kit's catalog row can move to a new version with its seed held fixed; an apply that names the resolution a person reviewed is refused then too, so the digest is not the seed commit alone.
+  it("refuses an apply whose kit version moved after it was reviewed", async () => {
+    const row: LoadedKit = { ...LOADED };
+    const { service, calls } = makeHarness(row);
+    const shown = await service.get("platform", "code-reviewer");
+    row.version = "def456";
+
+    await expect(
+      service.apply({ ...APPLY, reviewedDigest: shown!.reviewedDigest! }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(calls.created).toEqual([]);
+  });
+
+  // TEST_SCENARIO: a kit read from a link pins its own commit, and its external seed re-resolves at that commit; an apply whose seed moved since the page was read is refused.
+  it("refuses a linked kit whose seed moved after it was reviewed", async () => {
+    const linked = (seedCommit: string): LinkedKit => ({
+      catalog: "link",
+      version: "c".repeat(40),
+      source: "link",
+      kit: kit({
+        seed: {
+          url: "https://github.com/acme/code-guardian",
+          ref: "main",
+          commit: seedCommit,
+          into: "work",
+        },
+      }),
+      skillsInKit: [],
+      link: { url: "https://github.com/acme/shared-kit" },
+    });
+    const reads = [linked("a".repeat(40)), linked("b".repeat(40))];
+    const { service, calls } = makeHarness(null, null, [], {
+      read: async () => reads.shift()!,
+    });
+    const url = "https://github.com/acme/shared-kit";
+    const shown = await service.inspect(url);
+
+    await expect(
+      service.apply({
+        ...APPLY,
+        catalog: "link",
+        link: { url, commit: shown.version },
+        reviewedDigest: shown.reviewedDigest!,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(calls.created).toEqual([]);
   });
 
   it("records the applied kit as usage activity", async () => {
@@ -751,6 +839,7 @@ describe("starter kits: apply", () => {
       kitClaim: { claim: async () => true, release: async () => {} },
       kitSeed: NO_KIT_SEED,
       linkedKits: NO_LINKS,
+      featured: [],
       sessionPair: async () => undefined,
       runtimeMutator: {
         bump: async () => 1,
@@ -879,6 +968,7 @@ describe("starter kits: apply", () => {
       kitClaim: { claim: async () => true, release: async () => {} },
       kitSeed: NO_KIT_SEED,
       linkedKits: NO_LINKS,
+      featured: [],
       sessionPair: async () => undefined,
       runtimeMutator: {
         bump: async () => 1,
@@ -990,6 +1080,7 @@ describe("starter kits: onboarding turn", () => {
       kitClaim: { claim: async () => true, release: async () => {} },
       kitSeed: NO_KIT_SEED,
       linkedKits: NO_LINKS,
+      featured: [],
       sessionPair: async () => undefined,
       runtimeMutator: {
         bump: async () => {
@@ -1262,6 +1353,19 @@ describe("starter kits: egress preset", () => {
     const plain = makeHarness(LOADED);
     await plain.service.apply(APPLY);
     expect(plain.calls.created[0]).not.toHaveProperty("egressPreset");
+  });
+
+  // TEST_SCENARIO: a kit that needs full web access cannot make a Restricted Agent. The apply is refused and no agent is created, while a kit with narrower access carries the mark to the create.
+  it("refuses a restricted agent from a kit with full web access", async () => {
+    const open = makeHarness({ ...LOADED, kit: kit({ egressPreset: "all" }) });
+    await expect(
+      open.service.apply({ ...APPLY, restricted: true }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(open.calls.created).toHaveLength(0);
+
+    const narrow = makeHarness(LOADED);
+    await narrow.service.apply({ ...APPLY, restricted: true });
+    expect(narrow.calls.created[0]).toMatchObject({ restricted: true });
   });
 
   // TEST_SCENARIO: the kit's own egress rules land on the agent it just created, so the first session already runs under them.

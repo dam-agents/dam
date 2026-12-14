@@ -185,6 +185,77 @@ describe("rewriteCutOf", () => {
   });
 });
 
+describe("rewriteCutOf: a stopped turn", () => {
+  /**
+   * TEST_SCENARIO: A turn stopped before the agent wrote anything leaves the
+   * message and the harness's own note of the stop as one batch. The log
+   * echoed only the message, under the sender's prompt id. Rewinding to it
+   * must cut right before that batch, after the reply above it (#7328).
+   */
+  it("cuts before a message whose batch ends in the harness's stop note", () => {
+    const history = [
+      user("u1", "hi"),
+      agent("msg_a", "hello"),
+      user("u2", "name three rivers"),
+      user("u3", "[Request interrupted by user]"),
+    ];
+    const log = [
+      echo("p1", "hi"),
+      agent("msg_a", "hello"),
+      echo("p2", "name three rivers"),
+    ];
+
+    expect(rewriteCutOf(history, log, "p2")).toEqual({
+      kind: "after",
+      entry: "msg_a",
+      batch: "u2",
+    });
+  });
+
+  /**
+   * TEST_SCENARIO: The same text was sent twice and the newer one stopped
+   * before any reply. Matching by the text the batch begins with still picks
+   * each message by its place from the newest.
+   */
+  it("tells a repeated message apart from the stopped one", () => {
+    const history = [
+      user("u1", "again"),
+      agent("msg_a", "one"),
+      user("u2", "again"),
+      user("u3", "[Request interrupted by user]"),
+    ];
+    const log = [
+      echo("p1", "again"),
+      agent("msg_a", "one"),
+      echo("p2", "again"),
+    ];
+
+    expect(rewriteCutOf(history, log, "p2")).toEqual({
+      kind: "after",
+      entry: "msg_a",
+      batch: "u2",
+    });
+    expect(rewriteCutOf(history, log, "p1")).toEqual({ kind: "start" });
+  });
+
+  /**
+   * TEST_SCENARIO: A message the harness never recorded — stopped before its
+   * turn began — must not be taken for an older message whose text merely
+   * begins with the same words; cutting there would drop the conversation
+   * after it. The rewrite is refused instead.
+   */
+  it("does not take an older message that begins with the same words", () => {
+    const history = [user("u1", "ok, deploy it"), agent("msg_a", "Deployed.")];
+    const log = [
+      echo("p1", "ok, deploy it"),
+      agent("msg_a", "Deployed."),
+      echo("p2", "ok"),
+    ];
+
+    expect(rewriteCutOf(history, log, "p2")).toEqual({ kind: "missing" });
+  });
+});
+
 describe("withOriginalTimes", () => {
   /**
    * TEST_SCENARIO: The harness writes the copy's last entry with the time of

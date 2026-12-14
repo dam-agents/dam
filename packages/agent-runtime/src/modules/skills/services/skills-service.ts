@@ -5,14 +5,18 @@ import type {
 } from "agent-runtime-api";
 import { err, ok } from "agent-runtime-api";
 import { subPathEscapes } from "agent-runtime-api/skill-tree";
-import { makeSkillName, type SkillName } from "../domain/skill-name.js";
+import { branchTimestamp } from "../domain/branch-timestamp.js";
+import {
+  makeSkillName,
+  makeSkillSlug,
+  type SkillName,
+} from "../domain/skill-name.js";
 import { makeSkillPaths, type SkillPath } from "../domain/skill-path.js";
 import type { GitHubRestClient } from "../infrastructure/github-rest-client.js";
 import { detectGithubOwnerRepo } from "../infrastructure/github-rest-client.js";
 import type { GitProtocolClient } from "../../git/protocol-client.js";
 import type { LocalSkillRepository } from "../infrastructure/local-skill-repository.js";
 import { runInstall } from "./install.js";
-import { runPublish } from "./publish.js";
 import { runScan } from "./scan.js";
 import { runWriteLocal } from "./write-local.js";
 
@@ -118,7 +122,31 @@ export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
     async publish(input) {
       const name = makeSkillName(input.name);
       if (!name.ok) return name;
-      return runPublish(deps, name.value, deps.skillPaths, input);
+      const filesRes = await deps.repo.readLocal(name.value, deps.skillPaths);
+      if (!filesRes.ok) return filesRes;
+      const baseDir =
+        input.path && input.path.length > 0 ? input.path : "skills";
+      const slug = makeSkillSlug(name.value);
+      const refName = slug.ok ? slug.value : "skill";
+      return deps.github.publishFiles(
+        { owner: input.owner, repo: input.repo },
+        {
+          files: filesRes.value.files.map((f) => ({
+            path: `${baseDir}/${name.value}/${f.relPath}`,
+            content: f.content,
+            base64: f.base64,
+          })),
+          message: `Add ${name.value} skill`,
+          author: {
+            name: "Platform",
+            email: "platform-publish@users.noreply.github.com",
+          },
+          branch: () =>
+            `platform/publish-${refName}-${branchTimestamp(deps.now())}`,
+          title: input.title,
+          body: input.body,
+        },
+      );
     },
   };
 }

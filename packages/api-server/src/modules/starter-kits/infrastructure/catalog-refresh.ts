@@ -3,7 +3,6 @@ import * as path from "node:path";
 import type {
   ResolvedSkill,
   ResolvedStarterKit,
-  StarterKit,
   StarterKitCatalogEntry,
 } from "api-server-api";
 import { starterKitCatalogSchema, starterKitSchema } from "api-server-api";
@@ -40,13 +39,6 @@ export interface CatalogRefreshDeps {
     subPath: string,
   ) => Promise<ResolvedSkill[]>;
   sourceForEntry: (gitUrl: string, ref: string) => CatalogSource;
-  avatar: {
-    maxBytes: number;
-    store: (
-      bytes: Buffer,
-      ownerSub: string,
-    ) => Promise<{ avatar: `image:${string}` } | { error: string }>;
-  };
 }
 
 export interface CatalogRefresh {
@@ -61,7 +53,7 @@ export interface KitFailure {
 export type KitResolverDeps = Pick<
   CatalogRefreshDeps,
   "refs" | "appVersion" | "scanSkills" | "sourceForEntry"
-> & { avatar?: CatalogRefreshDeps["avatar"] };
+>;
 
 export type KitResolution = Omit<ResolvedKitRow, "publisher">;
 
@@ -93,41 +85,8 @@ function unseen(reason: string): KitFailure {
  * A repository the host will not show (`unseen`: missing, renamed or private)
  * is held by the refresh like an unreachable one, so a rename never prunes a
  * catalog, while a Linked Kit tells the user to check the link.
- * Without an avatar store a kit's avatar image is dropped and the kit keeps
- * the default one.
  */
 export function createKitResolver(deps: KitResolverDeps): KitResolver {
-  async function resolveAvatar(
-    named: NamedCatalog,
-    entry: StarterKitCatalogEntry,
-    source: CatalogSource,
-    kit: StarterKit,
-  ): Promise<ResolvedStarterKit["avatar"]> {
-    if (typeof kit.avatar !== "object") return kit.avatar;
-    if (!deps.avatar) return undefined;
-    const store = deps.avatar;
-    const avatarPath = kit.avatar.path;
-    const fail = (reason: string) => {
-      getLogger().warn(
-        { catalog: named.name, id: kit.id, path: avatarPath, reason },
-        "starter kits: the kit's avatar image is not usable; the kit keeps the default avatar",
-      );
-      return undefined;
-    };
-    if (relPathEscapes(avatarPath)) return fail("path escapes the kit");
-    try {
-      const bytes = await source.readBytes(
-        path.posix.join(entry.path, avatarPath),
-        store.maxBytes,
-      );
-      if (bytes === null) return fail("file not found");
-      const stored = await store.store(bytes, `kit:${named.name}/${kit.id}`);
-      return "error" in stored ? fail(stored.error) : stored.avatar;
-    } catch (err) {
-      return fail(err instanceof Error ? err.message : String(err));
-    }
-  }
-
   async function resolveEntry(
     named: NamedCatalog,
     entry: StarterKitCatalogEntry,
@@ -283,9 +242,7 @@ export function createKitResolver(deps: KitResolverDeps): KitResolver {
         "the kit's seed says `self`, but the kit was not read from a repository",
       );
     }
-    const { seed, avatar: _declared, ...rest } = kit;
-    const avatar = await resolveAvatar(named, entry, source, kit);
-    const withoutSeed = { ...rest, ...(avatar ? { avatar } : {}) };
+    const { seed, ...withoutSeed } = kit;
     const pinnedKit: ResolvedStarterKit =
       seed && seedUrl
         ? {

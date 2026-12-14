@@ -25,6 +25,7 @@ export function createRevokeClient(): RevokeClient {
       try {
         res = await fetch(revocationEndpoint, {
           method: "POST",
+          redirect: "error",
           headers: {
             "Content-Type": "application/x-www-form-urlencoded",
             Accept: "application/json",

@@ -21,8 +21,49 @@ export function environmentStateLabel(state: string): string {
   return "Not running";
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the row, the Share dialog and the delete-after control call an Environment with no expiry: kept, until someone deletes it.
-export const KEPT = "Kept until deleted";
+// UNIT_BOUNDARY_DESCRIPTION: what an App's card says of its lifetime: Published for one with no expiry, else a Preview with the time it has left in words, marked soon under a day.
+export function appLifetime(
+  expiresAt: string | null,
+  now: number = Date.now(),
+): { state: "Published" } | { state: "Preview"; left: string; soon: boolean } {
+  if (expiresAt === null) return { state: "Published" };
+  const ms = Math.max(new Date(expiresAt).getTime() - now, 0);
+  const [unit, unitMs] =
+    LIFETIME_UNITS.find(([, size]) => ms >= size) ?? MINUTE;
+  const n = Math.max(Math.ceil(ms / unitMs), 1);
+  return {
+    state: "Preview",
+    left: `Expires in ${n} ${unit}${n === 1 ? "" : "s"}`,
+    soon: ms < DAY_MS,
+  };
+}
+
+const DAY_MS = 86_400_000;
+const LIFETIME_UNITS: ReadonlyArray<readonly [string, number]> = [
+  ["day", DAY_MS],
+  ["hour", 3_600_000],
+];
+const MINUTE = ["minute", 60_000] as const;
+
+// UNIT_BOUNDARY_DESCRIPTION: what an App's card says of who may open it besides the owner and the agent's editors: Private for nobody, else the people and agents added to it or to every App of its agent, counted.
+export function appAudience(environment: {
+  members: readonly string[];
+  memberAgents: readonly unknown[];
+  agentMemberCount: number;
+}): { shared: boolean; label: string } {
+  const people = environment.members.length + environment.agentMemberCount;
+  const agents = environment.memberAgents.length;
+  const parts = [
+    people > 0 && `${people} ${people === 1 ? "person" : "people"}`,
+    agents > 0 && `${agents} ${agents === 1 ? "agent" : "agents"}`,
+  ].filter((part): part is string => Boolean(part));
+  return parts.length === 0
+    ? { shared: false, label: "Private" }
+    : { shared: true, label: parts.join(", ") };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what the row's Published marker and the delete-after control say of an Environment with no expiry.
+export const KEPT = "Published — kept until deleted";
 
 // UNIT_BOUNDARY_DESCRIPTION: what the row and the Share dialog call an Environment that never sleeps: kept awake, holding its memory on the owner's runner.
 export const KEPT_AWAKE = "Kept awake — it never sleeps";

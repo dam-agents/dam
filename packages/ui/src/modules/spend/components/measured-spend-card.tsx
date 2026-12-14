@@ -9,7 +9,7 @@ import { unitTotals } from "../lib/measured-spend.js";
 import { measuredRange } from "../lib/range-label.js";
 import type { DayRange } from "../lib/utc-day.js";
 import { AnimatedUsd } from "./animated-usd.js";
-import { MeasuredDayChart } from "./measured-day-chart.js";
+import { MeasuredDayChart } from "./spend-by-day-chart.js";
 import { SpendRangeLine, SpendSideLines } from "./spend-total-lines.js";
 
 interface Props {

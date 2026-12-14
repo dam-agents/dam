@@ -1,6 +1,6 @@
 import type { EventOutcomeHandler } from "./hello-handler.js";
 
-// UNIT_BOUNDARY_DESCRIPTION: Holds the handlers that react to an event report, several per event kind, and hands out one handler that runs them all. It is its own module because the fan-out must isolate its handlers: the reactions to one report are unrelated to each other, the event report is already claimed by the time they run, and a throwing reaction would otherwise take the rest of them down with it — a failed workspace mutation would stop failing its Invocation because the hint handler beside it raised.
+// UNIT_BOUNDARY_DESCRIPTION: Holds the handlers that react to an event report, several per event kind, and hands out one handler that runs them all. It is its own module because the fan-out must isolate its handlers: the reactions to one report are unrelated to each other, the event report is already claimed by the time they run, and a throwing reaction would otherwise take the rest of them down with it.
 
 export interface EventOutcomeRegistry {
   add: (kind: string, handler: EventOutcomeHandler) => void;

@@ -1,8 +1,11 @@
 import { Command } from "commander";
-import type { CompatService, ConfigService } from "../../cli/index.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { printable } from "../../shared/printable.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import {
   kitNeeds,
@@ -11,18 +14,13 @@ import {
   type KitNeed,
   type KitSeed,
 } from "../domain/kit-plan.js";
-import { kitRefOf, shortKitVersion } from "../domain/kit-ref.js";
-import type { KitService } from "../services/kit-service.js";
+import { shortKitVersion } from "../domain/kit-ref.js";
 import { resolveKitOrExit } from "./resolve-kit.js";
 
 export const KIT_REF_HELP =
   "Kit Ref — a kit id from `dam kit list`, `<catalog>/<id>` when two catalogs share it, or a GitHub repository URL";
 
-export function buildShowCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createKitService: (host: string) => KitService;
-}): Command {
+export function buildShowCommand(deps: TrpcCommandDeps): Command {
   return new Command("show")
     .description(
       "Show what a starter kit sets up and what it needs from you, each with the `dam` command that sets it up",
@@ -47,11 +45,11 @@ export function buildShowCommand(deps: {
     )
     .action(async (ref: string, opts: { server?: string; json?: boolean }) => {
       const host = await resolveActiveHost(deps, opts.server);
-      const svc = deps.createKitService(host);
-      const { kit, catalogKits } = await resolveKitOrExit(svc, ref, host);
+      const trpc = deps.buildTrpc(host);
+      const { kit, ref: kitRef } = await resolveKitOrExit(trpc, ref, host);
       const [templates, owned] = await Promise.all([
-        svc.connectionTemplates(),
-        svc.connections(),
+        trpcCall(() => trpc.connections.listTemplates.query()),
+        trpcCall(() => trpc.connections.list.query()),
       ]);
       const seeds = kitSeeds(kit);
       const needs = kitNeeds(
@@ -59,7 +57,6 @@ export function buildShowCommand(deps: {
         templateIndex(templates.ok ? templates.value : []),
         owned.ok ? owned.value : [],
       );
-      const kitRef = kitRefOf(kit, catalogKits);
 
       if (opts.json) {
         return writeStdoutAndExit(

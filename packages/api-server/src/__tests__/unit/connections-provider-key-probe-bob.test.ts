@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { BOB_HOST } from "api-server-api";
 
+import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
+import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
 import { createProviderKeyProbe } from "../../modules/connections/infrastructure/provider-key-probe.js";
 
 /**
@@ -18,7 +20,12 @@ const BOB_INVALID_KEY = JSON.stringify({
 
 function stubFetch(res: (url: string) => Response) {
   const calls: { url: string; headers: Record<string, string> }[] = [];
-  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+  configureOutboundTargets({
+    allowPrivateTargets: false,
+    resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+  });
+  configureOutboundTransport(async (target, init) => {
+    const url = String(target);
     calls.push({ url, headers: init?.headers as Record<string, string> });
     return res(url);
   });
@@ -27,7 +34,8 @@ function stubFetch(res: (url: string) => Response) {
 
 describe("provider key probe for Bob", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    configureOutboundTransport();
+    configureOutboundTargets({ allowPrivateTargets: false });
   });
 
   const probe = (templateId: string, key = "bob-key") =>

@@ -13,7 +13,6 @@ import {
 } from "../../../infrastructure/session-metadata-store.js";
 import type { UndeliveredPromptStore } from "../../../infrastructure/undelivered-prompt-store.js";
 import { createActiveTurnStore } from "../../../infrastructure/active-turn-store.js";
-import { createContinuedFromStore } from "../../../infrastructure/continued-from-store.js";
 import { createBackgroundWorkRegistry } from "../../background-work-registry.js";
 import type { PlatformUndeliveredPrompt } from "api-server-api";
 
@@ -49,7 +48,10 @@ export interface Harness {
   killed(): boolean;
 }
 
-export function createHarness(): { harness: Harness; process: AgentProcess } {
+export function createHarness(opts?: { answersLoads?: boolean }): {
+  harness: Harness;
+  process: AgentProcess;
+} {
   const lineHandlers: ((line: string) => void)[] = [];
   const sent: Frame[] = [];
   let killed = false;
@@ -61,7 +63,10 @@ export function createHarness(): { harness: Harness; process: AgentProcess } {
   const process: AgentProcess = {
     pid: undefined,
     send(frame) {
-      sent.push(frame as Frame);
+      const sentFrame = frame as Frame;
+      sent.push(sentFrame);
+      if (opts?.answersLoads && sentFrame.method === "session/load")
+        harness.emit({ jsonrpc: "2.0", id: sentFrame.id, result: {} });
     },
     onLine(handler) {
       lineHandlers.push(handler);
@@ -132,20 +137,31 @@ export interface Client {
   closes: { code?: number; reason?: string }[];
   isOpen(): boolean;
   disconnect(): void;
+  finishClose(): void;
 }
 
-export function createClient(): { client: Client; channel: ClientChannel } {
+export function createClient(opts?: { deferClose?: boolean }): {
+  client: Client;
+  channel: ClientChannel;
+} {
   const messageHandlers: ((data: string) => void)[] = [];
   const closeHandlers: (() => void)[] = [];
   const sent: string[] = [];
   const closes: { code?: number; reason?: string }[] = [];
   let open = true;
+  let closeNotified = false;
+
+  const notifyClose = (): void => {
+    if (closeNotified) return;
+    closeNotified = true;
+    for (const handler of closeHandlers) handler();
+  };
 
   const close = (code?: number, reason?: string): void => {
     if (!open) return;
     open = false;
     closes.push({ code, reason });
-    for (const handler of closeHandlers) handler();
+    if (!opts?.deferClose) notifyClose();
   };
 
   const channel: ClientChannel = {
@@ -180,6 +196,10 @@ export function createClient(): { client: Client; channel: ClientChannel } {
     closes,
     isOpen: () => open,
     disconnect: () => close(1006, "client disconnected"),
+    finishClose: () => {
+      if (open) return;
+      notifyClose();
+    },
   };
 
   return { client, channel };
@@ -187,7 +207,11 @@ export function createClient(): { client: Client; channel: ClientChannel } {
 
 export interface World {
   runtime: AcpRuntime;
-  connect(opts?: { viewer?: boolean; marksSeen?: boolean }): Client;
+  connect(opts?: {
+    viewer?: boolean;
+    marksSeen?: boolean;
+    deferClose?: boolean;
+  }): Client;
   harness(): Harness;
   harnessStarted(): boolean;
   harnessCount(): number;
@@ -231,9 +255,6 @@ export function createWorld(
     agentRequests: noopAgentRequests,
     onArtifactTouch: () => {},
     undeliveredPrompts: createInMemoryUndeliveredStore(),
-    continuedFrom: createContinuedFromStore(memoryDocumentBackend(), () =>
-      new Date().toISOString(),
-    ),
     activeTurns: createActiveTurnStore(memoryDocumentBackend()),
     backgroundWork: createBackgroundWorkRegistry({
       keepPolicy: keepsEveryTask,
@@ -249,8 +270,13 @@ export function createWorld(
   return {
     runtime,
     connect(opts) {
-      const { client, channel } = createClient();
-      runtime.attach(channel, opts);
+      const { client, channel } = createClient({
+        deferClose: opts?.deferClose,
+      });
+      runtime.attach(channel, {
+        viewer: opts?.viewer,
+        marksSeen: opts?.marksSeen,
+      });
       return client;
     },
     harness() {
@@ -326,6 +352,12 @@ export const frames = {
       },
     },
   }),
+};
+
+export const PROCESS_DIED = {
+  code: -32603,
+  message:
+    "Internal error: The Claude Agent process exited unexpectedly. Please start a new session.",
 };
 
 export function promptTextsOf(harness: Harness): string[] {

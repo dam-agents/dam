@@ -303,9 +303,6 @@ jobs:
         name: skills.deleteLocal
         headers: ["Content-Type: application/json"]
         data: "{\"agentId\": \"zap\", \"name\": \"zap\"}"
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/skills.listLocal?input=%7B%22agentId%22%3A%20%22zap%22%7D"
-        method: GET
-        name: skills.listLocal
       - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/skills.readLocal?input=%7B%22agentId%22%3A%20%22zap%22%2C%20%22name%22%3A%20%22zap%22%7D"
         method: GET
         name: skills.readLocal
@@ -456,9 +453,6 @@ jobs:
         name: kbShares.resolveLink
         headers: ["Content-Type: application/json"]
         data: "{\"shareString\": \"zap\"}"
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/artifactLibrary.touches?input=%7B%22agentId%22%3A%20%22zap%22%2C%20%22sessionIds%22%3A%20%5B%22zap%22%5D%2C%20%22limit%22%3A%201%7D"
-        method: GET
-        name: artifactLibrary.touches
       - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/artifactLibrary.list?input=%7B%22folderId%22%3A%20%22zap%22%2C%20%22agentId%22%3A%20%22zap%22%2C%20%22search%22%3A%20%22zap%22%7D"
         method: GET
         name: artifactLibrary.list
@@ -494,11 +488,6 @@ jobs:
         name: artifactLibrary.delete
         headers: ["Content-Type: application/json"]
         data: "{\"id\": \"zap\"}"
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/artifactLibrary.createUploadUrl"
-        method: POST
-        name: artifactLibrary.createUploadUrl
-        headers: ["Content-Type: application/json"]
-        data: "{\"fileName\": \"zap\"}"
       - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/artifactLibrary.listFolders"
         method: GET
         name: artifactLibrary.listFolders
@@ -585,9 +574,6 @@ jobs:
       - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/harnessConfig.status?input=%7B%22agentId%22%3A%20%22zap%22%7D"
         method: GET
         name: harnessConfig.status
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/harnessConfig.settled?input=%7B%22agentId%22%3A%20%22zap%22%7D"
-        method: GET
-        name: harnessConfig.settled
       - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/harnessConfig.snapshot?input=%7B%22agentId%22%3A%20%22zap%22%7D"
         method: GET
         name: harnessConfig.snapshot

@@ -1,17 +1,12 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect } from "vitest";
-import { type AgentsService } from "api-server-api";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
-import { createSlackWorker } from "../../modules/channels/infrastructure/slack.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import type { AcpClient, SteerOutcome } from "../../core/acp-client.js";
+import type { SteerOutcome } from "../../core/acp-client.js";
 import { configureLogger } from "../../core/logger.js";
-import type { DomainEvent } from "../../events.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
+import {
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 
-const OWNER = "kc|owner-1";
 const SESSION = "sess-1";
 
 configureLogger({ level: "error", write: () => {} });
@@ -33,8 +28,6 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 type Gate = { release: () => void };
 
 function harness(opts: { steer?: () => SteerOutcome; settleMs?: number } = {}) {
-  const gw = createFakeSlackGateway();
-  const events: DomainEvent[] = [];
   const prompts: Array<string | ContentBlock[]> = [];
   const nudges: Array<string | ContentBlock[]> = [];
   const steered: string[] = [];
@@ -42,75 +35,39 @@ function harness(opts: { steer?: () => SteerOutcome; settleMs?: number } = {}) {
   const gates: Gate[] = [];
   let holdTurns = false;
 
-  const acp: AcpClient = {
-    listSessions: async () => [],
-    steer: async (_sessionId, prompt) => {
-      steered.push(
-        typeof prompt === "string" ? prompt : JSON.stringify(prompt),
-      );
-      return opts.steer ? opts.steer() : "unsupported";
-    },
-    sendPrompt: async (prompt, sendOpts) => {
-      if (String(prompt).includes("<turn-undelivered>")) {
-        nudges.push(prompt);
-        return "nudged";
-      }
-      prompts.push(prompt);
-      const meta = (sendOpts as { platformMeta?: { threadTs?: string } })
-        .platformMeta;
-      if (meta?.threadTs !== undefined) sessionKeys.push(meta.threadTs);
-      sendOpts.onSession?.(
-        meta?.threadTs ? `${SESSION}-${meta.threadTs}` : SESSION,
-        `prompt-${prompts.length}`,
-      );
-      if (holdTurns) {
-        await new Promise<void>((resolve) => gates.push({ release: resolve }));
-      }
-      return "the answer";
-    },
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  };
-
-  const worker = createSlackWorker({
-    makeAcpClient: () => acp,
-    createGateway: () => gw,
-    agents: () => ({ ensureReady: async () => {} }) as unknown as AgentsService,
-    identityLinks: { resolve: async () => OWNER } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () => [
-        {
-          instanceName: "agent-1",
-          owner: OWNER,
-          ambient: false,
-          isDefault: true,
-        },
-      ],
-      resolveSlackChannelsByInstance: async () => [{ id: "C1", teamId: "" }],
-    } as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
-    },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: (e) => events.push(e),
+  const { gw, worker } = slackWorkerHarness({
+    agentNames: {},
+    linkedSub: OWNER,
     settleMs: opts.settleMs ?? 0,
+    makeAcp: (base) => ({
+      ...base,
+      steer: async (_sessionId, prompt) => {
+        steered.push(
+          typeof prompt === "string" ? prompt : JSON.stringify(prompt),
+        );
+        return opts.steer ? opts.steer() : "unsupported";
+      },
+      sendPrompt: async (prompt, sendOpts) => {
+        if (String(prompt).includes("<turn-undelivered>")) {
+          nudges.push(prompt);
+          return "nudged";
+        }
+        prompts.push(prompt);
+        const meta = (sendOpts as { platformMeta?: { threadTs?: string } })
+          .platformMeta;
+        if (meta?.threadTs !== undefined) sessionKeys.push(meta.threadTs);
+        sendOpts.onSession?.(
+          meta?.threadTs ? `${SESSION}-${meta.threadTs}` : SESSION,
+          `prompt-${prompts.length}`,
+        );
+        if (holdTurns) {
+          await new Promise<void>((resolve) =>
+            gates.push({ release: resolve }),
+          );
+        }
+        return "the answer";
+      },
+    }),
   });
 
   return {

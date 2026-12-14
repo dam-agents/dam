@@ -1,15 +1,31 @@
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "api-server-api";
 import { Command } from "commander";
 import { onceState, rruleToText } from "api-server-api";
 import { localTimeIn } from "../domain/once-flags.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { describeScheduleError } from "../domain/errors.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
-import type {
-  ScheduleService,
-  ScheduleView,
-} from "../services/schedule-service.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
+
+export type ScheduleView = inferRouterOutputs<AppRouter>["schedules"]["get"];
+
+export function scheduleInvalidMessage(e: unknown): string {
+  return e instanceof Error ? e.message : "invalid schedule input";
+}
+
+export function getSchedule(trpc: TrpcClient, id: string) {
+  return trpcCall(
+    () => trpc.schedules.get.query({ id }),
+    (_e, code) =>
+      code === "NOT_FOUND" ? { kind: "schedule-not-found", id } : undefined,
+  );
+}
 
 function renderSchedule(view: ScheduleView): string {
   const lines: string[] = [];
@@ -69,11 +85,7 @@ function renderSchedule(view: ScheduleView): string {
   return `${lines.join("\n")}\n`;
 }
 
-export function buildGetCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createScheduleService: (host: string) => ScheduleService;
-}): Command {
+export function buildGetCommand(deps: TrpcCommandDeps): Command {
   return new Command("get")
     .description("Show one schedule, expanded")
     .argument("<schedule-id>", "Schedule id (from `dam schedule list`)")
@@ -89,7 +101,7 @@ export function buildGetCommand(deps: {
     .action(async (id: string, opts: { server?: string; json?: boolean }) => {
       const host = await resolveActiveHost(deps, opts.server);
 
-      const result = await deps.createScheduleService(host).get(id);
+      const result = await getSchedule(deps.buildTrpc(host), id);
       exitOnServiceError(result, host, describeScheduleError);
 
       if (opts.json) {

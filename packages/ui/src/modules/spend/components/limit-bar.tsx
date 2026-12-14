@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 
-import { SpendBarTrack } from "../../metrics/components/spend-bar.js";
+import { SpendBarTrack } from "./spend-bar.js";
 
 interface Props {
   pct: number;

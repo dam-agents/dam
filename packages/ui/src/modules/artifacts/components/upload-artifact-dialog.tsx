@@ -21,11 +21,17 @@ import { uploadArtifactFile } from "../lib/transfer.js";
 
 interface Props {
   folders: ArtifactFolder[];
+  agentId?: string | null;
   onClose: () => void;
   onUploaded: (artifact: LibraryArtifact) => void;
 }
 
-export function UploadArtifactDialog({ folders, onClose, onUploaded }: Props) {
+export function UploadArtifactDialog({
+  folders,
+  agentId,
+  onClose,
+  onUploaded,
+}: Props) {
   const folderNames = folderDisplayNames(folders);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -47,6 +53,7 @@ export function UploadArtifactDialog({ folders, onClose, onUploaded }: Props) {
           uploadRef,
           fileName: file.name,
           ...(folderId ? { folderId } : {}),
+          ...(agentId ? { agentId } : {}),
         },
         {
           onSuccess: (artifact) => {

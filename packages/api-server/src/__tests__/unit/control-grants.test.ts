@@ -8,7 +8,7 @@ import { reportControlGrants } from "../../modules/agent-store/infrastructure/co
 import type { ControlGrants } from "../../modules/agent-store/infrastructure/control-grants.js";
 import type { Logger } from "../../core/logger.js";
 
-// TEST_OVERVIEW: The controller's grants are what confines it to the columns it reconciles, and they live in application code, so the statements this reconcile emits are the security contract. These specs pin that contract — which tables, which columns, and which surfaces stay unreachable — and the containment that keeps a grant failure from stopping the api-server. The privileges themselves only exist on a real Postgres, which this suite has no access to; `mise run //packages/api-server:test:control-grants` exercises them there.
+// TEST_OVERVIEW: The controller's grants are what confines it to the columns it reconciles, and they live in application code, so the statements this reconcile emits are the security contract. These specs pin that contract — which tables, which columns, and which surfaces stay unreachable — and the containment that keeps a grant failure from stopping the api-server. The privileges themselves only exist on a real Postgres, which this suite has no access to; `mise run //packages/api-server:test:db` exercises them there.
 
 type Executed = { text: string; params: unknown[] };
 

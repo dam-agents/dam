@@ -1,18 +1,23 @@
-import { Command, Option } from "commander";
-import type {
-  ConnectionToolAccess,
-  ConnectionView,
-  GitHubAppInstallationProbe,
-  GitHubUserTokenProbe,
-  ToolMode,
+import { Command } from "commander";
+import {
+  DAM_TEMPLATE_ID,
+  type ConnectionToolAccess,
+  type ConnectionView,
+  type GitHubAppInstallationProbe,
+  type GitHubUserTokenProbe,
+  type ToolMode,
 } from "api-server-api";
 import type { Result } from "../../../result.js";
 import type { AuthRequiredError, TransportError } from "../../shared/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import type { AgentService } from "../../agent/index.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import {
   resolveConnectionRef,
@@ -25,14 +30,13 @@ import {
   TOOL_MODE_FLAG_HINT,
   toolModeNote,
 } from "../domain/tool-mode.js";
-import { credentialCheckSummary } from "../domain/credential-check.js";
 import {
   hasToolAccessFlags,
   parseToolAccessFlags,
 } from "../domain/grant-tool-access.js";
 import {
   childrenOf,
-  connectFromHint,
+  grantHint,
   parentKindOf,
   parentLabel,
   parentOf,
@@ -42,20 +46,29 @@ import {
   formatScope,
   hasScopeFlags,
   reachLines,
-  resolveAppScope,
-  resolveUserTokenScope,
   type ScopeFlags,
   type ScopeKind,
   scopeKindOf,
   scopeOf,
-  scopeOfSent,
-  type SentScope,
 } from "../domain/github-scope.js";
-import type { ConnectionService } from "../services/connection-service.js";
-import { readBackFailure, readBackWarning } from "./connect-from.js";
+import { grantScopeKindOf } from "../domain/github-grant.js";
 import { scopeGrantToolAccess } from "./grant-tool-access.js";
+import {
+  changesSwitches,
+  type KeySwitchChange,
+  refuseSwitchChange,
+  scopeGrantPlatformAccess,
+} from "./grant-platform-access.js";
+import { scopeGrantGithubAccess } from "./grant-github-access.js";
 
 const collect = (v: string, acc: string[]): string[] => [...acc, v];
+const collectList = (v: string, acc: string[]): string[] => [
+  ...acc,
+  ...v
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part !== ""),
+];
 
 interface ScopeOpts extends ScopeFlags {
   fullAccess?: boolean;
@@ -65,49 +78,52 @@ interface ScopeOpts extends ScopeFlags {
   write?: string;
   tool: string[];
   resetTool: string[];
-  clear?: boolean;
+  asItself?: boolean;
+  asOwner?: boolean;
+  switchOn: string[];
+  switchOff: string[];
+  allSwitchesOn?: boolean;
   server?: string;
   json?: boolean;
 }
 
 type Available = GitHubUserTokenProbe | GitHubAppInstallationProbe;
 
-export function buildScopeCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createConnectionService: (host: string) => ConnectionService;
-}): Command {
+export function buildScopeCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("scope")
     .description(
-      "Show or limit the account, repositories and permissions a GitHub connection reaches, " +
+      "Show what a GitHub sign-in or installation reaches and set what one agent reaches through it, " +
         "or show and set the tool access of an MCP connection, such as a Slack Account, for one agent or for the agents that hold it",
     )
     .argument(
       "<id-or-name>",
       "Connection id ('conn-…') or unique name (from `dam connection list`); " +
-        "a GitHub sign-in or installation shows what it reaches and the connections made from it",
+        "a GitHub sign-in or installation shows what it reaches, and with --agent what that agent reaches through it",
     )
     .option(
       "--account <login>",
-      "limit a connection made from a GitHub sign-in to the app's installation on this user or organization",
+      "with --agent, on a GitHub sign-in: limit the agent to the app's installation on this user or organization",
     )
     .option(
       "--repositories <names>",
-      "limit to these repository names, space- or comma-separated; empty lifts the repository limit and keeps the others",
+      "with --agent: limit the agent to these repository names, space- or comma-separated; empty lifts the repository limit and keeps the others",
     )
     .option(
       "--repository-ids <ids>",
-      "limit to these numeric repository ids; takes precedence over --repositories",
+      "with --agent: limit the agent to these numeric repository ids; takes precedence over --repositories",
     )
     .option(
       "--permissions <pairs>",
-      "limit to these name:level permissions, e.g. contents:read issues:write; empty lifts the permission limit and keeps the others",
+      "with --agent: limit the agent to these name:level permissions, e.g. contents:read issues:write; empty lifts the permission limit and keeps the others",
     )
     .option(
       "--full-access",
-      "remove every limit: the connection reaches every account, repository and permission " +
-        "its GitHub sign-in or installation reaches",
+      "with --agent: remove every limit, so the agent reaches every account, repository and permission " +
+        "the GitHub sign-in or installation reaches",
     )
     .option(
       "--mode <mode>",
@@ -118,7 +134,7 @@ export function buildScopeCommand(deps: {
     )
     .option(
       "--agent <agent>",
-      "show or set the tool access of this agent alone on an MCP connection (Agent Ref: name or 'agent-…' ID)",
+      "show or set what this agent alone gets: its tool access on an MCP connection, or what it reaches through a GitHub sign-in or installation (Agent Ref: name or 'agent-…' ID)",
     )
     .option(
       "--read <rule>",
@@ -140,27 +156,53 @@ export function buildScopeCommand(deps: {
       collect,
       [] as string[],
     )
-    .addOption(new Option("--clear").hideHelp())
+    .option(
+      "--as-itself",
+      "with --agent, on the platform's own connection: the agent holds the connection as itself, with a key of its own",
+    )
+    .option(
+      "--as-owner",
+      "with --agent, on the platform's own connection: the agent calls the platform as you again, with everything you can do",
+    )
+    .option(
+      "--switch-off <switches>",
+      "with --agent, on the platform's own connection: switch off what the agent's own key may do, by switch, comma-separated (repeatable)",
+      collectList,
+      [] as string[],
+    )
+    .option(
+      "--switch-on <switches>",
+      "with --agent, on the platform's own connection: switch it back on, by switch, comma-separated (repeatable)",
+      collectList,
+      [] as string[],
+    )
+    .option(
+      "--all-switches-on",
+      "with --agent, on the platform's own connection: turn every switch there is on",
+    )
     .option(
       "--server <url>",
       "override the configured server URL for this call",
     )
     .option(
       "--json",
-      "emit { id, name, kind, scope, parentId?, available?, check? } as JSON; available lists what can be chosen, " +
+      "emit JSON: a GitHub sign-in or installation gives { id, name, kind, isParent: true, connections, available }, " +
+        "where available lists what it reaches and connections those an earlier release made from it, " +
+        'and with --agent { id, name, kind: "grant-scope", agentId, agentName, scope }, null for full access; ' +
         'an MCP connection gives { id, name, kind: "tool-mode", toolAccess }, ' +
         'with --agent { id, name, kind: "grant-tool-access", agentId, agentName, grantToolAccess: { read, write, overrides } }, ' +
-        "check is a GitHub App's credential check of the new scope, as in `dam connection test`; " +
-        "a GitHub sign-in or installation gives { id, name, kind, isParent: true, connections, available }",
+        'or on the platform\'s own connection { id, name, kind: "grant-scope", agentId, agentName, scope }, null when the agent acts as you, ' +
+        "a connection an earlier release made from a sign-in or installation gives { id, name, kind, scope, parentId, available }",
     )
     .addHelpText(
       "after",
       "\nExamples:\n" +
-        "  dam connection scope github   # show the scope and what can be chosen\n" +
-        "  dam connection scope github --account acme --repositories api,web \\\n" +
+        "  dam connection scope github   # show what the sign-in reaches\n" +
+        "  dam connection scope github --agent coder   # show what one agent reaches\n" +
+        "  dam connection scope github --agent coder --account acme --repositories api,web \\\n" +
         "      --permissions contents:read,pull_requests:write\n" +
-        "  dam connection scope my-github-app --repositories api\n" +
-        "  dam connection scope github --full-access\n" +
+        "  dam connection scope my-github-app --agent coder --repositories api\n" +
+        "  dam connection scope github --agent coder --full-access\n" +
         "  dam connection scope slack                       # show its tool mode\n" +
         "  dam connection scope slack --mode allow-all      # its agents may post as you\n" +
         "  dam connection scope slack --mode read-only      # its agents only read\n" +
@@ -168,41 +210,48 @@ export function buildScopeCommand(deps: {
         "  dam connection scope slack --agent standup       # show one agent's tool access\n" +
         "  dam connection scope slack --agent standup --write ask \\\n" +
         "      --tool slack_add_reaction=allow              # writes wait, reactions pass\n" +
-        "\nA flag you leave out keeps that part of the current scope; on a connection\n" +
-        "with full access, it leaves every one of that part.\n" +
-        "A connection made from a GitHub sign-in reaches one account once it is limited;\n" +
-        "with the app installed on one account only, --account may be left out.\n" +
-        "The token never does more than the person who signed in can.\n" +
-        "A GitHub App is checked again with a token minted for the new scope.\n" +
-        "\nFull access is an explicit choice, never the default: pass --full-access.\n" +
-        "A change that would leave a connection with no limit at all is refused.\n" +
-        "A GitHub sign-in or GitHub App installation is never granted, so it has no\n" +
-        "scope; limit the connections made from it, or make another with\n" +
-        "`dam connection connect --from <sign-in or installation>`.\n" +
+        "  dam connection scope dam --agent helper --as-itself # it calls the platform as itself\n" +
+        "  dam connection scope dam --agent helper --switch-off sub-agent-schedules\n" +
+        "      # it may no longer manage its sub-agents' schedules\n" +
+        "\nA GitHub sign-in or GitHub App installation is connected whole. What an\n" +
+        "agent reaches through it is the scope on that agent's grant: set it with\n" +
+        "--agent and the scope flags. An agent that does not hold it yet is given it\n" +
+        "with that scope in one step. A flag you leave out keeps that part of the\n" +
+        "agent's scope. Through a sign-in an agent reaches one account once it is\n" +
+        "limited; with the app installed on one account only, --account may be left\n" +
+        "out. The token never does more than the person who signed in can.\n" +
+        "\nFull access is an explicit choice: pass --full-access with --agent, or give\n" +
+        "the sign-in or installation with `dam connection grant`. A change that would\n" +
+        "leave an agent with no limit at all is refused.\n" +
+        "A connection that an earlier release made from a sign-in or installation is\n" +
+        "shown, and can no longer be changed: the platform turns it into a grant of\n" +
+        "the sign-in or installation for each agent that holds it.\n" +
         "\nAn MCP connection has a tool mode: allow all, read only or needs approval.\n" +
         "A Slack Account is read only unless you choose another mode. --mode sets\n" +
         "every agent that holds the connection now, and drops its own tool access.\n" +
         "The platform's gateway enforces it from the agent's next request, whatever\n" +
-        "the harness. Needs approval is an internal feature. An MCP server\n" +
-        "connected with no auth offers allow all alone.\n" +
+        "the harness. An MCP server connected with no auth offers allow all alone.\n" +
         "`dam connection tools <connection>` lists the tools and which ones read.\n" +
         LATER_GRANT_HELP +
         "\nWith --agent, tool access belongs to that one agent on the connection, and\n" +
         "no other agent changes. Each tool has a rule: allow, ask (the call waits\n" +
         "until someone approves it) or block. --read sets the rule of the tools that\n" +
         "read, --write the rule of every other tool, and --tool gives one tool its own\n" +
-        "rule. A flag you leave out keeps that part. Tool access per agent is an\n" +
-        "internal feature; while it is off, --agent can neither show nor set it.\n",
+        "rule. A flag you leave out keeps that part.\n" +
+        "\nOn the platform's own connection, --agent shows whether that agent calls the\n" +
+        "platform as you or as itself. Every agent holds it as itself unless you chose\n" +
+        "otherwise, and `dam connection grant` gives it the same way. --as-itself\n" +
+        "gives an agent a key of its own, which may do what an agent may on itself and\n" +
+        "its sub-agents; the security log names the agent. --as-owner gives it your\n" +
+        "access and revokes its key. As itself, the command lists the switches of its\n" +
+        "key: --switch-off and --switch-on change the ones you name and keep the rest,\n" +
+        "and --all-switches-on turns them all on. Reading is always on. A new grant has\n" +
+        "every switch but create-sub-agents and apps, and a switch added later stays off\n" +
+        "until you turn it on. Only you can set this, signed in with `dam auth login`:\n" +
+        "an API key, and so an agent, is refused.\n",
     )
     .action(async (ref: string, opts: ScopeOpts) => {
       const json = opts.json ?? false;
-      if (opts.clear) {
-        process.stderr.write(
-          "error: --clear is gone; a connection reaches everything only when you choose it:\n" +
-            "  pass --full-access for that, or the scope flags to limit the connection\n",
-        );
-        process.exit(EXIT_INVALID_INPUT);
-      }
       if (opts.fullAccess && hasScopeFlags(opts)) {
         process.stderr.write(`error: ${FULL_ACCESS_CONFLICT}\n`);
         process.exit(EXIT_INVALID_INPUT);
@@ -237,14 +286,97 @@ export function buildScopeCommand(deps: {
         process.exit(EXIT_INVALID_INPUT);
       }
       const host = await resolveActiveHost(deps, opts.server);
-      const svc = deps.createConnectionService(host);
+      const trpc = deps.buildTrpc(host);
 
-      const listed = await svc.list();
+      const listed = await trpcCall(() => trpc.connections.list.query());
       exitOnServiceError(listed, host);
       const match = resolveConnectionRef(listed.value, ref);
       if (!match) {
         process.stderr.write(unresolvedConnectionRef(listed.value, ref));
         process.exit(EXIT_INVALID_INPUT);
+      }
+      if (opts.asItself === true && opts.asOwner === true) {
+        process.stderr.write(
+          "error: --as-itself and --as-owner are the two answers to one question; pass one of them\n",
+        );
+        process.exit(EXIT_INVALID_INPUT);
+      }
+      const platformChange =
+        opts.asItself === true
+          ? ("as-itself" as const)
+          : opts.asOwner === true
+            ? ("as-owner" as const)
+            : null;
+      const ownConnection = match.templateId === DAM_TEMPLATE_ID;
+      const switches: KeySwitchChange = {
+        on: opts.switchOn,
+        off: opts.switchOff,
+        allOn: opts.allSwitchesOn === true,
+      };
+      if (
+        (platformChange !== null || changesSwitches(switches)) &&
+        !(opts.agent !== undefined && ownConnection)
+      ) {
+        process.stderr.write(
+          "error: --as-itself, --as-owner and the switch flags set how one agent calls the platform; " +
+            "pass them with --agent <agent> on the platform's own connection\n",
+        );
+        process.exit(EXIT_INVALID_INPUT);
+      }
+      if (platformChange === "as-owner" && changesSwitches(switches)) {
+        process.stderr.write(
+          "error: the switches are of the agent's own key, and --as-owner takes that key away; pass one of them\n",
+        );
+        process.exit(EXIT_INVALID_INPUT);
+      }
+      const switchRefused = refuseSwitchChange(switches);
+      if (switchRefused !== null) {
+        process.stderr.write(`error: ${switchRefused}\n`);
+        process.exit(EXIT_INVALID_INPUT);
+      }
+      if (opts.agent !== undefined && ownConnection) {
+        if (
+          hasScopeFlags(opts) ||
+          opts.fullAccess === true ||
+          hasToolAccessFlags(accessFlags)
+        ) {
+          process.stderr.write(
+            `error: ${match.name} is the platform's own connection: it has neither a scope nor tool access; ` +
+              "pass only --as-itself, --as-owner or the switch flags with --agent\n",
+          );
+          process.exit(EXIT_INVALID_INPUT);
+        }
+        return scopeGrantPlatformAccess({
+          createAgentService: deps.createAgentService,
+          trpc,
+          host,
+          connection: match,
+          agentRef: opts.agent,
+          change: platformChange,
+          switches,
+          json,
+        });
+      }
+      const accountKind = grantScopeKindOf(match);
+      if (opts.agent !== undefined && accountKind !== undefined) {
+        if (hasToolAccessFlags(accessFlags)) {
+          process.stderr.write(
+            `error: ${match.name} is a GitHub account: an agent's grant of it has a scope, not tool access; ` +
+              "pass --account, --repositories, --permissions or --full-access with --agent\n",
+          );
+          process.exit(EXIT_INVALID_INPUT);
+        }
+        return scopeGrantGithubAccess({
+          createAgentService: deps.createAgentService,
+          trpc,
+          host,
+          connection: match,
+          kind: accountKind,
+          agentRef: opts.agent,
+          flags: opts,
+          fullAccess: opts.fullAccess === true,
+          json,
+        });
       }
       if (opts.agent !== undefined) {
         if (!match.toolAccess) {
@@ -262,7 +394,7 @@ export function buildScopeCommand(deps: {
         }
         return scopeGrantToolAccess({
           createAgentService: deps.createAgentService,
-          svc,
+          trpc,
           host,
           connection: { ...match, toolAccess: match.toolAccess },
           agentRef: opts.agent,
@@ -271,7 +403,7 @@ export function buildScopeCommand(deps: {
         });
       }
       if (match.toolAccess) {
-        return scopeToolMode(svc, host, match, match.toolAccess, {
+        return scopeToolMode(trpc, host, match, match.toolAccess, {
           mode,
           other: hasScopeFlags(opts) || opts.fullAccess === true,
           json,
@@ -286,113 +418,60 @@ export function buildScopeCommand(deps: {
       const kind = match.isParent ? parentKindOf(match) : scopeKindOf(match);
       if (!kind) {
         process.stderr.write(
-          `error: '${match.name}' is not a GitHub sign-in, a GitHub App connection or an MCP connection; ` +
-            "only those can be limited\n",
+          `error: '${match.name}' is not a GitHub sign-in, a GitHub App installation or an MCP connection; ` +
+            "only those have a scope or tool access\n",
         );
         process.exit(EXIT_INVALID_INPUT);
       }
       const changes = opts.fullAccess === true || hasScopeFlags(opts);
 
       if (match.isParent) {
-        const children = childrenOf(listed.value, match.id);
         if (changes) {
           process.stderr.write(
-            `error: ${match.name} (${match.id}) is a ${parentLabel(match)}; ` +
-              "it is never granted, so it has no scope to change\n" +
-              connectionsLine(children) +
-              (children.length > 0
-                ? "hint: limit one of them with `dam connection scope <connection> …`, or make another:\n"
-                : "hint: make one:\n") +
-              connectFromHint(match),
+            `error: ${match.name} (${match.id}) is a ${parentLabel(match)}: ` +
+              "what it reaches is set for one agent at a time; pass --agent <agent>\n" +
+              `hint:\n${grantHint(match)}`,
           );
           process.exit(EXIT_INVALID_INPUT);
         }
-        const available = await probe(svc, match.id, kind);
+        const available = await probe(trpc, match.id, kind);
         exitOnServiceError(available, host);
-        return showParent(match, kind, children, available.value, json);
-      }
-
-      if (!changes) {
-        const available = await probe(svc, match.id, kind);
-        exitOnServiceError(available, host);
-        return show(
+        return showAccount(
           match,
           kind,
-          parentOf(listed.value, match),
+          childrenOf(listed.value, match.id),
           available.value,
           json,
         );
       }
 
-      const current = scopeOf(match);
-      let sent: SentScope;
-      if (kind === "github-user-token") {
-        let input: Omit<
-          Parameters<ConnectionService["updateGitHubUserTokenScope"]>[0],
-          "id"
-        > = { fullAccess: true };
-        if (!opts.fullAccess) {
-          const probed = await svc.probeGitHubUserToken(match.id);
-          exitOnServiceError(probed, host);
-          const resolved = resolveUserTokenScope(probed.value, current, opts);
-          if (!resolved.ok) {
-            process.stderr.write(`error: ${resolved.error}\n`);
-            process.exit(EXIT_INVALID_INPUT);
-          }
-          input = resolved.value;
-        }
-        sent = input;
-        const res = await svc.updateGitHubUserTokenScope({
-          id: match.id,
-          ...input,
-        });
-        exitOnServiceError(res, host);
-      } else {
-        const resolved = opts.fullAccess
-          ? { ok: true as const, value: { fullAccess: true } }
-          : resolveAppScope(current, opts);
-        if (!resolved.ok) {
-          process.stderr.write(`error: ${resolved.error}\n`);
-          process.exit(EXIT_INVALID_INPUT);
-        }
-        sent = resolved.value;
-        const res = await svc.updateGitHubAppScope({
-          id: match.id,
-          ...resolved.value,
-        });
-        exitOnServiceError(res, host);
-      }
-
-      const after = await svc.getConnection(match.id);
-      const view = after.ok ? after.value : null;
-      const failure = readBackFailure(after);
-      if (failure) {
-        process.stderr.write(readBackWarning(match.name, failure, "changing"));
-      }
-      const scope = (view && scopeOf(view)) ?? scopeOfSent(sent);
-      const check = kind === "github-app" ? view?.check : undefined;
-      if (json) {
-        return writeStdoutAndExit(
-          `${JSON.stringify({ ok: true, id: match.id, name: match.name, kind, scope, ...(check ? { check } : {}) })}\n`,
-          EXIT_SUCCESS,
-        );
-      }
-      if (scope.fullAccess) {
+      const account = parentOf(listed.value, match);
+      if (changes) {
         process.stderr.write(
-          `note: ${match.name} has full access: an agent you grant it to reaches everything ` +
-            "its sign-in or installation reaches\n",
+          `error: ${match.name} (${match.id}) was made by an earlier release` +
+            (account
+              ? ` from the ${parentLabel(account)} ${account.name} (${account.id})`
+              : "") +
+            " and can no longer be changed\n" +
+            LEFT_OVER_NOTE +
+            (account
+              ? `hint: say what one agent reaches through ${account.name}:\n${grantHint(account)}`
+              : ""),
         );
+        process.exit(EXIT_INVALID_INPUT);
       }
-      return writeStdoutAndExit(
-        `✓ Scoped ${match.name} (${match.id}): ${formatScope(scope, kind)}\n` +
-          (check ? `  check: ${credentialCheckSummary(check)}\n` : ""),
-        EXIT_SUCCESS,
-      );
+      const available = await probe(trpc, match.id, kind);
+      exitOnServiceError(available, host);
+      return showLeftOver(match, kind, account, available.value, json);
     });
 }
 
+const LEFT_OVER_NOTE =
+  "  The platform turns it into a grant of its sign-in or installation, with the same scope,\n" +
+  "  for each agent that holds it.\n";
+
 async function scopeToolMode(
-  svc: ConnectionService,
+  trpc: TrpcClient,
   host: string,
   match: ConnectionView,
   toolAccess: ConnectionToolAccess,
@@ -417,7 +496,9 @@ async function scopeToolMode(
   }
   const changes = opts.mode !== undefined;
   if (changes) {
-    const res = await svc.setToolMode({ id: match.id, mode });
+    const res = await trpcCall(async () => {
+      await trpc.connections.setToolMode.mutate({ id: match.id, mode });
+    });
     exitOnServiceError(res, host);
   }
   if (opts.json) {
@@ -434,25 +515,28 @@ async function scopeToolMode(
 }
 
 function probe(
-  svc: ConnectionService,
+  trpc: TrpcClient,
   id: string,
   kind: ScopeKind,
 ): Promise<Result<Available, TransportError | AuthRequiredError>> {
   return kind === "github-user-token"
-    ? svc.probeGitHubUserToken(id)
-    : svc.probeGitHubApp(id);
+    ? trpcCall(() =>
+        trpc.connections.probeGitHubUserTokenForConnection.mutate({
+          connectionId: id,
+        }),
+      )
+    : trpcCall(() =>
+        trpc.connections.probeGitHubAppInstallationForConnection.mutate({
+          connectionId: id,
+        }),
+      );
 }
 
-function connectionsLine(children: readonly ConnectionView[]): string {
-  return children.length > 0
-    ? `  Connections made from it: ${children.map((c) => `${c.name} (${c.id})`).join(", ")}\n`
-    : "  No connection is made from it yet.\n";
-}
-
-function show(
+/* UNIT_BOUNDARY_DESCRIPTION: shows a connection that an earlier release made from a GitHub sign-in or installation: its scope and what its account reaches. Nothing changes it any more. */
+function showLeftOver(
   view: ConnectionView,
   kind: ScopeKind,
-  parent: ConnectionView | undefined,
+  account: ConnectionView | undefined,
   available: Available,
   json: boolean,
 ): Promise<never> {
@@ -465,50 +549,56 @@ function show(
   }
   const lines = [
     `${view.name} (${view.id}): ${formatScope(scope, kind)}`,
-    ...(parent
-      ? [`Made from the ${parentLabel(parent)} ${parent.name} (${parent.id}).`]
+    ...(account
+      ? [
+          `Made from the ${parentLabel(account)} ${account.name} (${account.id}) by an earlier release.`,
+        ]
       : []),
     "",
     ...reachLines(available),
   ];
+  process.stderr.write(
+    `note: this connection can no longer be changed.\n${LEFT_OVER_NOTE}`,
+  );
   return writeStdoutAndExit(`${lines.join("\n")}\n`, EXIT_SUCCESS);
 }
 
-function showParent(
-  parent: ConnectionView,
+/* UNIT_BOUNDARY_DESCRIPTION: shows a GitHub sign-in or App installation: what it reaches, and the connections an earlier release made from it that are not grants yet. What one Agent reaches through it is shown with --agent. */
+function showAccount(
+  account: ConnectionView,
   kind: ScopeKind,
-  children: readonly ConnectionView[],
+  leftOver: readonly ConnectionView[],
   available: Available,
   json: boolean,
 ): Promise<never> {
   if (json) {
-    const connections = children.map((c) => ({
+    const connections = leftOver.map((c) => ({
       id: c.id,
       name: c.name,
       scope: scopeOf(c),
     }));
     return writeStdoutAndExit(
-      `${JSON.stringify({ id: parent.id, name: parent.name, kind, isParent: true, connections, available })}\n`,
+      `${JSON.stringify({ id: account.id, name: account.name, kind, isParent: true, connections, available })}\n`,
       EXIT_SUCCESS,
     );
   }
   const lines = [
-    `${parent.name} (${parent.id}): ${parentLabel(parent)}, never granted itself`,
-    ...(children.length > 0
+    `${account.name} (${account.id}): ${parentLabel(account)}`,
+    ...(leftOver.length > 0
       ? [
-          "Connections made from it:",
-          ...children.map(
+          "Connections an earlier release made from it, each becoming a grant:",
+          ...leftOver.map(
             (c) =>
               `  ${c.name} (${c.id}): ${formatScope(scopeOf(c), scopeKindOf(c) ?? kind)}`,
           ),
         ]
-      : ["No connection is made from it yet."]),
+      : []),
     "",
     "It reaches:",
     ...reachLines(available),
   ];
   process.stderr.write(
-    `hint: make ${children.length > 0 ? "another" : "a"} connection from it:\n${connectFromHint(parent)}`,
+    `hint: say what one agent reaches through it:\n${grantHint(account)}`,
   );
   return writeStdoutAndExit(`${lines.join("\n")}\n`, EXIT_SUCCESS);
 }

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { V1MicroTime } from "@kubernetes/client-node";
 import type { CoordinationV1Api, V1Lease } from "@kubernetes/client-node";
 import { createLeaderLease } from "../../core/leader-lease.js";
 
@@ -13,9 +14,16 @@ function fakeLeaseApi(): FakeLeaseApi {
   const persist = (name: string, body: V1Lease) => {
     for (const stamp of [body.spec?.renewTime, body.spec?.acquireTime])
       if (stamp && !/\.\d{6}Z$/.test(stamp.toISOString())) throw status(400);
-    const stored = {
+    const written = {
       ...body,
-      metadata: { ...body.metadata, resourceVersion: String(++revision) },
+      spec: body.spec && {
+        ...body.spec,
+        renewTime: new V1MicroTime(Date.now()),
+      },
+    };
+    const stored = {
+      ...written,
+      metadata: { ...written.metadata, resourceVersion: String(++revision) },
     };
     store.set(name, stored);
     return structuredClone(stored);
@@ -86,7 +94,9 @@ const makeLease = (
  * compare-and-swap on every write, 404 on a missing Lease, 409 on a lost race,
  * and MicroTime stamps carrying microsecond precision — a Lease whose
  * `renewTime` has only millisecond digits is rejected with a 400, which is how
- * a campaign that never wins looks from inside the pod.
+ * a campaign that never wins looks from inside the pod. It stamps `renewTime`
+ * with its own clock, as a holder that renews does: the client's clock does not
+ * follow the fake one.
  */
 describe("leader lease", () => {
   it("elects exactly one holder among replicas campaigning at once", async () => {
@@ -480,6 +490,114 @@ describe("leader lease", () => {
     failStop = false;
     await lease.stop();
     expect(leaseApi.store.has(LEASE)).toBe(false);
+  });
+
+  // TEST_SCENARIO: a role's start outlasts the lease duration — the channel manager waits for Slack and Telegram. Renewal must not wait for it: a replica that stopped renewing while its roles started would lose the Lease to a second one that then serves the same Slack socket.
+  it("keeps renewing while a role is still starting", async () => {
+    vi.useFakeTimers();
+    try {
+      const leaseApi = fakeLeaseApi();
+      const holder = makeLease(leaseApi, {
+        onAcquired: () => new Promise<void>(() => {}),
+        onLost: () => {},
+      });
+      const challenger = makeLease(leaseApi, {
+        onAcquired: () => {},
+        onLost: () => {},
+      });
+
+      void holder.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(holder.isLeader()).toBe(true);
+      expect(holder.isRunning("channels")).toBe(false);
+
+      const stamp = () => String(leaseApi.store.get(LEASE)?.spec?.renewTime);
+      const atWin = stamp();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(stamp()).not.toBe(atWin);
+
+      await challenger.start();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(challenger.isLeader()).toBe(false);
+      expect(holder.isLeader()).toBe(true);
+
+      await challenger.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // TEST_SCENARIO: the renewal interval runs before the first claim answers — that is what keeps the Lease alive during a slow role start. Until that first claim settles, a tick must not start a claim of its own against an API server that has not answered yet.
+  it("claims nothing before the first claim settled", async () => {
+    vi.useFakeTimers();
+    try {
+      const leaseApi = fakeLeaseApi();
+      let open: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      let creates = 0;
+      const realCreate = leaseApi.createNamespacedLease.bind(leaseApi);
+      leaseApi.createNamespacedLease = (async (
+        args: Parameters<CoordinationV1Api["createNamespacedLease"]>[0],
+      ) => {
+        creates += 1;
+        await gate;
+        return realCreate(args);
+      }) as CoordinationV1Api["createNamespacedLease"];
+
+      const lease = makeLease(leaseApi, {
+        onAcquired: () => {},
+        onLost: () => {},
+      });
+      void lease.start();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(creates).toBe(1);
+      expect(lease.isLeader()).toBe(false);
+      expect(leaseApi.store.has(LEASE)).toBe(false);
+
+      open();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lease.isLeader()).toBe(true);
+      await lease.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // TEST_SCENARIO: a renewal lands while the roles are still starting, and then a role fails to start. The rollback releases the Lease; a renewal that had queued a second acquisition would put the roles back up without one.
+  it("does not restart the roles after a renewal and a failed start", async () => {
+    vi.useFakeTimers();
+    try {
+      const leaseApi = fakeLeaseApi();
+      let failStart: (err: Error) => void = () => {};
+      const start = new Promise<void>((_resolve, reject) => {
+        failStart = reject;
+      });
+      let starts = 0;
+      const lease = makeLease(leaseApi, {
+        onAcquired: () => {
+          starts += 1;
+          return start;
+        },
+        onLost: () => {},
+      });
+
+      void lease.start();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(lease.isLeader()).toBe(true);
+      expect(starts).toBe(1);
+
+      failStart(new Error("slack failed"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lease.isLeader()).toBe(false);
+      expect(leaseApi.store.has(LEASE)).toBe(false);
+      expect(starts).toBe(1);
+
+      await lease.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stands down when the K8s API is unreachable rather than acting as leader", async () => {

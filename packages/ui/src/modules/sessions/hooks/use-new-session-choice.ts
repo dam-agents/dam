@@ -2,11 +2,7 @@ import { type HarnessCapability, routesSessionPairs } from "agent-runtime-api";
 
 import type { useHarnessConfigStatus } from "../../agents/api/harness-config.js";
 import type { useAgentSession } from "../api/queries.js";
-import {
-  useHarnessCatalog,
-  useProviderConnections,
-  useRememberedPair,
-} from "../api/session-pair.js";
+import { useProviderConnections } from "../api/session-pair.js";
 import { useNextSessionPair } from "./use-next-session-pair.js";
 
 type Status = ReturnType<typeof useHarnessConfigStatus>["data"];
@@ -46,23 +42,33 @@ export function newSessionChoice(input: {
   status: ChoiceStatus | undefined;
   statusPending: boolean;
   operable: boolean;
+  hasRun?: boolean;
   sessionHarness: string | undefined;
 }): { choice: NewSessionChoice; newSessionAgent: string | null } {
   const { agentId, sessionId, status, statusPending, operable } = input;
   const carried = status?.harnesses ?? [];
-  const pairOutdated = carried.length > 0 && !routesSessionPairs(carried);
+  const hasRun = input.hasRun ?? false;
+  const pairOutdated =
+    (carried.length > 0 &&
+      (!routesSessionPairs(carried) || status?.modelRouter !== true)) ||
+    (hasRun && status !== undefined && status.modelRouter !== true);
   const harnessesPending =
-    !status?.harnesses && !status?.catalog && (statusPending || !operable);
+    !pairOutdated &&
+    !status?.harnesses &&
+    !status?.catalog &&
+    (statusPending || !operable);
   const newSessionAgent =
-    !sessionId && (carried.length > 0 || harnessesPending) ? agentId : null;
+    !sessionId && !pairOutdated && (carried.length > 0 || harnessesPending)
+      ? agentId
+      : null;
   const choice: NewSessionChoice =
-    newSessionAgent && carried.length > 0 && !pairOutdated
+    newSessionAgent && carried.length > 0
       ? {
           kind: "picker",
           agentId: newSessionAgent,
           carried,
           defaultHarness: status?.defaultHarness ?? carried[0]!.name,
-          routed: status?.modelRouter ?? false,
+          routed: true,
         }
       : newSessionAgent && harnessesPending
         ? { kind: "pending", agentId: newSessionAgent }
@@ -80,7 +86,6 @@ export interface NewSessionChoiceResult {
   choice: NewSessionChoice;
   newSessionAgent: string | null;
   pair: ReturnType<typeof useNextSessionPair>;
-  pairSettled: boolean;
   pairHarness: string | null;
   noProviders: boolean;
   noGrantedProvider: boolean;
@@ -92,6 +97,7 @@ export function useNewSessionChoice({
   status,
   statusPending,
   operable,
+  hasRun = false,
   session,
 }: {
   agentId: string | null;
@@ -99,6 +105,7 @@ export function useNewSessionChoice({
   status: Status;
   statusPending: boolean;
   operable: boolean;
+  hasRun?: boolean;
   session: Session;
 }): NewSessionChoiceResult {
   const carried = status?.harnesses ?? [];
@@ -113,29 +120,21 @@ export function useNewSessionChoice({
     status,
     statusPending,
     operable,
+    hasRun,
     sessionHarness,
   });
   const providerConnections = useProviderConnections(newSessionAgent);
   const pairAgentId =
     choice.kind === "picker" && choice.routed ? choice.agentId : null;
-  const remembered = useRememberedPair(pairAgentId);
-  const { data: catalog } = useHarnessCatalog();
   const pair = useNextSessionPair(
     pairAgentId,
     carried.map((h) => h.name),
     choice.kind === "picker" ? choice.defaultHarness : undefined,
   );
-  const pairSettled =
-    pairAgentId !== null &&
-    providerConnections.loaded &&
-    !remembered.isPending &&
-    catalog !== undefined;
-
   return {
     choice,
     newSessionAgent,
     pair,
-    pairSettled,
     pairHarness:
       choice.kind === "picker"
         ? (pair?.harness ?? choice.defaultHarness)

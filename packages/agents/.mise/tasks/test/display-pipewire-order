@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that the browser panel's display stack starts WirePlumber only once PipeWire listens"
 //MISE sources=["base/rootfs/usr/local/bin/platform-display", ".mise/tasks/test/display-pipewire-order"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";

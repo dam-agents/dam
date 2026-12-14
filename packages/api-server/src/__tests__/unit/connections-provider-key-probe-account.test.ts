@@ -1,7 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { BOB_HOST, IBM_LITELLM_HOST } from "api-server-api";
 
 import { configureLogger } from "../../core/logger.js";
+import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
+import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
 import { createProviderKeyProbe } from "../../modules/connections/infrastructure/provider-key-probe.js";
 
 /**
@@ -23,7 +25,12 @@ type Route = (headers: Record<string, string>) => Response;
 
 function stubFetch(routes: Record<string, Route>) {
   const calls: { url: string; headers: Record<string, string> }[] = [];
-  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+  configureOutboundTargets({
+    allowPrivateTargets: false,
+    resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+  });
+  configureOutboundTransport(async (target, init) => {
+    const url = String(target);
     const headers = init?.headers as Record<string, string>;
     calls.push({ url, headers });
     const route = routes[url];
@@ -41,7 +48,8 @@ const ANTHROPIC_PROFILE = "https://api.anthropic.com/api/oauth/profile";
 
 describe("provider key probe account", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
+    configureOutboundTransport();
+    configureOutboundTargets({ allowPrivateTargets: false });
     logLines.length = 0;
   });
 
@@ -219,5 +227,52 @@ describe("provider key probe account", () => {
       ok: true,
       account: "user@example.com[2J",
     });
+  });
+
+  // TEST_SCENARIO: a malformed JSON body from a provider account lookup never leaks its raw text into the warning log.
+  it("keeps malformed JSON provider text out of account lookup logs", async () => {
+    const marker = "S3CR3T02";
+    stubFetch({
+      [`https://${BOB_HOST}/admin/v1/profile`]: () =>
+        new Response(`${marker} not json`, { status: 200 }),
+    });
+    await expect(probe("bob")).resolves.toEqual({ ok: true });
+    expect(lookupFailures()).toHaveLength(1);
+    expect(logLines.join("\n")).not.toContain(marker);
+    expect(logLines.join("\n")).not.toContain("Unexpected token");
+  });
+
+  // TEST_SCENARIO: a fetch or header-validation error can quote the malformed API key itself; neither the probe outcome detail nor the account lookup warning log may retain raw fetch error text.
+  it("keeps raw fetch error text out of probe detail and account lookup logs", async () => {
+    const keyMarker = "sk-key-marker-header-994";
+    stubFetch({
+      "https://api.openai.com/v1/models": () => {
+        throw new TypeError(
+          `Invalid header value for "authorization": "Bearer ${keyMarker}\\n"`,
+        );
+      },
+    });
+    const probeOutcome = await createProviderKeyProbe().probe(
+      "openai",
+      `${keyMarker}\n`,
+    );
+    expect(probeOutcome).toEqual({
+      ok: false,
+      reason: "unverified",
+      detail: "the provider could not be reached",
+    });
+    expect(JSON.stringify(probeOutcome)).not.toContain(keyMarker);
+
+    stubFetch({
+      [ANTHROPIC_MODELS]: () => json({ data: [] }),
+      [ANTHROPIC_PROFILE]: () => {
+        throw new TypeError(`fetch rejected with Bearer ${keyMarker}`);
+      },
+    });
+    await expect(
+      createProviderKeyProbe().probe("anthropic-oauth", keyMarker),
+    ).resolves.toEqual({ ok: true });
+    expect(lookupFailures()).toHaveLength(1);
+    expect(logLines.join("\n")).not.toContain(keyMarker);
   });
 });

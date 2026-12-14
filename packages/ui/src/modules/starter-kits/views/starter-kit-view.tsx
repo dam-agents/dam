@@ -1,8 +1,16 @@
-import { ArrowLeft, Gift, Launch, WarningAlt } from "@carbon/icons-react";
+import {
+  ArrowLeft,
+  Gift,
+  Launch,
+  Locked,
+  WarningAlt,
+} from "@carbon/icons-react";
 import {
   ChannelType,
   type ConnectionTemplateView,
+  type ConnectionView,
   formatEgressRuleInline,
+  type GrantScope,
   LINKED_KIT_CATALOG,
   requirementAccepts,
   type StarterKitView,
@@ -19,25 +27,29 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
+import { Checkbox } from "@/components/ui/checkbox";
 import { SectionLabel } from "@/components/ui/section-label";
 import { TextSkeleton } from "@/components/ui/text-skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 
 import { ListSkeleton } from "../../../components/list-skeleton.js";
 import { emitToast } from "../../../lib/toast.js";
 import { useStore } from "../../../store.js";
 import { useAgents } from "../../agents/api/queries.js";
+import { CreateRestrictedAgentDialog } from "../../agents/components/create-restricted-agent-dialog.js";
 import { EditableIdentity } from "../../agents/components/editable-agent-identity.js";
+import { useRestrictedAgents } from "../../agents/hooks/use-restricted-agents.js";
 import { defaultAvatar } from "../../agents/lib/default-avatar.js";
+import { RESTRICTED_AGENT_INSIDE } from "../../agents/lib/restricted-agent-copy.js";
 import {
   useAppConnections,
   useConnectionTemplates,
 } from "../../connections/api/queries.js";
 import { ConnectionCatalogModal } from "../../connections/components/connection-catalog-modal.js";
 import { ConnectionIcon } from "../../connections/components/connection-icon.js";
-import { SignedInParentDialog } from "../../connections/components/signed-in-parent-dialog.js";
+import { GrantGithubScopeDialog } from "../../connections/components/grant-github-scope-dialog.js";
 import { isGrantable } from "../../connections/lib/connection-hierarchy.js";
-import { useFeatures } from "../../features/api/queries.js";
 import { useUnlockedAvatars } from "../../getting-started/hooks/use-unlocked-avatars.js";
 import { routeToPath } from "../../platform/lib/routes.js";
 import { useSetupForm } from "../../sandboxes/hooks/use-setup-form.js";
@@ -59,7 +71,9 @@ import {
   buildStarterKitApplyInput,
   connectionRequirements,
   describeAccepts,
+  heldReview,
   isStarterKitSetupComplete,
+  kitPageState,
   preselectedGrants,
   shortKitVersion,
   startupItemCommandLine,
@@ -110,6 +124,7 @@ function Row({
   detail,
   code,
   action,
+  unavailable = false,
 }: {
   icon?: React.ReactNode;
   iconSlug?: string;
@@ -118,6 +133,7 @@ function Row({
   detail?: string;
   code?: string;
   action?: React.ReactNode;
+  unavailable?: boolean;
 }) {
   const tile =
     icon ??
@@ -130,7 +146,12 @@ function Row({
       />
     ));
   return (
-    <li className="flex items-start gap-3 rounded-lg border border-border bg-card px-4 py-3">
+    <li
+      className={cn(
+        "flex items-start gap-3 rounded-lg border border-border bg-card px-4 py-3",
+        unavailable && "opacity-50",
+      )}
+    >
       {tile && (
         <div className="flex size-[38px] shrink-0 items-center justify-center rounded-lg border border-border bg-card">
           {tile}
@@ -177,6 +198,10 @@ export function StarterKitDetailView() {
   const catalog = useStore((s) => s.starterKitCatalog);
   const kitId = useStore((s) => s.starterKitId);
   const kit = useStarterKit(catalog, kitId);
+  const held = useRef<{ page: string; kit: StarterKitView } | null>(null);
+  held.current = heldReview(held.current, `${catalog}/${kitId}`, kit);
+  const reviewed = held.current?.kit;
+  const pageState = kitPageState(reviewed, kit);
   const setView = useStore((s) => s.setView);
   const setKitBrowserOpen = useStore((s) => s.setKitBrowserOpen);
   const close = () => setView("home");
@@ -185,7 +210,7 @@ export function StarterKitDetailView() {
     setKitBrowserOpen(true);
   };
 
-  if (!kit.isPending && (kit.isError || kit.data === undefined)) {
+  if (pageState === "error") {
     return (
       <KitLoadErrorModal
         linkReason={
@@ -200,11 +225,11 @@ export function StarterKitDetailView() {
 
   return (
     <Modal size="lg" heightClass={KIT_MODAL_HEIGHT} onClose={close}>
-      {kit.data === undefined || kitId === null ? (
+      {reviewed === undefined || kitId === null ? (
         <KitDetailSkeleton onClose={close} onBack={back} />
       ) : (
         <KitDetail
-          kit={kit.data}
+          kit={reviewed}
           routeKit={kitId}
           onClose={close}
           onBack={back}
@@ -376,6 +401,10 @@ function KitDetail({
   const [invalidSchedules, setInvalidSchedules] = useState<readonly string[]>(
     [],
   );
+  const restrictedOffered = useRestrictedAgents();
+  const restrictedAllowed = kitEgressPreset(kit) !== "all";
+  const restricted = restrictedOffered && restrictedAllowed && form.restricted;
+  const [confirmingRestricted, setConfirmingRestricted] = useState(false);
   const [connectAccepts, setConnectAccepts] = useState<
     readonly string[] | null
   >(null);
@@ -384,9 +413,29 @@ function KitDetail({
     () => new Map((templates.data ?? []).map((t) => [t.id, t])),
     [templates.data],
   );
+  /* UNIT_BOUNDARY_DESCRIPTION: what the setup may hold: every Connection that is added as it is, and a GitHub sign-in or installation only once the owner chose what the new Agent reaches through it. An account with no such choice is left out, also of the Agent the setup creates, so it is never granted without one. */
   const owned = useMemo(
-    () => (connections.data ?? []).filter(isGrantable),
-    [connections.data],
+    () =>
+      (connections.data ?? []).filter(
+        (c) => isGrantable(c) || c.id in form.connectionScopes,
+      ),
+    [connections.data, form.connectionScopes],
+  );
+  const chooseScope = useMemo(
+    () => ({
+      agentName: form.name.trim() || "the new agent",
+      onChoose: (connection: ConnectionView, scope: GrantScope | null) =>
+        update({
+          connectionScopes: {
+            ...form.connectionScopes,
+            [connection.id]: scope,
+          },
+        }),
+    }),
+    [form.name, form.connectionScopes, update],
+  );
+  const signedInAccount = (connections.data ?? []).find(
+    (c) => c.id === signedInParentId && c.isParent,
   );
   const grantedIds = useMemo(
     () => new Set(form.connectionIds),
@@ -422,9 +471,7 @@ function KitDetail({
     isStarterKitSetupComplete(kit, form, owned, templateById);
 
   const unlocked = useUnlockedAvatars();
-  const customAvatars = useFeatures().data?.["custom-avatars"] ?? false;
-  const kitAvatar =
-    customAvatars || isAvatarCharacter(kit.avatar) ? kit.avatar : undefined;
+  const kitAvatar = isAvatarCharacter(kit.avatar) ? kit.avatar : undefined;
   const avatar = useMemo(
     () =>
       form.avatar ??
@@ -436,9 +483,19 @@ function KitDetail({
   const create = async () => {
     if (!canCreate) return;
     try {
+      const input = buildStarterKitApplyInput(kit, form, owned, templateById);
+      const chosen = new Set(owned.map((c) => c.id));
+      const scopes = Object.fromEntries(
+        Object.entries(form.connectionScopes).flatMap(([id, scope]) =>
+          scope !== null && chosen.has(id) ? [[id, scope] as const] : [],
+        ),
+      );
       const result = await apply.mutateAsync({
-        ...buildStarterKitApplyInput(kit, form, owned, templateById),
+        ...input,
+        connectionIds: input.connectionIds.filter((id) => chosen.has(id)),
+        ...(Object.keys(scopes).length > 0 ? { connectionScopes: scopes } : {}),
         avatar,
+        ...(restricted ? { restricted: true } : {}),
       });
       reset();
       const skipped = result.skills?.skipped.length ?? 0;
@@ -471,7 +528,7 @@ function KitDetail({
       >
         {kit.publisher && (
           <div className="mt-1.5">
-            <KitPublisher publisher={kit.publisher} surface="header" />
+            <KitPublisher publisher={kit.publisher} />
           </div>
         )}
         <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -630,6 +687,33 @@ function KitDetail({
           ))}
         </Section>
 
+        {restrictedOffered && (
+          <Section label="Security">
+            <Row
+              icon={<Locked size={16} className="text-foreground/80" />}
+              title="Create as a restricted agent"
+              detail={
+                restrictedAllowed
+                  ? `Keeps its data ${RESTRICTED_AGENT_INSIDE}. You'll see what changes before it's created.`
+                  : "Not available for this kit: it needs full web access."
+              }
+              unavailable={!restrictedAllowed}
+              action={
+                <Checkbox
+                  aria-label="Create as a restricted agent"
+                  data-testid="starter-kit-restricted"
+                  className="mt-0.5"
+                  disabled={!restrictedAllowed}
+                  checked={restricted}
+                  onCheckedChange={(checked) =>
+                    update({ restricted: checked === true })
+                  }
+                />
+              }
+            />
+          </Section>
+        )}
+
         {kit.startupItems.length > 0 && (
           <Section label="Login items">
             {kit.startupItems.map((item) => (
@@ -753,11 +837,21 @@ function KitDetail({
         <Button variant="ghost" onClick={onBack}>
           <ArrowLeft size={16} /> Back
         </Button>
-        <Button onClick={() => void create()} disabled={!canCreate}>
+        <Button
+          onClick={() =>
+            restricted ? setConfirmingRestricted(true) : void create()
+          }
+          disabled={!canCreate}
+        >
           <Gift size={16} aria-hidden />
           {apply.isPending ? "Creating…" : "Use this starter kit"}
         </Button>
       </DialogFooter>
+      <CreateRestrictedAgentDialog
+        open={confirmingRestricted}
+        onOpenChange={setConfirmingRestricted}
+        onConfirm={() => void create()}
+      />
       {connectAccepts && (
         <ConnectionCatalogModal
           accepts={connectAccepts}
@@ -770,18 +864,21 @@ function KitDetail({
             onRevoke: (ids) => {
               for (const id of ids) toggleConnection(id, false);
             },
+            chooseScope,
           }}
           oauthReturnView={returnPath}
         />
       )}
-      {signedInParentId && (
-        <SignedInParentDialog
-          connectionId={signedInParentId}
-          onClose={clearSignedIn}
-          onCreated={(id) => {
-            clearSignedIn();
-            toggleConnection(id, true);
+      {signedInAccount && (
+        <GrantGithubScopeDialog
+          agent={{ id: "", name: chooseScope.agentName }}
+          connection={signedInAccount}
+          onGrantFull={() => {}}
+          onChoose={(scope) => {
+            toggleConnection(signedInAccount.id, true);
+            chooseScope.onChoose(signedInAccount, scope);
           }}
+          onClose={clearSignedIn}
         />
       )}
     </div>

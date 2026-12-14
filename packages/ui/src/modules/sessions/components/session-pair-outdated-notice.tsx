@@ -19,10 +19,9 @@ export function SessionPairOutdatedNotice({ agentId }: { agentId: string }) {
         aria-hidden
       />
       <span>
-        This agent is outdated.
-        {agent.templateUpdate && (
+        {agent.templateUpdate ? (
           <>
-            {" "}
+            This agent is outdated.{" "}
             <Button
               variant="link"
               size="inline"
@@ -31,8 +30,10 @@ export function SessionPairOutdatedNotice({ agentId }: { agentId: string }) {
             >
               Update
             </Button>{" "}
-            to be able to configure models.
+            to change models.
           </>
+        ) : (
+          "Update this agent's image to change models."
         )}
       </span>
     </p>

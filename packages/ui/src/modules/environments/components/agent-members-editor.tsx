@@ -58,7 +58,7 @@ export function AgentMembersEditor({
     try {
       const found = await lookupAgent(id);
       if (!found.found) {
-        setError("That id names no agent that can open an Environment");
+        setError("That id names no agent that can open an App");
         return;
       }
       onAdd({

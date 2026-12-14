@@ -1,0 +1,9 @@
+# The hook of IBM detect-secrets, as its setup guide gives it. `pre-commit
+# install` turns it on in a checkout; docs/security/secrets.md has the steps.
+# `rev` is the release that .mise/config.toml pins for check:secrets-baseline.
+repos:
+  - repo: https://github.com/ibm/detect-secrets
+    rev: 0.13.1+ibm.64.dss
+    hooks:
+      - id: detect-secrets # pragma: allowlist secret
+        args: [--baseline, .secrets.baseline, --use-all-plugins]

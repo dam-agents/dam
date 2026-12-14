@@ -11,7 +11,7 @@ A service has no browser, so it cannot sign in.
 Mint a serve key where you are signed in, and give it to the worker in `DAM_TOKEN`:
 
 ```sh
-dam auth token create --name satellite-build-farm --scope satellites:serve
+dam auth token create --name satellite-build-farm --scope satelliteJobs:manage
 ```
 
 The plaintext is printed once, on stderr.

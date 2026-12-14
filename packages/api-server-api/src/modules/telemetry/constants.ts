@@ -14,10 +14,6 @@ export const TELEMETRY_MAX_LOGS = 2000;
 
 export const TELEMETRY_DEFAULT_LOGS = 1000;
 
-export const TELEMETRY_MAX_LOG_ROWS = 1000;
-
-export const TELEMETRY_DEFAULT_LOG_ROWS = 200;
-
 export const TELEMETRY_MAX_TRACE_HOURS = 6;
 
 export const TELEMETRY_EXPORT_MAX_ROWS = 50_000;

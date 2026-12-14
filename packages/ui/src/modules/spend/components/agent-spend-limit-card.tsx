@@ -7,14 +7,20 @@ import { useEffect } from "react";
 
 import { useStore } from "../../../store.js";
 import { useAgentDisplayName } from "../../agents/api/queries.js";
+import { AgentNames } from "../../agents/components/agent-names.js";
 import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
-import { useRootDriver } from "../../agents/hooks/use-root-driver.js";
+import { useParentAgent } from "../../agents/hooks/use-sub-agents.js";
 import { useProviderConnections } from "../../sessions/api/session-pair.js";
 import type { ProviderConnectionRef } from "../../sessions/lib/session-pair-options.js";
 import { useAgentSpendStatus } from "../api/queries.js";
 import { useLevelAgent } from "../hooks/use-level-agent.js";
 import { agentLimitOf } from "../lib/agent-limit.js";
-import { AGENT_LIMIT_HELP, alsoSpent, callsAreEstimates } from "../lib/copy.js";
+import {
+  AGENT_LIMIT_HELP,
+  alsoSpent,
+  callsAreEstimates,
+  SUB_AGENT_LIMIT_HELP,
+} from "../lib/copy.js";
 import {
   type AgentLimitCoverage,
   agentLimitCoverage,
@@ -26,33 +32,24 @@ import { AgentLimitCoverageNote } from "./agent-limit-coverage-note.js";
 import { DailyLimitCard, DailyLimitCardPending } from "./daily-limit-card.js";
 import { DailyLimitMeter } from "./daily-limit-meter.js";
 import { LimitRowList } from "./limit-row.js";
-import { RootDriverSpendNote } from "./root-driver-spend-note.js";
 import { SpendLimitButton } from "./spend-limit-button.js";
 
 export const AGENT_LIMITS_ID = "agent-limits";
 
+/** UNIT_BOUNDARY_DESCRIPTION: the daily limit of one agent, with its spend today. A sub-agent has a limit of its own that counts its own calls, and one line names its parent, whose limits count its spend too. */
 export function AgentSpendLimitCard({ agentId }: { agentId: string }) {
-  const root = useRootDriver(agentId);
-  if (root === undefined) return <DailyLimitCardPending failed={false} />;
-  if (root) {
-    return (
-      <DailyLimitCard>
-        <RootDriverSpendNote root={root} />
-      </DailyLimitCard>
-    );
-  }
-  return <DriverSpendLimitCard agentId={agentId} />;
-}
-
-function DriverSpendLimitCard({ agentId }: { agentId: string }) {
   const { data: status, isError } = useAgentSpendStatus(agentId);
   const { granted, loaded, failed } = useProviderConnections(agentId);
+  const parent = useParentAgent(agentId);
+  const help = parent ? SUB_AGENT_LIMIT_HELP : AGENT_LIMIT_HELP;
   if (!status || !(loaded || failed)) {
-    return <DailyLimitCardPending help={AGENT_LIMIT_HELP} failed={isError} />;
+    return <DailyLimitCardPending help={help} failed={isError} />;
   }
   return (
-    <DriverSpendLimitBody
+    <AgentSpendLimitBody
       agentId={agentId}
+      parent={parent}
+      help={help}
       granted={granted}
       status={status}
       coverage={agentLimitCoverage(granted.map((p) => p.templateId))}
@@ -63,14 +60,18 @@ function DriverSpendLimitCard({ agentId }: { agentId: string }) {
 
 interface BodyProps {
   agentId: string;
+  parent: { id: string; name: string } | null;
+  help: string;
   granted: readonly ProviderConnectionRef[];
   status: SpendStatus;
   coverage: AgentLimitCoverage;
   coverageKnown: boolean;
 }
 
-function DriverSpendLimitBody({
+function AgentSpendLimitBody({
   agentId,
+  parent,
+  help,
   granted,
   status,
   coverage,
@@ -86,7 +87,7 @@ function DriverSpendLimitBody({
 
   return (
     <DailyLimitCard
-      description={AGENT_LIMIT_HELP}
+      description={help}
       resetsAt={status.resetsAt}
       list={
         view.others.length > 0 && (
@@ -117,6 +118,14 @@ function DriverSpendLimitBody({
         }
       />
       <OtherSpendLine status={status} primary={primary} />
+      {parent && (
+        <p className="text-sm text-muted-foreground">
+          This agent is a sub-agent of{" "}
+          <AgentNames agents={[parent]} section="usage" />. Its spend also
+          counts toward the spend limits of that agent, so it stops at those
+          limits too.
+        </p>
+      )}
       {coverageKnown && (
         <AgentLimitCoverageNote
           agentId={agentId}

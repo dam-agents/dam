@@ -1,6 +1,5 @@
 import { useCallback } from "react";
 
-import { getBrand } from "../../../brand.js";
 import { ConnectionAudienceSentence } from "../components/connection-audience-sentence.js";
 import {
   type AudienceKind,
@@ -13,7 +12,6 @@ import {
   connectionLabel,
   type NamedConnection,
 } from "../lib/connection-label.js";
-import { damPreGrantSentence } from "../lib/dam-connection.js";
 import { useDismissibleConfirms } from "./use-dismissible-confirm.js";
 
 const DISMISSED_STORAGE_KEY: Record<AudienceKind, string> = {
@@ -38,8 +36,7 @@ export function useConfirmSharedConnection(
       const shown = audiencesToWarn(audience, (kind) =>
         dismissed(DISMISSED_STORAGE_KEY[kind]),
       );
-      const dam =
-        damSentence ?? damPreGrantSentence(getBrand().name, connection);
+      const dam = damSentence;
       if (shown.length === 0 && dam === null) return true;
       return confirmDismissible(
         {

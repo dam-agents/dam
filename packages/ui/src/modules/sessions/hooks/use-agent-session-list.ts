@@ -15,8 +15,6 @@ import { useWakeAgent } from "../../agents/hooks/use-wake-agent.js";
 import { isOwnAgent } from "../../agents/lib/agent-editors.js";
 import { holds } from "../../agents/lib/agent-permissions.js";
 import { useApprovalsForAgent } from "../../approvals/api/queries.js";
-import { useAttention } from "../../home/api/queries.js";
-import type { ActivityFilters } from "../../home/lib/activity-filter.js";
 import { isUnreadSession } from "../../home/lib/unread.js";
 import { useSessionSpend } from "../../spend/api/queries.js";
 import { useAgentBackgroundWork } from "../api/background-work.js";
@@ -25,14 +23,20 @@ import {
   useProvisionalSessions,
   useSessionPages,
 } from "../api/queries.js";
-import { sessionListNarrowing } from "../lib/agent-session-filters.js";
+import {
+  type SessionListFilter,
+  sessionListNarrowing,
+} from "../lib/agent-session-filters.js";
 import { draftKey, keysWithDraftContent } from "../lib/draft-key.js";
 import { shownSessionId } from "../lib/shown-session.js";
 import { useSessionConversations } from "../lib/use-session-conversations.js";
 
 const EMPTY: never[] = [];
 
-export function useAgentSessionList(agentId: string, filter?: ActivityFilters) {
+export function useAgentSessionList(
+  agentId: string,
+  filter?: SessionListFilter,
+) {
   const sessionId = useStore(shownSessionId);
   const busy = useStore((s) => s.busy);
   const pendingPermissions = useStore((s) => s.pendingPermissions);
@@ -43,7 +47,7 @@ export function useAgentSessionList(agentId: string, filter?: ActivityFilters) {
   const narrowing = sessionListNarrowing(filter);
 
   const agent = useAgent(agentId);
-  const terminals = !agent || holds(agent.access, "terminal");
+  const terminals = !agent || holds(agent.access, "terminal:manage");
   const unreadMarks = !agent || isOwnAgent(agent);
   const operable = useIsAgentOperable(agentId);
   const answerableSoon = useIsAgentAnswerableSoon(agentId);
@@ -55,6 +59,7 @@ export function useAgentSessionList(agentId: string, filter?: ActivityFilters) {
     isFetchingNextPage,
     isFetchNextPageError,
     data,
+    dataUpdatedAt,
     errorUpdatedAt,
     fetchNextPage,
     refetch,
@@ -92,6 +97,11 @@ export function useAgentSessionList(agentId: string, filter?: ActivityFilters) {
     lastKnown !== undefined &&
     runState === "hibernated" &&
     !restarting;
+  const asleep =
+    !restarting &&
+    (runState === "hibernated" ||
+      runState === "over_budget" ||
+      runState === "error");
 
   const visible = useMemo(
     () =>
@@ -105,15 +115,12 @@ export function useAgentSessionList(agentId: string, filter?: ActivityFilters) {
 
   const costs = useSessionSpend(agentId, sessions);
   const { data: approvals = EMPTY } = useApprovalsForAgent(agentId);
-  const questions = useAttention().data?.ownerQuestions;
   const approvalSessions = useMemo(() => {
     const set = new Set<string>();
     for (const a of approvals)
       if (a.status === "pending" && a.sessionId) set.add(a.sessionId);
-    for (const q of questions ?? [])
-      if (q.agentId === agentId && q.sessionId) set.add(q.sessionId);
     return set;
-  }, [approvals, questions, agentId]);
+  }, [approvals]);
 
   const backgroundWork = useAgentBackgroundWork(agentId);
   const backgroundWorkBySession = useMemo(
@@ -152,7 +159,11 @@ export function useAgentSessionList(agentId: string, filter?: ActivityFilters) {
       notWaking ||
       (answerableSoon && !provisional && failedLoad({ data, errorUpdatedAt })),
     retrying: isFetching,
-    retry: notWaking ? () => wake(agentId) : refetch,
+    retry: notWaking || asleep ? () => wake(agentId) : refetch,
+    asleep,
+    fetching: isFetching,
+    listedAt: listed === undefined ? 0 : dataUpdatedAt,
+    failedAt: errorUpdatedAt,
     hasNextPage,
     isFetchingNextPage,
     fetchNextPageFailed: isFetchNextPageError,

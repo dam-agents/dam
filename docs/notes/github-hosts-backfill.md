@@ -1,6 +1,6 @@
 # GitHub hosts backfill — operations
 
-Last verified: 2026-11-30
+Last verified: 2026-12-01
 
 The one-off step that gives existing github.com Connections a host their Templates inject on since they were made.
 The release that adds `uploads.github.com`, where `gh ... --attach` uploads, needs it once on every install.
@@ -20,7 +20,8 @@ A token's Secret is never written again unless its owner rotates it, so waiting 
 2. It adds the injection to the row.
 3. It delivers to every Agent that holds the Connection: the Agent gets an allow rule for the host, and the outbox sweep redelivers its runtime state within a minute.
 
-A sign-in or an installation, which no Agent holds, gets the injection in its row only, so the Connections made from it later copy it.
+A sign-in or an installation gets the injection in its row, so what is made from it later copies it; its own Secret, which holds the refresh token or the App's key and reaches no gateway, is not written.
+The Secret of each token of its grants, which the gateway of every Agent holding it mounts, is written as in step 1, and those Agents are delivered to as in step 3.
 Each Connection is written under the lock its token writers hold, so a renewal at the same time loses nothing.
 No Connection is reconnected, and a rerun does nothing.
 

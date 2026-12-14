@@ -28,7 +28,7 @@ export function A2uiUserText({ text }: Props) {
   return (
     <div className="flex flex-col gap-2">
       {parsed.text && (
-        <span className="whitespace-pre-wrap break-words">{parsed.text}</span>
+        <span className="whitespace-pre-wrap wrap-anywhere">{parsed.text}</span>
       )}
       {parsed.messages.map((message, index) => (
         <RendererMessageSummary key={index} message={message} />

@@ -1,6 +1,7 @@
 {{- if and .Values.monitoring.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/ServiceMonitor") }}
 {{- /*
-The cluster's Prometheus scrapes the VM pool series from the platform collector's
+The cluster's Prometheus scrapes the VM pool series and the collector's own
+delivery counts from the platform collector's
 Prometheus export. See docs/architecture/observability.md.
 */ -}}
 apiVersion: monitoring.coreos.com/v1

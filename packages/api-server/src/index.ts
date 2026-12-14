@@ -25,6 +25,7 @@ const onSignal = (): void => {
   shuttingDown = true;
   void (async () => {
     process.stderr.write("shutting down...\n");
+    await apiServerDeps.meshSelfcheck.stop();
     const listenersClosed = Promise.all([
       closed(apiServer),
       closed(harnessApiServer),

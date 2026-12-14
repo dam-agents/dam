@@ -2,7 +2,8 @@
 // TEST_OVERVIEW: a CurveBender key starts with sk-. When the user types a key that does not, such as an IBM Cloud API key, the CurveBender form says that IBM Cloud keys don't work here and links the LiteLLM dashboard where the key is generated.
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LiteLlmProxyForm } from "../../modules/providers/components/litellm-proxy/form.js";
 
@@ -11,24 +12,29 @@ vi.mock(
   () => import("./support/fake-links.js"),
 );
 
-let container: HTMLDivElement;
-let root: ReturnType<typeof createRoot>;
+let container: HTMLDivElement | undefined;
+let root: ReturnType<typeof createRoot> | undefined;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });
 
 afterEach(() => {
-  act(() => root.unmount());
-  container.remove();
+  if (root) {
+    act(() => root?.unmount());
+    root = undefined;
+  }
+  container?.remove();
+  container = undefined;
 });
 
 function mount(provider: "curve-bender" | "ibm-litellm") {
   container = document.createElement("div");
   document.body.append(container);
-  root = createRoot(container);
+  const mounted = createRoot(container);
+  root = mounted;
   act(() =>
-    root.render(
+    mounted.render(
       createElement(LiteLlmProxyForm, {
         provider,
         variant: "wizard",
@@ -39,7 +45,7 @@ function mount(provider: "curve-bender" | "ibm-litellm") {
 }
 
 async function type(value: string) {
-  const input = container.querySelector("input") as HTMLInputElement;
+  const input = container!.querySelector("input") as HTMLInputElement;
   const setValue = Object.getOwnPropertyDescriptor(
     HTMLInputElement.prototype,
     "value",
@@ -51,7 +57,7 @@ async function type(value: string) {
 }
 
 const hint = () =>
-  [...container.querySelectorAll('[role="status"]')].find((el) =>
+  [...container!.querySelectorAll('[role="status"]')].find((el) =>
     el.textContent?.includes("IBM Cloud API keys don't work here"),
   );
 
@@ -80,4 +86,35 @@ it("does not warn on the ETE LiteLLM Proxy form", async () => {
   mount("ibm-litellm");
   await type("not-a-key");
   expect(hint()).toBeUndefined();
+});
+
+describe("LiteLLM provider labels and documentation", () => {
+  it.each(["wizard", "edit"] as const)(
+    "links CurveBender documentation in the %s dialog",
+    (variant) => {
+      const html = renderToStaticMarkup(
+        createElement(LiteLlmProxyForm, {
+          provider: "curve-bender",
+          variant,
+          onSave: async () => {},
+        }),
+      );
+      expect(html).toContain("CurveBender (own key)");
+      expect(html).toContain('href="https://ibm.biz/cb-docs"');
+      expect(html).toContain("CurveBender documentation");
+      expect(html).toContain('href="https://litellm.cb.ete.res.ibm.com/ui/"');
+    },
+  );
+
+  it("names the ETE proxy without offering CurveBender documentation", () => {
+    const html = renderToStaticMarkup(
+      createElement(LiteLlmProxyForm, {
+        provider: "ibm-litellm",
+        variant: "wizard",
+        onSave: async () => {},
+      }),
+    );
+    expect(html).toContain("IBM ETE LiteLLM Proxy");
+    expect(html).not.toContain("https://ibm.biz/cb-docs");
+  });
 });

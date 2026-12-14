@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   activityFilterSummary,
   defaultActivityFilters,
+  parseActivityFilters,
 } from "../../modules/home/lib/activity-filter.js";
 import { matchesActivityFilters } from "../../modules/home/lib/activity-sessions.js";
 import {
@@ -174,22 +175,26 @@ describe("the sidebar session filter", () => {
     expect(
       activityFilterSummary({
         channelTypes: new Set(["chat", "slack", "telegram"]),
-        state: "needs-attention",
+        state: "in-progress",
       }),
-    ).toBe("3 types · Needs attention");
+    ).toBe("All but Schedule, Terminal · In progress");
     expect(activityFilterSummary({ ...base, state: "unread" })).toBe("Unread");
     expect(
       activityFilterSummary({
         ...base,
-        channelTypes: new Set([
-          "slack",
-          "telegram",
-          "artifact",
-          "schedule",
-          "terminal",
-        ]),
+        channelTypes: new Set(["slack", "telegram", "schedule", "terminal"]),
       }),
     ).toBe("All but Chat");
+  });
+
+  it("TEST_SCENARIO: a filter saved as Needs attention, a status the filter no longer offers, reads as All and keeps its types", () => {
+    const filters = parseActivityFilters({
+      hidden: ["schedule"],
+      state: "needs-attention",
+    });
+    expect(filters.state).toBe("any");
+    expect(filters.channelTypes.has("schedule")).toBe(false);
+    expect(filters.channelTypes.has("chat")).toBe(true);
   });
 
   it("TEST_SCENARIO: a Session from the Agent's own list, which may carry no schedule id, filters by its channel like an attention record", () => {
@@ -197,7 +202,6 @@ describe("the sidebar session filter", () => {
       session: { type: SessionType.ChannelSlack, mode: SessionMode.Chat },
       working: true,
       unread: false,
-      needsApproval: true,
     };
     const base = defaultActivityFilters();
     expect(matchesActivityFilters(slack, base)).toBe(true);
@@ -213,14 +217,5 @@ describe("the sidebar session filter", () => {
     expect(
       matchesActivityFilters(slack, { ...base, state: "in-progress" }),
     ).toBe(true);
-    expect(
-      matchesActivityFilters(slack, { ...base, state: "needs-attention" }),
-    ).toBe(true);
-    expect(
-      matchesActivityFilters(
-        { ...slack, needsApproval: false },
-        { ...base, state: "needs-attention" },
-      ),
-    ).toBe(false);
   });
 });

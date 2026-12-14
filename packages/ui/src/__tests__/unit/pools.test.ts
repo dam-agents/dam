@@ -1,6 +1,8 @@
-import type { BudgetVmUsage } from "api-server-api";
+import { type BudgetVmUsage, ROLES } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
+import { agentUsage } from "../../modules/agents/utils/sandbox-subtitle.js";
+import { segmentFill } from "../../modules/budgets/lib/pool-colors.js";
 import {
   agentsAtCpuCeiling,
   cpuBar,
@@ -93,17 +95,13 @@ describe("pool bars", () => {
     );
   });
 
-  it("lists what fills storage largest first, each agent, the parts beside them and what is left, skipping what takes nothing", () => {
-    const rows = storageRows(
-      { ...usage, storage: { ...usage.storage, seedBytes: 1.25 * GiB } },
-      agents,
-    );
+  it("lists what fills storage largest first, each agent and what is left, skipping what takes nothing", () => {
+    const rows = storageRows(usage, agents);
     expect(rows.map((r) => [r.label, r.bytes / GiB])).toEqual([
       ["b", 60],
       ["asleep", 20],
       ["a", 10],
-      ["Logs and system", 3.25],
-      ["Machine disk copies", 1.25],
+      ["Logs and system", 4.5],
       ["tiny", 0.5],
     ]);
     expect(rows.find((r) => r.label === "b")?.agent?.id).toBe("b");
@@ -251,5 +249,88 @@ describe("a pool's warning text", () => {
     expect(poolWarning("critical", advice, fact, "/platform login")).toBe(
       `${advice} ${fact} Run /platform login in Slack to get alerts like this there.`,
     );
+  });
+});
+
+describe("agent usage", () => {
+  const fullAgent: AgentView = {
+    id: "agent",
+    name: "Code Guardian",
+    avatar: null,
+    templateId: "claude-code",
+    templateUpdate: null,
+    features: { liveUpdates: true },
+    kbTemplateId: null,
+    starterKit: null,
+    starterKitOnboarded: null,
+    image: "registry.example/agents/default:old",
+    requireConnectionAddress: false,
+    webSearchControl: false,
+    restricted: false,
+    whisper: true,
+    grantedSecretIds: [],
+    grantedConnectionIds: ["provider"],
+    stopRequested: false,
+    disabled: false,
+    overBudget: false,
+    state: "hibernated",
+    podRestarts: 0,
+    contributionFailures: [],
+    unsupportedContributionKinds: [],
+    workspaceFailures: [],
+    channels: [],
+    environmentOf: null,
+    access: { role: "owner", editors: [], permissions: [...ROLES.owner] },
+  };
+  const poolUsage = (memoryUsedBytes: number, storageUsedBytes: number) => ({
+    memory: { usedBytes: 0, limitBytes: 0, level: "ok" as const },
+    storage: {
+      usedBytes: 0,
+      usableBytes: 0,
+      seedBytes: 0,
+      level: "ok" as const,
+    },
+    agents: [{ id: "agent", memoryUsedBytes, storageUsedBytes, cpuMilli: 0 }],
+    observedAt: "",
+  });
+
+  // TEST_SCENARIO: an agent shows its own measured memory and storage as figures, and a figure not measured, zero, or a sleeping agent's memory is left out.
+  it("shows an agent's own share of its pools, and nothing it has not measured", () => {
+    const running = { ...fullAgent, state: "running" as const };
+    expect(
+      agentUsage(running, poolUsage(1.5 * 1024 ** 3, 8 * 1024 ** 3)),
+    ).toEqual({
+      memoryBytes: 1.5 * 1024 ** 3,
+      storageBytes: 8 * 1024 ** 3,
+    });
+    expect(agentUsage(running, poolUsage(0, 8 * 1024 ** 3))).toEqual({
+      memoryBytes: null,
+      storageBytes: 8 * 1024 ** 3,
+    });
+    expect(
+      agentUsage(
+        { ...running, state: "hibernated" },
+        poolUsage(512 * 1024 ** 2, 0),
+      ),
+    ).toBeNull();
+    expect(agentUsage(running)).toBeNull();
+  });
+});
+
+describe("segmentFill", () => {
+  // TEST_SCENARIO: at ok the rest of the bar stays a neutral tint of the foreground colour.
+  it("keeps the rest neutral at ok", () => {
+    expect(segmentFill("ok", false)).toContain("foreground");
+    expect(segmentFill("ok", false)).not.toContain("amber");
+  });
+
+  // TEST_SCENARIO: at warning and critical the rest takes a tint of the level colour, distinct from an agent's own share.
+  it.each([
+    ["warning", "amber"],
+    ["critical", "red"],
+  ] as const)("tints the rest at %s", (level, hue) => {
+    expect(segmentFill(level, false)).toContain(hue);
+    expect(segmentFill(level, true)).toContain(hue);
+    expect(segmentFill(level, false)).not.toBe(segmentFill(level, true));
   });
 });

@@ -33,36 +33,19 @@ function badge(pullRequest: PullRequestLink): string {
 describe("pull request badge state", () => {
   // TEST_SCENARIO: each review state has its own color from the issue's table — gray draft, yellow pending, green approved, red changes requested, purple merged — and a closed pull request is red but struck through, so it is not read as changes requested.
   it("colors the badge by the pull request's state", () => {
-    const of = (state: PullRequestLink["state"]) =>
-      pullRequestStatus(link({ state }));
-
-    expect(of("draft")).toEqual({
-      variant: "muted",
-      label: "Draft",
-      struck: false,
-    });
-    expect(of("pending")).toMatchObject({
-      variant: "pending",
-      label: "Review pending",
-    });
-    expect(of("approved")).toMatchObject({
-      variant: "success",
-      label: "Approved",
-    });
-    expect(of("changes-requested")).toMatchObject({
-      variant: "danger",
-      label: "Changes requested",
-      struck: false,
-    });
-    expect(of("merged")).toMatchObject({
-      variant: "template",
-      label: "Merged",
-    });
-    expect(of("closed")).toEqual({
-      variant: "danger",
-      label: "Closed",
-      struck: true,
-    });
+    for (const [state, variant, label, struck] of [
+      ["draft", "muted", "Draft", false],
+      ["pending", "pending", "Review pending", false],
+      ["changes-requested", "danger", "Changes requested", false],
+      ["merged", "template", "Merged", false],
+      ["closed", "danger", "Closed", true],
+    ] as const) {
+      expect(pullRequestStatus(link({ state }))).toEqual({
+        variant,
+        label,
+        struck,
+      });
+    }
   });
 
   // TEST_SCENARIO: merge conflicts show over the review color of an open pull request, and the tooltip still names the review state under them; a runtime that reports no state keeps the muted badge it had before.

@@ -56,7 +56,8 @@ const RATE_KINDS = [
  * different prices the higher price wins. A read of one Connection only adds
  * the models that the list lacks. A refusal or an error writes the
  * Connection's status and never removes a price, so the list keeps the last
- * prices read.
+ * prices read. A full read deletes the status of each Connection it no
+ * longer lists, such as a deleted one.
  */
 export function createPriceReader(deps: {
   connections: PricedConnections;
@@ -204,6 +205,17 @@ export function createPriceReader(deps: {
     }
     const prices = [...merged.values()];
     await deps.store.put(provider, prices, run);
+    await deps.store
+      .forgetReadsExcept(
+        provider,
+        connections.map((c) => c.connectionId),
+      )
+      .catch((err: unknown) =>
+        log().warn(
+          { provider, reason: formatError(err) },
+          "spend.price_reads_not_pruned",
+        ),
+      );
     if (prices.length === 0) return;
     await written({ full: true });
     logKept(

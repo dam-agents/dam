@@ -1,0 +1,48 @@
+{
+  "title": "A Schedule fire with a Precheck",
+  "desc": "The schedule's delayed job comes due on the queue. The api-server commits a trigger event for the Agent and arms the next occurrence, then wakes the Agent and delivers the event once it is Ready. agent-runtime accepts the fire at once, runs the Precheck in the machine, and reports the verdict. On allow, or on a broken Precheck, it sends the task to the harness as a prompt with the Precheck's output appended. On decline, nothing runs, and the api-server restores the Agent's previous activity stamp.",
+  "numbered": true,
+  "participants": [
+    { "id": "queue", "title": "Redis queue", "text": "one job per schedule", "external": true },
+    {
+      "id": "api",
+      "title": "api-server",
+      "kind": "control",
+      "code": "packages/api-server/src/modules/schedules/services/scheduler-runner.ts#export function createSchedulerRunner("
+    },
+    {
+      "id": "runtime",
+      "title": "agent-runtime",
+      "kind": "workspace",
+      "code": [
+        "packages/agent-runtime/src/modules/runtime-channel/drivers/trigger-plugin.ts",
+        "packages/agent-runtime/src/modules/runtime-channel/infrastructure/precheck-runner.ts#export function createPrecheckRunner("
+      ]
+    },
+    { "id": "harness", "title": "Harness", "external": true }
+  ],
+  "messages": [
+    { "from": "queue", "to": "api", "label": "occurrence due" },
+    { "from": "api", "to": "api", "label": "commit trigger", "sub": "arm the next one" },
+    { "from": "api", "to": "runtime", "label": "wake, deliver", "sub": "once Ready" },
+    { "from": "runtime", "to": "api", "label": "accepted", "dashed": true },
+    { "from": "runtime", "to": "runtime", "label": "run Precheck" },
+    { "from": "runtime", "to": "api", "label": "verdict", "sub": "event report" },
+    {
+      "frame": [
+        {
+          "label": "Allow, or broken",
+          "messages": [{ "from": "runtime", "to": "harness", "label": "task prompt", "sub": "with the check's output" }]
+        },
+        {
+          "label": "Decline",
+          "messages": [{ "from": "api", "to": "api", "label": "restore activity" }]
+        }
+      ]
+    }
+  ],
+  "legend": [
+    { "kind": "control", "label": "Platform services" },
+    { "kind": "workspace", "label": "Agent workspace" }
+  ]
+}

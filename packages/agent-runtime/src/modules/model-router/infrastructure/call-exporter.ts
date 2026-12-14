@@ -104,6 +104,7 @@ export function otlpLogRecord(
       "platform.dialect": record.dialect,
       "platform.status": record.status,
       "platform.stream": record.stream,
+      "platform.request_class": record.requestClass,
       "platform.uncounted": record.uncounted ?? "",
     }),
   };

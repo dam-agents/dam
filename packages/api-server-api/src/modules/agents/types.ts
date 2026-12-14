@@ -1,7 +1,7 @@
 import type { RuntimeFeatures } from "agent-runtime-api";
 import type { z } from "zod";
 import { ChannelType } from "../shared.js";
-import type { AgentPermission } from "./permissions.js";
+import type { Permission } from "../access/permissions.js";
 import type { SessionChoiceSlots } from "../harness-config/types.js";
 import type { AgentSpecCR } from "../../crd-types.gen.js";
 import type {
@@ -11,6 +11,7 @@ import type {
 } from "../starter-kits/types.js";
 import type {
   agentCreateInputSchema,
+  subAgentCreateInputSchema,
   agentKindSchema,
   agentPatchSchema,
 } from "./schemas.js";
@@ -43,6 +44,8 @@ export const TerminationCode = {
   RunnerOutOfMemory: "RunnerOutOfMemory",
   HomeVolumeFull: "HomeVolumeFull",
   MachineStorageFull: "MachineStorageFull",
+  MachineImageCacheFull: "MachineImageCacheFull",
+  MachineOutOfPorts: "MachineOutOfPorts",
   MachineImageUnavailable: "MachineImageUnavailable",
   MachineImageCacheUnreachable: "MachineImageCacheUnreachable",
   MachineBootFailed: "MachineBootFailed",
@@ -57,6 +60,8 @@ export const TerminationCode = {
 // UNIT_BOUNDARY_DESCRIPTION: termination codes that mean the agent was refused a start rather than crashed, so every client says it "can't start" for the same codes.
 const START_REFUSAL_CODES: ReadonlySet<string> = new Set([
   TerminationCode.MachineStorageFull,
+  TerminationCode.MachineImageCacheFull,
+  TerminationCode.MachineOutOfPorts,
   TerminationCode.HomeVolumeFull,
   TerminationCode.MachineImageUnavailable,
   TerminationCode.MachineImageCacheUnreachable,
@@ -107,9 +112,14 @@ export interface SlackLoopGuardDrops {
   recent: SlackLoopGuardDrop[];
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: `postOnly` is a binding the Agent only posts
+ * through: it may post and edit its posts there, and nobody in the conversation
+ * can reach it. Such a binding reads nothing, so it is never ambient, never
+ * reads channel history and never holds the conversation's default. */
 export interface SlackBindingModes {
   ambient?: boolean | undefined;
   history?: boolean | undefined;
+  postOnly?: boolean | undefined;
 }
 
 export interface SlackChannel extends Channel {
@@ -119,6 +129,7 @@ export interface SlackChannel extends Channel {
   label?: SlackConversationLabel;
   ambient?: boolean;
   history?: boolean;
+  postOnly?: boolean;
   default?: boolean;
   customEmoji?: string[] | null;
   loopGuard?: SlackLoopGuardDrops;
@@ -181,6 +192,10 @@ export interface Agent {
   effectiveHibernationTimeoutMin: number;
   error?: string;
   stopRequested: boolean;
+  disabled: boolean;
+  disabledAt?: string;
+  /** UNIT_BOUNDARY_DESCRIPTION: who disabled the Agent: "owner" when its owner did, otherwise the Agent Editor's email; absent when it is enabled, or was disabled before the platform recorded it. */
+  disabledBy?: string;
   overBudget: boolean;
   overBudgetMessage?: string;
   startWaitMessage?: string;
@@ -197,6 +212,7 @@ export interface Agent {
   workspaceFailures: WorkspaceFailure[];
   channels: ChannelConfig[];
   kind?: AgentKind;
+  restricted: boolean;
   kbTemplateId?: string;
   kbShareRoots?: string[];
   starterKit?: string;
@@ -237,35 +253,19 @@ export type AgentCreateInput = z.infer<typeof agentCreateInputSchema> & {
   starterKitDefaultModel?: string;
   starterKitProviders?: readonly string[];
   id?: string;
-  telemetryAttributionId?: string;
   noDefaultProvider?: boolean;
   environmentOf?: string;
   /* UNIT_BOUNDARY_DESCRIPTION: an idle window of the Agent's own, in minutes, 0 never sleeping. Only an Environment and a sub-agent carry one; a regular Agent sleeps on the install's idle timeout, so the create's schema does not carry it. */
   hibernationTimeoutMin?: number;
   linkFrom?: string;
-  inheritance?: ChildInheritance;
+  /* UNIT_BOUNDARY_DESCRIPTION: the parent of a sub-agent being made, an Environment included. The create copies from it what the owner restricted on it, such as web search control, and the scope it holds each Connection with. Only the service that makes sub-agents sets it; no schema carries it. */
+  parentAgentId?: string;
   /* UNIT_BOUNDARY_DESCRIPTION: the home instructions this Agent starts with, in place of the template every other Agent gets — the assistant's standing behaviour, which tells it what the platform greeted its owner with. Only the provisioning that names it writes it, and only once. */
   instructions?: string;
-  /* UNIT_BOUNDARY_DESCRIPTION: the Agent is one the platform makes for the person, so the Connections its create names are granted whatever the flags that offer them to people say. Not expressible over the API: the create's schema does not carry it. */
-  platformGrants?: true;
+  /* UNIT_BOUNDARY_DESCRIPTION: the platform Connection this create names is held with its owner's access, not as the Agent itself. Only the platform's own provisioning of the assistant sets it; the create's schema does not carry it, so no API caller can. */
+  platformAsOwner?: boolean;
 };
 
-/** UNIT_BOUNDARY_DESCRIPTION: what a child Agent takes from the Agent that launched it, recorded once at create: its connections mirrored from the parent, copied as a subset, or none, and its egress decided by the parent's root, live. */
-export interface ChildInheritance {
-  parentAgentId: string;
-  connectionsFrom: "parent" | "subset" | "none";
-  egressFrom: "parent" | "open" | "scoped";
-  // UNIT_BOUNDARY_DESCRIPTION: what a child with egress of its own starts with: for `open`, the rules its launching agent set; for `scoped`, the hosts whose rules it copies from its parent, or all of them.
-  egressSeed?: { rules: ChildEgressRuleSeed[] } | { hosts: string[] | "all" };
-}
-
-export interface ChildEgressRuleSeed {
-  host: string;
-  port?: number;
-  method?: string;
-  pathPattern?: string;
-  verdict: "allow" | "deny";
-}
 export type AgentUpdateInput = z.infer<typeof agentPatchSchema>;
 
 export interface BackgroundWorkItemView {
@@ -294,10 +294,36 @@ export type UpgradeAgentError =
 export type UpgradeAgentResult =
   { ok: true; value: Agent } | { ok: false; error: UpgradeAgentError };
 
-export type WakeAgentError = { type: "AgentNotFound" };
+export type WakeAgentError =
+  { type: "AgentNotFound" } | { type: "AgentDisabled" };
+
+export type SetAgentDisabledError = { type: "AgentNotFound" };
+
+export type SetAgentDisabledResult =
+  { ok: true; value: Agent } | { ok: false; error: SetAgentDisabledError };
 
 export type WakeAgentResult =
   { ok: true; value: Agent } | { ok: false; error: WakeAgentError };
+
+/* UNIT_BOUNDARY_DESCRIPTION: a link ticket: the text a machine shows its VM runner to open one link into the machine the ticket names, and when it stops being good. It opens that one link, once, from the machine of the Agent it was given to. */
+export interface LinkTicket {
+  ticket: string;
+  expiresAt: string;
+}
+
+export type LinkTicketError = { type: "NoRunner" };
+
+export type LinkTicketResult =
+  { ok: true; value: LinkTicket } | { ok: false; error: LinkTicketError };
+
+/* UNIT_BOUNDARY_DESCRIPTION: gives link tickets for the machines of this account. It decides nothing: its caller is the one procedure that was allowed the link, which passes the Agent and the key authentication proved. No runner means the account has no machines to link, or its runner is from before tickets. */
+export interface MachineLinksService {
+  ticket: (link: {
+    dialer: string;
+    target: string;
+    key: string;
+  }) => Promise<LinkTicketResult>;
+}
 
 export type ConnectSlackError =
   | { type: "AgentNotFound" }
@@ -366,24 +392,66 @@ export interface RuntimeFleet {
   outdated: RuntimeFleetAgent[];
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: how the viewer stands to an Agent, for the web app: their role there, the Editor List or the owner's email, and every permission the access decision allows them for a call that names it, so a control is shown exactly when the server would answer it. `agents:manage` is in the list when the viewer holds it on what holds the Agent, its parent or its account, where renaming and deleting it are decided. An Agent reading itself or its sub-agent reads no one's email. */
 export type AgentAccess =
-  | { role: "owner"; editors: string[]; permissions: AgentPermission[] }
+  | { role: "owner"; editors: string[]; permissions: Permission[] }
   | {
       role: "editor";
       ownerEmail: string | null;
       editors: string[];
-      permissions: AgentPermission[];
-    };
+      permissions: Permission[];
+    }
+  | { role: "agent" | "parentAgent"; permissions: Permission[] };
 
 export interface AgentWithAccess {
   agent: Agent;
   access: AgentAccess;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent this one is a sub-agent of, from the stored parent relationship; null for an Agent the account holds. */
+  parentId: string | null;
 }
+
+export type SubAgentCreateInput = z.infer<typeof subAgentCreateInputSchema>;
+
+/* UNIT_BOUNDARY_DESCRIPTION: why a sub-agent was not made: its parent is itself a sub-agent, or an Environment; none of the model providers the parent holds runs the sub-agent's harness and model; or the parent already holds as many as the install allows. Nothing was made in any of these cases. */
+export type SubAgentCreateError =
+  | { type: "ParentNotFound" }
+  | { type: "ParentHoldsNone"; why: "subAgent" | "environment" }
+  | { type: "NoProvider"; harness: string | undefined }
+  | { type: "TooMany"; limit: number };
+
+export type SubAgentCreateResult =
+  { ok: true; value: Agent } | { ok: false; error: SubAgentCreateError };
+
+/* UNIT_BOUNDARY_DESCRIPTION: an Environment a parent makes, as the service that makes sub-agents takes it: an Environment is a sub-agent with a machine and no harness. `connectionIds` are Connections its parent holds, each granted once, as the parent holds it, through the same check as every grant. */
+export interface EnvironmentAgentCreateInput {
+  parentId: string;
+  name: string;
+  description: string;
+  hibernationTimeoutMin: number;
+  storage?: AgentCreateInput["storage"];
+  connectionIds: readonly string[];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: why an Environment was not made: every reason a sub-agent is not made, and a Connection its parent does not hold. Nothing was made in any of these cases. */
+export type EnvironmentAgentCreateError =
+  | Exclude<SubAgentCreateError, { type: "NoProvider" }>
+  | { type: "NotHeld"; connectionId: string };
+
+export type EnvironmentAgentCreateResult =
+  | { ok: true; value: Agent }
+  | { ok: false; error: EnvironmentAgentCreateError };
 
 export type AgentListScope = "mine" | "all";
 
+/* UNIT_BOUNDARY_DESCRIPTION: why an Editor List was not saved: the Agent is not the caller's, the list names the owner, or the list names someone while the Agent acts as its owner on this install, which every editor could then do too. Nothing was saved in any of these cases. */
 export type SetAgentEditorsError =
-  { type: "AgentNotFound" } | { type: "OwnEmail" };
+  { type: "AgentNotFound" } | { type: "OwnEmail" } | { type: "ActsAsOwner" };
+
+/* UNIT_BOUNDARY_DESCRIPTION: an Agent Editor the release took off an Agent, and when: the Agent acted as its owner on this install, so it could not stay shared. Its owner reads these on the Agent's People page. */
+export interface RemovedAgentEditor {
+  email: string;
+  removedAt: string;
+}
 
 export type SetAgentEditorsResult =
   { ok: true; value: string[] } | { ok: false; error: SetAgentEditorsError };
@@ -398,12 +466,24 @@ export interface AgentsService {
   list: () => Promise<Agent[]>;
   listWithAccess: (scope: AgentListScope) => Promise<AgentWithAccess[]>;
   getWithAccess: (id: string) => Promise<AgentWithAccess | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: how the caller stands to an Agent it has just made in its own account: its owner, with no editors yet. */
+  accessToNewAgent: (id: string) => Promise<AgentAccess>;
   setEditors: (id: string, editors: string[]) => Promise<SetAgentEditorsResult>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent Editors the release took off one of the caller's Agents because it acted as its owner; null for an Agent that is not the caller's. */
+  removedEditors: (id: string) => Promise<RemovedAgentEditor[] | null>;
   leave: (id: string) => Promise<LeaveAgentResult>;
   runtimeFleet: (agentIds?: readonly string[]) => Promise<RuntimeFleet>;
   get: (id: string) => Promise<Agent | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether this Agent is one this person holds, read without building the Agent: a caller who names another owner's Agent learns only that it is not theirs. */
+  isOwned: (id: string) => Promise<boolean>;
   backgroundWork: (id: string) => Promise<AgentBackgroundWork | null>;
   create: (input: AgentCreateInput) => Promise<Agent>;
+  /* UNIT_BOUNDARY_DESCRIPTION: makes a sub-agent of an Agent of this account. The parent is recorded before the sub-agent exists and never changes; the new Agent runs on its parent's template, holds one model provider and the platform's Connection as itself when its parent holds them, carries its parent's restrictions, and nothing else. */
+  createSubAgent: (input: SubAgentCreateInput) => Promise<SubAgentCreateResult>;
+  /* UNIT_BOUNDARY_DESCRIPTION: makes an Environment of an Agent of this account, as a sub-agent of it: recorded under its parent before it exists, counted in the same limit, one level deep, and holding only the Connections named that its parent holds, granted through the grant check. */
+  createEnvironment: (
+    input: EnvironmentAgentCreateInput,
+  ) => Promise<EnvironmentAgentCreateResult>;
   update: (input: AgentUpdateInput) => Promise<Agent | null>;
   delete: (id: string) => Promise<void>;
   restart: (id: string) => Promise<boolean>;
@@ -413,6 +493,10 @@ export interface AgentsService {
     kind: WorkspaceMutationKind,
   ) => Promise<Agent | null>;
   sleep: (id: string) => Promise<Agent | null>;
+  setDisabled: (
+    id: string,
+    disabled: boolean,
+  ) => Promise<SetAgentDisabledResult>;
   upgrade: (
     id: string,
     expectedToImage?: string,
@@ -433,10 +517,16 @@ export interface AgentsService {
   bindSlackChannel: (
     agentId: string,
     flowId: string,
+    modes?: Pick<SlackBindingModes, "postOnly">,
   ) => Promise<BindSlackChannelResult>;
-  peekSlackBindFlow: (
-    flowId: string,
-  ) => Promise<{ slackChannelId: string; name?: string } | null>;
+  peekSlackBindFlow: (flowId: string) => Promise<{
+    slackChannelId: string;
+    name?: string;
+    onboard?: true;
+    /* UNIT_BOUNDARY_DESCRIPTION: the signed-in account is, by the DM Bridge's
+     * mailbox proof, the Slack person the link was issued for. */
+    sameAccount?: boolean;
+  } | null>;
   peekTelegramBindFlow: (
     flowId: string,
   ) => Promise<{ chatTitle: string | null; direct: boolean } | null>;

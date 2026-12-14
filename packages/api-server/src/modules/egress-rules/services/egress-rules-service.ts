@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import {
   PLATFORM_ENVIRONMENTS_SOURCE,
+  wildcardHostNarrowingError,
   type PlatformRuleState,
-  type ChildEgressState,
   type EgressPreset,
   type EgressRuleCreateInput,
   type EgressRuleUpdateInput,
@@ -16,6 +16,13 @@ import type { AgentL7HostsPort } from "../infrastructure/k8s-agent-l7-hosts-port
 import type { PresetSeeder } from "./preset-seeder.js";
 import { reconvergeAgentL7Hosts } from "./l7-promotion-reconcile.js";
 import { createEgressRuleWriter } from "./egress-rule-writer.js";
+import { auditedRulePath } from "../../../core/audit-path.js";
+import {
+  grantBoundary,
+  refuseUndecidable,
+  type ActingPrincipal,
+} from "../../../core/escalation.js";
+import type { HostCopy } from "../domain/host-copy.js";
 import { securityLog } from "../../../core/security-log.js";
 
 export interface CreateEgressRulesServiceDeps {
@@ -26,18 +33,22 @@ export interface CreateEgressRulesServiceDeps {
   isAgentOwnedBy(agentId: string, ownerSub: string): Promise<boolean>;
   ownerSub: string;
   actor: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: who acts in this request, and whether a person signed in. A write only the owner makes is refused for an Agent, and for a person's API key on a sub-agent. */
+  acting: ActingPrincipal;
+  signedIn: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: copies a parent's network rules for one host onto its sub-agent in one transaction: it reads both Agents' rules, decides the copy, and writes it, or writes nothing. */
+  copyHost(input: {
+    parentId: string;
+    agentId: string;
+    host: string;
+    decidedBy: string;
+  }): Promise<{ copy: HostCopy; written: EgressRuleRow[] }>;
   resolveUserEmail(sub: string): Promise<string | null>;
   // UNIT_BOUNDARY_DESCRIPTION: what follows the platform's Environments rule: the Agent's key goes when the owner removes the rule and comes back, new, when they restore it. Absent, the rule's state reads unavailable.
   platformAccess?: {
     withdraw(agentId: string): Promise<void>;
     restore(agentId: string, ownerSub: string): Promise<EgressRuleRow | null>;
     state(agentId: string): Promise<PlatformRuleState>;
-  };
-  // UNIT_BOUNDARY_DESCRIPTION: the owner's toggle that lets the Agent's sub-agents and Environments have network access of their own. Absent, or `available` false (the owner lacks the Environments feature, or the Agent is a child), the toggle reads unavailable and cannot be switched.
-  childEgress?: {
-    available(agentId: string): Promise<boolean>;
-    isGranted(agentId: string): Promise<boolean>;
-    set(agentId: string, on: boolean, decidedBy: string): Promise<void>;
   };
 }
 
@@ -65,6 +76,20 @@ export function createEgressRulesService(
     repo: deps.repo,
     l7Hosts: deps.l7Hosts,
   });
+
+  const refuseUndecidableWrite = refuseUndecidable(deps.acting, deps.signedIn);
+
+  function refused(agentId: string, reason: string, message: string): never {
+    securityLog("warn", "egress_rule.escalation_refused", {
+      category: "authz-list",
+      actor: deps.acting.principal.id,
+      actorKind: deps.acting.principal.kind,
+      agentId,
+      decision: "deny",
+      reason,
+    });
+    throw new TRPCError({ code: "FORBIDDEN", message });
+  }
 
   function logNotOwner(agentId: string, detail: Record<string, unknown>) {
     securityLog("warn", "authz.owner_mismatch", {
@@ -136,6 +161,10 @@ export function createEgressRulesService(
         logNotOwner(input.agentId, { surface: "egress-rule.create" });
         throw new TRPCError({ code: "NOT_FOUND", message: "agent not found" });
       }
+      await refuseUndecidableWrite(
+        input.agentId,
+        "A network rule written by hand",
+      );
       const outcome = await writer.insert({
         id: randomUUID(),
         agentId: input.agentId,
@@ -169,7 +198,7 @@ export function createEgressRulesService(
         decision: input.verdict,
         detail: {
           method: input.method,
-          pathPattern: input.pathPattern,
+          ...auditedRulePath(input.pathPattern),
           ruleId: row.id,
           source: "manual",
           ...(input.host === "*" &&
@@ -196,15 +225,23 @@ export function createEgressRulesService(
           message: "egress rule not found",
         });
       }
+      await refuseUndecidableWrite(rule.agentId, "Changing a network rule");
       if (rule.source === PLATFORM_ENVIRONMENTS_SOURCE)
         throw new TRPCError({
           code: "BAD_REQUEST",
           message:
-            "the platform's Environments rule cannot be edited; remove it, or keep it as it is",
+            "the platform's Apps rule cannot be edited; remove it, or keep it as it is",
         });
       const method = input.method ?? rule.method;
       const pathPattern = input.pathPattern ?? rule.pathPattern;
       const verdict = input.verdict ?? rule.verdict;
+      const narrowing = wildcardHostNarrowingError({
+        host: rule.host,
+        method,
+        pathPattern,
+      });
+      if (narrowing)
+        throw new TRPCError({ code: "BAD_REQUEST", message: narrowing });
       const updated = await deps.repo.updateTakeOwnership({
         id: input.id,
         method,
@@ -229,7 +266,9 @@ export function createEgressRulesService(
         detail: {
           ruleId: input.id,
           method: input.method,
-          pathPattern: input.pathPattern,
+          ...(input.pathPattern === undefined
+            ? {}
+            : auditedRulePath(input.pathPattern)),
           priorVerdict: rule.verdict,
         },
       });
@@ -241,6 +280,22 @@ export function createEgressRulesService(
       const rule = await deps.repo.getById(id);
       if (!rule || !(await deps.isAgentOwnedBy(rule.agentId, deps.ownerSub)))
         return;
+      if (
+        (await grantBoundary(deps.acting, deps.signedIn, rule.agentId)) !== null
+      ) {
+        if (rule.verdict !== "allow")
+          refused(
+            rule.agentId,
+            "deny",
+            "A deny on a sub-agent is the owner's to remove, signed in: removing it widens what the sub-agent reaches.",
+          );
+        if (rule.source === PLATFORM_ENVIRONMENTS_SOURCE)
+          refused(
+            rule.agentId,
+            "platform-rule",
+            "The platform's own rule on a sub-agent is the owner's to remove, signed in.",
+          );
+      }
       await deps.repo.revoke(id);
       if (rule.source === PLATFORM_ENVIRONMENTS_SOURCE)
         await deps.platformAccess?.withdraw(rule.agentId);
@@ -253,7 +308,7 @@ export function createEgressRulesService(
         detail: {
           ruleId: id,
           method: rule.method,
-          pathPattern: rule.pathPattern,
+          ...auditedRulePath(rule.pathPattern),
         },
       });
       await reconvergeAgentL7Hosts(deps, rule.agentId);
@@ -273,11 +328,12 @@ export function createEgressRulesService(
         logNotOwner(agentId, { surface: "egress-rule.platform-restore" });
         throw new TRPCError({ code: "NOT_FOUND", message: "agent not found" });
       }
+      await refuseUndecidableWrite(agentId, "The platform's own rule");
       const row = await deps.platformAccess?.restore(agentId, deps.ownerSub);
       if (!row)
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
-          message: "this install serves no Environments",
+          message: "this install serves no Apps",
         });
       securityLog("info", "egress_rule.create", {
         category: "authz-list",
@@ -291,45 +347,12 @@ export function createEgressRulesService(
       return toView(row);
     },
 
-    async childEgress(agentId): Promise<ChildEgressState> {
-      if (
-        !deps.childEgress ||
-        !(await deps.isAgentOwnedBy(agentId, deps.ownerSub)) ||
-        !(await deps.childEgress.available(agentId))
-      )
-        return { state: "unavailable" };
-      return {
-        state: (await deps.childEgress.isGranted(agentId)) ? "on" : "off",
-      };
-    },
-
-    async setChildEgress(agentId, on) {
-      if (!(await deps.isAgentOwnedBy(agentId, deps.ownerSub))) {
-        logNotOwner(agentId, { surface: "egress-rule.child-egress" });
-        throw new TRPCError({ code: "NOT_FOUND", message: "agent not found" });
-      }
-      if (!deps.childEgress || !(await deps.childEgress.available(agentId)))
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message:
-            "this agent's sub-agents and Environments follow the toggle of the agent that launched them",
-        });
-      await deps.childEgress.set(agentId, on, deps.actor);
-      securityLog("info", "egress_rule.child_egress", {
-        category: "authz-list",
-        actor: deps.ownerSub,
-        actorKind: "user",
-        agentId,
-        decision: on ? "allow" : "deny",
-      });
-      return { state: on ? "on" : "off" };
-    },
-
     async applyPreset(agentId: string, preset: EgressPreset) {
       if (!(await deps.isAgentOwnedBy(agentId, deps.ownerSub))) {
         logNotOwner(agentId, { surface: "egress-rule.preset" });
         throw new TRPCError({ code: "NOT_FOUND", message: "agent not found" });
       }
+      await refuseUndecidableWrite(agentId, "A network preset");
       if (!deps.presetSeeder) return;
       await deps.presetSeeder.seed(agentId, preset, deps.ownerSub);
       securityLog("info", "egress_rule.preset", {
@@ -339,6 +362,59 @@ export function createEgressRulesService(
         agentId,
         detail: { preset, ...(preset === "all" ? { unrestricted: true } : {}) },
       });
+    },
+
+    async copy(agentId, host) {
+      if (!(await deps.isAgentOwnedBy(agentId, deps.ownerSub))) {
+        logNotOwner(agentId, { surface: "egress-rule.copy" });
+        throw new TRPCError({ code: "NOT_FOUND", message: "agent not found" });
+      }
+      const parentId = await deps.acting.parentOf(agentId);
+      if (parentId === null)
+        refused(
+          agentId,
+          "no-parent",
+          "Only a sub-agent is given a copy of its parent's network rules.",
+        );
+      const boundary = await grantBoundary(deps.acting, deps.signedIn, agentId);
+      if (boundary !== null && boundary !== parentId)
+        refused(
+          agentId,
+          "not-its-parent",
+          "An agent copies its network rules only to its own sub-agent.",
+        );
+      const { copy, written } = await deps.copyHost({
+        parentId,
+        agentId,
+        host,
+        decidedBy: deps.acting.principal.id,
+      });
+      if (!copy.ok)
+        refused(
+          agentId,
+          copy.refusal.reason,
+          {
+            "wildcard-host":
+              "A copy names one host. A wildcard host, or every host, is the owner's to grant.",
+            "no-rule": `${parentId} has no rule for exactly ${host}, so there is nothing to copy.`,
+            "platform-rule": `The rules for ${host} hold the platform's own rule, which is the owner's to grant.`,
+            "sub-agent-deny": `This agent holds a deny for ${host}, or for a wildcard host over it, which a copy could lift; only the owner grants it more there.`,
+            clash: `This agent holds a rule for ${host} that ${parentId} holds the other way; only the owner changes its rules there.`,
+          }[copy.refusal.reason],
+        );
+      securityLog("info", "egress_rule.copy", {
+        category: "authz-list",
+        actor: deps.acting.principal.id,
+        actorKind: deps.acting.principal.kind,
+        agentId,
+        target: copy.host,
+        detail: {
+          from: parentId,
+          ruleIds: written.map((row) => row.id),
+        },
+      });
+      await reconvergeAgentL7Hosts(deps, agentId);
+      return { host: copy.host, written: written.map(toView) };
     },
   };
 }

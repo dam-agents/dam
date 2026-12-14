@@ -43,19 +43,15 @@ func testRow(t *testing.T) agentRow {
 		NestedVirtualization:  true,
 		RequireConnectionAddr: true,
 		WebSearchControl:      true,
-		TelemetryAttribution:  ptr("root"),
 		CPULimit:              "2",
 		MemoryLimit:           "4Gi",
 		DiskSize:              ptr("30Gi"),
-		Sweepable:             true,
-		LifetimeMs:            ptr(int64(3600000)),
 		Generation:            7,
 		CreatedAt:             time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC),
 		SignalVersion:         11,
 		LastActivityAt:        at(t, "2026-10-24T05:00:00.5Z"),
 		LastActivityToken:     ptr("aaaaaaaa-1111-1111-1111-111111111111"),
 		SessionPinned:         true,
-		InvocationPinned:      true,
 		StopRequestedAt:       at(t, "2026-10-24T05:01:00Z"),
 		DisabledAt:            at(t, "2026-10-24T05:02:00Z"),
 		RollRev:               "rev-1",
@@ -91,22 +87,20 @@ func TestHydrateCarriesEveryFieldTheControllerReads(t *testing.T) {
 		t.Fatalf("generation %d, resourceVersion %q", agent.GetGeneration(), agent.GetResourceVersion())
 	}
 	labels := agent.GetLabels()
-	if labels[labelOwner] != "sub-1" || labels[labelTemplate] != "tpl" {
+	if labels[apiv1.LabelOwner] != "sub-1" || labels[apiv1.LabelTemplate] != "tpl" {
 		t.Fatalf("labels = %v", labels)
 	}
 	annotations := agent.GetAnnotations()
 	for key, want := range map[string]string{
-		annLastActivity:      "2026-10-24T05:00:00.5Z",
-		annActiveSession:     "true",
-		annInvocationsActive: "true",
-		annStopRequested:     "2026-10-24T05:01:00Z",
-		annDisabled:          "2026-10-24T05:02:00Z",
-		annRollRev:           "rev-1",
-		annSweepable:         "true",
-		annMachineUp:         "2026-10-24T04:00:00Z",
-		annMemoryWaitUntil:   "2026-10-24T05:03:00Z",
-		annRunnerOOMKill:     "kill-1@2026-10-24T04:59:00Z",
-		annRunnerOOMDone:     "kill-1@2026-10-24T04:59:00Z",
+		apiv1.AnnLastActivity:    "2026-10-24T05:00:00.5Z",
+		apiv1.AnnActiveSession:   "true",
+		apiv1.AnnStopRequested:   "2026-10-24T05:01:00Z",
+		apiv1.AnnDisabled:        "2026-10-24T05:02:00Z",
+		apiv1.AnnRollRev:         "rev-1",
+		apiv1.AnnMachineUp:       "2026-10-24T04:00:00Z",
+		apiv1.AnnMemoryWaitUntil: "2026-10-24T05:03:00Z",
+		apiv1.AnnRunnerOOMKill:   "kill-1@2026-10-24T04:59:00Z",
+		apiv1.AnnRunnerOOMDone:   "kill-1@2026-10-24T04:59:00Z",
 	} {
 		if annotations[key] != want {
 			t.Fatalf("%s = %q, want %q", key, annotations[key], want)
@@ -118,8 +112,7 @@ func TestHydrateCarriesEveryFieldTheControllerReads(t *testing.T) {
 		spec["requireConnectionAddress"] != true ||
 		spec["webSearchControl"] != true ||
 		spec["storageSize"] != "30Gi" ||
-		spec["environmentOf"] != "parent" ||
-		spec["telemetryAttributionId"] != "root" {
+		spec["environmentOf"] != "parent" {
 		t.Fatalf("spec = %v", spec)
 	}
 	limits := spec["resources"].(map[string]any)["limits"].(map[string]any)
@@ -174,11 +167,11 @@ func TestHydrateAppliesTheReclaimMarkOnlyToItsActivity(t *testing.T) {
 	seed.LastActivityToken = ptr("token-a")
 	seed.ReclaimedActivityTok = ptr("token-a")
 	seed.ReclaimedAt = at(t, "2026-10-24T05:04:00Z")
-	if got := hydrate("ns", seed, agentChildren{}).GetAnnotations()[annReclaimedAt]; got == "" {
+	if got := hydrate("ns", seed, agentChildren{}).GetAnnotations()[apiv1.AnnReclaimedAt]; got == "" {
 		t.Fatal("a mark on the current activity was dropped")
 	}
 	seed.LastActivityToken = ptr("token-b")
-	if got := hydrate("ns", seed, agentChildren{}).GetAnnotations()[annReclaimedAt]; got != "" {
+	if got := hydrate("ns", seed, agentChildren{}).GetAnnotations()[apiv1.AnnReclaimedAt]; got != "" {
 		t.Fatalf("a mark on an older activity survived as %q", got)
 	}
 }

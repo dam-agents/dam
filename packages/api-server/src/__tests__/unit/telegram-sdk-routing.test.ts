@@ -1,7 +1,7 @@
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect, vi } from "vitest";
 import { Message } from "chat";
-import { createTelegramAdapter } from "@chat-adapter/telegram";
+import { createTelegramAdapter, TelegramAdapter } from "@chat-adapter/telegram";
 import { configureLogger } from "../../core/logger.js";
 import { createMemoryState } from "../helpers/chat-state.js";
 import {
@@ -9,7 +9,6 @@ import {
   createTelegramMessageHandler,
   type TelegramInboundMessage,
 } from "../../modules/channels/infrastructure/telegram.js";
-import { TelegramConversationAdapter } from "../../modules/channels/infrastructure/telegram-conversation-adapter.js";
 import type { TelegramOAuthPending } from "../../modules/channels/infrastructure/telegram-flows.js";
 import type { KeycloakOAuthConfig } from "../../modules/channels/infrastructure/identity-oauth.js";
 
@@ -388,7 +387,7 @@ describe("telegram conversation of a group message", () => {
         ),
     );
     try {
-      const adapter = new TelegramConversationAdapter({
+      const adapter = new TelegramAdapter({
         botToken: "4242:test",
         mode: "webhook",
         allowUnverifiedWebhooks: true,

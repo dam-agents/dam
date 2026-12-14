@@ -31,7 +31,7 @@ export function proxyAgentForUrl(
  * the proxy its environment names, with the URL's `token` also sent as
  * `Authorization: Bearer`. Inside an Agent that token is a placeholder, and the
  * Agent's gateway puts the real key in that header and never in the query, so
- * the header is what lets `dam run`, `dam chat` and `dam ssh` work from there.
+ * the header is what lets `dam run` and `dam chat` work from there.
  */
 export function wsClientOptions(
   url: string,

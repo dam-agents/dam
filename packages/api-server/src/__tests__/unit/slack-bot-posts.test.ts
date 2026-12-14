@@ -10,11 +10,8 @@
  * none for a while, and the conversation is told once. Bot senders get no
  * private notices, because a notice needs a person.
  */
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { AgentsService, SlackLoopGuardDrop } from "api-server-api";
-import { createSlackWorker } from "../../modules/channels/infrastructure/slack.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
+import type { SlackLoopGuardDrop } from "api-server-api";
 import {
   classifySlackSender,
   type SlackSender,
@@ -23,13 +20,12 @@ import type {
   SlackIgnoredApp,
   SlackIgnoredApps,
 } from "../../modules/channels/infrastructure/slack-ignored-apps-repository.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import type { AcpClient } from "../../core/acp-client.js";
 import { configureLogger } from "../../core/logger.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
+import {
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 
-const OWNER = "kc|owner-1";
 const NAMES: Record<string, string> = { "agent-a": "Alpha", "agent-b": "Beta" };
 
 const logLines: string[] = [];
@@ -64,34 +60,6 @@ function harness(
     replyThread?: string;
   } = {},
 ) {
-  const fake = createFakeSlackGateway();
-  let echoed = 0;
-  const echo = (args: Parameters<typeof fake.postMessage>[0]) => {
-    const sender = classifySlackSender(
-      { user: "U-BOT", blocks: args.blocks },
-      { userId: "U-BOT", botId: null, companionAppIds: new Set<string>() },
-    );
-    if (!sender) return;
-    const event = {
-      sender,
-      channel: args.channel,
-      channelType: "channel",
-      ts: `50.${++echoed}`,
-      threadTs: args.threadTs,
-      text: args.text,
-    };
-    void (args.text.includes("<@U-BOT>")
-      ? fake.fireMention(event)
-      : fake.fireMessage(event));
-  };
-  const gw: typeof fake = {
-    ...fake,
-    async postMessage(args) {
-      const posted = await fake.postMessage(args);
-      setTimeout(() => echo(args), 0);
-      return posted;
-    },
-  };
   const prompts: Record<string, string[]> = { "agent-a": [], "agent-b": [] };
   const ignored: SlackIgnoredApp[] = [...(opts.ignored ?? [])];
   const loopGuardDrops: { channelId: string; drop: SlackLoopGuardDrop }[] = [];
@@ -109,29 +77,6 @@ function harness(
       return true;
     },
   };
-  const acpFor = (agentId: string): AcpClient => ({
-    steer: async () => "unsupported" as const,
-    listSessions: async () => [],
-    sendPrompt: async (prompt, o) => {
-      o.onSession?.(`sess-${agentId}`);
-      if (String(JSON.stringify(prompt)).includes("<turn-undelivered>"))
-        return "nudged";
-      prompts[agentId]!.push(JSON.stringify(prompt));
-      const said = opts.replies?.[agentId]?.(prompts[agentId]!.length);
-      if (said)
-        await worker.reply(agentId, { text: said, threadTs: opts.replyThread });
-      const sent = opts.sends?.[agentId]?.(prompts[agentId]!.length);
-      if (sent)
-        await worker.postMessage(agentId, sent, { conversationId: "C1" });
-      return "";
-    },
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  });
-  const agents = {
-    ensureReady: async () => {},
-    get: async (id: string) => (NAMES[id] ? { id, name: NAMES[id] } : null),
-  } as unknown as AgentsService;
   const binding = (instanceName: string, b: BindingOpts | undefined) => ({
     instanceName,
     owner: OWNER,
@@ -140,44 +85,71 @@ function harness(
     isDefault: instanceName === "agent-a" && !opts.noDefault,
   });
 
-  const worker = createSlackWorker({
-    makeAcpClient: (id) => acpFor(id),
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: { resolve: async () => opts.linkedSub ?? null } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () => [
-        binding("agent-a", opts.a),
-        binding("agent-b", opts.b),
-      ],
-      resolveSlackChannelsByInstance: async () => [{ id: "C1", teamId: "" }],
-    } as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps,
-    loopGuardDrops: {
-      record: async (channelId, drop) => {
-        loopGuardDrops.push({ channelId, drop });
+  const { gw, worker } = slackWorkerHarness({
+    agentNames: NAMES,
+    linkedSub: opts.linkedSub ?? undefined,
+    makeAcp: (base, agentId) => ({
+      ...base,
+      sendPrompt: async (prompt, o) => {
+        o.onSession?.(`sess-${agentId}`);
+        if (String(JSON.stringify(prompt)).includes("<turn-undelivered>"))
+          return "nudged";
+        prompts[agentId]!.push(JSON.stringify(prompt));
+        const said = opts.replies?.[agentId]?.(prompts[agentId]!.length);
+        if (said)
+          await worker.reply(agentId, {
+            text: said,
+            threadTs: opts.replyThread,
+          });
+        const sent = opts.sends?.[agentId]?.(prompts[agentId]!.length);
+        if (sent)
+          await worker.postMessage(agentId, sent, { conversationId: "C1" });
+        return "";
       },
+    }),
+    deps: {
+      channelRegistry: {
+        resolveSlackBindings: async () => [
+          binding("agent-a", opts.a),
+          binding("agent-b", opts.b),
+        ],
+        resolveSlackChannelsByInstance: async () => [{ id: "C1", teamId: "" }],
+      } as never,
+      ignoredApps,
+      loopGuardDrops: {
+        record: async (channelId, drop) => {
+          loopGuardDrops.push({ channelId, drop });
+        },
+      },
+      wakeWait: { patienceMs: 60_000, sleep: async () => {} },
     },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: () => {},
-    settleMs: 0,
-    wakeWait: { patienceMs: 60_000, sleep: async () => {} },
   });
+
+  let echoed = 0;
+  const echo = (args: Parameters<typeof gw.postMessage>[0]) => {
+    const sender = classifySlackSender(
+      { user: "U-BOT", blocks: args.blocks },
+      { userId: "U-BOT", botId: null, companionAppIds: new Set<string>() },
+    );
+    if (!sender) return;
+    const event = {
+      sender,
+      channel: args.channel,
+      channelType: "channel",
+      ts: `50.${++echoed}`,
+      threadTs: args.threadTs,
+      text: args.text,
+    };
+    void (args.text.includes("<@U-BOT>")
+      ? gw.fireMention(event)
+      : gw.fireMessage(event));
+  };
+  const post = gw.postMessage.bind(gw);
+  gw.postMessage = async (args) => {
+    const posted = await post(args);
+    setTimeout(() => echo(args), 0);
+    return posted;
+  };
 
   async function settle() {
     for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0));

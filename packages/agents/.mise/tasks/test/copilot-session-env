@@ -1,0 +1,57 @@
+#!/usr/bin/env node
+//MISE description="Test that Copilot's managed preToolUse hook prefixes every shell command with the session's id as PLATFORM_SESSION_ID, passes every other call unchanged, and never fails, so Copilot never denies a call for it"
+//MISE sources=["copilot/rootfs/usr/local/lib/copilot-session-env.mjs", "copilot/rootfs/etc/github-copilot/policy.d/platform-session.json", ".mise/tasks/test/copilot-session-env"]
+//MISE cache.enabled=true
+//MISE outputs=[]
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+// TEST_OVERVIEW: Copilot runs the hook /etc/github-copilot/policy.d/platform-session.json names before each tool call, with the call as JSON on stdin, and replaces the call's arguments with the hook's modifiedArgs. A crash, a timeout or a non-zero exit denies the call. The hook is run here as Copilot runs it, through the policy file's own command line pointed at the repository's copy, with the input shapes Copilot may send. test:copilot-session-hook checks the same against the real Copilot.
+
+const rootfs = fileURLToPath(new URL("../../../copilot/rootfs", import.meta.url));
+const policy = JSON.parse(readFileSync(`${rootfs}/etc/github-copilot/policy.d/platform-session.json`, "utf8"));
+const IMAGE_PATH = "/usr/local/lib/copilot-session-env.mjs";
+const [entry] = policy.hooks.preToolUse;
+const commandLine = entry.bash.replace(IMAGE_PATH, `${rootfs}${IMAGE_PATH}`);
+const hook = (input, path = process.env.PATH) => {
+  const result = spawnSync("/bin/sh", ["-c", commandLine], {
+    input: typeof input === "string" ? input : JSON.stringify(input),
+    env: { PATH: path },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+};
+const SESSION = "6f1c2a9e-1b7d-4c55-9a3e-2d8f0c4b7e11";
+const call = (toolArgs, extra = {}) => ({ sessionId: SESSION, timestamp: 1765450000000, cwd: "/home/agent/work", toolName: "bash", toolArgs, ...extra });
+const shellArgs = { command: "printf %s \"${PLATFORM_SESSION_ID-unset}\"", description: "Print the session", mode: "sync", initial_wait: 30 };
+
+// TEST_SCENARIO: The policy file declares one command hook on preToolUse, with a timeout, and the script it runs is in the image at the path it names.
+assert.equal(policy.version, 1);
+assert.equal(entry.type, "command");
+assert.ok(entry.timeoutSec > 0 && entry.timeoutSec <= 30);
+assert.ok(entry.bash.includes(IMAGE_PATH) && existsSync(`${rootfs}${IMAGE_PATH}`));
+
+// TEST_SCENARIO: A shell call, its arguments as a JSON string or as an object, comes back with every argument kept and the command prefixed, and the prefixed command sees the session's id.
+for (const toolArgs of [JSON.stringify(shellArgs), shellArgs]) {
+  const { modifiedArgs, ...rest } = hook(call(toolArgs));
+  assert.deepEqual(rest, {});
+  assert.deepEqual({ ...modifiedArgs, command: shellArgs.command }, shellArgs);
+  assert.equal(execFileSync("/bin/sh", ["-c", modifiedArgs.command], { env: { PATH: process.env.PATH }, encoding: "utf8" }), SESSION);
+}
+
+// TEST_SCENARIO: Every call the hook has no business with passes unchanged: another tool, a subagent's shell call, whose session is not the platform's, an id the shell would read as more than a word, and arguments with no command.
+assert.deepEqual(hook({ ...call(JSON.stringify({ path: "a" })), toolName: "view" }), {});
+assert.deepEqual(hook(call(shellArgs, { agentId: "task-1" })), {});
+assert.deepEqual(hook(call(shellArgs, { sessionId: "x; rm -rf /" })), {});
+assert.deepEqual(hook(call(JSON.stringify({ description: "no command" }))), {});
+
+// TEST_SCENARIO: Input the hook cannot read, and a machine where node cannot run, still answer with no change and exit 0, so Copilot never denies a call because of the hook.
+assert.deepEqual(hook("not json"), {});
+assert.deepEqual(hook(""), {});
+assert.deepEqual(hook(call("{not json")), {});
+assert.deepEqual(hook(call(shellArgs), "/nonexistent"), {});
+
+console.log("copilot-session-env: shell commands carry the session's id, every other call passes unchanged, and the hook never fails");

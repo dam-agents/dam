@@ -17,6 +17,7 @@ describe("validateMcpUrl", () => {
     ["mcp.example.com", /valid URL/],
     ["ftp://mcp.example.com", /http or https/],
     ["javascript:alert(1)", /http or https/],
+    ["https://user:pass@mcp.example.com/mcp", /embedded credentials/i],
   ] as const)("rejects %s", (url, pattern) => {
     expect(validateMcpUrl(url)).toMatch(pattern);
   });

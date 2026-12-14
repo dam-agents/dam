@@ -1,3 +1,4 @@
+import { providerTypeForTemplateId } from "api-server-api";
 import { match } from "ts-pattern";
 import type { DayCounter } from "./ledger.js";
 import type { SpendUnit } from "./units.js";
@@ -42,8 +43,10 @@ export interface CeilingReading {
   readonly state: LimitState;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: a call as the limits read it. The caller is the Agent that makes the call. The payer is the Agent whose limits always count it: the caller itself, or its parent when the caller is a sub-agent. A limit on an Agent counts the calls that Agent pays for and the calls it makes, so a sub-agent's call is counted by its own limits and by its parent's. */
 export interface LimitedCall {
   readonly payer: string;
+  readonly caller: string;
   readonly ownerSub: string;
   readonly connectionId: string | null;
   readonly unit: SpendUnit;
@@ -139,6 +142,61 @@ export function countsInCeiling(unit: SpendUnit): boolean {
   return unit === "usd";
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the limit of the same kind on another Agent: its agent limit for an agent limit, its limit on the same Connection for a Connection limit. */
+export function sameKindOn(
+  scope: Extract<LimitScope, { kind: "agent" | "connection" }>,
+  agentId: string,
+): LimitScope {
+  return scope.kind === "agent"
+    ? { kind: "agent", agentId }
+    : { kind: "connection", agentId, connectionId: scope.connectionId };
+}
+
+export function sameScope(a: LimitScope, b: LimitScope): boolean {
+  return (
+    a.kind === b.kind &&
+    ("agentId" in a ? a.agentId : null) ===
+      ("agentId" in b ? b.agentId : null) &&
+    ("connectionId" in a ? a.connectionId : null) ===
+      ("connectionId" in b ? b.connectionId : null)
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the model providers a sub-agent holds that its parent does not. While there is one, the sub-agent spends where its parent was never let, so its limits bound money the parent does not reach, and only the owner sets them. A Connection that is no model provider costs no metered spend, so it does not count. */
+export function providersBeyond(
+  subAgents: readonly { connectionId: string; templateId: string }[],
+  parents: readonly { connectionId: string }[],
+): string[] {
+  const held = new Set(parents.map(({ connectionId }) => connectionId));
+  return subAgents
+    .filter(
+      ({ connectionId, templateId }) =>
+        providerTypeForTemplateId(templateId) !== null &&
+        !held.has(connectionId),
+    )
+    .map(({ connectionId }) => connectionId);
+}
+
+export type LimitEscalation =
+  | { readonly reason: "higher"; readonly own: SpendLimit }
+  | { readonly reason: "other-unit"; readonly own: SpendLimit };
+
+/* UNIT_BOUNDARY_DESCRIPTION: why a limit set for a sub-agent is refused, or null when it may be set. It is held to the boundary Agent's own limit of the same kind, as the owner set it and without today's extensions: no higher, and in the same unit. An Agent with no limit of that kind is bounded by nothing here, so any amount may be set. The sub-agent's spend counts against every limit of its parent whatever is set, so this bound keeps a sub-agent's limit true to its parent's, and no safety rests on it. */
+export function limitEscalation(input: {
+  amountMicros: number;
+  unit: SpendUnit;
+  own: SpendLimit | null;
+}): LimitEscalation | null {
+  const { amountMicros, unit, own } = input;
+  if (own === null) return null;
+  if (own.unit !== unit) return { reason: "other-unit", own };
+  if (amountMicros > own.amountMicros) return { reason: "higher", own };
+  return null;
+}
+
+const isOf = (call: LimitedCall, agentId: string): boolean =>
+  agentId === call.payer || agentId === call.caller;
+
 export function limitsOnCall(
   limits: readonly SpendLimit[],
   call: LimitedCall,
@@ -148,12 +206,12 @@ export function limitsOnCall(
     (limit) =>
       limit.unit === call.unit &&
       match(limit.scope)
-        .with({ kind: "agent" }, (scope) => scope.agentId === call.payer)
+        .with({ kind: "agent" }, (scope) => isOf(call, scope.agentId))
         .with({ kind: "owner" }, () => limit.ownerSub === call.ownerSub)
         .with(
           { kind: "connection" },
           (scope) =>
-            scope.agentId === call.payer &&
+            isOf(call, scope.agentId) &&
             scope.connectionId === call.connectionId,
         )
         .with(
@@ -219,7 +277,9 @@ function levelOfLimit({ limit }: LimitReading): SpendLevel {
  * UNIT_BOUNDARY_DESCRIPTION: which reached level a stop is about. The ceiling
  * is above every limit, and a limit that counts more work is above one that
  * counts less: an agent's Connection limit, the agent limit, the Connection
- * limit for all agents, then the own limit. The highest reached level stops
+ * limit for all agents, then the own limit. Of two limits of one kind, the
+ * parent's counts the calls of its sub-agents too, so it is above the limit
+ * of the sub-agent that made the call. The highest reached level stops
  * the work whatever happens below it, so the owner hears about that one first;
  * a lower one becomes the stop once the owner lifts the higher. `near` holds
  * the other levels at their warning share or past it.
@@ -227,7 +287,11 @@ function levelOfLimit({ limit }: LimitReading): SpendLevel {
 export function stopOf(
   ceiling: CeilingReading | null,
   limits: readonly LimitReading[],
+  payer: string,
 ): SpendStop | null {
+  const rank = ({ limit: { scope } }: LimitReading): number =>
+    SCOPE_RANK[scope.kind] * 2 +
+    ("agentId" in scope && scope.agentId === payer ? 1 : 0);
   const nearOf = (readings: readonly LimitReading[]): NearLevel[] =>
     readings
       .filter((reading) => reading.state !== "ok")
@@ -243,9 +307,7 @@ export function stopOf(
     };
   const [highest] = limits
     .filter((reading) => reading.state === "reached")
-    .sort(
-      (a, b) => SCOPE_RANK[b.limit.scope.kind] - SCOPE_RANK[a.limit.scope.kind],
-    );
+    .sort((a, b) => rank(b) - rank(a));
   if (!highest) return null;
   return {
     level: levelOfLimit(highest),

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 816 576" width="816" height="576" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">How the browser panel reaches the agent's browser</title><desc id="d">The panel subscribes to the browser's state through the api-server, which relays the call to the agent-runtime. The runtime launches the browser if needed and follows its tabs over the DevTools Protocol, and reports addresses, titles and tabs back to the panel. The panel's stream client opens a socket; the api-server admits it only for an agent that requires named connections and relays it to the runtime, which hands it to the Selkies stream server on the machine's loopback. Selkies sends video and sound, and takes pointer and keys back.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="816" height="576" rx="14" fill="#0d0d0d"/>
+<path d="M112.16 82 V568" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M273.13 82 V568" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M426.08 82 V568" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M582.41 82 V568" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M725.21 82 V568" stroke="#484843" stroke-dasharray="3 4"/>
+<rect x="34" y="24" width="156.32" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="50" y="49" font-size="14.5" font-weight="600" fill="#f0efec">Browser panel</text>
+<text x="50" y="68" font-size="12" fill="#b5b4aa">In the user's browser</text>
+<rect x="218.32" y="24" width="109.63" height="58" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="234.32" y="51" font-size="14.5" font-weight="600" fill="#f0efec">api-server</text>
+<rect x="355.95" y="24" width="140.27" height="58" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
+<text x="371.95" y="51" font-size="14.5" font-weight="600" fill="#f0efec">agent-runtime</text>
+<rect x="524.22" y="24" width="116.39" height="58" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
+<text x="540.22" y="49" font-size="14.5" font-weight="600" fill="#f0efec">Selkies</text>
+<text x="540.22" y="68" font-size="12" fill="#b5b4aa">Stream server</text>
+<rect x="668.61" y="24" width="113.2" height="58" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
+<text x="684.61" y="51" font-size="14.5" font-weight="600" fill="#f0efec">Chromium</text>
+<rect x="24" y="102" width="767.81" height="172" rx="8" fill="none" stroke="#5d5c56"/>
+<text x="36" y="120" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">CONTROL</text>
+<rect x="24" y="288" width="767.81" height="266" rx="8" fill="none" stroke="#5d5c56"/>
+<text x="36" y="306" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">STREAM</text>
+<path d="M112.16 152 H272.13" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="192.65" y="144" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">browser.watch</text>
+<path d="M273.13 186 H425.08" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="349.61" y="178" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">relayed</text>
+<path d="M426.08 220 H724.21" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="575.65" y="212" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">DevTools: tabs, pages</text>
+<path d="M426.08 254 H113.16" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<text x="269.12" y="246" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">tabs, address, title</text>
+<path d="M112.16 338 H272.13" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="192.65" y="330" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">stream socket</text>
+<rect x="202.86" y="352" width="140.54" height="48" rx="6" fill="#1a1a19" stroke="#484843"/>
+<text x="273.13" y="371" font-size="12" text-anchor="middle" fill="#f0efec">admission +</text>
+<text x="273.13" y="388" font-size="12" text-anchor="middle" fill="#f0efec">named connections</text>
+<path d="M273.13 432 H425.08" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="349.61" y="424" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">relayed</text>
+<path d="M426.08 466 H581.41" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="504.25" y="458" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">loopback</text>
+<path d="M582.41 500 H113.16" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<text x="347.29" y="492" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">video, sound</text>
+<path d="M112.16 534 H581.41" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="347.29" y="526" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">pointer, keys</text>
+</svg>

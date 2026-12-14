@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -24,32 +24,6 @@ describe("TOML ConfigStore", () => {
     const store = createTomlConfigStore(configPath);
     const r = await store.read();
     expect(r).toEqual({ ok: true, value: {} });
-  });
-
-  it("write then read round-trips a server value", async () => {
-    const store = createTomlConfigStore(configPath);
-    const w = await store.write({ server: "https://example.test" });
-    expect(w.ok).toBe(true);
-
-    const r = await store.read();
-    expect(r).toEqual({ ok: true, value: { server: "https://example.test" } });
-  });
-
-  it("write preserves unrelated top-level keys in the file", async () => {
-    await writeFile(
-      configPath,
-      'server = "https://old"\nfoo = "bar"\n',
-      "utf-8",
-    );
-    const store = createTomlConfigStore(configPath);
-
-    const w = await store.write({ server: "https://new" });
-    expect(w.ok).toBe(true);
-
-    const raw = await readFile(configPath, "utf-8");
-    expect(raw).toContain('foo = "bar"');
-    expect(raw).toContain('server = "https://new"');
-    expect(raw).not.toContain("https://old");
   });
 
   it("malformed TOML returns Err(MalformedConfigError)", async () => {

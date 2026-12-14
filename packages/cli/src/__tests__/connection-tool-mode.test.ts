@@ -6,11 +6,11 @@ import { buildConnectCommand } from "../modules/connection/commands/connect.js";
 import { buildListCommand } from "../modules/connection/commands/list.js";
 import { buildScopeCommand } from "../modules/connection/commands/scope.js";
 import { buildToolsCommand } from "../modules/connection/commands/tools.js";
-import type { ConnectionService } from "../modules/connection/services/connection-service.js";
 import { EXIT_INVALID_INPUT } from "../modules/shared/exit-codes.js";
 import {
   app,
   captureOutput,
+  type ConnectionStubs,
   deps,
   ok,
   output,
@@ -86,8 +86,7 @@ describe("an MCP connection in dam connection list", () => {
 });
 
 describe("dam connection scope on an MCP connection", () => {
-  const scope = (svc: Partial<ConnectionService>) =>
-    buildScopeCommand(deps(svc));
+  const scope = (svc: ConnectionStubs) => buildScopeCommand(deps(svc));
 
   /** TEST_SCENARIO: without a flag the command changes nothing and says which mode the connection is in and how to change it. */
   it("shows the mode and changes nothing", async () => {
@@ -188,8 +187,7 @@ describe("dam connection tools", () => {
     ],
     listedAt: "2026-11-20T10:00:00.000Z",
   });
-  const tools = (svc: Partial<ConnectionService>) =>
-    buildToolsCommand(deps(svc));
+  const tools = (svc: ConnectionStubs) => buildToolsCommand(deps(svc));
 
   /** TEST_SCENARIO: the owner checks what read only lets through, so the stored list prints grouped into read and write tools without asking the server again. */
   it("prints the stored list grouped into read and write tools", async () => {

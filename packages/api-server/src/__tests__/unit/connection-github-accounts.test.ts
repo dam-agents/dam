@@ -84,12 +84,6 @@ function envNames(contributions: Contribution[]): string[] {
 }
 
 describe("githubAccountGroups", () => {
-  /** TEST_SCENARIO: One GitHub Connection is no group: gh keeps working from
-   * GH_TOKEN exactly as before. */
-  it("forms no group for a single GitHub connection", () => {
-    expect(githubAccountGroups([github("conn-a", "Work")])).toEqual([]);
-  });
-
   /** TEST_SCENARIO: The account the agent already used, the earliest grant, stays
    * the one it acts as when a second is added. */
   it("makes the earliest grant the active account by default", () => {
@@ -102,18 +96,6 @@ describe("githubAccountGroups", () => {
       ["work", true],
       ["personal", false],
     ]);
-  });
-
-  /** TEST_SCENARIO: A user-chosen preferred grant beats grant order. */
-  it("lets the preferred grant override grant order", () => {
-    const [group] = githubAccountGroups([
-      github("conn-a", "Work", { grantedAt: "2026-09-01T00:00:00Z" }),
-      github("conn-b", "Personal", {
-        grantedAt: "2026-09-02T00:00:00Z",
-        preferred: true,
-      }),
-    ]);
-    expect(group?.accounts.find((a) => a.active)?.connectionId).toBe("conn-b");
   });
 
   /** TEST_SCENARIO: Two grants made in one call share a grant time. The active
@@ -152,9 +134,10 @@ describe("githubAccountGroups", () => {
 });
 
 describe("composeGitHubAccounts", () => {
-  /** TEST_SCENARIO: The single-account case is delivered untouched. */
+  /** TEST_SCENARIO: A single GitHub Connection forms no group and is delivered untouched. */
   it("passes a single GitHub connection through unchanged", () => {
     const only = github("conn-a", "Work");
+    expect(githubAccountGroups([only])).toEqual([]);
     expect(composeGitHubAccounts([only])).toEqual(only.contributions);
   });
 
@@ -180,22 +163,9 @@ describe("composeGitHubAccounts", () => {
     });
   });
 
-  /** TEST_SCENARIO: The runtime derives the gh availability flag from GH_TOKEN,
-   * which is now absent, so the platform states it explicitly. */
-  it("states that gh credentials are available", () => {
-    const out = composeGitHubAccounts([
-      github("conn-a", "Work"),
-      github("conn-b", "Personal"),
-    ]);
-    expect(out).toContainEqual({
-      kind: "env",
-      name: "PLATFORM_GH_TOKEN_AVAILABLE",
-      placeholder: "true",
-    });
-  });
-
-  /** TEST_SCENARIO: The gateway injections are what make the accounts work, so
-   * they must survive the composition for both Connections. */
+  /** TEST_SCENARIO: The gateway injections survive composition for both
+   * Connections, and the platform states gh availability explicitly now that
+   * GH_TOKEN is absent. */
   it("keeps every other contribution of both connections", () => {
     const out = composeGitHubAccounts([
       github("conn-a", "Work"),
@@ -205,6 +175,11 @@ describe("composeGitHubAccounts", () => {
       c.kind === "egress-inject" ? [c.host] : [],
     );
     expect(injectedHosts.filter((h) => h === "api.github.com")).toHaveLength(2);
+    expect(out).toContainEqual({
+      kind: "env",
+      name: "PLATFORM_GH_TOKEN_AVAILABLE",
+      placeholder: "true",
+    });
   });
 
   /** TEST_SCENARIO: Each OAuth account writes its own [user] block, and git

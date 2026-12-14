@@ -356,9 +356,9 @@ describe("session start mode on the wire", () => {
     expect(modesSent(harness)).toEqual(["auto", "default"]);
   });
 
-  /** TEST_SCENARIO: The session is torn down and its harness reports the
-   * derived mode: the runtime knows the mode it derived from the session's own
-   * metadata, so the report is still no pick of the session's. */
+  /** TEST_SCENARIO: The session is torn down, loaded again, and its harness
+   * reports the derived mode: the runtime knows the mode it derived from the
+   * session's own metadata, so the report is still no pick of the session's. */
   it("recognizes the derived mode after a teardown", () => {
     const { world, metadata } = runtimeWorld();
     const client = world.connect();
@@ -366,7 +366,8 @@ describe("session start mode on the wire", () => {
     world.harness().replyTo("session/new", { sessionId: "s" });
     answerModelFrame(world.harness());
     world.runtime.resetSession("s");
-    world.runtime.syncSessionSettings("s");
+    client.send(wire.loadSession(2, "s"));
+    world.harness().replyToSession("session/load", "s", {});
     answerModelFrame(world.harness());
     world.harness().emit(reportMode("auto"));
     expect(metadata.store.get("s")?.meta.settings).toBeUndefined();

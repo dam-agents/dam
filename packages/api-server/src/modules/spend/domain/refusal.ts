@@ -61,6 +61,7 @@ export function refusalFor(
       "anthropic-messages",
       "bedrock-invoke",
       "bedrock-converse",
+      "unrecognized",
       (): Refusal => ({
         status: 429,
         headers: {

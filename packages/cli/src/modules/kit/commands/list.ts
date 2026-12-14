@@ -1,21 +1,19 @@
 import { Command } from "commander";
-import type { CompatService, ConfigService } from "../../cli/index.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { printable } from "../../shared/printable.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { renderTable, truncate } from "../../shared/render-table.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import { kitRefOf } from "../domain/kit-ref.js";
-import type { KitService } from "../services/kit-service.js";
 
 const DESCRIPTION_MAX = 60;
 
-export function buildListCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createKitService: (host: string) => KitService;
-}): Command {
+export function buildListCommand(deps: TrpcCommandDeps): Command {
   return new Command("list")
     .description("List the starter kits on the active host")
     .option(
@@ -33,7 +31,9 @@ export function buildListCommand(deps: {
     .action(async (opts: { server?: string; json?: boolean }) => {
       const host = await resolveActiveHost(deps, opts.server);
 
-      const result = await deps.createKitService(host).list();
+      const result = await trpcCall(() =>
+        deps.buildTrpc(host).starterKits.list.query(),
+      );
       exitOnServiceError(result, host);
       const kits = result.value.map((kit) => ({
         ref: kitRefOf(kit, result.value),

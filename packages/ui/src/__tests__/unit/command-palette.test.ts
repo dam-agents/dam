@@ -18,7 +18,12 @@ const owner = (id: string, name: string) =>
     access: {
       role: "owner",
       editors: [],
-      permissions: ["view", "sessions", "connections", "settings"],
+      permissions: [
+        "agents:read",
+        "sessions:manage",
+        "connections:manage",
+        "agents:manage",
+      ],
     },
   }) as unknown as AgentView;
 

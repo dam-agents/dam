@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 925 315" width="925" height="315" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">How a model call finds its provider</title><desc id="d">The api-server sends each session's pair, settings and the agent's defaults to agent-runtime, which applies them to the harness. Every harness process calls the Model Router, which resolves the model in the Model Catalog and sends the call with the Connection's placeholder to the gateway. The gateway adds the real key and forwards the call to the provider.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="925" height="315" rx="14" fill="#f9f9f7"/>
+<rect x="24" y="24" width="182" height="223" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="36" y="16" width="84.28" height="16" fill="#f9f9f7"/>
+<text x="43" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">PLATFORM</text>
+<rect x="270" y="24" width="410" height="223" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="282" y="16" width="73.32" height="16" fill="#f9f9f7"/>
+<text x="289" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">MACHINE</text>
+<rect x="715" y="149" width="186" height="98" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="727" y="141" width="109.72" height="16" fill="#f9f9f7"/>
+<text x="734" y="152.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">GATEWAY POD</text>
+<path d="M190 85.5 L286 85.5" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="238" y="77.5" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">settings</text>
+<path d="M361 123 L361 173" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="371" y="152" font-size="12" font-weight="600" fill="#0b0b0b">configures</text>
+<path d="M436 202 L514 202" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="475" y="194" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">model call</text>
+<path d="M589 173 L589 123" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="599" y="152" font-size="12" font-weight="600" fill="#0b0b0b">resolves</text>
+<path d="M664 202 L731 202" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="697.5" y="194" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">call</text>
+<path d="M848 173 L848 123" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="858" y="140" font-size="12" font-weight="600" fill="#0b0b0b">real key</text>
+<rect x="40" y="48" width="150" height="75" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="56" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">api-server</text>
+<text x="56" y="92" font-size="12" fill="#5c5b57">Defaults</text>
+<text x="56" y="109" font-size="12" fill="#5c5b57">Config panel</text>
+<rect x="286" y="48" width="150" height="75" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="302" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">agent-runtime</text>
+<text x="302" y="92" font-size="12" fill="#5c5b57">Applies settings</text>
+<text x="302" y="109" font-size="12" fill="#5c5b57">Writes config</text>
+<rect x="514" y="48" width="150" height="75" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="530" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">Model Catalog</text>
+<text x="530" y="92" font-size="12" fill="#5c5b57">Granted models</text>
+<rect x="286" y="173" width="150" height="58" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="302" y="198" font-size="14.5" font-weight="600" fill="#0b0b0b">harness</text>
+<text x="302" y="217" font-size="12" fill="#5c5b57">Claude Code, Pi …</text>
+<rect x="514" y="173" width="150" height="58" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="530" y="198" font-size="14.5" font-weight="600" fill="#0b0b0b">Model Router</text>
+<text x="530" y="217" font-size="12" fill="#5c5b57">Picks a Connection</text>
+<rect x="731" y="173" width="154" height="58" rx="10" fill="#edf9f3" stroke="#1baf7a" stroke-width="1.25"/>
+<text x="747" y="198" font-size="14.5" font-weight="600" fill="#0b0b0b">gateway</text>
+<text x="747" y="217" font-size="12" fill="#5c5b57">Adds the key</text>
+<rect x="731" y="48" width="154" height="75" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="747" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">Provider</text>
+<text x="747" y="92" font-size="12" fill="#5c5b57">LiteLLM, Bedrock …</text>
+<path d="M24 271 H901" stroke="#d7d7cf"/>
+<rect x="24" y="285" width="9" height="9" rx="2" fill="#2a78d6"/>
+<text x="40" y="294" font-size="11.5" fill="#5c5b57">Platform services</text>
+<rect x="166.76" y="285" width="9" height="9" rx="2" fill="#1baf7a"/>
+<text x="182.76" y="294" font-size="11.5" fill="#5c5b57">Holds the owner's Secrets</text>
+<rect x="359.97" y="285" width="9" height="9" rx="2" fill="#eb6834"/>
+<text x="375.97" y="294" font-size="11.5" fill="#5c5b57">Runs for one owner, holds no credential</text>
+</svg>

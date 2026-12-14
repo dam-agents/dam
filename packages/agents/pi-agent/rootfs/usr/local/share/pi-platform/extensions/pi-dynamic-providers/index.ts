@@ -50,7 +50,6 @@ const REASONING_FIELDS = ["reasoning_content", "reasoning", "reasoning_text"];
 type StreamSimple = NonNullable<ProviderConfig["streamSimple"]>;
 
 const SPECS: ProviderSpec[] = [
-  { name: "rits", envPrefix: "RITS" },
   {
     name: "openai-proxy",
     envPrefix: "OPENAI_PROXY",
@@ -78,7 +77,7 @@ const PRICE_VENDORS = [
   "xai",
 ];
 const ROUTER_PROVIDER = "platform";
-const ROUTER_BUILTINS_OFF = ["openai", "anthropic"];
+const ROUTER_BUILTINS_OFF = ["openai", "anthropic", "rits"];
 const HARNESS_HEADER = "x-platform-harness";
 const SESSION_HEADER = "x-platform-session";
 const CALL_HEADER = "x-platform-call";
@@ -928,9 +927,6 @@ function buildModelConfig(
       supportsDeveloperRole: false,
       supportsReasoningEffort: true,
       supportsUsageInStreaming: false,
-      ...(envPrefix === "RITS"
-        ? { maxTokensField: "max_tokens" as const }
-        : {}),
       ...(claude ? { cacheControlFormat: "anthropic" as const } : {}),
       requiresThinkingAsText: boolEnv(`${envPrefix}_THINKING_AS_TEXT`, false),
       thinkingFormat: env(`${envPrefix}_THINKING_FORMAT`) as any,

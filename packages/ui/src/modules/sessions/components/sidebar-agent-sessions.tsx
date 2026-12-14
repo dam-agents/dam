@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { FOCUS_RING } from "@/components/ui/focus-ring";
 import { Spinner } from "@/components/ui/spinner";
 
+import { getUser } from "../../../auth.js";
 import type { SessionView } from "../../../types.js";
 import { useAgent } from "../../agents/api/queries.js";
 import { isOwnAgent } from "../../agents/lib/agent-editors.js";
@@ -56,8 +57,7 @@ const LIST_CLASS = "flex flex-col gap-1";
  * until the rows fill the window or the list ends, at most five pages per
  * click before it offers Keep looking; a changed filter starts again at
  * five. The Agent's filter goes with the page request, so the runtime pages
- * matching Sessions only, except Needs attention, which only the browser can
- * tell; the list names the filter and offers to clear it.
+ * matching Sessions only; the list names the filter and offers to clear it.
  */
 export function SidebarAgentSessions({
   agentId,
@@ -151,6 +151,7 @@ function AgentSessionList({
   const openSession = useOpenSession();
   const { pins } = useSessionPins();
   const pinActions = useSessionPinActions();
+  const viewerSub = getUser()?.profile.sub ?? "";
   const agentPins = pins.filter((pin) => pin.agentId === agentId);
   const pinnedIds = new Set(agentPins.map((pin) => pin.sessionId));
   const listedPin = (sessionId: string) =>
@@ -167,7 +168,7 @@ function AgentSessionList({
         listedPin(pin.sessionId) ??
         (pin.item
           ? {
-              ...provisionalSessionView(pin.item),
+              ...provisionalSessionView(pin.item, viewerSub),
               ...(repositories && { repositories }),
             }
           : null);
@@ -206,7 +207,6 @@ function AgentSessionList({
               session,
               working: state.working,
               unread: state.unread,
-              needsApproval: state.needsApproval,
             },
             filter,
           );
@@ -297,7 +297,13 @@ function AgentSessionList({
       onTogglePin={() => {
         const key = { agentId, sessionId: s.sessionId };
         if (pinned) pinActions.unpin(key);
-        else pinActions.pin(key, ownAgent ? attentionItemOfSession(s) : null);
+        else
+          pinActions.pin(
+            key,
+            ownAgent
+              ? attentionItemOfSession(s, getUser()?.profile.sub ?? "")
+              : null,
+          );
       }}
     />
   );

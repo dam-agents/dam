@@ -43,7 +43,7 @@ condition that clears leaves the ledger, so its return alerts again.
      `autoMode.allow` rule the harness adapter lacks, anything else is a refusal that
      stands.
    - `heartbeat_gap` — the work schedule is disabled, deleted or its gate cannot start
-     (`mcp__platform-outbound__list_schedules`).
+     (`dam schedule list "$PLATFORM_AGENT_ID"`).
    - `backup_failing` — the sample error; [persistence.md](persistence.md).
    - `harness_drift` — re-running the adapter's `install.sh` is the fix, effective from
      the next session.

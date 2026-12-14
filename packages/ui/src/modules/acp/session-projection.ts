@@ -181,8 +181,8 @@ function applyUpdateOf(
     }
 
     case "platform_prompt_accepted": {
-      if (update.steered) return withSteeredSend(messages, update.promptId);
       const confirmed = withConfirmedSend(messages, update.promptId);
+      if (update.steered) return withSteeredSend(confirmed, update.promptId);
       if (!update.queued)
         return setQueuedByPromptId(confirmed, update.promptId, false);
       return waitsBehindAnotherReply(confirmed, update.promptId)
@@ -328,10 +328,6 @@ function continueTurnBelow(
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: The sender's own bubbles for a prompt the runtime
- * queued give way to the queue, which renders it for every viewer alike.
- */
-/**
  * UNIT_BOUNDARY_DESCRIPTION: A message sent while the agent answers is shown
  * in the queue below the conversation, not in it, until it starts: the user
  * message and its empty reply placeholder are queued sends.
@@ -373,6 +369,10 @@ export function conversationEmpty(
   return messages.length === 0 && queue.length === 0;
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The sender's own bubbles for a prompt the runtime
+ * queued give way to the queue, which renders it for every viewer alike.
+ */
 export function withoutQueuedSends(
   messages: Message[],
   items: QueuedPrompt[],
@@ -503,6 +503,13 @@ export function partsOf(record: { blocks: PromptBlock[] }): MessagePart[] {
   return parts.length > 0 ? parts : [{ kind: "text", text: "" }];
 }
 
+export function resendOf(record: PlatformUndeliveredPrompt): {
+  text: string;
+  blocks: PlatformUndeliveredPrompt["blocks"];
+} {
+  return { text: textOf(record), blocks: record.blocks };
+}
+
 function undeliveredError(record: PlatformUndeliveredPrompt): Message["error"] {
   const reason = record.reason ?? UNDELIVERED_MESSAGE;
   const lost = record.droppedAttachments;
@@ -605,6 +612,20 @@ export function settleReplay(
   { turnInFlight }: { turnInFlight: boolean },
 ): Message[] {
   return turnInFlight ? messages : finalizeAllStreaming(messages);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a turn the load says is running may not have written anything yet, its reply still a thought away, so the history ends at the prompt; the working reply the sender saw right after sending is added back, and the reply's first output fills it, so a return never shows a running turn as finished. */
+export function withWorkingReply(
+  messages: Message[],
+  turnInFlight: boolean,
+): Message[] {
+  if (!turnInFlight) return messages;
+  const last = messages[messages.length - 1];
+  if (last?.role === "assistant" && last.streaming) return messages;
+  return [
+    ...messages,
+    { id: crypto.randomUUID(), role: "assistant", parts: [], streaming: true },
+  ];
 }
 
 export function appendInterruptedNotice(

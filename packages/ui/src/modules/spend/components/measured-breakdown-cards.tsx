@@ -26,8 +26,8 @@ import {
   SUB_AGENTS_HELP,
 } from "../lib/copy.js";
 import { spendRows } from "../lib/spend-rows.js";
-import { DriverSpendByAgent } from "./driver-spend-by-agent.js";
 import { SpendAgentAvatar } from "./spend-agent-avatar.js";
+import { SpendBySubAgent } from "./spend-by-sub-agent.js";
 import { SpendRowList } from "./spend-row-list.js";
 
 function BreakdownCard({
@@ -88,7 +88,7 @@ export function MeasuredBreakdownCards({
       )}
       {agentId !== undefined && subAgentSpend && (
         <BreakdownCard title={SPEND_BY_AGENT}>
-          <DriverSpendByAgent
+          <SpendBySubAgent
             key={`${agentId}:${breakdown.from}:${breakdown.to}`}
             agentId={agentId}
             breakdown={breakdown}

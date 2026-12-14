@@ -1,9 +1,11 @@
-import type { AgentsService } from "./modules/agents/types.js";
 import type {
-  AgentPermission,
-  AgentTarget,
-} from "./modules/agents/permissions.js";
-import type { ApiKeysService, Scope } from "./modules/api-keys/types.js";
+  AgentsService,
+  MachineLinksService,
+} from "./modules/agents/types.js";
+import type { Permission } from "./modules/access/permissions.js";
+import type { Authenticated } from "./modules/access/principals.js";
+import type { Call, RequestAccess, Target } from "./modules/access/targets.js";
+import type { ApiKeysService } from "./modules/api-keys/types.js";
 import type { LoginTestimonialsService } from "./modules/login-testimonials/types.js";
 import type { ArtifactLibraryService } from "./modules/artifact-library/types.js";
 import type {
@@ -36,10 +38,6 @@ import type { WebSearchService } from "./modules/web-search/types.js";
 import type { EnvironmentsService } from "./modules/environments/types.js";
 import type { LiveEventsService } from "./modules/events/types.js";
 import type { ProviderStatusService } from "./modules/provider-status/types.js";
-import type {
-  InvocationsControlService,
-  InvocationsQueryService,
-} from "./modules/invocations/types.js";
 import type { KbSharesService } from "./modules/kb-shares/types.js";
 import type { Links } from "./modules/links/types.js";
 import type { FilesService } from "./modules/files/router.js";
@@ -48,6 +46,7 @@ import type { HarnessConfigService } from "./modules/harness-config/types.js";
 import type { ProfilesService } from "./modules/profiles/types.js";
 import type { SchedulesService } from "./modules/schedules/types.js";
 import type { SidebarOrderService } from "./modules/sidebar-order/types.js";
+import type { OwnerActivityService } from "./modules/owner-activity/types.js";
 import type { SessionPinsService } from "./modules/session-pins/types.js";
 import type { SkillsService } from "./modules/skills/types.js";
 import type {
@@ -64,22 +63,6 @@ import type {
 import type { TermsService } from "./modules/terms/types.js";
 import type { UsageService } from "./modules/usage/types.js";
 
-export interface UserIdentity {
-  sub: string;
-  preferredUsername: string;
-  scopes: readonly Scope[];
-  agentIds: readonly string[] | "*";
-  keyId?: string;
-  isOperator?: boolean;
-  email?: string;
-  emailVerified?: boolean;
-  actingEditor?: string;
-  actingEditorEmail?: string;
-}
-
-export type AgentActing =
-  { ok: true; ctx: ApiContext } | { ok: false; error: "Forbidden" };
-
 export interface ApiContext {
   templates: TemplatesService;
   harnesses: HarnessCatalog;
@@ -95,8 +78,6 @@ export interface ApiContext {
   securityChecks: SecurityChecksService;
   egressRules: EgressRulesService;
   webSearch: WebSearchService;
-  invocationsQuery: InvocationsQueryService;
-  invocationsControl: InvocationsControlService;
   environments: EnvironmentsService;
   starterKits: StarterKitsService;
   kbShares: KbSharesService;
@@ -106,11 +87,13 @@ export interface ApiContext {
   chatFormPreferences: ChatFormPreferencesService;
   gettingStarted: GettingStartedService;
   sidebarOrder: SidebarOrderService;
+  ownerActivity: OwnerActivityService;
   sessionPins: SessionPinsService;
   files: FilesService;
   harnessConfig: HarnessConfigService;
   profiles: ProfilesService;
   links: Links;
+  machineLinks: MachineLinksService;
   liveEvents: LiveEventsService;
   metrics: MetricsService;
   telemetry: TelemetryService;
@@ -126,18 +109,20 @@ export interface ApiContext {
   spend: SpendService;
   spendCeilings: SpendCeilingsService;
   providerStatus: ProviderStatusService;
-  user: UserIdentity;
+  /* UNIT_BOUNDARY_DESCRIPTION: who asks, as authentication proved it: a principal and its credential. Nothing is decided from it outside the enforcement point. */
+  caller: Authenticated;
+  /* UNIT_BOUNDARY_DESCRIPTION: what the enforcement point allowed this request: who acts, on which account, reaching which Agents. A request's services are made for it, so none can be used before the decision. */
+  access: RequestAccess;
   assistants: AssistantsService;
   /* UNIT_BOUNDARY_DESCRIPTION: starts giving this person the assistant at their first admitted request, on an install that offers it to them: it returns at once and the create finishes behind the replica's guard, so no request waits for it. Called when a transport attaches and again after a first acceptance, because that makes no new request context. */
   provisionAssistant: () => void;
-  /* UNIT_BOUNDARY_DESCRIPTION: gives this person Dambledore when they turn the feature on, since a flag change makes no new request context. Nothing is made for a person who already owns an Agent under the assistant's name. */
-  optInAssistant: () => Promise<void>;
   e2eEnabled: boolean;
   featureModes: FeatureModes;
   telemetryBackend: boolean;
-  actOnAgent: (
-    target: AgentTarget,
-    permission: AgentPermission,
-    call: { path: string; mutation: boolean },
-  ) => Promise<AgentActing>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the one enforcement point: finds the resource a call names, decides the permission on it, records the decision, and returns the context of what was allowed; a denial is thrown. Every procedure reaches it through its declaration (access-procedures.ts), and the sockets and file proxies through the same server function. */
+  enforce: (
+    permission: Permission,
+    target: Target,
+    call: Call,
+  ) => Promise<ApiContext>;
 }

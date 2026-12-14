@@ -49,14 +49,3 @@ export function composeCostReviewsForOwner(deps: {
     wakeAgent: deps.wakeAgent,
   });
 }
-
-export function createCostReviewsCleanup(db: Db): {
-  listAgentIds(): Promise<string[]>;
-  cleanup(agentId: string): Promise<void>;
-} {
-  const repo = createCostReviewsRepository(db);
-  return {
-    listAgentIds: () => repo.listAgentIds(),
-    cleanup: (agentId) => repo.deleteForAgent(agentId),
-  };
-}

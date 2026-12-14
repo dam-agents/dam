@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import type { LoginTestimonialsService } from "api-server-api";
 import { getLogger } from "../../../core/logger.js";
 import { firstMissingPhoto } from "../domain/testimonials.js";
+import type { TestimonialPhotos } from "../infrastructure/testimonial-photos.js";
 import type { TestimonialsRepository } from "../infrastructure/testimonials-repository.js";
 
 export type LoginTestimonialsForOperator = (
@@ -11,12 +12,13 @@ export type LoginTestimonialsForOperator = (
 // UNIT_BOUNDARY_DESCRIPTION: an operator's list and save of the login testimonials. A save checks that every photo it names is stored before it replaces the list, and logs who saved how many.
 export function createLoginTestimonialsAdmin(deps: {
   repo: TestimonialsRepository;
+  photos: TestimonialPhotos;
 }): LoginTestimonialsForOperator {
   return (operatorSub) => ({
     list: () => deps.repo.list(),
     async save({ testimonials }) {
       const photoIds = testimonials.map((t) => t.photoId);
-      const stored = await deps.repo.storedPhotos(
+      const stored = await deps.photos.stored(
         photoIds.filter((id): id is string => id !== null),
       );
       const missing = firstMissingPhoto(photoIds, stored);
@@ -36,7 +38,7 @@ export function createLoginTestimonialsAdmin(deps: {
   });
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the login page reads, with no sign-in: the testimonials in order, each photo as the public URL of its avatar image.
+// UNIT_BOUNDARY_DESCRIPTION: what the login page reads, with no sign-in: the testimonials in order, each photo as the public URL of its stored photo.
 export function createPublicTestimonials(deps: {
   repo: TestimonialsRepository;
   photoUrl: (photoId: string) => string;

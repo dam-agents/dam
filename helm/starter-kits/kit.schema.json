@@ -31,7 +31,8 @@
         "knowledge",
         "software",
         "productivity",
-        "research"
+        "research",
+        "other"
       ]
     },
     "icon": {
@@ -39,37 +40,16 @@
       "minLength": 1
     },
     "avatar": {
-      "anyOf": [
-        {
-          "type": "string",
-          "enum": [
-            "stack",
-            "shield",
-            "roller",
-            "tower",
-            "wave",
-            "compass",
-            "spark",
-            "lens"
-          ]
-        },
-        {
-          "type": "string",
-          "pattern": "^emoji:.+$",
-          "description": "`emoji:` and one RGI emoji"
-        },
-        {
-          "type": "object",
-          "properties": {
-            "path": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          "required": [
-            "path"
-          ]
-        }
+      "type": "string",
+      "enum": [
+        "stack",
+        "shield",
+        "roller",
+        "tower",
+        "wave",
+        "compass",
+        "spark",
+        "lens"
       ]
     },
     "video": {

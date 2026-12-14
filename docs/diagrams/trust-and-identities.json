@@ -1,0 +1,194 @@
+{
+  "title": "Trust boundaries and identities",
+  "desc": "Who each party is, and what proves it on every hop. A user signs in at Keycloak and calls the api-server with a token. The api-server reaches a machine with no token, behind a NetworkPolicy. The controller drives the VM runner with a bearer token over TLS. A machine can send only to its gateway. The gateway calls the api-server under its mesh identity, and is the only place where a real credential is added to a request.",
+  "zones": [
+    {
+      "label": "Outside · people",
+      "col": 0,
+      "row": [
+        0,
+        1
+      ]
+    },
+    {
+      "label": "Platform · trusted",
+      "col": 1,
+      "row": [
+        0,
+        3
+      ]
+    },
+    {
+      "label": "Internet",
+      "col": 2,
+      "row": 0
+    },
+    {
+      "label": "Gateway pod",
+      "col": 2,
+      "row": 1
+    },
+    {
+      "label": "Runner pod",
+      "col": 2,
+      "row": [
+        2,
+        3
+      ]
+    }
+  ],
+  "nodes": {
+    "user": {
+      "col": 0,
+      "row": [
+        0,
+        1
+      ],
+      "title": "User",
+      "text": [
+        "Browser or CLI",
+        "Holds a Keycloak token",
+        "or an API key"
+      ],
+      "external": true
+    },
+    "keycloak": {
+      "col": 1,
+      "row": 0,
+      "kind": "control",
+      "title": "Keycloak",
+      "text": "Signs users in",
+      "code": "helm/templates/keycloak"
+    },
+    "api": {
+      "col": 1,
+      "row": [
+        1,
+        2
+      ],
+      "kind": "control",
+      "title": "api-server",
+      "text": [
+        "Checks every token",
+        "Writes the Secrets",
+        "Decides each egress"
+      ],
+      "code": "packages/api-server/src/apps/api-server/admission/auth.ts#export function createAuth"
+    },
+    "controller": {
+      "col": 1,
+      "row": 3,
+      "kind": "control",
+      "title": "controller",
+      "text": "Mounts Secrets on gateways",
+      "code": "packages/controller/pkg/reconciler/envoy.go#func listOwnerCredentialSecrets"
+    },
+    "service": {
+      "col": 2,
+      "row": 0,
+      "title": "External service",
+      "text": "GitHub, a model, an API",
+      "external": true
+    },
+    "gateway": {
+      "col": 2,
+      "row": 1,
+      "kind": "boundary",
+      "title": "gateway",
+      "text": "Has a mesh identity",
+      "chip": "The owner's Secrets",
+      "code": "packages/controller/pkg/reconciler/gateway.go#func BuildGatewayStatefulSet("
+    },
+    "machine": {
+      "col": 2,
+      "row": 2,
+      "kind": "workspace",
+      "title": "machine",
+      "text": [
+        "Runs untrusted code",
+        "No credential, no",
+        "Kubernetes token"
+      ],
+      "code": "packages/controller/pkg/reconciler/vm_runner.go#AutomountServiceAccountToken:"
+    },
+    "runner": {
+      "col": 2,
+      "row": 3,
+      "kind": "workspace",
+      "title": "vm-runner",
+      "text": "Boots the machines",
+      "code": "packages/vm-runner/src/http.rs#pub fn router("
+    }
+  },
+  "edges": [
+    {
+      "from": "user",
+      "to": "keycloak",
+      "label": "sign-in",
+      "sub": "OIDC",
+      "code": "helm/templates/keycloak/realm-configmap.yaml#platform-api-audience"
+    },
+    {
+      "from": "user",
+      "to": "api",
+      "label": "token",
+      "sub": "JWT or API key",
+      "code": "packages/api-server/src/apps/api-server/admission/auth.ts#isApiKeyToken(token) ? verifyApiKey(token) : verifyJwt(token)"
+    },
+    {
+      "from": "api",
+      "to": "keycloak",
+      "label": "JWKS"
+    },
+    {
+      "from": "gateway",
+      "to": "api",
+      "label": "mesh identity",
+      "sub": "one per Agent",
+      "code": "packages/controller/pkg/reconciler/authorization_policy.go#func BuildHarnessAuthorizationPolicy("
+    },
+    {
+      "from": "api",
+      "to": "machine",
+      "label": "ACP relay",
+      "sub": "no token",
+      "code": "packages/controller/pkg/reconciler/vm_runner.go#func buildRunnerNetworkPolicy("
+    },
+    {
+      "from": "controller",
+      "to": "runner",
+      "label": "machine API",
+      "sub": "bearer token, TLS",
+      "code": "packages/controller/pkg/reconciler/vm_runner.go#func (r *AgentReconciler) ensureRunnerToken"
+    },
+    {
+      "from": "machine",
+      "to": "gateway",
+      "label": "allowlist",
+      "sub": "placeholder only",
+      "code": "packages/controller/pkg/reconciler/vm_agent.go#gatewayIP + \"/32\"",
+      "offset": 24
+    },
+    {
+      "from": "gateway",
+      "to": "service",
+      "label": "real credential",
+      "code": "packages/controller/pkg/reconciler/envoy_bootstrap.go#envoy.filters.http.credential_injector",
+      "offset": 24
+    }
+  ],
+  "legend": [
+    {
+      "kind": "control",
+      "label": "Platform services"
+    },
+    {
+      "kind": "boundary",
+      "label": "Holds one owner's Secrets"
+    },
+    {
+      "kind": "workspace",
+      "label": "Holds no credential"
+    }
+  ]
+}

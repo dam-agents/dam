@@ -3,7 +3,6 @@ import type { ConnectionTemplateView, ConnectionView } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
 import {
-  awaitingFirstConnection,
   childNameError,
   createChildHeading,
   defaultChildName,
@@ -57,14 +56,6 @@ describe("connection hierarchy", () => {
       { connection: narrowed },
       { connection: full },
     ]);
-  });
-
-  // TEST_SCENARIO: a sign-in that comes back from GitHub asks for its first connection only while it has none, so re-authenticating a sign-in that already has connections, or any other connection, asks nothing.
-  it("asks for a first connection only for a sign-in that has none", () => {
-    expect(awaitingFirstConnection("gh", [signIn])).toBe(signIn);
-    expect(awaitingFirstConnection("gh", [signIn, narrowed])).toBeNull();
-    expect(awaitingFirstConnection("slack", [slack])).toBeNull();
-    expect(awaitingFirstConnection("gone", [signIn])).toBeNull();
   });
 
   it("names a sign-in and an installation in their own terms", () => {

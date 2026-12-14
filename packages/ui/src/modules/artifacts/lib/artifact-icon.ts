@@ -1,3 +1,3 @@
-import { type CarbonIconType, Folders } from "@carbon/icons-react";
+import { type CarbonIconType, DataCategorical } from "@carbon/icons-react";
 
-export const ArtifactIcon: CarbonIconType = Folders;
+export const ArtifactIcon: CarbonIconType = DataCategorical;

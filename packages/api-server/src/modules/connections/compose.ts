@@ -1,6 +1,10 @@
+import type { GrantCheck } from "./domain/grant-escalation.js";
 import type { Db } from "db";
 import {
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
+  createModelDiscovery,
+  damKeyName,
+  type ApiKeysService,
   type Connection,
   type ConnectionsService,
   type HarnessCatalog,
@@ -8,13 +12,19 @@ import {
 } from "api-server-api";
 import { createXactLock } from "../../core/xact-lock.js";
 import { connectionEnv } from "./domain/connection-env.js";
+import { damKeyPortFor, type DamKeyLedger } from "./domain/dam-connection.js";
+import type { AgentKeyIssuer } from "../api-keys/index.js";
+import { derivedCredentialsOf } from "./domain/derived-credentials.js";
 import { getLogger } from "../../core/logger.js";
 import { createKbShareResolver } from "../kb-shares/index.js";
 import {
   createConnectionsRepository,
+  listDerivedKeys,
   listConnectionsByTemplate,
+  listOwnersWithChildConnections,
 } from "./infrastructure/connections-repository.js";
 import { readConnectionTemplateIds } from "./infrastructure/connection-template-ids.js";
+import { outboundFetch } from "./infrastructure/outbound-fetch.js";
 import { createProviderBalanceSource } from "./infrastructure/provider-balance-source.js";
 import {
   createOAuthEngine,
@@ -31,6 +41,7 @@ import { createAcceptingS3CredentialProbe } from "./infrastructure/accepting-s3-
 import type { S3CredentialProbe } from "./domain/s3-credential-probe.js";
 import { createProviderKeyProbe } from "./infrastructure/provider-key-probe.js";
 import { createMcpToolLister } from "./infrastructure/mcp-tool-lister.js";
+import { createSlackChannelLister } from "./infrastructure/slack-channel-lister.js";
 import { createAcceptingProviderKeyProbe } from "./infrastructure/accepting-provider-key-probe.js";
 import type { ProviderKeyProbe } from "./domain/provider-key-probe.js";
 import { createCredentialProbe } from "./infrastructure/credential-probe.js";
@@ -90,6 +101,7 @@ import {
 import type { SecretStore } from "../secret-store/index.js";
 import type { RuntimeMutator } from "../runtime-delivery/index.js";
 import type { AgentsRepository } from "../agents/infrastructure/agents-repository.js";
+import { createAgentEditorsRepository } from "../agents/infrastructure/agent-editors-repository.js";
 import type { ConnectionRulesSync } from "../egress-rules/services/connection-rules-sync.js";
 import type { DamKeyPort, DamSkillFile } from "./domain/dam-connection.js";
 
@@ -175,6 +187,10 @@ export function composeConnectionsAtBoot(
     accountLabelBackfill,
     providerModelCatalog: createProviderModelCatalog({
       secretStore: opts.secretStore,
+      discover: createModelDiscovery({
+        log: (m) => getLogger().info(m),
+        fetchImpl: outboundFetch,
+      }),
       shipped: loadShippedHarnessFacts({
         log: (m) => getLogger().warn(m),
       }),
@@ -191,6 +207,30 @@ export function createConnectionGrantsCleanupHook(
 
 export function listConnectionGrantAgentIds(db: Db): Promise<string[]> {
   return createConnectionsRepository(db).listDistinctGrantAgentIds();
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: one pass of the conversion of connections made from a GitHub account into grants of the account, for every owner who still has one. An owner whose conversion fails is logged and tried again on the next pass; the others are still converted. It answers how many grants it wrote. */
+export async function convertGitHubChildConnections(opts: {
+  db: Db;
+  serviceFor: (ownerId: string) => ManagedProviderConnections;
+  log: (message: string) => void;
+}): Promise<number> {
+  let grants = 0;
+  for (const ownerId of await listOwnersWithChildConnections(opts.db)()) {
+    try {
+      const done = await opts.serviceFor(ownerId).convertChildConnections();
+      grants += done.grants;
+      if (done.removed > 0 || done.unconvertible > 0)
+        opts.log(
+          `github child conversion: ${done.grants} grant(s), ${done.removed} connection(s) removed, ${done.dropped} dropped for an agent that held several, ${done.unconvertible} left with no stated reach`,
+        );
+    } catch (err) {
+      opts.log(
+        `github child conversion failed for one owner: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  return grants;
 }
 
 export async function listManagedConnectionOwners(db: Db): Promise<string[]> {
@@ -307,6 +347,7 @@ export function createToolAccessConnections(
       connectionId: string | null;
     }): ToolAccessLimit | null;
     held(): LimitingConnection | null;
+    granted(connectionId: string): boolean;
   }>;
 } {
   const repo = createConnectionsRepository(db);
@@ -317,6 +358,8 @@ export function createToolAccessConnections(
       return {
         limiting: (request) => toolAccessFor(granted, templateOf, request),
         held: () => heldToolAccess(granted, templateOf),
+        granted: (connectionId) =>
+          granted.some((grant) => grant.connection.id === connectionId),
       };
     },
   };
@@ -347,6 +390,8 @@ export function createConnectionNames(db: Db): {
 
 export function composeConnectionsForOwner(opts: {
   ownerId: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the caller is a person signed in. Only they give any Agent a Slack Connection, so no key gives the Slack Account again without the channel limit its owner set. */
+  signedIn: boolean;
   db: Db;
   templates: ReturnType<typeof createConnectionTemplateRegistry>;
   oauthEngine: OAuthEngine;
@@ -361,8 +406,6 @@ export function composeConnectionsForOwner(opts: {
   brandName: string;
   maxSharedKbConnections?: number;
   damKey: DamKeyPort;
-  damConnectionOffered: () => Promise<boolean>;
-  toolApprovalOffered: () => Promise<boolean>;
   mcpToolLister: McpToolLister;
   curveBenderDeploymentKey: string | null;
   harnesses: Pick<HarnessCatalog, "default" | "harnesses">;
@@ -371,16 +414,23 @@ export function composeConnectionsForOwner(opts: {
     connectionId: string;
     harness: string;
   } | null>;
-  mirroredChildren?: (agentId: string) => Promise<string[]>;
   parentOf: (agentId: string) => Promise<string | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: who grants in this request, and what holds a grant to what its granting principal holds. */
+  grantCheck: GrantCheck;
 }): ConnectionsService & ManagedProviderConnections {
   const repo = createConnectionsRepository(opts.db);
+  const derivedKeys = listDerivedKeys(opts.db);
   const connectionLock = createXactLock(opts.db);
+  const editors = createAgentEditorsRepository(opts.db);
 
   const port: FanOutPort = {
     async setConnectionGrants(agentId, connectionIds): Promise<void> {
       await opts.agentsRepo.patchSpec(agentId, {
         grantedConnectionIds: connectionIds,
+        derivedCredentials: derivedCredentialsOf(
+          connectionIds,
+          await derivedKeys(agentId),
+        ),
       });
     },
     async syncEgressHosts(input): Promise<void> {
@@ -408,10 +458,9 @@ export function composeConnectionsForOwner(opts: {
 
   return createConnectionsService({
     ownerId: opts.ownerId,
-    ...(opts.mirroredChildren
-      ? { mirroredChildren: opts.mirroredChildren }
-      : {}),
+    signedIn: opts.signedIn,
     parentOf: opts.parentOf,
+    grantCheck: opts.grantCheck,
     templates: opts.templates,
     repo,
     secretStore: opts.secretStore,
@@ -426,11 +475,12 @@ export function composeConnectionsForOwner(opts: {
     oauthCallbackUrl: opts.oauthCallbackUrl,
     brandName: opts.brandName,
     damKey: opts.damKey,
-    damConnectionOffered: opts.damConnectionOffered,
-    toolApprovalOffered: opts.toolApprovalOffered,
     mcpToolLister: opts.mcpToolLister,
+    slackChannelLister: createSlackChannelLister(),
     connectionLock,
     isOwnedAgent: (agentId) => opts.agentsRepo.isOwnedBy(agentId, opts.ownerId),
+    agentHasEditors: async (agentId) =>
+      (await editors.list(agentId)).length > 0,
     resolveKbShare: createKbShareResolver(opts.db),
     curveBenderDeploymentKey: opts.curveBenderDeploymentKey,
     harnesses: opts.harnesses,
@@ -450,7 +500,11 @@ export function composeSecretRequestsForOwner(opts: {
   templates: ReturnType<typeof createConnectionTemplateRegistry>;
   connections: Pick<
     ConnectionsService,
-    "createFromTemplate" | "update" | "getConnection" | "updateAgentConnections"
+    | "createFromTemplate"
+    | "update"
+    | "getConnection"
+    | "updateAgentConnections"
+    | "setGrantScope"
   >;
   agentName: (agentId: string) => Promise<string | null>;
 }): SecretRequestsService {
@@ -484,3 +538,49 @@ export function composeAgentSecretRequests(opts: {
     repo: createConnectionsRepository(opts.db),
   });
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: the platform Connection's key port for one owner: the owner's own key it is minted with, and the keys it issues for that owner's Agents as the derived credentials of their scoped grants, each named after its Agent. Both are the owner's API keys, so the owner sees and can revoke them. */
+export function damKeyPortOf(
+  apiKeys: {
+    createService: (perRequest: {
+      ownerSub: string;
+      surface: string;
+    }) => ApiKeysService;
+    activeKeyIds: (ids: readonly string[]) => Promise<ReadonlySet<string>>;
+    keyLedger: (ownerSub: string) => DamKeyLedger;
+    agentKeys: AgentKeyIssuer;
+  },
+  ownerSub: string,
+  brandName: string,
+): DamKeyPort {
+  return damKeyPortFor(
+    apiKeys.createService({ ownerSub, surface: "platform" }),
+    { activeKeyIds: apiKeys.activeKeyIds, ledger: apiKeys.keyLedger(ownerSub) },
+    brandName,
+    {
+      issue: async (agentId) => {
+        const issued = await apiKeys.agentKeys.issue({
+          ownerSub,
+          agentId,
+          name: `${damKeyName(brandName)} · ${agentId}`,
+        });
+        return issued.ok ? issued.value : null;
+      },
+      issueForNewAgent: (agentId) =>
+        apiKeys.agentKeys.issueForNewAgent({
+          ownerSub,
+          agentId,
+          name: `${damKeyName(brandName)} · ${agentId}`,
+        }),
+      grantSwitches: async (id, switches) => {
+        await apiKeys.agentKeys.grantSwitches({ ownerSub, id, switches });
+      },
+    },
+  );
+}
+
+export {
+  listAgentIdsWithDerivedCredentials,
+  listConnectionsDerivedForAgent,
+  listGitHubParentsGrantedTo,
+} from "./infrastructure/connections-repository.js";

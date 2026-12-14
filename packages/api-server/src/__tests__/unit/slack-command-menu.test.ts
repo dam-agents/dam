@@ -110,7 +110,10 @@ describe("slack command menu", () => {
 
     await menu.click("Whisper");
 
-    expect(menu.text()).toContain("Opened a whisper with `Sign off`");
+    expect(menu.text()).toContain(
+      "Whisper with `Sign off` opened in your DMs.",
+    );
+    expect(menu.text()).toContain('"text":"Open"');
   });
 
   /**

@@ -31,10 +31,25 @@ With a BYOK provider set, Copilot needs no GitHub login.
 
 The model is a per-turn choice.
 The platform sends it over ACP as the `model` session config option before each prompt.
-Copilot does not list that option in `session/new`, but it accepts it.
 
-Copilot refuses to start without a model, so the runtime puts the first model of the default provider into `COPILOT_MODEL` (`defaultModelEnv` in the [manifest](rootfs/app/runtime-manifest.yaml)).
+Copilot accepts only the models its providers list, and the `COPILOT_PROVIDER_*` variables list one: the model in `COPILOT_MODEL`.
+So [`copilot-router.sh`](rootfs/usr/local/lib/copilot-router.sh) asks the router for the models it serves Copilot (`GET /v1/models`) and writes them to a providers file of the process's own, which `COPILOT_PROVIDERS_CONFIG` names.
+The file has one provider, `platform`, with the router's address, placeholder key and headers.
+Copilot names each model `platform/<name>`, so the runtime sends the session's model with that prefix (`valuePrefix` in the [manifest](rootfs/app/runtime-manifest.yaml)).
+Copilot sends the call to the router under the model's name alone.
+A file named in `COPILOT_PROVIDERS_CONFIG` wins over the variables.
+A terminal starts on the session's model, or on the first listed model when the router does not list the session's model, since Copilot does not start on a model that no provider lists.
+
+The router lists the models once its catalog is there.
+While it lists none, the script writes no file and says so on stderr, and the variables start Copilot on the one model in `COPILOT_MODEL`.
+The runtime puts the first model of the default provider there (`defaultModelEnv` in the [manifest](rootfs/app/runtime-manifest.yaml)).
+When the catalog's models change, the runtime starts a new Copilot process, which reads the new list.
 With no provider granted, the scripts name a model that does not exist, and the router refuses the first call with its reason.
+
+`mise run //packages/agents:test:copilot-model-switch` checks the file, and with `COPILOT_CLI` naming the pinned Copilot it also switches the model of a new session and of a loaded session over ACP.
+CI has no Copilot, so `COPILOT_VERSION` in the test names the version it last passed on, and `mise run //packages/agents:check:harness-patch-pins` fails when the image pins another one.
+A Copilot bump runs the test against the new version before it updates `COPILOT_VERSION`.
+Copilot 1.0.115 refused every model except the one its process started with when only the variables set the provider (#7570).
 
 Copilot's calls carry no session id, so the router routes a chat call by its qualified model name alone.
 While exactly one Copilot session runs a turn, the router books the call, and its spend, to that session (`sessionFromRunningTurn`); while several run at once, the call counts as no Session.
@@ -89,6 +104,26 @@ So both launch scripts source [`copilot-agents-md.sh`](rootfs/usr/local/lib/copi
 Copilot does not drop a file it reaches both ways, so in any other layout the script removes its link.
 The runtime starts the chat process when the agent starts, so a work directory that becomes a repository later gets the link at the agent's next start.
 A regular file the owner put at that path is kept.
+
+## Session id on commands
+
+A command an agent runs, such as `dam`, finds its session through the variable the manifest's `sessionEnvVar` names.
+Copilot sets no session id on the commands its shell tool runs, so the image ships a `preToolUse` hook in Copilot's managed policy directory, [`/etc/github-copilot/policy.d/platform-session.json`](rootfs/etc/github-copilot/policy.d/platform-session.json).
+A user's settings cannot turn a managed hook off.
+For the shell tool, `bash`, [`copilot-session-env.mjs`](rootfs/usr/local/lib/copilot-session-env.mjs) answers with `modifiedArgs`: the call's own arguments, its command prefixed with `export PLATFORM_SESSION_ID=<session id>;`.
+The id is the `sessionId` of the hook's input, the ACP session's id, which is the platform session's id.
+The manifest names `PLATFORM_SESSION_ID`.
+
+Copilot denies a call whose hook crashes, times out or exits non-zero.
+So the hook answers `{}`, no change, for every other tool and for any input it cannot read, and the policy file falls back to `{}` when `node` cannot run.
+A subagent's call names the subagent's own session, so its command passes unchanged and carries no id.
+The prefix is part of the command Copilot runs, so a client that shows the command may show it too.
+The id only tells the platform where a command's work lands, and nothing uses it to decide access.
+
+`mise run //packages/agents:test:copilot-session-env` checks the hook and runs in CI.
+`mise run //packages/agents:test:copilot-session-hook`, with `COPILOT_CLI` naming a real Copilot, checks that a chat session's command carries the ACP session's id, and how Copilot shapes `toolArgs`.
+It installs the hook in the home's `~/.copilot/hooks`, so it does not show that Copilot reads `/etc/github-copilot/policy.d`.
+Its control scenario fails when Copilot sets the variable on its own, which is the moment to drop the hook.
 
 ## Startup network calls
 

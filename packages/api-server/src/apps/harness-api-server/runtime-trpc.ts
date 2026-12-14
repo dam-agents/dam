@@ -3,7 +3,6 @@ import type { Hono } from "hono";
 import type {
   ArtifactTouchService,
   HarnessContext,
-  InvocationScriptReports,
   KbPublishGate,
   RuntimeDeliveryService,
   SessionDirectoryService,
@@ -11,22 +10,17 @@ import type {
   ToolApprovalReports,
 } from "api-server-api";
 import { harnessRouter } from "api-server-api/harness-router";
-import type {
-  K8sClient,
-  KubeObject,
-} from "../../modules/agents/infrastructure/k8s.js";
+import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
 import { resolveAgent } from "./agent-auth.js";
 import { MAX_TRPC_BATCH_SIZE } from "../../core/request-body-bounds.js";
 
 export interface RuntimeTrpcDeps {
-  k8s: K8sClient;
   readAgent: (id: string) => Promise<KubeObject | null>;
   hello: RuntimeDeliveryService;
   sessionDirectory: SessionDirectoryService;
   artifactTouchesFor: (owner: string) => ArtifactTouchService;
   kbPublish: KbPublishGate;
   toolApprovalsFor: (owner: string) => ToolApprovalReports;
-  invocationScripts: InvocationScriptReports;
   spendCalls: SpendCallCostReader;
 }
 
@@ -64,7 +58,6 @@ export function mountRuntimeTrpc(app: Hono, deps: RuntimeTrpcDeps): void {
         artifactTouches: deps.artifactTouchesFor(verified.owner),
         kbPublish: deps.kbPublish,
         toolApprovals: deps.toolApprovalsFor(verified.owner),
-        invocationScripts: deps.invocationScripts,
         spendCalls: deps.spendCalls,
       }),
     });

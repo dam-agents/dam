@@ -1,13 +1,7 @@
 #!/bin/sh
-# Installs this image's tools at mise's system data dir: at build time into the
-# image's own layer, and on each node into the directory container agents mount
-# over it. Each version lands beside the ones earlier images installed there,
-# so an agent still on an older image keeps its own.
-# $1, when set, is the SELinux label the directory gets first; what is installed
-# into it inherits that label.
+# Installs this image's tools at mise's system data dir into the image's layer.
 set -eu
 tools=$MISE_SYSTEM_DATA_DIR
-[ -z "${1:-}" ] || chcon "$1" "$tools"
 # mise marks a version mid-install only in its cache dir, so the cache lives
 # beside the installs: in the container it would vanish with a killed install
 # and leave its dir passing as installed. Dirs left empty before that are swept.

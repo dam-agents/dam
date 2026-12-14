@@ -76,6 +76,13 @@ const KNOWN_DEPLOYMENTS: readonly {
     vision: false,
     thinkingLevelMap: { off: null, minimal: "low" },
   },
+  {
+    match: /^rits\/thinkingmachines\/inkling-2-small$/i,
+    window: 1048576,
+    maxOutputTokens: 1048576,
+    vision: true,
+    thinkingLevelMap: { off: null },
+  },
 ];
 
 /**

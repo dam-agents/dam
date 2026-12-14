@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ProcessList } from "agent-runtime-api";
 
-import { processesClientFor } from "./client.js";
+import { agentTrpc } from "../../agents/agent-trpc.js";
 import { processKeys } from "./keys.js";
 import { applyPendingRestart } from "./pending-restart.js";
 
@@ -15,7 +15,7 @@ export function useStopProcess(agentId: string) {
   const refresh = useRefreshProcesses(agentId);
   return useMutation({
     mutationFn: (key: string) =>
-      processesClientFor(agentId).processes.stop.mutate({ key }),
+      agentTrpc(agentId).processes.stop.mutate({ key }),
     onSettled: refresh,
     meta: { errorToast: "Couldn't stop the process" },
   });
@@ -27,7 +27,7 @@ export function useSetKeep(agentId: string) {
   const listKey = processKeys.list(agentId);
   return useMutation({
     mutationFn: (input: { key: string; keepsAwake: boolean }) =>
-      processesClientFor(agentId).processes.setKeep.mutate(input),
+      agentTrpc(agentId).processes.setKeep.mutate(input),
     onMutate: async (input) => {
       await queryClient.cancelQueries({ queryKey: listKey });
       const snapshot = queryClient.getQueryData<ProcessList>(listKey);
@@ -72,7 +72,7 @@ function useStartupItemAction(
   const refresh = useRefreshProcesses(agentId);
   return useMutation({
     mutationFn: (id: string) =>
-      processesClientFor(agentId).processes[action].mutate({ id }),
+      agentTrpc(agentId).processes[action].mutate({ id }),
     onSettled: refresh,
     meta: { errorToast },
   });
@@ -103,7 +103,7 @@ export function useSetStartupItemEnabled(agentId: string) {
   const refresh = useRefreshProcesses(agentId);
   return useMutation({
     mutationFn: (input: { id: string; enabled: boolean }) =>
-      processesClientFor(agentId).processes.setStartupItemEnabled.mutate(input),
+      agentTrpc(agentId).processes.setStartupItemEnabled.mutate(input),
     onSettled: refresh,
     meta: { errorToast: "Couldn't change the login item" },
   });

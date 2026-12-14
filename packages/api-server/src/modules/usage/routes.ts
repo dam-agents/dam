@@ -30,7 +30,7 @@ export function createUsageRoutes(deps: UsageRoutesDeps) {
     if (!roles.includes(deps.inspectorRole)) {
       securityLog("warn", "usage.inspect.deny", {
         category: "privileged",
-        actor: c.get("user")?.sub ?? null,
+        actor: c.get("caller")?.principal.id ?? null,
         actorKind: "user",
         decision: "deny",
         reason: "missing-inspector-role",
@@ -41,7 +41,7 @@ export function createUsageRoutes(deps: UsageRoutesDeps) {
     }
     securityLog("info", "usage.inspect", {
       category: "privileged",
-      actor: c.get("user")?.sub ?? null,
+      actor: c.get("caller")?.principal.id ?? null,
       actorKind: "user",
       result: "success",
       target: c.req.path,

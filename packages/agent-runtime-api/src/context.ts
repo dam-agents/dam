@@ -5,7 +5,6 @@ import type { FilesService } from "./modules/files/types.js";
 import type { KbPublishService } from "./modules/kb-publish/types.js";
 import type { SessionsService } from "./modules/sessions/types.js";
 import type { SkillsService } from "./modules/skills/types.js";
-import type { SshService } from "./modules/ssh/types.js";
 import type { RuntimeChannelService } from "./modules/runtime/service.js";
 import type { HarnessConfigService } from "./modules/harness-config/types.js";
 import type { ProcessesService } from "./modules/processes/types.js";
@@ -18,7 +17,6 @@ export interface AgentRuntimeContext {
   kbPublish: KbPublishService;
   sessions: SessionsService;
   skills: SkillsService;
-  ssh: SshService;
   runtime: RuntimeChannelService;
   harnessConfig: HarnessConfigService;
   processes: ProcessesService;

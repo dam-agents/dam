@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the ACP relay names the person signed in on the chat socket as the Sender of every prompt, queue edit and rewrite, and as the answerer of every permission answer, replacing whatever the client claimed. Only the relay knows who is signed in, so the runtime trusts these stamps alone. Other frames reach the runtime as the client sent them. The runtime reads a binary frame as text, so the relay reads it the same way: a binary frame is stamped like a text frame, and an editor's mark-seen in one never reaches the runtime.
+// TEST_OVERVIEW: the ACP relay names the person signed in on the chat socket as the Sender of every prompt, queue edit and rewrite, and as the answerer of every permission answer, replacing whatever the client claimed. Only the relay knows who is signed in, so the runtime trusts these stamps alone. Other frames reach the runtime as the client sent them. The runtime reads a binary frame as text, so the relay reads it the same way: a binary frame is stamped like a text frame. Read state is the owner's: a socket that does not mark seen never passes a mark-seen on, in either kind of frame.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
@@ -31,14 +31,9 @@ const approvals = {
 
 const presence = { acquire: () => () => {} } as unknown as SessionPresence;
 
-const editor: Pick<RelayActor, "sub" | "email" | "editor"> = {
-  sub: "editor-sub",
-  email: "Editor@Example.com",
-  editor: {
-    email: "editor@example.com",
-    ownerSub: "owner-sub",
-    permissions: ["sessions"],
-  },
+const signedIn: Pick<RelayActor, "sub" | "email"> = {
+  sub: "person-sub",
+  email: "person@example.com",
 };
 
 const closers: (() => void)[] = [];
@@ -53,11 +48,16 @@ async function listen(server: Server): Promise<number> {
   return (server.address() as { port: number }).port;
 }
 
-async function world(person: Pick<RelayActor, "sub" | "email" | "editor">) {
+async function world(
+  person: Pick<RelayActor, "sub" | "email">,
+  marksSeen = true,
+) {
   const upstream = createServer();
   const received: Record<string, unknown>[] = [];
+  const opened: string[] = [];
   const upstreamWss = new WebSocketServer({ server: upstream });
-  upstreamWss.on("connection", (ws) => {
+  upstreamWss.on("connection", (ws, req) => {
+    opened.push(req.url ?? "");
     ws.on("message", (data) => {
       received.push(JSON.parse(String(data)) as Record<string, unknown>);
     });
@@ -77,8 +77,9 @@ async function world(person: Pick<RelayActor, "sub" | "email" | "editor">) {
     relay.handleUpgrade(req, socket, head, "agent-1", {
       ...person,
       surface: "ui",
+      mayCall: () => true,
+      marksSeen,
       attached: () => {},
-      opened: () => {},
     });
   });
   const port = await listen(front);
@@ -104,13 +105,14 @@ async function world(person: Pick<RelayActor, "sub" | "email" | "editor">) {
       await vi.waitFor(() => expect(received).toHaveLength(count));
       return received;
     },
+    opened,
   };
 }
 
 describe("ACP relay: who sent a prompt and who answered", () => {
-  // TEST_SCENARIO: an editor's browser claims the owner sent its prompt; the runtime must get the editor, by the verified email their standing was matched on, or the chat would name the wrong person.
+  // TEST_SCENARIO: a browser claims someone else sent its prompt; the runtime must get the person signed in on the socket, by their verified email, or the chat would name the wrong person.
   it("replaces a claimed Sender with the person signed in", async () => {
-    const relay = await world(editor);
+    const relay = await world(signedIn);
     relay.send({
       jsonrpc: "2.0",
       id: 3,
@@ -131,7 +133,7 @@ describe("ACP relay: who sent a prompt and who answered", () => {
       _meta: {
         platform: {
           promptId: "p1",
-          sender: { sub: "editor-sub", email: "editor@example.com" },
+          sender: { sub: "person-sub", email: "person@example.com" },
         },
       },
     });
@@ -139,7 +141,7 @@ describe("ACP relay: who sent a prompt and who answered", () => {
 
   // TEST_SCENARIO: the owner allows a tool call from the chat; the answer must name them so the verdict line says who allowed it after a reload. The owner signed in with an API key has no email, so only the sub is stamped.
   it("stamps who answered a permission request", async () => {
-    const relay = await world({ sub: "owner-sub", email: null, editor: null });
+    const relay = await world({ sub: "owner-sub", email: null });
     relay.send({
       jsonrpc: "2.0",
       id: 7,
@@ -154,7 +156,7 @@ describe("ACP relay: who sent a prompt and who answered", () => {
 
   // TEST_SCENARIO: a frame that makes nobody a Sender, such as a cancel, must reach the runtime exactly as sent.
   it("passes other frames on unchanged", async () => {
-    const relay = await world(editor);
+    const relay = await world(signedIn);
     const cancel = {
       jsonrpc: "2.0",
       method: "session/cancel",
@@ -167,9 +169,9 @@ describe("ACP relay: who sent a prompt and who answered", () => {
 });
 
 describe("ACP relay: binary frames", () => {
-  // TEST_SCENARIO: an editor sends their prompt as a binary frame and claims the owner sent it. The runtime parses it like a text frame, so the relay must stamp the editor here too, or the owner would see "You" on the editor's message.
+  // TEST_SCENARIO: a person sends their prompt as a binary frame and claims the owner sent it. The runtime parses it like a text frame, so the relay must stamp the person here too, or the owner would see "You" on someone else's message.
   it("stamps the Sender of a binary prompt", async () => {
-    const relay = await world(editor);
+    const relay = await world(signedIn);
     relay.sendBinary({
       jsonrpc: "2.0",
       id: 3,
@@ -189,15 +191,15 @@ describe("ACP relay: binary frames", () => {
     expect(frame?.params).toMatchObject({
       _meta: {
         platform: {
-          sender: { sub: "editor-sub", email: "editor@example.com" },
+          sender: { sub: "person-sub", email: "person@example.com" },
         },
       },
     });
   });
 
-  // TEST_SCENARIO: an editor answers a permission request in a binary frame and claims the owner answered. The verdict line must name the editor.
+  // TEST_SCENARIO: a person answers a permission request in a binary frame and claims the owner answered. The verdict line must name the person signed in.
   it("stamps who answered in a binary permission answer", async () => {
-    const relay = await world(editor);
+    const relay = await world(signedIn);
     relay.sendBinary({
       jsonrpc: "2.0",
       id: 7,
@@ -210,15 +212,15 @@ describe("ACP relay: binary frames", () => {
     expect(frame?.result).toMatchObject({
       _meta: {
         platform: {
-          answeredBy: { sub: "editor-sub", email: "editor@example.com" },
+          answeredBy: { sub: "person-sub", email: "person@example.com" },
         },
       },
     });
   });
 
-  // TEST_SCENARIO: read state stays the owner's. An editor's mark-seen in a binary frame must get the relay's own answer and never reach the runtime, the same as in a text frame.
-  it("answers an editor's binary mark-seen itself", async () => {
-    const relay = await world(editor);
+  // TEST_SCENARIO: read state is the owner's. A socket that does not mark seen opens the runtime's chat with seen off, and its mark-seen in a binary frame gets the relay's own answer and never reaches the runtime, the same as in a text frame.
+  it("answers a mark-seen itself on a socket that does not mark seen", async () => {
+    const relay = await world(signedIn, false);
     relay.sendBinary({
       jsonrpc: "2.0",
       id: 9,
@@ -235,5 +237,20 @@ describe("ACP relay: binary frames", () => {
     ]);
     const received = await relay.received(1);
     expect(received.map((frame) => frame.method)).toEqual(["session/cancel"]);
+    expect(relay.opened).toEqual(["/api/acp?seen=0"]);
+  });
+
+  // TEST_SCENARIO: the owner's socket marks seen: its mark-seen reaches the runtime, and the runtime's chat is opened as usual.
+  it("passes the owner's mark-seen on to the runtime", async () => {
+    const relay = await world(signedIn);
+    const markSeen = {
+      jsonrpc: "2.0",
+      id: 9,
+      method: "platform/markSeen",
+      params: { sessionId: "s1" },
+    };
+    relay.send(markSeen);
+    expect(await relay.received(1)).toEqual([markSeen]);
+    expect(relay.opened).toEqual(["/api/acp"]);
   });
 });

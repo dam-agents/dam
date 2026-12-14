@@ -2,21 +2,19 @@ import { Command } from "commander";
 import type { KitUpdateStatus } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import { renderChanges } from "../domain/kit-update.js";
 import { shortKitVersion } from "../domain/kit-ref.js";
-import type { KitService } from "../services/kit-service.js";
-import { kitErrorDescription } from "./resolve-kit.js";
+import { kitErrorDescription, refusable } from "./resolve-kit.js";
 
-interface Deps {
-  compatService: CompatService;
-  configService: ConfigService;
+interface Deps extends TrpcCommandDeps {
   createAgentService: (host: string) => AgentService;
-  createKitService: (host: string) => KitService;
 }
 
 type Opts = { server?: string; json?: boolean };
@@ -48,7 +46,7 @@ async function resolve(deps: Deps, ref: string, opts: Opts) {
     ref,
     host,
   );
-  return { host, agent, svc: deps.createKitService(host) };
+  return { host, agent, trpc: deps.buildTrpc(host) };
 }
 
 export function buildChangesCommand(deps: Deps): Command {
@@ -58,8 +56,10 @@ export function buildChangesCommand(deps: Deps): Command {
     "emit { from, to, compareUrl, versionFrom, versionTo, changelog, commits, totalCommits } as JSON, or null when there is nothing to update",
     ["dam kit changes my-agent", "dam kit changes my-agent --json"],
   ).action(async (ref: string, opts: Opts) => {
-    const { host, agent, svc } = await resolve(deps, ref, opts);
-    const changes = await svc.changes(agent.id);
+    const { host, agent, trpc } = await resolve(deps, ref, opts);
+    const changes = await refusable(() =>
+      trpc.starterKits.updateChanges.query({ agentId: agent.id }),
+    );
     exitOnServiceError(changes, host, kitErrorDescription);
     if (opts.json)
       return writeStdoutAndExit(
@@ -77,8 +77,10 @@ export function buildUpdateCommand(deps: Deps): Command {
     "emit the agent's kit update status { agentId, state, current, latest, pending } as JSON",
     ["dam kit changes my-agent", "dam kit update my-agent"],
   ).action(async (ref: string, opts: Opts) => {
-    const { host, agent, svc } = await resolve(deps, ref, opts);
-    const status = await svc.startUpdate(agent.id);
+    const { host, agent, trpc } = await resolve(deps, ref, opts);
+    const status = await refusable(() =>
+      trpc.starterKits.startUpdate.mutate({ agentId: agent.id }),
+    );
     exitOnServiceError(status, host, kitErrorDescription);
     if (opts.json)
       return writeStdoutAndExit(
@@ -100,8 +102,10 @@ export function buildSkipCommand(deps: Deps): Command {
     "emit the agent's kit update status { agentId, state, current, latest, pending } as JSON",
     ["dam kit skip my-agent"],
   ).action(async (ref: string, opts: Opts) => {
-    const { host, agent, svc } = await resolve(deps, ref, opts);
-    const status = await svc.skipUpdate(agent.id);
+    const { host, agent, trpc } = await resolve(deps, ref, opts);
+    const status = await refusable(() =>
+      trpc.starterKits.skipUpdate.mutate({ agentId: agent.id }),
+    );
     exitOnServiceError(status, host, kitErrorDescription);
     if (opts.json)
       return writeStdoutAndExit(

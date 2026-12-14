@@ -1,12 +1,10 @@
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tokio_util::sync::CancellationToken;
-
-use crate::locked;
+use crate::ListenerRegistry;
+pub use crate::ACCEPT_RETRY;
 
 // UNIT_BOUNDARY_DESCRIPTION: publishes each machine's agent port on a port of the runner pod, which is what the agent's Service maps onto. smolvm publishes the guest's port on loopback only, at the machine's port plus LOOPBACK_OFFSET; this forwards the pod-facing port there. Who may dial it is for the runner's NetworkPolicy to decide. It also answers whether a guest is up, by asking its health endpoint on that loopback port.
 
@@ -19,85 +17,59 @@ pub const DIAL_TIMEOUT: Duration = Duration::from_secs(3);
 // UNIT_BOUNDARY_DESCRIPTION: how much of a health reply the runner reads. The guest's /healthz reply is about 120 bytes. The whole reply is read to its end, so the runner closes a socket with nothing left unread: a close with unread bytes makes the kernel send a reset, and smolvm logs each reset it relays as a line on the guest's console. A reply longer than this is cut off and judged on its status line.
 pub const HEALTH_REPLY_CAP: usize = 4096;
 
-// UNIT_BOUNDARY_DESCRIPTION: how long a published port waits after a failed accept before it accepts again. The failures worth surviving, such as a pod out of file descriptors, pass once a connection closes, so the port keeps listening rather than dying with them, but it must not spin a worker thread while they last.
-pub const ACCEPT_RETRY: Duration = Duration::from_millis(100);
-
 // UNIT_BOUNDARY_DESCRIPTION: how a published port is bound. Tests hand over a listener they already hold, so the port is never unbound between a check that it is free and the runner taking it.
 pub type Listen = dyn Fn(u16) -> std::io::Result<std::net::TcpListener> + Send + Sync;
 
 pub struct Forwarder {
-    runtime: tokio::runtime::Handle,
     listen: Option<Arc<Listen>>,
-    published: Mutex<HashMap<String, CancellationToken>>,
+    listeners: ListenerRegistry,
 }
 
 impl Forwarder {
     pub fn new(runtime: tokio::runtime::Handle, listen: Option<Arc<Listen>>) -> Self {
         Self {
-            runtime,
             listen,
-            published: Mutex::new(HashMap::new()),
+            listeners: ListenerRegistry::new(runtime),
         }
     }
 
-    // UNIT_BOUNDARY_DESCRIPTION: publishes one machine's port, or does nothing when it is already published. Called on every ensure, because a runner that restarted has lost its listeners while its machines' ports are still on disk.
+    // UNIT_BOUNDARY_DESCRIPTION: publishes one machine's port, or does nothing when it is already published. Called on every ensure, because a runner that restarted has lost its listeners while its machines' ports are still on disk. The listener is registered with the runtime before the machine counts as published, so a port whose registration fails is not left remembered as published with nothing behind it.
     pub fn publish(&self, id: &str, port: u16) -> anyhow::Result<()> {
-        let mut published = locked(&self.published);
-        if published.contains_key(id) {
-            return Ok(());
-        }
-        let listener = self
-            .bind(port)
-            .map_err(|e| anyhow::anyhow!("publishing machine {id} on :{port}: {e}"))?;
-        listener.set_nonblocking(true)?;
-        let stop = CancellationToken::new();
-        published.insert(id.to_string(), stop.clone());
         let guest = guest_address(port);
-        self.runtime.spawn(async move {
-            let Ok(listener) = tokio::net::TcpListener::from_std(listener) else {
-                return;
-            };
-            loop {
-                let accepted = tokio::select! {
-                    _ = stop.cancelled() => return,
-                    accepted = listener.accept() => accepted,
-                };
-                let Ok((mut conn, _)) = accepted else {
-                    tokio::select! {
-                        _ = stop.cancelled() => return,
-                        _ = tokio::time::sleep(ACCEPT_RETRY) => continue,
-                    }
-                };
-                tokio::spawn(async move {
-                    let dial =
-                        tokio::time::timeout(DIAL_TIMEOUT, tokio::net::TcpStream::connect(guest));
-                    if let Ok(Ok(mut upstream)) = dial.await {
-                        let _ = tokio::io::copy_bidirectional(&mut conn, &mut upstream).await;
-                    }
-                });
-            }
-        });
-        Ok(())
+        self.listeners.serve(
+            id,
+            || {
+                let listener = self
+                    .bind(port)
+                    .and_then(|listener| {
+                        listener.set_nonblocking(true)?;
+                        tokio::net::TcpListener::from_std(listener)
+                    })
+                    .map_err(|e| anyhow::anyhow!("publishing machine {id} on :{port}: {e}"))?;
+                Ok(Some(listener))
+            },
+            move |mut conn| async move {
+                let dial =
+                    tokio::time::timeout(DIAL_TIMEOUT, tokio::net::TcpStream::connect(guest));
+                if let Ok(Ok(mut upstream)) = dial.await {
+                    let _ = tokio::io::copy_bidirectional(&mut conn, &mut upstream).await;
+                }
+            },
+        )
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: stops publishing one machine. Connections already open are left to finish; the port stops accepting new ones.
     pub fn unpublish(&self, id: &str) {
-        let mut published = locked(&self.published);
-        if let Some(stop) = published.remove(id) {
-            stop.cancel();
-        }
+        self.listeners.stop(id);
     }
 
     pub fn unpublish_all(&self) {
-        let mut published = locked(&self.published);
-        for (_, stop) in published.drain() {
-            stop.cancel();
-        }
+        self.listeners.stop_all();
     }
 
-    #[cfg(test)]
+    // UNIT_BOUNDARY_DESCRIPTION: whether the machine's port has a listener now, which its Service needs to reach its guest. Asked by the prober, so a port that could not be bound when the machine was created or adopted is tried again while the machine runs.
     pub fn is_published(&self, id: &str) -> bool {
-        locked(&self.published).contains_key(id)
+        self.listeners.contains(id)
     }
 
     fn bind(&self, port: u16) -> std::io::Result<std::net::TcpListener> {
@@ -260,7 +232,7 @@ mod tests {
                 let _ = conn.write_all(b"hello");
             }
         });
-        let handed = Mutex::new(Some(public));
+        let handed = std::sync::Mutex::new(Some(public));
         let forwarder = Forwarder::new(
             tokio::runtime::Handle::current(),
             Some(Arc::new(move |_| {

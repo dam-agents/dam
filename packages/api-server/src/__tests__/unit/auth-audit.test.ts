@@ -1,3 +1,4 @@
+// TEST_OVERVIEW: The sign-in door and the WebSocket edge record each refusal they make, with the reason and never the credential, and tell a credential that is wrong (401) from an identity provider that cannot answer (503). A key is admitted as the principal it proves, an Agent included; what that principal may do is decided past the door.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { reloadMock } = vi.hoisted(() => ({ reloadMock: vi.fn() }));
@@ -32,15 +33,18 @@ function capture() {
 
 function fakeCtx(headers: Record<string, string>, path = "/api/trpc/x") {
   const responses: { body: unknown; status: number }[] = [];
+  const vars: Record<string, unknown> = {};
   const c = {
     req: { path, header: (n: string) => headers[n.toLowerCase()] },
-    set: () => {},
+    set: (key: string, value: unknown) => {
+      vars[key] = value;
+    },
     json: (body: unknown, status: number) => {
       responses.push({ body, status });
       return { body, status };
     },
   };
-  return { c, responses };
+  return { c, responses, vars };
 }
 
 const auth = createAuth({
@@ -55,6 +59,33 @@ const middleware = createAuthMiddleware(
 );
 
 const next = async () => "NEXT" as never;
+
+function keyMiddleware(belongsTo: { agentId?: string }) {
+  const keyAuth = createAuth(
+    { issuers: ["http://kc/realms/platform"], jwksUrl: "http://kc/jwks" },
+    {
+      verifyApiKey: async () => ({
+        ok: true,
+        value: {
+          id: "key-1",
+          ownerSub: "owner-1",
+          holder:
+            belongsTo.agentId === undefined
+              ? { kind: "user" as const, scopes: ["agents:read" as const] }
+              : {
+                  kind: "agent" as const,
+                  agentId: belongsTo.agentId,
+                  scopes: { itself: ["agents:read" as const], subAgents: [] },
+                },
+        },
+      }),
+    },
+  );
+  return createAuthMiddleware(
+    (token, site) => authenticatePrincipal(keyAuth.verify, token, site),
+    { uiClientId: "platform-ui", cliClientId: "platform-cli" },
+  );
+}
 
 beforeEach(() => verifyMock.mockReset());
 
@@ -184,6 +215,50 @@ describe("auth middleware audit", () => {
     expect(responses[0]!.status).toBe(401);
     const rec = cap.records().find((r) => r.msg === "authn.deny")!;
     expect(rec.reason).toBe("revoked");
+  });
+
+  // TEST_SCENARIO: a live key that belongs to an Agent calls the API. The door admits it as that Agent, inside its owner's account, and leaves what it may do to the enforcement point: no denial is recorded at the door.
+  it("admits a key that belongs to an Agent as that Agent", async () => {
+    const cap = capture();
+    const { c, responses, vars } = fakeCtx({
+      authorization: "Bearer pk_agent",
+    });
+    const reached: string[] = [];
+    await keyMiddleware({ agentId: "agent-1" })(
+      { ...c, res: { body: null, headers: new Headers() } } as any,
+      (async () => reached.push("handler")) as any,
+    );
+    expect(responses).toEqual([]);
+    expect(reached).toEqual(["handler"]);
+    expect(vars.caller).toMatchObject({
+      principal: {
+        kind: "agent",
+        id: "agent-1",
+        account: { owner: "owner-1" },
+      },
+      credential: { kind: "agentKey", id: "key-1" },
+    });
+    expect(cap.records().some((r) => String(r.msg).endsWith(".deny"))).toBe(
+      false,
+    );
+  });
+
+  // TEST_SCENARIO: an owner's own key names no Agent, so the door lets it through as its owner.
+  it("lets through an owner's key as its owner", async () => {
+    const { c, responses, vars } = fakeCtx({
+      authorization: "Bearer pk_owner",
+    });
+    const reached: string[] = [];
+    await keyMiddleware({})(
+      { ...c, res: { body: null, headers: new Headers() } } as any,
+      (async () => reached.push("handler")) as any,
+    );
+    expect(responses).toEqual([]);
+    expect(reached).toEqual(["handler"]);
+    expect(vars.caller).toMatchObject({
+      principal: { kind: "user", id: "owner-1" },
+      credential: { kind: "userKey", id: "key-1" },
+    });
   });
 
   it("logs authz.deny against the decoded sub when the required role is missing", async () => {

@@ -2,6 +2,7 @@ import { SectionLabel } from "@/components/ui/section-label";
 import { cn } from "@/lib/utils";
 
 import type { AgentView } from "../../../../types.js";
+import { useAgentRows } from "../../hooks/use-agent-rows.js";
 import { AgentPickerCard } from "./agent-picker-card.js";
 import type { PickerSection } from "./picker-sections.js";
 
@@ -18,6 +19,7 @@ export function PickerSectionList({
   scheduleCounts,
   onSelect,
 }: Props) {
+  const { rowProps } = useAgentRows();
   return (
     <>
       {sections.map((section, index) => (
@@ -29,15 +31,20 @@ export function PickerSectionList({
             {section.label}
           </SectionLabel>
           <div className="flex flex-col gap-2">
-            {section.agents.map((agent) => (
-              <AgentPickerCard
-                key={agent.id}
-                agent={agent}
-                selected={agent.id === selectedId}
-                activeSchedules={scheduleCounts.get(agent.id) ?? 0}
-                onSelect={() => onSelect(agent)}
-              />
-            ))}
+            {section.agents.map((agent) => {
+              const { display, usage } = rowProps(agent);
+              return (
+                <AgentPickerCard
+                  key={agent.id}
+                  agent={agent}
+                  display={display}
+                  usage={usage}
+                  selected={agent.id === selectedId}
+                  activeSchedules={scheduleCounts.get(agent.id) ?? 0}
+                  onSelect={() => onSelect(agent)}
+                />
+              );
+            })}
           </div>
         </section>
       ))}

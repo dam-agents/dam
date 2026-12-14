@@ -25,12 +25,6 @@ metadata:
 data:
   {{- range $name, $tmpl := .Values.harnessTemplates }}
   {{- if and $tmpl $tmpl.enabled }}
-  {{- /* A template declares no backend: every agent runs as a machine, and an
-         install carrying the old key would otherwise render a template whose
-         backend nothing reads, so it is refused here instead. */}}
-  {{- if $tmpl.backend }}
-  {{- fail (printf "harnessTemplates.%s: backend is gone — every agent runs as a machine on its owner's VM runner, and nothing chooses a backend. Remove it from your values." $name) }}
-  {{- end }}
   {{- $home := "/home/agent" }}
   {{ $name }}.yaml: |
     version: agent-platform.ai/v1
@@ -62,11 +56,6 @@ data:
     {{- end }}
     {{- with $tmpl.releaseNotesUrl }}
     releaseNotesUrl: {{ . | quote }}
-    {{- end }}
-    {{- with $tmpl.setupNote }}
-    setupNote:
-      title: {{ .title | quote }}
-      body: {{ .body | quote }}
     {{- end }}
     {{- if $tmpl.experimental }}
     experimental: true

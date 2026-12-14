@@ -1,23 +1,9 @@
 // TEST_OVERVIEW: `dam connection list` and `dam connection templates` show which connections and templates are model providers: a PROVIDER column with the alias, the harnesses that run on it and the preferred mark, and a --providers filter that keeps only them, in the table and in --json. A server that sends no provider field still gets its providers recognised by template id.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { ConnectionTemplateView, ConnectionView } from "api-server-api";
 import { buildListCommand } from "../modules/connection/commands/list.js";
 import { buildTemplatesCommand } from "../modules/connection/commands/templates.js";
-import type { ConnectionService } from "../modules/connection/services/connection-service.js";
-import { EXIT_SUCCESS } from "../modules/shared/exit-codes.js";
-
-const view = (over: Partial<ConnectionView>): ConnectionView => ({
-  id: "conn-x",
-  ownerId: "user-1",
-  templateId: "github",
-  category: "app",
-  name: "x",
-  status: "active",
-  authKind: "oauth",
-  contributions: [],
-  hosts: [],
-  ...over,
-});
+import { captureOutput, deps, run, view } from "./connection-commands.js";
 
 const github = view({ id: "conn-gh", name: "GitHub", hosts: ["github.com"] });
 const claude = view({
@@ -49,61 +35,7 @@ const template = (
   ...over,
 });
 
-const deps = (svc: Partial<ConnectionService>) => ({
-  compatService: {
-    check: async () => ({
-      ok: true as const,
-      value: {
-        kind: "ok" as const,
-        localCli: "1.0.0",
-        serverVersion: "1.0.0",
-        serverMinClient: undefined,
-        serverRecommendedClient: undefined,
-      },
-    }),
-  },
-  configService: {
-    getResolved: async () => ({
-      ok: true as const,
-      value: { server: "http://localhost:4444" },
-    }),
-    set: vi.fn(),
-  },
-  createAgentService: () => {
-    throw new Error("no agent lookup expected");
-  },
-  createConnectionService: () => svc as ConnectionService,
-});
-
-let stdout = "";
-
-async function run(
-  command: { parseAsync: (a: string[], o: { from: "user" }) => unknown },
-  args: string[],
-) {
-  stdout = "";
-  await expect(command.parseAsync(args, { from: "user" })).rejects.toThrow(
-    `exit ${EXIT_SUCCESS}`,
-  );
-  return stdout;
-}
-
-beforeEach(() => {
-  stdout = "";
-  vi.spyOn(process, "exit").mockImplementation((code) => {
-    throw new Error(`exit ${code}`);
-  });
-  vi.spyOn(process.stdout, "write").mockImplementation(
-    (chunk: unknown, done?: unknown) => {
-      stdout += String(chunk);
-      if (typeof done === "function") (done as () => void)();
-      return true;
-    },
-  );
-  vi.spyOn(process.stderr, "write").mockReturnValue(true);
-});
-
-afterEach(() => vi.restoreAllMocks());
+captureOutput();
 
 describe("dam connection list", () => {
   const list = () =>

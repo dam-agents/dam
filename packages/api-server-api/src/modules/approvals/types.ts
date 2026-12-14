@@ -6,12 +6,20 @@ import type {
   approvalStatusSchema,
   approvalTypeSchema,
 } from "./schemas.js";
+import type { FlaggedQuery } from "./sensitive-data.js";
 
 export type ApprovalType = z.infer<typeof approvalTypeSchema>;
 
 export type ApprovalStatus = z.infer<typeof approvalStatusSchema>;
 
 export type ApprovalVerdict = "allow_once" | "allow" | "deny_once" | "deny";
+
+// UNIT_BOUNDARY_DESCRIPTION: how a held or refused request reaches its owner. `turn` is a request of an addressed Slack turn, whose owner gets a card at once while the person who asked waits; `background` is every other request a gate files, held or refused, which reaches the owner later. A route is set when the gate files the request and is never lowered.
+export type OwnerRoute = "turn" | "background";
+
+// UNIT_BOUNDARY_DESCRIPTION: where a gate refused a request at once, because nobody could answer it there: the kind of conversation a channel turn ran in, `unknown` when the turn's attendance was written before it recorded its kind, or `schedule` for a web search of a scheduled run.
+export type RefusedIn =
+  "slack" | "telegram" | "artifact" | "unknown" | "schedule";
 
 interface ExtAuthzPayload {
   kind: "ext_authz";
@@ -21,8 +29,7 @@ interface ExtAuthzPayload {
   path: string;
   viaAgentId?: string;
   viaEnvironment?: string;
-  // UNIT_BOUNDARY_DESCRIPTION: the parent whose page shows this prompt, when it came from a child whose scoped egress only the user may widen; approving widens the child's rules, never the parent's.
-  forAgentId?: string;
+  refusedIn?: RefusedIn;
 }
 
 export type AcpPermissionOptionKind =
@@ -41,7 +48,18 @@ interface AcpNativePayload {
   rpcId?: number | string;
   options?: AcpPermissionOption[];
   optionsWhole?: true;
+  // UNIT_BOUNDARY_DESCRIPTION: the addressed Slack turn a prompt waits in for its owner's answer: the workspace, the conversation, the thread and the person whose message started the turn.
+  slackTurn?: {
+    teamId: string;
+    channelId: string;
+    threadTs: string;
+    startedBy: string | null;
+  };
+  // UNIT_BOUNDARY_DESCRIPTION: why a prompt held on a Slack turn ended without the owner's answer: the turn was stopped, or the person who asked pressed "Don't wait".
+  ended?: HeldPromptEnd;
 }
+
+export type HeldPromptEnd = "stopped" | "released";
 
 export interface SpendLimitPayload {
   kind: "spend_limit";
@@ -60,26 +78,18 @@ export interface EgressProposalPayload {
   method: string;
   path: string;
   reason: string;
-  // UNIT_BOUNDARY_DESCRIPTION: the agent that asked for this rule on its child (the child is the row's agent), whose page shows the request; approving writes the rule onto the child alone.
-  forAgentId?: string;
-  // UNIT_BOUNDARY_DESCRIPTION: the name the request's sentence gives the asking agent, so a card that names who asks uses the same one: a sub-agent that asks for its own child is known by its label, not by its generated agent name.
-  forAgentName?: string;
-  // UNIT_BOUNDARY_DESCRIPTION: what the asking agent's child is, so a card says which: a sub-agent, or an Environment.
-  forChild?: "sub-agent" | "environment";
-  // UNIT_BOUNDARY_DESCRIPTION: the child's display name, for a card that speaks of several of its waiting rules at once.
-  forChildName?: string;
-  // UNIT_BOUNDARY_DESCRIPTION: the rule lets through a request the asking agent's own rules do not allow; approving it writes this one rule. The owner may instead approve it for all of that agent's sub-agents and Environments, which turns on the switch of its launch root.
-  widerThanDriver?: true;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a model call the gateway holds because it declares a native web search tool. `query` is what the search looks up when the call has Claude Code's shape, its separate search request whose prompt names the query; null when the model chooses the query itself. `key` tells a retry of the same search, which joins this approval, from a different one.
+// UNIT_BOUNDARY_DESCRIPTION: a web search that waits for an answer. Without `platform` it is a model call the gateway holds because it declares a native web search tool: `query` is what the search looks up when the call has Claude Code's shape, its separate search request whose prompt names the query; null when the model chooses the query itself, and an allowed call may run more queries that the model writes. With `platform` it is a call of the platform's own search tool: `query` is always known, and an allowed search runs that one query and no other. `key` tells a retry of the same search, which joins this approval, from a different one. `flagged` is set when the query looks like it holds personal data or a secret: such a search waits for the owner whatever the agent's web search rule says, and it takes only the answers approve once and deny once.
 export interface WebSearchPayload {
   kind: "web_search";
   query: string | null;
   key: string;
+  platform?: true;
+  flagged?: FlaggedQuery;
   viaAgentId?: string;
   viaEnvironment?: string;
-  forAgentId?: string;
+  refusedIn?: RefusedIn;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a `tools/call` of a tool that does not read, on an MCP Connection in needs approval, which the gateway holds until someone answers approve once or deny once. `key` is the sha256 of the Connection id, the tool name and the arguments as canonical JSON, so the same call sent again joins this approval and a call with other arguments files its own. `arguments` is kept only while the approval waits: it holds the call's arguments when their JSON is at most `MCP_TOOL_CALL_ARGUMENTS_MAX_BYTES`, else the first part of that JSON text as a string. `argumentsBytes` is the size of the whole arguments' JSON, so a larger value than the limit says they were cut. `targetLabel` is a name for the call's target that the Connection's Template looked up when the approval was filed, such as the Slack conversation a post goes to, at most `MCP_TOOL_CALL_TARGET_LABEL_MAX` characters; it is absent when the Template labels no target or the lookup failed, and it is kept when the approval settles.
@@ -95,10 +105,21 @@ export interface McpToolCallPayload {
   targetLabel?: string;
   viaAgentId?: string;
   viaEnvironment?: string;
-  forAgentId?: string;
+  refusedIn?: RefusedIn;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a new top-level post an Agent wants to make into a Slack conversation it is not connected to. Nothing is posted until its owner answers: approve once makes the platform post `text` there as the Agent, once, and deny once or the end of the approval drops it. `text` is the whole message and is kept only while the approval waits. `key` is the sha256 of the conversation id and the text, so the same post asked again joins this approval. `targetLabel` is the conversation's name when Slack gave one.
+export interface SlackPostPayload {
+  kind: "slack_post";
+  conversationId: string;
+  teamId: string;
+  targetLabel?: string;
+  text?: string;
+  key: string;
 }
 
 export type ApprovalPayload =
+  | SlackPostPayload
   | ExtAuthzPayload
   | AcpNativePayload
   | SpendLimitPayload
@@ -117,6 +138,7 @@ export interface ApprovalView {
   resolvedAt: string | null;
   verdict: ApprovalVerdict | null;
   status: ApprovalStatus;
+  ownerRoute?: OwnerRoute | null;
 }
 
 export type ApprovalListOptions = z.infer<typeof approvalListOptionsSchema>;
@@ -136,7 +158,6 @@ export interface ApprovalsService {
   approveOnce(id: string): Promise<ApprovalActionOutcome>;
   approvePermanent(id: string): Promise<ApprovalActionOutcome>;
   approveHost(id: string): Promise<ApprovalActionOutcome>;
-  approveForChildren(id: string): Promise<ApprovalActionOutcome>;
   denyForever(id: string): Promise<ApprovalActionOutcome>;
   dismiss(id: string): Promise<ApprovalActionOutcome>;
   dismissMany(ids: readonly string[]): Promise<ApprovalDismissManyOutcome>;

@@ -45,4 +45,3 @@ export const agentSetupSchema = z.object({
 
 export type AgentSetup = z.infer<typeof agentSetupSchema>;
 export type AgentSetupSeed = z.infer<typeof agentSetupSeedSchema>;
-export type AgentSetupResources = z.infer<typeof agentSetupResourcesSchema>;

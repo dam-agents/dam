@@ -59,23 +59,18 @@ export function freeConnectionName(
   }
 }
 
-export function nonParentNames(
-  connections: readonly ConnectionView[],
-): Set<string> {
-  return new Set(connections.filter((c) => !c.isParent).map((c) => c.name));
-}
-
 export function scopeFlagsHint(kind: ScopeKind): string {
   return kind === "github-app"
     ? "--repositories <names> --permissions <pairs>"
     : "--account <login> --repositories <names> --permissions <pairs>";
 }
 
-export function connectFromHint(
-  parent: Pick<ConnectionView, "id" | "authKind">,
+/* UNIT_BOUNDARY_DESCRIPTION: the two commands that give an Agent a GitHub sign-in or App installation: with a scope on its grant, or with everything the account reaches. */
+export function grantHint(
+  account: Pick<ConnectionView, "id" | "authKind">,
 ): string {
   return (
-    `  dam connection connect --from ${parent.id} ${scopeFlagsHint(parentKindOf(parent))}\n` +
-    `  dam connection connect --from ${parent.id} --full-access   # everything it reaches\n`
+    `  dam connection scope ${account.id} --agent <agent> ${scopeFlagsHint(parentKindOf(account))}\n` +
+    `  dam connection grant <agent> --connection ${account.id}   # everything it reaches\n`
   );
 }

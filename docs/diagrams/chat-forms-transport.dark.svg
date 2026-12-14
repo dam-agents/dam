@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 555 471" width="555" height="471" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">A chat form travels inside the conversation</title><desc id="d">The web chat sends a prompt with the renderer capabilities to the agent-runtime, which passes it to the harness. The harness replies with an A2UI block. When the block fails the platform's check, the runtime asks the harness to send the whole reply again, and after two failed fixes it asks for plain text. The runtime streams the reply to the chat, which renders the surface. The user's answer goes back in the next prompt as a renderer message with the form's data model.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="555" height="471" rx="14" fill="#0d0d0d"/>
+<path d="M110.51 82 V463" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M285.15 82 V463" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M472.5 82 V463" stroke="#484843" stroke-dasharray="3 4"/>
+<rect x="34" y="24" width="153.01" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="50" y="49" font-size="14.5" font-weight="600" fill="#f0efec">Web chat</text>
+<text x="50" y="68" font-size="12" fill="#b5b4aa">Renders the surface</text>
+<rect x="215.01" y="24" width="140.27" height="58" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
+<text x="231.01" y="49" font-size="14.5" font-weight="600" fill="#f0efec">agent-runtime</text>
+<text x="231.01" y="68" font-size="12" fill="#b5b4aa">Checks the reply</text>
+<rect x="424.46" y="24" width="96.08" height="58" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
+<text x="440.46" y="51" font-size="14.5" font-weight="600" fill="#f0efec">Harness</text>
+<rect x="24" y="204" width="506.54" height="119" rx="8" fill="none" stroke="#5d5c56"/>
+<text x="36" y="222" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">THE BLOCK FAILS THE CHECK</text>
+<path d="M110.51 122 H284.15" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="197.83" y="114" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">prompt + capabilities</text>
+<path d="M285.15 156 H471.5" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="378.83" y="148" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">prompt</text>
+<path d="M472.5 190 H286.15" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<text x="378.83" y="182" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">reply with an A2UI block</text>
+<path d="M285.15 254 H471.5" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="378.83" y="246" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">fix prompt</text>
+<text x="378.83" y="269" font-size="11" text-anchor="middle" fill="#b5b4aa">after two fixes: plain text</text>
+<path d="M472.5 303 H286.15" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<text x="378.83" y="295" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">the whole reply again</text>
+<path d="M285.15 357 H111.51" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<text x="197.83" y="349" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">reply</text>
+<rect x="29.04" y="371" width="162.93" height="31" rx="6" fill="#1a1a19" stroke="#484843"/>
+<text x="110.51" y="390" font-size="12" text-anchor="middle" fill="#f0efec">the user fills the form in</text>
+<path d="M110.51 434 H284.15" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="197.83" y="426" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">next prompt</text>
+<text x="197.83" y="449" font-size="11" text-anchor="middle" fill="#b5b4aa">action + data model</text>
+</svg>

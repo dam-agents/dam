@@ -18,12 +18,12 @@ const (
 	// Agent gen 6: backend added to AgentSpec — discriminated union selecting
 	// the isolation substrate (container | vm); vm runs the agent as a
 	// microVM on its owner's VM runner instead of in the agent StatefulSet.
-	// Agent gen 7: telemetryAttributionId added to AgentSpec — the trusted
-	// telemetry attribution override the gateway stamps for Invocation targets
-	// so their spend credits the root Driver (#3041).
+	// Agent gen 7: telemetryAttributionId added to AgentSpec — an agent id the
+	// gateway stamped as the trusted telemetry attribution in place of the
+	// agent's own (#3041); no longer read.
 	// Agent gen 8: agentPodRestarts + agentPodRestartReason added to
 	// AgentStatus — the crash signal that outlives a recovered pod, read by
-	// the api-server's invocation liveness sweep instead of pod reads (#3318).
+	// the api-server instead of pod reads (#3318).
 	// Agent gen 9: storageClass added to AgentSpec — a per-agent pin for the
 	// class its workspace volumes provision on and the destination its
 	// storage migration targets; empty inherits the install-wide class.
@@ -58,7 +58,10 @@ const (
 	// Agent gen 22: webSearchControl added to AgentSpec — the agent's gateway
 	// reads model-provider request bodies so a web search can be held for
 	// approval (#4311); an older CRD would prune it.
-	AgentSchemaGeneration = 22
+	// Agent gen 23: derivedCredentials added to AgentSpec — the derived
+	// credential of a connection that a scoped grant uses in place of the
+	// connection's own (#6892); an older CRD would prune it.
+	AgentSchemaGeneration = 23
 	// UserBudget gen 1: per-user concurrent-compute ceiling (#1900).
 	// Ceilings must be positive quantities; owner must be name-constructible
 	// (DNS-1123, ≤246 chars) so `budget-<owner>` is a legal object name.

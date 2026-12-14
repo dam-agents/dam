@@ -1,17 +1,19 @@
-import { avatarCharacter } from "api-server-api/avatar/svg";
+import { avatarCharacter, isAvatarCharacter } from "api-server-api/avatar/svg";
+import type { RefuseUndecidable } from "../../../core/escalation.js";
 import {
   DEFAULT_TEMPLATE_ID,
   RETIRED_TEMPLATE_HARNESS,
 } from "../../templates/index.js";
 import {
+  harnessFamilySchema,
   isProtectedAgentEnvName,
+  platformOwnScope,
   type Agent,
   type AgentDefaultProvider,
   type AgentStart,
   type AgentsService,
   type AgentWithAccess,
   type AgentCreateInput,
-  type ChildInheritance,
   type EgressPreset,
   type AgentUpdateInput,
   type EnvVar,
@@ -35,7 +37,15 @@ import {
   type TemplateUpdate,
   type UpgradeAgentError,
   type SessionChoiceSlots,
+  type GrantScope,
+  type AgentAccess,
+  type Authenticated,
+  ALL_PERMISSIONS,
+  authorize,
   ChannelType,
+  signedInEmailOf,
+  isSlackDirectMessageId,
+  rolesOn,
 } from "api-server-api";
 import { TRPCError } from "@trpc/server";
 import { match } from "ts-pattern";
@@ -43,8 +53,18 @@ import type { AgentsRepository } from "../infrastructure/agents-repository.js";
 import type { AgentEnvRepository } from "../infrastructure/agent-env-repository.js";
 import type { AgentServiceStatusClient } from "../infrastructure/agent-service-status-client.js";
 import type { AgentEditorsRepository } from "../infrastructure/agent-editors-repository.js";
-import { accessTo, namesOwner } from "../domain/agent-access.js";
-import { permissionsOf } from "../domain/agent-permissions.js";
+import type { AgentParentsRepository } from "../infrastructure/agent-parents-repository.js";
+import { namesOwner } from "../domain/agent-access.js";
+import {
+  agentResource,
+  holderOf,
+  type ParentFacts,
+} from "../domain/agent-resource.js";
+import { parentFactsReader, type ActingAsOwner } from "./parent-facts.js";
+import {
+  providerForSubAgent,
+  type HeldProvider,
+} from "../domain/sub-agent-provider.js";
 import { minutesToDuration } from "../../../duration.js";
 import { getLogger } from "../../../core/logger.js";
 import {
@@ -60,8 +80,7 @@ import {
 import {
   ANN_AGENT_KIND,
   ANN_KB_SHARE_ROOTS,
-  ANN_LIFETIME_MS,
-  ANN_SWEEPABLE,
+  ANN_RESTRICTED,
   ANN_STARTER_KIT,
   ANN_STARTER_KIT_DEFAULT_MODEL,
   ANN_STARTER_KIT_SEED,
@@ -90,8 +109,8 @@ import {
 } from "../domain/agent-instructions.js";
 import type { ReadTemplateSpec } from "../../templates/index.js";
 import { ok, err, type Result } from "../../../core/result.js";
-import { runtimeFeaturesOf, type RuntimeFeatures } from "agent-runtime-api";
-import type { UnitOfWork, Tx } from "../../../core/unit-of-work.js";
+import type { DbTx } from "db";
+import type { UnitOfWork } from "../../../core/unit-of-work.js";
 import { emit, EventType } from "../../../events.js";
 import { securityLog } from "../../../core/security-log.js";
 
@@ -100,7 +119,6 @@ export interface ContributionsStatus {
   failures: DriverFailure[];
   preparingWorkspace: boolean;
   workspaceFailures: WorkspaceFailure[];
-  features: RuntimeFeatures;
   unsupportedKinds: ContributionKind[];
 }
 
@@ -380,8 +398,19 @@ export interface SlackBindingPort {
     slackUserId: string;
     keycloakSub: string;
     channelTitle?: string;
+    onboard?: boolean;
+    /* UNIT_BOUNDARY_DESCRIPTION: when this authorization was minted, so a bind can
+     * tell the press it undoes from a newer one. */
+    createdAt: number;
   } | null>;
   consumeFlow(flowId: string): Promise<void>;
+  isAssistant(agentId: string): Promise<boolean>;
+  ownsSlackAccount(
+    keycloakSub: string,
+    teamId: string,
+    slackUserId: string,
+  ): Promise<boolean>;
+  welcome(agentId: string, teamId: string, dmChannelId: string): Promise<void>;
   postMessage(
     agentId: string,
     slackChannelId: string,
@@ -404,9 +433,12 @@ function slackConnectNotice(notice: {
   connectedBy: string;
   conversationDefault: ConversationDefault;
   brand: { name: string; short: string };
+  postOnly?: boolean;
 }): string {
   const { agentName, brand, conversationDefault } = notice;
   const name = `**${agentName}**`;
+  if (notice.postOnly)
+    return `${name}, owned by <@${notice.connectedBy}>, can now post here. It only posts: it does not read this conversation, and messages here do not reach it.`;
   if (notice.slackChannelId.startsWith("D"))
     return conversationDefault.isDefault
       ? `This DM is now connected to ${name}. Message it here, no mention needed.`
@@ -423,6 +455,76 @@ function slackConnectNotice(notice: {
   ].join("\n\n");
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: what a conversation is told when a connected
+ * Agent turns post-only or back. The people there were told one thing when it
+ * was connected, and the change makes that untrue: they can no longer talk to
+ * it, or they now can. When the Agent held the conversation's default, the
+ * notice also says who answers a plain mention now. */
+function slackModeChangeNotice(notice: {
+  agentName: string;
+  postOnly: boolean;
+  gaveUpDefault: boolean;
+  conversationDefault: ConversationDefault;
+  brand: { name: string; short: string };
+}): string {
+  const { agentName, brand, conversationDefault } = notice;
+  const name = `**${agentName}**`;
+  if (!notice.postOnly)
+    return [
+      `${name} can now be talked to here. Everyone here can use it.`,
+      conversationDefault.isDefault
+        ? `Send \`@${brand.name}\` to talk to it.`
+        : `Send \`@${brand.name} ${agentName}\` to talk to it.`,
+    ].join("\n\n");
+  const onlyPosts = `${name} now only posts here. It does not read this conversation, and messages here do not reach it.`;
+  if (!notice.gaveUpDefault) return onlyPosts;
+  const takenBy = conversationDefault.isDefault
+    ? null
+    : conversationDefault.defaultName;
+  return [
+    onlyPosts,
+    takenBy
+      ? `It was the default agent here. \`@${brand.name}\` with no name now goes to ${takenBy}.`
+      : `It was the default agent here, so \`@${brand.name}\` with no name now reaches no one until an agent's owner runs \`/${brand.short} default <agent>\`.`,
+  ].join("\n\n");
+}
+
+async function announceSlackModeChange(
+  binding: SlackBindingPort,
+  actor: string | null,
+  change: {
+    agentId: string;
+    agentName: string;
+    slackChannelId: string;
+    postOnly: boolean;
+    gaveUpDefault: boolean;
+    conversationDefault: ConversationDefault;
+  },
+): Promise<void> {
+  let failure: string;
+  try {
+    const post = await binding.postMessage(
+      change.agentId,
+      change.slackChannelId,
+      slackModeChangeNotice({ ...change, brand: binding.brand }),
+    );
+    if (!("error" in post)) return;
+    failure = post.error;
+  } catch (e) {
+    failure = e instanceof Error ? e.message : String(e);
+  }
+  securityLog("warn", "channel.mode_change.notify_failed", {
+    category: "channel",
+    actor,
+    actorKind: "user",
+    surface: "slack",
+    agentId: change.agentId,
+    result: "failure",
+    reason: failure,
+    detail: { slackChannelId: change.slackChannelId },
+  });
+}
+
 async function announceSlackConnect(
   binding: SlackBindingPort,
   actor: string | null,
@@ -431,6 +533,7 @@ async function announceSlackConnect(
     agentName: string;
     slackChannelId: string;
     connectedBy: string;
+    postOnly?: boolean;
   },
   readDefault: ConversationDefaultReader,
 ): Promise<void> {
@@ -477,13 +580,17 @@ export function executeSlackBind(deps: {
     agentId: string,
     slackChannelId: string,
     teamId: string,
+    postOnly: boolean,
+    dm?: { slackUserId: string; mintedAt: number },
   ) => Promise<SlackConnectResult>;
   binding: SlackBindingPort;
 }) {
   return async (
     agentId: string,
     flowId: string,
+    modes?: Pick<SlackBindingModes, "postOnly">,
   ): Promise<BindSlackChannelResult> => {
+    const postOnly = modes?.postOnly === true;
     const flow = await deps.binding.peekFlow(flowId);
     if (!flow) return err({ type: "FlowInvalid" as const });
 
@@ -510,6 +617,14 @@ export function executeSlackBind(deps: {
       agentId,
       flow.slackChannelId,
       flow.teamId,
+      postOnly,
+      /* UNIT_BOUNDARY_DESCRIPTION: the only bind that can undo a press — a "Get
+       * started" completed into the person's own DM — names them and the moment
+       * that flow was minted, so the bind's own transaction clears the mark the
+       * press left without touching a newer one. */
+      flow.onboard === true && isSlackDirectMessageId(flow.slackChannelId)
+        ? { slackUserId: flow.slackUserId, mintedAt: flow.createdAt }
+        : undefined,
     );
     if (!connected.ok) {
       switch (connected.error.type) {
@@ -540,20 +655,46 @@ export function executeSlackBind(deps: {
       detail: {
         slackChannelId: flow.slackChannelId,
         slackUserId: flow.slackUserId,
+        postOnly,
       },
     });
 
-    await announceSlackConnect(
-      deps.binding,
-      deps.owner ?? null,
-      {
-        agentId,
-        agentName: agent.name,
-        slackChannelId: flow.slackChannelId,
-        connectedBy: flow.slackUserId,
-      },
-      deps.readDefault,
-    );
+    /* UNIT_BOUNDARY_DESCRIPTION: a DM's "Get started" that connected the
+     * person's assistant ends in its greeting rather than the connect notice;
+     * another Agent picked on the same link gets the ordinary notice. The
+     * greeting is best effort: the binding stands either way. */
+    if (
+      flow.onboard &&
+      isSlackDirectMessageId(flow.slackChannelId) &&
+      (await deps.binding.isAssistant(agentId))
+    )
+      await deps.binding
+        .welcome(agentId, flow.teamId, flow.slackChannelId)
+        .catch((e: unknown) =>
+          securityLog("warn", "channel.chat_bound.notify_failed", {
+            category: "channel",
+            actor: deps.owner ?? null,
+            actorKind: "user",
+            surface: "slack",
+            agentId,
+            result: "failure",
+            reason: e instanceof Error ? e.message : String(e),
+            detail: { slackChannelId: flow.slackChannelId },
+          }),
+        );
+    else
+      await announceSlackConnect(
+        deps.binding,
+        deps.owner ?? null,
+        {
+          agentId,
+          agentName: agent.name,
+          slackChannelId: flow.slackChannelId,
+          connectedBy: flow.slackUserId,
+          postOnly,
+        },
+        deps.readDefault,
+      );
 
     return ok({
       slackChannelId: flow.slackChannelId,
@@ -633,12 +774,12 @@ export interface StorageGatePort {
 
 export function createAgentsService(deps: {
   repo: AgentsRepository;
+  /* UNIT_BOUNDARY_DESCRIPTION: the one check of a write only the owner makes; it refuses an Agent, and a person's API key on a sub-agent. */
+  refuseUndecidable: RefuseUndecidable;
   agentEnvRepo: AgentEnvRepository;
   agentIdleTimeoutMinutes: number;
   owner: string | undefined;
   actor: string | undefined;
-  /** UNIT_BOUNDARY_DESCRIPTION: who the actor is for the security log: a person, or the platform's own sweep acting for the owner, so a delete the platform made never reads as one the owner made. */
-  actorKind?: "user" | "system";
   readTemplateSpec: ReadTemplateSpec;
   lastHelloAt?: (agentId: string) => Promise<Date | null>;
   presetSeeder?: PresetSeeder;
@@ -661,19 +802,10 @@ export function createAgentsService(deps: {
     connectionId: string;
     bind: (agentId: string) => Promise<string | null>;
   } | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: where a child Agent's inheritance from the Agent that launched it is recorded at create, before its grants are applied, so a change of the parent's grants made meanwhile already reaches it. */
-  inheritance?: {
-    record(agentId: string, inheritance: ChildInheritance): Promise<void>;
-  };
-  /* UNIT_BOUNDARY_DESCRIPTION: the rules a child whose egress is its own starts with, written once it exists. */
-  childEgress?: {
-    seed(agentId: string, inheritance: ChildInheritance): Promise<void>;
-  };
   grantProvisioner?: {
     resolveSpecGrants(sel: {
       connectionIds: string[];
       providerConnectionId?: string;
-      platform?: boolean;
     }): Promise<{ grantedConnectionIds: string[] }>;
     defaultProviders(
       connectionIds: string[],
@@ -686,15 +818,52 @@ export function createAgentsService(deps: {
       ids: string[];
       source: Exclude<AgentDefaultProvider["source"], "profile">;
     }>;
+    /* UNIT_BOUNDARY_DESCRIPTION: writes a new Agent's first grants, with their checks and their credentials, before the Agent is written under the id the create made; answers the Connections granted and their derived credentials for the Agent's first spec. */
+    grantBeforeCreate(
+      agentId: string,
+      sel: {
+        connectionIds: string[];
+        scopes?: ReadonlyMap<string, GrantScope>;
+        asOwner?: ReadonlySet<string>;
+      },
+    ): Promise<{
+      grantedConnectionIds: string[];
+      derivedCredentials: { connectionId: string; key: string }[];
+    }>;
+    /* UNIT_BOUNDARY_DESCRIPTION: takes back what grantBeforeCreate wrote, for a create that did not write its Agent. */
+    ungrantBeforeCreate(agentId: string): Promise<void>;
+    /* UNIT_BOUNDARY_DESCRIPTION: sets the new Agent's Connections again once it exists: the grants are written already, so this projects them onto the Agent, its egress rules and its runtime. */
     applyAfterCreate(
       agentId: string,
-      sel: { connectionIds: string[]; platform?: boolean },
+      sel: {
+        connectionIds: string[];
+        scopes?: ReadonlyMap<string, GrantScope>;
+        asOwner?: ReadonlySet<string>;
+      },
     ): Promise<void>;
+    /* UNIT_BOUNDARY_DESCRIPTION: the scopes a child of the launching Agent carries on its grants of these Connections: the launcher's own scopes, and the child's own scope on the DAM Connection whichever way the launcher holds it, so a launcher that acts as its owner never passes that on. */
+    inherited(
+      parentAgentId: string,
+      connectionIds: readonly string[],
+    ): Promise<Map<string, GrantScope>>;
+    /* UNIT_BOUNDARY_DESCRIPTION: the owner's platform Connection, made if the owner has none yet, which every new Agent holds as itself; null on an install without one, or when it could not be made. */
+    platformConnection(): Promise<string | null>;
+    /* UNIT_BOUNDARY_DESCRIPTION: which of these Connections are GitHub sign-ins or installations: an Agent's grant of one always names a token made for that grant, never the account's own credential. */
+    accounts(connectionIds: readonly string[]): Promise<string[]>;
     /* UNIT_BOUNDARY_DESCRIPTION: the harnesses of the catalog each of the given model-provider Connections runs, in catalog order; a Connection that is no provider is absent. */
     providerHarnesses(
       connectionIds: readonly string[],
     ): Promise<Map<string, string[]>>;
+    /* UNIT_BOUNDARY_DESCRIPTION: what an Agent holds: every Connection granted to it, and the model providers among them. A new sub-agent starts with one of these providers and nothing its parent does not hold. */
+    heldBy(agentId: string): Promise<{
+      connectionIds: string[];
+      providers: HeldProvider[];
+    }>;
   };
+  /* UNIT_BOUNDARY_DESCRIPTION: gives a new Agent its Environments rule and key before it is written, so its gateway is built with the key's Secret; the Agent's created event issues them again, which changes nothing once they exist. Absent on an install without Environments. */
+  agentAccess?: { issue(agentId: string, ownerSub: string): Promise<void> };
+  /* UNIT_BOUNDARY_DESCRIPTION: copies one Agent's own tool approval onto another of the same owner, for a new sub-agent, which starts on its parent's. */
+  copyToolApproval?: (fromAgentId: string, toAgentId: string) => Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: the chat default a create sets before the new Agent's first hello: the model it picks on a provider for a harness (null while that provider has not listed one), the check of a pair the create names against the Connections it grants, and the save. */
   startPair?: {
     pick(harness: string, connectionId: string): Promise<string | null>;
@@ -718,20 +887,37 @@ export function createAgentsService(deps: {
     agentId: string,
     slackChannelId: string,
   ) => Promise<boolean>;
-  deleteChannelsByAgentIds: (agentIds: string[]) => Promise<void>;
+  forgetSlackThreads: (
+    agentId: string,
+    slackChannelId: string,
+    teamId: string,
+  ) => Promise<number>;
+  forgetAllSlackThreads: (agentId: string) => Promise<void>;
   unitOfWork: UnitOfWork;
+  /* UNIT_BOUNDARY_DESCRIPTION: the write a completed Get started bind makes on
+   * the Disconnect state, inside its own transaction: it deletes the mark a press
+   * left before the flow was minted. It is a no-op with no mark, so it changes
+   * nothing for a person who never pressed the button. */
+  clearDmOptOut: (
+    tx: DbTx,
+    input: { teamId: string; slackUserId: string; mintedAt: number },
+  ) => Promise<void>;
   channelsTxRepo: {
     upsertChannel: (
-      tx: Tx,
+      tx: DbTx,
       agentId: string,
       channel: ChannelConfig,
     ) => Promise<void>;
-    listByAgent: (tx: Tx, agentId: string) => Promise<ChannelConfig[]>;
+    listByAgent: (tx: DbTx, agentId: string) => Promise<ChannelConfig[]>;
     claimDefaultIfVacant: (
-      tx: Tx,
+      tx: DbTx,
       agentId: string,
       slackChannelId: string,
     ) => Promise<boolean>;
+    handDefaultToFirstReachable?: (
+      tx: DbTx,
+      slackChannelId: string,
+    ) => Promise<string | null>;
   };
   resolveSlackWorkspace: (
     slackChannelId: string,
@@ -754,6 +940,7 @@ export function createAgentsService(deps: {
       ambient: boolean;
       history: boolean;
       isDefault: boolean;
+      postOnly: boolean;
     }[]
   >;
   telegramBinding?: TelegramBindingPort;
@@ -767,9 +954,18 @@ export function createAgentsService(deps: {
     slackChannelIds: string[],
   ) => Promise<Map<string, SlackLoopGuardDrops>>;
   editors: AgentEditorsRepository;
-  editorEmail: string | null;
+  actingAsOwner: ActingAsOwner;
+  /* UNIT_BOUNDARY_DESCRIPTION: an Agent's grant lock, `agent:connections:<agentId>`: every write of the Agent's grants holds it, so a change of its Editor List under it is checked against the grants as they stand. */
+  grantLock: <T>(agentId: string, fn: () => Promise<T>) => Promise<T>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of every sub-agent, and the most sub-agents one Agent may hold on this install. */
+  parents: AgentParentsRepository;
+  subAgentsMax: number;
+  /* UNIT_BOUNDARY_DESCRIPTION: who the access of each Agent is shown for: the request's caller, or null for the platform's own work, which shows nobody's. */
+  viewer: Authenticated | null;
   resolveUserEmail: (sub: string) => Promise<string | null>;
 }): AgentsService {
+  const editorEmail =
+    deps.viewer === null ? null : signedInEmailOf(deps.viewer);
   // UNIT_BOUNDARY_DESCRIPTION: every key of the Secret a secretRef names becomes the agent's environment, and the name alone reaches any Secret in the agent namespace, so a secretRef is accepted only for a Secret its agent's owner holds. An empty one clears the field and needs no check. The refusal reads the same whether the Secret is missing or belongs to someone else, so it cannot be used to learn which Secrets exist.
   async function assertOwnSecretRef(
     secretRef: string | undefined,
@@ -925,7 +1121,6 @@ export function createAgentsService(deps: {
         failures: [],
         preparingWorkspace: false,
         workspaceFailures: [],
-        features: runtimeFeaturesOf(null),
         unsupportedKinds: [],
       };
     }
@@ -1047,7 +1242,6 @@ export function createAgentsService(deps: {
       deps.agentIdleTimeoutMinutes,
       status.preparingWorkspace,
       templateUpdate,
-      status.features,
       status.unsupportedKinds,
       status.workspaceFailures,
       checklists.get(infra.id),
@@ -1066,6 +1260,15 @@ export function createAgentsService(deps: {
       detail: { surface },
     });
     return false;
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: who a disable names: "owner" when the Agent's owner acts, otherwise the Agent Editor's email. An email that cannot be read leaves the disable unnamed rather than refusing it. */
+  async function disabledByOf(
+    owner: string | undefined,
+  ): Promise<string | null> {
+    const actor = deps.actor ?? deps.owner;
+    if (!actor || actor === owner) return "owner";
+    return deps.resolveUserEmail(actor).catch(() => null);
   }
 
   async function namedAgent(
@@ -1141,6 +1344,10 @@ export function createAgentsService(deps: {
     modes: SlackBindingModes,
     knownWorkspace?: string,
     customEmoji?: string[] | null,
+    /* UNIT_BOUNDARY_DESCRIPTION: the press a completed Get started undoes, given
+     * only by that bind: the mark it names is deleted in this same transaction,
+     * once the binding stands, so the two can never disagree. */
+    dmOptOut?: { slackUserId: string; mintedAt: number },
   ): Promise<SlackConnectResult> => {
     const infra = await deps.repo.get(id, deps.owner);
     if (!infra) return err({ type: "AgentNotFound" });
@@ -1157,8 +1364,13 @@ export function createAgentsService(deps: {
     if (workspace.kind !== "resolved")
       return err(unresolvedWorkspace(workspace));
 
-    const requestedAmbient = modes.ambient ?? existing?.ambient ?? false;
-    const requestedHistory = modes.history ?? existing?.history ?? false;
+    const requestedPostOnly = modes.postOnly ?? existing?.postOnly ?? false;
+    const requestedAmbient =
+      !requestedPostOnly && (modes.ambient ?? existing?.ambient ?? false);
+    const requestedHistory =
+      !requestedPostOnly && (modes.history ?? existing?.history ?? false);
+    const becomesReachable =
+      !requestedPostOnly && (!existing || existing.postOnly);
 
     const txResult = await deps.unitOfWork(async (tx) => {
       try {
@@ -1168,26 +1380,56 @@ export function createAgentsService(deps: {
           ...(workspace.teamId ? { teamId: workspace.teamId } : {}),
           ...(requestedAmbient ? { ambient: true } : {}),
           ...(requestedHistory ? { history: true } : {}),
+          ...(requestedPostOnly ? { postOnly: true } : {}),
           ...(customEmoji !== undefined ? { customEmoji } : {}),
         });
+        /* UNIT_BOUNDARY_DESCRIPTION: only the owner's own assistant answers the DM
+         * the press closed, so only its bind undoes that press; a picker choice of
+         * another Agent binds as it always did and clears nothing. A lookup that
+         * fails is not an assistant, which is what main's greeting does with the
+         * same answer. */
+        if (
+          dmOptOut !== undefined &&
+          workspace.teamId !== undefined &&
+          (await deps.slackBinding?.isAssistant(id).catch(() => false)) === true
+        )
+          await deps.clearDmOptOut(tx, {
+            teamId: workspace.teamId,
+            ...dmOptOut,
+          });
       } catch (e) {
         if (isSlackChannelUniqueViolation(e)) {
           return err({ type: "ChannelAlreadyBound" as const });
         }
         throw e;
       }
-      const claimedDefault = existing
-        ? false
-        : await deps.channelsTxRepo.claimDefaultIfVacant(
-            tx,
-            id,
-            slackChannelId,
-          );
+      const claimedDefault = becomesReachable
+        ? await deps.channelsTxRepo.claimDefaultIfVacant(tx, id, slackChannelId)
+        : false;
+      const defaultTakenBy =
+        requestedPostOnly && existing?.isDefault
+          ? ((await deps.channelsTxRepo.handDefaultToFirstReachable?.(
+              tx,
+              slackChannelId,
+            )) ?? null)
+          : null;
       const channels = await deps.channelsTxRepo.listByAgent(tx, id);
-      return ok({ channels, claimedDefault });
+      return ok({ channels, claimedDefault, defaultTakenBy });
     });
 
     if (!txResult.ok) return txResult;
+
+    if (txResult.value.defaultTakenBy) {
+      securityLog("info", "channel.default_changed", {
+        category: "authz-list",
+        actor: deps.actor ?? null,
+        actorKind: "user",
+        surface: "slack",
+        agentId: txResult.value.defaultTakenBy,
+        result: "success",
+        detail: { slackChannelId, basis: "holder-turned-post-only" },
+      });
+    }
 
     if (txResult.value.claimedDefault) {
       securityLog("info", "channel.default_changed", {
@@ -1234,6 +1476,28 @@ export function createAgentsService(deps: {
       });
     }
 
+    const wasPostOnly = existing?.postOnly === true;
+    if (wasPostOnly !== requestedPostOnly) {
+      securityLog("info", "channel.post_only_toggled", {
+        category: "authz-list",
+        actor: deps.actor ?? null,
+        actorKind: "user",
+        surface: "slack",
+        agentId: id,
+        result: "success",
+        detail: { slackChannelId, postOnly: requestedPostOnly },
+      });
+    }
+    if (existing && wasPostOnly !== requestedPostOnly && deps.slackBinding)
+      void announceSlackModeChange(deps.slackBinding, deps.actor ?? null, {
+        agentId: id,
+        agentName: infra.name,
+        slackChannelId,
+        postOnly: requestedPostOnly,
+        gaveUpDefault: requestedPostOnly && existing.isDefault,
+        conversationDefault: await readConversationDefault(id, slackChannelId),
+      });
+
     const boundChannels = txResult.value.channels;
     const [status, channelLabels, templateUpdate] = await Promise.all([
       safeStatus(id),
@@ -1248,7 +1512,6 @@ export function createAgentsService(deps: {
         deps.agentIdleTimeoutMinutes,
         status.preparingWorkspace,
         templateUpdate,
-        status.features,
         status.unsupportedKinds,
         status.workspaceFailures,
         (await deps.onboardingChecklists.readMany([id])).get(id),
@@ -1263,19 +1526,6 @@ export function createAgentsService(deps: {
     ]);
 
     const infraIds = new Set(infraAgents.map((a) => a.id));
-    const orphans = [...channelMap.keys()].filter((id) => !infraIds.has(id));
-    if (orphans.length > 0) {
-      securityLog("warn", "agent.channels.orphan_purge", {
-        category: "authz-list",
-        actor: deps.actor ?? null,
-        actorKind: "user",
-        detail: { agentIds: orphans },
-      });
-      await deps.deleteChannelsByAgentIds(orphans);
-      for (const id of orphans) {
-        channelMap.delete(id);
-      }
-    }
 
     const [failuresMap, envMap, channelLabels, checklistMap] =
       await Promise.all([
@@ -1283,7 +1533,7 @@ export function createAgentsService(deps: {
           .statusMany([...infraIds])
           .catch(() => new Map<string, ContributionsStatus>()),
         deps.agentEnvRepo.listMany([...infraIds]),
-        slackChannelNotes([...channelMap.values()]),
+        slackChannelNotes(infraAgents.map((a) => channelMap.get(a.id) ?? [])),
         deps.onboardingChecklists.readMany([...infraIds]),
       ]);
 
@@ -1316,7 +1566,6 @@ export function createAgentsService(deps: {
               infra.imageUpdateRefused,
             )
           : undefined,
-        status?.features ?? runtimeFeaturesOf(null),
         status?.unsupportedKinds ?? [],
         status?.workspaceFailures ?? [],
         checklistMap.get(infra.id),
@@ -1324,50 +1573,148 @@ export function createAgentsService(deps: {
     });
   }
 
-  async function editorAccess(infra: InfraAgent, editors: string[]) {
+  /* UNIT_BOUNDARY_DESCRIPTION: what the viewer is shown of their access to one Agent: the role they hold on it and every permission the one access decision allows them for a call that names it. Only a viewer allowed to read the Agent is shown it; an editor also reads who owns it and who else edits it, and an Agent reading itself reads no one's email, since whoever makes it act can use its key. */
+  async function accessOf(
+    infra: { id: string; owner?: string | undefined },
+    sharing: { editors: string[]; actsAsOwner: boolean },
+    parent: ParentFacts | null,
+  ): Promise<AgentAccess | null> {
+    const { editors } = sharing;
+    const resource = agentResource(infra, sharing, parent);
+    if (deps.viewer === null || resource === null) return null;
+    const viewer = deps.viewer;
+    if (!authorize(viewer, "agents:read", resource).allowed) return null;
+    /* UNIT_BOUNDARY_DESCRIPTION: `agents:manage` about an Agent is decided on what holds it, so that is where the viewer's answer for it is read; every other permission is read on the Agent. The list then says what the server answers for a call that names this Agent. */
+    const holder = holderOf(resource, parent);
+    const permissions = ALL_PERMISSIONS.filter(
+      (p) =>
+        authorize(viewer, p, p === "agents:manage" ? holder : resource).allowed,
+    );
+    const roles = rolesOn(viewer.principal, resource);
+    if (roles.includes("owner")) return { role: "owner", editors, permissions };
+    if (roles.includes("editor"))
+      return {
+        role: "editor",
+        ownerEmail: await deps
+          .resolveUserEmail(resource.account.owner)
+          .catch(() => null),
+        editors,
+        permissions,
+      };
     return {
-      role: "editor" as const,
-      ownerEmail: infra.owner
-        ? await deps.resolveUserEmail(infra.owner).catch(() => null)
-        : null,
-      editors,
-      permissions: permissionsOf("editor"),
+      role: roles.includes("agent") ? "agent" : "parentAgent",
+      permissions,
     };
   }
 
+  const parentFactsOf = parentFactsReader(deps);
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the parent a viewer is shown for an Agent: the one that counts for the access decision, in the Agent's own account, else none. */
+  function shownParent(
+    infra: { id: string; owner?: string | undefined },
+    parent: ParentFacts | null,
+  ): string | null {
+    return (
+      agentResource(infra, { editors: [], actsAsOwner: false }, parent)
+        ?.parent ?? null
+    );
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: who an Agent is shared with, as stored now: its Editor List, and whether it acts as its owner, which the access decision reads together. */
+  async function sharingOf(
+    id: string,
+  ): Promise<{ editors: string[]; actsAsOwner: boolean }> {
+    const [editors, acting] = await Promise.all([
+      deps.editors.list(id),
+      deps.actingAsOwner([id]),
+    ]);
+    return { editors, actsAsOwner: acting.has(id) };
+  }
+
+  async function withAccess(
+    infra: InfraAgent,
+  ): Promise<AgentWithAccess | null> {
+    const parent = await parentFactsOf(infra);
+    const access = await accessOf(infra, await sharingOf(infra.id), parent);
+    return access === null
+      ? null
+      : {
+          agent: await project(infra),
+          access,
+          parentId: shownParent(infra, parent),
+        };
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agents of other accounts whose Editor List holds the viewer's verified email, and their sub-agents, each shown only when the access decision lets the viewer read it. */
   async function listShared(): Promise<AgentWithAccess[]> {
-    if (deps.editorEmail === null || deps.owner === undefined) return [];
-    const caller = { sub: deps.owner, editorEmail: deps.editorEmail };
+    if (editorEmail === null) return [];
+    const edited = await deps.editors.agentIdsFor(editorEmail);
+    const below = (
+      await Promise.all(edited.map(deps.parents.subAgentsOf))
+    ).flat();
     const shared = await Promise.all(
-      (await deps.editors.agentIdsFor(deps.editorEmail)).map(async (id) => {
+      [...new Set([...edited, ...below])].map(async (id) => {
         const infra = await deps.repo.get(id);
-        if (!infra) return [];
-        const editors = await deps.editors.list(id);
-        if (accessTo(infra.owner, editors, caller) !== "editor") return [];
-        const [agent, access] = await Promise.all([
-          project(infra),
-          editorAccess(infra, editors),
-        ]);
-        return [{ agent, access }];
+        if (!infra || infra.owner === deps.owner) return [];
+        const listed = await withAccess(infra);
+        return listed === null ? [] : [listed];
       }),
     );
     return shared.flat();
   }
 
-  return {
+  /* UNIT_BOUNDARY_DESCRIPTION: deleting an Agent deletes its sub-agents first, each through this same delete, so everything of theirs goes too. Only a sub-agent in the parent's own account is deleted: a row that names a parent in another account deletes nothing. A sub-agent that fails to go keeps its parent, so the delete can be asked again. */
+  async function deleteSubAgentsOf(id: string): Promise<void> {
+    const subAgents = await deps.parents.subAgentsOf(id);
+    if (subAgents.length === 0) return;
+    const parent = await deps.repo.get(id, deps.owner);
+    if (!parent?.owner) return;
+    for (const subAgentId of subAgents)
+      if (await deps.repo.get(subAgentId, parent.owner))
+        await service.delete(subAgentId);
+  }
+
+  const service: AgentsService = {
     list: listOwned,
 
     async listWithAccess(scope) {
       const owned = await listOwned();
-      const editors = await deps.editors.listMany(owned.map((a) => a.id));
-      const mine = owned.map((agent) => ({
-        agent,
-        access: {
-          role: "owner" as const,
-          editors: editors.get(agent.id) ?? [],
-          permissions: permissionsOf("owner"),
-        },
-      }));
+      const ids = owned.map((a) => a.id);
+      const [editors, parents, acting] = await Promise.all([
+        deps.editors.listMany(ids),
+        deps.parents.parentsOf(ids),
+        deps.actingAsOwner(ids),
+      ]);
+      /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent and its parent are in one account, so the parent of a listed Agent is in this same list, or it does not count. */
+      const listed = new Set(ids);
+      const mine = (
+        await Promise.all(
+          owned.map(async (agent) => {
+            const infra = { id: agent.id, owner: deps.owner };
+            const parentId = parents.get(agent.id);
+            const parent =
+              parentId !== undefined && listed.has(parentId)
+                ? {
+                    id: parentId,
+                    owner: deps.owner,
+                    editors: editors.get(parentId) ?? [],
+                    actsAsOwner: acting.has(parentId),
+                  }
+                : null;
+            const access = await accessOf(
+              infra,
+              {
+                editors: editors.get(agent.id) ?? [],
+                actsAsOwner: acting.has(agent.id),
+              },
+              parent,
+            );
+            return access === null
+              ? []
+              : [{ agent, access, parentId: shownParent(infra, parent) }];
+          }),
+        )
+      ).flat();
       return match(scope)
         .with("mine", () => mine)
         .with("all", async () => [...mine, ...(await listShared())])
@@ -1377,32 +1724,44 @@ export function createAgentsService(deps: {
     async getWithAccess(id) {
       const infra = await deps.repo.get(id);
       if (!infra) return null;
-      const editors = await deps.editors.list(id);
-      const role =
-        deps.owner === undefined
-          ? "owner"
-          : accessTo(infra.owner, editors, {
-              sub: deps.owner,
-              editorEmail: deps.editorEmail,
-            });
-      if (role === null) return null;
-      const agent = await project(infra);
-      return {
-        agent,
-        access:
-          role === "owner"
-            ? { role, editors, permissions: permissionsOf(role) }
-            : await editorAccess(infra, editors),
-      };
+      return withAccess(infra);
+    },
+
+    async accessToNewAgent(id) {
+      const access = await accessOf(
+        { id, owner: deps.owner },
+        { editors: [], actsAsOwner: false },
+        null,
+      );
+      if (access === null)
+        throw new Error(`the maker of agent ${id} may not read it`);
+      return access;
     },
 
     async setEditors(id, emails) {
       if (!deps.owner || !(await ownsOrDeny(id, "set-editors")))
         return { ok: false, error: { type: "AgentNotFound" } };
       const ownerEmail = await deps.resolveUserEmail(deps.owner);
-      if (namesOwner(emails, [ownerEmail, deps.editorEmail]))
+      if (namesOwner(emails, [ownerEmail, editorEmail]))
         return { ok: false, error: { type: "OwnEmail" } };
-      const change = await deps.editors.replace(id, emails);
+      /* UNIT_BOUNDARY_DESCRIPTION: an Agent that acts as its owner on this install keeps an empty Editor List: a list that names anyone is refused, read and written under the Agent's grant lock, where every grant that makes it act as its owner is checked against its editors. Taking every editor off is always allowed. */
+      const change = await deps.grantLock(id, async () =>
+        emails.length > 0 && (await deps.actingAsOwner([id])).has(id)
+          ? null
+          : deps.editors.replace(id, emails),
+      );
+      if (change === null) {
+        securityLog("warn", "agent.editors_refused", {
+          category: "authz-list",
+          actor: deps.actor ?? null,
+          actorKind: "user",
+          agentId: id,
+          decision: "deny",
+          result: "failure",
+          reason: "agent-acts-as-owner",
+        });
+        return { ok: false, error: { type: "ActsAsOwner" } };
+      }
       securityLog("info", "agent.editors_set", {
         category: "authz-list",
         actor: deps.actor ?? null,
@@ -1426,12 +1785,18 @@ export function createAgentsService(deps: {
       return { ok: true, value: change.editors };
     },
 
+    async removedEditors(id) {
+      if (!deps.owner || !(await ownsOrDeny(id, "removed-editors")))
+        return null;
+      return deps.editors.listRemoved(id);
+    },
+
     async leave(id) {
-      if (deps.editorEmail === null)
+      if (editorEmail === null)
         return { ok: false, error: { type: "NotAnEditor" } };
       const infra = await deps.repo.get(id);
       if (!infra) return { ok: false, error: { type: "AgentNotFound" } };
-      if (!(await deps.editors.remove(id, deps.editorEmail)))
+      if (!(await deps.editors.remove(id, editorEmail)))
         return { ok: false, error: { type: "NotAnEditor" } };
       securityLog("info", "agent.editor_leave", {
         category: "authz-list",
@@ -1444,7 +1809,7 @@ export function createAgentsService(deps: {
         type: EventType.AgentEditorsChanged,
         agentId: id,
         ...(infra.owner ? { ownerSub: infra.owner } : {}),
-        emails: [deps.editorEmail],
+        emails: [editorEmail],
       });
       return { ok: true, value: { name: infra.name } };
     },
@@ -1498,6 +1863,10 @@ export function createAgentsService(deps: {
       const infra = await deps.repo.get(id, deps.owner);
       if (!infra) return null;
       return project(infra);
+    },
+
+    isOwned(id) {
+      return deps.repo.isOwnedBy(id, deps.owner ?? "");
     },
 
     backgroundWork: executeBackgroundWorkRead({
@@ -1591,8 +1960,6 @@ export function createAgentsService(deps: {
         spec.hibernationTimeout = minutesToDuration(
           input.hibernationTimeoutMin,
         );
-      if (input.telemetryAttributionId !== undefined)
-        spec.telemetryAttributionId = input.telemetryAttributionId;
       if (input.environmentOf !== undefined) {
         spec.environmentOf = input.environmentOf;
         delete spec.harness;
@@ -1600,13 +1967,26 @@ export function createAgentsService(deps: {
       if (input.linkFrom !== undefined) spec.linkFrom = input.linkFrom;
       if (input.requireConnectionAddress !== false)
         spec.requireConnectionAddress = true;
-      /* UNIT_BOUNDARY_DESCRIPTION: a child launched by an agent with web search control has its own gateway, so it carries the control too; without it, a sub-agent or an Environment would search where its launcher may not. */
-      const launcher = input.inheritance?.parentAgentId;
+      /* UNIT_BOUNDARY_DESCRIPTION: sub-agents are one level deep, so nothing a sub-agent launches gets a machine: an Environment it would create is refused here, the one place every launch passes, as the table of parents refuses a second level of its own. */
+      const launchedBy = input.linkFrom;
       if (
-        launcher !== undefined &&
-        (await deps.repo.get(launcher))?.spec.webSearchControl === true
+        launchedBy !== undefined &&
+        (await deps.parents.parentOf(launchedBy)) !== null
       )
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "A sub-agent has no sub-agents and makes no App: sub-agents are one level deep.",
+        });
+      /* UNIT_BOUNDARY_DESCRIPTION: a child launched by an agent with web search control has its own gateway, so it carries the control too; without it, a sub-agent or an Environment would search where its launcher may not. The parent of a sub-agent counts as its launcher for this and for the scopes of its grants below, so what the owner restricted on the parent holds on the sub-agent. */
+      const launcher = input.parentAgentId;
+      const launcherAgent =
+        launcher !== undefined ? await deps.repo.get(launcher) : null;
+      if (launcherAgent?.spec.webSearchControl === true)
         spec.webSearchControl = true;
+      /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent or an App of a Restricted Agent is restricted too, so every limit that reads the mark holds on it and it is never a way around one. The mark is inherited from the parent, not chosen: no caller can make the child unrestricted, and no feature of the caller decides it. */
+      const restricted =
+        input.restricted === true || launcherAgent?.restricted === true;
 
       const providerConnectionId = input.providerConnectionId;
       /* UNIT_BOUNDARY_DESCRIPTION: a create that names its provider, or the model it starts on, chose for itself, so the default for new agents decides only where it names that same provider and the create names no model; a sub-agent's inherited provider is the platform's choice, not its caller's, and keeps the rule it had. */
@@ -1651,8 +2031,6 @@ export function createAgentsService(deps: {
           ]),
         ),
         providerConnectionId,
-        /* UNIT_BOUNDARY_DESCRIPTION: a create the platform makes for the person, not one they asked for, so a grant it carries is not held to the flag that offers that Connection to people. */
-        ...(input.platformGrants ? { platform: true as const } : {}),
       };
       if (input.providerConnectionId && !deps.grantProvisioner) {
         throw new TRPCError({
@@ -1660,11 +2038,49 @@ export function createAgentsService(deps: {
           message: "provider validation is unavailable",
         });
       }
-      const hasInitialGrants = grantSel.connectionIds.length > 0;
-      if (deps.grantProvisioner && hasInitialGrants) {
-        const g = await deps.grantProvisioner.resolveSpecGrants(grantSel);
-        if (g.grantedConnectionIds.length)
-          spec.grantedConnectionIds = g.grantedConnectionIds;
+      /* UNIT_BOUNDARY_DESCRIPTION: a new Agent's first grants are written before the Agent, with every check of a grant set and the credential of each one that names its own: one with a scope, whether its launcher holds the Connection with it or the create names it, and every grant of a GitHub sign-in or installation. The Agent's first record then holds every grant and its credential, in its spec and in the grant rows the Postgres store reads, so the gateway is built once and never mounts a Connection's own, wider credential. A launcher's scope wins over one the create names, so a child never gets more than its launcher. */
+      const scopes = new Map<string, GrantScope>();
+      const asOwner = new Set<string>(
+        input.platformAsOwner && launcher === undefined
+          ? grantSel.connectionIds
+          : [],
+      );
+      if (deps.grantProvisioner && grantSel.connectionIds.length > 0) {
+        const granted = new Set(grantSel.connectionIds);
+        for (const [id, scope] of Object.entries(input.connectionScopes ?? {}))
+          if (granted.has(id)) scopes.set(id, scope);
+        if (launcher !== undefined) {
+          const inherited = await deps.grantProvisioner.inherited(
+            launcher,
+            grantSel.connectionIds,
+          );
+          for (const [id, scope] of inherited) scopes.set(id, scope);
+        }
+      }
+      /* UNIT_BOUNDARY_DESCRIPTION: every Agent with a harness holds its owner's platform Connection as itself: a key of its own, which holds what an Agent may do on itself and its sub-agents. A create that names the Connection gets the same, unless the platform's provisioning of the assistant's Agent says otherwise; a create with a launcher never does, so owner access never passes to a child. A sub-agent holds it only when its parent does: its create names it then, and gets none by default. An Environment has no harness to call the platform with. The key can only be issued once the Agent exists, so this grant too is written after the create. */
+      const platform =
+        deps.grantProvisioner && input.environmentOf === undefined
+          ? await deps.grantProvisioner.platformConnection()
+          : null;
+      let platformDefaulted = false;
+      if (
+        platform !== null &&
+        !asOwner.has(platform) &&
+        !scopes.has(platform)
+      ) {
+        if (grantSel.connectionIds.includes(platform)) {
+          scopes.set(platform, platformOwnScope());
+        } else if (input.parentAgentId === undefined) {
+          grantSel.connectionIds.push(platform);
+          scopes.set(platform, platformOwnScope());
+          platformDefaulted = true;
+        }
+      }
+      let resolvedGrants: string[] = [];
+      if (deps.grantProvisioner && grantSel.connectionIds.length > 0) {
+        resolvedGrants = (
+          await deps.grantProvisioner.resolveSpecGrants(grantSel)
+        ).grantedConnectionIds;
       }
       const startHarness =
         typeof spec.harness === "string" ? spec.harness : null;
@@ -1688,22 +2104,77 @@ export function createAgentsService(deps: {
       await assertNameFree(input.name, owner, input.id);
       const agentId = input.id ?? generateK8sName("agent");
 
+      let grantedFirst = false;
+      if (deps.grantProvisioner && resolvedGrants.length > 0) {
+        const grant = (connectionIds: string[]) =>
+          deps.grantProvisioner!.grantBeforeCreate(agentId, {
+            connectionIds,
+            ...(scopes.size > 0 ? { scopes } : {}),
+            ...(asOwner.size > 0 ? { asOwner } : {}),
+          });
+        let first: Awaited<ReturnType<typeof grant>> | null;
+        try {
+          first = await grant(grantSel.connectionIds);
+        } catch (err) {
+          /* UNIT_BOUNDARY_DESCRIPTION: the platform Connection an Agent gets without asking must not cost the create: when the set fails with it, the Agent is made with the Connections the create named alone, and a failure of those is the create's own. */
+          if (!platformDefaulted) throw err;
+          getLogger().warn(
+            { err, agentId },
+            "agents: a new agent did not get the platform connection as itself",
+          );
+          grantSel.connectionIds = grantSel.connectionIds.filter(
+            (id) => id !== platform,
+          );
+          platformDefaulted = false;
+          first =
+            grantSel.connectionIds.length > 0
+              ? await grant(grantSel.connectionIds)
+              : null;
+        }
+        grantedFirst = true;
+        if (first && first.grantedConnectionIds.length > 0)
+          spec.grantedConnectionIds = first.grantedConnectionIds;
+        if (first && first.derivedCredentials.length > 0)
+          spec.derivedCredentials = first.derivedCredentials;
+      }
+      const releaseIssued = async () => {
+        if (grantedFirst)
+          await deps.grantProvisioner
+            ?.ungrantBeforeCreate(agentId)
+            .catch((err: unknown) =>
+              getLogger().warn(
+                { err, agentId },
+                "agents: the grants of an agent that was never written were not taken back",
+              ),
+            );
+      };
+
       if (input.registryCredential) {
-        await deps.registrySecretPort.create(
-          agentId,
-          owner,
-          input.registryCredential,
-        );
+        try {
+          await deps.registrySecretPort.create(
+            agentId,
+            owner,
+            input.registryCredential,
+          );
+        } catch (err) {
+          await releaseIssued();
+          throw err;
+        }
         spec.imagePullSecretRef = deps.registrySecretPort.secretName(agentId);
       }
+      if (input.environmentOf === undefined)
+        await deps.agentAccess
+          ?.issue(agentId, owner)
+          .catch((err: unknown) =>
+            getLogger().warn(
+              { err, agentId },
+              "agents: a new agent's Environments access was not issued before it was written; it is issued once it exists",
+            ),
+          );
 
       const createAnnotations: Record<string, string> = {};
-      if (input.sweepable) {
-        createAnnotations[ANN_SWEEPABLE] = "true";
-        if (input.lifetimeMs && input.lifetimeMs > 0)
-          createAnnotations[ANN_LIFETIME_MS] = String(input.lifetimeMs);
-      }
       if (input.kind) createAnnotations[ANN_AGENT_KIND] = input.kind;
+      if (restricted) createAnnotations[ANN_RESTRICTED] = "true";
       if (input.kbShareRoots && input.kbShareRoots.length > 0)
         createAnnotations[ANN_KB_SHARE_ROOTS] = input.kbShareRoots.join(",");
       if (input.starterKit)
@@ -1731,6 +2202,7 @@ export function createAgentsService(deps: {
           ? await deps.repo.get(agentId, owner).catch(() => null)
           : null;
         if (resumed === null) {
+          await releaseIssued();
           if (input.registryCredential) {
             try {
               await deps.registrySecretPort.delete(agentId);
@@ -1761,9 +2233,6 @@ export function createAgentsService(deps: {
           owner,
         );
       }
-      if (input.inheritance && input.inheritance.egressFrom !== "parent")
-        await deps.childEgress?.seed(infra.id, input.inheritance);
-
       const createdAt = new Date();
       await deps.runtimeMutator.bump(infra.id, [
         ...(input.gitRepo
@@ -1787,10 +2256,26 @@ export function createAgentsService(deps: {
           : []),
       ]);
 
-      if (input.inheritance)
-        await deps.inheritance?.record(infra.id, input.inheritance);
-      if (deps.grantProvisioner && hasInitialGrants) {
-        await deps.grantProvisioner.applyAfterCreate(infra.id, grantSel);
+      if (deps.grantProvisioner && grantSel.connectionIds.length > 0) {
+        const apply = (connectionIds: string[]) =>
+          deps.grantProvisioner!.applyAfterCreate(infra.id, {
+            ...grantSel,
+            connectionIds,
+            ...(scopes.size > 0 ? { scopes } : {}),
+            ...(asOwner.size > 0 ? { asOwner } : {}),
+          });
+        try {
+          await apply(grantSel.connectionIds);
+        } catch (err) {
+          /* UNIT_BOUNDARY_DESCRIPTION: the platform Connection an Agent gets without asking must not cost the create: when the set fails with it, the Connections the create named are applied without it, and a failure of those is the create's own. */
+          if (!platformDefaulted) throw err;
+          getLogger().warn(
+            { err, agentId: infra.id },
+            "agents: a new agent did not get the platform connection as itself",
+          );
+          const named = grantSel.connectionIds.filter((id) => id !== platform);
+          if (named.length > 0) await apply(named);
+        }
       }
 
       let startModel: string | null = startsOnDefault?.model ?? null;
@@ -1831,7 +2316,6 @@ export function createAgentsService(deps: {
         deps.agentIdleTimeoutMinutes,
         false,
         undefined,
-        runtimeFeaturesOf(null),
         [],
         [],
       );
@@ -1890,6 +2374,217 @@ export function createAgentsService(deps: {
       return agent;
     },
 
+    async createSubAgent(input) {
+      const owner = deps.owner;
+      const provisioner = deps.grantProvisioner;
+      const copyToolApproval = deps.copyToolApproval;
+      if (
+        owner === undefined ||
+        provisioner === undefined ||
+        copyToolApproval === undefined
+      )
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message:
+            "making a sub-agent requires an owner, its connections and its parent's tool approval",
+        });
+      /* UNIT_BOUNDARY_DESCRIPTION: the parent is read as an Agent of this request's account and no other, so a sub-agent and its parent are always in one account. */
+      const parent = await deps.repo.get(input.parentId, owner);
+      if (!parent) return err({ type: "ParentNotFound" });
+      if (parent.spec.environmentOf !== undefined)
+        return err({ type: "ParentHoldsNone", why: "environment" });
+      /* UNIT_BOUNDARY_DESCRIPTION: one level: a sub-agent holds none, nor does any Agent another Agent launched, whose machine link comes from that Agent. The table refuses a second level by itself; this check only answers sooner and in plain words. */
+      if (
+        parent.spec.linkFrom !== undefined ||
+        (await deps.parents.parentOf(parent.id)) !== null
+      )
+        return err({ type: "ParentHoldsNone", why: "subAgent" });
+      await assertNameFree(input.name, owner);
+
+      /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent runs on its parent's template, and on the harness its maker names, else its parent's. */
+      const harness =
+        input.harness ??
+        harnessFamilySchema.safeParse(parent.spec.harness).data;
+      /* UNIT_BOUNDARY_DESCRIPTION: its one model provider is one its parent holds. A parent that holds none makes sub-agents that hold none; a harness or a model that none of the parent's providers runs is refused, never met from the owner's other providers. */
+      const held = await provisioner.heldBy(parent.id);
+      const provider = providerForSubAgent(
+        held.providers,
+        harness,
+        input.model,
+      );
+      if (provider === null && held.providers.length > 0)
+        return err({ type: "NoProvider", harness });
+      const platform = await provisioner.platformConnection();
+
+      /* UNIT_BOUNDARY_DESCRIPTION: the parent is recorded before the sub-agent exists, with the limit counted in the same write, so no sub-agent is ever an Agent without its parent, not for a moment. */
+      const id = generateK8sName("agent");
+      const recorded = await deps.parents.record(
+        id,
+        parent.id,
+        deps.subAgentsMax,
+      );
+      if (recorded === "nested")
+        return err({ type: "ParentHoldsNone", why: "subAgent" });
+      if (recorded === "tooMany")
+        return err({ type: "TooMany", limit: deps.subAgentsMax });
+      /* UNIT_BOUNDARY_DESCRIPTION: the parent may have been deleted since it was read, and its rows forgotten before this one was written. A row that names a parent that is gone is forgotten again, and nothing is made. */
+      if (!(await deps.repo.get(parent.id, owner))) {
+        await deps.parents.forget(id);
+        return err({ type: "ParentNotFound" });
+      }
+
+      /* UNIT_BOUNDARY_DESCRIPTION: everything a new sub-agent starts with is written here and nowhere else: what its maker chose (name, description, avatar, harness, model), its parent's template, one provider and the platform's Connection, each only because its parent holds it, no default provider of the owner's, and no network rule. Nothing of the owner's create input reaches this. */
+      let agent: Agent;
+      try {
+        agent = await service.create({
+          id,
+          name: input.name,
+          ...(input.description !== undefined && {
+            description: input.description,
+          }),
+          ...(input.avatar !== undefined && { avatar: input.avatar }),
+          ...(parent.templateId !== undefined && {
+            templateId: parent.templateId,
+          }),
+          ...(harness !== undefined && { harness }),
+          ...(input.model !== undefined && { model: input.model }),
+          ...(provider !== null && { providerConnectionId: provider }),
+          connectionIds: [
+            ...(provider !== null ? [provider] : []),
+            ...(platform !== null && held.connectionIds.includes(platform)
+              ? [platform]
+              : []),
+          ],
+          noDefaultProvider: true,
+          egressPreset: "none",
+          parentAgentId: parent.id,
+        });
+      } catch (e) {
+        /* UNIT_BOUNDARY_DESCRIPTION: a create that left no Agent leaves no parent record either. One that failed after the Agent was written keeps its record: the Agent stays a sub-agent its parent or its owner deletes, never an Agent of the account. */
+        const left = await deps.repo.getLive(id, owner).catch(() => undefined);
+        if (left === null) await deps.parents.forget(id);
+        throw e;
+      }
+      /* UNIT_BOUNDARY_DESCRIPTION: the record must still name the parent, and the parent must still be there, now that the Agent exists. A parent deleted from here on deletes this sub-agent with it. If either went meanwhile, the new Agent would be an Agent of the account that an Agent made, so it is deleted and the create fails. */
+      if (
+        (await deps.parents.parentOf(id)) !== parent.id ||
+        !(await deps.repo.get(parent.id, owner))
+      ) {
+        await service.delete(id);
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "the sub-agent lost its parent while it was made",
+        });
+      }
+      /* UNIT_BOUNDARY_DESCRIPTION: the sub-agent's model asks before the tools its parent's asks before. Without that copy the new Agent would ask less than its parent, so a copy that fails deletes it and fails the create. */
+      try {
+        await copyToolApproval(parent.id, id);
+      } catch (e) {
+        await service.delete(id);
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message:
+            "the parent's tool approval could not be copied to the sub-agent",
+          cause: e,
+        });
+      }
+      securityLog("info", "agent.sub_agent.create", {
+        category: "resource",
+        actor: deps.actor ?? null,
+        actorKind: "user",
+        agentId: id,
+        result: "success",
+        detail: { parentAgentId: parent.id },
+      });
+      return ok(agent);
+    },
+
+    async createEnvironment(input) {
+      const owner = deps.owner;
+      const provisioner = deps.grantProvisioner;
+      if (owner === undefined || provisioner === undefined)
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "making an App requires an owner and its connections",
+        });
+      /* UNIT_BOUNDARY_DESCRIPTION: an Environment is a sub-agent: its parent is read as an Agent of this request's account, and an Environment, a sub-agent or an Agent another Agent launched holds none. */
+      const parent = await deps.repo.get(input.parentId, owner);
+      if (!parent) return err({ type: "ParentNotFound" });
+      if (parent.spec.environmentOf !== undefined)
+        return err({ type: "ParentHoldsNone", why: "environment" });
+      if (
+        parent.spec.linkFrom !== undefined ||
+        (await deps.parents.parentOf(parent.id)) !== null
+      )
+        return err({ type: "ParentHoldsNone", why: "subAgent" });
+      await assertNameFree(input.name, owner);
+      /* UNIT_BOUNDARY_DESCRIPTION: a Connection the parent does not hold is refused before anything is made; the grant check refuses it again where the grant is written. */
+      const held = new Set((await provisioner.heldBy(parent.id)).connectionIds);
+      const missing = input.connectionIds.find((id) => !held.has(id));
+      if (missing !== undefined)
+        return err({ type: "NotHeld", connectionId: missing });
+
+      /* UNIT_BOUNDARY_DESCRIPTION: the parent is recorded before the Environment exists, with the one limit of sub-agents counted in the same write, so its grants are written within the parent's holdings and no Environment is ever an Agent without its parent. */
+      const id = generateK8sName("agent");
+      const recorded = await deps.parents.record(
+        id,
+        parent.id,
+        deps.subAgentsMax,
+      );
+      if (recorded === "nested")
+        return err({ type: "ParentHoldsNone", why: "subAgent" });
+      if (recorded === "tooMany")
+        return err({ type: "TooMany", limit: deps.subAgentsMax });
+      if (!(await deps.repo.get(parent.id, owner))) {
+        await deps.parents.forget(id);
+        return err({ type: "ParentNotFound" });
+      }
+
+      /* UNIT_BOUNDARY_DESCRIPTION: everything a new Environment starts with is written here: its name and description, its machine with no harness, which only its parent may open a link into, its idle window and storage, the Connections named, and no default provider, no platform Connection and no network rule. */
+      let agent: Agent;
+      try {
+        agent = await service.create({
+          id,
+          name: input.name,
+          description: input.description,
+          environmentOf: parent.id,
+          linkFrom: parent.id,
+          requireConnectionAddress: true,
+          hibernationTimeoutMin: input.hibernationTimeoutMin,
+          ...(input.storage !== undefined && { storage: input.storage }),
+          ...(input.connectionIds.length > 0 && {
+            connectionIds: [...input.connectionIds],
+          }),
+          noDefaultProvider: true,
+          egressPreset: "none",
+          parentAgentId: parent.id,
+        });
+      } catch (e) {
+        const left = await deps.repo.getLive(id, owner).catch(() => undefined);
+        if (left === null) await deps.parents.forget(id);
+        throw e;
+      }
+      if (
+        (await deps.parents.parentOf(id)) !== parent.id ||
+        !(await deps.repo.get(parent.id, owner))
+      ) {
+        await service.delete(id);
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "the App lost its parent while it was made",
+        });
+      }
+      securityLog("info", "agent.environment.create", {
+        category: "resource",
+        actor: deps.actor ?? null,
+        actorKind: "user",
+        agentId: id,
+        result: "success",
+        detail: { parentAgentId: parent.id },
+      });
+      return ok(agent);
+    },
+
     async update(input: AgentUpdateInput) {
       let renamed = false;
       let keptAvatar: string | undefined;
@@ -1900,7 +2595,10 @@ export function createAgentsService(deps: {
         if (input.name !== undefined && input.name !== current.name) {
           renamed = true;
           await assertNameFree(input.name, current.owner, input.id);
-          if (input.avatar === undefined && !current.spec.avatar)
+          if (
+            input.avatar === undefined &&
+            !isAvatarCharacter(current.spec.avatar)
+          )
             keptAvatar = avatarCharacter(
               undefined,
               current.owner ?? "",
@@ -1908,6 +2606,8 @@ export function createAgentsService(deps: {
             );
         }
       }
+      if (input.webSearchControl !== undefined)
+        await deps.refuseUndecidable(input.id, "Web search control");
       const patch: Record<string, unknown> = {};
       if (input.name !== undefined) patch.name = input.name;
       if (input.description !== undefined)
@@ -1989,6 +2689,7 @@ export function createAgentsService(deps: {
     },
 
     async delete(id) {
+      await deleteSubAgentsOf(id);
       const deleted = await deps.repo.delete(id, deps.owner);
       if (!deleted) return;
       for (const hook of deps.cleanupHooks) {
@@ -1998,7 +2699,7 @@ export function createAgentsService(deps: {
           securityLog("warn", "agent.delete.cleanup_failed", {
             category: "resource",
             actor: deps.actor ?? null,
-            actorKind: deps.actorKind ?? "user",
+            actorKind: "user",
             agentId: id,
             result: "failure",
             reason: err instanceof Error ? err.message : "unknown",
@@ -2008,7 +2709,7 @@ export function createAgentsService(deps: {
       securityLog("info", "agent.delete", {
         category: "resource",
         actor: deps.actor ?? null,
-        actorKind: deps.actorKind ?? "user",
+        actorKind: "user",
         agentId: id,
         result: "success",
       });
@@ -2067,6 +2768,33 @@ export function createAgentsService(deps: {
         detail: { kind },
       });
       return project((await deps.repo.get(id)) ?? infra);
+    },
+
+    async setDisabled(id, disabled) {
+      if (!(await ownsOrDeny(id, "agent.setDisabled")))
+        return err({ type: "AgentNotFound" });
+      const current = await deps.repo.get(id, deps.owner);
+      if (!current) return err({ type: "AgentNotFound" });
+      if (current.disabled === disabled) return ok(await project(current));
+      const infra = await deps.repo.setDisabled(
+        id,
+        disabled,
+        disabled ? await disabledByOf(current.owner) : null,
+      );
+      if (!infra) return err({ type: "AgentNotFound" });
+      securityLog("info", disabled ? "agent.disable" : "agent.enable", {
+        category: "privileged",
+        actor: deps.actor ?? null,
+        actorKind: "user",
+        agentId: id,
+        result: "success",
+      });
+      emit({
+        type: EventType.AgentUpdated,
+        agentId: id,
+        ...(deps.owner ? { ownerSub: deps.owner } : {}),
+      });
+      return ok(await project(infra));
     },
 
     async sleep(id) {
@@ -2190,6 +2918,7 @@ export function createAgentsService(deps: {
             agentName: connected.value.name,
             slackChannelId,
             connectedBy: connector.value,
+            postOnly: modes?.postOnly === true,
           },
           readConversationDefault,
         );
@@ -2218,6 +2947,7 @@ export function createAgentsService(deps: {
               agentName: agent.name,
               slackChannelId,
               connectedBy: connector.value,
+              postOnly: own.postOnly,
             },
             readConversationDefault,
           );
@@ -2245,6 +2975,12 @@ export function createAgentsService(deps: {
 
       if (slackChannelId === undefined) {
         await deps.deleteChannelByType(id, ChannelType.Slack);
+        await deps.forgetAllSlackThreads(id).catch((err: unknown) => {
+          getLogger().warn(
+            { agentId: id, error: (err as Error).message },
+            "agents.slack_threads.forget_all_failed",
+          );
+        });
         emit({
           type: EventType.SlackDisconnected,
           agentId: id,
@@ -2253,8 +2989,21 @@ export function createAgentsService(deps: {
         return project(infra);
       }
 
+      const bindings = (await deps.findSlackBindings(slackChannelId)).filter(
+        (b) => b.agentId === id,
+      );
       const released = await deps.deleteSlackChannelByAgent(id, slackChannelId);
       if (released) {
+        for (const { teamId } of bindings)
+          await deps
+            .forgetSlackThreads(id, slackChannelId, teamId)
+            .catch((err: unknown) => {
+              getLogger().warn(
+                { agentId: id, slackChannelId, error: (err as Error).message },
+                "agents.slack_threads.forget_failed",
+              );
+              return 0;
+            });
         emit({
           type: EventType.SlackDisconnected,
           agentId: id,
@@ -2310,6 +3059,16 @@ export function createAgentsService(deps: {
       const flow = await binding.peekFlow(flowId);
       if (!flow) return null;
       if (!deps.owner || flow.keycloakSub !== deps.owner) return null;
+      if (flow.onboard)
+        return {
+          slackChannelId: flow.slackChannelId,
+          onboard: true,
+          sameAccount: await binding.ownsSlackAccount(
+            deps.owner,
+            flow.teamId,
+            flow.slackUserId,
+          ),
+        };
       if (flow.channelTitle)
         return {
           slackChannelId: flow.slackChannelId,
@@ -2346,7 +3105,7 @@ export function createAgentsService(deps: {
       };
     },
 
-    async bindSlackChannel(agentId, flowId) {
+    async bindSlackChannel(agentId, flowId, modes) {
       const binding = deps.slackBinding;
       if (!binding) return err({ type: "FlowInvalid" as const });
       return executeSlackBind({
@@ -2354,10 +3113,21 @@ export function createAgentsService(deps: {
         getAgent: namedAgent,
         findChannelBindings: deps.findSlackBindings,
         readDefault: readConversationDefault,
-        connectShared: (id, slackChannelId, teamId) =>
-          connectSlackImpl(id, slackChannelId, {}, teamId),
+        connectShared: (id, slackChannelId, teamId, postOnly, dm) =>
+          connectSlackImpl(
+            id,
+            slackChannelId,
+            postOnly ? { postOnly: true } : {},
+            teamId,
+            /* UNIT_BOUNDARY_DESCRIPTION: the press the bind undoes, if any: the
+             * transaction that writes the binding deletes the mark it names, so a
+             * failure there fails the bind rather than reporting a success. */
+            undefined,
+            dm,
+          ),
         binding,
-      })(agentId, flowId);
+      })(agentId, flowId, modes);
     },
   };
+  return service;
 }

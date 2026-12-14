@@ -1,70 +1,26 @@
-// TEST_OVERVIEW: a new agent's default name is a posh household-staff name,
-// TEST_OVERVIEW: half of them female and half male, that the user does not
-// TEST_OVERVIEW: already use for one of their agents, compared
-// TEST_OVERVIEW: case-insensitively; and once every staff name is used, the default falls back to agent, agent-2, ...
+// TEST_OVERVIEW: an agent made without a starter kit is named general-agent,
+// TEST_OVERVIEW: then general-agent-2, general-agent-3, ..., counting on from
+// TEST_OVERVIEW: the highest number the user already has, compared case-insensitively,
+// TEST_OVERVIEW: so its name says it is not from a kit.
 import { describe, expect, test } from "vitest";
 
-import {
-  FEMALE_STAFF_NAMES,
-  HOUSEHOLD_STAFF_NAMES,
-  MALE_STAFF_NAMES,
-} from "../../modules/agents/lib/household-staff-names.js";
 import { nextAgentName } from "../../modules/agents/lib/sandbox-name.js";
 
-const first = () => 0;
-const last = () => 0.999999;
-
-describe("HOUSEHOLD_STAFF_NAMES", () => {
-  test("holds dozens of distinct capitalised first names", () => {
-    expect(HOUSEHOLD_STAFF_NAMES.length).toBeGreaterThanOrEqual(80);
-    expect(
-      new Set(HOUSEHOLD_STAFF_NAMES.map((n) => n.toLowerCase())).size,
-    ).toBe(HOUSEHOLD_STAFF_NAMES.length);
-    for (const name of HOUSEHOLD_STAFF_NAMES)
-      expect(name).toMatch(/^[A-Z][a-z]+$/);
-  });
-
-  test("is half female and half male names", () => {
-    expect(FEMALE_STAFF_NAMES.length).toBeGreaterThanOrEqual(40);
-    expect(MALE_STAFF_NAMES).toHaveLength(FEMALE_STAFF_NAMES.length);
-    expect(HOUSEHOLD_STAFF_NAMES).toEqual([
-      ...MALE_STAFF_NAMES,
-      ...FEMALE_STAFF_NAMES,
-    ]);
-  });
-});
-
 describe("nextAgentName", () => {
-  test("picks a staff name at random", () => {
-    expect(nextAgentName([], { random: first })).toBe(HOUSEHOLD_STAFF_NAMES[0]);
-    expect(nextAgentName([], { random: last })).toBe(
-      HOUSEHOLD_STAFF_NAMES[HOUSEHOLD_STAFF_NAMES.length - 1],
+  test("names the first agent general-agent", () => {
+    expect(nextAgentName([])).toBe("general-agent");
+    expect(nextAgentName(["curvebender", "Dammy"])).toBe("general-agent");
+  });
+
+  // TEST_SCENARIO: the user already has general agents, in another case and with stray spaces; the next one counts on from the highest number.
+  test("counts on from the general agents the user already has", () => {
+    expect(nextAgentName(["general-agent"])).toBe("general-agent-2");
+    expect(nextAgentName([" General-Agent ", "general-agent-4"])).toBe(
+      "general-agent-5",
     );
   });
 
-  // TEST_SCENARIO: the user already has agents named after the first staff names, in another case and with stray spaces; the pick skips them all.
-  test("never picks a name the user already uses, whatever its case", () => {
-    const [a, b] = HOUSEHOLD_STAFF_NAMES;
-    expect(
-      nextAgentName([` ${a.toUpperCase()} `, b.toLowerCase()], {
-        random: first,
-      }),
-    ).toBe(HOUSEHOLD_STAFF_NAMES[2]);
-  });
-
-  test("never picks a used name, over many random draws", () => {
-    const taken = HOUSEHOLD_STAFF_NAMES.slice(0, -3).map((n) =>
-      n.toLowerCase(),
-    );
-    for (let i = 0; i < 50; i++)
-      expect(HOUSEHOLD_STAFF_NAMES.slice(-3)).toContain(nextAgentName(taken));
-  });
-
-  // TEST_SCENARIO: the user has used every staff name, so the default goes back to the agent, agent-2, ... scheme, counting from the agent-N names already taken.
-  test("falls back to agent-N once every staff name is used", () => {
-    expect(nextAgentName(HOUSEHOLD_STAFF_NAMES)).toBe("agent");
-    expect(nextAgentName([...HOUSEHOLD_STAFF_NAMES, "agent", "Agent-2"])).toBe(
-      "agent-3",
-    );
+  test("ignores a renamed agent that only starts with the prefix", () => {
+    expect(nextAgentName(["general-agent-notes"])).toBe("general-agent");
   });
 });

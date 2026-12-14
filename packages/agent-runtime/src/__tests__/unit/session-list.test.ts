@@ -6,7 +6,7 @@ import {
   type SessionMetaLike,
 } from "../../modules/acp/domain/session-list.js";
 
-// TEST_OVERVIEW: the one session-list composition both read paths share — union, tombstones, terminal default, terminal pins, schema narrowing — and the filtered, newest-first pages cut from it.
+// TEST_OVERVIEW: the one session-list composition both read paths share — union, tombstones, every session listed as a chat, terminal pins, schema narrowing — and the filtered, newest-first pages cut from it.
 
 function entry(meta: SessionMetaLike["meta"]): SessionMetaLike {
   return { meta, createdAt: "2026-08-27T10:00:00.000Z" };
@@ -129,13 +129,14 @@ describe("composeSessionList", () => {
     });
   });
 
-  it("defaults a harness-only session to a terminal one", () => {
+  // TEST_SCENARIO: the web terminal and its PTY are gone, so a Session it left behind, whether the store marked it terminal or only its harness lists it, opens as a chat.
+  it("lists a terminal or harness-only session as a chat", () => {
     const out = composeSessionList(
       [{ sessionId: "tui" }],
-      {},
+      { term: entry({ mode: "terminal" }) },
       { isTombstoned: notTombstoned, isRunning: notRunning },
     );
-    expect(out[0]).toMatchObject({ mode: "terminal", type: "regular" });
+    expect(out.map((s) => s.mode)).toEqual(["chat", "chat"]);
   });
 
   it("filters tombstoned sessions from both sources", () => {
@@ -173,7 +174,7 @@ describe("composeSessionList", () => {
     expect(out).toEqual([
       expect.objectContaining({
         sessionId: "term-1",
-        mode: "terminal",
+        mode: "chat",
         title: "kolik je 1+1?",
       }),
     ]);

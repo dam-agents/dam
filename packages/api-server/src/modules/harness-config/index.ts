@@ -4,18 +4,15 @@ export {
   composeFirePair,
   composeScheduleModelForFire,
   composeHarnessConfigModule,
-  composeHarnessConfigReset,
   composeSessionChoicesValidator,
   composeSharedCurveBender,
   composeStartPair,
+  composeToolApprovalCopy,
   type FirePair,
 } from "./compose.js";
 export { createDefaultModelNoticeReader } from "./infrastructure/default-model-notices.js";
 export { createInitializationPairResolver } from "./services/initialization-pair.js";
-export {
-  harnessConfigSupported,
-  harnessConfigSupportOf,
-} from "./services/harness-config-service.js";
+export { harnessConfigSupported } from "./services/harness-config-service.js";
 export { harnessConfigEvent } from "./domain/harness-config-event.js";
 export {
   defaultSettingsProblem,

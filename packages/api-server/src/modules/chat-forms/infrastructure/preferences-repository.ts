@@ -8,8 +8,6 @@ import {
 export interface ChatFormPreferencesRepository {
   get(agentId: string): Promise<ChatFormPreferences>;
   set(agentId: string, preferences: ChatFormPreferences): Promise<void>;
-  deleteForAgent(agentId: string): Promise<void>;
-  listAgentIds(): Promise<string[]>;
 }
 
 export function createChatFormPreferencesRepository(
@@ -32,19 +30,6 @@ export function createChatFormPreferencesRepository(
           target: agentChatFormPreferences.agentId,
           set: { preferences, updatedAt: new Date() },
         });
-    },
-
-    async deleteForAgent(agentId) {
-      await db
-        .delete(agentChatFormPreferences)
-        .where(eq(agentChatFormPreferences.agentId, agentId));
-    },
-
-    async listAgentIds() {
-      const rows = await db
-        .select({ agentId: agentChatFormPreferences.agentId })
-        .from(agentChatFormPreferences);
-      return rows.map((r) => r.agentId);
     },
   };
 }

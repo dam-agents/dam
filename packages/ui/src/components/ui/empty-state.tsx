@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
@@ -14,15 +15,33 @@ export function EmptyState({
   title,
   children,
   action,
+  variant = "card",
   bordered = true,
   className,
 }: {
   title?: ReactNode;
   children: ReactNode;
   action?: ReactNode;
+  variant?: "card" | "page";
   bordered?: boolean;
   className?: string;
 }) {
+  if (variant === "page") {
+    return (
+      <Callout
+        tone="gradient"
+        className={cn("flex flex-col items-start gap-3 p-6 anim-in", className)}
+      >
+        {title && (
+          <h2 className="text-base font-semibold text-foreground">{title}</h2>
+        )}
+        <p className="max-w-[520px] text-sm text-muted-foreground">
+          {children}
+        </p>
+        {action}
+      </Callout>
+    );
+  }
   const body = (
     <div
       className={cn(

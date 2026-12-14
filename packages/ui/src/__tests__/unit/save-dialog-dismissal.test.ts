@@ -117,10 +117,13 @@ function dismissAll() {
     act(() => cancel.click());
   }
   act(() =>
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    ),
   );
   const backdrop = dialog.parentElement!;
   act(() => {
+    backdrop.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     backdrop.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     backdrop.click();
   });

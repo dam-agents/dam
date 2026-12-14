@@ -1,5 +1,5 @@
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
-import type { ApiContext, UserIdentity } from "api-server-api";
+import type { ApiContext, Authenticated } from "api-server-api";
 import { appRouter, markTermsProven } from "api-server-api/router";
 import { Hono } from "hono";
 import {
@@ -12,7 +12,7 @@ import { logInternalError } from "./log-internal-error.js";
 
 export function createTrpcHttpRoutes(deps: {
   composeApiContext: (
-    user: UserIdentity,
+    caller: Authenticated,
     surface: string,
   ) => Promise<ApiContext>;
 }) {
@@ -27,7 +27,7 @@ export function createTrpcHttpRoutes(deps: {
         onError: logInternalError,
         createContext: async () => {
           const ctx = await deps.composeApiContext(
-            c.get("user"),
+            c.get("caller"),
             c.get("surface"),
           );
           markTermsProven(ctx);

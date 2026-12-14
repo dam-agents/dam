@@ -13,6 +13,7 @@ interface QueriedSession {
   updatedAt?: string | null;
   seenAt?: string | null;
   running?: boolean;
+  title?: string | null;
 }
 
 export function sessionCategoryOf(session: {
@@ -72,6 +73,14 @@ function hasStatus(
   }
 }
 
+function titleContains(
+  title: string | null | undefined,
+  text: string,
+): boolean {
+  if (!title) return false;
+  return title.toLowerCase().includes(text.toLowerCase());
+}
+
 export function sessionMatchesQuery(
   session: QueriedSession,
   query: SessionListQuery,
@@ -83,6 +92,7 @@ export function sessionMatchesQuery(
       query.channelTypes.includes(sessionChannelTypeOf(session))) &&
     (query.status === undefined || hasStatus(session, query.status)) &&
     (query.sessionId === undefined || session.sessionId === query.sessionId) &&
+    (query.title === undefined || titleContains(session.title, query.title)) &&
     (query.scheduleId === undefined ||
       session.scheduleId === query.scheduleId ||
       (session.continuedScheduleIds?.includes(query.scheduleId) ?? false))

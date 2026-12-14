@@ -1,25 +1,18 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect } from "vitest";
-import type { AgentsService } from "api-server-api";
-import {
-  createSlackWorker,
-  type SlackWorker,
-} from "../../modules/channels/infrastructure/slack.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
+import type { SlackWorker } from "../../modules/channels/infrastructure/slack.js";
 import { ambientGuidance } from "../../modules/channels/infrastructure/slack-turn-copy.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import type { AcpClient, SendPromptOpts } from "../../core/acp-client.js";
+import type { SendPromptOpts } from "../../core/acp-client.js";
 import { configureLogger } from "../../core/logger.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
+import {
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 
 /**
  * TEST_OVERVIEW: several agents connected to one Slack conversation — which one
  * a mention reaches, that ambient read-along runs them one at a time, and
  * handing a turn to a peer agent.
  */
-
-const OWNER = "kc|owner-1";
 const CHANNEL = "C-SHARED";
 const SCRIBE = "agent-scribe";
 const REVIEWER = "agent-reviewer";
@@ -49,84 +42,55 @@ function harness(
     termsAccepted?: (sub: string) => boolean;
   } = {},
 ) {
-  const gw = createFakeSlackGateway();
-  gw.setChannels([{ id: CHANNEL, name: "shared", botIsMember: true }]);
-
   const prompts: Array<{ agent: string; text: string }> = [];
   const threadKeys: Array<{ agent: string; key: string }> = [];
   const defaultCalls: Array<{ agentId: string; channelId: string }> = [];
   const ownerOf = (instanceName: string) =>
     agentSpecs.find((a) => a.instanceName === instanceName)?.owner ?? OWNER;
 
-  const makeAcp = (instanceName: string): AcpClient => ({
-    steer: async () => "unsupported" as const,
-    listSessions: async () => [],
-    sendPrompt: async (prompt: unknown, sendOpts: SendPromptOpts) => {
-      const text = typeof prompt === "string" ? prompt : JSON.stringify(prompt);
-      prompts.push({ agent: instanceName, text });
-      if (!("resumeSessionId" in sendOpts) && sendOpts.platformMeta?.threadTs)
-        threadKeys.push({
-          agent: instanceName,
-          key: sendOpts.platformMeta.threadTs,
-        });
-      await hooks.onPrompt?.(instanceName, () => worker, text);
-      return "answer";
+  const { gw, worker } = slackWorkerHarness({
+    channels: [{ id: CHANNEL, name: "shared", botIsMember: true }],
+    agentNames: Object.fromEntries(
+      agentSpecs.map((a) => [a.instanceName, a.name]),
+    ),
+    linkedSub:
+      hooks.linkedSub === undefined ? OWNER : (hooks.linkedSub ?? undefined),
+    makeAcp: (base, instanceName) => ({
+      ...base,
+      sendPrompt: async (prompt: unknown, sendOpts: SendPromptOpts) => {
+        const text =
+          typeof prompt === "string" ? prompt : JSON.stringify(prompt);
+        prompts.push({ agent: instanceName, text });
+        if (!("resumeSessionId" in sendOpts) && sendOpts.platformMeta?.threadTs)
+          threadKeys.push({
+            agent: instanceName,
+            key: sendOpts.platformMeta.threadTs,
+          });
+        await hooks.onPrompt?.(instanceName, () => worker, text);
+        return "answer";
+      },
+    }),
+    deps: {
+      getInstanceOwner: async (agentId: string) => ownerOf(agentId),
+      channelRegistry: {
+        resolveSlackBindings: async () =>
+          (hooks.bindings ?? agentSpecs).map((spec) => ({
+            instanceName: spec.instanceName,
+            owner: ownerOf(spec.instanceName),
+            ambient: spec.ambient === true,
+            isDefault: spec.isDefault === true,
+          })),
+        resolveSlackChannelsByInstance: async () => [
+          { id: CHANNEL, teamId: "" },
+        ],
+      } as never,
+      setSlackDefault: async (agentId: string, channelId: string) => {
+        defaultCalls.push({ agentId, channelId });
+        return true;
+      },
+      isTermsAccepted: async (sub: string) =>
+        hooks.termsAccepted?.(sub) ?? true,
     },
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  });
-
-  const agents = {
-    ensureReady: async () => {},
-    get: async (id: string) => {
-      const spec = agentSpecs.find((a) => a.instanceName === id);
-      return spec ? { id, name: spec.name } : null;
-    },
-  } as unknown as AgentsService;
-
-  const worker: SlackWorker = createSlackWorker({
-    makeAcpClient: makeAcp,
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: {
-      resolve: async () =>
-        hooks.linkedSub === undefined ? OWNER : hooks.linkedSub,
-    } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async (agentId: string) => ownerOf(agentId),
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () =>
-        (hooks.bindings ?? agentSpecs).map((spec) => ({
-          instanceName: spec.instanceName,
-          owner: ownerOf(spec.instanceName),
-          ambient: spec.ambient === true,
-          isDefault: spec.isDefault === true,
-        })),
-      resolveSlackChannelsByInstance: async () => [{ id: CHANNEL, teamId: "" }],
-    } as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
-    },
-    setSlackDefault: async (agentId: string, channelId: string) => {
-      defaultCalls.push({ agentId, channelId });
-      return true;
-    },
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async (sub: string) => hooks.termsAccepted?.(sub) ?? true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: () => {},
   });
 
   return {
@@ -633,6 +597,23 @@ describe("choosing the default agent in-chat", () => {
     expect(h.defaultCalls).toEqual([]);
   });
 
+  /**
+   * TEST_SCENARIO: the default is the agent an unnamed mention reaches, so it
+   * leads the roster wherever the channel's bindings put it; the others keep
+   * their order after it.
+   */
+  it("lists the default agent first in who and default", async () => {
+    const h = harness([
+      { instanceName: REVIEWER, name: "Reviewer" },
+      { instanceName: "agent-tester", name: "Tester" },
+      { instanceName: SCRIBE, name: "Scribe", isDefault: true },
+    ]);
+    for (const command of ["who", "default"]) {
+      const names = [...(await h.command(command)).matchAll(/^• `([^`]+)`/gm)];
+      expect(names.map((m) => m[1])).toEqual(["Scribe", "Reviewer", "Tester"]);
+    }
+  });
+
   it("marks which connected agents read along", async () => {
     const h = harness([
       { instanceName: SCRIBE, name: "Scribe", isDefault: true },
@@ -770,6 +751,12 @@ describe("a conversation with no default agent", () => {
       .readOutbound()
       .find((r) => r.kind === "ephemeral") as { text: string } | undefined;
     expect(ephemeral?.text).toContain("More than one agent here is called");
+  });
+
+  it("keeps the channel's own order when no agent is the default", async () => {
+    const h = harness(noDefault());
+    const names = [...(await h.command("who")).matchAll(/^• `([^`]+)`/gm)];
+    expect(names.map((m) => m[1])).toEqual(["Scribe", "Reviewer"]);
   });
 
   it("reports no default set, and still lists the roster", async () => {

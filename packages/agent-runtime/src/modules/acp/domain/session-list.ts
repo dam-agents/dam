@@ -1,10 +1,8 @@
 import {
-  sessionModeSchema,
   sessionTypeSchema,
   sessionMatchesQuery,
   type Sender,
   type Session,
-  type SessionMode,
   type SessionPurpose,
   type SessionType,
   type SessionDirectoryEntry,
@@ -44,6 +42,8 @@ export interface SessionMetaLike {
   runTotalMs?: number;
   runCount?: number;
   starter?: Sender;
+  senders?: readonly { at: string; sender: Sender }[];
+  failed?: boolean;
   continuedScheduleIds?: string[];
 }
 
@@ -53,14 +53,25 @@ export interface SessionListPredicates {
   platformSessionOf?: (harnessSessionId: string) => string | undefined;
 }
 
-function asMode(value: string | undefined): SessionMode {
-  const parsed = sessionModeSchema.safeParse(value);
-  return parsed.success ? parsed.data : "chat";
-}
-
 function asType(value: string | undefined): SessionType {
   const parsed = sessionTypeSchema.safeParse(value);
   return parsed.success ? parsed.data : "regular";
+}
+
+type LastPrompt = NonNullable<Session["lastPrompts"]>[number];
+
+function lastPromptsOf(
+  senders: readonly { at: string; sender: Sender }[],
+): LastPrompt[] {
+  const latest = new Map<string, string>();
+  for (const { at, sender } of senders) {
+    const known = latest.get(sender.sub);
+    if (known === undefined || Date.parse(at) > Date.parse(known))
+      latest.set(sender.sub, at);
+  }
+  return [...latest]
+    .map(([sub, at]) => ({ sub, at }))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
 function fromEntry(
@@ -71,7 +82,7 @@ function fromEntry(
 ): Session {
   return {
     sessionId,
-    mode: asMode(entry.meta.mode),
+    mode: "chat",
     type: asType(entry.meta.type),
     createdAt: entry.createdAt,
     updatedAt: entry.lastActivityAt ?? listed?.updatedAt ?? null,
@@ -98,6 +109,11 @@ function fromEntry(
     ...(entry.meta.settings !== undefined && { settings: entry.meta.settings }),
     ...(entry.meta.follows !== undefined && { follows: entry.meta.follows }),
     ...(entry.starter !== undefined && { startedBy: entry.starter }),
+    ...(entry.failed !== undefined && { failed: entry.failed }),
+    ...(entry.senders !== undefined &&
+      entry.senders.length > 0 && {
+        lastPrompts: lastPromptsOf(entry.senders),
+      }),
   };
 }
 
@@ -107,7 +123,7 @@ function fromHarnessOnly(
 ): Session {
   return {
     sessionId: listed.sessionId,
-    mode: "terminal",
+    mode: "chat",
     type: "regular",
     createdAt: listed.updatedAt ?? EPOCH,
     updatedAt: listed.updatedAt ?? null,
@@ -214,7 +230,7 @@ export function sessionDirectoryEntries(
     .filter(([sessionId]) => !isTombstoned(sessionId))
     .map(([sessionId, entry]) => ({
       sessionId,
-      mode: asMode(entry.meta.mode),
+      mode: "chat",
       type: asType(entry.meta.type),
       createdAt: entry.createdAt,
     }));

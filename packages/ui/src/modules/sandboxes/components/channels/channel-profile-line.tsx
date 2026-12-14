@@ -7,7 +7,10 @@ import type {
 import { useState } from "react";
 
 import { useStore } from "../../../../store.js";
-import { useHarnessConfigStatus } from "../../../agents/api/harness-config.js";
+import {
+  useHarnessConfigStatus,
+  useResolvedHarnessConfig,
+} from "../../../agents/api/harness-config.js";
 import { SessionPairPicker } from "../../../sessions/components/session-pair-picker.js";
 import { nextSlots } from "../../../sessions/lib/subagent-choice.js";
 import { useSetChannelChoice } from "../../api/channel-profile.js";
@@ -54,6 +57,7 @@ export function ChannelChoicePicker({
   ) => void;
 }) {
   const { data: status } = useHarnessConfigStatus(agentId);
+  const { hasRun } = useResolvedHarnessConfig(agentId);
   const openAgentSettings = useStore((s) => s.openAgentSettings);
   return (
     <fieldset disabled={readOnly} className="min-w-0">
@@ -62,6 +66,10 @@ export function ChannelChoicePicker({
         carried={status?.harnesses ?? []}
         defaultHarness={status?.defaultHarness ?? ""}
         routed={status?.modelRouter ?? false}
+        hasRun={
+          status !== undefined &&
+          (hasRun || (status.harnesses?.length ?? 0) > 0)
+        }
         onConnectProviders={() => openAgentSettings(agentId, "providers")}
         target={{
           slots,
@@ -112,7 +120,7 @@ export function ChannelProfileLine({
       onChoose={(next, request) => {
         if (!request.profileId && !request.pair.model) return setDraft(next);
         setDraft(null);
-        setChoice.mutate({ ...channel, ...request });
+        setChoice.mutate({ agentId, ...channel, ...request });
       }}
     />
   );

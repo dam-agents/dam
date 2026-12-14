@@ -1,6 +1,6 @@
 import { Close } from "@carbon/icons-react";
 import type { TabState } from "agent-runtime-api";
-import type { CSSProperties, KeyboardEvent, Ref } from "react";
+import type { KeyboardEvent, Ref } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -13,7 +13,6 @@ interface Props {
   tab: TabState;
   active: boolean;
   focusable: boolean;
-  width: number | undefined;
   triggerRef: Ref<HTMLButtonElement>;
   onSelect: () => void;
   onClose: () => void;
@@ -24,7 +23,6 @@ export function BrowserTab({
   tab,
   active,
   focusable,
-  width,
   triggerRef,
   onSelect,
   onClose,
@@ -35,17 +33,11 @@ export function BrowserTab({
     <div
       data-tab-id={tab.id}
       data-active={active || undefined}
-      style={
-        width === undefined
-          ? undefined
-          : ({ "--tab-width": `${width}px` } as CSSProperties)
-      }
       className={cn(
-        "group relative flex h-7 min-w-0 shrink-0 items-center rounded-md border text-xs transition-[width,background-color,color] duration-200 ease-out motion-reduce:transition-none",
-        width === undefined ? "flex-1 basis-0" : "w-(--tab-width)",
+        "group relative flex h-8 max-w-44 min-w-16 flex-none items-center rounded-md text-sm transition-[background-color,color] duration-200 ease-out motion-reduce:transition-none",
         active
-          ? "border-border bg-background font-medium text-foreground shadow-xs"
-          : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
+          ? "bg-muted text-foreground"
+          : "text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >
       <Tooltip
@@ -67,23 +59,25 @@ export function BrowserTab({
           onClick={onSelect}
           onAuxClick={(e) => e.button === 1 && onClose()}
           onKeyDown={onKeyDown}
-          className="flex min-w-0 flex-1 items-center justify-center gap-1.5 self-stretch rounded-md px-2 group-focus-within:px-6 group-hover:px-6 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 items-center justify-center gap-1.5 self-stretch rounded-md px-3 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           {tab.loading && <Spinner size={12} label="Loading" />}
           <span className="truncate">{label}</span>
         </button>
       </Tooltip>
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        aria-label={`Close tab ${label}`}
-        tooltip="Close tab"
-        tabIndex={-1}
-        onClick={onClose}
-        className="absolute left-0.5 h-5 w-5 text-muted-foreground opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
-      >
-        <Close size={12} />
-      </Button>
+      <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center rounded-r-md bg-gradient-to-l from-muted from-70% to-transparent pr-1 pl-4 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-focus-visible:opacity-100">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={`Close tab ${label}`}
+          tooltip="Close tab"
+          tabIndex={-1}
+          onClick={onClose}
+          className="pointer-events-auto h-6 w-6 text-muted-foreground hover:text-foreground"
+        >
+          <Close size={16} />
+        </Button>
+      </span>
     </div>
   );
 }

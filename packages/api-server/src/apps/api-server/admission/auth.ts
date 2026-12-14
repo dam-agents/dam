@@ -3,7 +3,7 @@ import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { match } from "ts-pattern";
 import { JOSEError, JWKSInvalid, JWKSTimeout } from "jose/errors";
 import type { Context } from "hono";
-import { ALL_SCOPES, type Scope, type UserIdentity } from "api-server-api";
+import type { Authenticated } from "api-server-api";
 import type { Result } from "../../../core/result.js";
 import {
   securityLog,
@@ -11,6 +11,7 @@ import {
   type SecurityCategory,
 } from "../../../core/security-log.js";
 import { emit, EventType } from "../../../events.js";
+import { callerOfKey, callerOfSignIn } from "../access/authenticated.js";
 import {
   isApiKeyToken,
   type ApiKeyValidationFailure,
@@ -98,8 +99,9 @@ export interface AuthDeps {
   verifyOwnerActive?: (sub: string) => Promise<OwnerActiveState>;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: what a verified credential proves: the caller, and of a sign-in the client it came through, its realm roles and when it expires. */
 export interface VerifiedPrincipal {
-  user: UserIdentity;
+  caller: Authenticated;
   azp: string;
   roles: string[];
   expiresAt?: Date;
@@ -130,21 +132,12 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
     }
 
     return {
-      user: {
+      caller: callerOfSignIn({
         sub: payload.sub!,
-        preferredUsername:
-          (claims.preferred_username as string) ?? payload.sub!,
-        scopes: ALL_SCOPES,
-        agentIds: "*",
-        isOperator:
-          !!config.operatorRole && roles.includes(config.operatorRole),
-        ...(typeof claims.email === "string"
-          ? {
-              email: claims.email,
-              emailVerified: claims.email_verified === true,
-            }
-          : {}),
-      },
+        email: claims.email,
+        emailVerified: claims.email_verified,
+        operator: !!config.operatorRole && roles.includes(config.operatorRole),
+      }),
       azp: typeof claims.azp === "string" ? claims.azp : "",
       roles,
       expiresAt:
@@ -167,17 +160,7 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
       if (active === "inactive") throw new UnauthorizedError("owner inactive");
     }
 
-    return {
-      user: {
-        sub: key.ownerSub,
-        preferredUsername: key.ownerSub,
-        scopes: key.scopes,
-        agentIds: key.agentIds,
-        keyId: key.id,
-      },
-      azp: "",
-      roles: [],
-    };
+    return { caller: callerOfKey(key), azp: "", roles: [] };
   }
 
   async function verify(token: string): Promise<VerifiedPrincipal> {
@@ -185,14 +168,6 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
   }
 
   return { verify, warmJwks: () => JWKS.reload() };
-}
-
-export function hasAgentBinding(user: UserIdentity, agentId: string): boolean {
-  return user.agentIds === "*" || user.agentIds.includes(agentId);
-}
-
-export function hasScope(user: UserIdentity, scope: Scope): boolean {
-  return user.scopes.includes(scope);
 }
 
 export type AuthSite =
@@ -239,13 +214,14 @@ export function emitUserAuthenticated(
   principal: VerifiedPrincipal,
   attribution: SurfaceAttribution,
 ): void {
+  if (principal.caller.principal.kind !== "user") return;
   const surface = clientSurface(principal, attribution);
   const isCore = attribution.coreRole
     ? principal.roles.includes(attribution.coreRole)
     : false;
   emit({
     type: EventType.UserAuthenticated,
-    userSub: principal.user.sub,
+    userSub: principal.caller.principal.id,
     surface,
     isCore,
   });
@@ -392,15 +368,22 @@ export async function authenticatePrincipal(
   return { ok: true, principal };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: who a security log record names for a call: the principal itself, a user or an Agent, never the owner whose things an Agent reaches. */
+export function actorOf(caller: Authenticated): {
+  actor: string;
+  actorKind: ActorKind;
+} {
+  return { actor: caller.principal.id, actorKind: caller.principal.kind };
+}
+
 export function logWsAttach(
-  sub: string,
+  caller: Authenticated,
   site: WsAuthSite,
   sinceConnectMs?: number,
 ): void {
   securityLog("info", "relay.attach", {
     category: "privileged",
-    actor: sub,
-    actorKind: "user",
+    ...actorOf(caller),
     surface: "ws",
     ...(site.agentId !== undefined ? { agentId: site.agentId } : {}),
     result: "success",

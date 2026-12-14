@@ -143,11 +143,11 @@ describe("the API accepts a token from either address set", () => {
     const viaLink = await auth.verify(
       await mint("http://keycloak.localhost:4444/realms/platform"),
     );
-    expect(viaLink.user.sub).toBe("u1");
+    expect(viaLink.caller.principal.id).toBe("u1");
     const viaPublic = await auth.verify(
       await mint("https://keycloak.example.com/realms/platform"),
     );
-    expect(viaPublic.user.sub).toBe("u1");
+    expect(viaPublic.caller.principal.id).toBe("u1");
     await expect(
       auth.verify(await mint("https://evil.example.com/realms/platform")),
     ).rejects.toThrow();

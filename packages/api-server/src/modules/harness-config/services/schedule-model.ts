@@ -12,13 +12,11 @@ const plain = (name: string): string => {
 };
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: Old runtime path: remove when
- * agents.runtimeFleet.outdated is empty on prod. A runtime that takes no
- * model per session runs every session on the model its harness is set to,
- * and the upgrade copied that same model onto its schedules, so a fire drops
- * a schedule model that names it and the run goes ahead as it always did. A
- * schedule model that names another model is kept, for the session check to
- * refuse.
+ * UNIT_BOUNDARY_DESCRIPTION: A pre-Model-Router runtime without a harnesses
+ * list runs sessions on its harness's configured model, and the upgrade copied
+ * that same model onto its schedules in qualified form; a fire omits a
+ * schedule model that names the harness default so the run goes ahead as it
+ * always did, and keeps any other model for the session check to refuse.
  */
 export function createScheduleModelForFire(deps: {
   getCapabilities: (agentId: string) => Promise<unknown>;
@@ -26,9 +24,10 @@ export function createScheduleModelForFire(deps: {
 }): (agentId: string, model: string) => Promise<string | undefined> {
   return async (agentId, model) => {
     const capabilities = await deps.getCapabilities(agentId);
-    if (routesByModelName(capabilities) || sessionModelSupported(capabilities))
-      return model;
+    if (routesByModelName(capabilities)) return model;
     const own = (await deps.snapshotRepo.read(agentId))?.model ?? null;
+    if (sessionModelSupported(capabilities))
+      return own && plain(own) === plain(model) ? own : model;
     return own && plain(own) === plain(model) ? undefined : model;
   };
 }

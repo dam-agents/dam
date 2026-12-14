@@ -11,10 +11,13 @@ import {
   pickOptionId,
   verdictOfOutcome,
 } from "../../modules/approvals/infrastructure/wrapper-response-frames.js";
-import { createApprovalsService } from "../../modules/approvals/services/approvals-service.js";
 import { createDeliverySweeper } from "../../modules/approvals/services/delivery-sweeper.js";
 import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
 import type { ApprovalsRepository } from "../../modules/approvals/infrastructure/approvals-repository.js";
+import {
+  makePendingApprovalRow,
+  makeTestApprovalsService,
+} from "../helpers/approvals-fakes.js";
 
 const shared = "x".repeat(TOOL_CALL_ID_MAX);
 const aliased = [
@@ -283,11 +286,10 @@ function wholeRow(
   options: AcpPermissionOption[],
   verdict: "allow_once" | "allow",
 ): PendingApprovalRow {
-  return {
+  return makePendingApprovalRow({
     id: `acpnative:a:s:${verdict}`,
     type: "acp_native",
     agentId: "a",
-    ownerSub: "owner-1",
     sessionId: "s",
     payload: {
       kind: "acp_native",
@@ -296,14 +298,11 @@ function wholeRow(
       options,
       optionsWhole: true,
     },
-    createdAt: new Date(),
-    expiresAt: new Date(Date.now() + 60_000),
     resolvedAt: new Date(),
     verdict,
     decidedBy: "owner-1",
     status: "resolved",
-    deliveredAt: null,
-  } as PendingApprovalRow;
+  });
 }
 
 function repoFor(row: PendingApprovalRow): ApprovalsRepository {
@@ -323,25 +322,13 @@ async function deliver(
   verdict: "allow_once" | "allow",
 ): Promise<SentFrame["result"]["outcome"][]> {
   const sent: string[] = [];
-  const service = createApprovalsService({
+  const service = makeTestApprovalsService({
     repo: repoFor(wholeRow(options, verdict)),
-    webSearchRuleWriter: { write: async () => {} },
-    egressRuleWriter: {
-      insert: async (input) => ({
-        kind: "inserted",
-        row: { id: input.id, verdict: input.verdict, source: "inbox" },
-      }),
-    },
     wrapperFrameSender: {
       send: async (_agentId: string, frame: string) => {
         sent.push(frame);
       },
     },
-    isAgentOwnedBy: async () => true,
-    ownerSub: "owner-1",
-    actor: "owner-1",
-    actorEmail: null,
-    agentBinding: "*",
   });
 
   const outcome =

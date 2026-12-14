@@ -3,7 +3,7 @@
 #MISE hide=true
 #MISE raw=true
 #MISE env={ LIMA_INSTANCE = "platform-k3s-test", DAM_INSTALL = "default", E2E_LANE = "1" }
-#USAGE flag "--environment <name>" help="Wait for the lane in this agent's Environment of that name, on its forwarded backchannel"
+#USAGE flag "--environment <name>" help="Wait for the lane in this agent's App of that name, on its forwarded backchannel"
 set -eo pipefail
 
 . "$MISE_CONFIG_ROOT/.mise/lib/cluster.sh"

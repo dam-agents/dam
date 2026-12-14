@@ -1,0 +1,435 @@
+#!/usr/bin/env python3
+#MISE description="Test that platform-link shows the runner a fresh link ticket on every dial, and reuses the accepted link socket directly for key exchange and binary relay without redialing"
+#MISE sources=["base/rootfs/usr/local/bin/platform-link", ".mise/tasks/test/platform-link-proxy"]
+#MISE cache.enabled=true
+#MISE outputs=[]
+import http.server
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+
+SCRIPT = os.path.abspath(
+    os.path.join(
+        os.path.dirname(__file__), "../../../base/rootfs/usr/local/bin/platform-link"
+    )
+)
+
+# A stand-in for the dam CLI: `dam agent link-ticket <id>` prints a ticket that
+# names the id and how many were given so far, `dam app list --json` lists one
+# App of the agent's own and one shared with it, and `dam agent wake <id>` and
+# `dam app wake <name>` record the wake. Every call is appended to DAM_CALLS;
+# DAM_REFUSES makes link-ticket fail with that reason, as the platform's
+# refusal does.
+FAKE_DAM = """#!/usr/bin/env python3
+import json, os, sys
+
+calls = os.environ["DAM_CALLS"]
+with open(calls, "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+if sys.argv[1:3] == ["agent", "link-ticket"]:
+    if os.environ.get("DAM_REFUSES"):
+        sys.stderr.write("error: " + os.environ["DAM_REFUSES"] + "\\n")
+        sys.exit(4)
+    with open(calls) as f:
+        given = sum(1 for line in f if line.startswith("agent link-ticket"))
+    print(f"ticket-{sys.argv[3]}-{given}")
+elif sys.argv[1:] == ["app", "list", "--json"]:
+    print(json.dumps({
+        "apps": [{"id": "agent-123", "name": "demo"}],
+        "shared": [{"id": "agent-456", "name": "other", "sharedWithYou": True}],
+    }))
+elif sys.argv[1:3] in (["agent", "wake"], ["app", "wake"]):
+    print("woke")
+else:
+    sys.exit(2)
+"""
+
+FAKE_SOCAT = """#!/usr/bin/env python3
+import os, select, socket, sys
+
+assert sys.argv[1] == "-", f"expected stdio '-', got {sys.argv}"
+assert sys.argv[2].startswith("FD:") and sys.argv[2].endswith(",shut-down"), (
+    f"expected FD:<n>,shut-down, got {sys.argv}"
+)
+fd = int(sys.argv[2][3:].removesuffix(",shut-down"))
+assert os.environ.get("PLATFORM_LINK") == os.environ["EXPECT_LINK"], os.environ.get("PLATFORM_LINK")
+
+canary = int(os.environ["CANARY_FD"])
+try:
+    os.fstat(canary)
+    raise AssertionError(f"non-inheritable canary fd {canary} leaked across exec")
+except OSError:
+    pass
+
+sock = socket.fromfd(fd, socket.AF_UNIX, socket.SOCK_STREAM)
+os.close(fd)
+stdin_open = True
+sock_open = True
+while stdin_open or sock_open:
+    rlist = ([0] if stdin_open else []) + ([sock] if sock_open else [])
+    if not rlist:
+        break
+    ready, _, _ = select.select(rlist, [], [], 5.0)
+    if not ready:
+        raise RuntimeError("relay timed out")
+    if 0 in ready:
+        data = os.read(0, 65536)
+        if not data:
+            stdin_open = False
+            sock.shutdown(socket.SHUT_WR)
+        else:
+            sock.sendall(data)
+    if sock in ready:
+        data = sock.recv(65536)
+        if not data:
+            sock_open = False
+        else:
+            os.write(1, data)
+sock.close()
+"""
+
+HARNESS = """
+import importlib.machinery, importlib.util, os, socket, sys
+
+sock_path = os.environ["MOCK_VSOCK_PATH"]
+orig_socket = socket.socket
+
+class MockVsock(orig_socket):
+    def __init__(self, family=-1, type=-1, proto=-1, fileno=None):
+        if family == 40:
+            super().__init__(socket.AF_UNIX, socket.SOCK_STREAM)
+            self._vsock = True
+        else:
+            super().__init__(family, type, proto, fileno)
+            self._vsock = False
+
+    def connect(self, address):
+        if self._vsock:
+            assert address == (2, 6100), f"unexpected vsock addr {address}"
+            return super().connect(sock_path)
+        return super().connect(address)
+
+socket.AF_VSOCK = 40
+socket.socket = MockVsock
+
+loader = importlib.machinery.SourceFileLoader("platform_link", os.environ["PLATFORM_LINK_SCRIPT"])
+spec = importlib.util.spec_from_loader("platform_link", loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+mod.RETRY_S = 0.01
+
+canary_r, canary_w = os.pipe()
+os.environ["CANARY_FD"] = str(canary_r)
+mod.proxy(sys.argv[1])
+"""
+
+
+def read_line(conn):
+    buf = b""
+    while not buf.endswith(b"\n"):
+        chunk = conn.recv(1)
+        if not chunk:
+            break
+        buf += chunk
+    return buf
+
+
+def main():
+    tmp = tempfile.mkdtemp(prefix="platform-link-proxy-")
+    try:
+        home = os.path.join(tmp, "home")
+        bindir = os.path.join(tmp, "bin")
+        os.makedirs(os.path.join(home, ".ssh"), mode=0o700)
+        os.makedirs(bindir)
+
+        pubkey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey platform-link"
+        with open(os.path.join(home, ".ssh", "platform_link_ed25519"), "w") as f:
+            f.write("dummy-private-key\n")
+        with open(os.path.join(home, ".ssh", "platform_link_ed25519.pub"), "w") as f:
+            f.write(pubkey + "\n")
+
+        socat_path = os.path.join(bindir, "socat")
+        with open(socat_path, "w") as f:
+            f.write(FAKE_SOCAT)
+        os.chmod(socat_path, 0o755)
+        dam_path = os.path.join(bindir, "dam")
+        with open(dam_path, "w") as f:
+            f.write(FAKE_DAM)
+        os.chmod(dam_path, 0o755)
+        dam_calls_path = os.path.join(tmp, "dam-calls")
+
+        def dam_calls():
+            if not os.path.exists(dam_calls_path):
+                return []
+            with open(dam_calls_path) as f:
+                return f.read().splitlines()
+
+        # Scenario 1: refused once ("is not running"), woken once, accepted on 2nd dial,
+        # key + binary payload relayed on that SAME accepted socket without a 3rd dial.
+        # Each dial shows a ticket of its own for the App's id, found by its name.
+        sock_path = os.path.join(tmp, "runner.sock")
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(sock_path)
+        srv.listen(4)
+
+        client_payload = bytes(range(256)) * 64 + b"\x00\xff\r\nend"
+        server_payload = b"\xff\x00SSH-2.0-test\r\n" + bytes(reversed(range(256))) * 32
+        state = {"dials": 0, "got_key": None, "got_data": b""}
+
+        def run_mock_runner():
+            c1, _ = srv.accept()
+            state["dials"] += 1
+            assert read_line(c1) == b"ticket-agent-123-1\n"
+            c1.sendall(b"refused agent-123 is not running\n")
+            c1.close()
+
+            c2, _ = srv.accept()
+            state["dials"] += 1
+            assert read_line(c2) == b"ticket-agent-123-2\n"
+            c2.sendall(b"ok\n")
+            state["got_key"] = read_line(c2)
+            chunks = []
+            while True:
+                data = c2.recv(65536)
+                if not data:
+                    break
+                chunks.append(data)
+            state["got_data"] = b"".join(chunks)
+            c2.sendall(server_payload)
+            c2.shutdown(socket.SHUT_WR)
+            c2.close()
+
+        t = threading.Thread(target=run_mock_runner, daemon=True)
+        t.start()
+
+        env = {
+            **os.environ,
+            "HOME": home,
+            "PATH": f"{bindir}:{os.environ.get('PATH', '')}",
+            "MOCK_VSOCK_PATH": sock_path,
+            "PLATFORM_LINK_SCRIPT": SCRIPT,
+            "EXPECT_LINK": "app-demo",
+            "DAM_SERVER": "https://platform.test",
+            "DAM_CALLS": dam_calls_path,
+        }
+        proc = subprocess.run(
+            [sys.executable, "-c", HARNESS, "app-demo"],
+            input=client_payload,
+            capture_output=True,
+            env=env,
+            timeout=10,
+        )
+        t.join(timeout=5)
+        assert proc.returncode == 0, f"stderr={proc.stderr!r}"
+        assert b"waking app-demo..." in proc.stderr, f"stderr={proc.stderr!r}"
+        assert (
+            state["dials"] == 2
+        ), f"expected exactly 2 dials (refused + reused), got {state['dials']}"
+        assert (
+            state["got_key"] == (pubkey + "\n").encode()
+        ), f"got_key={state['got_key']!r}"
+        assert state["got_data"] == client_payload, "binary client->server payload mismatch"
+        assert proc.stdout == server_payload, "binary server->client payload mismatch"
+        assert dam_calls() == [
+            "app list --json",
+            "agent link-ticket agent-123",
+            "app wake demo",
+            "agent link-ticket agent-123",
+        ], f"unexpected dam calls: {dam_calls()}"
+        srv.close()
+
+        # Scenario 2: a refusal by the runner that is not a sleeping target exits
+        # immediately without waking or execing socat.
+        os.remove(dam_calls_path)
+        sock_path2 = os.path.join(tmp, "runner2.sock")
+        srv2 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv2.bind(sock_path2)
+        srv2.listen(2)
+
+        def run_refuse():
+            c, _ = srv2.accept()
+            assert read_line(c).startswith(b"ticket-agent-123-")
+            c.sendall(b"refused the link ticket has expired\n")
+            c.close()
+
+        t2 = threading.Thread(target=run_refuse, daemon=True)
+        t2.start()
+        proc2 = subprocess.run(
+            [sys.executable, "-c", HARNESS, "app-demo"],
+            input=b"",
+            capture_output=True,
+            env={**env, "MOCK_VSOCK_PATH": sock_path2},
+            timeout=10,
+        )
+        t2.join(timeout=5)
+        assert proc2.returncode == 1
+        assert b"the link ticket has expired" in proc2.stderr
+        assert not [c for c in dam_calls() if " wake " in f" {c} "], dam_calls()
+        srv2.close()
+
+        # Scenario 2b: the platform gives no ticket. Its reason is printed and the
+        # runner is never dialed.
+        os.remove(dam_calls_path)
+        sock_path2b = os.path.join(tmp, "runner2b.sock")
+        srv2b = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv2b.bind(sock_path2b)
+        srv2b.listen(2)
+        srv2b.settimeout(0.5)
+        proc2b = subprocess.run(
+            [sys.executable, "-c", HARNESS, "sub-agent-0123456789abcdef"],
+            input=b"",
+            capture_output=True,
+            env={
+                **env,
+                "MOCK_VSOCK_PATH": sock_path2b,
+                "DAM_REFUSES": "not an agent this agent may enter",
+            },
+            timeout=10,
+        )
+        assert proc2b.returncode == 1
+        assert b"not an agent this agent may enter" in proc2b.stderr, proc2b.stderr
+        try:
+            srv2b.accept()
+            raise AssertionError("the runner was dialed without a ticket")
+        except socket.timeout:
+            pass
+        srv2b.close()
+
+        # Scenario 2c: an agent that does not hold the platform's Connection has
+        # no key to ask with: it is told so, and neither the platform nor the
+        # runner is asked.
+        os.remove(dam_calls_path)
+        without = {k: v for k, v in env.items() if k != "DAM_SERVER"}
+        proc2c = subprocess.run(
+            [sys.executable, "-c", HARNESS, "sub-agent-0123456789abcdef"],
+            input=b"",
+            capture_output=True,
+            env={**without, "MOCK_VSOCK_PATH": sock_path2b},
+            timeout=10,
+        )
+        assert proc2c.returncode == 1
+        assert b"does not hold" in proc2c.stderr, proc2c.stderr
+        assert dam_calls() == [], dam_calls()
+
+        # Scenario 2d: a sleeping sub-agent is woken through the dam CLI, by its
+        # agent id, and reached on the next dial with a new ticket.
+        sock_path2d = os.path.join(tmp, "runner2d.sock")
+        srv2d = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv2d.bind(sock_path2d)
+        srv2d.listen(4)
+        sub = "agent-0123456789abcdef"
+
+        def run_sub():
+            c1, _ = srv2d.accept()
+            assert read_line(c1) == f"ticket-{sub}-1\n".encode()
+            c1.sendall(f"refused {sub} is not running\n".encode())
+            c1.close()
+            c2, _ = srv2d.accept()
+            assert read_line(c2) == f"ticket-{sub}-2\n".encode()
+            c2.sendall(b"ok\n")
+            read_line(c2)
+            while c2.recv(65536):
+                pass
+            c2.close()
+
+        t2d = threading.Thread(target=run_sub, daemon=True)
+        t2d.start()
+        proc2d = subprocess.run(
+            [sys.executable, "-c", HARNESS, f"sub-{sub}"],
+            input=b"hello",
+            capture_output=True,
+            env={**env, "MOCK_VSOCK_PATH": sock_path2d, "EXPECT_LINK": f"sub-{sub}"},
+            timeout=10,
+        )
+        t2d.join(timeout=5)
+        assert proc2d.returncode == 0, f"stderr={proc2d.stderr!r}"
+        assert dam_calls() == [
+            f"agent link-ticket {sub}",
+            f"agent wake {sub}",
+            f"agent link-ticket {sub}",
+        ], dam_calls()
+        srv2d.close()
+
+        # Scenario 3 (when real socat is on PATH): verify half-close (shut-down) over
+        # the accepted fd where the peer waits for client EOF before writing its reply.
+        if shutil.which("socat"):
+            sock_path3 = os.path.join(tmp, "runner3.sock")
+            srv3 = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv3.bind(sock_path3)
+            srv3.listen(2)
+            real_state = {"dials": 0, "got_key": None, "got_data": b""}
+
+            def run_real_socat_runner():
+                c, _ = srv3.accept()
+                real_state["dials"] += 1
+                assert read_line(c).startswith(b"ticket-agent-123-")
+                c.sendall(b"ok\n")
+                real_state["got_key"] = read_line(c)
+                chunks = []
+                while True:
+                    data = c.recv(65536)
+                    if not data:
+                        break
+                    chunks.append(data)
+                real_state["got_data"] = b"".join(chunks)
+                c.sendall(server_payload)
+                c.shutdown(socket.SHUT_WR)
+                c.close()
+
+            t3 = threading.Thread(target=run_real_socat_runner, daemon=True)
+            t3.start()
+            realbin = os.path.join(tmp, "realbin")
+            os.makedirs(realbin)
+            shutil.copy(dam_path, os.path.join(realbin, "dam"))
+            real_env = {
+                **os.environ,
+                "HOME": home,
+                "PATH": f"{realbin}:{os.environ.get('PATH', '')}",
+                "MOCK_VSOCK_PATH": sock_path3,
+                "PLATFORM_LINK_SCRIPT": SCRIPT,
+                "DAM_SERVER": "https://platform.test",
+                "DAM_CALLS": dam_calls_path,
+            }
+            proc3 = subprocess.run(
+                [sys.executable, "-c", HARNESS, "app-demo"],
+                input=client_payload,
+                capture_output=True,
+                env=real_env,
+                timeout=10,
+            )
+            t3.join(timeout=5)
+            assert proc3.returncode == 0, f"real socat failed: stderr={proc3.stderr!r}"
+            assert real_state["dials"] == 1, f"expected 1 dial, got {real_state['dials']}"
+            assert real_state["got_key"] == (pubkey + "\n").encode()
+            assert real_state["got_data"] == client_payload
+            assert proc3.stdout == server_payload
+            srv3.close()
+
+        # Scenario 4: an App shared with this agent, or a name it does not own,
+        # is not reached: it is refused by name before any ticket is asked for.
+        os.remove(dam_calls_path)
+        proc4 = subprocess.run(
+            [sys.executable, "-c", HARNESS, "app-other"],
+            input=b"",
+            capture_output=True,
+            env=env,
+            timeout=10,
+        )
+        assert proc4.returncode == 1
+        assert b"you own no App named other" in proc4.stderr, proc4.stderr
+        assert dam_calls() == ["app list --json"], dam_calls()
+
+        print(
+            "platform-link shows a fresh ticket on every dial and reuses the accepted link socket for key exchange and binary relay"
+        )
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

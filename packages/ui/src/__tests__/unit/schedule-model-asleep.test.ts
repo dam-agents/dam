@@ -8,6 +8,7 @@ import { ScheduleChoicesField } from "../../modules/schedules/forms/schedule-fie
 
 const state = vi.hoisted(() => ({
   routed: true,
+  hasRun: true,
   operable: false,
   comingUp: false,
   harnesses: [
@@ -54,6 +55,7 @@ vi.mock("../../modules/agents/api/harness-config.js", () => ({
       harnesses: state.harnesses,
     },
   }),
+  useResolvedHarnessConfig: () => ({ hasRun: state.hasRun }),
 }));
 
 vi.mock("../../modules/agents/api/queries.js", () => ({
@@ -125,9 +127,6 @@ vi.mock("../../modules/sessions/api/session-pair.js", () => ({
 
 vi.mock("../../modules/schedules/api/session-model.js", () => ({
   useScheduleDefault: () => ({ data: undefined }),
-  useHasHarnessDefault: () => false,
-  useSessionModelChoices: () =>
-    state.operable ? [{ value: "gpt-5.5", name: "GPT-5.5" }] : [],
 }));
 
 interface Choices {
@@ -160,6 +159,7 @@ const render = () => renderToStaticMarkup(createElement(Field));
 describe("the schedule form's model on a sleeping agent", () => {
   afterEach(() => {
     state.routed = true;
+    state.hasRun = true;
     state.operable = false;
     state.comingUp = false;
   });
@@ -171,11 +171,15 @@ describe("the schedule form's model on a sleeping agent", () => {
     expect(asleep).not.toContain("Start agent to edit");
   });
 
-  // TEST_SCENARIO: A new agent that never ran has reported no harnesses; the field still offers the start rather than a picker with nothing to pick.
+  // TEST_SCENARIO: A new agent that never ran has reported no harnesses; the field still offers the start rather than a picker with nothing to pick or an outdated notice.
   it("offers to start an agent that never ran", () => {
     state.harnesses = null;
+    state.hasRun = false;
+    state.routed = false;
     try {
-      expect(render()).toContain("Start agent to edit");
+      const html = render();
+      expect(html).toContain("Start agent to edit");
+      expect(html).not.toContain("Update this agent&#x27;s image");
     } finally {
       state.harnesses = [
         {
@@ -188,14 +192,12 @@ describe("the schedule form's model on a sleeping agent", () => {
     }
   });
 
-  // TEST_SCENARIO: On a runtime without the Model Router the single model field lists the default harness's models, read from the running agent too; asleep, it offers the start instead of vanishing.
-  it("offers to start the agent on a runtime without the Model Router", () => {
+  // TEST_SCENARIO: A booted runtime without the Model Router degrades to a read-only upgrade notice instead of offering model selection.
+  it("shows a read-only upgrade notice on a runtime without the Model Router", () => {
     state.routed = false;
-    expect(render()).toContain("Start agent to edit");
-    state.operable = true;
-    const awake = render();
-    expect(awake).toContain('aria-label="Model"');
-    expect(awake).not.toContain("Start agent to edit");
+    const html = render();
+    expect(html).toContain("Update this agent&#x27;s image to change models.");
+    expect(html).not.toContain('data-picker="Schedule harness and model"');
   });
 
   // TEST_SCENARIO: Once the agent is up, the picker is back.

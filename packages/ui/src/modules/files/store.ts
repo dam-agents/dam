@@ -6,22 +6,15 @@ import {
 } from "../../lib/persisted-prefs.js";
 import type { PlatformStore } from "../../store.js";
 
-const FILES_SECTION_OPEN_STORAGE_KEY = "platform-files-open";
 const SHOW_HIDDEN_FILES_STORAGE_KEY = "platform-files-show-hidden";
 
 export const DEFAULT_EXPANDED_DIRS: ReadonlySet<string> = new Set(["work"]);
 
 export interface FilesSlice {
-  filesSectionOpen: boolean;
   showHiddenFiles: boolean;
-  openFileDirty: boolean;
-  openFileEdit: boolean;
   expandedDirs: Record<string, Set<string>>;
   importingAgents: Record<string, number>;
-  setOpenFileEdit: (edit: boolean) => void;
-  setFilesSectionOpen: (open: boolean) => void;
   setShowHiddenFiles: (show: boolean) => void;
-  setOpenFileDirty: (dirty: boolean) => void;
   toggleExpandedDir: (agentId: string, path: string) => void;
   pruneExpandedDir: (agentId: string, path: string) => void;
   renameExpandedDir: (agentId: string, from: string, to: string) => void;
@@ -57,22 +50,13 @@ export const createFilesSlice: StateCreator<
   [],
   FilesSlice
 > = (set) => ({
-  filesSectionOpen: readPersistedFlag(FILES_SECTION_OPEN_STORAGE_KEY, false),
   showHiddenFiles: readPersistedFlag(SHOW_HIDDEN_FILES_STORAGE_KEY, false),
-  openFileDirty: false,
-  openFileEdit: false,
   expandedDirs: {},
   importingAgents: {},
-  setOpenFileEdit: (edit) => set({ openFileEdit: edit }),
-  setFilesSectionOpen: (open) => {
-    writePersistedFlag(FILES_SECTION_OPEN_STORAGE_KEY, open);
-    set({ filesSectionOpen: open });
-  },
   setShowHiddenFiles: (show) => {
     writePersistedFlag(SHOW_HIDDEN_FILES_STORAGE_KEY, show);
     set({ showHiddenFiles: show });
   },
-  setOpenFileDirty: (dirty) => set({ openFileDirty: dirty }),
   toggleExpandedDir: (agentId, path) => {
     set((state) => {
       const current = state.expandedDirs[agentId] ?? DEFAULT_EXPANDED_DIRS;

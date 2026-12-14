@@ -1,0 +1,72 @@
+{
+  "title": "A metered model call",
+  "desc": "The harness in the agent's machine sends a model call to its gateway. The gateway asks the api-server whether the call may go. Under every limit, the gateway adds the credential, sends the call to the provider, passes the reply back unchanged, and sends a spend record of the call to the api-server, which prices it and adds it to the day. When a limit is reached, the api-server refuses the call, the gateway answers the harness with a refusal, and the api-server asks the owner whether to continue.",
+  "numbered": true,
+  "participants": [
+    {
+      "id": "harness",
+      "title": "Harness",
+      "text": "In the agent's machine",
+      "external": true
+    },
+    {
+      "id": "gateway",
+      "title": "gateway",
+      "text": "Meters the call",
+      "kind": "boundary",
+      "code": "packages/controller/pkg/reconciler/envoy_spend_meter.go#spendMeterFilterName"
+    },
+    {
+      "id": "api",
+      "title": "api-server",
+      "text": "Checks, prices, counts",
+      "kind": "control",
+      "code": [
+        "packages/api-server/src/modules/spend/services/spend-check.ts#export function createSpendCheck(",
+        "packages/api-server/src/modules/spend/services/spend-ingest.ts#export function createSpendIngest("
+      ]
+    },
+    {
+      "id": "provider",
+      "title": "Model provider",
+      "external": true
+    },
+    {
+      "id": "owner",
+      "title": "Owner",
+      "external": true
+    }
+  ],
+  "messages": [
+    { "from": "harness", "to": "gateway", "label": "model call" },
+    { "from": "gateway", "to": "api", "label": "may it go?" },
+    {
+      "frame": [
+        {
+          "label": "under every limit",
+          "messages": [
+            { "from": "api", "to": "gateway", "label": "allow", "dashed": true },
+            { "from": "gateway", "to": "provider", "label": "call, with the credential" },
+            { "from": "provider", "to": "gateway", "label": "reply, with usage", "dashed": true },
+            { "from": "gateway", "to": "harness", "label": "reply, unchanged", "dashed": true },
+            { "from": "gateway", "to": "api", "label": "spend record", "sub": "priced, added to the day" }
+          ]
+        },
+        {
+          "label": "a limit is reached",
+          "messages": [
+            { "from": "api", "to": "gateway", "label": "refuse", "dashed": true },
+            { "from": "gateway", "to": "harness", "label": "refusal", "dashed": true },
+            {
+              "from": "api",
+              "to": "owner",
+              "label": "continue?",
+              "sub": "a spend-limit approval",
+              "code": "packages/api-server/src/modules/approvals/services/spend-limit-questions.ts"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

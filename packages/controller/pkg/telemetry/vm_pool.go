@@ -37,7 +37,7 @@ var vmPoolGauges = sync.OnceFunc(func() {
 	}
 	committed := gauge("platform.vm_pool.committed", "What the users' VM pools promise, by resource: memory and storage in bytes, cpu in millicores")
 	reserved := gauge("platform.vm_pool.reserved", "What the scheduler accounts for the users' VM runners, by resource")
-	capacity := gauge("platform.vm_pool.capacity", "What the nodes that can run a VM runner hold, by resource; storage only where the storage driver publishes its capacity")
+	capacity := gauge("platform.vm_pool.capacity", "What the nodes that can run a VM runner hold, by resource: memory in bytes, cpu in millicores")
 	runners := gauge("platform.vm_pool.runners", "Users' VM runners by resource and by the level of their pool: ok, warning (75%) or critical (90%)")
 	pending := gauge("platform.vm_runner.resize_pending", "VM runner pods whose in-place resize the node has deferred or found infeasible")
 	nodeLost := gauge("platform.vm_runner.node_lost", "VM runner pods on a node the cluster does not report ready; every machine of their owners is down until it returns or is fenced")

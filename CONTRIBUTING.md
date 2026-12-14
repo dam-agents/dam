@@ -36,6 +36,14 @@ To run the checks before every commit:
 mise generate git-pre-commit --write --task=check
 ```
 
+To scan each commit for credentials, which IBM requires of its contributors, turn the Detect Secrets hook on after that:
+
+```sh
+pre-commit install
+```
+
+It runs beside the hook above; [`docs/security/secrets.md`](docs/security/secrets.md) says what to do with a finding.
+
 ## Making changes
 
 - **Code rules.** Language-level rules are indexed in [`docs/guidelines/code/index.md`](docs/guidelines/code/index.md).

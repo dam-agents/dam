@@ -11,6 +11,7 @@ export const CHART_DEFAULT_LINKS: Links = {
   computeRequest:
     "https://ibm-research.slack.com/archives/C0B3F03NB24/p1788879773235759",
   slackInstallRequest: null,
+  community: null,
 };
 
 export const fakeLinks: { current: Links } = {
@@ -25,6 +26,7 @@ function external(name: keyof Links): string | null {
 export const useLinks = () => ({ data: fakeLinks.current });
 export const useSlackInstallRequestUrl = () => external("slackInstallRequest");
 export const useComputeRequestUrl = () => external("computeRequest");
+export const useCommunityUrl = () => external("community");
 export const useDocsUrl = (page: DocsPage) => {
   const root = external("docs");
   return root && docsPageUrl(root, page);

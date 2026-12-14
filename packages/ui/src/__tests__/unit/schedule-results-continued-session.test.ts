@@ -7,9 +7,6 @@ const list = vi.fn();
 vi.mock("../../modules/acp/acp.js", () => ({
   openInitializedConnection: vi.fn(),
 }));
-vi.mock("../../modules/agents/api/queries.js", () => ({
-  agentLacksLiveUpdates: () => false,
-}));
 vi.mock("../../modules/agents/agent-trpc.js", () => ({
   agentTrpc: () => ({ sessions: { list: { query: list } } }),
 }));

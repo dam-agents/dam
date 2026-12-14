@@ -6,21 +6,17 @@ import {
   hasErrorCode,
   retryWhileUnreachable,
 } from "../../../core/retry-unreachable.js";
-import { securityLog } from "../../../core/security-log.js";
 import {
   describeWakeFailure,
   isAgentStoppedError,
   isAgentWakeTimeoutError,
 } from "../../../modules/agents/index.js";
 import { agentServiceAddress } from "../../../modules/agents/infrastructure/k8s.js";
-import { clientIp, hasAgentBinding, hasScope } from "../admission/auth.js";
+import { enforceRuntimeCall } from "../access/http-enforce.js";
 import type { ApiVariables } from "../deps.js";
-import type { EditorRuntimeAccess } from "./editor-runtime-access.js";
 
 export interface AgentTrpcProxyDeps {
   namespace: string;
-  verifyOwner: (agentId: string, ownerSub: string) => Promise<boolean>;
-  editorRuntime: EditorRuntimeAccess;
   ensureReady: (agentId: string) => Promise<unknown>;
   upstreamBase?: (agentId: string) => string;
 }
@@ -38,6 +34,12 @@ const NEVER_REACHED_CODES = new Set([
   "UND_ERR_CONNECT_TIMEOUT",
 ]);
 const MAYBE_REACHED_CODES = new Set(["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
+const REQUEST_HEADER_ALLOWLIST = new Set([
+  "accept",
+  "content-type",
+  "trpc-accept",
+]);
+const RESPONSE_HEADER_ALLOWLIST = new Set(["content-type"]);
 
 function retryableFor(method: string, replayable: boolean) {
   if (method === "GET" || method === "HEAD")
@@ -65,43 +67,11 @@ export function createAgentTrpcProxy(deps: AgentTrpcProxyDeps) {
     ((agentId: string) =>
       `http://${agentServiceAddress(agentId, deps.namespace)}`);
   return async (c: ProxyCtx) => {
-    const user = c.get("user");
     const agentId = c.req.param("id")!;
     const rest = c.req.path.replace(`/api/agents/${agentId}/trpc`, "");
-    const admitted =
-      (await deps.verifyOwner(agentId, user.sub)) ||
-      (await deps.editorRuntime(agentId, user, {
-        paths: rest.replace(/^\//, "").split(",").filter(Boolean),
-        mutation: c.req.method !== "GET",
-      }));
-    if (!admitted) {
-      securityLog("warn", "authz.owner_mismatch", {
-        category: "authz",
-        actor: user.sub,
-        actorKind: "user",
-        agentId,
-        decision: "deny",
-        reason: "not-owner",
-        sourceIp: clientIp(c),
-        detail: { surface: "trpc-proxy" },
-      });
+    const paths = rest.replace(/^\//, "").split(",").filter(Boolean);
+    if (!(await enforceRuntimeCall(c, agentId, paths)))
       return c.json({ error: "not found" }, 404);
-    }
-    if (!hasScope(user, "agents:operate")) {
-      return c.json(
-        { error: "forbidden", message: "Requires agents:operate" },
-        403,
-      );
-    }
-    if (!hasAgentBinding(user, agentId)) {
-      return c.json(
-        {
-          error: "forbidden",
-          message: `API key is not bound to agent ${agentId}`,
-        },
-        403,
-      );
-    }
 
     try {
       await deps.ensureReady(agentId);
@@ -127,9 +97,11 @@ export function createAgentTrpcProxy(deps: AgentTrpcProxyDeps) {
 
     const qs = c.req.url.includes("?") ? "?" + c.req.url.split("?")[1] : "";
     const upstreamUrl = `${upstreamBase(agentId)}/api/trpc${rest}${qs}`;
-    const headers = new Headers(c.req.raw.headers);
-    headers.delete("host");
-    headers.delete("authorization");
+    const headers = new Headers();
+    for (const [name, value] of c.req.raw.headers) {
+      if (REQUEST_HEADER_ALLOWLIST.has(name.toLowerCase()))
+        headers.set(name, value);
+    }
     try {
       const body = await replayableBody(c.req.raw);
       const replayable = !(body instanceof ReadableStream);
@@ -140,6 +112,7 @@ export function createAgentTrpcProxy(deps: AgentTrpcProxyDeps) {
             method: c.req.method,
             headers,
             body,
+            redirect: "error",
             // @ts-expect-error -- node fetch supports duplex
             duplex: "half",
           }),
@@ -151,9 +124,14 @@ export function createAgentTrpcProxy(deps: AgentTrpcProxyDeps) {
           log: (msg) => getLogger().info({ agentId }, msg),
         },
       );
+      const outHeaders = new Headers();
+      for (const [name, value] of upstream.headers) {
+        if (RESPONSE_HEADER_ALLOWLIST.has(name.toLowerCase()))
+          outHeaders.set(name, value);
+      }
       return new Response(upstream.body, {
         status: upstream.status,
-        headers: upstream.headers,
+        headers: outHeaders,
       });
     } catch (err) {
       getLogger().warn(

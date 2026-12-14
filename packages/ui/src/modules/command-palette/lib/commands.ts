@@ -191,8 +191,9 @@ function approvalCommands(
   return [
     command({
       id: "approvals:panel",
-      prefix: "approvals: ",
+      prefix: "notifications: ",
       label: input.approvalsOpen ? "close panel" : "open panel",
+      keywords: ["approvals"],
       icon: Notification,
       prior: PRIOR.approvalsPanel,
       run: () => act.setApprovalsOpen(!input.approvalsOpen),

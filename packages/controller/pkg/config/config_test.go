@@ -24,6 +24,7 @@ func TestLoadFromEnv_AllSet(t *testing.T) {
 	assert.Equal(t, "my-release", cfg.ReleaseName)
 	assert.Equal(t, "custom-lease", cfg.LeaseName)
 	assert.Equal(t, "controller-0", cfg.PodName)
+	assert.Equal(t, "my-release-extauthz-abc.custom-ns.svc.cluster.local", cfg.ExtAuthzHostFor("abc"))
 }
 
 func TestLoadFromEnv_Defaults(t *testing.T) {
@@ -37,6 +38,64 @@ func TestLoadFromEnv_Defaults(t *testing.T) {
 	assert.Equal(t, "default", cfg.ReleaseNamespace)
 	assert.Equal(t, "platform-controller", cfg.LeaseName)
 	assert.Equal(t, "platform-extauthz-inst-1.default.svc.cluster.local", cfg.ExtAuthzHostFor("inst-1"))
+	assert.False(t, cfg.OTelEnabled())
+	assert.Equal(t, 2048, cfg.VM.Runner.MachineMemoryMiB)
+}
+
+// TEST_SCENARIO: the leader lease outlasts a control-plane stall of up to 20 s by default, an install can set its timings, and timings the leader election would refuse fail at startup with the setting named.
+func TestLoadFromEnv_LeaseTimings(t *testing.T) {
+	setEnv(t, map[string]string{"PLATFORM_RELEASE_NAME": "platform", "POD_NAME": "controller-0"})
+	cfg, err := LoadFromEnv()
+	require.NoError(t, err)
+	assert.Equal(t, 30*time.Second, cfg.LeaseDuration)
+	assert.Equal(t, 20*time.Second, cfg.LeaseRenewDeadline)
+
+	setEnv(t, map[string]string{"PLATFORM_RELEASE_NAME": "platform", "POD_NAME": "controller-0", "PLATFORM_LEASE_DURATION": "1m", "PLATFORM_LEASE_RENEW_DEADLINE": "45s"})
+	cfg, err = LoadFromEnv()
+	require.NoError(t, err)
+	assert.Equal(t, time.Minute, cfg.LeaseDuration)
+	assert.Equal(t, 45*time.Second, cfg.LeaseRenewDeadline)
+
+	for _, bad := range []map[string]string{
+		{"PLATFORM_LEASE_DURATION": "20s", "PLATFORM_LEASE_RENEW_DEADLINE": "20s"},
+		{"PLATFORM_LEASE_DURATION": "20.5s", "PLATFORM_LEASE_RENEW_DEADLINE": "20.4s"},
+		{"PLATFORM_LEASE_RENEW_DEADLINE": "2s"},
+		{"PLATFORM_LEASE_DURATION": "thirty"},
+	} {
+		bad["PLATFORM_RELEASE_NAME"], bad["POD_NAME"] = "platform", "controller-0"
+		setEnv(t, bad)
+		_, err = LoadFromEnv()
+		assert.ErrorContains(t, err, "PLATFORM_LEASE_", "%v", bad)
+	}
+}
+
+// TEST_SCENARIO: the controller's kube client rate limits default to 500 requests a second with a burst of 1000, an install can set them, and a limit that is not a positive finite number fails at startup with the setting named.
+func TestLoadFromEnv_KubeClientRateLimits(t *testing.T) {
+	setEnv(t, map[string]string{"PLATFORM_RELEASE_NAME": "platform", "POD_NAME": "controller-0"})
+	cfg, err := LoadFromEnv()
+	require.NoError(t, err)
+	assert.Equal(t, float32(500), cfg.KubeQPS)
+	assert.Equal(t, 1000, cfg.KubeBurst)
+
+	setEnv(t, map[string]string{"PLATFORM_RELEASE_NAME": "platform", "POD_NAME": "controller-0", "PLATFORM_KUBE_QPS": "750.5", "PLATFORM_KUBE_BURST": "1500"})
+	cfg, err = LoadFromEnv()
+	require.NoError(t, err)
+	assert.Equal(t, float32(750.5), cfg.KubeQPS)
+	assert.Equal(t, 1500, cfg.KubeBurst)
+
+	for _, bad := range []map[string]string{
+		{"PLATFORM_KUBE_QPS": "0"},
+		{"PLATFORM_KUBE_QPS": "-1"},
+		{"PLATFORM_KUBE_QPS": "fast"},
+		{"PLATFORM_KUBE_QPS": "+Inf"},
+		{"PLATFORM_KUBE_BURST": "0"},
+		{"PLATFORM_KUBE_BURST": "1.5"},
+	} {
+		bad["PLATFORM_RELEASE_NAME"], bad["POD_NAME"] = "platform", "controller-0"
+		setEnv(t, bad)
+		_, err = LoadFromEnv()
+		assert.ErrorContains(t, err, "PLATFORM_KUBE_", "%v", bad)
+	}
 }
 
 func TestLoadFromEnv_Telemetry(t *testing.T) {
@@ -72,17 +131,6 @@ func TestLoadFromEnv_RejectsMissingStorageSize(t *testing.T) {
 	_, err := LoadFromEnv()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "storageSize")
-}
-
-func TestExtAuthzHostFor_ComposesFQDN(t *testing.T) {
-	setEnv(t, map[string]string{
-		"PLATFORM_RELEASE_NAME":      "my-release",
-		"PLATFORM_RELEASE_NAMESPACE": "custom-ns",
-		"POD_NAME":                   "controller-0",
-	})
-	cfg, err := LoadFromEnv()
-	require.NoError(t, err)
-	assert.Equal(t, "my-release-extauthz-abc.custom-ns.svc.cluster.local", cfg.ExtAuthzHostFor("abc"))
 }
 
 func TestPrincipalFor_SPIFFEShape(t *testing.T) {
@@ -220,14 +268,14 @@ func TestLoadFromEnv_GatewayEgressPeers(t *testing.T) {
 const (
 	minAgentBaseJSON               = `{"vmIdleTimeout": "5m"}`
 	minAgentVMJSON                 = `{"runner":{"image":"vm-runner:1","storage":"40Gi","resources":{"limits":{"memory":"8Gi"}},"releaseHostPath":"/var/lib/r"}}`
-	minHarnessTemplateDefaultsJSON = `{"storageSize": "10Gi", "resources": {"limits": {"cpu": "1", "memory": "1Gi"}}}`
+	minHarnessTemplateDefaultsJSON = `{"storageSize": "10Gi"}`
 )
 
 func setEnv(t *testing.T, vars map[string]string) {
 	t.Helper()
 	for _, key := range []string{
 		"PLATFORM_AGENT_NAMESPACE", "PLATFORM_RELEASE_NAMESPACE", "PLATFORM_RELEASE_NAME",
-		"PLATFORM_LEASE_NAME", "POD_NAME",
+		"PLATFORM_LEASE_NAME", "PLATFORM_LEASE_DURATION", "PLATFORM_LEASE_RENEW_DEADLINE", "POD_NAME",
 		"AGENT_BASE", "AGENT_HARNESS_TEMPLATE_DEFAULTS",
 		"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_PROTOCOL",
 		"OTEL_TRACES_SAMPLER", "OTEL_TRACES_SAMPLER_ARG",
@@ -237,7 +285,7 @@ func setEnv(t *testing.T, vars map[string]string) {
 		"PLATFORM_TELEMETRY_COLLECTOR_HOST", "PLATFORM_TELEMETRY_COLLECTOR_PORT",
 		"PLATFORM_GATEWAY_UPSTREAM_EXTRA_CAS",
 		"PLATFORM_AGENT_STORE", "PLATFORM_AGENT_STORE_MARKER",
-		"PLATFORM_DATABASE_URL", "PLATFORM_HEALTH_PORT",
+		"PLATFORM_DATABASE_URL", "PLATFORM_HEALTH_PORT", "PLATFORM_KUBE_QPS", "PLATFORM_KUBE_BURST",
 	} {
 		os.Unsetenv(key)
 		t.Cleanup(func() { os.Unsetenv(key) })
@@ -281,16 +329,6 @@ func TestLoadFromEnv_OTelEnv_OnlyOtelPrefix(t *testing.T) {
 	require.NoError(t, err)
 	_, leaked := cfg.OTelEnv["SOME_SECRET"]
 	assert.False(t, leaked)
-}
-
-func TestLoadFromEnv_OTelEnv_DisabledWhenNoEndpoint(t *testing.T) {
-	setEnv(t, map[string]string{
-		"PLATFORM_RELEASE_NAME": "platform",
-		"POD_NAME":              "controller-0",
-	})
-	cfg, err := LoadFromEnv()
-	require.NoError(t, err)
-	assert.False(t, cfg.OTelEnabled())
 }
 
 func TestOTelExporter_Parsing(t *testing.T) {
@@ -389,18 +427,6 @@ func TestLoadFromEnv_RejectsAVMRunnerWithNoMemoryLimit(t *testing.T) {
 	cfg, err := LoadFromEnv()
 	require.NoError(t, err)
 	assert.Equal(t, "8Gi", cfg.VM.Runner.Resources.Limits.Memory().String())
-}
-
-// TEST_SCENARIO: a runner configuration that names no machine memory keeps the chart's 2 GiB, the value a machine takes where its owner's pool cannot size it. Every chart render sends it, so this is the value a hand-written AGENT_VM gets.
-func TestLoadFromEnv_MachineMemoryDefaultsToTheChartsValue(t *testing.T) {
-	base := map[string]string{
-		"PLATFORM_RELEASE_NAME": "platform",
-		"POD_NAME":              "controller-0",
-	}
-	setEnv(t, base)
-	cfg, err := LoadFromEnv()
-	require.NoError(t, err)
-	assert.Equal(t, 2048, cfg.VM.Runner.MachineMemoryMiB)
 }
 
 // TEST_SCENARIO: runner pods take a new runner image only as a hand-off from the node's release directory, so virtualization with runner pods and no such directory is refused at start. A host runner outside the cluster has no pod to hand off in, and needs none.

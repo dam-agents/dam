@@ -1,8 +1,17 @@
 use std::io::Read;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use nix::mount::{mount, MsFlags};
+use nix::sys::resource::{setrlimit, Resource};
+use nix::sys::signal::{kill, Signal};
+use nix::sys::socket::{
+    accept4, bind, connect, listen, socket, AddressFamily, Backlog, SockFlag, SockType, VsockAddr,
+};
+use nix::sys::time::{TimeSpec, TimeValLike};
+use nix::time::{clock_gettime, clock_settime, ClockId};
+use nix::unistd::{getpid, sethostname, sync, Pid};
 use smolvm_protocol::{error_codes, AgentRequest, AgentResponse, Envelope};
 
 use super::*;
@@ -112,21 +121,14 @@ pub fn mount_typed(
     flags: libc::c_ulong,
     data: &str,
 ) -> io::Result<()> {
-    let source = cstring(OsStr::new(source))?;
-    let target = cstring(target.as_os_str())?;
-    let fstype = cstring(OsStr::new(fstype))?;
-    let data = cstring(OsStr::new(data))?;
-    // SAFETY: every argument is a NUL-terminated string that outlives the call, and each filesystem here reads its data as a string.
-    let rc = unsafe {
-        libc::mount(
-            source.as_ptr(),
-            target.as_ptr(),
-            fstype.as_ptr(),
-            flags,
-            data.as_ptr().cast(),
-        )
-    };
-    succeeded(rc == 0)
+    mount(
+        Some(OsStr::new(source)),
+        target,
+        Some(OsStr::new(fstype)),
+        MsFlags::from_bits_retain(flags),
+        Some(OsStr::new(data)),
+    )
+    .map_err(io::Error::from)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: where the VM's own mounts are made before the image's root exists. The agent rootfs is read-only; init.krun leaves /run an empty directory in it, and a tmpfs there takes the mount points. All of it stays with the old root.
@@ -152,12 +154,8 @@ pub fn prepare() -> Machine {
     delegate_cgroups();
     let hostname = std::env::var(smolvm_protocol::guest_env::MACHINE_NAME).ok();
     if let Some(name) = &hostname {
-        // SAFETY: the pointer and length name the bytes of a live string.
-        if unsafe { libc::sethostname(name.as_ptr().cast(), name.len()) } != 0 {
-            logf!(
-                "WARNING: naming the guest {name}: {}",
-                io::Error::last_os_error()
-            );
+        if let Err(e) = sethostname(name).map_err(io::Error::from) {
+            logf!("WARNING: naming the guest {name}: {e}");
         }
     }
     let dns = match configure_network() {
@@ -217,16 +215,10 @@ pub fn prepare() -> Machine {
 const OPEN_FILES: libc::rlim_t = 1 << 20;
 
 fn raise_open_files() {
-    let limit = libc::rlimit {
-        rlim_cur: OPEN_FILES,
-        rlim_max: OPEN_FILES,
-    };
-    // SAFETY: setrlimit reads the struct it is given and nothing else.
-    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
-        logf!(
-            "WARNING: raising the open-file limit: {}",
-            io::Error::last_os_error()
-        );
+    if let Err(e) =
+        setrlimit(Resource::RLIMIT_NOFILE, OPEN_FILES, OPEN_FILES).map_err(io::Error::from)
+    {
+        logf!("WARNING: raising the open-file limit: {e}");
     }
 }
 
@@ -234,13 +226,8 @@ fn raise_open_files() {
 const SANE_EPOCH_SECS: i64 = 1_577_836_800;
 
 fn set_clock() {
-    let mut now = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: clock_gettime writes the struct it is given.
-    unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut now) };
-    if now.tv_sec >= SANE_EPOCH_SECS {
+    let now = clock_gettime(ClockId::CLOCK_REALTIME).map_or(0, |now| now.num_seconds());
+    if now >= SANE_EPOCH_SECS {
         return;
     }
     let Some(host) = std::env::var(smolvm_protocol::guest_env::HOST_TIME_NS)
@@ -249,13 +236,12 @@ fn set_clock() {
     else {
         return;
     };
-    let time = libc::timespec {
+    let time = TimeSpec::from(libc::timespec {
         tv_sec: host / 1_000_000_000,
         tv_nsec: host % 1_000_000_000,
-    };
-    // SAFETY: clock_settime reads the struct it is given.
-    if unsafe { libc::clock_settime(libc::CLOCK_REALTIME, &time) } != 0 {
-        logf!("WARNING: setting the clock: {}", io::Error::last_os_error());
+    });
+    if let Err(e) = clock_settime(ClockId::CLOCK_REALTIME, time).map_err(io::Error::from) {
+        logf!("WARNING: setting the clock: {e}");
     }
 }
 
@@ -524,33 +510,17 @@ pub fn serve(env: Vec<(String, String)>) {
         Err(e) => fatal!("listening for the host on vsock: {e}"),
     };
     std::thread::spawn(move || loop {
-        // SAFETY: accept4 writes no address, since none is asked for, and returns a new descriptor or -1.
-        let fd = unsafe {
-            libc::accept4(
-                listener.as_raw_fd(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                libc::SOCK_CLOEXEC,
-            )
-        };
-        if fd < 0 {
+        let Ok(conn) = accept4(&listener, SockFlag::SOCK_CLOEXEC) else {
             continue;
-        }
-        // SAFETY: accept4 returned a descriptor nothing else owns.
-        let conn = unsafe { File::from_raw_fd(fd) };
+        };
         let env = env.clone();
-        std::thread::spawn(move || answer(conn, &env));
+        std::thread::spawn(move || answer(File::from(conn), &env));
     });
     ring_doorbell();
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the accepting end of the link on a machine that accepts it, which the controller marks with guest::LINK_FROM_ENV, or guest::ENVIRONMENT_OF_ENV alone on an Environment of an older controller. The runner hands each connection the named agent opens to the guest's listener on guest::LINK_ACCEPT_VSOCK_PORT, and each is served by a process of its own, this init's binary started as platform-link (link::session), so no SSH runs inside PID 1 and a failed connection takes nothing else with it. It runs in the part of the launch record's env that link::SESSION_ENV names, with link::LINK_MARK on top. It starts once the image's root and the home are in place, since a command over the link runs in them. A machine that accepts from no one does not listen at all, and one that cannot listen boots without the link and says so.
+// UNIT_BOUNDARY_DESCRIPTION: the accepting end of the link, on every machine alike. Who may open a link into a machine is not the guest's to say and no mark in its env says it: the runner hands the guest's listener on guest::LINK_ACCEPT_VSOCK_PORT only a connection that showed it a ticket from the api-server for this machine, and nothing else reaches that port. Each connection is served by a process of its own, this init's binary started as platform-link (link::session), so no SSH runs inside PID 1 and a failed connection takes nothing else with it. It runs in the part of the launch record's env that link::SESSION_ENV names, with link::LINK_MARK on top. It starts once the image's root and the home are in place, since a command over the link runs in them. A machine that cannot listen boots without the link and says so.
 pub fn serve_link(launch_env: &[(String, String)]) {
-    if !launch_env.iter().any(|(key, value)| {
-        (key == guest::LINK_FROM_ENV || key == guest::ENVIRONMENT_OF_ENV) && !value.is_empty()
-    }) {
-        return;
-    }
     let listener = match vsock_listener(guest::LINK_ACCEPT_VSOCK_PORT) {
         Ok(listener) => listener,
         Err(e) => {
@@ -562,20 +532,9 @@ pub fn serve_link(launch_env: &[(String, String)]) {
     };
     let env = crate::link::session_env(launch_env, DEFAULT_PATH);
     std::thread::spawn(move || loop {
-        // SAFETY: accept4 writes no address, since none is asked for, and returns a new descriptor or -1.
-        let fd = unsafe {
-            libc::accept4(
-                listener.as_raw_fd(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                libc::SOCK_CLOEXEC,
-            )
-        };
-        if fd < 0 {
+        let Ok(conn) = accept4(&listener, SockFlag::SOCK_CLOEXEC) else {
             continue;
-        }
-        // SAFETY: accept4 returned a descriptor nothing else owns.
-        let conn = unsafe { OwnedFd::from_raw_fd(fd) };
+        };
         if let Err(e) = start_link_session(conn, &env) {
             logf!("link: starting a session: {e}");
         }
@@ -606,53 +565,34 @@ fn start_link_session(conn: OwnedFd, env: &[(String, String)]) -> io::Result<()>
 }
 
 fn vsock_listener(port: u32) -> io::Result<File> {
-    // SAFETY: socket(2) takes plain integers and returns a new descriptor or -1.
-    let fd = unsafe { libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
-    succeeded(fd >= 0)?;
-    // SAFETY: socket returned a descriptor nothing else owns.
-    let socket = unsafe { File::from_raw_fd(fd) };
-    // SAFETY: an all-zero sockaddr_vm is valid, and every field the kernel reads is set below.
-    let mut addr: libc::sockaddr_vm = unsafe { std::mem::zeroed() };
-    addr.svm_family = libc::AF_VSOCK as libc::sa_family_t;
-    addr.svm_cid = libc::VMADDR_CID_ANY;
-    addr.svm_port = port;
-    // SAFETY: the address is a live sockaddr_vm of the length given.
-    succeeded(
-        unsafe {
-            libc::bind(
-                socket.as_raw_fd(),
-                (&addr as *const libc::sockaddr_vm).cast(),
-                std::mem::size_of::<libc::sockaddr_vm>() as libc::socklen_t,
-            )
-        } == 0,
+    let socket = socket(
+        AddressFamily::Vsock,
+        SockType::Stream,
+        SockFlag::SOCK_CLOEXEC,
+        None,
     )?;
-    // SAFETY: listen(2) takes the descriptor and a backlog.
-    succeeded(unsafe { libc::listen(socket.as_raw_fd(), 16) } == 0)?;
-    Ok(socket)
+    bind(
+        socket.as_raw_fd(),
+        &VsockAddr::new(libc::VMADDR_CID_ANY, port),
+    )?;
+    listen(&socket, Backlog::new(16)?)?;
+    Ok(File::from(socket))
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: connects to the host on its readiness port and closes again; the host's accept is the signal. A host that does not listen there finds the guest ready by its ping instead, so a failure here is not one.
 fn ring_doorbell() {
-    // SAFETY: socket(2) takes plain integers and returns a new descriptor or -1.
-    let fd = unsafe { libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
-    if fd < 0 {
+    let Ok(socket) = socket(
+        AddressFamily::Vsock,
+        SockType::Stream,
+        SockFlag::SOCK_CLOEXEC,
+        None,
+    ) else {
         return;
-    }
-    // SAFETY: socket returned a descriptor nothing else owns; dropping it closes it.
-    let socket = unsafe { File::from_raw_fd(fd) };
-    // SAFETY: an all-zero sockaddr_vm is valid, and every field the kernel reads is set below.
-    let mut addr: libc::sockaddr_vm = unsafe { std::mem::zeroed() };
-    addr.svm_family = libc::AF_VSOCK as libc::sa_family_t;
-    addr.svm_cid = libc::VMADDR_CID_HOST;
-    addr.svm_port = smolvm_protocol::ports::AGENT_READY;
-    // SAFETY: the address is a live sockaddr_vm of the length given.
-    unsafe {
-        libc::connect(
-            socket.as_raw_fd(),
-            (&addr as *const libc::sockaddr_vm).cast(),
-            std::mem::size_of::<libc::sockaddr_vm>() as libc::socklen_t,
-        )
     };
+    let _ = connect(
+        socket.as_raw_fd(),
+        &VsockAddr::new(libc::VMADDR_CID_HOST, smolvm_protocol::ports::AGENT_READY),
+    );
 }
 
 fn read_frame(conn: &mut File) -> Option<Vec<u8>> {
@@ -758,7 +698,7 @@ static EXECS: (
 // UNIT_BOUNDARY_DESCRIPTION: records a reaped child's status when it is one of the protocol's commands, and says whether it was.
 pub fn claim_exit(pid: libc::pid_t, status: libc::c_int) -> bool {
     let (lock, cvar) = &EXECS;
-    let mut execs = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut execs = crate::locked(lock);
     let Some(slot) = execs.get_mut(&pid) else {
         return false;
     };
@@ -786,7 +726,7 @@ fn exec(
         return AgentResponse::error("no command to run", error_codes::INVALID_REQUEST);
     };
     let (lock, cvar) = &EXECS;
-    let mut execs = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut execs = crate::locked(lock);
     let mut spawn = std::process::Command::new(program);
     spawn.args(args).env_clear();
     if !launch_env.iter().any(|(key, _)| key == "PATH") {
@@ -843,19 +783,16 @@ fn exec(
     );
     let deadline = Instant::now() + timeout;
     let mut killed = false;
-    let mut execs = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut execs = crate::locked(lock);
     let status = loop {
         if let Some(Some(status)) = execs.get(&pid) {
             break *status;
         }
-        let mut status = 0;
-        // SAFETY: waitpid writes the wait status into the one integer it is given.
-        if unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } == pid {
-            break status;
+        if let Ok(Some(status)) = child.try_wait() {
+            break status.into_raw();
         }
         if !killed && Instant::now() >= deadline {
-            // SAFETY: kill(2) reads no memory; the pid is not reaped yet, so its group still names the command and what it started, which would otherwise hold the output pipes open.
-            unsafe { libc::kill(-pid, libc::SIGKILL) };
+            let _ = kill(Pid::from_raw(-pid), Signal::SIGKILL);
             killed = true;
         }
         execs = cvar
@@ -972,7 +909,7 @@ pub enum Begun<T> {
 // UNIT_BOUNDARY_DESCRIPTION: the supervisor's end once the workload has stopped. The init is the guest's PID 1 and may not exit, since the kernel then panics; the host takes the VMM down once the stop is confirmed.
 pub fn stopped() -> ! {
     let (lock, cvar) = &STOP;
-    *lock.lock().unwrap_or_else(|e| e.into_inner()) = Phase::Done;
+    *crate::locked(lock) = Phase::Done;
     cvar.notify_all();
     loop {
         std::thread::park();
@@ -983,7 +920,7 @@ pub fn stopped() -> ! {
 pub fn begin_shutdown<T>(start: impl FnOnce() -> T) -> Begun<T> {
     let (lock, cvar) = &STOP;
     {
-        let mut phase = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut phase = crate::locked(lock);
         if !matches!(*phase, Phase::Stopping) {
             return Begun::Refused;
         }
@@ -991,7 +928,7 @@ pub fn begin_shutdown<T>(start: impl FnOnce() -> T) -> Begun<T> {
         cvar.notify_all();
     }
     let started = start();
-    let mut phase = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut phase = crate::locked(lock);
     if matches!(*phase, Phase::Starting) {
         *phase = Phase::Shutdown;
         cvar.notify_all();
@@ -1013,11 +950,9 @@ const FIFREEZE: libc::c_ulong = 0xC004_5877;
 
 // UNIT_BOUNDARY_DESCRIPTION: the quiesced stop. The workload gets SIGTERM and `grace`, then every process but the init gets SIGKILL; once the supervisor has written the home out, the storage disk is synced and frozen, so nothing the agent wrote can be lost when the host kills the VMM, and only then is the stop confirmed. A disk that will not freeze is not confirmed: the host then powers the guest off, after the sync.
 fn quiesce(conn: &mut File, grace: Duration) -> AgentResponse {
-    // SAFETY: kill(2) on the init's own pid sends it a signal and reads no memory.
-    unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
+    let _ = kill(getpid(), Signal::SIGTERM);
     wait_out_stop(conn, grace, SHUTDOWN_GRACE, AFTER_KILL, || {
-        // SAFETY: kill(-1, SIGKILL) from PID 1 ends every other process and reads no memory.
-        unsafe { libc::kill(-1, libc::SIGKILL) };
+        let _ = kill(Pid::from_raw(-1), Signal::SIGKILL);
     });
     let mut stopping = || {
         let progress = AgentResponse::Progress {
@@ -1033,13 +968,12 @@ fn quiesce(conn: &mut File, grace: Duration) -> AgentResponse {
         if let Some(mut guard) = guard {
             guard.release();
         }
-        // SAFETY: sync(2) takes no arguments.
-        unsafe { libc::sync() };
+        sync();
         let result = File::open(guest::AGENT_HOME).and_then(|home| {
             // SAFETY: FIFREEZE takes no pointed-to payload, and `home` keeps its descriptor open for the call.
             succeeded(unsafe { libc::ioctl(home.as_raw_fd(), FIFREEZE as _, 0) } == 0)
         });
-        *frozen.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+        *crate::locked(&frozen) = Some(result);
     });
     let frozen = frozen
         .into_inner()
@@ -1067,7 +1001,7 @@ fn wait_out_stop(
     let waiting = Instant::now();
     let mut frame_at = waiting + PROGRESS_EVERY;
     let (lock, cvar) = &STOP;
-    let mut phase = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut phase = crate::locked(lock);
     loop {
         let now = Instant::now();
         let wake = match *phase {
@@ -1235,10 +1169,8 @@ mod tests {
     // TEST_SCENARIO: an operator's command runs in the env the image's entrypoint got, as a container's exec does: a tool the image installs off the default PATH is found by name, and its variables are set, with the request's own env over them. What failed without it was `vm-runner exec <machine> -- sh -c 'agent-browser ...'`, which found no agent-browser.
     #[test]
     fn an_exec_runs_in_the_launch_records_env() {
-        let dir =
-            std::env::temp_dir().join(format!("platform-init-exec-env-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let owned = tempfile::tempdir().unwrap();
+        let dir = owned.path();
         // UNIT_BOUNDARY_DESCRIPTION: the tool is created by a `cp` child, so this process never holds a descriptor on the inode that is executed: Linux fails an exec with ETXTBSY while any process holds the file open for writing, and a fork on another test thread copies such a descriptor into a child that keeps it until it execs.
         let staged = dir.join(".image-tool");
         let tool = dir.join("image-tool");
@@ -1303,7 +1235,6 @@ mod tests {
                 String::from_utf8_lossy(&stderr)
             );
         }
-        let _ = fs::remove_dir_all(&dir);
     }
 
     // TEST_SCENARIO: the host checks a ping's capabilities before it asks for a quiesced stop or for RAM to be onlined; without them it refuses the stop and leaves the VMM running, or never grows the machine.
@@ -1325,12 +1256,8 @@ mod tests {
     // TEST_SCENARIO: openrc's shutdown is the supervisor's child and runs each service's stop in turn, and a stop that kills everything but the init at the end of the workload's grace ends it mid-run: a service whose stop had not come round writes nothing, which is what a hibernating agent saw of a slow docker stop ahead of its own service. The kill is therefore a decision of the stop's own state, taken under the lock that starts the shutdown: a shutdown may still start, so the stop gives it its own window, or the kill has gone, so a shutdown is never spawned at all. A shutdown that hangs is cut short, the progress frames settle back to one a second after the kill, and the wait returns on its own bound without the supervisor. The shutdown here is a real child in a group of its own that writes a marker once it reaches its service's stop, as a stop_post does, and the stop signals that group as it signals every other process.
     #[test]
     fn a_stop_lets_the_openrc_shutdown_finish_before_it_kills() {
-        let dir = std::env::temp_dir().join(format!(
-            "platform-init-shutdown-stop-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let owned = tempfile::tempdir().unwrap();
+        let dir = owned.path();
         use std::sync::atomic::{AtomicUsize, Ordering};
         static RUNS: AtomicUsize = AtomicUsize::new(0);
         // UNIT_BOUNDARY_DESCRIPTION: one whole stop, as the supervisor and the protocol thread run it together. `services_take` is how long the shutdown's service takes to reach its stop, `late` starts the shutdown only after the kill has gone, and `finishes` says whether a supervisor that got its shutdown reports the stop done. The result is what the stop did: when it killed, whether a shutdown was spawned, whether the marker is there, how many progress frames it wrote, and how long it waited.
@@ -1358,7 +1285,7 @@ mod tests {
             let spawn_ended = Mutex::new(None::<Duration>);
             let child_pid = std::sync::atomic::AtomicI32::new(0);
             let deadline = std::sync::atomic::AtomicBool::new(false);
-            *STOP.0.lock().unwrap_or_else(|e| e.into_inner()) = Phase::Stopping;
+            *crate::locked(&STOP.0) = Phase::Stopping;
             let killed = Mutex::new(None);
             let started = Instant::now();
             // UNIT_BOUNDARY_DESCRIPTION: the stop writes a progress frame on every turn, and a connection it cannot write to ends the wait, so the frames go to a file of this test's and are counted by its length.
@@ -1369,14 +1296,14 @@ mod tests {
                 scope.spawn(move || {
                     std::thread::sleep(bound * 3);
                     let (lock, cvar) = &STOP;
-                    *lock.lock().unwrap_or_else(|e| e.into_inner()) = Phase::Done;
+                    *crate::locked(lock) = Phase::Done;
                     ceiling.store(true, Ordering::SeqCst);
                     cvar.notify_all();
                 });
                 scope.spawn(|| {
                     if late {
                         // UNIT_BOUNDARY_DESCRIPTION: the supervisor that reaches its shutdown only after the workload was killed waits for that kill, which is the order an entrypoint that ignores SIGTERM produces.
-                        while killed.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+                        while crate::locked(&killed).is_none() {
                             std::thread::sleep(Duration::from_millis(5));
                         }
                     } else {
@@ -1397,8 +1324,8 @@ mod tests {
                             .unwrap();
                         child_pid.store(child.id() as libc::pid_t, Ordering::SeqCst);
                         let at = started.elapsed();
-                        *spawned.lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
-                        *spawn_ended.lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
+                        *crate::locked(&spawned) = Some(at);
+                        *crate::locked(&spawn_ended) = Some(at);
                         child
                     });
                     match child {
@@ -1406,24 +1333,22 @@ mod tests {
                             let _ = child.wait();
                         }
                         Begun::TooLate(mut child) => {
-                            // SAFETY: kill(2) reads no memory; the pid leads the group this test made, which holds nothing but the shutdown.
-                            unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+                            let _ = kill(Pid::from_raw(-(child.id() as i32)), Signal::SIGKILL);
                             let _ = child.wait();
                         }
                         Begun::Refused => {}
                     }
                     if finishes {
                         let (lock, cvar) = &STOP;
-                        *lock.lock().unwrap_or_else(|e| e.into_inner()) = Phase::Done;
+                        *crate::locked(lock) = Phase::Done;
                         cvar.notify_all();
                     }
                 });
                 wait_out_stop(&mut conn, grace, shutdown_grace, after_kill, || {
-                    *killed.lock().unwrap_or_else(|e| e.into_inner()) = Some(started.elapsed());
+                    *crate::locked(&killed) = Some(started.elapsed());
                     let pid = child_pid.load(Ordering::SeqCst);
                     if pid != 0 {
-                        // SAFETY: kill(2) reads no memory; the pid leads the group this test made, which holds nothing but the shutdown.
-                        unsafe { libc::kill(-pid, libc::SIGKILL) };
+                        let _ = kill(Pid::from_raw(-pid), Signal::SIGKILL);
                     }
                 });
                 (started.elapsed(), deadline.load(Ordering::SeqCst))
@@ -1434,9 +1359,9 @@ mod tests {
                 !rescued,
                 "the stop did not return inside its own bound; the suite had to end it"
             );
-            let killed_at = *killed.lock().unwrap_or_else(|e| e.into_inner());
-            let spawned_at = *spawned.lock().unwrap_or_else(|e| e.into_inner());
-            let spawn_ended_at = *spawn_ended.lock().unwrap_or_else(|e| e.into_inner());
+            let killed_at = *crate::locked(&killed);
+            let spawned_at = *crate::locked(&spawned);
+            let spawn_ended_at = *crate::locked(&spawn_ended);
             let frame = smolvm_protocol::encode_message(&AgentResponse::Progress {
                 message: "stopping the workload".into(),
                 percent: None,

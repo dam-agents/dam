@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the browser panel's top bar carries the address bar, with the page's host and reload inside it, and the button that opens a new tab, so a person reaches it whether or not the tab bar shows; the tab bar itself, shown from two tabs on, holds the tabs and their list, and no second new-tab button.
+// TEST_OVERVIEW: the browser panel's top row is its tab bar, shown from the first tab on, with the one button that opens a new tab right after the last tab; the address row under it carries the address bar, with the page's host and reload inside it.
 import type { TabState } from "agent-runtime-api";
 import { createElement, Fragment, type PropsWithChildren } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -35,6 +35,7 @@ vi.mock("../../store.js", () => ({
       showConfirm: vi.fn(),
       browserOpenRequest: null,
       takeBrowserOpenRequest: () => null,
+      setBrowserActiveUrl: () => undefined,
     }),
 }));
 
@@ -97,27 +98,29 @@ beforeEach(() => {
 });
 
 describe("the new-tab button", () => {
-  // TEST_SCENARIO: a browser with one tab shows no tab bar, yet the top bar still offers a new tab, and pressing it asks the agent's browser for one — the second tab, which then brings the bar.
-  test("opens a tab from the top bar while the tab bar is hidden", () => {
+  // TEST_SCENARIO: a browser with one tab already shows the tab bar, with that tab and the new-tab button after it, and pressing it asks the agent's browser for a second tab.
+  test("follows the only tab, and opens a new one", () => {
     state.tabs = [tab("a")];
     const markup = render();
-    expect(markup).not.toContain('data-testid="browser-tabs"');
+    const bar = markup.slice(markup.indexOf('data-testid="browser-tabs"'));
+    expect(bar.split('role="tab"').length - 1).toBe(1);
     expect(newTabButtons(markup)).toBe(1);
+    expect(bar.indexOf('aria-label="New tab"')).toBeGreaterThan(
+      bar.indexOf('role="tab"'),
+    );
     state.buttons["New tab"]!();
     expect(state.newTab).toHaveBeenCalledOnce();
   });
 
-  // TEST_SCENARIO: with the tab bar shown, the new-tab button stays in the top bar alone; the tab bar has none of its own.
-  test("stays the top bar's alone when the tab bar shows", () => {
+  // TEST_SCENARIO: with several tabs there is still one new-tab button, right after the last tab, in the tab bar.
+  test("stays one, after the last tab", () => {
     state.tabs = [tab("a"), tab("b"), tab("c")];
     const markup = render();
-    expect(markup).toContain('data-testid="browser-tabs"');
+    const bar = markup.slice(markup.indexOf('data-testid="browser-tabs"'));
     expect(newTabButtons(markup)).toBe(1);
-    const topBar = markup.slice(
-      0,
-      markup.indexOf('data-testid="browser-tabs"'),
+    expect(bar.indexOf('aria-label="New tab"')).toBeGreaterThan(
+      bar.lastIndexOf('role="tab"'),
     );
-    expect(newTabButtons(topBar)).toBe(1);
   });
 });
 

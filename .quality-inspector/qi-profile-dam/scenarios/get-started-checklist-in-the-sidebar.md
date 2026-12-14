@@ -2,9 +2,9 @@
 
 ## AC-1 — Get started sits in the sidebar footer
 
-Given a fresh platform and the owner signed in
+Given a fresh platform and the owner signed in, with the welcome that opens over the assistant's chat at the first sign-in closed by its ✕
 When they look at the sidebar
-Then Get started sits above Documentation and Settings, with a ring that shows how many of the eight tasks are done
+Then Get started sits above Help and Settings, with a ring that shows how many of the eight tasks are done
 
 ## AC-2 — a click opens the checklist beside the sidebar, and the close button shuts it
 

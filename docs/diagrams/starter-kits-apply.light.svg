@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 802 615" width="802" height="615" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">Reading kits and applying one</title><desc id="d">A refresh job reads every kit catalog from git, resolves each kit to a commit and stores the result. When the owner applies a kit, the api-server checks the required connections, creates the Agent with its grants, schedules and channels, and queues the definition seed, the install command and the initialization session for the agent-runtime, which then follows the kit's onboarding.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="802" height="615" rx="14" fill="#f9f9f7"/>
+<path d="M98.18 82 V563" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M245.16 82 V563" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M545.51 82 V563" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M705.67 82 V563" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<rect x="34" y="24" width="128.35" height="58" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="50" y="49" font-size="14.5" font-weight="600" fill="#0b0b0b">Owner</text>
+<text x="50" y="68" font-size="12" fill="#5c5b57">Kit modal or CLI</text>
+<rect x="190.35" y="24" width="109.63" height="58" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="206.35" y="49" font-size="14.5" font-weight="600" fill="#0b0b0b">api-server</text>
+<text x="206.35" y="68" font-size="12" fill="#5c5b57">starter kits</text>
+<rect x="475.38" y="24" width="140.27" height="58" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="491.38" y="49" font-size="14.5" font-weight="600" fill="#0b0b0b">agent-runtime</text>
+<text x="491.38" y="68" font-size="12" fill="#5c5b57">the new agent</text>
+<rect x="643.65" y="24" width="124.05" height="58" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="659.65" y="49" font-size="14.5" font-weight="600" fill="#0b0b0b">Kit catalogs</text>
+<text x="659.65" y="68" font-size="12" fill="#5c5b57">git repositories</text>
+<rect x="24" y="102" width="753.7" height="154" rx="8" fill="none" stroke="#b4b3a8"/>
+<text x="36" y="120" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">CATALOG REFRESH, ON A SCHEDULE</text>
+<rect x="24" y="270" width="753.7" height="219" rx="8" fill="none" stroke="#b4b3a8"/>
+<text x="36" y="288" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">APPLY</text>
+<path d="M245.16 152 H704.67" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="409.4" cy="140" r="9" fill="#52514e"/><text x="409.4" y="143.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">1</text>
+<text x="487.42" y="144" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">read catalogs and kits</text>
+<path d="M705.67 186 H246.16" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="415.07" cy="174" r="9" fill="#52514e"/><text x="415.07" y="177.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">2</text>
+<text x="487.42" y="178" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">kit.yaml at a commit</text>
+<path d="M245.16 220 h30 v16 h-28" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="294.16" cy="224" r="9" fill="#52514e"/><text x="294.16" y="227.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">3</text>
+<text x="311.16" y="228" font-size="12" font-weight="600" fill="#0b0b0b">store the resolution</text>
+<path d="M98.18 320 H244.16" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="144.33" cy="308" r="9" fill="#52514e"/><text x="144.33" y="311.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">4</text>
+<text x="183.67" y="312" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">apply kit</text>
+<path d="M245.16 354 h30 v16 h-28" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="294.16" cy="358" r="9" fill="#52514e"/><text x="294.16" y="361.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">5</text>
+<text x="311.16" y="362" font-size="12" font-weight="600" fill="#0b0b0b">check required connections</text>
+<path d="M245.16 404 h30 v16 h-28" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="294.16" cy="408" r="9" fill="#52514e"/><text x="294.16" y="411.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">6</text>
+<text x="311.16" y="412" font-size="12" font-weight="600" fill="#0b0b0b">create Agent, schedules, channels</text>
+<path d="M245.16 454 H544.51" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="319.31" cy="442" r="9" fill="#52514e"/><text x="319.31" y="445.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">7</text>
+<text x="407.34" y="446" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">seed, install, first session</text>
+<text x="395.34" y="469" font-size="11" text-anchor="middle" fill="#5c5b57">runtime channel</text>
+<rect x="452.11" y="503" width="186.8" height="48" rx="6" fill="#fcfcfb" stroke="#d7d7cf"/>
+<text x="545.51" y="522" font-size="12" text-anchor="middle" fill="#0b0b0b">follows ONBOARDING.md,</text>
+<text x="545.51" y="539" font-size="12" text-anchor="middle" fill="#0b0b0b">asks the owner</text>
+<path d="M24 571 H778" stroke="#d7d7cf"/>
+<rect x="24" y="585" width="9" height="9" rx="2" fill="#2a78d6"/>
+<text x="40" y="594" font-size="11.5" fill="#5c5b57">Control plane</text>
+<rect x="144.6" y="585" width="9" height="9" rx="2" fill="#eb6834"/>
+<text x="160.6" y="594" font-size="11.5" fill="#5c5b57">Agent workspace</text>
+</svg>

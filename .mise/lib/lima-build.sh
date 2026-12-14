@@ -37,8 +37,15 @@ lima_build() {
     shift 4
     [ -x ~/.local/bin/mise ] || curl -fsSL https://mise.run | sh
     ~/.local/bin/mise self-update --yes "$want" >/dev/null
+    # Two checkouts reach a cold VM together, and apt-get fails on the dpkg lock
+    # the other run holds: the run that finds packages missing takes a lock first
+    # and looks again, so the next finds them there.
+    mkdir -p ~/.cache
+    exec 8>~/.cache/platform-apt.lock
+    flock 8
     missing=$(for p in $apt; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
     [ -z "$missing" ] || { sudo apt-get update -qq && sudo apt-get install -y -qq $missing; }
+    exec 8>&-
     export PATH="$HOME/.local/bin:$PATH"
     cd ~/"$src"
     mise trust -q

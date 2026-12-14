@@ -30,9 +30,9 @@ same "the dev install" "/var/lib/platform-vm-images /var/lib/platform-vm-runner-
 same "the e2e lane's own cache root replaces the dev one" "/var/lib/platform-vm-runner-releases /var/lib/vm-images" \
   "$(node_dir_roots helm/values.yaml helm/values-local.yaml helm/values-e2e.yaml -- \
     --set=domain=localhost --set=virtualization.imageCache.hostPath=/var/lib/vm-images --set=virtualization.runner.machineCPUs=4 | sorted)"
-same "a --set-string and a legacy path" "/srv/old /srv/releases" \
+same "a --set-string override" "/srv/images /srv/releases" \
   "$(node_dir_roots helm/values.yaml -- --set-string=virtualization.runner.releaseHostPath=/srv/releases \
-    --set=virtualization.imageCache.legacyPath=/srv/old | sorted)"
+    --set=virtualization.imageCache.hostPath=/srv/images | sorted)"
 
 # --- the stubs: which paths are on an overlay, what is mounted, what root ran
 OVERLAY=""

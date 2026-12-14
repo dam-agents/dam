@@ -9,7 +9,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import {
   MAX_JOB_OUTPUT_BYTES,
   escapedTextBytes,
-  reportInputSchema,
+  reportFencedInputSchema,
   satelliteNameSchema,
   storedPayloadBytes,
 } from "api-server-api";
@@ -275,9 +275,10 @@ describe("a satellite forwarding to an MCP server by URL", () => {
       );
       expect(output.length).toBeLessThan(200_000);
       expect(
-        reportInputSchema.safeParse({
+        reportFencedInputSchema.safeParse({
           satellite: "test-box",
           sequence: 1,
+          incarnation: "11111111-1111-4111-8111-111111111111",
           outcome: {
             status: "done",
             isError: outcome.isError,

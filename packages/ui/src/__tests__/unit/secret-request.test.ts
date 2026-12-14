@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the page a user types a connection secret on reads its request from the link, says where the secret goes in plain terms, and tells a user who opened another user's link not to enter a secret there. For a new GitHub App installation it says what the connection reaches, or that the save stores the installation only; for an installation it never presents the agents of the connections made from it as its own. After the save it shows what the token check found, and a held secret says whether it failed the check, could not be checked, or passed but expires within a day.
+// TEST_OVERVIEW: the page a user types a connection secret on reads its request from the link, says where the secret goes in plain terms, and tells a user who opened another user's link not to enter a secret there. For a new GitHub App installation it says what the asking agent reaches, or that the save gives it nothing; for an installation's new key it names the agents that hold the installation. After the save it shows what the token check found, and a held secret says whether it failed the check, could not be checked, or passed but expires within a day.
 import type { SecretRequestView } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
@@ -162,10 +162,10 @@ describe("a secret request for a GitHub App installation", () => {
     requestedBy: { id: "a1", name: "triage" },
   };
 
-  // TEST_SCENARIO: an agent asked for an installation with no reach, so the save gives it nothing; the page must send the user to make a connection from the installation, not to grant the installation, which the server refuses.
-  it("tells the user to make a connection when the asking agent got nothing", () => {
+  // TEST_SCENARIO: an agent asked for an installation with no reach, so the save gives it nothing; the page sends the user to give the installation to the agent and choose what it reaches, the one way an agent gets it.
+  it("tells the user to give the installation when the asking agent got nothing", () => {
     expect(grantFailedCopy(installationOnly)).toMatch(
-      /Make a connection from the GitHub App installation on the Connections page/,
+      /Give the GitHub App installation to the agent in its Connections section, and choose what it reaches/,
     );
     expect(
       grantFailedCopy({
@@ -181,11 +181,11 @@ describe("a secret request for a GitHub App installation", () => {
     );
     expect(secretRequestUsedBy(installationOnly)).toEqual({
       label: "Used by",
-      text: "no agent until you make a connection from it",
+      text: "no agent until you give it to one",
     });
   });
 
-  it("lists the agents of its connections when its key is replaced", () => {
+  it("lists the agents that hold it when its key is replaced", () => {
     expect(
       secretRequestUsedBy({
         action: "update",
@@ -193,6 +193,6 @@ describe("a secret request for a GitHub App installation", () => {
         isParent: true,
         grantedAgents: [{ id: "a1", name: "triage" }],
       }),
-    ).toEqual({ label: "Used by (through its connections)", text: "triage" });
+    ).toEqual({ label: "Used by", text: "triage" });
   });
 });

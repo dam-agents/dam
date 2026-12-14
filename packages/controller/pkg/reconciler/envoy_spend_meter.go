@@ -21,7 +21,11 @@ const (
 	sessionStampHeader       = "x-platform-session"
 	harnessStampHeader       = "x-platform-harness"
 	callStampHeader          = "x-platform-call"
+	liteLLMCallIDHeader      = "x-litellm-call-id"
 )
+
+// UNIT_BOUNDARY_DESCRIPTION: the dialect a metered request carries when its path is not one the meter knows. It is not a guess at the API: the record says the path was unrecognized, so a new provider endpoint or a batch submission is metered rather than passed as free.
+const spendDialectUnrecognized = "unrecognized"
 
 func spendMeterHTTPFilter(p bootstrapParams, c envoyHostChain) ev {
 	return ev{
@@ -89,6 +93,15 @@ func luaStringMap(items map[string]string) string {
 	return "{" + strings.Join(entries, ", ") + "}"
 }
 
+func luaStringSet(items []string) string {
+	sorted := slices.Sorted(slices.Values(items))
+	entries := make([]string, 0, len(sorted))
+	for _, item := range sorted {
+		entries = append(entries, "["+strconv.Quote(item)+"] = true")
+	}
+	return "{" + strings.Join(entries, ", ") + "}"
+}
+
 const luaSpendMeterKey = "spend-meter.lua"
 
 func luaSpendMeterParams(p bootstrapParams, c envoyHostChain) string {
@@ -104,14 +117,24 @@ func luaSpendMeterParams(p bootstrapParams, c envoyHostChain) string {
 		}
 	}
 	sort.Strings(providers)
+	var others []string
+	for _, id := range c.ConnectionIDs() {
+		if _, metered := templates[id]; !metered {
+			others = append(others, id)
+		}
+	}
 	return "local NS = " + strconv.Quote(spendMetadataNamespace) + "\n" +
 		"local ADDRESS_HEADER = " + strconv.Quote(connectionAddressHeader) + "\n" +
 		"local SESSION_HEADER = " + strconv.Quote(sessionStampHeader) + "\n" +
 		"local HARNESS_HEADER = " + strconv.Quote(harnessStampHeader) + "\n" +
 		"local CALL_HEADER = " + strconv.Quote(callStampHeader) + "\n" +
+		"local LITELLM_CALL_HEADER = " + strconv.Quote(liteLLMCallIDHeader) + "\n" +
+		"local LITELLM_PROVIDERS = " + luaStringSet(liteLLMProviderTemplates) + "\n" +
 		"local ADDRESSED_PATH = " + strconv.Quote(luaAddressedPathPattern()) + "\n" +
-		"local PAYER = " + strconv.Quote(p.PayerID()) + "\n" +
+		"local UNRECOGNIZED = " + strconv.Quote(spendDialectUnrecognized) + "\n" +
+		"local PAYER = " + strconv.Quote(p.InstanceID) + "\n" +
 		"local CONNECTIONS = " + luaStringMap(templates) + "\n" +
+		"local OTHER_CONNECTIONS = " + luaStringSet(others) + "\n" +
 		"local DEFAULT_CONN = " + strconv.Quote(defaultConn) + "\n" +
 		"local CHAIN_PROVIDERS = " + strconv.Quote(strings.Join(providers, ",")) + "\n"
 }
@@ -165,16 +188,55 @@ do
   local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
   for i = 1, #alphabet do B64[string.byte(alphabet, i)] = i - 1 end
 end
-local WORKER = string.match(tostring({}), "0x(%x+)") or "0"
+local function random_hex(bytes)
+  local ok, data = pcall(function()
+    local file = io.open("/dev/urandom", "rb")
+    if file == nil then return nil end
+    local read = file:read(bytes)
+    file:close()
+    return read
+  end)
+  if not ok or type(data) ~= "string" or #data ~= bytes then return nil end
+  local hex = {}
+  for i = 1, bytes do hex[i] = string.format("%02x", string.byte(data, i)) end
+  return table.concat(hex)
+end
+local RANDOM = random_hex(16)
+local WORKER = RANDOM or string.match(tostring({}), "0x(%x+)") or "0"
+local LITELLM_CHAIN = false
+for _, provider in pairs(CONNECTIONS) do
+  if LITELLM_PROVIDERS[provider] then LITELLM_CHAIN = true end
+end
 local sequence = 0
+local unsent_logged = false
 
 local function next_call_id(handle)
   sequence = sequence + 1
   return string.format("%.0f-%s-%d", handle:timestamp(), WORKER, sequence)
 end
 
+local function send_call_id(handle, headers, providers, call_id)
+  if not LITELLM_PROVIDERS[providers] then return end
+  if RANDOM ~= nil then
+    headers:add(LITELLM_CALL_HEADER, call_id)
+  elseif not unsent_logged then
+    unsent_logged = true
+    handle:logWarn("spend meter: /dev/urandom is not readable, so LiteLLM gets no call id")
+  end
+end
+
 local function ends_with(s, suffix)
   return string.sub(s, -#suffix) == suffix
+end
+
+-- UNIT_BOUNDARY_DESCRIPTION: the requests on a metered chain that cannot be billed: a read or a delete asks the provider for nothing it charges for, a token count is free on the providers' APIs alike, and a cancellation stops work instead of buying it — a limit that refused a cancel would keep spending on what the owner is trying to stop.
+local FREE_TAILS = {"/count_tokens", "/input_tokens", "/count-tokens", "/cancel"}
+local function costless(method, path)
+  if method == "GET" or method == "HEAD" or method == "OPTIONS" or method == "DELETE" then return true end
+  for _, tail in ipairs(FREE_TAILS) do
+    if ends_with(path, tail) then return true end
+  end
+  return false
 end
 
 local function dialect_of(path)
@@ -457,26 +519,39 @@ end
 function envoy_on_request(rh)
   local h = rh:headers()
   h:remove("accept-encoding")
+  if LITELLM_CHAIN then h:remove(LITELLM_CALL_HEADER) end
   local path = string.match(h:get(":path") or "/", "^[^?]*")
   path = string.match(path, ADDRESSED_PATH) or path
   local conn = h:get(ADDRESS_HEADER)
+  -- UNIT_BOUNDARY_DESCRIPTION: an address that names no Connection of this chain is stale, another host's, or made up, so it counts as no address: the request is metered like any unaddressed one.
+  if conn ~= nil and CONNECTIONS[conn] == nil and not OTHER_CONNECTIONS[conn] then conn = nil end
   local providers = CHAIN_PROVIDERS
-  if conn ~= nil and CONNECTIONS[conn] ~= nil then
-    providers = CONNECTIONS[conn]
+  local not_a_model_call = false
+  if conn ~= nil then
+    if CONNECTIONS[conn] ~= nil then
+      providers = CONNECTIONS[conn]
+    else
+      -- UNIT_BOUNDARY_DESCRIPTION: a request addressed to another Connection on this host went out with that Connection's credential, so it is no model spend of this one and no limit here may refuse it.
+      not_a_model_call = true
+    end
   elseif DEFAULT_CONN ~= "" then
     conn, providers = DEFAULT_CONN, CONNECTIONS[DEFAULT_CONN]
-  else
-    conn = nil
   end
-  local dialect = dialect_of(path)
+  local method = string.upper(h:get(":method") or "GET")
   local md = rh:streamInfo():dynamicMetadata()
-  md:set(NS, "call_id", next_call_id(rh))
+  local call_id = next_call_id(rh)
+  md:set(NS, "call_id", call_id)
   md:set(NS, "payer", PAYER)
   md:set(NS, "path", path)
-  md:set(NS, "billable", dialect ~= nil)
-  if dialect == nil then return end
+  if costless(method, path) or not_a_model_call then
+    md:set(NS, "billable", false)
+    return
+  end
+  local dialect = dialect_of(path) or UNRECOGNIZED
+  md:set(NS, "billable", true)
   md:set(NS, "dialect", dialect)
   md:set(NS, "providers", providers)
+  send_call_id(rh, h, providers, call_id)
   if conn ~= nil then md:set(NS, "conn", conn) end
   local session, harness = stamp(h:get(SESSION_HEADER)), stamp(h:get(HARNESS_HEADER))
   if session ~= nil then md:set(NS, "session", session) end

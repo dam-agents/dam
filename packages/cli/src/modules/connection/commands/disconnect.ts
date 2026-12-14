@@ -1,23 +1,23 @@
 import { Command } from "commander";
 import type { ConnectionView } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { confirm, exitCancelled } from "../../shared/prompt.js";
 import {
   resolveConnectionRef,
   unresolvedConnectionRef,
 } from "../domain/connection-ref.js";
 import { childrenOf, parentLabel, parentOf } from "../domain/github-parent.js";
-import type { ConnectionService } from "../services/connection-service.js";
+import { readAgentConnectionIds } from "./resolve-agent-connections.js";
 
-type DisconnectDeps = {
-  compatService: CompatService;
-  configService: ConfigService;
+type DisconnectDeps = TrpcCommandDeps & {
   createAgentService: (host: string) => AgentService;
-  createConnectionService: (host: string) => ConnectionService;
 };
 
 export function buildDisconnectCommand(deps: DisconnectDeps): Command {
@@ -39,10 +39,10 @@ export function buildDisconnectCommand(deps: DisconnectDeps): Command {
     )
     .addHelpText(
       "after",
-      "\nRemoving a GitHub sign-in or GitHub App installation removes every connection\n" +
-        "made from it too, and the agents they are granted to lose them; the prompt\n" +
-        "names each. A name that a sign-in and a connection share means the connection:\n" +
-        "pass the sign-in's id to remove the sign-in.\n" +
+      "\nRemoving a GitHub sign-in or GitHub App installation takes it from every\n" +
+        "agent that holds it; the prompt names each. A connection that an earlier\n" +
+        "release made from it goes with it. A name that a sign-in and such a connection\n" +
+        "share means the connection: pass the sign-in's id to remove the sign-in.\n" +
         "\nExamples:\n" +
         "  dam connection disconnect conn-61cc7b9137b0\n" +
         "  dam connection disconnect my-mcp-server --yes\n",
@@ -54,9 +54,9 @@ export function buildDisconnectCommand(deps: DisconnectDeps): Command {
       ) => {
         const host = await resolveActiveHost(deps, opts.server);
 
-        const svc = deps.createConnectionService(host);
+        const trpc = deps.buildTrpc(host);
 
-        const listed = await svc.list();
+        const listed = await trpcCall(() => trpc.connections.list.query());
         exitOnServiceError(listed, host);
         const match = resolveConnectionRef(listed.value, ref);
         if (!match) {
@@ -80,13 +80,15 @@ export function buildDisconnectCommand(deps: DisconnectDeps): Command {
           }
           const proceed = await confirm(
             match.isParent
-              ? `${impact}\nDisconnect it? This deletes its stored credential and every connection made from it, and cannot be undone.`
+              ? `${impact}\nDisconnect it? This deletes its stored credential${children.length > 0 ? " and every connection made from it" : ""}, and cannot be undone.`
               : `Disconnect "${match.name}" (${match.id})? This deletes its stored credential and cannot be undone. ${impact}`,
           );
           if (!proceed) exitCancelled(opts);
         }
 
-        const result = await svc.disconnect(match.id);
+        const result = await trpcCall(async () => {
+          await trpc.connections.delete.mutate({ id: match.id });
+        });
         exitOnServiceError(result, host);
 
         if (opts.json) {
@@ -141,11 +143,11 @@ async function agentGrants(
 ): Promise<AgentGrants[] | undefined> {
   const agents = await deps.createAgentService(host).list();
   if (!agents.ok) return undefined;
-  const svc = deps.createConnectionService(host);
+  const trpc = deps.buildTrpc(host);
   const read = await Promise.all(
     agents.value.map(async (agent) => ({
       agent,
-      ids: await svc.agentConnectionIds(agent.id),
+      ids: await readAgentConnectionIds(trpc, agent.id),
     })),
   );
   const grants: AgentGrants[] = [];
@@ -170,8 +172,8 @@ function parentImpact(
   children: readonly ConnectionView[],
   grants: readonly AgentGrants[] | undefined,
 ): string {
-  const what = `The ${parentLabel(parent)} "${parent.name}" (${parent.id})`;
-  if (children.length === 0) return `${what} has no connection made from it.`;
+  const what = `The ${parentLabel(parent)} "${parent.name}" (${parent.id}). ${grantImpact(holders(grants, parent.id))}`;
+  if (children.length === 0) return what;
   const lines = children.map((c) => {
     const granted = holders(grants, c.id);
     return `  ${c.name} (${c.id}): ${
@@ -183,7 +185,8 @@ function parentImpact(
     }.`;
   });
   return [
-    `${what} has ${children.length} connection(s) made from it, which go with it:`,
+    what,
+    `An earlier release made ${children.length} connection(s) from it, which go with it:`,
     ...lines,
   ].join("\n");
 }

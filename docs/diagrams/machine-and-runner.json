@@ -1,0 +1,205 @@
+{
+  "title": "An agent's machine and its VM runner",
+  "desc": "Each owner has one runner pod, and each of that owner's agents is a virtual machine inside it. The controller asks the runner's machine API for the machines it wants. Inside a machine, platform-init mounts the Machine Disk and starts agent-runtime, which runs the harness. The api-server relays the conversation to agent-runtime, and everything the machine sends out goes to the agent's gateway. A sleeping machine keeps its disk and loses its memory.",
+  "zones": [
+    {
+      "label": "Runner pod · one per owner",
+      "col": [
+        0,
+        1
+      ],
+      "row": [
+        1,
+        3
+      ]
+    },
+    {
+      "label": "Machine · one per agent",
+      "col": [
+        0,
+        1
+      ],
+      "row": [
+        1,
+        2
+      ]
+    },
+    {
+      "label": "Gateway pod",
+      "col": 1,
+      "row": 0
+    },
+    {
+      "label": "Platform",
+      "col": 2,
+      "row": [
+        0,
+        3
+      ]
+    }
+  ],
+  "nodes": {
+    "api": {
+      "col": 2,
+      "row": [
+        0,
+        1
+      ],
+      "kind": "control",
+      "title": "api-server",
+      "text": [
+        "Relays the chat",
+        "Sends the agent",
+        "its state"
+      ],
+      "code": "packages/api-server"
+    },
+    "controller": {
+      "col": 2,
+      "row": 3,
+      "kind": "control",
+      "title": "controller",
+      "text": [
+        "Builds the runner",
+        "Asks for machines"
+      ],
+      "code": "packages/controller/pkg/reconciler/vm_runner.go#func (r *AgentReconciler) ensureRunner("
+    },
+    "gateway": {
+      "col": 1,
+      "row": 0,
+      "kind": "boundary",
+      "title": "gateway",
+      "text": "The machine's only way out",
+      "code": "packages/controller/pkg/reconciler/gateway.go#func BuildGatewayStatefulSet("
+    },
+    "sleep": {
+      "col": 0,
+      "row": 0,
+      "kind": "note",
+      "title": "A sleeping machine keeps",
+      "items": [
+        {
+          "text": "Its home directory",
+          "ok": true
+        },
+        {
+          "text": "Installed packages",
+          "ok": true
+        },
+        {
+          "text": "Memory, processes",
+          "ok": false
+        }
+      ]
+    },
+    "runtime": {
+      "col": 1,
+      "row": 1,
+      "kind": "workspace",
+      "title": "agent-runtime",
+      "text": [
+        "Serves the chat",
+        "Applies the state"
+      ],
+      "code": "packages/agents/base/base.toml#cmd = [\"node\", \"dist/main.js\"]"
+    },
+    "init": {
+      "col": 0,
+      "row": 1,
+      "kind": "workspace",
+      "title": "platform-init",
+      "text": "First process in the machine",
+      "code": "packages/vm-runner/platform-init/src/boot.rs#pub fn run() -> !"
+    },
+    "harness": {
+      "col": 1,
+      "row": 2,
+      "kind": "workspace",
+      "title": "harness",
+      "text": [
+        "The coding agent",
+        "and its tools"
+      ],
+      "code": "packages/agent-runtime/src/server.ts#\"/usr/local/bin/harness-chat\""
+    },
+    "disk": {
+      "col": 0,
+      "row": 2,
+      "kind": "workspace",
+      "title": "Machine Disk",
+      "text": [
+        "Home and system changes",
+        "On the owner's volume"
+      ],
+      "code": "packages/controller/pkg/reconciler/vm_runner.go#func (r *AgentReconciler) applyRunnerPVC("
+    },
+    "runner": {
+      "col": [
+        0,
+        1
+      ],
+      "row": 3,
+      "kind": "workspace",
+      "title": "vm-runner",
+      "text": "Boots, sleeps and removes the machines · holds no Kubernetes token",
+      "code": "packages/vm-runner/src/http.rs#.route(\"/machines/{id}\", get(status).put(ensure).delete(remove))"
+    }
+  },
+  "edges": [
+    {
+      "from": "gateway",
+      "to": "api",
+      "label": "hello, reports",
+      "code": "packages/controller/pkg/reconciler/authorization_policy.go#func BuildHarnessAuthorizationPolicy("
+    },
+    {
+      "from": "api",
+      "to": "runtime",
+      "label": "chat, state",
+      "code": "packages/api-server/src/apps/api-server/agent-proxies/acp-relay.ts#export function createAcpRelay("
+    },
+    {
+      "from": "runtime",
+      "to": "gateway",
+      "label": "all egress",
+      "code": "packages/controller/pkg/reconciler/vm_agent.go#gatewayIP + \"/32\""
+    },
+    {
+      "from": "init",
+      "to": "runtime",
+      "label": "starts"
+    },
+    {
+      "from": "runtime",
+      "to": "harness",
+      "label": "runs"
+    },
+    {
+      "from": "init",
+      "to": "disk",
+      "label": "mounts"
+    },
+    {
+      "from": "controller",
+      "to": "runner",
+      "label": "machine API",
+      "sub": "bearer token, TLS",
+      "code": "packages/controller/pkg/vmrunner/client.go#func (c *Client) Ensure("
+    }
+  ],
+  "legend": [
+    {
+      "kind": "control",
+      "label": "Platform services"
+    },
+    {
+      "kind": "boundary",
+      "label": "Holds the owner's Secrets"
+    },
+    {
+      "kind": "workspace",
+      "label": "Runs for one owner, holds no credential"
+    }
+  ]
+}

@@ -1,15 +1,8 @@
-import {
-  agentPermission,
-  agentTarget,
-  checkAgentBinding,
-  manageAgentsProcedure,
-  readAgentProcedure,
-} from "../../auth-procedures.js";
+import { onAgent, agentRef } from "../../access-procedures.js";
 import { t } from "../../trpc.js";
 import {
   harnessConfigApplyInputSchema,
   harnessConfigDefaultForInputSchema,
-  harnessConfigSettledSchema,
   harnessConfigSnapshotInputSchema,
   harnessConfigSnapshotResultSchema,
   rememberSessionPairInputSchema,
@@ -23,57 +16,53 @@ import {
 } from "./schemas.js";
 
 export const harnessConfigRouter = t.router({
-  status: readAgentProcedure
-    .input(harnessConfigStatusInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
+  status: onAgent({
+    permission: "harnessConfig:read",
+    input: harnessConfigStatusInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(harnessConfigStatusSchema)
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.harnessConfig.status(input.agentId);
     }),
 
-  settled: readAgentProcedure
-    .input(harnessConfigStatusInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
-    .output(harnessConfigSettledSchema)
-    .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
-      return ctx.harnessConfig.settled(input.agentId);
-    }),
-
-  snapshot: readAgentProcedure
-    .input(harnessConfigSnapshotInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
+  snapshot: onAgent({
+    permission: "harnessConfig:read",
+    input: harnessConfigSnapshotInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(harnessConfigSnapshotResultSchema)
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.harnessConfig.snapshot(input.agentId, input.harness);
     }),
 
-  sessionPair: readAgentProcedure
-    .input(sessionPairInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
+  sessionPair: onAgent({
+    permission: "harnessConfig:read",
+    input: sessionPairInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(sessionPairSchema.nullable())
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.harnessConfig.sessionPair(input.agentId, input.kind);
     }),
 
-  sessionDefaults: readAgentProcedure
-    .input(harnessConfigStatusInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
+  sessionDefaults: onAgent({
+    permission: "harnessConfig:read",
+    input: harnessConfigStatusInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(sessionDefaultsViewSchema)
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.harnessConfig.sessionDefaults(input.agentId);
     }),
 
-  defaultFor: readAgentProcedure
-    .input(harnessConfigDefaultForInputSchema)
-    .use(agentPermission("view", (input) => agentTarget(input.agentId)))
+  defaultFor: onAgent({
+    permission: "harnessConfig:read",
+    input: harnessConfigDefaultForInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  })
     .output(sessionPairSchema.nullable())
     .query(({ ctx, input }) => {
-      checkAgentBinding(ctx, input.agentId);
       return ctx.harnessConfig.defaultFor(
         input.agentId,
         input.kind,
@@ -81,39 +70,43 @@ export const harnessConfigRouter = t.router({
       );
     }),
 
-  rememberSessionPair: manageAgentsProcedure
-    .input(rememberSessionPairInputSchema)
-    .use(agentPermission("settings", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) => {
-      const { agentId, kind, profileId, platformSubagentProfileId, ...pair } =
-        input;
-      return ctx.harnessConfig.rememberSessionPair(agentId, kind, pair, {
-        ...(profileId !== undefined && { profileId }),
-        ...(platformSubagentProfileId !== undefined && {
-          platformSubagentProfileId,
-        }),
-      });
-    }),
+  rememberSessionPair: onAgent({
+    permission: "harnessConfig:manage",
+    input: rememberSessionPairInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) => {
+    const { agentId, kind, profileId, platformSubagentProfileId, ...pair } =
+      input;
+    return ctx.harnessConfig.rememberSessionPair(agentId, kind, pair, {
+      ...(profileId !== undefined && { profileId }),
+      ...(platformSubagentProfileId !== undefined && {
+        platformSubagentProfileId,
+      }),
+    });
+  }),
 
-  clearSessionDefault: manageAgentsProcedure
-    .input(clearSessionDefaultInputSchema)
-    .use(agentPermission("settings", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) =>
-      ctx.harnessConfig.clearSessionDefault(input.agentId, input.kind),
-    ),
+  clearSessionDefault: onAgent({
+    permission: "harnessConfig:manage",
+    input: clearSessionDefaultInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) =>
+    ctx.harnessConfig.clearSessionDefault(input.agentId, input.kind),
+  ),
 
-  setToolApproval: manageAgentsProcedure
-    .input(setToolApprovalInputSchema)
-    .use(agentPermission("settings", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) =>
-      ctx.harnessConfig.setToolApproval(input.agentId, input.toolApproval),
-    ),
+  setToolApproval: onAgent({
+    permission: "harnessConfig:manage",
+    input: setToolApprovalInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) =>
+    ctx.harnessConfig.setToolApproval(input.agentId, input.toolApproval),
+  ),
 
-  set: manageAgentsProcedure
-    .input(harnessConfigApplyInputSchema)
-    .use(agentPermission("settings", (input) => agentTarget(input.agentId)))
-    .mutation(({ ctx, input }) => {
-      const { agentId, ...change } = input;
-      return ctx.harnessConfig.apply(agentId, change);
-    }),
+  set: onAgent({
+    permission: "harnessConfig:manage",
+    input: harnessConfigApplyInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).mutation(({ ctx, input }) => {
+    const { agentId, ...change } = input;
+    return ctx.harnessConfig.apply(agentId, change);
+  }),
 });

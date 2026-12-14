@@ -54,21 +54,6 @@ export function PlusMenuPanelFrame({
   );
 }
 
-export function PlusMenuGroup({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <section className="flex flex-col gap-3 py-2">
-      <h3 className="text-xs font-medium text-muted-foreground">{label}</h3>
-      {children}
-    </section>
-  );
-}
-
 export function PlusMenuNote({ children }: { children: ReactNode }) {
   return (
     <p className="py-3 text-center text-sm text-muted-foreground">{children}</p>

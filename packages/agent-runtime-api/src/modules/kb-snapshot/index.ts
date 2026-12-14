@@ -10,8 +10,6 @@ export type { KbPublishFailure } from "./failures.js";
 export { contentHash } from "./hash.js";
 export {
   parseManifest,
-  type AnySnapshotManifest,
-  type LegacySnapshotManifestV1,
   type SnapshotManifest,
   type SnapshotManifestFile,
   type SnapshotSearchSegment,

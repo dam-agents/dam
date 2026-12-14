@@ -37,129 +37,9 @@ const inputs = (over: Partial<SessionPairInputs>): SessionPairInputs => ({
   ...over,
 });
 
-describe("resolveSessionPair", () => {
-  /** TEST_SCENARIO: A schedule fires on the pair a person last picked. */
-  it("keeps the remembered pair while its provider is granted", () => {
-    const remembered = { harness: "codex", provider: "lite", model: "gpt-5" };
-    expect(resolveSessionPair(inputs({ remembered }))).toEqual(remembered);
-  });
-
-  /** TEST_SCENARIO: The migration qualified a saved model with its provider,
-   * but this agent still runs an image from before qualified names, which
-   * knows the model only as it listed it: the fire sends that spelling
-   * (Claude Code's own `claude/<id>`), or the upstream id when the runtime
-   * has listed nothing yet. */
-  it("sends an old runtime the spelling it listed", () => {
-    const remembered = {
-      harness: "claude-code",
-      provider: "lite",
-      model: "ibm/azure/gpt-5.5",
-    };
-    expect(
-      resolveSessionPair(
-        inputs({
-          remembered,
-          availableModels: () => ["claude/azure/gpt-5.5", "sonnet"],
-        }),
-      ),
-    ).toEqual({ ...remembered, model: "claude/azure/gpt-5.5" });
-    expect(resolveSessionPair(inputs({ remembered }))).toEqual({
-      ...remembered,
-      model: "azure/gpt-5.5",
-    });
-  });
-
-  /** TEST_SCENARIO: An agent nobody has picked for runs its own harness on
-   * the first provider that harness can use. */
-  it("starts an unpicked agent on its harness and first fitting provider", () => {
-    expect(
-      resolveSessionPair(
-        inputs({
-          agentHarness: "codex",
-          granted: [
-            { id: "claude", type: "anthropic" },
-            { id: "oai", type: "openai" },
-          ],
-        }),
-      ),
-    ).toEqual({ harness: "codex", provider: "oai", model: null });
-  });
-
-  /** TEST_SCENARIO: A schedule saved before sessions chose providers names
-   * only a model of the agent's harness; it runs on the first granted provider
-   * that harness can use, keeping the model. */
-  it("gives a pair that names no provider the first one its harness fits", () => {
-    expect(
-      resolveSessionPair(
-        inputs({
-          remembered: { harness: "codex", provider: null, model: "gpt-5" },
-          granted: [
-            { id: "claude", type: "anthropic" },
-            { id: "oai", type: "openai" },
-          ],
-        }),
-      ),
-    ).toEqual({ harness: "codex", provider: "oai", model: "gpt-5" });
-  });
-
-  /** TEST_SCENARIO: The remembered provider's grant was removed. The fire
-   * falls back to the default harness on a provider still granted, with no
-   * model, since the old one belonged to the removed provider. */
-  it("falls back to the default harness when the remembered provider is gone", () => {
-    expect(
-      resolveSessionPair(
-        inputs({
-          remembered: { harness: "codex", provider: "gone", model: "gpt-5" },
-          granted: [{ id: "claude", type: "anthropic" }],
-        }),
-      ),
-    ).toEqual({ harness: "claude-code", provider: "claude", model: null });
-  });
-
-  /** TEST_SCENARIO: No granted provider fits even the default harness, so the
-   * fire fails visibly instead of running somewhere it cannot. */
-  it("finds no pair when no granted provider fits", () => {
-    expect(
-      resolveSessionPair(
-        inputs({
-          remembered: { harness: "codex", provider: "gone", model: "gpt-5" },
-          granted: [{ id: "oai", type: "openai" }],
-        }),
-      ),
-    ).toBeNull();
-  });
-
-  /** TEST_SCENARIO: A harness the operator turned off is listed nowhere, so a
-   * remembered pair on it fits no provider and the fire moves to the default
-   * harness rather than running a harness the install no longer offers. */
-  it("moves a remembered pair off a harness the catalog does not list", () => {
-    expect(
-      resolveSessionPair(
-        inputs({
-          remembered: { harness: "pi", provider: "lite", model: "m" },
-        }),
-      ),
-    ).toEqual({ harness: "claude-code", provider: "lite", model: null });
-  });
-
-  /** TEST_SCENARIO: The agent's last provider grant was removed, and it holds
-   * its model key some other way. The fire still runs on the remembered
-   * harness, with no provider and without the removed provider's model. */
-  it("runs with no provider once none is granted", () => {
-    expect(
-      resolveSessionPair(
-        inputs({
-          remembered: { harness: "codex", provider: "gone", model: "gpt-5" },
-          granted: [],
-        }),
-      ),
-    ).toEqual({ harness: "codex", provider: null, model: null });
-  });
-});
-
 describe("resolveSessionPair on a runtime that routes by model name", () => {
   const routed = (over: Partial<SessionPairInputs>) =>
-    resolveSessionPair(inputs({ routed: true, ...over }));
+    resolveSessionPair(inputs(over));
 
   /** TEST_SCENARIO: The saved pair is for this harness and its provider is
    * still granted, so the run keeps its qualified model and settings. */
@@ -192,11 +72,6 @@ describe("resolveSessionPair on a runtime that routes by model name", () => {
         granted: [
           { id: "oai", type: "openai" },
           { id: "lite", type: "ibm-litellm" },
-        ],
-        availableModels: () => [
-          "openai/gpt-5.5",
-          "ibm/gpt-5.5",
-          "ibm/aws/opus",
         ],
       }),
     ).toEqual({ harness: "codex", provider: null, model: null });
@@ -324,6 +199,65 @@ describe("resolveFirePair", () => {
       harness: "claude-code",
       provider: "second",
       model: "opus",
+    });
+  });
+
+  /** TEST_SCENARIO: A pre-Model-Router runtime cannot route qualified
+   * `<provider>/<model>` names, so the fire guard drops any qualified model
+   * to null so the runtime falls back to its own default model. */
+  it("drops a qualified model on a runtime without Model Router", async () => {
+    const pair = await resolveFirePair(
+      {
+        ownerCatalog: async () => ({ providers: [] }),
+        pairRepo: {
+          readSaved: async () => ({
+            chat: null,
+            channel: null,
+            scheduled: null,
+            chatProfileId: null,
+          }),
+          read: async () => ({
+            harness: "claude-code",
+            provider: "first",
+            model: "ibm/aws/claude-sonnet-5-5",
+          }),
+          grantedProviders: async () => [{ id: "first", type: "ibm-litellm" }],
+        },
+        catalog: {
+          default: "claude-code",
+          harnesses: [
+            {
+              name: "claude-code",
+              displayName: "Claude",
+              providers: ["ibm-litellm"],
+              tags: [],
+              experimental: false,
+            },
+          ],
+          telemetryEnv: () => [],
+        },
+        specHarness: async () => undefined,
+        getCapabilities: async () => ({
+          modelRouter: false,
+          defaultHarness: "claude-code",
+          harnesses: [
+            {
+              name: "claude-code",
+              harnessConfig: true,
+              sessionModel: true,
+              sessionSettings: ["mode"],
+            },
+          ],
+        }),
+      },
+      "agent-1",
+      "scheduled",
+      {},
+    );
+    expect(pair).toEqual({
+      harness: "claude-code",
+      provider: "first",
+      model: null,
     });
   });
 });

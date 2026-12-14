@@ -3,12 +3,14 @@ import type {
   CatalogProviderView,
   HarnessCatalogView,
 } from "agent-runtime-api";
-import { internalModel } from "api-server-api";
-import type { CompatService, ConfigService } from "../../cli/index.js";
+import { harnessCatalogOf, internalModel } from "api-server-api";
 import type { AgentService } from "../services/agent-service.js";
-import type { AgentModelsService } from "../services/agent-models-service.js";
 import { defaultHarnessOf } from "../domain/agent-models.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { renderTable } from "../../shared/render-table.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
@@ -40,12 +42,11 @@ function renderCatalog(catalog: HarnessCatalogView): string {
   );
 }
 
-export function buildModelsCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createAgentModelsService: (host: string) => AgentModelsService;
-}): Command {
+export function buildModelsCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("models")
     .description(
       "List the models an Agent's providers offer on a harness, named as --model takes them",
@@ -77,13 +78,17 @@ export function buildModelsCommand(deps: {
           ref,
           host,
         );
-        const svc = deps.createAgentModelsService(host);
+        const trpc = deps.buildTrpc(host);
 
         let harness = opts.harness;
         if (harness === undefined) {
           const [status, defaults] = await Promise.all([
-            svc.status(agent.id),
-            svc.savedDefaults(agent.id),
+            trpcCall(() =>
+              trpc.harnessConfig.status.query({ agentId: agent.id }),
+            ),
+            trpcCall(() =>
+              trpc.harnessConfig.sessionDefaults.query({ agentId: agent.id }),
+            ),
           ]);
           exitOnServiceError(status, host);
           harness =
@@ -99,7 +104,13 @@ export function buildModelsCommand(deps: {
           process.exit(EXIT_INVALID_INPUT);
         }
 
-        const catalog = await svc.catalog(agent.id, harness);
+        const chosenHarness = harness;
+        const catalog = await trpcCall(async () =>
+          harnessCatalogOf(
+            await trpc.connections.agentCatalog.query({ agentId: agent.id }),
+            chosenHarness,
+          ),
+        );
         exitOnServiceError(catalog, host);
         const offered: HarnessCatalogView = {
           ...catalog.value,

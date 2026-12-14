@@ -3,16 +3,20 @@ import {
   METRICS_MAX_LIMIT,
   METRICS_MAX_SINCE_HOURS,
   SPEND_SESSIONS_MAX,
+  type SpendAmount,
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
 import type { TokenProvider } from "../../auth/index.js";
 import type { SessionsPort } from "../../chat/services/sessions-service.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderFittedTable, renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import {
   callCostText,
@@ -23,8 +27,36 @@ import {
   readWindowLabel,
   spendText,
   spendWindow,
+  UNKNOWN_MODEL,
+  UNKNOWN_MODEL_NOTE,
 } from "../domain/spend-window.js";
-import type { MetricsService } from "../services/metrics-service.js";
+
+/* UNIT_BOUNDARY_DESCRIPTION: one line per sub-agent, in the order the server ranked them, from rows that carry one unit each, so a sub-agent that spent in two units is still one line. */
+function subAgentRows(
+  rows: readonly {
+    agentId: string;
+    agentName: string | null;
+    calls: number;
+    unit: SpendAmount["unit"];
+    costMicros: number;
+  }[],
+): { name: string; calls: number; amounts: SpendAmount[] }[] {
+  const byAgent = new Map<
+    string,
+    { name: string; calls: number; amounts: SpendAmount[] }
+  >();
+  for (const r of rows) {
+    const line = byAgent.get(r.agentId) ?? {
+      name: r.agentName ?? r.agentId,
+      calls: 0,
+      amounts: [],
+    };
+    line.calls += r.calls;
+    line.amounts.push({ unit: r.unit, costMicros: r.costMicros });
+    byAgent.set(r.agentId, line);
+  }
+  return [...byAgent.values()];
+}
 
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
@@ -33,17 +65,16 @@ const wholeNumberUpTo = (raw: string, max: number): number | null => {
   return n >= 1 && n <= max ? n : null;
 };
 
-export function buildMetricsCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  tokenProvider: TokenProvider;
-  createAgentService: (host: string) => AgentService;
-  createSessionsPort: (host: string, token: string) => SessionsPort;
-  createMetricsService: (host: string) => MetricsService;
-}): Command {
+export function buildMetricsCommand(
+  deps: TrpcCommandDeps & {
+    tokenProvider: TokenProvider;
+    createAgentService: (host: string) => AgentService;
+    createSessionsPort: (host: string, token: string) => SessionsPort;
+  },
+): Command {
   return new Command("metrics")
     .description(
-      "Show an Agent's measured spend — by model and by session — and its recent calls",
+      "Show an Agent's measured spend — by model, by sub-agent and by session — and its recent calls",
     )
     .argument("<agent>", "Agent Ref — name or 'agent-…' ID")
     .option(
@@ -120,27 +151,33 @@ export function buildMetricsCommand(deps: {
           agent.state === "running" ||
           agent.state === "starting" ||
           agent.state === "preparing_workspace";
-        const metrics = deps.createMetricsService(host);
-        const metering = await metrics.metering();
+        const trpc = deps.buildTrpc(host);
+        const metering = await trpcCall(() => trpc.spend.metering.query());
         exitOnServiceError(metering, host);
         const now = new Date();
         const days = spendWindow({ startDay: metering.value.startDay, now });
         const range =
           sinceHours === undefined ? days : { at: hourWindow(sinceHours, now) };
         const [breakdown, sessions, overview, titles] = await Promise.all([
-          metrics.breakdown({ agentId: agent.id, ...range }),
-          metrics.sessions({
-            agentId: agent.id,
-            ...range,
-            ...(opts.session && { sessionIds: [opts.session] }),
-            limit: SPEND_SESSIONS_MAX,
-          }),
-          metrics.overview({
-            agentId: agent.id,
-            sessionId: opts.session,
-            sinceHours,
-            limit,
-          }),
+          trpcCall(() =>
+            trpc.spend.breakdown.query({ agentId: agent.id, ...range }),
+          ),
+          trpcCall(() =>
+            trpc.spend.sessions.query({
+              agentId: agent.id,
+              ...range,
+              ...(opts.session && { sessionIds: [opts.session] }),
+              limit: SPEND_SESSIONS_MAX,
+            }),
+          ),
+          trpcCall(() =>
+            trpc.metrics.overview.query({
+              agentId: agent.id,
+              sessionId: opts.session,
+              sinceHours,
+              limit,
+            }),
+          ),
           titlesWorthAWake
             ? fetchTitles().catch(() => new Map<string, string>())
             : Promise.resolve(new Map<string, string>()),
@@ -159,7 +196,9 @@ export function buildMetricsCommand(deps: {
           : [];
         const costs =
           routerCallIds.length > 0
-            ? await metrics.calls({ agentId: agent.id, routerCallIds })
+            ? await trpcCall(() =>
+                trpc.spend.calls.query({ agentId: agent.id, routerCallIds }),
+              )
             : null;
         const costOf = new Map(
           (costs?.ok ? costs.value.calls : []).map((c) => [c.routerCallId, c]),
@@ -191,6 +230,14 @@ export function buildMetricsCommand(deps: {
             ? breakdown.value.totals
             : (narrowed?.amounts ?? []);
         const byModel = narrowed === undefined ? breakdown.value.byModel : null;
+        const bySubAgent =
+          narrowed === undefined
+            ? breakdown.value.byCallingAgent.filter(
+                (r) => r.agentId !== agent.id,
+              )
+            : null;
+        const otherSubAgents =
+          narrowed === undefined ? breakdown.value.otherSubAgents : null;
 
         const read = breakdown.value.window;
         const shownDays = read
@@ -210,6 +257,8 @@ export function buildMetricsCommand(deps: {
               measuredSince: metering.value.startedAt,
               totals,
               byModel,
+              bySubAgent,
+              otherSubAgents,
               sessions: sessionRows,
               sessionsTruncated: sessions.value.truncated,
               calls,
@@ -249,6 +298,9 @@ export function buildMetricsCommand(deps: {
           ["MODEL TIME", secs(modelTimeMs)],
           ["SPEND", spendText(totals)],
         ]);
+        const unknownModelNote = byModel?.some((r) => r.model === UNKNOWN_MODEL)
+          ? `${UNKNOWN_MODEL_NOTE}\n`
+          : "";
         const models = byModel
           ? `SPEND BY MODEL\n${renderTable([
               [
@@ -269,8 +321,33 @@ export function buildMetricsCommand(deps: {
                 (r.cacheWrite5mTokens + r.cacheWrite1hTokens).toLocaleString(),
                 spendText([r]),
               ]),
-            ])}\n`
+            ])}${unknownModelNote}\n`
           : "";
+        const subAgents =
+          bySubAgent && bySubAgent.length > 0
+            ? `SPEND BY SUB-AGENT\n${renderTable([
+                ["SUB-AGENT", "CALLS", "SPEND"],
+                ...subAgentRows(bySubAgent).map((r) => [
+                  r.name,
+                  String(r.calls),
+                  spendText(r.amounts),
+                ]),
+                ...(otherSubAgents && otherSubAgents.count > 0
+                  ? [
+                      [
+                        `${otherSubAgents.count} more`,
+                        String(
+                          otherSubAgents.amounts.reduce(
+                            (n, r) => n + r.calls,
+                            0,
+                          ),
+                        ),
+                        spendText(otherSubAgents.amounts),
+                      ],
+                    ]
+                  : []),
+              ])}\n`
+            : "";
         const bySession = renderFittedTable(
           [
             "SESSION",
@@ -319,7 +396,7 @@ export function buildMetricsCommand(deps: {
             ])
           : `${NO_CALL_TELEMETRY}\n`;
         return writeStdoutAndExit(
-          `${summary}\n${models}SESSIONS\n${bySession}\nRECENT CALLS (context per call)\n${recent}`,
+          `${summary}\n${models}${subAgents}SESSIONS\n${bySession}\nRECENT CALLS (context per call)\n${recent}`,
           EXIT_SUCCESS,
         );
       },

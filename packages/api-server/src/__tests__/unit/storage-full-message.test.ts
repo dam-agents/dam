@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: The one storage-full message says what is refused at the owner's storage level: from 90% a sleeping VM agent can still be opened to clean up, and from 95% it cannot and running agents may be failing writes, and without figures it neither promises a start nor says starts are refused.
+// TEST_OVERVIEW: The one storage-full message says what is refused at the owner's storage level: from 90% a sleeping VM agent can still be opened to clean up, and from 95% only one can while none runs and running agents may be failing writes, and without figures it neither promises a start nor says starts are refused.
 import { describe, expect, it } from "vitest";
 
 import { storageFullMessage } from "../../modules/budgets/domain/vm-usage.js";
@@ -18,10 +18,13 @@ describe("storageFullMessage", () => {
     expect(msg).not.toContain("failing to write");
   });
 
-  // TEST_SCENARIO: At 95% starts are refused too.
-  it("says stopped agents can't start once storage is nearly full", () => {
+  // TEST_SCENARIO: At 95% starts are refused too, but one while none is running or starting, which is the owner's way in to clear caches.
+  it("says stopped agents can't start once storage is nearly full, but one while none runs", () => {
     const msg = storageFullMessage(at(95));
     expect(msg).toContain("can't be started");
+    expect(msg).toContain(
+      "while none is running or starting you can start one",
+    );
     expect(msg).not.toContain("can still be started");
   });
 

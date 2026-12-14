@@ -84,7 +84,7 @@ describe("workspace-command plugin", () => {
     expect(existsSync(sentinel)).toBe(false);
   });
 
-  // TEST_SCENARIO: a failed install becomes the reason a spawned sub-agent's Invocation fails, and the sub-agent is deleted right after, so the last lines the command printed must travel in the error rather than only in the pod log.
+  // TEST_SCENARIO: a failed install is reported as the event's failure, which is all the api-server learns of it, so the last lines the command printed must travel in the error rather than only in the pod log.
   it("reports the tail of what a failed command printed", async () => {
     const workDir = mkdtempSync(join(tmpdir(), "ws-cmd-run-"));
     await expect(

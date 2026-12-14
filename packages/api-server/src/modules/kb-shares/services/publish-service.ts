@@ -305,9 +305,7 @@ export function createKbSharePublishGate(
       );
     }
     for (const file of manifest.files) into.add(file.key);
-    if (manifest.version === 1) {
-      if (manifest.searchIndexKey) into.add(manifest.searchIndexKey);
-    } else if (manifest.search) {
+    if (manifest.search) {
       for (const segment of manifest.search.segments) into.add(segment.key);
     }
   }
@@ -325,14 +323,7 @@ export function createKbSharePublishGate(
             await deps.store.delete(file.key);
           }
         }
-        if (manifest.version === 1) {
-          if (
-            manifest.searchIndexKey &&
-            !keysInUse.has(manifest.searchIndexKey)
-          ) {
-            await deps.store.delete(manifest.searchIndexKey);
-          }
-        } else if (manifest.search) {
+        if (manifest.search) {
           for (const segment of manifest.search.segments) {
             if (!keysInUse.has(segment.key)) {
               await deps.store.delete(segment.key);
@@ -445,10 +436,9 @@ export function createKbSharePublishGate(
       let previous: SnapshotManifest | null = null;
       if (claimed.snapshotManifestKey) {
         const stored = await deps.store.get(claimed.snapshotManifestKey);
-        const parsed = stored
+        previous = stored
           ? parseManifest(stored.content.toString("utf8"))
           : null;
-        if (parsed && parsed.version === 2) previous = parsed;
       }
       const previousHashes = new Set(
         previous?.files.map((f) => f.contentHash) ?? [],

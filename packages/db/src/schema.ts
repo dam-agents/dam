@@ -177,6 +177,23 @@ export const slackDmBridges = pgTable(
   ],
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: a person who pressed Disconnect in their DM with
+ * the app, so that nothing pairs them again by their mailbox: the silent
+ * pairing, the one-click proof and an explicit connect all refuse while this
+ * row exists, and only a completed Get started bind removes it. Its key is the
+ * workspace and the Slack user, which is what those three checks read. */
+export const slackDmOptOuts = pgTable(
+  "slack_dm_opt_outs",
+  {
+    teamId: text("team_id").notNull(),
+    slackUserId: text("slack_user_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.teamId, table.slackUserId] })],
+);
+
 export const slackIgnoredApps = pgTable(
   "slack_ignored_apps",
   {
@@ -244,13 +261,95 @@ export const slackOwnedThreads = pgTable(
   ],
 );
 
-export const publicImageUrls = pgTable("public_image_urls", {
-  sha256: text("sha256").primaryKey(),
-  url: text("url").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-});
+export const ownerRequestCards = pgTable(
+  "owner_request_cards",
+  {
+    id: text("id").primaryKey(),
+    ownerSub: text("owner_sub").notNull(),
+    agentId: text("agent_id").notNull(),
+    teamId: text("team_id").notNull(),
+    kind: text("kind").notNull(),
+    dmChannel: text("dm_channel"),
+    messageTs: text("message_ts"),
+    postedAt: timestamp("posted_at", { withTimezone: true }),
+    threads: jsonb("threads").notNull().default([]),
+    /* UNIT_BOUNDARY_DESCRIPTION: the request ids of each answer button of the
+     * card's last drawing, by the short key the button's value carries, so a
+     * click answers exactly the requests the card showed and a value stays
+     * within Slack's 2,000 characters. */
+    buttons: jsonb("buttons").notNull().default({}),
+    /* UNIT_BOUNDARY_DESCRIPTION: the agent's display name at the card's last
+     * drawing, so the card can still name the agent once a deletion removed
+     * the agent's own record. */
+    agentName: text("agent_name"),
+    lastChange: timestamp("last_change", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    sealedAt: timestamp("sealed_at", { withTimezone: true }),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("owner_request_cards_open_idx")
+      .on(table.ownerSub, table.agentId, table.teamId, table.kind)
+      .where(
+        sql`closed_at IS NULL AND sealed_at IS NULL AND kind IN ('turn', 'background')`,
+      ),
+    index("owner_request_cards_owner_idx").on(table.ownerSub, table.closedAt),
+  ],
+);
+
+export const ownerRequestCardItems = pgTable(
+  "owner_request_card_items",
+  {
+    cardId: text("card_id")
+      .notNull()
+      .references(() => ownerRequestCards.id, { onDelete: "cascade" }),
+    requestKind: text("request_kind").notNull(),
+    requestId: text("request_id").notNull(),
+    host: text("host"),
+    state: text("state").notNull().default("waiting"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.cardId, table.requestId] }),
+    index("owner_request_card_items_request_idx").on(table.requestId),
+  ],
+);
+
+export const ownerRequestDismissals = pgTable(
+  "owner_request_dismissals",
+  {
+    ownerSub: text("owner_sub").notNull(),
+    agentId: text("agent_id").notNull(),
+    host: text("host").notNull(),
+    until: timestamp("until", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.ownerSub, table.agentId, table.host] }),
+  ],
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the request ids each answer button of an owner's
+ * `/approvals` list names, by the short key the button's value carries. The
+ * list is a private message with no card behind it, so its drawings are kept
+ * per owner for a day; a click answers exactly the requests the list showed. */
+export const ownerRequestListButtons = pgTable(
+  "owner_request_list_buttons",
+  {
+    ownerSub: text("owner_sub").notNull(),
+    key: text("key").notNull(),
+    requestIds: jsonb("request_ids").notNull(),
+    drawnAt: timestamp("drawn_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.ownerSub, table.key] })],
+);
 
 export const telegramConversations = pgTable(
   "telegram_conversations",
@@ -360,6 +459,7 @@ export const pendingApprovals = pgTable(
     decidedBy: text("decided_by"),
     status: text("status").notNull().default("pending"),
     deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    ownerRoute: text("owner_route"),
   },
   (table) => [
     index("pending_approvals_owner_status_idx").on(
@@ -370,6 +470,11 @@ export const pendingApprovals = pgTable(
     index("pending_approvals_undelivered_idx")
       .on(table.resolvedAt)
       .where(sql`status = 'resolved' AND delivered_at IS NULL`),
+    index("pending_approvals_route_status_idx").on(
+      table.ownerRoute,
+      table.status,
+      table.createdAt,
+    ),
   ],
 );
 
@@ -757,7 +862,7 @@ export const environments = pgTable(
   ],
 );
 
-// UNIT_BOUNDARY_DESCRIPTION: the Agent Environment Members of each Agent: one row per email its owner or an Agent Editor names, who may open every Environment of that Agent.
+// UNIT_BOUNDARY_DESCRIPTION: the Agent Environment Members of each Agent: one row per email its owner names, who may open every Environment of that Agent.
 export const agentEnvironmentMembers = pgTable(
   "agent_environment_members",
   {
@@ -791,7 +896,7 @@ export const environmentMembers = pgTable(
   ],
 );
 
-// UNIT_BOUNDARY_DESCRIPTION: the Agents, of any owner, an owner or an Agent Editor names on an Agent's page to open every Environment of that Agent, beside its people. A row per Agent id; an Agent's rows go when it is deleted, whichever side of the row it is.
+// UNIT_BOUNDARY_DESCRIPTION: the Agents, of any owner, the owner names on an Agent's page to open every Environment of that Agent, beside its people. A row per Agent id; an Agent's rows go when it is deleted, whichever side of the row it is.
 export const agentEnvironmentAgentMembers = pgTable(
   "agent_environment_agent_members",
   {
@@ -880,19 +985,24 @@ export const agentEditors = pgTable(
   ],
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: the Agent Editors the platform took off an Agent itself, with when and why, so the Agent's owner reads on its People page who lost access. `reason` names the rule: `acts-as-owner`, an Agent that held the platform Connection as its owner, which is never shared. */
+export const removedAgentEditors = pgTable(
+  "removed_agent_editors",
+  {
+    agentId: text("agent_id").notNull(),
+    email: text("email").notNull(),
+    removedAt: timestamp("removed_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    reason: text("reason").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.agentId, table.email] })],
+);
+
 export const agentChatFormPreferences = pgTable("agent_chat_form_preferences", {
   agentId: text("agent_id").primaryKey(),
   preferences: jsonb("preferences").notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true })
-    .defaultNow()
-    .notNull(),
-});
-
-/* UNIT_BOUNDARY_DESCRIPTION: the Agents whose owner lets the sub-agents and Environments they launch have network access of their own, wider than the Agent's: one row per Agent with the toggle on, none with it off. A child is bound by the row of the root Agent of its launch chain, never by one of its own. */
-export const agentChildEgressGrants = pgTable("agent_child_egress_grants", {
-  agentId: text("agent_id").primaryKey(),
-  grantedBy: text("granted_by").notNull(),
-  grantedAt: timestamp("granted_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
 });
@@ -981,19 +1091,23 @@ export const connections = pgTable(
   ],
 );
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a child Agent (a sub-agent or an Environment) takes from the Agent that launched it, chosen once at launch: its connections (`parent`, the parent's grants mirrored live, revokes included; `subset`, the ones named, copied once; `none`) and its egress (`parent`, the root's rules, live). A child without a row is one launched before the choice existed, whose grants are its own. */
-export const agentInheritance = pgTable(
-  "agent_inheritance",
+/* UNIT_BOUNDARY_DESCRIPTION: which Agent is whose sub-agent: one row per sub-agent, naming its parent, written before the sub-agent exists and never changed. The key allows one parent at most. The table's own guard, in the migration that makes it, refuses any update, a parent that is itself a sub-agent, and a sub-agent that already is a parent, so sub-agents are one level deep whichever code writes here. The role `parentAgent` and the reach of the parent's editors come from this row alone, never from a launch link or an inheritance record. */
+export const agentParents = pgTable(
+  "agent_parents",
   {
     agentId: text("agent_id").primaryKey(),
     parentAgentId: text("parent_agent_id").notNull(),
-    connectionsFrom: text("connections_from").notNull(),
-    egressFrom: text("egress_from").notNull().default("parent"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
   },
-  (table) => [index("agent_inheritance_parent_idx").on(table.parentAgentId)],
+  (table) => [
+    index("agent_parents_parent_idx").on(table.parentAgentId),
+    check(
+      "agent_parents_not_its_own_parent",
+      sql`${table.agentId} <> ${table.parentAgentId}`,
+    ),
+  ],
 );
 
 export const connectionGrants = pgTable(
@@ -1008,6 +1122,12 @@ export const connectionGrants = pgTable(
       .notNull(),
     preferred: boolean("preferred").notNull().default(false),
     toolAccess: jsonb("tool_access"),
+    /* UNIT_BOUNDARY_DESCRIPTION: the Agent's own scope on a GitHub or platform Connection: the repositories and permissions, or the platform's reach. Null: the grant uses the Connection's own credential, as before. */
+    scope: jsonb("scope"),
+    /* UNIT_BOUNDARY_DESCRIPTION: which derived credential of the Connection matches `scope`, so its gateway sends that one and never the Connection's own. Written with `scope`; null with it. */
+    derivedKey: text("derived_key"),
+    /* UNIT_BOUNDARY_DESCRIPTION: the Slack channel ids the Agent may read through this grant, when its owner limited the grant to some channels. Null: no limit. It is its own column and not part of `tool_access`, so a tool mode or tool access written afterwards never lifts it. */
+    channelLimit: jsonb("channel_limit"),
   },
   (table) => [
     primaryKey({ columns: [table.connectionId, table.agentId] }),
@@ -1205,15 +1325,23 @@ export const apiKeys = pgTable(
     name: text("name").notNull(),
     hash: text("hash").notNull(),
     scopes: text("scopes").array().notNull(),
-    agentIds: text("agent_ids").array(),
+    agentId: text("agent_id"),
+    subAgentScopes: text("sub_agent_scopes").array(),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedReason: text("revoked_reason"),
+    /* UNIT_BOUNDARY_DESCRIPTION: the key the platform issues to an Agent as the derived credential of its grant of the platform Connection. Its lists are the permissions of the switches the owner granted, and it holds those with every read of its `agent` and `parentAgent` roles, read from the role table on every call. Only the platform's issuer sets it, and only on a key that names an Agent. */
+    holdsRoles: boolean("holds_roles").notNull().default(false),
   },
   (table) => [
+    check(
+      "api_keys_holds_roles_names_agent",
+      sql`NOT ${table.holdsRoles} OR ${table.agentId} IS NOT NULL`,
+    ),
     uniqueIndex("api_keys_hash_idx").on(table.hash),
     index("api_keys_owner_idx")
       .on(table.ownerSub)
@@ -1301,6 +1429,7 @@ export const dambledoreProvisioned = pgTable(
       withTimezone: true,
     }),
     onboardingEpoch: integer("onboarding_epoch").notNull().default(0),
+    welcomedAt: timestamp("welcomed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -1330,6 +1459,7 @@ export const sessionPins = pgTable(
     pinnedAt: timestamp("pinned_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    position: integer("position"),
   },
   (table) => [
     primaryKey({ columns: [table.owner, table.agentId, table.sessionId] }),
@@ -1494,127 +1624,49 @@ export const libraryArtifactViewers = pgTable(
   (table) => [primaryKey({ columns: [table.artifactId, table.email] })],
 );
 
-export const invocations = pgTable(
-  "invocations",
+export const libraryArtifactPieces = pgTable(
+  "library_artifact_pieces",
   {
-    id: text("id").primaryKey(),
-    driverAgentId: text("driver_agent_id").notNull(),
-    rootDriverId: text("root_driver_id").notNull(),
-    owner: text("owner").notNull(),
-    label: text("label"),
-    templateId: text("template_id"),
-    image: text("image"),
-    connections: jsonb("connections").$type<string[]>().notNull().default([]),
-    ttlMs: integer("ttl_ms"),
-    createdAt: timestamp("created_at", { withTimezone: true })
+    artifactId: text("artifact_id")
+      .notNull()
+      .references(() => libraryArtifacts.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    storageRef: text("storage_ref").notNull(),
+    contentType: text("content_type").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
-    reapedAt: timestamp("reaped_at", { withTimezone: true }),
-    /* UNIT_BOUNDARY_DESCRIPTION: until when a clean slate spawned without keep waits for its first run before it is removed; for any other target, the deadline of its spawn's run. */
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    /* UNIT_BOUNDARY_DESCRIPTION: until when a kept target outlives its result, asleep with its disk; null for a target reaped after its result, as every target was before keep. Wall-clock, set at spawn and moved only by its driver. */
-    keepUntil: timestamp("keep_until", { withTimezone: true }),
-    /* UNIT_BOUNDARY_DESCRIPTION: how the owner answered the network rules the driver set on this target that had to wait for them, one entry per answered rule. Kept on the target so its driver can read the answers with a result after a one-off target, and its requests with it, is removed; null when no rule waited. */
-    egressAnswers: jsonb("egress_answers").$type<
-      {
-        host: string;
-        port?: number;
-        method: string;
-        path: string;
-        verdict: "allow" | "deny";
-      }[]
-    >(),
-    transcriptCaptured: boolean("transcript_captured").notNull().default(false),
-    transcriptTruncated: boolean("transcript_truncated")
-      .notNull()
-      .default(false),
-    harnessConfig: jsonb("harness_config"),
-    driverSessionId: text("driver_session_id"),
   },
-  (table) => [
-    index("invocations_driver_idx").on(table.driverAgentId),
-    index("invocations_root_driver_idx").on(table.rootDriverId),
-    index("invocations_unreaped_idx")
-      .on(table.createdAt)
-      .where(sql`${table.reapedAt} IS NULL`),
-  ],
+  (table) => [primaryKey({ columns: [table.artifactId, table.name] })],
 );
 
-/* UNIT_BOUNDARY_DESCRIPTION: one run in a target: the spawn's task or script, or a later one its driver started in a kept or clean slate target, several of which may run at once. Its id is the id of the task event that carries it, which a start, a result or a script report must name to count; a run from before runs had their own rows has the target's id. */
-export const invocationRuns = pgTable(
-  "invocation_runs",
+export const libraryArtifactSnapshots = pgTable("library_artifact_snapshots", {
+  artifactId: text("artifact_id")
+    .primaryKey()
+    .references(() => libraryArtifacts.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  storageRef: text("storage_ref").notNull(),
+  pieces: jsonb("pieces").notNull(),
+  takenAt: timestamp("taken_at", { withTimezone: true }).notNull(),
+});
+
+export const libraryArtifactSnapshotsDue = pgTable(
+  "library_artifact_snapshots_due",
   {
-    id: text("id").primaryKey(),
-    invocationId: text("invocation_id").notNull(),
-    prompt: text("prompt").notNull().default(""),
-    script: text("script"),
-    resultSchema: jsonb("result_schema"),
-    ttlMs: integer("ttl_ms"),
-    status: text("status").notNull().default("running"),
-    result: jsonb("result"),
-    errorReason: text("error_reason"),
-    exitCode: integer("exit_code"),
-    output: jsonb("output"),
-    outputExpiresAt: timestamp("output_expires_at", { withTimezone: true }),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
-      .notNull(),
-    startedAt: timestamp("started_at", { withTimezone: true }),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    completedAt: timestamp("completed_at", { withTimezone: true }),
-    origin: text("origin").notNull().default("script"),
-    driverSessionId: text("driver_session_id"),
-    /* UNIT_BOUNDARY_DESCRIPTION: the target's session the run's turn ran in, which a later run may continue: known at its start when it continues a session, else once the run reports or fails from it; null for a script, and for a run whose session never said. */
-    sessionId: text("session_id"),
-    /* UNIT_BOUNDARY_DESCRIPTION: a run of a kept target that ended while its turn or script may still run (stopped, timed out, failed to set up) until the target confirms it ended that work, or its machine stopped; set in the same write that fails the run, so no run continues its session in between. */
-    cancelPending: boolean("cancel_pending").notNull().default(false),
-    awaitedUntil: timestamp("awaited_until", { withTimezone: true }),
-    claimedUntil: timestamp("claimed_until", { withTimezone: true }),
-    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
-    /* UNIT_BOUNDARY_DESCRIPTION: the outcome went to its driver whole in a sub-agent-outcome turn, not as an await_subagents answer, so a later wait points to that turn instead of repeating the result; a turn that carried it trimmed leaves it false, so a wait still returns it in full. */
-    deliveredInTurn: boolean("delivered_in_turn").notNull().default(false),
-    wokeAt: timestamp("woke_at", { withTimezone: true }),
-    /* UNIT_BOUNDARY_DESCRIPTION: what a run that ended by asking its owner asked: the question, the options it offers, the one it takes when nobody answers in time, and how much of its time limit was left, which the run that continues from the answer gets. Null for a run that asked nothing. */
-    question: jsonb("question").$type<{
-      text: string;
-      options: string[];
-      defaultOption: string;
-      remainingMs: number;
-    }>(),
-    answerBy: timestamp("answer_by", { withTimezone: true }),
-    /* UNIT_BOUNDARY_DESCRIPTION: the run that continues this one's work from the answer to its question, in the same session; a driver that waits on this run by its id reads that one. */
-    continuedBy: text("continued_by"),
-    /* UNIT_BOUNDARY_DESCRIPTION: the answer this run continues from, on the run an answer started: the question, what was answered, who answered (the owner, or nobody, so the default was taken) and the time the question had to be answered by. */
-    answer: jsonb("answer").$type<{
-      question: string;
-      text: string;
-      by: "owner" | "default";
-      at: string;
-      answerBy: string;
-    }>(),
+    artifactId: text("artifact_id")
+      .primaryKey()
+      .references(() => libraryArtifacts.id, { onDelete: "cascade" }),
+    firstChangeAt: timestamp("first_change_at", {
+      withTimezone: true,
+    }).notNull(),
+    lastChangeAt: timestamp("last_change_at", {
+      withTimezone: true,
+    }).notNull(),
   },
   (table) => [
-    index("invocation_runs_invocation_idx").on(
-      table.invocationId,
-      table.createdAt,
-    ),
-    index("invocation_runs_undelivered_idx")
-      .on(table.completedAt)
-      .where(
-        sql`${table.origin} = 'tool' AND ${table.status} <> 'running' AND (${table.deliveredAt} IS NULL OR ${table.wokeAt} IS NULL)`,
-      ),
-    index("invocation_runs_status_expiry_idx")
-      .on(table.expiresAt)
-      .where(sql`${table.status} = 'running'`),
-    index("invocation_runs_output_expiry_idx")
-      .on(table.outputExpiresAt)
-      .where(sql`${table.outputExpiresAt} IS NOT NULL`),
-    index("invocation_runs_cancel_idx")
-      .on(table.invocationId)
-      .where(sql`${table.cancelPending}`),
-    index("invocation_runs_asking_idx")
-      .on(table.answerBy)
-      .where(sql`${table.status} = 'asking'`),
+    index("library_artifact_snapshots_due_first_idx").on(table.firstChangeAt),
+    index("library_artifact_snapshots_due_last_idx").on(table.lastChangeAt),
   ],
 );
 
@@ -1673,6 +1725,8 @@ export const attentionRecords = pgTable(
     activityAt: timestamp("activity_at", { withTimezone: true }),
     seenAt: timestamp("seen_at", { withTimezone: true }),
     working: boolean("working").notNull().default(false),
+    failed: boolean("failed").notNull().default(false),
+    promptedAt: timestamp("prompted_at", { withTimezone: true }),
     startedBySub: text("started_by_sub"),
     startedByEmail: text("started_by_email"),
     capturedAt: timestamp("captured_at", { withTimezone: true })
@@ -1692,6 +1746,11 @@ export const attentionRecords = pgTable(
       table.sessionId,
     ),
     index("attention_records_activity_idx").on(table.activityAt),
+    index("attention_records_owner_agent_prompted_idx").on(
+      table.ownerSub,
+      table.agentId,
+      table.promptedAt,
+    ),
   ],
 );
 
@@ -1748,10 +1807,17 @@ export const outageAlerts = pgTable(
   (table) => [primaryKey({ columns: [table.ownerSub, table.templateId] })],
 );
 
-export const avatarImages = pgTable("avatar_images", {
+/* UNIT_BOUNDARY_DESCRIPTION: the photos the login page's testimonials show,
+ * one PNG per row under the SHA-256 of its bytes, so a photo is stored once
+ * however many testimonials show it. The table was `avatar_images` and is
+ * renamed, not copied: every `login_testimonials.photo_id` keeps naming the same
+ * row, and a replica of the previous release reads and writes the same rows
+ * through the view of that name. `owner_sub` is what that replica writes there;
+ * nothing reads it, and it goes with the view. */
+export const loginTestimonialPhotos = pgTable("login_testimonial_photos", {
   id: text("id").primaryKey(),
   png: bytea("png").notNull(),
-  ownerSub: text("owner_sub").notNull(),
+  ownerSub: text("owner_sub"),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),

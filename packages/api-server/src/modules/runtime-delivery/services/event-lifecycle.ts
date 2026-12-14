@@ -10,22 +10,30 @@ export type EventLifecycleListener = (
 export type EventLifecycleNotifier = (
   events: readonly PendingEventRow[],
   transition: EventLifecycleTransition,
-) => Promise<void>;
+) => Promise<readonly PendingEventRow[]>;
 
 export function createEventLifecycleNotifier(
   listenerFor: (kind: string) => EventLifecycleListener | undefined,
   log: (msg: string) => void,
 ): EventLifecycleNotifier {
   return async (events, transition) => {
+    const notified: PendingEventRow[] = [];
     for (const event of events) {
       const listener = listenerFor(event.kind);
-      if (!listener) continue;
-      await listener(event, transition).catch((err: Error) =>
+      if (!listener) {
+        notified.push(event);
+        continue;
+      }
+      try {
+        await listener(event, transition);
+        notified.push(event);
+      } catch (err) {
         log(
-          `[runtime-lifecycle] ${event.agentId}: ${transition} listener for ${event.id} failed: ${err.message}`,
-        ),
-      );
+          `[runtime-lifecycle] ${event.agentId}: ${transition} listener for ${event.id} failed: ${(err as Error).message}`,
+        );
+      }
     }
+    return notified;
   };
 }
 

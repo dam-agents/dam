@@ -48,6 +48,21 @@ export interface CatalogEntry {
 
 export type ProviderListingStatus = "listed" | "unavailable" | "unsupported";
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: why a provider's last listing failed: it
+ * answered 401 or 403 (a key the provider rejects, or one it does not allow
+ * to list), or nothing usable came back at all. A 401 or 403 in the moments
+ * after the Connection was granted or got a new key is a key the agent's
+ * gateway may not hold yet, so it says nothing about the key itself. A
+ * provider that lists again carries no failure, and a provider restored from
+ * disk carries none either, since the cache keeps no reason: absent means
+ * unknown.
+ */
+export type ListingFailure =
+  | { kind: "rejected-key"; httpStatus: 401 | 403 }
+  | { kind: "key-pending" }
+  | { kind: "unreachable" };
+
 export interface CatalogProvider {
   connectionId: string;
   alias: ProviderAlias;
@@ -57,5 +72,6 @@ export interface CatalogProvider {
   harnesses?: readonly string[];
   status: ProviderListingStatus;
   listedAt: string | null;
+  listingFailure?: ListingFailure;
   entries: CatalogEntry[];
 }

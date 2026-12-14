@@ -1,19 +1,18 @@
 import {
-  AGENT_PERMISSIONS,
   type Agent,
   type AgentsService,
   type AgentWithAccess,
+  ROLES,
 } from "api-server-api";
 
+const OWNER: AgentWithAccess["access"] = {
+  role: "owner",
+  editors: [],
+  permissions: [...ROLES.owner],
+};
+
 function owned(agent: Agent): AgentWithAccess {
-  return {
-    agent,
-    access: {
-      role: "owner",
-      editors: [],
-      permissions: [...AGENT_PERMISSIONS],
-    },
-  };
+  return { agent, access: OWNER, parentId: null };
 }
 
 export function ownedAgents(
@@ -21,7 +20,11 @@ export function ownedAgents(
 ): Partial<AgentsService> {
   return {
     ...agents,
-    listWithAccess: async () => ((await agents.list?.()) ?? []).map(owned),
+    isOwned: async (id) => (await agents.get?.(id)) !== null,
+    accessToNewAgent: async () => OWNER,
+    listWithAccess:
+      agents.listWithAccess ??
+      (async () => ((await agents.list?.()) ?? []).map(owned)),
     getWithAccess: async (id) => {
       const agent = await agents.get?.(id);
       return agent ? owned(agent) : null;

@@ -18,6 +18,7 @@ import { getLogger } from "./core/logger.js";
 import { durationToMinutesStrict } from "./duration.js";
 
 const DEFAULT_DELIVERY_CONCURRENCY = 256;
+const DEFAULT_WEB_SEARCH_PRICE_DOLLARS = 0.008;
 
 const adminAppSlugSchema = z
   .string()
@@ -281,6 +282,10 @@ const configSchema = z.object({
     .transform((value) => value === "true"),
   logLevel: z.enum(["error", "warn", "info", "debug"]).default("info"),
   port: z.coerce.number().default(4000),
+  // UNIT_BOUNDARY_DESCRIPTION: this replica's own pod address, name and node, from the downward API. The mesh self-check publishes them, dials its siblings at their addresses, and needs witnesses from two nodes other than its own; without the address and the name (a dev run, a unit test) the check is off, and without the node no sibling can witness for it.
+  podIp: z.string().optional(),
+  podName: z.string().optional(),
+  nodeName: z.string().optional(),
   harnessServerPort: z.coerce.number().default(4001),
   harnessServerUrl: z.string().url(),
   /* UNIT_BOUNDARY_DESCRIPTION: the api-server's own public Service, as a gateway pod reaches it inside the cluster. The Connection that lets an Agent drive this install names that address over HTTPS, and its gateway chain takes the request there; absent means the install offers no such Connection. */
@@ -288,10 +293,14 @@ const configSchema = z.object({
   extAuthzPort: z.coerce.number().default(4002),
   databaseUrl: z.string(),
   databaseCaCertPath: z.string().optional(),
+  /* UNIT_BOUNDARY_DESCRIPTION: the most connections the api-server's pool opens. Two at least, because a lock is a transaction of its own and the work inside it reads the pool: a pool of one would wait on itself. */
   databasePoolMax: z.coerce
     .number()
     .int()
-    .positive()
+    .min(
+      2,
+      "DATABASE_POOL_MAX must be 2 or more: a lock is a transaction, and the reads inside it need a connection of their own.",
+    )
     .default(DEFAULT_DB_POOL_MAX),
   runtimeDeliveryConcurrency: z.coerce
     .number()
@@ -306,22 +315,25 @@ const configSchema = z.object({
   slackBotToken: z.string().nullable().default(null),
   slackAppToken: z.string().nullable().default(null),
   slackAppRefreshToken: z.string().nullable().default(null),
-  slackOauthCallbackUrl: z.string().nullable().default(null),
-  slackInstallCallbackUrl: z.string().nullable().default(null),
   slackEnterpriseId: z.string().default(""),
   slackEmailPairingWorkspaces: slackEmailPairingWorkspacesSchema,
   slackCompanionAppIds: slackCompanionAppIdsSchema,
   slackClientId: z.string().nullable().default(null),
   slackClientSecret: z.string().nullable().default(null),
+  // UNIT_BOUNDARY_DESCRIPTION: the install's switch for the addresses inside its own network, which Connection setup reaches only when it is on. Off by default: an install that runs the service a Connection names sets it, and any other install keeps setup on the internet.
+  connectionsOutboundAllowPrivateTargets: z.stringbool().default(false),
   slackTokenRotation: z.coerce.boolean().default(false),
   slackAppTokenRotation: z.coerce.boolean().default(false),
   telegramBotToken: z.string().nullable().default(null),
-  imgbbApiKey: z.string().nullable().default(null),
+  webSearchApiKey: z
+    .string()
+    .nullable()
+    .default(null)
+    .transform((v) => (v == null || v === "" ? null : v)),
   telegramBotUsername: z.string().nullable().default(null),
   e2eEnabled: z.coerce.boolean().default(false),
-  // UNIT_BOUNDARY_DESCRIPTION: the pool each owner's VM runner is created at, as the chart sizes it, read before any runner exists to ask. The storage is the claim every machine disk shares; a memory the install does not set leaves the runner sized by the owner's UserBudget alone, whose own absence refuses nothing. The vCPUs every machine gets are 0 when the chart does not say.
+  // UNIT_BOUNDARY_DESCRIPTION: the pool each owner's VM runner is created at, as the chart sizes it, read before any runner exists to ask. The storage is the claim every machine disk shares, and the vCPUs every machine gets are 0 when the chart does not say.
   vmPoolStorage: z.string().default("100Gi"),
-  vmPoolMemory: z.string().default(""),
   vmMachineCpus: z.coerce.number().int().nonnegative().default(0),
   featureModes: featureModesSchema,
   curveBenderDeployment: curveBenderDeploymentSchema,
@@ -343,7 +355,6 @@ const configSchema = z.object({
   keycloakSlackInstallerRole: z.string().optional(),
   keycloakOperatorRole: z.string().optional(),
   agentHome: z.string().default("/home/agent"),
-  agentWorkDir: z.string().default("/home/agent/work"),
   agentIdleTimeoutMinutes: z.number().int().min(0),
   outageAlertDelayMinutes: z.number().int().min(0),
   agentDefaultCpuLimit: positiveQuantitySchema.default("1"),
@@ -376,7 +387,7 @@ const configSchema = z.object({
     .refine((u) => u.includes("{host}"), "must name {host}")
     .nullable()
     .default(null),
-  environmentsMaxPerAgent: z.coerce.number().int().positive().default(5),
+  subAgentsMaxPerAgent: z.coerce.number().int().positive().default(10),
   environmentExpiryMaxDays: z.coerce.number().int().positive().default(30),
   environmentIdleTimeoutMinutes: z.number().int().positive(),
   environmentIdleTimeoutMaxMinutes: z.number().int().positive(),
@@ -388,10 +399,17 @@ const configSchema = z.object({
   uiRoot: z.string().default("./ui"),
   harnesses: harnessesSchema,
   spendPriceOverrides: spendPriceOverridesSchema,
+  // UNIT_BOUNDARY_DESCRIPTION: the dollars one platform search is written to spend at. The default is the search provider's public price of one basic search, the same number the chart's `apiServer.webSearch.pricePerSearch` defaults to.
+  webSearchPricePerSearch: z.coerce
+    .number()
+    .finite()
+    .nonnegative()
+    .default(DEFAULT_WEB_SEARCH_PRICE_DOLLARS),
   spendDefaultUserCeilingMicros: spendCeilingUsdTextSchema
     .nullable()
     .default(null),
   starterKitsCatalogs: z.string().default(""),
+  starterKitsFeatured: z.string().default(""),
   githubEnterpriseHost: z.string().default(""),
   githubEnterpriseToken: z.string().default(""),
   maxImportBundleBytes: z.coerce
@@ -483,6 +501,7 @@ export function agentsInstallSettings(config: Config) {
       (h) => h.telemetryEnv.length > 0,
     ),
     agentDefaultStorageSize: config.agentDefaultStorageSize,
+    subAgentsMax: config.subAgentsMaxPerAgent,
   };
 }
 
@@ -501,6 +520,7 @@ function recommendedClientCliVersion(appVersion: string): string | undefined {
 
 export function loadConfig(): Config {
   const appVersion = process.env.PLATFORM_APP_VERSION ?? "0.0.0";
+  const agentIdleTimeout = process.env.AGENT_IDLE_TIMEOUT ?? "5m";
   return validatedConfigSchema.parse({
     appVersion,
     namespace: process.env.NAMESPACE,
@@ -516,6 +536,9 @@ export function loadConfig(): Config {
     agentStoreContractNow: process.env.AGENT_STORE_CONTRACT_NOW || undefined,
     logLevel: process.env.LOG_LEVEL,
     port: process.env.PORT,
+    podIp: process.env.POD_IP,
+    podName: process.env.POD_NAME,
+    nodeName: process.env.NODE_NAME,
     harnessServerPort: process.env.MCP_PORT,
     harnessServerUrl: process.env.PLATFORM_HARNESS_SERVER_URL,
     apiserverUrl: process.env.PLATFORM_APISERVER_URL,
@@ -532,21 +555,20 @@ export function loadConfig(): Config {
     slackBotToken: process.env.SLACK_BOT_TOKEN,
     slackAppToken: process.env.SLACK_APP_TOKEN,
     slackAppRefreshToken: process.env.SLACK_APP_REFRESH_TOKEN,
-    slackOauthCallbackUrl: process.env.SLACK_OAUTH_CALLBACK_URL,
-    slackInstallCallbackUrl: process.env.SLACK_INSTALL_CALLBACK_URL,
     slackEnterpriseId: process.env.SLACK_ENTERPRISE_ID,
     slackEmailPairingWorkspaces: process.env.SLACK_EMAIL_PAIRING_WORKSPACES,
     slackCompanionAppIds: process.env.SLACK_COMPANION_APP_IDS,
     slackClientId: process.env.SLACK_CLIENT_ID,
     slackClientSecret: process.env.SLACK_CLIENT_SECRET,
+    connectionsOutboundAllowPrivateTargets:
+      process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS,
     slackTokenRotation: process.env.SLACK_TOKEN_ROTATION,
     slackAppTokenRotation: process.env.SLACK_APP_TOKEN_ROTATION,
     telegramBotToken: process.env.TELEGRAM_BOT_TOKEN,
-    imgbbApiKey: process.env.IMGBB_API_KEY,
+    webSearchApiKey: process.env.WEB_SEARCH_API_KEY,
     telegramBotUsername: process.env.TELEGRAM_BOT_USERNAME,
     e2eEnabled: process.env.E2E_ENABLED,
     vmPoolStorage: process.env.VM_POOL_STORAGE,
-    vmPoolMemory: process.env.VM_POOL_MEMORY,
     vmMachineCpus: process.env.VM_MACHINE_CPUS,
     featureModes: {
       named: process.env.FEATURE_MODES,
@@ -573,10 +595,7 @@ export function loadConfig(): Config {
     keycloakSlackInstallerRole: process.env.KEYCLOAK_SLACK_INSTALLER_ROLE,
     keycloakOperatorRole: process.env.KEYCLOAK_OPERATOR_ROLE,
     agentHome: process.env.AGENT_HOME,
-    agentWorkDir: process.env.AGENT_WORK_DIR,
-    agentIdleTimeoutMinutes: durationToMinutesStrict(
-      process.env.AGENT_IDLE_TIMEOUT ?? "5m",
-    ),
+    agentIdleTimeoutMinutes: durationToMinutesStrict(agentIdleTimeout),
     outageAlertDelayMinutes: durationToMinutesStrict(
       process.env.OUTAGE_ALERT_DELAY ?? "15m",
     ),
@@ -610,7 +629,7 @@ export function loadConfig(): Config {
     onceScheduleAgentMaxOpen: process.env.ONCE_SCHEDULE_AGENT_MAX_OPEN,
     onceScheduleAgentMaxPerHour: process.env.ONCE_SCHEDULE_AGENT_MAX_PER_HOUR,
     environmentsUrl: process.env.ENVIRONMENTS_URL || null,
-    environmentsMaxPerAgent: process.env.ENVIRONMENTS_MAX_PER_AGENT,
+    subAgentsMaxPerAgent: process.env.SUB_AGENTS_MAX_PER_AGENT,
     environmentExpiryMaxDays: process.env.ENVIRONMENT_EXPIRY_MAX_DAYS,
     environmentIdleTimeoutMinutes: durationToMinutesStrict(
       process.env.ENVIRONMENT_IDLE_TIMEOUT ?? "60m",
@@ -626,8 +645,10 @@ export function loadConfig(): Config {
     uiRoot: process.env.UI_ROOT,
     harnesses: process.env.HARNESSES,
     spendPriceOverrides: process.env.SPEND_PRICE_OVERRIDES,
+    webSearchPricePerSearch: process.env.WEB_SEARCH_PRICE_PER_SEARCH,
     spendDefaultUserCeilingMicros: process.env.SPEND_DEFAULT_USER_CEILING_USD,
     starterKitsCatalogs: process.env.STARTER_KITS_CATALOGS,
+    starterKitsFeatured: process.env.STARTER_KITS_FEATURED,
     githubEnterpriseHost: process.env.GITHUB_ENTERPRISE_HOST,
     githubEnterpriseToken: process.env.GITHUB_ENTERPRISE_TOKEN,
     maxImportBundleBytes: process.env.MAX_IMPORT_BUNDLE_BYTES,
@@ -683,6 +704,7 @@ export function loadConfig(): Config {
       docs: process.env.LINKS_DOCS || null,
       computeRequest: process.env.LINKS_COMPUTE_REQUEST || null,
       slackInstallRequest: process.env.LINKS_SLACK_INSTALL_REQUEST || null,
+      community: process.env.LINKS_COMMUNITY || null,
     },
     terms: {
       version: process.env.TERMS_VERSION,

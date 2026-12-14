@@ -4,16 +4,24 @@ manifestVersion: 1
 
 # Copilot's BYOK provider speaks one wire API per process; Chat Completions
 # reaches the most providers. Its ACP takes the model as a session config
-# option it does not advertise. Its calls carry no session marker, so the
-# router routes them by the qualified name alone and books an unmarked call
-# to the one Copilot session running a turn, if only one is.
+# option, one of the models its providers file lists, each under the file's
+# one provider: "platform/<name>" (copilot-router.sh). Its calls carry no
+# session marker, so the router routes them by the qualified name alone and
+# books an unmarked call to the one Copilot session running a turn, if only
+# one is.
 modelRouter:
   dialects: [openai-chat]
-  sessionModel: { configOption: model }
+  sessionModel: { configOption: model, valuePrefix: "platform/" }
   credentialEnv: [COPILOT_PROVIDER_API_KEY]
   # BYOK refuses to start without a model.
   defaultModelEnv: [COPILOT_MODEL]
   sessionFromRunningTurn: true
+
+# Copilot sets no session id on its commands. A managed preToolUse hook
+# (/etc/github-copilot/policy.d/platform-session.json) prefixes every shell
+# command with PLATFORM_SESSION_ID, the id of the session the call runs in,
+# which is the platform session's id.
+sessionEnvVar: PLATFORM_SESSION_ID
 
 # Declared so the runtime answers initialize before any harness process runs.
 # Re-captured from the image pin by test:harness-initialize-capabilities. The

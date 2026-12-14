@@ -17,6 +17,7 @@ import {
 import { NoDefaultModelError } from "./domain/no-default-model.js";
 import { createSessionPairRepo } from "./infrastructure/session-pair-repo.js";
 import { createStartPairWriter } from "./infrastructure/start-pair-writer.js";
+import { createToolApprovalCopier } from "./infrastructure/tool-approval-copier.js";
 import { createStartPair, type StartPair } from "./services/start-pair.js";
 import {
   createSessionChoicesValidator,
@@ -35,46 +36,10 @@ import {
   type DefaultConverter,
   type WakeStamp,
 } from "./services/default-conversion.js";
-import { createHarnessConfigResetRepo } from "./infrastructure/reset-repo.js";
-import { createHarnessConfigReset } from "./services/harness-config-reset.js";
-import { createHarnessConfigEventQueue } from "./infrastructure/config-event-queue.js";
+import { createHarnessConfigEventWriter } from "./infrastructure/config-event-queue.js";
 import type { OutboxRepo } from "../runtime-delivery/index.js";
 import type { RuntimeMutator } from "../runtime-delivery/index.js";
 import { emit, EventType } from "../../events.js";
-
-export const ETE_BYPASS_RESET = {
-  reset: "ibm-litellm-bypass-mode",
-  template: "ibm-litellm",
-  harness: "claude-code",
-  from: "bypassPermissions",
-  to: "auto",
-} as const;
-
-export function composeHarnessConfigReset(deps: {
-  db: Db;
-  outboxRepo: OutboxRepo;
-  runtimeMutator: RuntimeMutator;
-  ownerOf: (agentId: string) => Promise<string | null>;
-  log: (msg: string) => void;
-}): { run(): Promise<{ reset: number; failed: number }> } {
-  return createHarnessConfigReset({
-    repo: createHarnessConfigResetRepo({
-      db: deps.db,
-      ...ETE_BYPASS_RESET,
-    }),
-    snapshotRepo: createHarnessConfigSnapshotRepo(deps.db),
-    eventQueue: createHarnessConfigEventQueue({
-      db: deps.db,
-      outboxRepo: deps.outboxRepo,
-    }),
-    enqueue: (agentId) => deps.runtimeMutator.enqueueAfterCommit(agentId),
-    ownerOf: deps.ownerOf,
-    harness: ETE_BYPASS_RESET.harness,
-    from: ETE_BYPASS_RESET.from,
-    to: ETE_BYPASS_RESET.to,
-    log: deps.log,
-  });
-}
 
 export function composeHarnessConfigModule(deps: {
   db: Db;
@@ -87,14 +52,12 @@ export function composeHarnessConfigModule(deps: {
   getCapabilities: (agentId: string) => Promise<unknown>;
   ownerCatalog: (agentId: string) => Promise<OwnerModelCatalogView>;
   specHarness: (agentId: string) => Promise<string | undefined>;
-  isSettled: (agentId: string) => Promise<boolean>;
   resolveProfile: ProfileResolver;
   resolveProfileOn?: (executor: Db | DbTx) => ProfileResolver;
   boundary: RunBoundary;
   hiddenHarnesses: () => Promise<ReadonlySet<string>>;
 }): { service: HarnessConfigService } {
   const { db, outboxRepo, ...serviceDeps } = deps;
-  const resetRepo = createHarnessConfigResetRepo({ db, ...ETE_BYPASS_RESET });
   const pairRepo = createSessionPairRepo(
     db,
     deps.resolveProfile,
@@ -105,9 +68,7 @@ export function composeHarnessConfigModule(deps: {
       ...serviceDeps,
       snapshotRepo: createHarnessConfigSnapshotRepo(db),
       pairRepo,
-      eventQueue: createHarnessConfigEventQueue({ db, outboxRepo }),
-      retireReset: (agentId, tx, harness) =>
-        resetRepo.retire(agentId, tx, harness),
+      queueConfigEvent: createHarnessConfigEventWriter({ outboxRepo }),
       publishDefaults: createSessionDefaultsPublisher({
         db,
         pairRepo,
@@ -250,6 +211,7 @@ export function composeSharedCurveBender(deps: {
   resolveProfileOn?: (executor: Db | DbTx) => ProfileResolver;
   boundary: RunBoundary;
   runtimeMutator: RuntimeMutator;
+  isSubAgent: (agentId: string) => Promise<boolean>;
   grant: (agentId: string) => Promise<boolean>;
   log: (msg: string) => void;
 }): { grant: (agentId: string) => Promise<void>; helloSaga: Subscription } {
@@ -272,6 +234,7 @@ export function composeSharedCurveBender(deps: {
     ownerCatalog: deps.ownerCatalog,
     grantedProviders: (agentId) => pairRepo.grantedProviders(agentId),
     chatDefault: (agentId) => pairRepo.read(agentId, "chat"),
+    isSubAgent: deps.isSubAgent,
     grant: deps.grant,
     publishDefaults,
     log: deps.log,
@@ -323,4 +286,13 @@ export function composeStartPair(deps: {
     ownerCatalog: deps.ownerCatalog,
     write: createStartPairWriter(deps.db, deps.subPseudonymizer, deps.owner),
   });
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the copy of a parent's own tool approval onto a new sub-agent of this owner. */
+export function composeToolApprovalCopy(deps: {
+  db: Db;
+  subPseudonymizer: SubPseudonymizer;
+  owner: string;
+}): (fromAgentId: string, toAgentId: string) => Promise<void> {
+  return createToolApprovalCopier(deps.db, deps.subPseudonymizer, deps.owner);
 }

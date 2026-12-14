@@ -13,7 +13,6 @@ import (
 	"github.com/dam-agents/dam/packages/controller/pkg/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // TEST_OVERVIEW: the controller meets the vm runner and platform-init, which are Rust, across two contracts that no compiler checks: the args it renders into the runner's Deployment, and the guest paths it writes into the agent's environment. Each is a JSON fixture beside the runner, and the runner's own tests read the same files, so a change on either side fails that side's tests rather than a runner pod or a guest.
@@ -38,10 +37,7 @@ func renderedRunnerArgsWith(t *testing.T, install func(*config.VMRunnerSpec)) []
 	r, _, _ := setupVMReconciler(t, agent)
 	install(&r.config.VM.Runner)
 	require.NoError(t, r.Reconcile(context.Background(), agent))
-	dep, err := r.client.AppsV1().Deployments("test-agents").Get(
-		context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
-	require.NoError(t, err)
-	return dep.Spec.Template.Spec.Containers[0].Args
+	return runnerDep(t, r, testOwner).Spec.Template.Spec.Containers[0].Args
 }
 
 // TEST_SCENARIO: the runner parses these args at start, and a flag it does not know is a runner pod that exits rather than a failed build. The fixture is what the runner's tests parse, together with its image's ENTRYPOINT, so the args rendered here must be exactly the fixture; a change to them updates the fixture, and the runner's tests then say whether it still starts.
@@ -110,11 +106,8 @@ func TestTheLoaderGetsTheEnvironmentItsContractNames(t *testing.T) {
 		r, _, _ := setupVMReconciler(t, agent)
 		install(&r.config.VM.Runner)
 		require.NoError(t, r.Reconcile(context.Background(), agent))
-		dep, err := r.client.AppsV1().Deployments("test-agents").Get(
-			context.Background(), r.runnerName(testOwner), metav1.GetOptions{})
-		require.NoError(t, err)
 		var loader []string
-		for _, env := range dep.Spec.Template.Spec.Containers[0].Env {
+		for _, env := range runnerDep(t, r, testOwner).Spec.Template.Spec.Containers[0].Env {
 			if strings.HasPrefix(env.Name, "VM_RUNNER_") {
 				loader = append(loader, env.Name)
 			}

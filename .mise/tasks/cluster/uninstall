@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #MISE description="Uninstall this worktree's install (its chart, agents and data), leaving the others alone"
 #MISE raw=true
-#USAGE flag "--environment <name>" help="Refused: an Environment's install goes with the Environment"
+#USAGE flag "--environment <name>" help="Refused: an App's install goes with the App"
 #USAGE flag "--name <name>" help="Remove this install instead of this worktree's"
 set -eo pipefail
 . "$MISE_CONFIG_ROOT/.mise/lib/cluster.sh"
 
 if [ "$CLUSTER_TARGET" = environment ]; then
-  echo "An Environment's install goes with the Environment: delete it with the delete_environment tool." >&2
+  echo "An App's install goes with the App: delete it with `dam app delete <name>`." >&2
   exit 1
 fi
 # The runner this install started on the Mac stops with it, and its entrypoint

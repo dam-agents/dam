@@ -20,7 +20,7 @@ export function createCaseStudiesRoutes(deps: {
     if (!roles.includes(deps.inspectorRole)) {
       securityLog("warn", "case_study.inspect.deny", {
         category: "privileged",
-        actor: c.get("user")?.sub ?? null,
+        actor: c.get("caller")?.principal.id ?? null,
         actorKind: "user",
         decision: "deny",
         reason: "missing-inspector-role",
@@ -30,7 +30,7 @@ export function createCaseStudiesRoutes(deps: {
     }
     securityLog("info", "case_study.inspect", {
       category: "privileged",
-      actor: c.get("user")?.sub ?? null,
+      actor: c.get("caller")?.principal.id ?? null,
       actorKind: "user",
       result: "success",
       target: c.req.path,

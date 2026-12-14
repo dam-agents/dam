@@ -43,23 +43,6 @@ const bind = (binding: Record<string, unknown>) =>
   });
 
 describe("mcp-entry plugin", () => {
-  it("writes {type:'http',url} entries by default", async () => {
-    await bind({})([entry("outbound", "http://hs/mcp")], ctx);
-    expect(readConfig(".bob/settings/mcp.json").mcpServers).toEqual({
-      outbound: { type: "http", url: "http://hs/mcp" },
-    });
-  });
-
-  it("keys the URL under `urlKey` when set (Bob 1.x's httpUrl dialect)", async () => {
-    await bind({ urlKey: "httpUrl" })(
-      [entry("outbound", "http://hs/mcp")],
-      ctx,
-    );
-    expect(readConfig(".bob/settings/mcp.json").mcpServers).toEqual({
-      outbound: { httpUrl: "http://hs/mcp" },
-    });
-  });
-
   it("merges `extraFields` into every entry (Bob 2.0's transportType)", async () => {
     await bind({ extraFields: { transportType: "http" } })(
       [entry("outbound", "http://hs/mcp")],

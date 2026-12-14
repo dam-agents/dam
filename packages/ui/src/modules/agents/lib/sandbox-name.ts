@@ -1,6 +1,4 @@
-import { HOUSEHOLD_STAFF_NAMES } from "./household-staff-names.js";
-
-const AGENT_NAME_PREFIX = "agent";
+const AGENT_NAME_PREFIX = "general-agent";
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -27,15 +25,6 @@ export function nextSandboxName(
   return highest === 0 ? prefix : `${prefix}-${highest + 1}`;
 }
 
-export function nextAgentName(
-  takenNames: Iterable<string>,
-  options: { random?: () => number } = {},
-): string {
-  const taken = new Set(Array.from(takenNames, normalizedName));
-  const { random = Math.random } = options;
-  const free = HOUSEHOLD_STAFF_NAMES.filter(
-    (name) => !taken.has(normalizedName(name)),
-  );
-  if (free.length === 0) return nextSandboxName(AGENT_NAME_PREFIX, taken);
-  return free[Math.floor(random() * free.length)];
+export function nextAgentName(takenNames: Iterable<string>): string {
+  return nextSandboxName(AGENT_NAME_PREFIX, takenNames);
 }

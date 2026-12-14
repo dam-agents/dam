@@ -6,7 +6,7 @@ import {
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { PageEmptyState } from "@/components/ui/page-empty-state";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Spinner } from "@/components/ui/spinner";
 
 import { getBrand } from "../../../brand.js";
@@ -32,12 +32,17 @@ export function UsageReportView() {
   if (access.isError) {
     return (
       <Standalone>
-        <PageEmptyState
+        <EmptyState
+          variant="page"
           title="Could not check your access"
-          message={access.error.message}
-          actionLabel="Try again"
-          onAction={() => void access.refetch()}
-        />
+          action={
+            <Button className="mt-1" onClick={() => void access.refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          {access.error.message}
+        </EmptyState>
       </Standalone>
     );
   }
@@ -71,12 +76,17 @@ function UsageReportFrame() {
   if (report.isError) {
     return (
       <Standalone>
-        <PageEmptyState
+        <EmptyState
+          variant="page"
           title="The report could not be built"
-          message={report.error.message}
-          actionLabel="Try again"
-          onAction={() => void report.refetch()}
-        />
+          action={
+            <Button className="mt-1" onClick={() => void report.refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          {report.error.message}
+        </EmptyState>
       </Standalone>
     );
   }

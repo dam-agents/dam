@@ -43,7 +43,7 @@ agent-browser open "$url"
 printf '[Open %s](platform://browser?url=%s&at=%s)\n' "${url#*://}" "$(jq -rn --arg u "$url" '$u|@uri')" "$(date +%s%3N)"
 ```
 
-- **Paste the line it prints, unchanged, into your reply.** The chat renders it as a button that opens the panel on the page; a button from the last two minutes opens the panel by itself, once.
+- **Paste the line it prints, unchanged, into your reply.** The chat renders it as a card that opens the panel on the page; a button from the last two minutes opens the panel by itself, once.
   Without it the user may not know there is something to look at.
 - Only http and https addresses open.
 - Start the server first, and check it answers (`curl -sI http://localhost:4444`) before you open it.

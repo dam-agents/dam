@@ -10,7 +10,7 @@ import { withCommandChips } from "./command-chip.js";
 
 interface BindMutation<TResult> {
   mutate: (
-    input: { agentId: string; flowId: string },
+    input: { agentId: string; flowId: string; postOnly?: boolean },
     options: {
       onSuccess: (result: TResult) => void;
       onError: (error: unknown) => void;
@@ -30,6 +30,7 @@ interface Props<TFlow, TResult, TBound> {
     agent: AgentView,
     result: TResult,
     flow: TFlow | null | undefined,
+    postOnly: boolean,
   ) => TBound;
   success: (bound: TBound) => ReactNode;
   pickerCopy: (flow: TFlow | null | undefined) => BindPickerCopy;
@@ -37,7 +38,7 @@ interface Props<TFlow, TResult, TBound> {
   errorCopy: (code: string | undefined) => BindErrorCopy;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the one state machine a chat-messenger bind page runs: a callback error, a page opened without a flow id, a completed bind, a terminal failure, a flow the server no longer knows, and the agent picker. The messenger supplies its own flow query, its bind mutation, its copy, and how a finished bind reads back.
+// UNIT_BOUNDARY_DESCRIPTION: the one state machine a chat-messenger bind page runs: a callback error, a page opened without a flow id, a completed bind, a terminal failure, a flow the server no longer knows, and the agent picker. The messenger supplies its own flow query, its bind mutation, its copy, and how a finished bind reads back. Where the picker's copy offers the post-only mode, picking it sends `postOnly` with the bind and tells `bound` so.
 export function ChannelBindView<TFlow, TResult, TBound>({
   messenger,
   flowId,
@@ -78,12 +79,13 @@ export function ChannelBindView<TFlow, TResult, TBound>({
     );
   }
 
-  const pick = (agent: AgentView) => {
+  const pick = (agent: AgentView, postOnly: boolean) => {
     setError(null);
     bind.mutate(
-      { agentId: agent.id, flowId },
+      { agentId: agent.id, flowId, ...(postOnly ? { postOnly: true } : {}) },
       {
-        onSuccess: (result) => setBound(bound(agent, result, flow.data)),
+        onSuccess: (result) =>
+          setBound(bound(agent, result, flow.data, postOnly)),
         onError: (failure) => {
           const code = (failure as { data?: { code?: string } }).data?.code;
           setError(errorCopy(code));

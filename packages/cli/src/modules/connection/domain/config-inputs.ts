@@ -4,13 +4,13 @@ import type {
 } from "api-server-api";
 import { err, ok, type Result } from "../../../result.js";
 
-export function configInputsOf(
+function configInputsOf(
   template: ConnectionTemplateView,
 ): ConnectionTemplateInput[] {
   return template.inputs.filter((i) => i.configInput);
 }
 
-export function validateConfigInputValue(
+function validateConfigInputValue(
   input: ConnectionTemplateInput,
   value: string,
 ): string | undefined {

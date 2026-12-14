@@ -1,15 +1,12 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect } from "vitest";
-import { slackThreadKey, type AgentsService } from "api-server-api";
-import { createSlackWorker } from "../../modules/channels/infrastructure/slack.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import type { AcpClient, SendPromptOpts } from "../../core/acp-client.js";
+import { slackThreadKey } from "api-server-api";
+import type { SendPromptOpts } from "../../core/acp-client.js";
 import { configureLogger } from "../../core/logger.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
+import {
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 
-const OWNER = "kc|owner-1";
 const C_ONE = "C-ONE";
 const C_TWO = "C-TWO";
 configureLogger({ level: "error", write: () => {} });
@@ -20,72 +17,30 @@ function harness(opts?: {
   sessions?: Array<{ sessionId: string; platform: { threadTs: string } }>;
   holdTurn?: boolean;
 }) {
-  const gw = createFakeSlackGateway();
-  gw.setChannels([
-    { id: C_ONE, name: "one", botIsMember: true },
-    { id: C_TWO, name: "two", botIsMember: true },
-  ]);
   const freshKeys: string[] = [];
   const resumed: string[] = [];
   const held: Array<() => void> = [];
-  const acp: AcpClient = {
-    steer: async () => "unsupported" as const,
-    listSessions: async () => opts?.sessions ?? [],
-    sendPrompt: async (_prompt: unknown, sendOpts: SendPromptOpts) => {
-      if ("resumeSessionId" in sendOpts) resumed.push(sendOpts.resumeSessionId);
-      else freshKeys.push(sendOpts.platformMeta?.threadTs ?? "unknown");
-      if (opts?.holdTurn)
-        await new Promise<void>((release) => held.push(release));
-      return "answer";
-    },
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  };
-  const agents = { ensureReady: async () => {} } as unknown as AgentsService;
-
-  const worker = createSlackWorker({
-    makeAcpClient: () => acp,
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: { resolve: async () => OWNER } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () => [
-        {
-          instanceName: "agent-1",
-          owner: OWNER,
-          teamId: "",
-          ambient: false,
-          history: false,
-          isDefault: true,
-        },
-      ],
-      resolveSlackChannelsByInstance: async () => [
-        { id: C_ONE, teamId: "" },
-        { id: C_TWO, teamId: "" },
-      ],
-    },
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
-    },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: () => {},
+  const { gw, worker } = slackWorkerHarness({
+    boundChannelId: C_ONE,
+    otherBound: [C_TWO],
+    channels: [
+      { id: C_ONE, name: "one", botIsMember: true },
+      { id: C_TWO, name: "two", botIsMember: true },
+    ],
+    agentNames: {},
+    linkedSub: OWNER,
+    sessions: opts?.sessions,
+    makeAcp: (base) => ({
+      ...base,
+      sendPrompt: async (_prompt: unknown, sendOpts: SendPromptOpts) => {
+        if ("resumeSessionId" in sendOpts)
+          resumed.push(sendOpts.resumeSessionId);
+        else freshKeys.push(sendOpts.platformMeta?.threadTs ?? "unknown");
+        if (opts?.holdTurn)
+          await new Promise<void>((release) => held.push(release));
+        return "answer";
+      },
+    }),
   });
 
   return {

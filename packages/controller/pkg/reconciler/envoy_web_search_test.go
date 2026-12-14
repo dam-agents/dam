@@ -42,7 +42,7 @@ func extAuthzConfigForHost(t *testing.T, doc map[string]any, host string) map[st
 func renderWithChoices(t *testing.T, choices gatewayChoices, secrets ...corev1.Secret) map[string]any {
 	t.Helper()
 	owner := metav1.OwnerReference{APIVersion: "v1", Kind: "ConfigMap", Name: "owner", UID: "uid"}
-	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", "", bootstrapTestCfg, owner, secrets, nil, choices)
+	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", bootstrapTestCfg, owner, secrets, nil, choices)
 	require.NoError(t, err)
 	return mustParseBootstrap(t, cm.Data["envoy.yaml"])
 }
@@ -82,19 +82,17 @@ func TestWebSearchControl_TogglingRollsTheGateway(t *testing.T) {
 
 	assert.Equal(t, envoySecretsRev(secrets, nil), off)
 	assert.NotEqual(t, off, on)
-	assert.NotEqual(t, on, envoyGatewayRev(bootstrapTestCfg, secrets, nil, gatewayChoices{RequireAddress: true}))
 }
 
-// TEST_SCENARIO: the Agent spec is the one source of the choice, for an agent's own gateway and for its listener on an owner gateway alike.
+// TEST_SCENARIO: the Agent spec is the one source of the web-search choice, for an agent's own gateway and for its listener on an owner gateway alike.
 func TestWebSearchControl_ComesFromTheAgentSpec(t *testing.T) {
-	choices := gatewayChoicesOf(&apiv1.AgentSpec{WebSearchControl: true, RequireConnectionAddress: true})
-	assert.Equal(t, gatewayChoices{RequireAddress: true, WebSearchControl: true}, choices)
+	choices := gatewayChoicesOf(&apiv1.AgentSpec{WebSearchControl: true})
+	assert.Equal(t, gatewayChoices{WebSearchControl: true}, choices)
 
 	chains := chainsFromSecrets([]corev1.Secret{providerSecret(t)}, nil)
 	choices.applyTo(chains)
 	for _, c := range chains {
 		assert.True(t, c.WebSearchControl)
-		assert.True(t, c.RequireAddress)
 	}
 }
 

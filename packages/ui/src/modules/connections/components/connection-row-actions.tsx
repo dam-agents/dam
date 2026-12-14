@@ -7,17 +7,9 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { RowActionsMenu } from "@/components/ui/row-actions-menu";
 import { Tooltip } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
 
 import { credentialCopyFor } from "../forms/field-copy.js";
-import { useToolApprovalOffered } from "../hooks/use-tool-approval-offered.js";
 import { parentNoun } from "../lib/connection-hierarchy.js";
-import { childRepair } from "../lib/github-card.js";
-import {
-  CHANGE_ACCESS_TITLE,
-  shownToolMode,
-  toolModeMark,
-} from "../lib/tool-mode.js";
 import type {
   RowGrantControls,
   RowMaintenanceActions,
@@ -49,26 +41,14 @@ export function ConnectionRowActions({
   connection,
   grant,
   maintenance,
-  chooseAccessAgain = false,
   usedBy,
   toolAccess,
 }: Pick<Props, "connection" | "grant" | "maintenance"> & {
-  chooseAccessAgain?: boolean;
   usedBy?: ReactNode;
   toolAccess?: RowToolAccess;
 }) {
-  const offered = useToolApprovalOffered();
-  const toolModeShown = shownToolMode(connection, offered) !== null;
-  const narrow =
-    connection.fullAccess || toolModeMark(connection, offered)
-      ? maintenance?.onEditScope
-      : undefined;
-  const repair = chooseAccessAgain
-    ? childRepair(connection, maintenance)
-    : null;
-  const inlineFix = repair
-    ? repair
-    : connection.status === "disconnected" && maintenance?.onMoveHost
+  const inlineFix =
+    connection.status === "disconnected" && maintenance?.onMoveHost
       ? { label: "Move to another host", run: maintenance.onMoveHost }
       : connection.status !== "expired"
         ? undefined
@@ -109,20 +89,13 @@ export function ConnectionRowActions({
           size="sm"
           className={ROW_BUTTON}
           onClick={toolAccess.onEdit}
-          data-testid={`grant-tool-access-${connection.id}`}
+          data-testid={
+            toolAccess.editLabel
+              ? `grant-scope-${connection.id}`
+              : `grant-tool-access-${connection.id}`
+          }
         >
-          Tool access
-        </Button>
-      )}
-      {narrow && (
-        <Button
-          variant="outline"
-          size="sm"
-          className={cn(ROW_BUTTON, "@max-md:hidden")}
-          onClick={narrow}
-          data-testid={`catalog-narrow-${connection.id}`}
-        >
-          {toolModeShown ? CHANGE_ACCESS_TITLE : "Narrow access"}
+          {toolAccess.editLabel ?? "Tool access"}
         </Button>
       )}
     </div>
@@ -139,7 +112,6 @@ export function ConnectionRowMenu({
   horizontal = false,
 }: Props & { horizontal?: boolean }) {
   const reauthLabel = reauthLabelOf(connection);
-  const offered = useToolApprovalOffered();
   return (
     <RowActionsMenu
       label={`Actions for ${connection.name}`}
@@ -171,16 +143,6 @@ export function ConnectionRowMenu({
           data-testid={`catalog-rotate-${connection.id}`}
         >
           Rotate key
-        </DropdownMenuItem>
-      )}
-      {maintenance?.onEditScope && (
-        <DropdownMenuItem
-          onSelect={maintenance.onEditScope}
-          data-testid={`catalog-edit-scope-${connection.id}`}
-        >
-          {shownToolMode(connection, offered) !== null
-            ? CHANGE_ACCESS_TITLE
-            : "Edit repositories & permissions"}
         </DropdownMenuItem>
       )}
       {maintenance?.onUpdateCredential && (

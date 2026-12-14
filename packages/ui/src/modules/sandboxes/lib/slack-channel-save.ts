@@ -5,6 +5,7 @@ export function planSlackChannelSave(args: {
         slackChannelId: string;
         ambient?: boolean;
         history?: boolean;
+        postOnly?: boolean;
         customEmoji?: string[] | null;
       }
     | undefined;
@@ -12,6 +13,7 @@ export function planSlackChannelSave(args: {
     channelId: string;
     ambient: boolean;
     history: boolean;
+    postOnly?: boolean;
     customEmoji?: string[] | null;
   };
 }): {
@@ -19,6 +21,7 @@ export function planSlackChannelSave(args: {
   slackChannelId: string;
   ambient?: boolean;
   history?: boolean;
+  postOnly?: boolean;
   customEmoji?: string[] | null;
 } | null {
   const { agentId, channel, values } = args;
@@ -28,22 +31,29 @@ export function planSlackChannelSave(args: {
     JSON.stringify(channel?.customEmoji ?? null);
   const emoji = emojiChanged ? { customEmoji } : {};
 
+  const postOnly = values.postOnly ?? false;
+  const ambient = !postOnly && values.ambient;
+  const history = !postOnly && values.history;
   if (!channel)
     return {
       id: agentId,
       slackChannelId: values.channelId,
-      ...(values.ambient ? { ambient: true } : {}),
-      ...(values.history ? { history: true } : {}),
+      ...(ambient ? { ambient: true } : {}),
+      ...(history ? { history: true } : {}),
+      ...(postOnly ? { postOnly: true } : {}),
       ...emoji,
     };
-  const ambientChanged = values.ambient !== (channel.ambient ?? false);
-  const historyChanged = values.history !== (channel.history ?? false);
-  if (!ambientChanged && !historyChanged && !emojiChanged) return null;
+  const postOnlyChanged = postOnly !== (channel.postOnly ?? false);
+  const ambientChanged = ambient !== (channel.ambient ?? false);
+  const historyChanged = history !== (channel.history ?? false);
+  if (!ambientChanged && !historyChanged && !postOnlyChanged && !emojiChanged)
+    return null;
   return {
     id: agentId,
     slackChannelId: channel.slackChannelId,
-    ...(ambientChanged ? { ambient: values.ambient } : {}),
-    ...(historyChanged ? { history: values.history } : {}),
+    ...(postOnlyChanged ? { postOnly } : {}),
+    ...(ambientChanged && !postOnly ? { ambient } : {}),
+    ...(historyChanged && !postOnly ? { history } : {}),
     ...emoji,
   };
 }

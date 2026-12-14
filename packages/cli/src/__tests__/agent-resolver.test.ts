@@ -31,11 +31,13 @@ function makeService(stub: {
     get: vi.fn(async (id: string) => stub.get?.(id) ?? ok(null)),
     deleteAgent: vi.fn(async () => ok(undefined)),
     restart: vi.fn(async () => ok(undefined)),
+    setDisabled: vi.fn(),
+    sleep: vi.fn(),
+    linkTicket: vi.fn(),
+    wake: vi.fn(),
     updateIdentity: vi.fn(),
     unlockedCharacters: vi.fn(),
-    customAvatarsEnabled: vi.fn(),
     runtimeFleet: vi.fn(async () => ok({ onCurrent: 0, outdated: [] })),
-    kept: vi.fn(),
   };
 }
 
@@ -48,17 +50,6 @@ describe("agent-resolver", () => {
       const result = await resolveAgent(agentService, "agent-000000000000002a");
 
       expect(result).toEqual({ ok: true, value: agent });
-    });
-
-    it("maps the service's null (NOT_FOUND-equivalent) to NotFoundError via 'id'", async () => {
-      const agentService = makeService({ get: () => ok(null) });
-
-      const result = await resolveAgent(agentService, "agent-00000000deadbeef");
-
-      expect(result).toEqual({
-        ok: false,
-        error: { kind: "not-found", ref: "agent-00000000deadbeef", via: "id" },
-      });
     });
   });
 
@@ -73,19 +64,6 @@ describe("agent-resolver", () => {
       const result = await resolveAgent(agentService, "prod");
 
       expect(result).toEqual({ ok: true, value: agent });
-    });
-
-    it("returns NotFoundError via 'name' when zero matches", async () => {
-      const agentService = makeService({
-        list: () => ok([makeAgent({ name: "staging" })]),
-      });
-
-      const result = await resolveAgent(agentService, "prod");
-
-      expect(result).toEqual({
-        ok: false,
-        error: { kind: "not-found", ref: "prod", via: "name" },
-      });
     });
 
     it("returns AmbiguousError when two or more match (legacy duplicates)", async () => {

@@ -67,6 +67,10 @@ export function terminationNotice(
     return "Your VM agents ran out of memory together, so this agent restarted. Delete an agent you no longer use to free memory.";
   if (code === TerminationCode.MachineStorageFull)
     return `${subject} can't start: your VM agents' storage is full. ${sentence}`;
+  if (code === TerminationCode.MachineImageCacheFull)
+    return `${subject} can't start: the server running your agents has no room left in its image cache. Tell an admin — it retries only while the agent is still requested to run.`;
+  if (code === TerminationCode.MachineOutOfPorts)
+    return `${subject} can't start: every port the server running your agents offers its machines is taken. It retries only while the agent is still requested to run. Deleting a machine that holds a port releases it.`;
   if (code === TerminationCode.HomeVolumeFull)
     return `${subject} can't start: its storage is full. Free space by deleting files from another running agent or deleting an agent you no longer need, or request more storage.`;
   if (isStartRefusal(code)) return `${subject} can't start — ${text}`;

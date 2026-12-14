@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="The chart's CRDs match what controller-gen generates from api/"
-#MISE sources=["api/**/*.go", "{{vars.repo_root}}/helm/crds/*.yaml"]
+#MISE sources=["api/**/*.go", "{{env.PLATFORM_REPO_ROOT}}/helm/crds/*.yaml"]
 # The chart's CRD manifests must be exactly what controller-gen produces from
 # the api/ Go types — catches hand-edits to the "generated" YAML and Go-side
 # schema changes committed without `mise run //packages/controller:fix:crds`. The Go doc

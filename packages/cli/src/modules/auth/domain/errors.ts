@@ -15,7 +15,7 @@ export interface MalformedAuthStoreError {
 }
 
 export type AuthConfigProbeErrorCode =
-  "network" | "non-ok-status" | "malformed-response" | "missing-cli-client-id";
+  "network" | "non-ok-status" | "malformed-response";
 
 export interface AuthConfigProbeError {
   kind: "auth-config-probe";
@@ -27,6 +27,7 @@ export type OidcDiscoveryErrorCode =
   | "network"
   | "non-ok-status"
   | "malformed-response"
+  | "issuer-mismatch"
   | "missing-device-endpoint";
 
 export interface OidcDiscoveryError {

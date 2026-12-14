@@ -128,7 +128,7 @@ If **no checkpoint exists yet** (both strategies write their first at iteration 
 The same rule covers a run you killed yourself (a defective evaluator, a wedged process): announcing the relaunch is not enough — re-state the total spend it implies and get the go-ahead, unless the user pre-authorized re-runs.
 A run that's reached its budget is done; raising the budget is a new, re-gated decision, not a resume.
 
-If a run lives outside the background-work contract (launched detached, or the report was refused), an open terminal or SSH session pins the sandbox awake until it finishes.
+If a run lives outside the background-work contract (launched detached, or the report was refused), an open terminal pins the sandbox awake until it finishes.
 
 ## Hard guardrails
 

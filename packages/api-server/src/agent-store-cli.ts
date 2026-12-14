@@ -31,6 +31,7 @@ import {
 } from "./modules/agent-store/frozen.js";
 import {
   absentAbsorbedResources,
+  describeRollback,
   restoreBody,
   rePointAction,
   rollbackVerdict,
@@ -410,7 +411,6 @@ const main = async (): Promise<void> => {
         throw new Error("PLATFORM_RELEASE_NAME must be set");
       })(),
     agentStoreMarker: env("PLATFORM_AGENT_STORE_MARKER"),
-    agentStoreFrozen: env("PLATFORM_AGENT_STORE_FROZEN") === "true",
     agentStoreBackupRecipient: env("AGENT_STORE_BACKUP_RECIPIENT"),
     agentStoreContractSha256: env("AGENT_STORE_CONTRACT_BACKUP_SHA256"),
     agentStoreContractEmptyArchive:
@@ -894,11 +894,7 @@ const main = async (): Promise<void> => {
         "agentStore.rollback.complete",
       );
       process.stderr.write(
-        `rollback ${dryRun ? "checked" : "complete"}: ${resources.length} resource(s) restored; pin the release before the switch${
-          config.agentStoreFrozen
-            ? " and clear agentStore.frozen when you deploy it"
-            : ""
-        }, and expect the composition to create no anchors in CR mode\n`,
+        `${describeRollback({ dryRun, resources: resources.length })}\n`,
       );
       await finish();
       return;

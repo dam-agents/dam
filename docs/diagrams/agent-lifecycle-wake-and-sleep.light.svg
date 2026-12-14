@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 855 678" width="855" height="678" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">An Agent wakes on use and sleeps when quiet</title><desc id="d">A person sends a prompt to a sleeping Agent. The api-server bumps the Agent's activity in the Agent Store. The controller sees the change, starts the gateway and asks the owner's vm-runner for the machine, which boots, and publishes Ready. The api-server then relays the prompt. Later the controller's idle checker finds the activity signals quiet and asks agent-runtime whether it is idle. Only when both agree does it stop the machine and publish the Agent hibernated.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="855" height="678" rx="14" fill="#f9f9f7"/>
+<path d="M77.53 68 V626" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M203.87 68 V626" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M348.7 68 V626" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M495.07 68 V626" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M638.45 68 V626" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M771.55 68 V626" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<rect x="34" y="24" width="87.05" height="44" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="50" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">Person</text>
+<rect x="149.05" y="24" width="109.63" height="44" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="165.05" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">api-server</text>
+<rect x="286.68" y="24" width="124.03" height="44" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="302.68" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">Agent Store</text>
+<rect x="441.62" y="24" width="106.9" height="44" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="457.62" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">controller</text>
+<rect x="582.3" y="24" width="112.31" height="44" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="598.3" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">vm-runner</text>
+<rect x="722.61" y="24" width="97.89" height="44" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="738.61" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">machine</text>
+<rect x="24" y="88" width="806.49" height="289" rx="8" fill="none" stroke="#b4b3a8"/>
+<text x="36" y="106" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">WAKE</text>
+<rect x="24" y="391" width="806.49" height="221" rx="8" fill="none" stroke="#b4b3a8"/>
+<text x="36" y="409" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">HIBERNATE</text>
+<path d="M77.53 138 H202.87" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="117.03" cy="126" r="9" fill="#52514e"/><text x="117.03" y="129.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">1</text>
+<text x="152.7" y="130" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">prompt</text>
+<path d="M203.87 172 H347.7" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="234.61" cy="160" r="9" fill="#52514e"/><text x="234.61" y="163.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">2</text>
+<text x="288.28" y="164" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">bump activity</text>
+<path d="M348.7 206 H494.07" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="397.88" cy="194" r="9" fill="#52514e"/><text x="397.88" y="197.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">3</text>
+<text x="433.88" y="198" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">change</text>
+<path d="M495.07 240 H637.45" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="524.75" cy="228" r="9" fill="#52514e"/><text x="524.75" y="231.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">4</text>
+<text x="578.76" y="232" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">start machine</text>
+<text x="566.76" y="255" font-size="11" text-anchor="middle" fill="#5c5b57">gateway first</text>
+<path d="M638.45 289 H770.55" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="685.67" cy="277" r="9" fill="#52514e"/><text x="685.67" y="280.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">5</text>
+<text x="717" y="281" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">boots</text>
+<path d="M495.07 323 H349.7" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="400.88" cy="311" r="9" fill="#52514e"/><text x="400.88" y="314.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">6</text>
+<text x="433.88" y="315" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">Ready</text>
+<path d="M203.87 357 H770.55" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="437.7" cy="345" r="9" fill="#52514e"/><text x="437.7" y="348.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">7</text>
+<text x="499.71" y="349" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">relay the prompt</text>
+<path d="M495.07 441 H349.7" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="378.54" cy="429" r="9" fill="#52514e"/><text x="378.54" y="432.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">8</text>
+<text x="433.88" y="433" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">signals quiet?</text>
+<path d="M495.07 475 H770.55" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="616.3" cy="463" r="9" fill="#52514e"/><text x="616.3" y="466.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">9</text>
+<text x="645.31" y="467" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">idle?</text>
+<path d="M771.55 509 H496.07" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="619.97" cy="497" r="9" fill="#52514e"/><text x="619.97" y="500.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">10</text>
+<text x="645.31" y="501" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">idle</text>
+<path d="M495.07 543 H637.45" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="525.08" cy="531" r="9" fill="#52514e"/><text x="525.08" y="534.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">11</text>
+<text x="578.76" y="535" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">stop machine</text>
+<path d="M495.07 577 H349.7" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="388.21" cy="565" r="9" fill="#52514e"/><text x="388.21" y="568.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">12</text>
+<text x="433.88" y="569" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">hibernated</text>
+<text x="421.88" y="592" font-size="11" text-anchor="middle" fill="#5c5b57">once stopped</text>
+<path d="M24 634 H831" stroke="#d7d7cf"/>
+<rect x="24" y="648" width="9" height="9" rx="2" fill="#2a78d6"/>
+<text x="40" y="657" font-size="11.5" fill="#5c5b57">Platform services</text>
+<rect x="166.76" y="648" width="9" height="9" rx="2" fill="#eb6834"/>
+<text x="182.76" y="657" font-size="11.5" fill="#5c5b57">Agent workspace</text>
+</svg>

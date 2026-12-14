@@ -184,7 +184,7 @@ it("stops at the end of the list and offers no View more", async () => {
   expect(viewMore()).toBeNull();
 });
 
-// TEST_SCENARIO: no Session matches page after page (Needs attention on an Agent with few approvals); one click loads five pages while the button says it is looking, then stops and offers Keep looking, which loads five more.
+// TEST_SCENARIO: no Session matches page after page (Unread on an Agent whose latest sessions are all read); one click loads five pages while the button says it is looking, then stops and offers Keep looking, which loads five more.
 it("loads at most five pages per click, then offers Keep looking", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const fetchNextPage = vi.fn(async () => {});
@@ -233,7 +233,7 @@ it("names the filter and clears it", async () => {
     "a-1",
     expect.objectContaining({ state: "any" }),
   );
-  expect(fake.setFilter.mock.calls[0]![1].channelTypes.size).toBe(6);
+  expect(fake.setFilter.mock.calls[0]![1].channelTypes.size).toBe(5);
 });
 
 // TEST_SCENARIO: the open Session is a Slack thread, which the Chat filter hides; it stays in the list, marked as outside the filter, while matching rows are not marked.
@@ -261,7 +261,7 @@ it("starts again at five rows when the filter changes", async () => {
   await act(async () => viewMore()?.click());
   expect(shown()).toHaveLength(10);
 
-  fake.filter = { channelTypes: new Set(["chat"]), state: "needs-attention" };
+  fake.filter = { channelTypes: new Set(["chat"]), state: "unread" };
   setList({ sessions: [], hasNextPage: true, fetchNextPage });
   render();
   render();

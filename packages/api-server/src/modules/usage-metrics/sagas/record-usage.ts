@@ -12,7 +12,6 @@ import {
   type DomainEvent,
   type EntryPointChosen,
   type FilesImported,
-  type InvocationSpawned,
   type KbSharePublished,
   type KbSharePublishFailed,
   type ScheduleFired,
@@ -127,10 +126,6 @@ export function startUsageMetricsSaga(
       relay: toRelayKind(e.relay),
       surface: toUsageSurface(e.surface),
     }),
-  );
-
-  on<InvocationSpawned>(EventType.InvocationSpawned, () =>
-    deps.recorder.invocationSpawn(),
   );
 
   on<EntryPointChosen>(EventType.EntryPointChosen, (e) =>

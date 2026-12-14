@@ -14,7 +14,7 @@ if (cache.status === constants.compileCacheStatus.FAILED) {
 const [{ harnessManifestPaths }, { prestartHistoryWorkers }] =
   await Promise.all([
     import("./modules/runtime-channel/manifest-paths.js"),
-    import("./modules/acp/infrastructure/history-worker.js"),
+    import("./modules/acp/infrastructure/module-worker.js"),
   ]);
 if (!process.env.PLATFORM_ENVIRONMENT_OF)
   prestartHistoryWorkers(

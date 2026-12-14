@@ -14,7 +14,7 @@ export function useToolCallAccount(
   approval: ApprovalView,
   payload: McpToolCallPayload,
 ): ToolCallAccount {
-  const agent = useAgent(payload.forAgentId ?? approval.agentId);
+  const agent = useAgent(approval.agentId);
   const { data: connections } = useAppConnections();
   return {
     actor: agent ? ownerName(agent.access) : "you",

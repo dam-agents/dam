@@ -506,6 +506,47 @@ describe("the files worker", () => {
 
     expect(results[0]).toMatchObject({ ok: false, errno: "EIO" });
   });
+
+  /**
+   * TEST_SCENARIO: Settled claims unsubscribe from the worker's shutdown cutoff
+   * on completion, so repeated claims do not accumulate abort listeners.
+   */
+  it("does not leak shutdown listeners across settled claims", async () => {
+    const add = vi.spyOn(AbortSignal.prototype, "addEventListener");
+    const remove = vi.spyOn(AbortSignal.prototype, "removeEventListener");
+    const live = (): number =>
+      add.mock.calls.filter(([t]) => t === "abort").length -
+      remove.mock.calls.filter(([t]) => t === "abort").length;
+    let claims = 0;
+    let releasePending = (): void => {};
+    const pending = new Promise<WorkItem[]>((resolve) => {
+      releasePending = () => resolve([]);
+    });
+    const worker = createFileWorker({
+      name: "lab",
+      root: "/srv/lab",
+      writable: false,
+      maxConcurrent: 4,
+      host: "machine",
+      ops: fake(() => ({ ok: true })),
+      transport: {
+        connect: async () => ({ incarnation: INCARNATION }),
+        claim: async () =>
+          ++claims <= 50 ? [item({ id: `op-${claims}` })] : pending,
+        heartbeat: async () => {},
+        drain: async () => releasePending(),
+        fileResult: async () => {},
+      },
+      log: { line: () => {} },
+      retry: FAST,
+    });
+    const running = worker.start();
+    await vi.waitFor(() => expect(claims).toBe(51));
+    expect(live()).toBe(1);
+    await worker.drain();
+    await running;
+    expect(live()).toBe(0);
+  });
 });
 
 describe("the worker's pace", () => {
@@ -702,5 +743,100 @@ describe("a files worker on a platform that predates the mount", () => {
     expect(describeFilesOffline(new Error("socket hang up"))).toContain(
       "offline:",
     );
+  });
+
+  /**
+   * TEST_SCENARIO: A stop arrives while the initial connect is still in flight
+   * and the server returns its incarnation within the shutdown grace. The files
+   * worker drains fenced with that incarnation and exits without claiming.
+   */
+  it("drains fenced when a stop arrives while the initial connect is in flight", async () => {
+    let finishConnect: (value: { incarnation: string }) => void = () => {};
+    let connectStarted: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      connectStarted = resolve;
+    });
+    const claims: unknown[] = [];
+    const drains: { satellite: string; incarnation: string }[] = [];
+    const transport: FileWorkerTransport = {
+      connect: () => {
+        connectStarted();
+        return new Promise((resolve) => {
+          finishConnect = resolve;
+        });
+      },
+      claim: async (input) => {
+        claims.push(input);
+        return [];
+      },
+      heartbeat: async () => {},
+      drain: async (input) => {
+        drains.push(input);
+      },
+      fileResult: async () => {},
+    };
+    const worker = createFileWorker({
+      name: "lab",
+      root: "/srv/lab",
+      writable: false,
+      maxConcurrent: 1,
+      host: "machine",
+      ops: { run: async () => ({ ok: true }) },
+      transport,
+      log: { line: () => {} },
+      retry: FAST,
+      drainGraceMs: 200,
+    });
+
+    const running = worker.start();
+    await started;
+    const draining = worker.drain();
+    finishConnect({ incarnation: INCARNATION });
+    await draining;
+    await running;
+
+    expect(drains).toEqual([{ satellite: "lab", incarnation: INCARNATION }]);
+    expect(claims).toEqual([]);
+  });
+
+  /**
+   * TEST_SCENARIO: A stop arrives while the initial connect never answers.
+   * After the bounded shutdown grace expires, the files worker exits without
+   * issuing an unfenced drain.
+   */
+  it("stops after the shutdown grace when the initial connect never answers", async () => {
+    const drains: { satellite: string; incarnation: string }[] = [];
+    const transport: FileWorkerTransport = {
+      connect: () => new Promise<never>(() => {}),
+      claim: async () => [],
+      heartbeat: async () => {},
+      drain: async (input) => {
+        drains.push(input);
+      },
+      fileResult: async () => {},
+    };
+    const worker = createFileWorker({
+      name: "lab",
+      root: "/srv/lab",
+      writable: false,
+      maxConcurrent: 1,
+      host: "machine",
+      ops: { run: async () => ({ ok: true }) },
+      transport,
+      log: { line: () => {} },
+      retry: FAST,
+      drainGraceMs: 100,
+    });
+
+    const running = worker.start();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await worker.drain();
+    const outcome = await Promise.race([
+      running.then(() => "stopped"),
+      new Promise((resolve) => setTimeout(() => resolve("hung"), 3000)),
+    ]);
+
+    expect(outcome).toBe("stopped");
+    expect(drains).toEqual([]);
   });
 });

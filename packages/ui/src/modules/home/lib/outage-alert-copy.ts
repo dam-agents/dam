@@ -32,7 +32,7 @@ export function outageAlertCopy(
 }
 
 export function outageAlertDismissHint(provider: string): string {
-  return `Hides this from Approvals. The agents can still fail until ${provider} works again.`;
+  return `Hides this from Notifications. The agents can still fail until ${provider} works again.`;
 }
 
 function affectedByLabel(reason: OutageAlertAffectedBy): string {

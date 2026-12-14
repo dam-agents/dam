@@ -1,0 +1,152 @@
+{
+  "title": "Where Provider Status comes from",
+  "desc": "Each agent's gateway sends a record of every model call to the api-server, which counts the calls and the failed calls per provider in a short window. A periodic job reads that window and the providers' public status pages, decides which providers are degraded, and writes one snapshot. The screens and the CLI read the snapshot, and the outage alerts tell an owner whose unattended work failed in an outage.",
+  "zones": [
+    {
+      "label": "Gateway pod",
+      "col": 0,
+      "row": 0
+    },
+    {
+      "label": "api-server",
+      "col": [
+        1,
+        2
+      ],
+      "row": [
+        0,
+        2
+      ]
+    }
+  ],
+  "nodes": {
+    "gateway": {
+      "col": 0,
+      "row": 0,
+      "kind": "boundary",
+      "title": "gateway",
+      "text": "Meters each call",
+      "code": "packages/controller/pkg/reconciler/envoy_spend_meter.go#spendMeterFilterName"
+    },
+    "window": {
+      "col": 1,
+      "row": 0,
+      "kind": "control",
+      "title": "Call window",
+      "text": [
+        "Calls and failures",
+        "per provider"
+      ],
+      "code": "packages/api-server/src/modules/provider-status/infrastructure/redis-call-window.ts#export function createRedisCallWindow("
+    },
+    "job": {
+      "col": 1,
+      "row": 1,
+      "kind": "control",
+      "title": "Status job",
+      "text": [
+        "Decides who",
+        "is degraded"
+      ],
+      "code": "packages/api-server/src/modules/provider-status/services/provider-status-service.ts#export function createProviderStatusService("
+    },
+    "public": {
+      "col": 0,
+      "row": 1,
+      "title": "Public sources",
+      "text": [
+        "Status pages,",
+        "proxy readiness"
+      ],
+      "external": true
+    },
+    "screens": {
+      "col": 0,
+      "row": 2,
+      "kind": "neutral",
+      "title": "Screens, CLI",
+      "text": [
+        "Name the outage",
+        "where it is met"
+      ],
+      "code": "packages/ui/src/modules/provider-status"
+    },
+    "snapshot": {
+      "col": 1,
+      "row": 2,
+      "kind": "control",
+      "title": "Snapshot",
+      "text": "One status for all",
+      "code": "packages/api-server/src/modules/provider-status/infrastructure/redis-status-snapshot.ts#export function createRedisStatusSnapshots("
+    },
+    "alerts": {
+      "col": 2,
+      "row": 1,
+      "kind": "control",
+      "title": "Outage alerts",
+      "text": [
+        "Unattended work",
+        "that failed"
+      ],
+      "code": "packages/api-server/src/modules/outage-alerts/sagas/alert-on-outage.ts#export function startAlertOnOutageSaga("
+    },
+    "owner": {
+      "col": 3,
+      "row": 1,
+      "title": "Owner",
+      "text": "Slack or Telegram",
+      "external": true
+    }
+  },
+  "edges": [
+    {
+      "from": "gateway",
+      "to": "window",
+      "label": "call records",
+      "code": "packages/api-server/src/modules/provider-status/sagas/count-gateway-calls.ts#export function startCountGatewayCallsSaga("
+    },
+    {
+      "from": "window",
+      "to": "job",
+      "label": "read"
+    },
+    {
+      "from": "public",
+      "to": "job",
+      "label": "no key",
+      "code": "packages/api-server/src/modules/provider-status/infrastructure/public-sources.ts#export function createHttpPublicSources("
+    },
+    {
+      "from": "job",
+      "to": "snapshot",
+      "label": "writes"
+    },
+    {
+      "from": "job",
+      "to": "alerts",
+      "label": "state"
+    },
+    {
+      "from": "snapshot",
+      "to": "screens",
+      "label": "status query",
+      "code": "packages/api-server-api/src/modules/provider-status/router.ts#export const providerStatusRouter"
+    },
+    {
+      "from": "alerts",
+      "to": "owner",
+      "label": "message",
+      "code": "packages/api-server/src/modules/outage-alerts/domain/messages.ts"
+    }
+  ],
+  "legend": [
+    {
+      "kind": "control",
+      "label": "Platform services"
+    },
+    {
+      "kind": "boundary",
+      "label": "Credential boundary"
+    }
+  ]
+}

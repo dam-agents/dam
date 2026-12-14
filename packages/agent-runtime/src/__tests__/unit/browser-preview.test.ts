@@ -410,6 +410,35 @@ describe("tabs", () => {
     expect(fake.calls).toContainEqual(["tab", "T2"]);
   });
 
+  // TEST_SCENARIO: a select answers only once agent-browser has selected the tab too, though the panel shows it at once, so a command the agent sends after the select runs on that tab and not on the one before.
+  it("answers a select once agent-browser follows it", async () => {
+    const fake = fakeBrowser();
+    fake.browser.tabs = ["T1", "T2"];
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = async (args: string[]) => {
+      if (args[0] === "tab") await held;
+      return fake.run(args);
+    };
+    const browser = preview(fake, { run });
+    closers.push(() => browser.close());
+    const panel = watching(browser);
+    await until(() => panel.states().includes("ready"));
+
+    let answered = false;
+    const selecting = browser.selectTab("T2").then((result) => {
+      answered = true;
+      return result;
+    });
+    await until(() => panel.snapshots.at(-1)?.activeTab === "T2");
+    expect(answered).toBe(false);
+    release();
+    expect((await selecting).ok).toBe(true);
+    expect(fake.calls).toContainEqual(["tab", "T2"]);
+  });
+
   // TEST_SCENARIO: the toolbar names the tab the panel shows, and the action runs on that tab; a tab that has closed meanwhile is refused as gone, and nothing runs on whatever tab is on screen now.
   it("runs actions on the named tab and refuses a closed one", async () => {
     const fake = fakeBrowser();

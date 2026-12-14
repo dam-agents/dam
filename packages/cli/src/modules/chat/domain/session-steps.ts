@@ -232,3 +232,63 @@ export function formatDuration(ms: number): string {
   if (m > 0) return `${m}m${String(s).padStart(2, "0")}s`;
   return `${s}s`;
 }
+
+export interface CatchUp {
+  found: boolean;
+  grown: string | null;
+  finished: ToolStep[];
+  after: Step[];
+}
+
+function sameStep(shown: Step, loaded: Step): boolean {
+  if (shown.kind === "tool")
+    return loaded.kind === "tool" && loaded.toolCallId === shown.toolCallId;
+  if (loaded.kind !== "message" || loaded.role !== shown.role) return false;
+  if (shown.messageId !== undefined && loaded.messageId !== undefined)
+    return shown.messageId === loaded.messageId;
+  return shown.text !== "" && loaded.text.startsWith(shown.text);
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: What a reloaded Session holds past what the
+ * screen already shows. The last step shown is found again in the loaded
+ * steps, searched from the newest; the reply it was can have grown, and every
+ * step after it is new. A tool call shown running that the load holds finished
+ * is reported apart, wherever it sits. When the last step shown is not in the
+ * loaded steps at all, nothing is new by position, and the caller says so.
+ */
+export function catchUp(
+  shown: readonly Step[],
+  loaded: readonly Step[],
+): CatchUp {
+  const finished = loaded.filter(
+    (step): step is ToolStep =>
+      step.kind === "tool" &&
+      isFinished(step) &&
+      shown.some(
+        (seen) =>
+          seen.kind === "tool" &&
+          seen.toolCallId === step.toolCallId &&
+          !isFinished(seen),
+      ),
+  );
+  const last = shown.at(-1);
+  if (last === undefined)
+    return { found: true, grown: null, finished, after: [...loaded] };
+  let anchor = -1;
+  for (let i = loaded.length - 1; i >= 0; i--) {
+    if (sameStep(last, loaded[i]!)) {
+      anchor = i;
+      break;
+    }
+  }
+  if (anchor < 0) return { found: false, grown: null, finished, after: [] };
+  const atAnchor = loaded[anchor]!;
+  const grown =
+    last.kind === "message" &&
+    atAnchor.kind === "message" &&
+    atAnchor.text.length > last.text.length
+      ? atAnchor.text.slice(last.text.length)
+      : null;
+  return { found: true, grown, finished, after: loaded.slice(anchor + 1) };
+}

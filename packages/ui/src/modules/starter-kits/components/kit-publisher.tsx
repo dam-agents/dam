@@ -4,19 +4,17 @@ import { match } from "ts-pattern";
 
 import { getBrand } from "../../../brand.js";
 
-interface Props {
-  publisher: StarterKitPublisher;
-  surface: "tile" | "header";
-}
-
 /**
- * UNIT_BOUNDARY_DESCRIPTION: The byline that tells a kit the platform team
- * publishes from a kit a user published, on the catalog tile and in the kit
- * modal's header. The team's kit names the install's brand beside a mark; a
- * user's kit names that user. Only the header links the user's page, because
- * the whole tile is already one button.
+ * UNIT_BOUNDARY_DESCRIPTION: The byline in the kit page's header that tells a
+ * kit the platform team publishes from a kit a user published. The team's kit
+ * names the install's brand beside a mark; a user's kit names that user and
+ * links the user's page when the catalog entry gives one.
  */
-export function KitPublisher({ publisher, surface }: Props) {
+export function KitPublisher({
+  publisher,
+}: {
+  publisher: StarterKitPublisher;
+}) {
   return (
     <p
       className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground"
@@ -30,21 +28,11 @@ export function KitPublisher({ publisher, surface }: Props) {
           </>
         ))
         .with({ kind: "user" }, (user) => (
-          <UserByline name={user.name} href={userLink(user.url, surface)} />
+          <UserByline name={user.name} href={user.url} />
         ))
         .exhaustive()}
     </p>
   );
-}
-
-function userLink(
-  url: string | undefined,
-  surface: Props["surface"],
-): string | undefined {
-  return match(surface)
-    .with("tile", () => undefined)
-    .with("header", () => url)
-    .exhaustive();
 }
 
 function UserByline({ name, href }: { name: string; href?: string }) {

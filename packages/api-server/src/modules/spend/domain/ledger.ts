@@ -67,6 +67,10 @@ export type DayCounter =
     };
 
 export const UNKNOWN_CONNECTION = "unknown";
+// UNIT_BOUNDARY_DESCRIPTION: what a platform search is booked under in the ledger, where every entry names a Connection, a provider and a model. A platform search runs on the install's search key, not on a Connection, so these three names stand in for them and keep its cost apart from every model call's.
+export const PLATFORM_SEARCH_CONNECTION = "platform-search";
+export const PLATFORM_SEARCH_PROVIDER = "platform-search";
+export const PLATFORM_SEARCH_MODEL = "web-search";
 export const UNKNOWN_MODEL = "unknown";
 export const NO_SESSION = "";
 
@@ -99,16 +103,23 @@ export function isZero(amounts: CallAmounts): boolean {
   return AMOUNT_FIELDS.every((field) => amounts[field] === 0);
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the day counters one ledger row moves. An Agent's counter counts the calls the Agent pays for and the calls it makes. So a sub-agent's call, which its parent pays for, moves the counters of both, and each of them once. */
 export function dayCountersOf(row: SpendRow): readonly DayCounter[] {
+  const agents =
+    row.callingAgentId && row.callingAgentId !== row.payer
+      ? [row.payer, row.callingAgentId]
+      : [row.payer];
   return [
-    { scope: "agent", day: row.day, agentId: row.payer, unit: row.unit },
+    ...agents.flatMap((agentId): DayCounter[] => [
+      { scope: "agent", day: row.day, agentId, unit: row.unit },
+      {
+        scope: "connection",
+        day: row.day,
+        agentId,
+        connectionId: row.connectionId,
+      },
+    ]),
     { scope: "owner", day: row.day, ownerSub: row.ownerSub, unit: row.unit },
-    {
-      scope: "connection",
-      day: row.day,
-      agentId: row.payer,
-      connectionId: row.connectionId,
-    },
     {
       scope: "owner-connection",
       day: row.day,

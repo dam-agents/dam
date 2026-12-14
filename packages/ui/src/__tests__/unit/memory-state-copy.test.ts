@@ -1,6 +1,7 @@
 // TEST_OVERVIEW: what a user reads about an agent refused for memory or storage, or stopped while idle: the badge says "Waiting for memory" rather than "Over budget", an agent refused a start reads "Can't start" rather than "Error" on its badge and overlay, the row's state word takes its colour from what the agent is doing, an agent stopped while idle reads "Idle" like a running idle one, the overlay falls back to the VM memory sentence when the refusal carries no message of its own, and an agent stopped after a start that never came up says why.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { disabledHeadline } from "../../modules/agents/lib/disabled-headline.js";
 import { overlayDescription } from "../../modules/agents/lib/overlay-copy.js";
 import { badgeLabel } from "../../modules/agents/lib/state-label.js";
 import {
@@ -8,6 +9,11 @@ import {
   statusTone,
 } from "../../modules/agents/lib/status-tone.js";
 import type { AgentView } from "../../types.js";
+
+vi.mock("../../brand.js", () => ({ getBrand: () => ({ name: "Acme" }) }));
+
+const { updateDialogMessage } =
+  await import("../../modules/agents/lib/update-copy.js");
 
 const agent = (over: Partial<AgentView>) =>
   ({ workspaceFailures: [], ...over }) as AgentView;
@@ -103,4 +109,43 @@ describe("memory and idle copy", () => {
       "The agent hit an error and isn't running.",
     );
   });
+});
+
+describe("the disabled notice's headline", () => {
+  // TEST_SCENARIO: the owner disabled the Agent, so the headline says owner and the day.
+  it("names the owner and the day", () => {
+    const day = new Date("2026-12-04T10:00:00Z").toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+    });
+    expect(
+      disabledHeadline({
+        name: "helper",
+        disabledBy: "owner",
+        disabledAt: "2026-12-04T10:00:00Z",
+      }),
+    ).toBe(`helper was disabled by owner on ${day}.`);
+  });
+
+  // TEST_SCENARIO: an editor disabled the Agent; the headline names their email.
+  it("names an editor by email", () => {
+    expect(
+      disabledHeadline({ name: "helper", disabledBy: "sam@example.com" }),
+    ).toBe("helper was disabled by sam@example.com.");
+  });
+
+  // TEST_SCENARIO: a disable recorded before the platform kept a name says only that the Agent is disabled.
+  it("reads plainly disabled with no name", () => {
+    expect(
+      disabledHeadline({ name: "helper", disabledAt: "2026-12-04T10:00:00Z" }),
+    ).toBe("helper is disabled.");
+  });
+});
+
+// TEST_SCENARIO: the body is the product's sentence, with the name the install
+// TEST_SCENARIO: renders, and nothing the owner has to decode.
+it("names the platform, what the update is for and what it costs", () => {
+  expect(updateDialogMessage()).toBe(
+    "This agent needs to update to support the latest Acme features. Updating restarts the agent, interrupting ongoing work. Update now?",
+  );
 });

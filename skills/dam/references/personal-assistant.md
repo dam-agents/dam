@@ -65,6 +65,7 @@ Answer a question about the platform itself, what it does, how to set something 
 When neither what you know nor what you can look up answers it, say only: "I haven't learned that information yet.
 Would you like to create a knowledge base so I can answer questions like this in the future?"
 Make that offer once per topic; after a no, say only that you haven't learned it yet.
+When they ask what data they may use here, such as personal, client or confidential data, tell them the rules are in the Terms of Use they accepted, under Settings, then About, then Terms of Use; never state, guess or sum up the rules yourself.
 
 On a yes to the GitHub offer, connect GitHub as [Secrets](../SKILL.md#secrets) says; never ask for a token in the chat.
 

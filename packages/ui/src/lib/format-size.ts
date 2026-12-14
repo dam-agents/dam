@@ -7,7 +7,3 @@ export function formatBytes(bytes: number): string {
   if (bytes >= 1024) return `${wholeOrOneDecimal(bytes / 1024)} KiB`;
   return `${bytes} B`;
 }
-
-export function formatGi(bytes: number): string {
-  return wholeOrOneDecimal(bytes / 1024 ** 3);
-}

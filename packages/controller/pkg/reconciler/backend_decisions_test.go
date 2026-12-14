@@ -13,6 +13,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	k8stesting "k8s.io/client-go/testing"
 
@@ -31,6 +32,8 @@ type recordingBackend struct {
 	mu        sync.Mutex
 	status    map[string]apiv1.AgentStatus
 	writes    int
+	lists     int
+	gets      int
 	patches   []map[string]*string
 	reclaims  []string
 	healthy   error
@@ -38,6 +41,9 @@ type recordingBackend struct {
 	budget    *unstructured.Unstructured
 	budgetErr error
 	gone      bool
+	onGet     func(name string)
+	// UNIT_BOUNDARY_DESCRIPTION: rewrites what List answers, so a test makes the fleet list disagree with the live read of one Agent.
+	listOnly func([]unstructured.Unstructured) []unstructured.Unstructured
 }
 
 func newRecordingBackend(inner AgentBackend) *recordingBackend {
@@ -48,8 +54,30 @@ func (b *recordingBackend) Healthy() error { return b.healthy }
 
 func (b *recordingBackend) SpecWritable() bool { return b.writable }
 
+func (b *recordingBackend) List(ctx context.Context, selector labels.Selector) ([]unstructured.Unstructured, error) {
+	b.mu.Lock()
+	b.lists++
+	gone := b.gone
+	b.mu.Unlock()
+	if gone {
+		return nil, nil
+	}
+	out, err := b.AgentBackend.List(ctx, selector)
+	if err != nil || b.listOnly == nil {
+		return out, err
+	}
+	return b.listOnly(out), nil
+}
+
 func (b *recordingBackend) Get(ctx context.Context, name string) (*unstructured.Unstructured, error) {
-	if b.gone {
+	if b.onGet != nil {
+		b.onGet(name)
+	}
+	b.mu.Lock()
+	b.gets++
+	gone := b.gone
+	b.mu.Unlock()
+	if gone {
 		return nil, apierrors.NewNotFound(AgentsGVR.GroupResource(), name)
 	}
 	return b.AgentBackend.Get(ctx, name)
@@ -99,6 +127,13 @@ func (b *recordingBackend) writeCount() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.writes
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the reads a sweep made of the store: one list is the fleet, and a live read is one Agent.
+func (b *recordingBackend) readCounts() (lists, gets int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lists, b.gets
 }
 
 func timeAgo(d time.Duration) string {
@@ -249,7 +284,8 @@ func TestNoSpecWriteAndAnchorsOwnTheChildren(t *testing.T) {
 // TEST_SCENARIO: The anchor is deleted last. It stays while the Agent is still
 // TEST_SCENARIO: there, and it stays when a release-namespace cleanup failed, so the delete
 // TEST_SCENARIO: worker retries instead of leaking the objects; the anchor of the previous
-// TEST_SCENARIO: incarnation goes only once no row of that incarnation is left.
+// TEST_SCENARIO: incarnation goes only once no row of that incarnation is left, and under the per-Agent lock
+// TEST_SCENARIO: the anchor pass writes under.
 func TestAnchorDeletionIsLastAndConditional(t *testing.T) {
 	agent := agentCR()
 	agent.Labels = map[string]string{envoyOwnerLabel: "owner-1"}
@@ -278,7 +314,15 @@ func TestAnchorDeletionIsLastAndConditional(t *testing.T) {
 	require.NoError(t, err, "the anchor went while a cleanup was still failing")
 
 	failCleanup = false
+	anchorDeletedUnlocked := false
+	client.PrependReactor("delete", "configmaps", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.(k8stesting.DeleteAction).GetName() == anchorName("my-agent") && !anchorLockHeld(r, "my-agent") {
+			anchorDeletedUnlocked = true
+		}
+		return false, nil, nil
+	})
 	require.NoError(t, r.Delete(context.Background(), "my-agent", "owner-1", ""))
+	assert.False(t, anchorDeletedUnlocked, "the delete worker removed the anchor without the lock the anchor pass writes under")
 	_, err = client.CoreV1().ConfigMaps(r.config.Namespace).Get(context.Background(), anchorName("my-agent"), metav1.GetOptions{})
 	assert.True(t, apierrors.IsNotFound(err), "the anchor outlived a completed cleanup")
 }
@@ -298,16 +342,237 @@ func TestAnchorSweepFindsMissedDeletions(t *testing.T) {
 	now := time.Now()
 	r.clock = func() time.Time { return now }
 	var enqueued []string
-	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }))
+	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, func() {}))
 	assert.Empty(t, enqueued, "a live Agent's anchor was enqueued")
 
 	backend.gone = true
-	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }))
+	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, func() {}))
 	assert.Empty(t, enqueued, "an anchor was enqueued before its grace ran out")
 
 	now = now.Add(orphanGrace + time.Minute)
-	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }))
+	require.NoError(t, r.ReconcileOrphanAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, func() {}))
 	assert.Equal(t, []string{"my-agent"}, enqueued)
+}
+
+// TEST_SCENARIO: A clean anchor sweep over a fleet of healthy Agents lists the fleet once and reads
+// TEST_SCENARIO: no Agent live; the anchor whose Agent is gone is the only one re-read, and it still
+// TEST_SCENARIO: waits the grace before the delete worker hears of it.
+func TestTheAnchorSweepReadsTheFleetOnceAndRechecksOnlySuspects(t *testing.T) {
+	ctx := context.Background()
+	agents := anchorPassAgents(5)
+	r, client := setupReconciler(t, nil)
+	backend := newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace})
+	r.WithAgentBackend(backend)
+	createAgents(t, r, agents...)
+	for _, agent := range agents {
+		_, err := client.CoreV1().ConfigMaps(r.config.Namespace).Create(ctx, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: anchorName(agent.Name), Namespace: r.config.Namespace,
+				Labels: map[string]string{envoyOwnerLabel: "owner-1", LabelAgent: agent.Name},
+			},
+			Data: map[string]string{anchorIncarnation: string(agent.UID)},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+
+	var enqueued []string
+	enqueue := func(name string) { enqueued = append(enqueued, name) }
+	lists, gets := backend.readCounts()
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
+	afterLists, afterGets := backend.readCounts()
+	assert.Equal(t, 1, afterLists-lists, "the sweep read the fleet more than once")
+	assert.Equal(t, 0, afterGets-gets, "the sweep read a healthy Agent live")
+	assert.Empty(t, enqueued, "a live Agent's anchor was enqueued")
+
+	orphan := agents[3]
+	deleteAgent(t, r, orphan.Name)
+	now := time.Now()
+	r.clock = func() time.Time { return now }
+	lists, gets = backend.readCounts()
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
+	afterLists, afterGets = backend.readCounts()
+	assert.Equal(t, 1, afterLists-lists, "the sweep read the fleet more than once")
+	assert.Equal(t, 1, afterGets-gets, "the sweep read more than the one suspect live")
+	assert.Empty(t, enqueued, "an anchor was enqueued before its grace ran out")
+
+	now = now.Add(orphanGrace + time.Minute)
+	lists, gets = backend.readCounts()
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
+	afterLists, afterGets = backend.readCounts()
+	assert.Equal(t, 1, afterLists-lists, "the sweep read the fleet more than once")
+	assert.Equal(t, 1, afterGets-gets, "the sweep read more than the one suspect live")
+	assert.Equal(t, []string{orphan.Name}, enqueued)
+}
+
+// TEST_SCENARIO: The fleet list omits an Agent that is still there. The sweep must read that Agent live,
+// TEST_SCENARIO: find it, and keep its anchor however long the omission lasts.
+func TestTheAnchorSweepKeepsTheAnchorOfAnAgentOnlyTheListOmits(t *testing.T) {
+	ctx := context.Background()
+	agents := anchorPassAgents(2)
+	r, client := setupReconciler(t, nil)
+	backend := newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace})
+	r.WithAgentBackend(backend)
+	createAgents(t, r, agents...)
+	for _, agent := range agents {
+		_, err := client.CoreV1().ConfigMaps(r.config.Namespace).Create(ctx, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: anchorName(agent.Name), Namespace: r.config.Namespace,
+				Labels: map[string]string{envoyOwnerLabel: "owner-1", LabelAgent: agent.Name},
+			},
+			Data: map[string]string{anchorIncarnation: string(agent.UID)},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	omitted := agents[1]
+	backend.listOnly = func(fleet []unstructured.Unstructured) []unstructured.Unstructured {
+		out := make([]unstructured.Unstructured, 0, len(fleet))
+		for _, agent := range fleet {
+			if agent.GetName() != omitted.Name {
+				out = append(out, agent)
+			}
+		}
+		return out
+	}
+
+	var enqueued []string
+	enqueue := func(name string) { enqueued = append(enqueued, name) }
+	now := time.Now()
+	r.clock = func() time.Time { return now }
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
+	assert.Empty(t, enqueued, "an anchor was enqueued before its grace ran out")
+
+	now = now.Add(orphanGrace + time.Minute)
+	_, gets := backend.readCounts()
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
+	_, afterGets := backend.readCounts()
+	assert.Equal(t, 1, afterGets-gets, "the sweep did not read the Agent the list omitted")
+	assert.Empty(t, enqueued, "the sweep enqueued an anchor whose Agent the live read found")
+	_, err := client.CoreV1().ConfigMaps(r.config.Namespace).Get(ctx, anchorName(omitted.Name), metav1.GetOptions{})
+	require.NoError(t, err, "the anchor of a live Agent the list omitted went")
+}
+
+// TEST_SCENARIO: The sweep tells the leader's liveness how far it has got as it goes: it advances the clock once per anchor it processes, not once per sweep and not only when it reads an Agent live, because a sweep of a large fleet is minutes of steady work and a leader counts only one that stands still.
+func TestAnchorSweepReportsProgressBetweenAnchors(t *testing.T) {
+	ctx := context.Background()
+	agents := anchorPassAgents(2)
+	r, client := setupReconciler(t, nil)
+	backend := newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace})
+	r.WithAgentBackend(backend)
+	createAgents(t, r, agents...)
+	for _, agent := range agents {
+		_, err := client.CoreV1().ConfigMaps(r.config.Namespace).Create(ctx, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: anchorName(agent.Name), Namespace: r.config.Namespace,
+				Labels: map[string]string{envoyOwnerLabel: "owner-1", LabelAgent: agent.Name},
+			},
+			Data: map[string]string{anchorIncarnation: string(agent.UID)},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a fleet list that holds none of the Agents makes every anchor a suspect, so each one's work passes the live read the clock is sampled at.
+	backend.listOnly = func([]unstructured.Unstructured) []unstructured.Unstructured { return nil }
+	advanced := 0
+	var advancedAtRead []int
+	backend.onGet = func(string) { advancedAtRead = append(advancedAtRead, advanced) }
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, func(string) {}, func() { advanced++ }))
+	assert.Equal(t, []int{1, 2}, advancedAtRead, "the sweep read an anchor without advancing the clock for the one before it")
+
+	// UNIT_BOUNDARY_DESCRIPTION: an anchor the fleet list vouches for costs no live read, and it must still advance the clock: the bound covers a sweep that works through every anchor, not only the suspects.
+	advanced = 0
+	omitted := agents[1]
+	backend.listOnly = func(fleet []unstructured.Unstructured) []unstructured.Unstructured {
+		out := make([]unstructured.Unstructured, 0, len(fleet))
+		for _, agent := range fleet {
+			if agent.GetName() != omitted.Name {
+				out = append(out, agent)
+			}
+		}
+		return out
+	}
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, func(string) {}, func() { advanced++ }))
+	assert.Equal(t, 2, advanced, "a sweep that took two anchors advanced the clock fewer times than it took them")
+}
+
+// TEST_SCENARIO: An Agent of the same name is created again, so the fleet lists a new incarnation and the
+// TEST_SCENARIO: anchor still names the previous one. The sweep must read that Agent live and compare the
+// TEST_SCENARIO: incarnation, then hand the old anchor over only after the grace.
+func TestTheAnchorSweepEnqueuesTheAnchorOfAPreviousIncarnationAfterTheGrace(t *testing.T) {
+	ctx := context.Background()
+	agents := anchorPassAgents(1)
+	previous := agents[0]
+	r, client := setupReconciler(t, nil)
+	backend := newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace})
+	r.WithAgentBackend(backend)
+	createAgents(t, r, previous)
+	_, err := client.CoreV1().ConfigMaps(r.config.Namespace).Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: anchorName(previous.Name), Namespace: r.config.Namespace,
+			Labels: map[string]string{envoyOwnerLabel: "owner-1", LabelAgent: previous.Name},
+		},
+		Data: map[string]string{anchorIncarnation: string(previous.UID)},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	deleteAgent(t, r, previous.Name)
+	next := agentCR()
+	next.Name = previous.Name
+	next.UID = "uid-of-the-next-incarnation"
+	next.Labels = previous.Labels
+	createAgents(t, r, next)
+
+	var enqueued []string
+	enqueue := func(name string) { enqueued = append(enqueued, name) }
+	now := time.Now()
+	r.clock = func() time.Time { return now }
+	_, gets := backend.readCounts()
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
+	_, afterGets := backend.readCounts()
+	assert.Equal(t, 1, afterGets-gets, "the sweep took the list's name for the anchor's incarnation")
+	assert.Empty(t, enqueued, "the previous incarnation's anchor was enqueued before its grace ran out")
+
+	now = now.Add(orphanGrace + time.Minute)
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
+	assert.Equal(t, []string{previous.Name}, enqueued, "the previous incarnation's anchor was never handed over")
+}
+
+// TEST_SCENARIO: The fleet read takes longer than the grace. The grace runs from the read that confirmed the
+// TEST_SCENARIO: anchor's Agent gone, so the pass that follows it still waits.
+func TestTheAnchorSweepMeasuresTheGraceFromTheLiveRead(t *testing.T) {
+	ctx := context.Background()
+	gone := anchorPassAgents(1)[0]
+	r, client := setupReconciler(t, nil)
+	backend := newRecordingBackend(crAgentBackend{dynamic: r.dynamic, namespace: r.config.Namespace})
+	r.WithAgentBackend(backend)
+	_, err := client.CoreV1().ConfigMaps(r.config.Namespace).Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: anchorName(gone.Name), Namespace: r.config.Namespace,
+			Labels: map[string]string{envoyOwnerLabel: "owner-1", LabelAgent: gone.Name},
+		},
+		Data: map[string]string{anchorIncarnation: string(gone.UID)},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	now := time.Now()
+	r.clock = func() time.Time { return now }
+	slow := true
+	backend.listOnly = func(fleet []unstructured.Unstructured) []unstructured.Unstructured {
+		if slow {
+			slow = false
+			now = now.Add(orphanGrace + time.Minute)
+		}
+		return fleet
+	}
+
+	var enqueued []string
+	enqueue := func(name string) { enqueued = append(enqueued, name) }
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
+	assert.Empty(t, enqueued, "an anchor was enqueued before its grace ran out")
+
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
+	assert.Empty(t, enqueued, "the grace was measured from the pass's start, not from the read that confirmed the anchor unclaimed")
+
+	now = now.Add(orphanGrace + time.Minute)
+	require.NoError(t, r.ReconcileOrphanAnchors(ctx, enqueue, func() {}))
+	assert.Equal(t, []string{gone.Name}, enqueued)
 }
 
 // TEST_SCENARIO: An Agent re-created under the same name gets a new anchor and
@@ -382,15 +647,15 @@ func TestAnchorPassHandsAStaleAnchorToTheDeleteWorker(t *testing.T) {
 	require.NoError(t, err)
 
 	var enqueued []string
-	pending, err := r.EnsureAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) })
+	retry, err := r.EnsureAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, nil)
 	require.NoError(t, err)
-	assert.Equal(t, 1, pending)
+	assert.Equal(t, []string{"my-agent"}, retry)
 	assert.Equal(t, []string{"my-agent"}, enqueued)
 
 	require.NoError(t, client.CoreV1().ConfigMaps(r.config.Namespace).Delete(context.Background(), anchorName("my-agent"), metav1.DeleteOptions{}))
-	pending, err = r.EnsureAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) })
+	retry, err = r.EnsureAnchors(context.Background(), func(name string) { enqueued = append(enqueued, name) }, nil)
 	require.NoError(t, err)
-	assert.Zero(t, pending)
+	assert.Empty(t, retry)
 	anchor, err := client.CoreV1().ConfigMaps(r.config.Namespace).Get(context.Background(), anchorName("my-agent"), metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, "agent-uid", anchor.Data[anchorIncarnation])

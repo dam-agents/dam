@@ -22,11 +22,8 @@ vi.mock("../../api.js", () => ({ api: {} }));
 vi.mock("../../trpc.js", () => ({ trpc: {} }));
 vi.mock("../../modules/agents/agent-trpc.js", () => ({
   agentTrpc: vi.fn(),
-  agentTrpcHttp: vi.fn(),
 }));
 vi.mock("../../modules/agents/api/queries.js", () => ({
-  agentLacksLiveUpdates: () => false,
-  useAgentLacksLiveUpdates: () => false,
   useIsAgentOperable: () => true,
 }));
 vi.mock("../../store.js", () => {

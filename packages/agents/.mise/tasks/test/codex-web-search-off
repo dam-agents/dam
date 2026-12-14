@@ -1,0 +1,32 @@
+#!/usr/bin/env node
+//MISE description="Test that both Codex launch scripts turn Codex's built-in web search off only for an agent with Web search control on"
+//MISE sources=["codex/rootfs/usr/local/lib/codex-web-search.sh", "codex/rootfs/usr/local/lib/codex-otel.sh", "codex/rootfs/usr/local/lib/codex-agents-md.sh", "codex/rootfs/usr/local/bin/codex-app-server", "codex/rootfs/usr/local/bin/harness-terminal", "../api-server/src/modules/runtime-delivery/services/builtin-contributions.ts", "test-lib/codex-launch.mjs", ".mise/tasks/test/codex-web-search-off"]
+//MISE outputs=[]
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { codexLaunch } from "../../../test-lib/codex-launch.mjs";
+
+const read = (path) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+const launch = codexLaunch("codex-web-search-off-", "# Platform\n");
+const off = (argv) => argv.some((arg, i) => arg === 'web_search="disabled"' && argv[i - 1] === "-c");
+
+try {
+  // TEST_SCENARIO: a chat session's app-server and a terminal's codex are the two ways the platform starts a Codex process, and both source the helper.
+  for (const [name, args] of [["codex-app-server", ["app-server"]], ["harness-terminal", []]]) {
+    assert.ok(launch.source(name).includes(". /usr/local/lib/codex-web-search.sh\n"), `${name} sources the web search helper`);
+    const path = launch.script(name);
+    // TEST_SCENARIO: an agent with Web search control on has PLATFORM_WEB_SEARCH_CONTROL set. Its gateway refuses a model call that declares the provider's search, which Codex puts in every call, so Codex must start with the search off or every turn fails.
+    assert.ok(off(launch.run(path, args, { PLATFORM_WEB_SEARCH_CONTROL: "1" })), `${name} turns web search off with the control on`);
+    // TEST_SCENARIO: an agent with the control off has no such variable, and Codex starts as it did before, with its built-in search.
+    assert.ok(!launch.run(path, args, {}).some((arg) => arg.startsWith("web_search")), `${name} leaves web search alone with the control off`);
+  }
+
+  // TEST_SCENARIO: the api-server sets the variable under the name the helper reads, so a rename on one side fails here.
+  assert.match(
+    read("../api-server/src/modules/runtime-delivery/services/builtin-contributions.ts"),
+    /WEB_SEARCH_CONTROL_ENV = "PLATFORM_WEB_SEARCH_CONTROL"/,
+  );
+  console.log("codex-web-search-off: ok");
+} finally {
+  launch.remove();
+}

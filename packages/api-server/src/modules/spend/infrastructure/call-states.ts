@@ -14,6 +14,7 @@ export interface CallMeta {
   readonly connectionId: string | null;
   readonly providers: readonly string[];
   readonly sessionId: string | null;
+  readonly harness?: string | null;
   readonly routerCallId?: string | null;
   readonly startedAt: Date;
 }
@@ -156,6 +157,7 @@ export function createRedisCallStates(redis: Redis): CallStates {
           m_conn: meta.connectionId ?? "",
           m_providers: meta.providers.join(","),
           m_session: meta.sessionId ?? "",
+          m_harness: meta.harness ?? "",
           m_router_call: meta.routerCallId ?? "",
           m_started: String(meta.startedAt.getTime()),
         })
@@ -216,6 +218,7 @@ export function createRedisCallStates(redis: Redis): CallStates {
               connectionId: hash.m_conn || null,
               providers: (hash.m_providers ?? "").split(",").filter(Boolean),
               sessionId: hash.m_session || null,
+              harness: hash.m_harness || null,
               routerCallId: hash.m_router_call || null,
               startedAt: new Date(Number(hash.m_started)),
             }

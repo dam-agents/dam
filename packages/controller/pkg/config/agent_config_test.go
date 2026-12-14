@@ -30,30 +30,6 @@ func TestAgentBase_JSONRoundTrip(t *testing.T) {
 	assert.Equal(t, "1h0m0s", out.VMIdleTimeout.AsDuration().String())
 }
 
-func TestHarnessTemplateDefaults_JSONRoundTrip(t *testing.T) {
-	in := HarnessTemplateDefaults{
-		StorageSize: "10Gi",
-		Mounts: []Mount{
-			{Path: "$HOME", Persist: true},
-			{Path: "/tmp", Persist: false},
-		},
-		Env: []EnvVar{
-			{Name: "PORT", Value: "8080"},
-		},
-	}
-	data, err := json.Marshal(in)
-	require.NoError(t, err)
-
-	var out HarnessTemplateDefaults
-	require.NoError(t, json.Unmarshal(data, &out))
-	assert.Equal(t, "10Gi", out.StorageSize)
-	require.Len(t, out.Mounts, 2)
-	assert.Equal(t, "$HOME", out.Mounts[0].Path)
-	assert.True(t, out.Mounts[0].Persist)
-	require.Len(t, out.Env, 1)
-	assert.Equal(t, "PORT", out.Env[0].Name)
-}
-
 // TEST_SCENARIO: the chart refuses a key this package's strict decoder would refuse at startup, and it refuses it from a key list of its own. A struct field added or removed — here or in a Kubernetes type the config embeds, such as `resources`, `tolerations` or `affinity` — without that list would let such a key render again and crash-loop the controller, and so would a value of the wrong kind, which the decoder refuses too. The two are held equal, nesting included: a struct is an `object` of its fields, a list an `array` of items, a map a `map` of free-form keys, a scalar its own kind, and a type that reads its own JSON the kind that decoder takes — `jsonKindOfTypes` where that is narrower than any value, `any` otherwise.
 func TestChartControllerConfigKeys(t *testing.T) {
 	chartJSON, err := os.ReadFile("../../../../helm/controller-config-keys.json")

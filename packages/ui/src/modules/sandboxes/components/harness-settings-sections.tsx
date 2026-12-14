@@ -6,12 +6,9 @@ import { SectionLabel } from "@/components/ui/section-label";
 
 import { queryClient } from "../../../query-client.js";
 import { trpc } from "../../../trpc.js";
-import { agentTrpc, agentTrpcHttp } from "../../agents/agent-trpc.js";
+import { agentTrpc } from "../../agents/agent-trpc.js";
 import { useApplyHarnessConfig } from "../../agents/api/harness-config.js";
-import {
-  useAgentLacksLiveUpdates,
-  useIsAgentOperable,
-} from "../../agents/api/queries.js";
+import { useIsAgentOperable } from "../../agents/api/queries.js";
 import { useHarnessCatalog } from "../../sessions/api/session-pair.js";
 import { OptionPicker } from "../../sessions/components/model-settings-panel.js";
 import { OptionField } from "../../sessions/components/option-field.js";
@@ -32,15 +29,10 @@ const harnessCurrentKey = (agentId: string, harness: string) =>
 
 function useHarnessValues(agentId: string, harness: string) {
   const operable = useIsAgentOperable(agentId);
-  const compat = useAgentLacksLiveUpdates(agentId);
   const live = useQuery({
     queryKey: harnessCurrentKey(agentId, harness),
     queryFn: operable
-      ? () =>
-          (compat
-            ? agentTrpcHttp(agentId)
-            : agentTrpc(agentId)
-          ).harnessConfig.current.query({ harness })
+      ? () => agentTrpc(agentId).harnessConfig.current.query({ harness })
       : skipToken,
     retry: false,
   });

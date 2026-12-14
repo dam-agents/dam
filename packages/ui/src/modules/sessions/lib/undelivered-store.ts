@@ -110,6 +110,21 @@ export function rememberUndelivered(
   writeUndelivered(key, [...kept, send], store);
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the reason a send is recorded with from the moment it is sent until the runtime confirms it: a record still sending after a reload was never confirmed, so the chat sends it again under the same prompt id, which the runtime answers as a duplicate if it had it after all. A record with any other reason is a send that failed, shown with Retry. */
+export const SENDING_REASON = "Sending…";
+
+export function forgetSending(
+  key: string,
+  id: string,
+  store: KeyValueStore = browserStorage,
+): void {
+  const records = readUndelivered(key, store);
+  const kept = records.filter(
+    (s) => !(s.id === id && s.reason === SENDING_REASON),
+  );
+  if (kept.length !== records.length) writeUndelivered(key, kept, store);
+}
+
 export function forgetUndelivered(
   key: string,
   id: string,

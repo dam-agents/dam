@@ -4,7 +4,7 @@ Read in Phase 2 (the **Public interface** item of the proposal) and Phase 3–4,
 
 Every generated agent publishes one JSON card that describes its outer interface: where it listens, what starts its work, what it reads and writes, what it publishes and which packages it offers.
 People read it to learn how to use the agent; other agents read it to address it without knowing its definition.
-DAM has no such card of its own: the public agent page shows a name and an owner, and an invocation only spawns a new agent.
+DAM has no such card of its own: the public agent page shows a name and an owner.
 
 The shape takes from the A2A AgentCard only what fits an agent with no RPC endpoint (identity, skills with descriptions) and adds what such an agent needs: surfaces, triggers, contracts, handoffs by role, public pages, packages, trust rules.
 The agent-facing procedure is `templates/docs/manifest.md.template`; the shape is `templates/manifest.schema.json`; the check is `templates/manifest-check.sh.template`.

@@ -1,17 +1,16 @@
 import { Close } from "@carbon/icons-react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   createContext,
   type ReactNode,
-  useCallback,
   useEffect,
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 
 import { cn } from "@/lib/utils";
 
-import { useBodyScrollLock, useFocusTrap } from "../modal.js";
+import { isInsideEscapeLayer, useReturnFocus } from "../modal.js";
 import { Button } from "./button";
 
 const TRANSITION_MS = 150;
@@ -45,15 +44,13 @@ export function SideDrawer({
   containerClassName,
   children,
 }: Props) {
-  const panelRef = useRef<HTMLDivElement>(null);
+  const [panelNode, setPanelNode] = useState<HTMLDivElement | null>(null);
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
-  const takePanel = useCallback((node: HTMLDivElement | null) => {
-    panelRef.current = node;
-    setPanel(node);
-  }, []);
-  useFocusTrap(panelRef);
-  useBodyScrollLock();
+  const returnFocus = useReturnFocus();
   const [shown, setShown] = useState(false);
+  useEffect(() => {
+    setPanel(panelNode);
+  }, [panelNode]);
   useEffect(() => {
     const frame = requestAnimationFrame(() => setShown(true));
     return () => cancelAnimationFrame(frame);
@@ -68,44 +65,44 @@ export function SideDrawer({
   const open = shown && !closing;
   const hidden = side === "left" ? "-translate-x-full" : "translate-x-full";
 
-  return createPortal(
-    <div
-      className={cn(
-        "fixed inset-0 z-overlay flex",
-        side === "left" ? "justify-start" : "justify-end",
-        containerClassName,
-      )}
+  return (
+    <DialogPrimitive.Root
+      open
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
     >
-      <button
-        type="button"
-        aria-label={`Close ${label.toLowerCase()}`}
-        onClick={onClose}
-        className={cn(
-          "absolute inset-0 bg-black/50 backdrop-blur-[4px] transition-opacity duration-150",
-          open ? "opacity-100" : "opacity-0",
-        )}
-      />
-      <div
-        ref={takePanel}
-        role="dialog"
-        aria-label={label}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && !event.defaultPrevented) onClose();
-        }}
-        className={cn(
-          "relative flex h-full w-full flex-col bg-background shadow-xl transition-transform duration-150 motion-reduce:transition-none",
-          side === "left" ? "border-r" : "border-l",
-          "border-border",
-          open ? "translate-x-0" : hidden,
-          className,
-        )}
-      >
-        <DrawerPanelContext.Provider value={panel}>
-          {children}
-        </DrawerPanelContext.Provider>
-      </div>
-    </div>,
-    document.body,
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay
+          className={cn(
+            "fixed inset-0 z-overlay bg-black/50 backdrop-blur-[4px] transition-opacity duration-150",
+            open ? "opacity-100" : "opacity-0",
+            containerClassName,
+          )}
+        />
+        <DialogPrimitive.Content
+          ref={setPanelNode}
+          aria-modal="true"
+          aria-label={label}
+          aria-describedby={undefined}
+          onCloseAutoFocus={returnFocus}
+          onEscapeKeyDown={(event) => {
+            if (isInsideEscapeLayer(event)) event.preventDefault();
+          }}
+          className={cn(
+            "fixed inset-y-0 z-overlay flex h-full w-full flex-col border-border bg-background shadow-xl transition-transform duration-150 motion-reduce:transition-none focus:outline-none",
+            side === "left" ? "left-0 border-r" : "right-0 border-l",
+            open ? "translate-x-0" : hidden,
+            containerClassName,
+            className,
+          )}
+        >
+          <DrawerPanelContext.Provider value={panel}>
+            {children}
+          </DrawerPanelContext.Provider>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }
 

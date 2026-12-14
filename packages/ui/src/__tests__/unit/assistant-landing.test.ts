@@ -1,7 +1,7 @@
 // TEST_OVERVIEW: A person whose assistant has never been used lands in its chat
 // TEST_OVERVIEW: instead of Home, once per page load: the decision waits for the
-// TEST_OVERVIEW: feature's own answer, the agent list and the record, so whichever
-// TEST_OVERVIEW: arrives last decides and nothing is spent on a guess. Home stays
+// TEST_OVERVIEW: agent list and the record, so whichever arrives last decides and
+// TEST_OVERVIEW: nothing is spent on a guess. Home stays
 // TEST_OVERVIEW: Home for a route that asked for it, for a person with no assistant,
 // TEST_OVERVIEW: for one whose Agent they deleted, and for an assistant that has
 // TEST_OVERVIEW: been used. Resetting a person's onboarding releases the one-shot,
@@ -13,8 +13,6 @@ import { landingAssistantId } from "../../modules/agents/lib/assistant-landing.j
 const ASSISTANT = "agent-00000000000000a1";
 const LOADED = {
   view: "home",
-  gateKnown: true,
-  assistantOn: true,
   listLoaded: true,
   stateLoaded: true,
 };
@@ -22,6 +20,7 @@ const UNUSED = {
   recordReady: true,
   assistantId: ASSISTANT,
   used: false,
+  welcomed: true,
   ownsOtherAgents: false,
   afterReset: false,
 };
@@ -32,6 +31,7 @@ describe("landing in the assistant's chat", () => {
     expect(landingAssistantId({ ...LOADED, ...UNUSED })).toEqual({
       decide: true,
       landIn: ASSISTANT,
+      welcome: false,
     });
   });
 
@@ -44,23 +44,22 @@ describe("landing in the assistant's chat", () => {
         recordReady: false,
         assistantId: null,
         used: undefined,
+        welcomed: undefined,
         ownsOtherAgents: false,
         afterReset: false,
       }),
     ).toEqual({ decide: false });
   });
 
-  // TEST_SCENARIO: the record arrives before the feature's own answer — the flags query resolving after the state query — so nothing is decided until the flag is in, and then it lands.
-  it("waits for the feature's answer when the record came first", () => {
-    expect(
-      landingAssistantId({ ...LOADED, gateKnown: false, ...UNUSED }),
-    ).toEqual({ decide: false });
+  // TEST_SCENARIO: the record arrives before the agent list, so nothing is decided until the list is in, and then it lands.
+  it("waits for the agent list when the record came first", () => {
     expect(
       landingAssistantId({ ...LOADED, listLoaded: false, ...UNUSED }),
     ).toEqual({ decide: false });
     expect(landingAssistantId({ ...LOADED, ...UNUSED })).toEqual({
       decide: true,
       landIn: ASSISTANT,
+      welcome: false,
     });
   });
 
@@ -72,6 +71,7 @@ describe("landing in the assistant's chat", () => {
         recordReady: false,
         assistantId: null,
         used: false,
+        welcomed: undefined,
         ownsOtherAgents: false,
         afterReset: false,
       }),
@@ -82,6 +82,7 @@ describe("landing in the assistant's chat", () => {
         recordReady: false,
         assistantId: null,
         used: undefined,
+        welcomed: undefined,
         ownsOtherAgents: false,
         afterReset: false,
       }),
@@ -89,16 +90,16 @@ describe("landing in the assistant's chat", () => {
     expect(landingAssistantId({ ...LOADED, ...UNUSED })).toEqual({
       decide: true,
       landIn: ASSISTANT,
+      welcome: false,
     });
   });
 
-  // TEST_SCENARIO: a used assistant, a record whose Agent is not in the list — the person deleted it — nobody's assistant, the feature off for them and any other route all leave the route alone.
+  // TEST_SCENARIO: a used assistant, a record whose Agent is not in the list — the person deleted it — nobody's assistant and any other route all leave the route alone.
   it("stays where the route asked when there is nothing to land in", () => {
     for (const input of [
       { ...UNUSED, used: true },
       { ...UNUSED, assistantId: null },
       { ...UNUSED, used: undefined },
-      { ...UNUSED, assistantOn: false, assistantId: null },
     ])
       expect(landingAssistantId({ ...LOADED, ...input })).toEqual({
         decide: true,
@@ -115,6 +116,7 @@ describe("landing in the assistant's chat", () => {
     expect(landingAssistantId({ ...LOADED, ...UNUSED })).toEqual({
       decide: true,
       landIn: ASSISTANT,
+      welcome: false,
     });
     expect(
       landingAssistantId({ ...LOADED, ...UNUSED, ownsOtherAgents: true }),
@@ -130,6 +132,6 @@ describe("landing in the assistant's chat", () => {
         ownsOtherAgents: true,
         afterReset: true,
       }),
-    ).toEqual({ decide: true, landIn: ASSISTANT });
+    ).toEqual({ decide: true, landIn: ASSISTANT, welcome: false });
   });
 });

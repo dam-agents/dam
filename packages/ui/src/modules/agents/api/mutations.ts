@@ -1,21 +1,16 @@
 import { useMutation } from "@tanstack/react-query";
-import type { AgentConnections } from "api-server-api";
-
-import { getErrorMessage } from "@/lib/errors";
+import type { AgentConnections, ConnectionView } from "api-server-api";
+import type { AvatarCharacter } from "api-server-api/avatar/svg";
 
 import { api } from "../../../api.js";
-import { emitToast } from "../../../lib/toast.js";
 import { queryClient } from "../../../query-client.js";
 import { useStore } from "../../../store.js";
 import { trpc } from "../../../trpc.js";
-import type { AgentView, EgressPreset, EnvVar } from "../../../types.js";
-import { egressRulesKeys } from "../../egress-rules/api/queries.js";
+import type { AgentView, EgressPreset } from "../../../types.js";
 import {
-  type BundleEntry,
-  importBundle,
-  importRawBundle,
-} from "../../files/api/import-bundle.js";
-import { trackImport } from "../../files/track-import.js";
+  ACTS_AS_ITSELF_SCOPE,
+  isDamConnection,
+} from "../../connections/lib/dam-connection.js";
 import { askToRestartAfterSave } from "../../processes/lib/ask-restart-after-save.js";
 import { seedEmptySessionList } from "../../sessions/api/queries.js";
 import { AGENT_DELETED_NOTICE } from "../lib/deleted-agent.js";
@@ -35,33 +30,14 @@ const invalidatesAgentsAndBudget = {
 export interface CreateAgentInput {
   name: string;
   templateId?: string;
-  image?: string;
-  description?: string;
-  avatar?: string;
-  env?: EnvVar[];
-  appConnectionIds?: string[];
+  avatar?: AvatarCharacter;
   egressPreset?: EgressPreset;
-  registryCredential?: { server: string; username: string; password: string };
-  requireConnectionAddress?: boolean;
-  gitRepo?: { url: string; ref?: string };
-  importEntries?: BundleEntry[];
-  importRawBundle?: File;
 }
 
 export function useCreateAgent() {
   return useMutation({
-    mutationFn: async ({
-      appConnectionIds,
-      egressPreset,
-      importEntries,
-      importRawBundle: rawBundle,
-      ...input
-    }: CreateAgentInput) => {
-      const agent = await api.agents.create.mutate({
-        ...input,
-        egressPreset,
-        connectionIds: appConnectionIds,
-      });
+    mutationFn: async (input: CreateAgentInput) => {
+      const agent = await api.agents.create.mutate(input);
       queryClient.setQueryData<{
         list: readonly AgentView[];
         shared: readonly AgentView[];
@@ -72,43 +48,7 @@ export function useCreateAgent() {
       );
       for (const queryKey of invalidatesAgentsAndBudget.invalidates)
         void queryClient.invalidateQueries({ queryKey });
-
-      let runImport: (() => Promise<unknown>) | undefined;
-      let importLabel = "";
-      if (rawBundle != null) {
-        importLabel = rawBundle.name;
-        runImport = () =>
-          importRawBundle({
-            agentId: agent.id,
-            bundle: rawBundle,
-          });
-      } else if (importEntries && importEntries.length > 0) {
-        const count = importEntries.length;
-        importLabel = `${count} file${count === 1 ? "" : "s"}`;
-        runImport = () =>
-          importBundle({
-            agentId: agent.id,
-            entries: importEntries,
-          });
-      } else {
-        seedEmptySessionList(agent.id, useStore.getState().sessionFilter);
-      }
-
-      if (runImport) {
-        try {
-          await trackImport(agent.id, runImport);
-          emitToast({
-            kind: "success",
-            message: `Imported ${importLabel} into ${input.name}`,
-          });
-        } catch (err) {
-          emitToast({
-            kind: "error",
-            message: `Agent created, but import failed: ${getErrorMessage(err)}`,
-          });
-        }
-      }
-
+      seedEmptySessionList(agent.id, useStore.getState().sessionFilter);
       return agent;
     },
     // UNIT_BOUNDARY_DESCRIPTION: no `invalidates` meta: the global onSuccess would hold the result until the agent list refetched, so the new agent is seeded into the list and the refetches run without being awaited.
@@ -124,6 +64,7 @@ export function useDeleteAgent() {
     },
     onSuccess: (_data, variables) => {
       useStore.getState().clearAgentDrafts(variables.id);
+      useStore.getState().forgetAgentPanels(variables.id);
     },
     meta: {
       ...invalidatesAgentsAndBudget,
@@ -176,6 +117,16 @@ export function useWakeAgentMutation() {
     meta: {
       ...invalidatesAgentsAndBudget,
       errorToast: "Couldn't start agent",
+    },
+  });
+}
+
+export function useSetAgentDisabled() {
+  return useMutation({
+    ...trpc.agents.setDisabled.mutationOptions(),
+    meta: {
+      ...invalidatesAgentsAndBudget,
+      errorToast: "Couldn't change whether the agent is disabled",
     },
   });
 }
@@ -246,7 +197,7 @@ export interface AgentConnectionsChange {
   revoke: string[];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: a grant or revoke sends only its change, and the server applies it to the grants it holds, so a write never carries another write's change: one that fails takes nothing with it. The writes still run one at a time, so a grant and a revoke of the same Connection land in the order they were made. A failed write takes back only its own change from the shown list. */
+/* UNIT_BOUNDARY_DESCRIPTION: a grant or revoke sends only its change, and the server applies it to the grants it holds, so a write never carries another write's change: one that fails takes nothing with it. The writes still run one at a time, so a grant and a revoke of the same Connection land in the order they were made. A failed write takes back only its own change from the shown list. A grant shows at once, before the server answers, and a new grant of the platform Connection shows with the scope the server gives it, so its row never says for a moment that the Agent acts as its owner. */
 export function useChangeAgentConnections() {
   return useMutation({
     mutationKey: trpc.connections.updateAgentConnections.mutationKey(),
@@ -268,6 +219,15 @@ export function useChangeAgentConnections() {
       const added = [...new Set(change.grant)].filter(
         (id) => !held.has(id) && !revoked.has(id),
       );
+      const platform = new Set(
+        (
+          queryClient.getQueryData<ConnectionView[]>(
+            trpc.connections.list.queryKey(),
+          ) ?? []
+        )
+          .filter(isDamConnection)
+          .map((c) => c.id),
+      );
       queryClient.setQueryData<AgentConnections>(key, {
         ...shown,
         connections: [
@@ -276,6 +236,7 @@ export function useChangeAgentConnections() {
             connectionId,
             grantedAt: new Date().toISOString(),
             preferred: false,
+            ...(platform.has(connectionId) && { scope: ACTS_AS_ITSELF_SCOPE }),
           })),
         ],
       });
@@ -305,7 +266,7 @@ export function useChangeAgentConnections() {
     meta: {
       invalidates: [
         trpc.connections.getAgentConnections.queryKey(),
-        egressRulesKeys.all,
+        trpc.egressRules.pathKey(),
         trpc.attention.pathKey(),
       ],
       errorToast: "Couldn't update app connections",
@@ -329,6 +290,9 @@ export function useLeaveAgent() {
       const left = await api.agents.leave.mutate({ id });
       useStore.getState().markAgentDeparted(id, `You left ${left.name}.`);
       return left;
+    },
+    onSuccess: (_data, { id }) => {
+      useStore.getState().forgetAgentPanels(id);
     },
     meta: {
       ...invalidatesAgentsList,

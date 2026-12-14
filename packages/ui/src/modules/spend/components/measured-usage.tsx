@@ -2,9 +2,8 @@ import { Card } from "@/components/ui/card";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
 
-import { CHART_HEIGHT_CLASS } from "../../metrics/components/spend-by-day-chart.js";
+import { useStore } from "../../../store.js";
 import { useSpendBreakdown, useSpendMetering } from "../api/queries.js";
-import { useShowPlanUse } from "../hooks/use-spend-preferences.js";
 import {
   estimatedCallsNote,
   noPriceYetHelp,
@@ -15,9 +14,10 @@ import { utcDayOf } from "../lib/utc-day.js";
 import { HelpTip } from "./help-tip.js";
 import { MeasuredBreakdownCards } from "./measured-breakdown-cards.js";
 import { MeasuredSpendCard } from "./measured-spend-card.js";
-import { MeasuredStatCards } from "./measured-stat-cards.js";
 import { PeriodPicker } from "./period-picker.js";
 import { PlanUseCheckbox } from "./plan-use-checkbox.js";
+import { CHART_HEIGHT_CLASS } from "./spend-by-day-chart.js";
+import { MeasuredStatCards } from "./spend-stat-cards.js";
 
 const REFRESH_MS = 30_000;
 
@@ -32,7 +32,7 @@ export function MeasuredUsage({ agentId, period, onPeriodChange }: Props) {
   const range = rangeOf(period, today);
   const { data: metering, isError: meteringFailed } = useSpendMetering();
   const query = useSpendBreakdown(agentId ? { agentId, ...range } : range);
-  const showPlanUse = useShowPlanUse();
+  const showPlanUse = useStore((s) => s.showPlanUse);
   const breakdown = query.data;
   const estimatedCalls =
     breakdown?.totals.reduce((sum, row) => sum + row.estimatedCalls, 0) ?? 0;

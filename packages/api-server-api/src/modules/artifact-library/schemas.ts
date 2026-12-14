@@ -141,10 +141,6 @@ export const artifactSharingInputSchema = z.object({
     ),
 });
 
-export const artifactUploadUrlInputSchema = z.object({
-  fileName: fileNameSchema,
-});
-
 export const folderCreateInputSchema = z.object({
   name: z.string().trim().min(1, "name is required").max(200),
 });
@@ -172,12 +168,6 @@ export const artifactTouchReportInputSchema = z.object({
   sessionId: z.string().min(1).max(200),
   artifactId: z.string().min(1),
   version: z.number().int().positive(),
-});
-
-export const artifactTouchListInputSchema = z.object({
-  agentId: z.string().min(1),
-  sessionIds: z.array(z.string().min(1)).min(1).max(50),
-  limit: z.number().int().positive().max(200).optional(),
 });
 
 const artifactApiFailureReasonSchema = z.enum([

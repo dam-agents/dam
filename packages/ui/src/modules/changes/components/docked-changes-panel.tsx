@@ -5,11 +5,13 @@ import {
 } from "agent-runtime-api";
 import { memo, useId, useRef, useState } from "react";
 
+import { DockedPanelHeader } from "@/components/docked-panel-header";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
+import { useStore } from "../../../store.js";
 import { useIsAgentOperable } from "../../agents/api/queries.js";
 import { SidePanelCloseButton } from "../../sessions/components/side-panel-close-button.js";
 import { useChangeSetDiff, useChangeSets } from "../api/queries.js";
@@ -32,6 +34,7 @@ export const DockedChangesPanel = memo(function DockedChangesPanel({
   sessionId,
 }: Props) {
   const operable = useIsAgentOperable(agentId);
+  const setDock = useStore((s) => s.setDock);
   const { data, error, isPending } = useChangeSets(agentId, sessionId);
   useChangesWatch(agentId, true);
   const changeSets = data?.changeSets;
@@ -43,7 +46,7 @@ export const DockedChangesPanel = memo(function DockedChangesPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex min-h-12 shrink-0 items-center gap-2 border-b border-border pr-3">
+      <DockedPanelHeader className="h-auto min-h-12 pl-0 pr-3">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 py-1 pl-3">
           {changeSets && changeSets.length > 0 && selection ? (
             <div className="flex min-w-40 flex-1">
@@ -83,8 +86,8 @@ export const DockedChangesPanel = memo(function DockedChangesPanel({
             </div>
           )}
         </div>
-        <SidePanelCloseButton />
-      </div>
+        <SidePanelCloseButton onClose={() => setDock(null)} />
+      </DockedPanelHeader>
       {error ? (
         <Notice text={listErrorText(error.message)} />
       ) : !operable && !data ? (

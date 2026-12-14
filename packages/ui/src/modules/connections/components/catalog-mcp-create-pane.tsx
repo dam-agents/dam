@@ -107,18 +107,21 @@ export function McpCreatePane({
   const clientId = watch("clientId");
   const headerValue = watch("headerValue");
 
-  const { detected, detecting } = useMcpAuthDetection(url);
+  const detection = useMcpAuthDetection(url);
   const cli = getBrand().short;
   const cliReferenceUrl = useDocsUrl("cliReference");
   const mcpDocsUrl = useDocsUrl("mcpServers");
 
   const overriding = filled(clientId) || filled(headerValue);
+  const detected = detection.status === "detected" ? detection.auth : null;
+  const detectionError =
+    detection.status === "error" ? detection.message : undefined;
   const wantsOAuth = filled(clientId)
     ? true
     : filled(headerValue)
       ? false
       : detected === "oauth";
-  const showDetecting = detecting && !overriding;
+  const showDetecting = detection.status === "detecting" && !overriding;
   const template = templateById.get(
     wantsOAuth ? MCP_OAUTH_TEMPLATE_ID : MCP_NONE_TEMPLATE_ID,
   );
@@ -141,7 +144,7 @@ export function McpCreatePane({
   });
 
   const onSubmit = handleSubmit((values) => {
-    if (!template) return;
+    if (!template || detectionError) return;
     const fields: Record<string, string> = { url: values.url };
     if (wantsOAuth) {
       fields.clientId = values.clientId;
@@ -187,6 +190,7 @@ export function McpCreatePane({
             name="url"
             label="Remote MCP server URL"
             placeholder="https://mcp.example.com/sse"
+            externalError={detectionError}
             help={
               <>
                 Running an MCP server on your own machine? Install the{" "}
@@ -277,7 +281,11 @@ export function McpCreatePane({
             <Button
               onClick={onSubmit}
               disabled={
-                pending || !template || showDetecting || !formState.isValid
+                pending ||
+                !template ||
+                showDetecting ||
+                Boolean(detectionError) ||
+                !formState.isValid
               }
               data-testid="connection-create-submit"
             >
@@ -297,6 +305,7 @@ function McpField({
   placeholder,
   type,
   help,
+  externalError,
   autoFocus,
 }: {
   control: Control<McpFormValues>;
@@ -305,6 +314,7 @@ function McpField({
   placeholder?: string;
   type?: "text" | "password";
   help?: ReactNode;
+  externalError?: string;
   autoFocus?: boolean;
 }) {
   return (
@@ -321,7 +331,7 @@ function McpField({
           onChange={field.onChange}
           onBlur={field.onBlur}
           help={help}
-          error={fieldState.error?.message}
+          error={fieldState.error?.message ?? externalError}
           autoFocus={autoFocus}
         />
       )}

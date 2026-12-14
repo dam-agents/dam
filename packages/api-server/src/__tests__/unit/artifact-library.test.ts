@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_CONTENT_TYPE,
@@ -13,6 +13,7 @@ import {
   stagingKey,
   versionKey,
 } from "../../modules/artifact-library/domain/storage-key.js";
+import { artifactScopeOf } from "../../modules/artifact-library/services/artifact-library-service.js";
 import { createShareViewerService } from "../../modules/artifact-library/services/share-viewer-service.js";
 import type {
   ArtifactLibraryRepository,
@@ -22,6 +23,8 @@ import type {
 import type { AgentApiClient } from "../../modules/artifact-library/infrastructure/agent-api-client.js";
 import type { ViewerPromptDelivery } from "../../modules/artifact-library/services/share-bridge-service.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
+import { pageDataStub } from "../helpers/page-data-stub.js";
+import { scanPageScripts } from "../../modules/artifact-library/infrastructure/page-script-scanner.js";
 
 describe("share-crypto — slugs", () => {
   it("generates unguessable url-safe slugs", () => {
@@ -206,7 +209,6 @@ function fakeRepo(
   return {
     insertArtifact: notImplemented,
     attributeVersion: () => Promise.resolve(true),
-    listTouches: () => Promise.resolve([]),
     getArtifact: (id, owner) =>
       Promise.resolve(
         artifacts.find((a) => a.id === id && a.owner === owner) ?? null,
@@ -245,7 +247,11 @@ function fakeRepo(
       );
       if (index === -1) return Promise.resolve(null);
       const [artifact] = artifacts.splice(index, 1);
-      return Promise.resolve({ artifact: artifact!, versions: [] });
+      return Promise.resolve({
+        artifact: artifact!,
+        versions: [],
+        dataRefs: [],
+      });
     },
     incrementViewCount: () => Promise.resolve(),
     advanceVersion: notImplemented,
@@ -365,6 +371,7 @@ function idleAgentApiDeps(): {
 describe("share viewer resolution", () => {
   it("resolves only public artifacts — private reads as not-found", async () => {
     const viewer = createShareViewerService({
+      agentResource: async () => null,
       repo: fakeRepo([artifactRow({ visibility: "private" })]),
       artifacts: fakeArtifacts,
     });
@@ -377,6 +384,7 @@ describe("share viewer resolution", () => {
     const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
     const tenDaysAgo = new Date(Date.now() - 10 * 86_400_000);
     const viewer = createShareViewerService({
+      agentResource: async () => null,
       repo: fakeRepo([
         artifactRow({ slug: "recent", expiresAt: twoDaysAgo }),
         artifactRow({ id: "a2", slug: "old", expiresAt: tenDaysAgo }),
@@ -403,6 +411,7 @@ describe("share viewer resolution", () => {
       updatedAt: new Date(),
     };
     const viewer = createShareViewerService({
+      agentResource: async () => null,
       repo: fakeRepo(
         [artifactRow({ folderId: "f1", visibility: "private" })],
         [folder],
@@ -418,6 +427,7 @@ describe("share viewer resolution", () => {
 describe("share viewer — current version and content cap", () => {
   const row = artifactRow({ sizeBytes: 40 });
   const viewer = createShareViewerService({
+    agentResource: async () => null,
     repo: fakeRepo([row]),
     artifacts: stubArtifacts({
       get: () =>
@@ -444,6 +454,8 @@ describe("library service — getPreviewHtml", () => {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface: "ui",
       repo: fakeRepo([row]),
@@ -490,6 +502,8 @@ describe("library service — the kind cannot move", () => {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface: "ui",
       repo: {
@@ -562,6 +576,8 @@ describe("library service — createAgentDownloadUrl", () => {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface: "ui",
       repo: {
@@ -640,6 +656,8 @@ describe("library service — owner scoping", () => {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface: "ui",
       repo: fakeRepo(rows),
@@ -708,11 +726,15 @@ describe("library service — an agent sees only what it published (#6181)", () 
   async function serviceFor(
     rows: ArtifactRow[],
     folders: FolderRow[],
-    scope?: { kind: "agent"; agentId: string },
+    scope?:
+      | { kind: "agent"; agentId: string }
+      | { kind: "agents"; agentIds: readonly string[] },
   ) {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface: scope ? "mcp" : "ui",
       repo: fakeRepo(rows, folders),
@@ -729,6 +751,27 @@ describe("library service — an agent sees only what it published (#6181)", () 
     const service = await serviceFor(library(), [], agentA);
     expect((await service.list()).map((a) => a.id)).toEqual(["mine"]);
     await expect(service.list({ agentId: "agent-b" })).resolves.toEqual([]);
+  });
+
+  // TEST_SCENARIO: a caller bound to several Agents, such as an API key bound to two, reads their artifacts and no one else's: both agents' artifacts list, a filter naming another agent lists nothing, the owner's upload is out of reach, and folders, which hold one agent's or the owner's artifacts, are refused.
+  it("reads the artifacts of several agents it is scoped to, and no one else's", async () => {
+    const service = await serviceFor(library(), [], {
+      kind: "agents",
+      agentIds: ["agent-a", "agent-b"],
+    });
+    expect((await service.list()).map((a) => a.id).sort()).toEqual([
+      "mine",
+      "sibling",
+    ]);
+    expect(
+      (await service.list({ agentId: "agent-b" })).map((a) => a.id),
+    ).toEqual(["sibling"]);
+    await expect(service.list({ agentId: "agent-c" })).resolves.toEqual([]);
+    await expect(service.get("upload")).resolves.toBeNull();
+    await expect(service.resolveContentRef("upload")).resolves.toBeNull();
+    await expect(service.listFolders()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
   });
 
   it("cannot read a sibling agent's artifact or the owner's upload", async () => {
@@ -818,6 +861,62 @@ describe("library service — an agent sees only what it published (#6181)", () 
   });
 });
 
+describe("library service — a request reaches only the artifacts of the Agents it was allowed (#7115)", () => {
+  async function libraryFor(agentIds: "*" | readonly string[]) {
+    const { createArtifactLibraryService } =
+      await import("../../modules/artifact-library/services/artifact-library-service.js");
+    return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
+      ...idleAgentApiDeps(),
+      surface: "ui",
+      repo: fakeRepo([
+        artifactRow({ id: "mine", agentId: "agent-a" }),
+        artifactRow({ id: "sibling", slug: "slug-s", agentId: "agent-b" }),
+        artifactRow({ id: "upload", slug: "slug-u", agentId: null }),
+      ]),
+      owner: "o1",
+      scope: artifactScopeOf(agentIds),
+      shareBaseUrl: "http://share.localhost",
+      artifacts: stubArtifacts(),
+    });
+  }
+
+  // TEST_SCENARIO: An editor's request was allowed one Shared Agent, in the owner's account. Its library lists only what that Agent published, whatever filter it sends, and an id of the owner's other Agent's artifact or of an upload finds nothing.
+  it("holds only what the one Agent published", async () => {
+    const service = await libraryFor(["agent-a"]);
+    expect((await service.list()).map((a) => a.id)).toEqual(["mine"]);
+    expect(
+      (await service.list({ agentId: "agent-a" })).map((a) => a.id),
+    ).toEqual(["mine"]);
+    await expect(service.list({ agentId: "agent-b" })).resolves.toEqual([]);
+    await expect(service.get("mine")).resolves.toMatchObject({ id: "mine" });
+    for (const id of ["sibling", "upload"]) {
+      await expect(service.get(id)).resolves.toBeNull();
+      await expect(service.getContent(id)).resolves.toBeNull();
+    }
+  });
+
+  // TEST_SCENARIO: A request allowed two Agents holds the artifacts of both, and still no upload of the owner's own.
+  it("holds the artifacts of each Agent allowed, and no upload", async () => {
+    const service = await libraryFor(["agent-a", "agent-b"]);
+    expect((await service.list()).map((a) => a.id)).toEqual([
+      "mine",
+      "sibling",
+    ]);
+  });
+
+  // TEST_SCENARIO: The owner's request reaches every Agent of the account, so it keeps the whole library, uploads included.
+  it("leaves the owner's library whole", async () => {
+    const service = await libraryFor("*");
+    expect((await service.list()).map((a) => a.id)).toEqual([
+      "mine",
+      "sibling",
+      "upload",
+    ]);
+  });
+});
+
 describe("expiry sweeper", () => {
   async function sweeperOver(
     rows: ArtifactRow[],
@@ -843,6 +942,7 @@ describe("expiry sweeper", () => {
             createdAt: new Date(),
             author: null,
           })),
+          dataRefs: [],
         });
       },
     };
@@ -898,6 +998,8 @@ describe("restricted sharing permissions", () => {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface,
       repo,
@@ -917,6 +1019,7 @@ describe("restricted sharing permissions", () => {
     });
     expect(saved.viewers).toEqual(["alice@example.com"]);
     const viewer = createShareViewerService({
+      agentResource: async () => null,
       repo,
       artifacts: stubArtifacts({}),
     });
@@ -1128,6 +1231,8 @@ describe("library service — interactive is settled at create", () => {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface: "ui",
       repo: {
@@ -1209,7 +1314,7 @@ describe("library service — interactive is settled at create", () => {
   });
 });
 
-describe("library service — an interactive artifact is never public", () => {
+describe("library service — only the owner makes an interactive artifact public", () => {
   async function serviceOver(
     rows: ArtifactRow[],
     surface: import("../../modules/artifact-library/services/artifact-library-service.js").ArtifactSurface = "ui",
@@ -1218,6 +1323,8 @@ describe("library service — an interactive artifact is never public", () => {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       surface,
       repo,
@@ -1227,15 +1334,44 @@ describe("library service — an interactive artifact is never public", () => {
     });
   }
 
+  /**
+   * TEST_SCENARIO: The owner makes an interactive page public in the Share
+   * dialog. The public link then serves a snapshot of the page, so the
+   * share takes one at once and the link never shows stale content.
+   */
   it.each(["private", "restricted"] as const)(
-    "refuses the public transition from %s and leaves the visibility as it was",
+    "lets the owner make it public from %s and takes a snapshot",
     async (visibility) => {
       const rows = [artifactRow({ interactive: true, visibility })];
-      const service = await serviceOver(rows);
+      const snapshotNow = vi.fn(() => Promise.resolve(null));
+      const { createArtifactLibraryService } =
+        await import("../../modules/artifact-library/services/artifact-library-service.js");
+      const service = createArtifactLibraryService({
+        pageData: { ...pageDataStub(), snapshotNow },
+        scanPage: scanPageScripts,
+        ...idleAgentApiDeps(),
+        surface: "ui",
+        repo: fakeRepo(rows),
+        owner: "o1",
+        shareBaseUrl: "http://share.localhost",
+        artifacts: stubArtifacts(),
+      });
       await expect(
         service.setSharing("a1", { visibility: "public" }),
-      ).rejects.toThrow(/cannot be public/);
-      expect(rows[0]!.visibility).toBe(visibility);
+      ).resolves.toMatchObject({ visibility: "public" });
+      expect(snapshotNow).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["mcp", "cli"] as const)(
+    "keeps %s from making it public",
+    async (surface) => {
+      const rows = [artifactRow({ interactive: true, visibility: "private" })];
+      const service = await serviceOver(rows, surface);
+      await expect(
+        service.setSharing("a1", { visibility: "public" }),
+      ).rejects.toThrow(/in the app's Share dialog/);
+      expect(rows[0]!.visibility).toBe("private");
     },
   );
 

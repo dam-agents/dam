@@ -4,7 +4,11 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 // UNIT_BOUNDARY_DESCRIPTION: how this runner writes a file another process will be judged by — a machine's spec, its published port, the CA a guest must trust, the entrypoint it execs. Three things `fs::write` does not do. The file is replaced whole: the body goes to a new file beside it, which is renamed over the old one, so a runner killed mid-write leaves the old file or the new one and never a truncated one — a spec cut short reads back as no spec, and the next start would boot the machine from an image and size it never had. It reports a write that failed late, which `fs::write` never does: it drops the handle, and a dropped handle discards whatever the close would have said. `sync_all` is what reports it here rather than the close, because Rust's close returns nothing to check, and the directory is synced after the rename, so the new name is on the disk too. And it states the mode rather than taking the process umask, so the file lands the same way whatever umask the runner was started with.
-pub fn write(path: &Path, body: &[u8], mode: u32) -> io::Result<()> {
+pub fn write_with(
+    path: &Path,
+    mode: u32,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,
         _ => Path::new("."),
@@ -12,13 +16,13 @@ pub fn write(path: &Path, body: &[u8], mode: u32) -> io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a file needs a name"))?;
-    let staged = unique_sibling(dir, &name.to_string_lossy(), mode)?;
+    let (staged, mut file) = unique_sibling(dir, &name.to_string_lossy(), mode)?;
     let written = (|| {
-        let mut file = fs::OpenOptions::new().write(true).open(&staged)?;
-        file.write_all(body)?;
+        write(&mut file)?;
         // UNIT_BOUNDARY_DESCRIPTION: the mode given to the open is masked by the umask, so it is set on the open file as well as asked for.
         file.set_permissions(fs::Permissions::from_mode(mode))?;
         file.sync_all()?;
+        drop(file);
         fs::rename(&staged, path)
     })();
     if written.is_err() {
@@ -28,8 +32,12 @@ pub fn write(path: &Path, body: &[u8], mode: u32) -> io::Result<()> {
     fs::File::open(dir)?.sync_all()
 }
 
+pub fn write(path: &Path, body: &[u8], mode: u32) -> io::Result<()> {
+    write_with(path, mode, |file| file.write_all(body))
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: a new, empty file beside `name` that nothing else has, dot-prefixed so nothing that lists the directory takes it for the file it will replace.
-fn unique_sibling(dir: &Path, name: &str, mode: u32) -> io::Result<PathBuf> {
+fn unique_sibling(dir: &Path, name: &str, mode: u32) -> io::Result<(PathBuf, fs::File)> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     for _ in 0..100 {
@@ -44,7 +52,7 @@ fn unique_sibling(dir: &Path, name: &str, mode: u32) -> io::Result<PathBuf> {
             .mode(mode)
             .open(&path)
         {
-            Ok(_) => return Ok(path),
+            Ok(file) => return Ok((path, file)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }
@@ -86,6 +94,38 @@ pub fn create_unique_dir(parent: &Path, prefix: &str, mode: u32) -> io::Result<P
         io::ErrorKind::AlreadyExists,
         format!("no free {prefix} directory in {}", parent.display()),
     ))
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: reads a regular file without blocking on a fifo, returning nothing when the path is absent and an error when it is not a regular file or cannot be read.
+pub fn read_regular(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let mut file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
+    let mut encoded = Vec::new();
+    file.read_to_end(&mut encoded)?;
+    Ok(Some(encoded))
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether two paths identify the same existing directory by device and inode, regardless of symlinks or bind mounts.
+pub fn same_dir(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.is_dir() && b.is_dir() && a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -167,6 +207,88 @@ mod tests {
             fs::metadata(&nested).unwrap().permissions().mode() & 0o777,
             0o777,
             "the mode was masked at creation, which umask 022 turns into 0755"
+        );
+    }
+
+    // TEST_SCENARIO: one directory reached through a bind mount is the same directory, which is how the runner proves a machine boots its cache entry behind another mount by device and inode rather than by the path in front of it. A unit test cannot mount, so this test runs itself again inside `unshare` and skips on a host that allows no user and mount namespace. The inner run also holds that the mount point is no symlink and that an unrelated directory is a different one, so the check cannot pass on two plain paths.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_directory_reached_through_a_bind_mount_is_the_same_directory() {
+        const NAME: &str =
+            "files::tests::a_directory_reached_through_a_bind_mount_is_the_same_directory";
+        const INNER: &str = "VM_RUNNER_BIND_MOUNT_INNER";
+        const SOURCE: &str = "VM_RUNNER_BIND_MOUNT_SOURCE";
+        const TARGET: &str = "VM_RUNNER_BIND_MOUNT_TARGET";
+        const CHECKED: &str = "bind mount checked";
+        if std::env::var_os(INNER).is_some() {
+            let named = |name: &str| {
+                PathBuf::from(
+                    std::env::var_os(name).expect("the inner run is told both directories"),
+                )
+            };
+            let (source, target) = (named(SOURCE), named(TARGET));
+            assert!(
+                same_dir(&source, &target),
+                "{source:?} and {target:?} are no one directory through the bind mount"
+            );
+            assert!(
+                !fs::symlink_metadata(&target)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "{target:?} is a symlink, so the mount proved nothing"
+            );
+            let unrelated = TempDir::new("bind-unrelated");
+            assert!(
+                !same_dir(&source, unrelated.path()),
+                "{source:?} is taken for a directory beside it"
+            );
+            println!("{CHECKED}");
+            return;
+        }
+        let source = TempDir::new("bind-source");
+        let target = TempDir::new("bind-target");
+        fs::write(source.path().join("kept"), b"kept").unwrap();
+        match std::process::Command::new("unshare")
+            .args(["--user", "--map-root-user", "--mount", "true"])
+            .output()
+        {
+            Ok(probe) if !probe.status.success() => {
+                eprintln!(
+                    "skipping {NAME}: this host allows no user and mount namespace to bind mount in: {}",
+                    String::from_utf8_lossy(&probe.stderr).trim()
+                );
+                return;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("skipping {NAME}: no unshare to bind mount with: {e}");
+                return;
+            }
+        }
+        let mounted = std::process::Command::new("unshare")
+            .args(["--user", "--map-root-user", "--mount", "sh", "-c"])
+            .arg(format!(
+                "export {SOURCE}=\"$1\" {TARGET}=\"$2\"; mount --bind \"$1\" \"$2\" && exec \"$0\" --exact {NAME} --nocapture"
+            ))
+            .arg(std::env::current_exe().unwrap())
+            .arg(source.path())
+            .arg(target.path())
+            .env(INNER, "1")
+            .output()
+            .unwrap();
+        let shown = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&mounted.stdout),
+            String::from_utf8_lossy(&mounted.stderr)
+        );
+        assert!(
+            mounted.status.success(),
+            "{NAME} failed in a mount namespace of its own: {shown}"
+        );
+        assert!(
+            shown.contains("1 passed") && shown.contains(CHECKED),
+            "the inner run did not run exactly {NAME} through its checks: {shown}"
         );
     }
 

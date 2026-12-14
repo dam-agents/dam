@@ -1,3 +1,5 @@
+import { and, eq, isNotNull, ne, type Db } from "db";
+import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { emit, EventType } from "../events.js";
 
 export interface AgentArtifactsSweeper {
@@ -8,6 +10,32 @@ export interface AgentCleanupSource {
   name: string;
   listAgentIds: () => Promise<string[]>;
   cleanup: (agentId: string) => Promise<void>;
+}
+
+export function tableAgentCleanup(
+  db: Db,
+  name: string,
+  table: PgTable,
+  agentIdCol: AnyPgColumn,
+  opts?: { skipEmpty?: boolean },
+): AgentCleanupSource {
+  return {
+    name,
+    async listAgentIds() {
+      const rows = await db
+        .selectDistinct({ agentId: agentIdCol })
+        .from(table)
+        .where(
+          opts?.skipEmpty
+            ? and(isNotNull(agentIdCol), ne(agentIdCol, ""))
+            : isNotNull(agentIdCol),
+        );
+      return rows.map((row) => String(row.agentId));
+    },
+    async cleanup(agentId) {
+      await db.delete(table).where(eq(agentIdCol, agentId));
+    },
+  };
 }
 
 export interface CreateAgentArtifactsSweeperDeps {

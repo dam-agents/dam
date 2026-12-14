@@ -111,7 +111,6 @@ export const steerRequestParamsSchema = z.object({
     }),
   }),
 });
-export type SteerRequestParams = z.infer<typeof steerRequestParamsSchema>;
 
 export const sessionSteeringSchema = z.enum(["native", "interrupt"]);
 export type SessionSteering = z.infer<typeof sessionSteeringSchema>;
@@ -173,8 +172,24 @@ export function buildPlatformTurnEndedNotification(
   });
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: where a logged line sits in its Session's Replay Log: the file's epoch and the line's byte position in it, one numbering for the runtime's memory and the file. A client keeps the address of the last whole line it holds and loads again with it as `since`, to get only what follows. A streaming reply's chunks carry none until the reply is one line. */
+export const platformLineAddressSchema = z.object({
+  epoch: z.string().min(1),
+  position: z.number().int().nonnegative(),
+});
+export type PlatformLineAddress = z.infer<typeof platformLineAddressSchema>;
+
+export const platformCatchUpMetaSchema = z.object({
+  address: platformLineAddressSchema.optional(),
+  epochChanged: z.boolean().optional(),
+  gap: z.boolean().optional(),
+});
+export type PlatformCatchUpMeta = z.infer<typeof platformCatchUpMetaSchema>;
+
 export const platformFrameMetaSchema = z.object({
   at: z.string().datetime({ offset: true }).optional(),
+  address: platformLineAddressSchema.optional(),
+  ownEcho: z.boolean().optional(),
   replayFor: z.string().min(1).optional(),
   telemetryPromptId: z.string().min(1).optional(),
   model: z.string().min(1).optional(),
@@ -251,8 +266,9 @@ export const platformUndeliveredMetaSchema = z.array(
 );
 export const platformSupersededMetaSchema = z.array(z.string());
 
-export const CONTINUED_FROM_TEXT_MAX = 1024 * 1024;
-export const CONTINUED_FROM_LABEL_MAX = 200;
+const CONTINUED_FROM_TEXT_MAX = 1024 * 1024;
+const CONTINUED_FROM_LABEL_MAX = 200;
+// UNIT_BOUNDARY_DESCRIPTION: a stored shape, read only: the copy of a finished Invocation's prompt and result that a chat continuing it started from, as an Agent's home may still hold it from before Invocations were removed. Nothing sends or writes one.
 export const platformContinuedFromSchema = z.object({
   invocationId: z.string().min(1),
   label: z.string().min(1).max(CONTINUED_FROM_LABEL_MAX),
@@ -435,6 +451,8 @@ export function buildPlatformSenderRecordedNotification(
 export const platformTurnStartedParamsSchema = z.object({
   sessionId: z.string(),
   sender: senderSchema.optional(),
+  promptId: z.string().optional(),
+  turnId: z.string().optional(),
 });
 export type PlatformTurnStartedParams = z.infer<
   typeof platformTurnStartedParamsSchema
@@ -554,11 +572,57 @@ export const queuedPromptSchema = z.object({
   queuedAt: z.string(),
   editable: z.boolean(),
   starting: z.boolean().optional(),
+  steering: z.boolean().optional(),
   sender: senderSchema.optional(),
 });
 export type QueuedPrompt = z.infer<typeof queuedPromptSchema>;
 
 export const platformQueueMetaSchema = z.array(queuedPromptSchema);
+
+/* UNIT_BOUNDARY_DESCRIPTION: a prompt's queue record in the Session's Replay Log. The controller writes one when it accepts a prompt, with the prompt itself, and one more for each later change of a waiting prompt; a prompt's state is its last record, and its started or steered user message, written where it entered the conversation, ends the wait. After a restart the queue is rebuilt from these records. */
+export const platformQueueRecordStateSchema = z.enum([
+  "queued",
+  "edited",
+  "removed",
+  "undelivered",
+]);
+export type PlatformQueueRecordState = z.infer<
+  typeof platformQueueRecordStateSchema
+>;
+
+export const platformQueueRecordParamsSchema = z.object({
+  sessionId: z.string().min(1),
+  promptId: z.string().min(1),
+  state: platformQueueRecordStateSchema,
+  at: z.string(),
+  prompt: z.array(z.unknown()).optional(),
+  editable: z.boolean().optional(),
+  steerable: z.boolean().optional(),
+  unattended: z.boolean().optional(),
+  sender: senderSchema.optional(),
+});
+export type PlatformQueueRecordParams = z.infer<
+  typeof platformQueueRecordParamsSchema
+>;
+
+const platformQueueRecordNotificationSchema = z.object({
+  jsonrpc: z.literal("2.0"),
+  method: z.literal("platform/queueRecord"),
+  params: platformQueueRecordParamsSchema,
+});
+type PlatformQueueRecordNotification = z.infer<
+  typeof platformQueueRecordNotificationSchema
+>;
+
+export function buildPlatformQueueRecordNotification(
+  params: PlatformQueueRecordParams,
+): PlatformQueueRecordNotification {
+  return platformQueueRecordNotificationSchema.parse({
+    jsonrpc: "2.0",
+    method: "platform/queueRecord",
+    params,
+  });
+}
 
 export const platformQueueChangedParamsSchema = z.object({
   sessionId: z.string().min(1),
@@ -626,17 +690,11 @@ export const platformRemoveQueuedParamsSchema = z.object({
   sessionId: z.string().min(1),
   promptId: z.string().min(1),
 });
-export type PlatformRemoveQueuedParams = z.infer<
-  typeof platformRemoveQueuedParamsSchema
->;
 
 export const platformSteerQueuedParamsSchema = z.object({
   sessionId: z.string().min(1),
   promptId: z.string().min(1),
 });
-export type PlatformSteerQueuedParams = z.infer<
-  typeof platformSteerQueuedParamsSchema
->;
 
 export const platformRewriteFromParamsSchema = z
   .object({

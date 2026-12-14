@@ -77,7 +77,8 @@ function harness(categories: Record<string, SessionCategory> = {}) {
       sent.push(notice);
       return { sent: 1 };
     },
-    agentName: async () => "Theodore",
+    agentName: async (agentId) =>
+      agentId === "agent-1" ? "Theodore" : `name of ${agentId}`,
     connectionNames: async () => new Map([["conn-1", "LiteLLM"]]),
     sessionCategories: async () => new Map(Object.entries(categories)),
     uiBaseUrl: "https://dam.example",
@@ -94,7 +95,7 @@ describe("spend stop level", () => {
       6 * DOLLAR,
     );
     const owner = readLimit(limit("owner", { kind: "owner" }), 6 * DOLLAR);
-    const stop = stopOf(null, [agent, owner]);
+    const stop = stopOf(null, [agent, owner], "agent-1");
     expect(stop?.level).toMatchObject({ kind: "limit", limitId: "owner" });
     expect(stop?.near.map((n) => n.level)).toEqual([
       expect.objectContaining({ limitId: "agent" }),
@@ -119,7 +120,7 @@ describe("spend stop level", () => {
       { amountMicros: 10 * DOLLAR, source: "operator" },
       9 * DOLLAR,
     );
-    const stop = stopOf(ceiling, [connection, agent]);
+    const stop = stopOf(ceiling, [connection, agent], "agent-1");
     expect(stop?.level).toMatchObject({ kind: "limit", limitId: "conn" });
     expect(stop?.near.map((n) => n.level.kind)).toEqual(["ceiling"]);
   });
@@ -131,14 +132,67 @@ describe("spend stop level", () => {
       { amountMicros: 10 * DOLLAR, source: "operator" },
       12 * DOLLAR,
     );
-    expect(stopOf(ceiling, [owner])?.level).toEqual({
+    expect(stopOf(ceiling, [owner], "agent-1")?.level).toEqual({
       kind: "ceiling",
       amountMicros: 10 * DOLLAR,
     });
   });
+
+  // TEST_SCENARIO: a sub-agent's call is counted by its own agent limit and by the agent limit of the parent that pays for it, and both are reached. The parent's counts the calls of all its sub-agents, so the stop is about it whichever order the limits come in, and the sub-agent's shows as near.
+  it("puts the parent's limit above its sub-agent's own of the same kind", () => {
+    const parents = readLimit(
+      limit("parent", { kind: "agent", agentId: "agent-1" }),
+      6 * DOLLAR,
+    );
+    const subAgents = readLimit(
+      limit("sub", { kind: "agent", agentId: "sub-1" }),
+      6 * DOLLAR,
+    );
+    for (const limits of [
+      [parents, subAgents],
+      [subAgents, parents],
+    ]) {
+      const stop = stopOf(null, limits, "agent-1");
+      expect(stop?.level).toMatchObject({ limitId: "parent" });
+      expect(stop?.near.map((near) => near.level)).toMatchObject([
+        { limitId: "sub" },
+      ]);
+    }
+  });
 });
 
 describe("spend stop messages", () => {
+  // TEST_SCENARIO: the parent pays for a sub-agent's work, and the sub-agent's own limit stops it while the parent's is close. The message names the sub-agent as stopped and links to its Usage section, where that limit is set; the close limit carries the parent's name.
+  it("names the sub-agent whose own limit is reached, not its parent", async () => {
+    const { service, sent } = harness();
+    await service.handle({
+      ...stopped({
+        kind: "limit",
+        limitId: "sub",
+        scope: { kind: "agent", agentId: "sub-1" },
+        unit: "usd",
+        amountMicros: 2 * DOLLAR,
+        extensions: 0,
+      }),
+      near: [
+        {
+          level: limitLevel("parent"),
+          spentMicros: 4 * DOLLAR,
+          effectiveMicros: 5 * DOLLAR,
+        },
+      ],
+    });
+    expect(sent[0]?.slack).toContain(
+      "*name of sub-1 stopped: its spend limit is reached*",
+    );
+    expect(sent[0]?.slack).toContain(
+      "<https://dam.example/sandboxes/sub-1/usage|Change the limit>",
+    );
+    expect(sent[0]?.slack).toContain(
+      "_Also close: Theodore's spend limit at 80%._",
+    );
+  });
+
   // TEST_SCENARIO: a 15-minute schedule is held three times by the same limit at the same level; the owner gets one message.
   it("sends once per level", async () => {
     const { service, sent } = harness();

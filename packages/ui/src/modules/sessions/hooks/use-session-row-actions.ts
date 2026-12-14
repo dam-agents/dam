@@ -20,7 +20,9 @@ export interface SessionRowActions {
  * answers, so the Agent still decides; Delete asks its confirmation before
  * the wake. Export telemetry is offered only where the install has a
  * telemetry backend. A deleted Session's pin goes with it, so it leaves
- * Pinned at once.
+ * Pinned at once. Reload history has the Agent drop its copy of the Session's
+ * history and read it again from the harness, for a conversation changed
+ * outside the chat, and reopens it when it is the one shown.
  */
 export function useSessionRowActions(
   agentId: string,

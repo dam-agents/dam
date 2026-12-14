@@ -15,7 +15,7 @@ DAM runs the user's AI agents in isolated sandboxes on a server.
 The `dam` CLI on this machine is how you drive it: everything the DAM web app does has a `dam` command.
 You act as the user, with the user's own rights, so treat every command as if the user typed it.
 
-This page describes `dam` CLI 0.3.3.
+This page describes `dam` CLI 0.3.7.
 Before you rely on it, compare that with the CLI you have: see [Match this skill to the CLI](#match-this-skill-to-the-cli).
 
 ## Hard rules
@@ -49,13 +49,15 @@ Before you rely on it, compare that with the CLI you have: see [Match this skill
 
 When you are a DAM agent yourself, and `DAM_SERVER` and `DAM_TOKEN` are set in your environment, the CLI is already set up: skip [Set up](#set-up).
 `dam` is on your PATH, built from the same commit as the server, and this skill came with it, so it matches the CLI.
-`DAM_TOKEN` is a placeholder that your machine's network gateway swaps for the user's real credential on the way out: it works, and it is not a secret you can see.
+`DAM_TOKEN` is a placeholder that your machine's network gateway swaps for a real credential on the way out: it works, and it is not a secret you can see.
 Never run `dam auth login` there.
 
-Every command acts as the user who owns you, yourself included: `dam run`, `dam session show --follow` and `dam ssh connect` work from inside an agent as they do from the user's machine.
+By default that credential is a key of your own: as yourself you act on yourself and on your [sub-agents](#sub-agents), and the platform refuses a command about anything else.
+When a command is refused, tell the user what you could not do; never look for another credential.
+When the user who owns you has let you act as them, every command acts as that user, yourself included: `dam run`, `dam session show --follow` and `dam file get` work from inside an agent as they do from the user's machine.
 To prompt yourself or another of the user's agents, use `dam run <agent> -p "<prompt>" --json`; a sleeping agent wakes for it.
-To run a command on another agent, use `dam ssh connect <agent> -- <command>`.
-You have no terminal, so `dam chat` and an interactive `dam ssh connect` shell are not for you ([Without a terminal](#without-a-terminal)).
+To read or write a file in another agent's home directory, use `dam file get` and `dam file put`.
+You have no terminal, so `dam chat` is not for you ([Without a terminal](#without-a-terminal)).
 
 If the user's instructions say you are the personal assistant this DAM install gave them, also read [the personal assistant's guide](references/personal-assistant.md) before you start on a task they pick or ask for.
 
@@ -166,7 +168,7 @@ If the page warns that the secret will go to a host the template does not use, t
 
 A command can't open the page for some secrets; then print the command for the user to run **in a terminal of their own** — not through you, and not with an in-chat shell such as a `!` prefix, which shows the output to you and has no hidden prompt — wait for them to say it is done, and check the result yourself, for example with `dam connection list --json`:
 
-- **The user prefers a terminal**, or the server is older than the page (the CLI says `this server has no secret-entry page`): the command with `--prompt` asks at a hidden prompt.
+- **The user prefers a terminal**: the command with `--prompt` asks at a hidden prompt.
 - **An optional secret** (the client secret of the user's own OAuth app) is not asked for: tell the user which flag to add, and let them type it.
 - **A new DAM API key** (`dam auth token create`) is printed once on stderr to whoever runs the command, so the user runs it.
 
@@ -188,11 +190,11 @@ Your shell has no terminal attached, and the CLI behaves accordingly:
 
 - These commands need `--yes`, because the CLI would otherwise ask at a prompt you cannot answer:
   `dam agent delete`, `dam connection disconnect`, `dam schedule delete`, `dam import`, `dam skill source remove` and `dam satellite rm`;
-  `dam network create`, `dam network update` and `dam network revoke` when the change restarts the agent's network gateway, and `dam network apply-preset --preset all`.
+  `dam network create`, `dam network update`, `dam network revoke` and `dam network copy` when the change restarts the agent's network gateway, and `dam network apply-preset --preset all`.
   The deletes and disconnects among them also wait for the answer hard rule 3 makes you ask; the rest run when the user asks.
   `dam terms accept` needs `--yes` too, and only after the user accepts (hard rule 4).
-- `dam chat <agent>` attaches to the agent's interactive session, `dam ssh connect <agent>` without a command opens a shell, and `dam agent create-interactive` walks through a form; they need a terminal, so offer the command to the user instead.
-  `dam run` and `dam ssh connect <agent> -- <command>` are the ways in that need none.
+- `dam chat <agent>` opens a chat with the agent in the user's own terminal; it needs one, so offer the command to the user instead.
+  `dam run` is the way in that needs none.
 - A prompt the CLI would show a person becomes an error that names the flag to pass.
 
 ## Common tasks
@@ -232,6 +234,74 @@ dam agent create my-agent --wait --json
   If `dam connection list --providers` lists none, the user connects one first ([Secrets](#secrets)); `dam connection templates --providers` lists the kinds there are.
   To change the providers or the default model later, see [Models and harnesses](#models-and-harnesses).
 - `--wait` returns once the agent is running, and stops early on an error or when there is no room to start it.
+
+### Sub-agents
+
+A sub-agent is an agent made under another one, its parent, to hand work to.
+An agent makes one only while its owner has turned on its `create-sub-agents` switch ("Create and delete sub-agents", see [Connections](#connections)), which a new agent does not have; no Settings switch or feature turns it on, so when the create is refused, ask your owner for that switch.
+
+```sh
+dam agent create tester --parent builder --description "Runs the tests" --wait
+dam agent list
+dam agent update tester --name checker
+dam agent delete tester --yes
+```
+
+- `--parent <agent>` names the parent, by name or id.
+  When you are a DAM agent, you make sub-agents only under yourself: pass `--parent "$PLATFORM_AGENT_ID"`.
+- With `--parent`, the create takes `--description`, the avatar flags, `--harness`, `--model`, `--wait`, `--timeout` and `--json`, and refuses every other flag.
+  The sub-agent runs on its parent's template.
+  It starts with one model provider its parent holds, and with DAM's own connection when its parent holds it.
+  It holds no other connection of its parent's and no network rule; its parent grants it connections and network rules the parent holds, and only the user grants it anything else.
+- Sub-agents are one level deep: a sub-agent makes none.
+  An agent holds at most ten, unless the operator changed the limit; the refusal says so.
+- `dam agent list` shows a PARENT column when one of the agents listed is a sub-agent.
+  An agent lists itself and its own sub-agents.
+- A parent, its owner and its editors rename and delete a sub-agent.
+  An agent never renames or deletes itself, its parent or another sub-agent of its parent.
+- Deleting an agent deletes its sub-agents: name them when you ask the user whether to go ahead (hard rule 3).
+- A sub-agent's model calls count toward its parent's spend limits, whatever limit the sub-agent has.
+  A parent sets a daily limit on its sub-agent, no higher than its own: `dam spend limit set tester --usd 2`, and `dam spend limit clear tester` removes it.
+  The platform refuses a limit on any other agent, a higher one, and any limit while the sub-agent holds a model provider its parent does not; the user, signed in, sets those.
+  Only the user continues past a limit.
+- A parent grants its sub-agent a connection the parent holds itself: `dam connection grant tester --connection github`.
+  The sub-agent gets it as the parent holds it, with the same scope and tool access, and a credential of its own.
+  The platform refuses a connection the parent does not hold; only the user, signed in, grants a sub-agent that.
+  `dam connection revoke tester --connection github` takes a connection from the sub-agent, whoever gave it, a model provider too.
+  With an agent's key, a name is read among the connections the parent holds, which `dam connection list <agent>` shows.
+- A parent copies its own network rules for one host to its sub-agent, the denies with the allows: `dam network copy tester --host api.example.com`.
+  The platform refuses a host the parent has no rule for, a wildcard host, and a copy that would lift a deny the sub-agent holds or change one of its rules.
+  A parent writes no network rule in its own words, on a sub-agent or on itself; `dam network revoke <rule-id>` removes an allow rule from its sub-agent, never a deny and never the platform's own rule.
+- Show the user a sub-agent: paste the line the CLI printed for it, unchanged, into your reply.
+  `dam agent create --parent` ends with `[<name>](platform://agent?id=<agent-id>)`, and `dam run` ends stderr with `[<name>](platform://agent?id=<agent-id>&session=<session-id>)`.
+  The chat shows that line as the agent's card, with its name, avatar and state, and a click opens its chat, on that session when the link names one.
+  Never write the link yourself or change it; `--json` prints none.
+- A parent drives its sub-agent's work as its own: `dam run tester -p "Run the tests"` hands it a prompt and prints its answer, `dam session list tester` and `dam session show tester <session-id>` read what it answered anyone, `dam file get` and `dam file put` read and write its files, and `dam agent sleep`, `wake` and `restart` stop and start it.
+  A sub-agent starts on its parent's tool approval, copied when it was made, as every session that picks none does.
+- When you are a DAM agent, you enter a sub-agent's machine with `ssh sub-<agent-id>`; `scp` and port forwards work the same way.
+  Each connection opens on a one-time ticket the platform gives your own key, which the SSH helper asks for with `dam agent link-ticket`: you never run it yourself.
+  The platform refuses a ticket into any machine that is not your sub-agent's or your App's.
+- An App you make is your sub-agent too, and counts toward the same limit: see [Apps](#apps).
+- Only a person disables and enables an agent: as an agent, `dam agent enable` on a sub-agent is refused.
+
+### Apps
+
+An App is a sandbox an agent makes to run software, such as a pull request's build, for people and other agents to open at an address of its own.
+The owner turns Apps on in the web app's Settings, and turns on the agent's `apps` switch ("Manage its Apps", see [Connections](#connections)), which a new agent does not have; until both are on `dam app create` is refused.
+
+- `dam app create pr-42 --endpoint app:3000:/healthz --start 'docker compose up -d'` makes one: each `--endpoint` is `name:port`, with the path that answers once it is ready, and gets its own address.
+  `--expires 48h`, `7d`, a date or `never` sets when it is deleted, a week by default; `--idle-timeout 4h` or `never` how long it may sit idle before it sleeps.
+  It prints the App's id, its addresses and `ssh app-<name>`.
+- Inside a DAM agent the Apps are your own; elsewhere name the agent with `--agent <agent>`.
+- `dam app list` shows your Apps and the ones other agents' owners shared with you; you see how many people may open each, never who.
+  Only people decide that, in the web app.
+- `dam app update pr-42 --expires never` publishes it; `--idle-timeout`, and `--ready app=/healthz` or `app=` to drop the path, change the rest.
+  The owner changes them too, and the last change wins.
+- `dam app wake pr-42` wakes it, and `dam app delete pr-42` deletes it with its disk.
+- Enter it with `ssh app-<name>`, which wakes it first; `scp`, port forwards and `docker save IMAGE | ssh app-<name> k3s ctr images import -` work.
+- It starts with no connections and no network rules, so it reaches no host at first.
+  Copy your rules for a host to it with `dam network copy <app-id> --host api.example.com`, and grant it a connection of yours with `dam connection grant <app-id> --connection github`.
+  Its network approvals are its own, named after it; only the user gives it more than you hold.
 
 ### Starter kits
 
@@ -291,7 +361,7 @@ dam kit apply my-agent research --connection github --json
 dam run my-agent -p "Summarise the open pull requests"
 ```
 
-The answer streams to stdout, and stderr ends with the reason the turn stopped and the session id, as `session: <id>`.
+The answer streams to stdout, and stderr ends with the reason the turn stopped, the session id, as `session: <id>`, and the agent's link for your reply (see [Sub-agents](#sub-agents)).
 For a long prompt, use `--prompt-file <path>` (`-` reads stdin).
 To continue the same conversation, pass that id as `--session <id>`.
 `--json` prints one object on stdout at the end instead of streaming: `{ status, sessionId, stopReason, text }`.
@@ -316,11 +386,13 @@ To choose for one run, pass `--harness`, `--model` or `--setting`; see [Models a
 dam session list my-agent
 dam session show my-agent <session-id>
 dam session show my-agent <session-id> --follow
+dam session current
 ```
 
 `dam session list` finds the session; `--json` marks the one whose turn runs with `running: true`.
 `dam session show` prints when the running turn started and how long it has been going, then the session's messages and tool calls, newest last: each tool call with its tool, a summary of its command or input, its status and its duration.
 It works for every session: one a person drives, one from Slack or Telegram, or one a schedule started.
+`dam session current`, run inside an agent's session, prints that session's id, from the variable its harness sets; `--json` also names the variable.
 `--json` prints one object, `{ session, turn: { running, turnStartedAt, turnElapsedMs }, steps }`.
 `--follow` keeps printing new steps and the end of the turn until you stop it (Ctrl+C); with `--json`, one object per line.
 A long tool call is often the reason a turn is slow: look at its duration, or at the one still `in_progress`.
@@ -362,13 +434,11 @@ When a run fails because the agent has no model provider that serves it, run `da
 dam agent avatars
 dam agent update my-agent --name "Release helper"
 dam agent update my-agent --avatar compass
-dam agent update my-agent --avatar-file ./logo.png
 dam agent update my-agent --avatar-default
 ```
 
 - `dam agent avatars` lists the built-in characters and which ones the user unlocked; a character unlocks when the user finishes a Getting Started task in the web app.
-  `--avatar` takes an unlocked character, or one emoji.
-- An emoji (`--avatar 🦊`) and an image (`--avatar-file`, a JPG or PNG of at most 2 MB) need custom avatars, which `dam agent avatars` shows as on or off; the user turns them on under Features in the web app's settings.
+  `--avatar` takes an unlocked character; the built-in characters are the only avatars there are.
 - `--avatar-default` goes back to the character picked from the user and the agent's name.
 - `dam agent create` takes the same avatar flags, and `dam agent get` shows the avatar.
 
@@ -399,6 +469,7 @@ Without flags, `dam artifact share` only shows who can open the artifact: its le
 A restricted artifact stays restricted: only the user makes it private or public, in the web app's Share dialog.
 Sharing sends the user's work to new people, so add only the people the user names, and say who you added.
 An interactive page's viewers can send its agent prompts, so the user adds them in the web app's Share dialog; the command can only remove them.
+Only the user makes an interactive page public, also in the Share dialog: anyone with the link then gets a snapshot of the page, never the live page.
 Inside a DAM agent, `DAM_TOKEN` reaches the server as an API key, so there this command cannot add or remove viewers.
 Use the `set_artifact_sharing` tool instead, which changes viewers under the same rules.
 
@@ -406,8 +477,15 @@ Use the `set_artifact_sharing` tool instead, which changes viewers under the sam
 
 ```sh
 dam agent restart my-agent --wait
+dam agent sleep my-agent
+dam agent wake my-agent
+dam agent disable my-agent
+dam agent enable my-agent
 dam agent delete my-agent --yes
 ```
+
+`dam agent sleep` puts the agent to sleep until its next use wakes it, and `dam agent wake` wakes it now; neither enables a disabled agent.
+`dam agent disable` stops the agent and keeps everything from starting it — chat, channels, schedules — until `dam agent enable`; nothing is deleted, so it is the quick way to take an agent out of service.
 
 `dam agent delete` deletes the agent with everything in it, so say what will be lost and ask whether to go ahead; pass `--yes` only after the user says yes (hard rule 3).
 
@@ -443,26 +521,35 @@ Creating one, rotating its credential, and removing it are `dam connection conne
 `dam connection disconnect` can't be undone: ask first, and pass `--yes` only after the user says yes (hard rule 3).
 Without `--yes` it names the agents that would lose the connection.
 
-A GitHub sign-in (`github`, `github-enterprise`) or a GitHub App installation (`github-app`, `github-enterprise-app`) holds the credential, and no agent is ever granted one.
-Agents are granted the connections made from it, each with its own scope: an account, repositories and permissions.
-`dam connection list` shows each sign-in or installation with the connections made from it underneath; in `--json` it has `"isParent": true`, and each connection made from it has a `parentId`.
-A sign-in and its first connection often share a name, and that name means the connection, except after `--from`: elsewhere, name the sign-in or installation by its id.
+A GitHub sign-in (`github`, `github-enterprise`) or a GitHub App installation (`github-app`, `github-enterprise-app`) holds the credential and is connected whole.
+What an agent reaches through it is the scope on that agent's grant: an account, repositories and permissions.
+`dam connection list` shows each sign-in or installation, with `"isParent": true` in `--json`, and `dam connection list <agent>` shows in SCOPE what that agent reaches through it (`grantScope` in `--json`, `null` for full access).
 
-A grant gives the agent everything the connection reaches, so choose what a GitHub connection reaches when you make it:
+Choose what an agent reaches when you give it the sign-in or installation:
 
 ```sh
-dam connection connect github --account acme --repositories api,web --permissions contents:read,pull_requests:write
-dam connection connect github-app --app-id 123456 --installation-id 987654 --repositories api
-dam connection connect --from github --account acme --repositories docs --name github-docs
+dam connection connect github
+dam connection connect github-app --app-id 123456 --installation-id 987654
 dam connection scope github --json
-dam connection scope github --repositories api
+dam connection scope github --agent my-agent --account acme --repositories api,web --permissions contents:read,pull_requests:write
+dam connection scope my-app --agent my-agent --repositories api
+dam connection scope github --agent my-agent --json
 ```
 
-Without a scope, `dam connection connect github` keeps the sign-in alone and shows what it reaches; then make its connection with `--from`.
-`dam connection connect --from <sign-in-id>` makes another connection next to those the sign-in or installation has, instead of replacing one.
-`--full-access` gives a connection everything its sign-in or installation reaches: every account, repository and permission.
-Pass it only when the user asks for that, and tell them what it reaches.
-`dam connection list` marks such a connection `FULL ACCESS`, and in `--json` its `scope` is `{ "restricted": false, "fullAccess": true }`.
+`dam connection connect github` connects the sign-in and shows what it reaches; no agent holds it yet.
+`dam connection scope <sign-in or installation> --agent <agent>` with the scope flags gives that agent the sign-in or installation with that scope in one step, or changes the scope of an agent that holds it; with no flags it shows what the agent reaches.
+`dam connection grant <agent> --connection <sign-in or installation>` gives the agent everything it reaches: every account, repository and permission.
+`--full-access` with `--agent` does the same for an agent that holds it with a scope.
+Setting a scope needs the user signed in: from inside a DAM agent it is refused, so print the command for the user to run.
+Giving any agent a Slack connection needs the user signed in too, whatever key you hold, with `dam connection grant`, `--connection` at a create or a kit apply alike.
+Print the command for the user to run, or link the agent's **Connections** page.
+Taking one back with `dam connection revoke` needs nobody signed in.
+Use either only when the user asks for that, and tell them what it reaches.
+`dam connection list <agent>` marks such a grant `FULL ACCESS`.
+When you are an agent and ask for a GitHub App installation for yourself, name what you need with `--repositories` and `--permissions` on `dam connection connect github-app`: your owner sees it on the page where they enter the key, and you are given the installation with that scope.
+An install may still list a connection that an earlier release made from a sign-in or installation, under it and with a `parentId`.
+The platform turns each one into a grant with the same scope, and nothing changes one any more.
+While one is there, a name it shares with its sign-in means that connection: name the sign-in or installation by its id.
 
 Each agent that holds an MCP connection has its own tool access to it, which the platform enforces for every harness, and a change for one agent never reaches another.
 Each tool has a rule: `allow` lets the call through, `ask` holds it until someone approves it, and `block` refuses it.
@@ -488,14 +575,19 @@ An agent granted the connection later gets the mode while tool access per agent 
 Pass `--mode allow-all`, `--write allow`, or `--tool <name>=allow` for a tool that writes, only when the user asks for it, and tell them that anyone who can talk to the agent can then post and change things as them.
 `needs-approval` is an experimental feature; the server refuses it while the feature is off for the user.
 
-`dam connection scope <connection>` with no flags changes nothing: it shows the current scope and, under `available`, the accounts, repositories and permissions you can choose from.
-A flag you leave out keeps that part of the scope.
-A connection made from a sign-in reaches one account, given with `--account`; when the app is installed on one account only, you can leave it out.
-A GitHub App is checked again with a token minted for the new scope: after a change with `--repositories` or `--permissions`, read the `check` in the `--json` output.
+`dam connection scope <sign-in or installation> --agent <agent>` with no flags changes nothing: it shows what that agent reaches, and `dam connection scope <sign-in or installation>` shows, under `available`, the accounts, repositories and permissions you can choose from.
+A flag you leave out keeps that part of the agent's scope.
+Through a sign-in an agent reaches one account, given with `--account`; when the app is installed on one account only, you can leave it out.
 
-`dam connection disconnect <sign-in-id>` removes the sign-in or installation and every connection made from it.
-Without `--yes` it names each of those connections and the agents that lose it: show the user that list before you pass `--yes`.
-`dam connection reauth <connection>` signs in again for the connection's sign-in, which renews every connection made from it.
+On the platform's own connection, `dam connection scope <connection> --agent <agent>` shows whether that agent acts as the user or as itself, and as itself which switches of its own key are on.
+`--switch-off <switch>` and `--switch-on <switch>` change the switches named and keep the rest, and `--all-switches-on` turns them all on; reading is always on, and a switch added later stays off until the user turns it on.
+A new agent has every switch but `create-sub-agents` and `apps`: making sub-agents and Apps is off until the user turns it on.
+An agent made before the switches keeps `create-sub-agents` only when it has a sub-agent, and `apps` only when it has an App.
+Only the user, signed in, changes them: when you are an agent refused a call for its scopes, ask your owner.
+
+`dam connection disconnect <sign-in-id>` removes the sign-in or installation, and takes it from every agent that holds it.
+Without `--yes` it names those agents: show the user that list before you pass `--yes`.
+`dam connection reauth <sign-in>` signs in again, which renews the token of every agent that holds it.
 An installation's private key is replaced with `dam connection update <installation-id>`.
 
 When a DAM agent's calls with a connection fail, for example GitHub answers `401 Bad credentials`, check the stored credential before you look elsewhere:
@@ -548,11 +640,20 @@ It works only where the deployment trusts the Slack workspace for email pairing 
 These manage the skills a DAM agent carries, not the skills you have.
 
 ```sh
-dam skill source list
-dam skill catalog <source>
+dam skill source list --agent my-agent
+dam skill catalog <source> --agent my-agent
 dam skill install my-agent --source <source> --name <skill>
+dam skill uninstall my-agent --source <source> --name <skill>
 dam skill list my-agent
+dam skill publish my-agent --name <skill> --source <source>
 ```
+
+`catalog` with `--agent` marks each skill installed, not installed or with an update, and reads a private source through that agent.
+`install` takes the source's latest commit; run it again to update a skill.
+`publish` opens a pull request that adds a standalone skill, one `dam skill list` shows under Standalone, to a GitHub source.
+When you are a DAM agent, you manage your own skills: name yourself with `"$PLATFORM_AGENT_ID"`.
+A skill you install lands on your disk and your harness reads it from your next session.
+To publish one you wrote, put its directory with its `SKILL.md` in your skill path first.
 
 ### Spend
 
@@ -564,7 +665,12 @@ dam spend daily --days 30
 dam spend limit set my-agent --usd 10
 dam metrics my-agent
 dam telemetry show my-agent --session <session-id>
+dam telemetry export my-agent --signal logs --since 24
 ```
+
+`dam metrics` splits an agent's spend by model, by sub-agent and by session, and lists its latest calls with what each cost.
+`dam telemetry export` writes an agent's records, or with `--signal spans` its trace spans, as JSON lines, oldest first.
+When you are a DAM agent, read your own spend, limits, records and spans this way: name yourself with `"$PLATFORM_AGENT_ID"`.
 
 ### Satellites
 
@@ -573,7 +679,7 @@ It exposes the user's machine, so start one only when the user asks for it.
 
 ## In the web app
 
-When the user asks where in the app to do something, answer with the page rather than a command, and name pages only as they are named here.
+When the user asks where in the web app to do something, answer with the page rather than a command, and name pages only as they are named here.
 
 - **Home**: their agents, the approvals waiting on them, **API spend** — **Today**, **This month**, which is the calendar month, and **Last month**, whose **Usage details** opens Settings › Usage — and the compute card showing the memory, storage and CPU their agents share, with each agent's share.
   The bell in the chat's top strip holds the outage alerts when a model provider fails their unattended work, and a banner across the top says when a provider is having problems.
@@ -581,11 +687,15 @@ When the user asks where in the app to do something, answer with the page rather
 - **Settings › Connections**: the credentials their agents work with, such as a GitHub sign-in, a token or an MCP server.
   **Settings › Providers**: the LLM providers they connected and the default for new agents.
   **Settings › Profiles**: a named harness, model and provider that several agents share.
+  **Settings › API keys**: the keys the user's tools use to act as them.
   **Settings › Usage**: spend over the dates they pick.
   **Settings › Schedules**: every schedule they have.
-- **Configure agent**, from an agent's row in the sidebar or in Home's list: **General**, which holds its name, avatar and description and the harness and model its sessions start on, then **People**, **Providers**, **Connections**, **Network access**, **Environment vars**, **Channels**, **Chat forms**, **Skills**, **Schedules**, **Usage**, and **Environments** where the install has them.
+- **Configure agent**, from an agent's row in the sidebar or in Home's list: **General**, which holds its name, avatar and description and the harness and model its sessions start on, then **People**, **Providers**, **Connections**, **Network access**, **Environment vars**, **Channels**, **Chat forms**, **Skills**, **Schedules**, **Usage**, and **Apps** where the install has them.
 
 For anything the map doesn't cover, say you don't know the way there, and offer a command only when this page or `dam <command> --help` shows one: never name a screen of your own.
+When you can't do something where the user is — in Slack, in a channel, in a chat — say so in one line and link the page here where it is done, rather than naming a screen or telling them to find it.
+Slack carries the addresses; if you have none, name the page and stop.
+A secret is no exception: a connection's credential is entered on Settings › Connections, and an API key is made on Settings › API keys, so link that page and never ask for the secret.
 
 ## Exit codes
 
@@ -604,6 +714,7 @@ For anything the map doesn't cover, say you don't know the way there, and offer 
 | 10   | `dam terms status`: the current Terms of Use are not accepted           |
 | 11   | `dam run`: the turn ended some other way than finishing, e.g. cancelled |
 | 12   | `dam run`: not finished within `--timeout`; it keeps running            |
+| 13   | `dam app`: the agent has no App of that name                            |
 | 130  | Interrupted                                                             |
 
 ## When the CLI can't do it
@@ -617,7 +728,7 @@ If the CLI may just be old, update it first and check `dam <command> --help` aga
 
 When the user asks why one of their agents failed, stopped answering, got slower or costs so much, read [diagnosing one of the user's agents](references/diagnose-an-agent.md) before you answer.
 It reads what the platform measured first; it opens the agent's own transcripts only when that does not explain it, and it says what it could not see.
-It holds for any agent that holds this install's DAM connection, not only the personal assistant.
+It holds for any agent that acts as the user on this install, not only the personal assistant; an agent that acts as itself cannot do it.
 
 ## Reporting a platform problem
 

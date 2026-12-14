@@ -5,6 +5,7 @@ import { FOCUS_RING } from "@/components/ui/focus-ring";
 import { SectionLabel } from "@/components/ui/section-label";
 import { cn } from "@/lib/utils";
 
+import { getUser } from "../../../auth.js";
 import { useStore } from "../../../store.js";
 import type { SessionView } from "../../../types.js";
 import { useAgentsList, useSharedAgents } from "../../agents/api/queries.js";
@@ -285,7 +286,7 @@ function AllAgentsSessionRow({
 }) {
   const actions = useSessionRowActions(item.session.agentId, onRename);
   const session = {
-    ...provisionalSessionView(item.session),
+    ...provisionalSessionView(item.session, getUser()?.profile.sub ?? ""),
     ...(repositories && { repositories }),
   };
   return (

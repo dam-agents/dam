@@ -36,6 +36,7 @@ import type { DayCounters } from "../infrastructure/day-counters.js";
 import type { SpendLimits } from "../infrastructure/spend-limits.js";
 import type { SpendLedger } from "../infrastructure/spend-ledger.js";
 import type { SpendCeilings } from "../infrastructure/spend-ceilings.js";
+import type { AgentPayers } from "./spend-service.js";
 import {
   checkedSession,
   type AgentOwners,
@@ -44,7 +45,9 @@ import {
   type StartedCall,
 } from "./spend-ingest.js";
 
-export type CheckedCall = StartedCall & { readonly dialect: ApiDialect };
+export type CheckedCall = Omit<StartedCall, "payer"> & {
+  readonly dialect: ApiDialect;
+};
 
 export interface SpendLimitQuestion {
   readonly limitId: string;
@@ -59,6 +62,7 @@ export type SpendVerdict =
   | { readonly verdict: "allow" }
   | {
       readonly verdict: "refuse";
+      readonly payer: string;
       readonly reason: SpendBlock;
       readonly response: Refusal;
       readonly questions: readonly SpendLimitQuestion[];
@@ -71,9 +75,11 @@ export interface SpendHold {
 }
 
 export interface SpendCheck {
+  /* UNIT_BOUNDARY_DESCRIPTION: the payer of a call is decided here from the calling Agent alone, by the api-server's own record of who pays for that Agent, so no field of the request can name who pays or whose limits count the call. */
   checkCall(call: CheckedCall): Promise<SpendVerdict>;
   holdFor(input: {
     payer: string;
+    caller: string;
     connectionId?: string;
     tellOwner?: OwnerToldWork;
   }): Promise<SpendHold | null>;
@@ -140,6 +146,7 @@ export function createSpendCheck(deps: {
   ledger: SpendLedger;
   ingest: SpendIngest;
   owners: AgentOwners;
+  payers: AgentPayers;
   sessions: SessionOwnership;
   connections: GrantedConnections;
   brandName: string;
@@ -153,7 +160,10 @@ export function createSpendCheck(deps: {
   }> => {
     const [limits, ceiling] = await Promise.all([
       deps.limits.applying(
-        { agentId: call.payer, ownerSub: call.ownerSub },
+        {
+          agentIds: [...new Set([call.payer, call.caller])],
+          ownerSub: call.ownerSub,
+        },
         day,
       ),
       countsInCeiling(call.unit)
@@ -187,7 +197,7 @@ export function createSpendCheck(deps: {
     },
     work: SpendStoppedWork,
   ) => {
-    const stop = stopOf(readings.ceiling, readings.limits);
+    const stop = stopOf(readings.ceiling, readings.limits, call.payer);
     if (!stop) return;
     emit({
       type: EventType.SpendWorkStopped,
@@ -202,11 +212,13 @@ export function createSpendCheck(deps: {
 
   return {
     async checkCall(call) {
+      const payer = await deps.payers.payerOf(call.agentId);
       const day = utcDay(call.startedAt);
       const { provider } = payingProvider(call.providers);
       const unit = unitOf(provider);
       const limited: LimitedCall = {
-        payer: call.payer,
+        payer,
+        caller: call.agentId,
         ownerSub: call.ownerSub,
         connectionId: call.connectionId,
         unit,
@@ -214,7 +226,7 @@ export function createSpendCheck(deps: {
       const readings = await read(limited, day);
       const block = blockOf(readings.ceiling, readings.limits);
       if (block === null) {
-        await deps.ingest.callStarted(call);
+        await deps.ingest.callStarted({ ...call, payer });
         return { verdict: "allow" };
       }
       tellStopped(limited, day, readings, {
@@ -226,7 +238,7 @@ export function createSpendCheck(deps: {
       await deps.ledger
         .addRefusal({
           day,
-          payer: call.payer,
+          payer,
           ownerSub: call.ownerSub,
           connectionId: call.connectionId ?? UNKNOWN_CONNECTION,
           model: UNKNOWN_MODEL,
@@ -248,6 +260,7 @@ export function createSpendCheck(deps: {
       return match(block)
         .with("ceiling", (): SpendVerdict => ({
           verdict: "refuse",
+          payer,
           reason: "ceiling",
           response: refusalFor(
             { dialect: call.dialect, provider },
@@ -258,6 +271,7 @@ export function createSpendCheck(deps: {
         }))
         .with("limit", (): SpendVerdict => ({
           verdict: "refuse",
+          payer,
           reason: "limit",
           response: refusalFor(
             { dialect: call.dialect, provider },
@@ -269,15 +283,16 @@ export function createSpendCheck(deps: {
         .exhaustive();
     },
 
-    async holdFor({ payer, connectionId, tellOwner }) {
+    async holdFor({ payer, caller, connectionId, tellOwner }) {
       const ownerSub = await deps.owners.ownerOf(payer);
       if (!ownerSub) return null;
       const template = connectionId
-        ? await deps.connections.templateOf(payer, connectionId)
+        ? await deps.connections.templateOf(caller, connectionId)
         : null;
       const day = utcDay(new Date());
       const limited: LimitedCall = {
         payer,
+        caller,
         ownerSub,
         connectionId: template ? (connectionId ?? null) : null,
         unit: template ? unitOf(template) : "usd",

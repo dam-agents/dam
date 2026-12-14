@@ -23,8 +23,9 @@ import { defaultHarnessOf } from "./harness-config-service.js";
  * chat default names a provider it holds that runs the default's harness,
  * as a create that names its provider and model saves before any listing. The grant repeats
  * safely and no default is saved, so the run picks the CurveBender up as it
- * picks up any provider. Every failure is logged and swallowed: a hello is no
- * place to fail.
+ * picks up any provider. A sub-agent never gets it: it holds the provider its
+ * parent held when it was made, and what the owner grants it by name. Every
+ * failure is logged and swallowed: a hello is no place to fail.
  */
 export function createSharedCurveBenderGrant(deps: {
   enabled: boolean;
@@ -36,6 +37,7 @@ export function createSharedCurveBenderGrant(deps: {
   ) => Promise<Pick<OwnerModelCatalogView, "providers">>;
   grantedProviders: (agentId: string) => Promise<GrantedProvider[]>;
   chatDefault: (agentId: string) => Promise<SessionPair | null>;
+  isSubAgent: (agentId: string) => Promise<boolean>;
   grant: (agentId: string) => Promise<boolean>;
   publishDefaults: (agentId: string) => Promise<void>;
   log: (msg: string) => void;
@@ -43,6 +45,7 @@ export function createSharedCurveBenderGrant(deps: {
   return async (agentId) => {
     if (!deps.enabled) return;
     try {
+      if (await deps.isSubAgent(agentId)) return;
       const [capabilities, catalog, granted, saved] = await Promise.all([
         deps.getCapabilities(agentId),
         deps.ownerCatalog(agentId),

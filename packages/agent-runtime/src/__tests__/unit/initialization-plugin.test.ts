@@ -21,7 +21,7 @@ function fakeDriver() {
     cancel: async () => true,
     async start(opts) {
       calls.push(opts);
-      return { sessionId: "s-1", openedOn: null };
+      return { sessionId: "s-1" };
     },
   };
   return { driver, calls };

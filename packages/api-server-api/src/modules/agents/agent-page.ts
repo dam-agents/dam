@@ -11,7 +11,7 @@ export const SANDBOX_SECTIONS = [
   "chat-forms",
   "skills",
   "schedules",
-  "environments",
+  "apps",
   "usage",
 ] as const;
 

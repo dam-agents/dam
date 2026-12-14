@@ -18,6 +18,6 @@ public class EnvironmentsPolicyExecutorFactory implements ClientPolicyExecutorPr
   @Override public void postInit(KeycloakSessionFactory factory) { }
   @Override public void close() { }
   @Override public String getId() { return ID; }
-  @Override public String getHelpText() { return "Keeps a sign-in for Environments to one Environment endpoint, with an offline session."; }
+  @Override public String getHelpText() { return "Keeps a sign-in for Apps to one App endpoint, with an offline session."; }
   @Override public List<ProviderConfigProperty> getConfigProperties() { return List.of(); }
 }

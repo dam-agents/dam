@@ -144,8 +144,7 @@ function ancestorPids(
  * never detaches, so a mark on it would report a keep that does nothing. The
  * one exception is a child of the shell that runs `platform-keep` itself, as
  * in `nohup job & platform-keep --pid $!`: it detaches when that shell exits.
- * Work outside the harness, such as under a terminal, is marked and counts
- * once it detaches.
+ * Work outside the harness is marked and counts once it detaches.
  */
 export function pidMarkRefusal(input: PidMarkInput): string | null {
   const { target, tree, harnessPids, callerPid } = input;

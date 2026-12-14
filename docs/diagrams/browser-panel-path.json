@@ -1,0 +1,88 @@
+{
+  "title": "How the browser panel reaches the agent's browser",
+  "desc": "The panel subscribes to the browser's state through the api-server, which relays the call to the agent-runtime. The runtime launches the browser if needed and follows its tabs over the DevTools Protocol, and reports addresses, titles and tabs back to the panel. The panel's stream client opens a socket; the api-server admits it only for an agent that requires named connections and relays it to the runtime, which hands it to the Selkies stream server on the machine's loopback. Selkies sends video and sound, and takes pointer and keys back.",
+  "participants": [
+    {
+      "id": "panel",
+      "title": "Browser panel",
+      "text": "In the user's browser",
+      "kind": "neutral",
+      "code": "packages/ui/src/modules/browser/components/docked-browser-panel.tsx#export function DockedBrowserPanel("
+    },
+    {
+      "id": "api",
+      "title": "api-server",
+      "kind": "control",
+      "code": "packages/api-server/src/apps/api-server/agent-proxies/browser-stream-relay.ts#export async function requiresConnectionAddress("
+    },
+    {
+      "id": "runtime",
+      "title": "agent-runtime",
+      "kind": "workspace",
+      "code": "packages/agent-runtime/src/modules/browser-preview.ts#export function createBrowserPreview("
+    },
+    {
+      "id": "selkies",
+      "title": "Selkies",
+      "text": "Stream server",
+      "kind": "workspace",
+      "external": true
+    },
+    {
+      "id": "chromium",
+      "title": "Chromium",
+      "kind": "workspace",
+      "external": true
+    }
+  ],
+  "messages": [
+    {
+      "frame": [
+        {
+          "label": "control",
+          "messages": [
+            {
+              "from": "panel",
+              "to": "api",
+              "label": "browser.watch",
+              "code": "packages/agent-runtime-api/src/modules/browser/router.ts#watch: t.procedure.subscription"
+            },
+            { "from": "api", "to": "runtime", "label": "relayed" },
+            {
+              "from": "runtime",
+              "to": "chromium",
+              "label": "DevTools: tabs, pages",
+              "code": "packages/agent-runtime/src/modules/browser-cdp.ts#export const watchPages"
+            },
+            { "from": "runtime", "to": "panel", "label": "tabs, address, title", "dashed": true }
+          ]
+        }
+      ]
+    },
+    {
+      "frame": [
+        {
+          "label": "stream",
+          "messages": [
+            {
+              "from": "panel",
+              "to": "api",
+              "label": "stream socket",
+              "code": "packages/api-server/src/apps/api-server/app.ts#/api/public/browser-stream/:id/api/websockets"
+            },
+            { "note": ["admission +", "named connections"], "over": "api" },
+            {
+              "from": "api",
+              "to": "runtime",
+              "label": "relayed",
+              "code": "packages/agent-runtime/src/server.ts#/api/browser/display"
+            },
+            { "from": "runtime", "to": "selkies", "label": "loopback" },
+            { "from": "selkies", "to": "panel", "label": "video, sound", "dashed": true },
+            { "from": "panel", "to": "selkies", "label": "pointer, keys" }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 808 409" width="808" height="409" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">Where DAM keeps its state</title><desc id="d">The api-server owns Postgres and writes definitions, lifecycle signals and budgets there; the controller reads what it renders and writes only its observations. The api-server holds the only credentials of the object store. The controller renders machines' infrastructure into the Kubernetes API. The agent's only durable surface is its machine disk.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="808" height="409" rx="14" fill="#0d0d0d"/>
+<rect x="24" y="24" width="497" height="317" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="36" y="16" width="328.72" height="16" fill="#0d0d0d"/>
+<text x="43" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">PLATFORM · THE AGENT HOLDS NO CREDENTIAL</text>
+<rect x="533" y="24" width="251" height="216" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="545" y="16" width="212.79" height="16" fill="#0d0d0d"/>
+<text x="552" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">AGENT MACHINE · UNTRUSTED</text>
+<path d="M413 123 L413 149" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="423" y="140" font-size="12" font-weight="600" fill="#f0efec">definitions, budgets</text>
+<path d="M413 250 L413 224" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="423" y="241" font-size="12" font-weight="600" fill="#f0efec">observations</text>
+<path d="M321 85.5 L214 85.5" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="267.5" y="77.5" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">only credential</text>
+<path d="M321 287.5 L214 287.5" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="267.5" y="279.5" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">renders</text>
+<path d="M658.5 123 L658.5 149" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="668.5" y="140" font-size="12" font-weight="600" fill="#f0efec">reads, writes</text>
+<rect x="40" y="48" width="174" height="75" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="56" y="73" font-size="14.5" font-weight="600" fill="#f0efec">Object store</text>
+<text x="56" y="92" font-size="12" fill="#b5b4aa">S3-compatible</text>
+<text x="56" y="109" font-size="12" fill="#b5b4aa">Artifacts, snapshots</text>
+<rect x="321" y="48" width="184" height="75" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="337" y="73" font-size="14.5" font-weight="600" fill="#f0efec">api-server</text>
+<text x="337" y="92" font-size="12" fill="#b5b4aa">Owns the schema</text>
+<rect x="321" y="149" width="184" height="75" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="337" y="174" font-size="14.5" font-weight="600" fill="#f0efec">Postgres</text>
+<text x="337" y="193" font-size="12" fill="#b5b4aa">Agent Store</text>
+<text x="337" y="210" font-size="12" fill="#b5b4aa">Application state</text>
+<rect x="321" y="250" width="184" height="75" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="337" y="275" font-size="14.5" font-weight="600" fill="#f0efec">controller</text>
+<text x="337" y="294" font-size="12" fill="#b5b4aa">Own login, column grants</text>
+<rect x="40" y="250" width="174" height="75" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="56" y="275" font-size="14.5" font-weight="600" fill="#f0efec">Kubernetes API</text>
+<text x="56" y="294" font-size="12" fill="#b5b4aa">Rendered infrastructure</text>
+<text x="56" y="311" font-size="12" fill="#b5b4aa">Events, Leases</text>
+<rect x="549" y="48" width="219" height="75" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
+<text x="565" y="73" font-size="14.5" font-weight="600" fill="#f0efec">agent-runtime</text>
+<text x="565" y="92" font-size="12" fill="#b5b4aa">Harness, tools, code</text>
+<rect x="549" y="149" width="219" height="75" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
+<text x="565" y="174" font-size="14.5" font-weight="600" fill="#f0efec">Machine Disk</text>
+<text x="565" y="193" font-size="12" fill="#b5b4aa">Workspace and home</text>
+<text x="565" y="210" font-size="12" fill="#b5b4aa">Kept through sleep</text>
+<path d="M24 365 H784" stroke="#484843"/>
+<rect x="24" y="379" width="9" height="9" rx="2" fill="#3987e5"/>
+<text x="40" y="388" font-size="11.5" fill="#b5b4aa">Control plane</text>
+<rect x="144.6" y="379" width="9" height="9" rx="2" fill="#d95926"/>
+<text x="160.6" y="388" font-size="11.5" fill="#b5b4aa">Agent workspace</text>
+</svg>

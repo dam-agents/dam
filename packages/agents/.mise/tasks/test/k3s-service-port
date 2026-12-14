@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that the image's k3s service listens on 16443, and keeps the port a cluster in its data dir was made on"
 //MISE sources=["base/rootfs/etc/init.d/k3s", "base/rootfs/etc/rancher/k3s/config.yaml", ".mise/tasks/test/k3s-service-port"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

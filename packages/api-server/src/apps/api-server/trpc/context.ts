@@ -1,26 +1,36 @@
-import type { ApiContext, UserIdentity } from "api-server-api";
+import type { ApiContext, Authenticated, RequestAccess } from "api-server-api";
 import {
+  refuseUndecidable,
+  type ActingPrincipal,
+} from "../../../core/escalation.js";
+import {
+  accountOfUser,
   ChannelType,
-  editorEmailOf,
+  signedInEmailOf,
   featureOnForUser,
+  ownerOfAccount,
   type FeatureId,
   hiddenHarnessesFor,
 } from "api-server-api";
 import {
-  childEgressGrants,
-  childrenMirroringConnections,
-  connectionsParentOf,
+  storedParentOf,
+  composeAgentResources,
+  composeSubAgentsOf,
   composeAgentsModule,
-  composeEditorStanding,
   connectionGrantProvisioner,
-  inheritanceOf,
 } from "../../../modules/agents/index.js";
+import {
+  artifactScopeOf,
+  createArtifactOwnerLookup,
+} from "../../../modules/artifact-library/index.js";
 import { composeAssistantsForOwner } from "../../../modules/assistants/index.js";
 import { assistantProvisioningGuard } from "../../../modules/assistants/services/provisioning-guard-instance.js";
 import { createEgressRulesRepository } from "../../../modules/egress-rules/infrastructure/egress-rules-repository.js";
 import { createEnvironmentsRepository } from "../../../modules/environments/infrastructure/environments-repository.js";
-import { createAgentTargetResolver } from "./agent-target.js";
-import { createActOnAgent } from "./act-on-agent.js";
+import { appsGatedByFeature } from "../../../modules/environments/services/apps-feature-gate.js";
+import { createEnforcement } from "../access/enforcement.js";
+import { createResourceResolver } from "../access/resources.js";
+import { contextBeforeDecision } from "./before-decision.js";
 import { ANN_STARTER_KIT_ONBOARDED } from "../../../modules/agents/infrastructure/labels.js";
 import { createKitUpdateMarks } from "../../../modules/agents/infrastructure/kit-update-marks.js";
 import {
@@ -32,44 +42,29 @@ import {
   composeHarnessConfigModule,
   defaultSettingsProblem,
   composeStartPair,
+  composeToolApprovalCopy,
   createDefaultModelNoticeReader,
   createRunBoundary,
   isNoDefaultModelError,
 } from "../../../modules/harness-config/index.js";
 import { agentsInstallSettings } from "../../../config.js";
 import { composeBudgetsModule } from "../../../modules/budgets/index.js";
+import { composeMachineLinksForOwner } from "../../../modules/machine-links/index.js";
 import { createChannelProfiles } from "../../../modules/channels/infrastructure/channel-profile.js";
-import {
-  findExternalLinksByIdentity,
-  findExternalUsersByIdentity,
-} from "../../../modules/channels/infrastructure/identity-links-repository.js";
-import { createSlackDmBridgesRepository } from "../../../modules/channels/infrastructure/slack-dm-bridges-repository.js";
-import {
-  createSlackDmBridgeService,
-  greetingOutcome,
-  type SlackDmFailureCode,
-} from "../../../modules/channels/services/slack-dm-bridge-service.js";
+import { findExternalUsersByIdentity } from "../../../modules/channels/infrastructure/identity-links-repository.js";
+import type { SlackDmFailureCode } from "../../../modules/channels/services/slack-dm-bridge-service.js";
 import type { SlackDmFailurePartial } from "../../../modules/channels/services/slack-dm-bridge-service.js";
 import { createSlackLoopGuardDropsRepository } from "../../../modules/channels/infrastructure/slack-loop-guard-drops-repository.js";
 import { listSlackInstalls } from "../../../modules/channels/infrastructure/slack-installs-repository.js";
 import { withWorkspaceNames } from "../../../modules/channels/domain/slack-channel-choices.js";
 import {
   createDisabledMetricsService,
-  createMetricsService,
-  createSessionTypeSpend,
-} from "../../../modules/metrics/index.js";
-import {
   createDisabledTelemetryService,
+  createMetricsService,
   createTelemetryService,
   scopeOwnedAgentIds,
 } from "../../../modules/telemetry/index.js";
 import { composeSchedulesForOwner } from "../../../modules/schedules/index.js";
-import {
-  composeInvocationsQueryForOwner,
-  recordEgressAnswerAdapter,
-  composeInvocationsControlForOwner,
-  isInvocationTargetName,
-} from "../../../modules/invocations/index.js";
 import {
   composeStarterKitsForOwner,
   createKitSeedDelivery,
@@ -88,24 +83,22 @@ import {
 import { composeSkillsModule } from "../../../modules/skills/compose.js";
 import { composeFilesModule } from "../../../modules/files/files-service.js";
 import {
+  damKeyPortOf,
   composeConnectionsForOwner,
   composeSecretRequestsForOwner,
 } from "../../../modules/connections/compose.js";
 import { oauthCallbackUrl } from "../../../modules/connections/domain/oauth-callback-url.js";
-import { damKeyPortFor } from "../../../modules/connections/domain/dam-connection.js";
-import {
-  composeApprovalsService,
-  composeChildEgressRelease,
-  childEgressWaitingAmong,
-} from "../../../modules/approvals/compose.js";
+import { composeApprovalsService } from "../../../modules/approvals/compose.js";
 import { composeAttentionService } from "../../../modules/attention/compose.js";
 import { composeCostReviewsForOwner } from "../../../modules/cost-reviews/index.js";
 import { composeSecurityChecksForOwner } from "../../../modules/assistant-schedules/index.js";
 import { createApprovalsRepository } from "../../../modules/approvals/infrastructure/approvals-repository.js";
 import { composeUsageForOwner } from "../../../modules/usage/compose.js";
+import { ownsRegisteredAgent } from "../../../modules/usage/infrastructure/agents-postgres-repository.js";
 import {
   composeEgressRulesModule,
   createConnectionRulesSyncAdapter,
+  composeBoundaryReach,
   createEgressRuleWriterAdapter,
   createKitRulesSeederAdapter,
 } from "../../../modules/egress-rules/compose.js";
@@ -119,6 +112,7 @@ import {
   bindConversation,
   unbindConversation,
 } from "../../../modules/channels/infrastructure/telegram-conversations-repository.js";
+import { createSlackDmBridgesRepository } from "../../../modules/channels/infrastructure/slack-dm-bridges-repository.js";
 import type { ApiServerDeps } from "../deps.js";
 
 /* UNIT_BOUNDARY_DESCRIPTION: How a Bridge refusal reaches a caller: a code the
@@ -162,7 +156,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     db,
     assistantFirstResultLock,
     channelManager,
-    identityLinkService,
+    slackDm,
     telegramBindFlows,
     slackBindFlows,
     seedSources,
@@ -175,7 +169,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     outageAlerts,
     wrapperFrameSender,
     presetSeeder,
-    childEgressSeeder,
     platformAccess,
     trustedHosts,
     agentCleanupHooks,
@@ -187,19 +180,17 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     onboardingChecklists,
     gettingStarted,
     sidebarOrder,
+    ownerActivity,
     sessionPins,
     getAgentCapabilities,
     schedulesBoot,
     listRegisteredAgentIds,
     subPseudonymizer,
-    metricsReader,
     telemetryReader,
-    sessionDirectory,
     terms,
     isTermsAccepted,
     e2e,
     artifacts,
-    delegationFrames,
     k8sClient,
     agentsRepo,
     templatesRepo,
@@ -207,6 +198,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     starterKitsRepo,
     kitUpstream,
     linkedKits,
+    featuredKits,
     firePair,
     connectionsBoot,
     apiKeysModule,
@@ -222,27 +214,43 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     memory: config.agentDefaultMemoryLimit,
   };
   const readChatFormPreferences = createChatFormPreferencesReader(db);
-  const slackDmBridges = createSlackDmBridgesRepository(db);
+  const isRegisteredAgentId = ownsRegisteredAgent(db, subPseudonymizer);
 
-  const editorStanding = composeEditorStanding({ db, repo: agentsRepo });
-  const agentOfTarget = createAgentTargetResolver({
-    schedules: schedulesBoot.repo,
-    egressRules: createEgressRulesRepository(db),
-    environments: createEnvironmentsRepository(db),
-    approvals: createApprovalsRepository(db),
+  const agentResource = composeAgentResources({ db, repo: agentsRepo });
+  const egressRulesRepo = createEgressRulesRepository(db);
+  const environmentsRepo = createEnvironmentsRepository(db);
+  const approvalsRepo = createApprovalsRepository(db);
+  const artifactOwners = createArtifactOwnerLookup(db);
+  const enforcement = createEnforcement({
+    agentResource,
+    subAgentsOf: composeSubAgentsOf(db),
+    resourcesOf: createResourceResolver({
+      agent: agentResource,
+      schedule: (id) => schedulesBoot.repo.getById(id),
+      egressRule: (id) => egressRulesRepo.getById(id),
+      environment: (id) => environmentsRepo.get(id),
+      approval: (id) => approvalsRepo.getPending(id),
+      artifact: (id) => artifactOwners.getById(id),
+    }),
   });
 
-  const contextFor = (user: UserIdentity, surface: string): ApiContext => {
-    const actOnAgent = createActOnAgent({
-      user,
-      self: () => ctx,
-      agentOfTarget,
-      editorStanding,
-      contextFor: (identity) => contextFor(identity, surface),
-    });
+  /* UNIT_BOUNDARY_DESCRIPTION: the services of one decided request, made for what it was allowed: the account's data, budget and Connections, reaching the Agents the decision named, with every change attributed to the principal that acts. */
+  const servicesFor = (
+    access: RequestAccess,
+    caller: Authenticated,
+    surface: string,
+    before: Pick<ApiContext, "enforce">,
+  ): ApiContext => {
+    const owner = ownerOfAccount(access.account);
+    const actor = access.actor.id;
+    /* UNIT_BOUNDARY_DESCRIPTION: whether a person signed in asks for themselves, on their own account. Only then does a switch give or take away a Schedule, and only then is the assistant provisioned: a key, an Agent and an editor on someone else's Agent may write the flag, and nothing follows from it. */
+    const personRequest =
+      caller.credential.kind === "session" &&
+      access.actor.kind === "user" &&
+      accountOfUser(access.actor.id) === access.account;
     const { features } = composeFeaturesForOwner({
       db,
-      owner: user.sub,
+      owner: owner,
       surface,
       modes: config.featureModes,
     });
@@ -253,17 +261,18 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       if (mode !== "user") return false;
       return featureOnForUser(mode, (await features.flags())[feature]);
     };
-    /* UNIT_BOUNDARY_DESCRIPTION: whether this person is offered the Connection that drives the install — the install's mode, and in `user` their own switch. It gates their own create and grants of it, never the platform's provisioning: Dambledore is made holding it whatever this says. */
-    const damConnectionOffered = async (): Promise<boolean> => {
-      const mode = config.featureModes.damConnection;
-      if (mode === "on") return true;
-      if (mode !== "user") return false;
-      return featureOnForUser(mode, (await features.flags()).damConnection);
+    /* UNIT_BOUNDARY_DESCRIPTION: who acts in this request, for every write that grants an Agent something or that only the owner makes. Each such write is bounded by this, in its own service. */
+    const acting: ActingPrincipal = {
+      principal: { kind: access.actor.kind, id: access.actor.id },
+      parentOf: storedParentOf(db),
     };
+    const signedIn = caller.credential.kind === "session";
+    const refuseUndecidableWrite = refuseUndecidable(acting, signedIn);
     const connections = composeConnectionsForOwner({
-      ownerId: user.sub,
-      mirroredChildren: childrenMirroringConnections(db),
-      parentOf: connectionsParentOf(db),
+      ownerId: owner,
+      signedIn,
+      parentOf: storedParentOf(db),
+      grantCheck: { ...acting, reaches: composeBoundaryReach(db) },
       maxSharedKbConnections: config.kbShareMaxConnectionsPerOwner,
       db,
       templates: connectionsBoot.templates,
@@ -280,19 +289,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       curveBenderDeploymentKey: config.curveBenderDeployment?.apiKey ?? null,
       harnesses,
       providerModelCatalog: connectionsBoot.providerModelCatalog,
-      damKey: damKeyPortFor(
-        apiKeysModule.createService({
-          ownerSub: user.sub,
-          surface: "platform",
-        }),
-        {
-          activeKeyIds: apiKeysModule.activeKeyIds,
-          ledger: apiKeysModule.keyLedger(user.sub),
-        },
-        config.brand.name,
-      ),
-      damConnectionOffered,
-      toolApprovalOffered: featureOn("mcp-tool-approval"),
+      damKey: damKeyPortOf(apiKeysModule, owner, config.brand.name),
       mcpToolLister: connectionsBoot.mcpToolLister,
       newAgentProvider: async () => {
         const chosen = await newAgentDefault();
@@ -301,86 +298,37 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           : null;
       },
     });
-    /* UNIT_BOUNDARY_DESCRIPTION: The Slack DM Bridge, per owner: it pairs their
-     * own Slack account and binds one of their Agents to their 1:1 DM with the
-     * bot. Every Slack call goes through the channel manager, so whichever
-     * replica serves the request, the leader's socket makes it, and everything
-     * it settles is written through one repository whose record outlives what
-     * it created. */
-    const slackDm = createSlackDmBridgeService({
-      trustedWorkspaces: config.slackEmailPairingWorkspaces,
-      slackConfigured:
-        channelManager.availableChannels()[ChannelType.Slack] === true,
-      activeWorkspaces: async () =>
-        (await listSlackInstalls(db)())
-          .filter((install) => install.credentialState === "active")
-          .map((install) => ({
-            teamId: install.teamId,
-            enterpriseId: install.enterpriseId,
-          })),
-      grantedScopes: (teamId) => channelManager.slackGrantedScopes(teamId),
-      verifiedEmailOf: (sub) => userDirectory.resolveVerifiedEmailBySub(sub),
-      linksOf: (sub) => findExternalLinksByIdentity(db)("slack", sub),
-      lookupUserByEmail: (email, teamId) =>
-        channelManager.slackEmailUserByEmail(email, teamId),
-      openDirectMessage: async (slackUserId, teamId) => {
-        const opened = await channelManager.slackOpenDirectMessage(
-          slackUserId,
-          teamId,
-        );
-        if (opened.kind !== "found" || !opened.channelId)
-          throw new Error("Slack returned no conversation id");
-        return opened.channelId;
-      },
-      conversationInfo: (channelId, teamId) =>
-        channelManager.slackConversationInfo(channelId, teamId),
-      agentOf: async (agentId, sub) => {
-        const agent = await agentsRepo.get(agentId, sub);
-        return agent ? { id: agent.id, name: agent.name } : null;
-      },
-      bridges: slackDmBridges,
-      announceEmailLink: (slackUserId, sub) =>
-        identityLinkService.announceLink("slack", slackUserId, sub),
-      postHello: (agentId, slackChannelId, text) =>
-        greetingOutcome(() =>
-          channelManager.postMessage(agentId, ChannelType.Slack, text, {
-            conversationId: slackChannelId,
-          }),
-        ),
-      brandShort: config.brand.short,
-    });
 
     const secretRequests = composeSecretRequestsForOwner({
-      ownerId: user.sub,
+      ownerId: owner,
       db,
       uiBaseUrl: config.uiBaseUrl,
       stores: connectionsBoot.secretRequestStores,
       templates: connectionsBoot.templates,
       connections,
       agentName: async (agentId) =>
-        (await agentsRepo.get(agentId, user.sub))?.name ?? null,
+        (await agentsRepo.get(agentId, owner))?.name ?? null,
     });
     const { budgets, storageGate } = composeBudgetsModule({
       k8s: k8sClient,
-      owner: user.sub,
+      owner: owner,
       cpuPool: {
         defaultCpu: config.defaultUserCpuBudget,
         machineCpus: config.vmMachineCpus,
         agentStore: { authority: config.agentStore, db },
       },
-      listAgentIds: async () =>
-        (await agentsRepo.list(user.sub)).map((a) => a.id),
+      listAgentIds: async () => (await agentsRepo.list(owner)).map((a) => a.id),
       isSlackUnlinked: async () =>
         channelManager.availableChannels()[ChannelType.Slack] === true &&
-        (await findExternalUsersByIdentity(db)(ChannelType.Slack, user.sub))
+        (await findExternalUsersByIdentity(db)(ChannelType.Slack, owner))
           .length === 0,
     });
     const { profiles, resolveProfile, newAgentDefault } =
       composeProfilesForOwner({
         db,
         subPseudonymizer,
-        owner: user.sub,
-        agentBinding: user.agentIds,
+        owner: owner,
+        agentBinding: access.agents,
         catalog: harnesses,
         sharedCurveBender: config.curveBenderDeployment !== null,
         // UNIT_BOUNDARY_DESCRIPTION: the deployment owns that Connection only while its key is set, so only then does a create reconcile it.
@@ -394,6 +342,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         },
       });
     const { agents, isOwnedAgent } = composeAgentsModule({
+      clearDmOptOut: createSlackDmBridgesRepository(db).clearOptOut,
       api,
       resolveSlackWorkspace: boot.resolveSlackWorkspace,
       slackChannelMembership: (keycloakSub, slackChannelId, teamId) =>
@@ -409,9 +358,10 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       agentDefaultLimits: defaultLimits,
       install: agentsInstallSettings(config),
       storageGate,
-      owner: user.sub,
-      actor: user.actingEditor ?? user.sub,
-      editorEmail: editorEmailOf(user),
+      owner: owner,
+      actor: actor,
+      viewer: caller,
+      refuseUndecidable: refuseUndecidableWrite,
       resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
       db,
       telegramBinding: telegramBindFlows
@@ -436,6 +386,12 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           channelManager.postMessage(agentId, ChannelType.Slack, text, {
             conversationId: slackChannelId,
           }),
+        ownsSlackAccount: (sub, teamId, slackUserId) =>
+          slackDm.ownsSlackAccount(sub, { teamId, slackUserId }),
+        isAssistant: async (agentId) =>
+          (await assistants.state())?.agentId === agentId,
+        welcome: (agentId, teamId, dmChannelId) =>
+          channelManager.slackWelcome(agentId, teamId, dmChannelId),
         brand: config.brand,
       },
       resolveSlackConversationLabels: (refs) =>
@@ -444,54 +400,40 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         createSlackLoopGuardDropsRepository(db).readMany(slackChannelIds),
       readTemplateSpec: templatesRepo.readSpec,
       presetSeeder,
-      childEgress: childEgressSeeder,
       cleanupHooks: agentCleanupHooks,
       runtimeMutator,
       contributionsProgress,
       onboardingChecklists,
       grantProvisioner: connectionGrantProvisioner(connections, harnesses),
+      agentAccess: platformAccess,
       newAgentDefault,
       startPair: composeStartPair({
         db,
         subPseudonymizer,
-        owner: user.sub,
+        owner: owner,
         ownerCatalog: () => connections.modelCatalog(),
+      }),
+      copyToolApproval: composeToolApprovalCopy({
+        db,
+        subPseudonymizer,
+        owner,
       }),
     });
     const agentExists = async (agentId: string) =>
       (await agents.get(agentId)) !== null;
     const { schedules } = composeSchedulesForOwner({
       boot: schedulesBoot,
-      owner: user.sub,
-      agentBinding: user.agentIds,
+      owner: owner,
+      agentBinding: access.agents,
       agentExists,
     });
-    const invocationsQuery = composeInvocationsQueryForOwner({
-      db,
-      owner: user.sub,
-      frames: delegationFrames,
-      egressWaitingAmong: childEgressWaitingAmong(db),
-    });
-    const invocationsControl = composeInvocationsControlForOwner({
-      db,
-      owner: user.sub,
-      agents,
-      frames: delegationFrames,
-      runtimeMutator,
-      wakeAgent,
-    });
     const { kbShares } = composeKbSharesForOwner({
-      owner: user.sub,
+      owner: owner,
       db,
       agents,
       namespace: config.namespace,
       store: artifacts,
       ensureReady: (agentId) => agentsRepo.ensureReady(agentId),
-      workspace: {
-        agentHome: config.agentHome,
-        agentWorkDir: config.agentWorkDir,
-      },
-      objectStoreConfigured: Boolean(config.objectStorageEndpoint),
       publishLimits: {
         perFileMaxBytes: config.kbSharePerFileMaxBytes,
         totalMaxBytes: config.kbShareTotalMaxBytes,
@@ -499,43 +441,32 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       },
     });
     const provisioning = assistantProvisioningGuard();
-    const assistantOn = featureOn("dambledore");
-    const {
-      assistants,
-      ensure: ensureAssistant,
-      optIn: assistantOptIn,
-    } = composeAssistantsForOwner({
+    const { assistants, ensure: ensureAssistant } = composeAssistantsForOwner({
       db,
-      owner: user.sub,
+      owner: owner,
       assistantName: config.brand.assistantName,
       brandName: config.brand.name,
-      enabled: assistantOn,
-      admitted: () => isTermsAccepted(user.sub),
-      agentOf: (agentId) => agentsRepo.getLive(agentId, user.sub),
+      admitted: () => isTermsAccepted(owner),
+      agentOf: (agentId) => agentsRepo.getLive(agentId, owner),
       agents,
       gettingStarted,
       firstResultLock: assistantFirstResultLock,
-      damConnection: () => connections.ensureDamConnection({ platform: true }),
+      damConnection: () => connections.ensureDamConnection(),
     });
     const securityCheckOn = featureOn("security-check");
-    /* UNIT_BOUNDARY_DESCRIPTION: whether a person is asking for themselves. Only then does a switch give or take away a Schedule: an API key, a key bound to some agents and an editor acting on an owner's Agent may write the flag, and nothing follows from it. */
-    const personRequest =
-      user.keyId === undefined &&
-      user.agentIds === "*" &&
-      user.actingEditor === undefined;
     const securityChecks = composeSecurityChecksForOwner({
       db,
-      owner: user.sub,
+      owner: owner,
       assistantName: config.brand.assistantName,
       mode: config.featureModes["security-check"],
       enabled: securityCheckOn,
       assistantAgentId: async () => {
         const state = await assistants.state();
         if (state === null || !state.ready) return null;
-        const agent = await agentsRepo.getLive(state.agentId, user.sub);
+        const agent = await agentsRepo.getLive(state.agentId, owner);
         return agent === null ? null : state.agentId;
       },
-      ownsAgent: (agentId) => agentsRepo.isOwnedBy(agentId, user.sub),
+      ownsAgent: (agentId) => agentsRepo.isOwnedBy(agentId, owner),
       schedules,
     });
     const skills = composeSkillsModule({
@@ -544,7 +475,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       surface,
       api,
       namespace: config.namespace,
-      owner: user.sub,
+      owner: owner,
       db,
       seedSources,
       brandName: config.brand.name,
@@ -567,7 +498,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         throw err;
       });
     const { starterKits } = composeStarterKitsForOwner({
-      owner: user.sub,
+      owner: owner,
       repo: starterKitsRepo,
       agents,
       schedules,
@@ -592,91 +523,73 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           outboxRepo.readEventReport(agentId, eventId),
       }),
       linkedKits,
+      featured: featuredKits,
       chatFormPreferences: readChatFormPreferences,
     });
     const isAgentOwnedBy = async (agentId: string, ownerSub: string) =>
-      (await agentExists(agentId)) && ownerSub === user.sub;
+      (await agentExists(agentId)) && ownerSub === owner;
     const chatFormPreferences = composeChatFormPreferencesForOwner({
       db,
-      ownerSub: user.sub,
+      ownerSub: owner,
       isAgentOwnedBy,
     });
     const egressRuleWriter = createEgressRuleWriterAdapter(db, l7Hosts);
-    const childGrants = childEgressGrants(db);
-    const turnOnChildEgress = async (
-      rootAgentId: string,
-      decidedBy: string,
-    ) => {
-      await childGrants.set(rootAgentId, true, decidedBy);
-      await composeChildEgressRelease({
-        db,
-        writer: egressRuleWriter,
-        rootOf: childGrants.rootOf,
-        answered: recordEgressAnswerAdapter(db),
-      }).release(rootAgentId, decidedBy);
-    };
     const { service: egressRules } = composeEgressRulesModule({
       db,
-      ownerSub: user.sub,
-      actor: user.actingEditor ?? user.sub,
+      ownerSub: owner,
+      actor: actor,
+      acting,
+      signedIn,
       resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
       isAgentOwnedBy,
       l7Hosts,
       presetSeeder,
       trustedHosts,
       platformAccess,
-      childEgress: {
-        available: async (agentId) =>
-          Boolean((await features.flags()).environments) &&
-          !(await inheritanceOf(db)(agentId)) &&
-          !(await agentsRepo.get(agentId, user.sub))?.spec.environmentOf,
-        isGranted: (agentId) => childGrants.isGranted(agentId),
-        set: (agentId, on, decidedBy) =>
-          on
-            ? turnOnChildEgress(agentId, decidedBy)
-            : childGrants.set(agentId, false, decidedBy),
-      },
     });
     const { service: approvals } = composeApprovalsService({
       db,
-      ownerSub: user.sub,
-      actor: user.actingEditor ?? user.sub,
-      actorEmail:
-        (user.actingEditor !== undefined
-          ? user.actingEditorEmail
-          : user.email) ?? null,
-      agentBinding: user.agentIds,
+      ownerSub: owner,
+      actor: actor,
+      actorEmail: signedInEmailOf(caller),
+      agentBinding: access.agents,
       isAgentOwnedBy: (agentId, ownerSub) =>
         agentsRepo.isOwnedBy(agentId, ownerSub),
       egressRuleWriter,
       webSearchRuleWriter: createWebSearchRuleWriter(db),
       wrapperFrameSender,
-      childEgressAnswered: recordEgressAnswerAdapter(db),
-      childEgressSwitch: {
-        turnOnForRootOf: async (driverId, decidedBy) => {
-          const root = await childGrants.rootOf(driverId);
-          if (root) await turnOnChildEgress(root, decidedBy);
+      approvedPostSender: {
+        send: async ({ agentId, conversationId, teamId, text }) => {
+          const posted = await channelManager.postMessage(
+            agentId,
+            ChannelType.Slack,
+            text,
+            { approvedOutside: { conversationId, teamId } },
+          );
+          return "error" in posted ? { error: posted.error } : { ok: true };
         },
       },
     });
     const webSearch = composeWebSearchForOwner({
       db,
+      refuseUndecidable: refuseUndecidableWrite,
       controlOf: async (agentId) =>
         (await agentsRepo.get(agentId))?.spec.webSearchControl === true,
-      ownerSub: user.sub,
-      actor: user.actingEditor ?? user.sub,
+      platformSearch: config.webSearchApiKey !== null,
+      ownerSub: owner,
+      actor: actor,
       resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
       isAgentOwnedBy,
     });
     const costReviews = composeCostReviewsForOwner({
       db,
-      owner: user.sub,
+      owner: owner,
       floors: {
         minWeeklyUsd: config.costReviewMinWeeklyUsd,
         minWeeklyBobcoins: config.costReviewMinWeeklyBobcoins,
       },
       ownedAgents: async () =>
-        (await agentsRepo.list(user.sub)).flatMap((agent) =>
+        (await agentsRepo.list(owner)).flatMap((agent) =>
           agent.createdAt
             ? [{ id: agent.id, createdAt: new Date(agent.createdAt) }]
             : [],
@@ -688,32 +601,34 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     });
     const attention = composeAttentionService({
       db,
-      ownerSub: user.sub,
+      ownerSub: owner,
       ownsApproval: async (approvalId) =>
         (await createApprovalsRepository(db).getPending(approvalId))
-          ?.ownerSub === user.sub,
-      ownsAgent: (agentId) => agentsRepo.isOwnedBy(agentId, user.sub),
+          ?.ownerSub === owner,
+      ownsAgent: (agentId) => agentsRepo.isOwnedBy(agentId, owner),
+      ownedAgentIds: async () =>
+        (await agentsRepo.list(owner)).map((agent) => agent.id),
+      pinnedKeys: () => sessionPins.pinnedKeysOf(owner),
       defaultModelNotices: async () =>
         createDefaultModelNoticeReader(
           db,
           resolveProfile,
-        )((await agentsRepo.list(user.sub)).map((agent) => agent.id)),
-      outageAlerts: () => outageAlerts.noticesFor(user.sub, new Date()),
+        )((await agentsRepo.list(owner)).map((agent) => agent.id)),
+      outageAlerts: () => outageAlerts.noticesFor(owner, new Date()),
       costReviews: () => costReviews.offers(),
-      ownerQuestions: () => invocationsQuery.waitingForOwner(),
       securityCheck: () => securityChecks.current(),
     });
     const files = composeFilesModule(
       agentsRepo,
       config.namespace,
-      user.sub,
+      owner,
       surface,
     );
     const apiKeys = apiKeysModule.createService({
-      ownerSub: user.sub,
+      ownerSub: owner,
       surface,
     });
-    const satellites = satellitesBoot.serviceFor(user.sub, user.agentIds);
+    const satellites = satellitesBoot.serviceFor(owner, access.agents);
     /* UNIT_BOUNDARY_DESCRIPTION: the defaults a runtime follows are settled for their run here, so the event carries the native subagent keys derived from each pair (D193B). */
     const runBoundary = createRunBoundary({
       inputsOf: async (agentId) => ({
@@ -728,7 +643,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       resolveProfile,
       db,
       outboxRepo,
-      ownerSub: user.sub,
+      ownerSub: owner,
       surface,
       runtimeMutator,
       isOwnedAgent,
@@ -736,59 +651,61 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       ownerCatalog: (agentId) => connections.modelCatalog(agentId),
       specHarness: async (agentId) =>
         (await agentsRepo.get(agentId))?.spec.harness,
-      isSettled: (agentId) =>
-        contributionsProgress.progress(agentId).then((p) => p.settled),
       hiddenHarnesses: async () => hiddenHarnessesFor(await features.flags()),
     });
-    const artifactLibrary = artifactLibraryFor(user.sub, surface, {
+    const scope = artifactScopeOf(access.agents);
+    const artifactLibrary = artifactLibraryFor(owner, surface, {
+      ...(scope ? { scope } : {}),
       agentExists,
       validateChoice: (agentId, pair, references) =>
         harnessConfig.validateChoice(agentId, pair, references),
     });
-    const listOwnedAgents = async (): Promise<
-      { id: string; name: string | null }[]
-    > => {
+    const listOwnedAgentIds = async (): Promise<string[]> => {
       const [live, registered] = await Promise.all([
         agents.list(),
-        listRegisteredAgentIds(user.sub),
+        listRegisteredAgentIds(owner),
       ]);
-      const names = new Map(live.map((a) => [a.id, a.name]));
-      const scoped = scopeOwnedAgentIds({
-        liveIds: [...names.keys()],
+      return scopeOwnedAgentIds({
+        liveIds: live.map((a) => a.id),
         registeredIds: registered,
-        granted: user.agentIds,
+        granted: access.agents,
       });
-      return scoped.map((id) => ({ id, name: names.get(id) ?? null }));
     };
     const { caseStudies } = composeCaseStudiesForOwner({
       db,
-      owner: user.sub,
-      listOwnedAgentIds: async () => (await listOwnedAgents()).map((a) => a.id),
+      owner: owner,
+      listOwnedAgentIds,
       readArtifactText: async (artifactId) => {
         const artifact = await artifactLibrary.getContent(artifactId);
         if (!artifact || artifact.binary || artifact.tooLarge) return null;
         return artifact.content;
       },
     });
-    const metrics = metricsReader
+    const metrics = telemetryReader
       ? createMetricsService({
-          reader: metricsReader,
-          listOwnedAgents,
-          isInvocationTargetName,
-          connectionNames: async () =>
-            new Map(
-              (await connections.listConnections()).map((c) => [c.id, c.name]),
-            ),
-          sessionTypeSpend: createSessionTypeSpend({
-            readSpend: (agentIds, window) =>
-              metricsReader.spendBySession(agentIds, window),
-            categorizeSessions: (agentIds, sessionIds) =>
-              sessionDirectory.categorize(agentIds, sessionIds),
-          }),
+          reader: telemetryReader,
+          listOwnedAgentIds,
         })
       : createDisabledMetricsService();
     const telemetry = telemetryReader
-      ? createTelemetryService({ reader: telemetryReader, listOwnedAgents })
+      ? createTelemetryService({
+          reader: telemetryReader,
+          ownedAgentIds: async () => {
+            const [live, registered] = await Promise.all([
+              agentsRepo.list(owner),
+              listRegisteredAgentIds(owner),
+            ]);
+            return scopeOwnedAgentIds({
+              liveIds: live.map((agent) => agent.id),
+              registeredIds: registered,
+              granted: access.agents,
+            });
+          },
+          isLiveOwnedAgent: async (agentId) =>
+            (await agentsRepo.get(agentId, owner)) !== null,
+          isRegisteredAgent: (agentId) => isRegisteredAgentId(agentId, owner),
+          granted: access.agents,
+        })
       : createDisabledTelemetryService();
 
     /* UNIT_BOUNDARY_DESCRIPTION: a release can change the procedure of the security check, and a Schedule made before it still holds the old task, so a person's first request to a replica puts the current text over it. It rides on the assistant's provisioning, which nothing waits for; a failure is written here because that guard reports none, and the next request tries again. */
@@ -797,21 +714,15 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         await securityChecks.refresh();
       } catch (err) {
         process.stderr.write(
-          `[security-check] ${user.sub}: could not bring the check's task up to date: ${(err as Error).message}\n`,
+          `[security-check] ${owner}: could not bring the check's task up to date: ${(err as Error).message}\n`,
         );
       }
     };
 
-    /* UNIT_BOUNDARY_DESCRIPTION: the assistant is on for everyone who has not turned it off, so a person's first request gives them one — once, and never again after they delete theirs. It runs behind the replica's guard and is never awaited: a create takes as long as it takes, the person's page is answered without it, and the UI picks the Agent up from the agents live hint. An install pinned off pays nothing at all, and one that offers it reads the person's record first, which is one indexed read for anyone who already has it. A request from an API key or from an Agent's own credentials is not a person arriving, so it gives nothing. */
+    /* UNIT_BOUNDARY_DESCRIPTION: the assistant is on for everyone, so a person's first request gives them one — once, and never again after they delete theirs. It runs behind the replica's guard and is never awaited: a create takes as long as it takes, the person's page is answered without it, and the UI picks the Agent up from the agents live hint. It reads the person's record first, which is one indexed read for anyone who already has it. A request from an API key or from an Agent's own credentials is not a person arriving, so it gives nothing. */
     const provisionAssistant = (): void => {
-      if (config.featureModes.dambledore === "off") return;
-      if (
-        user.keyId !== undefined ||
-        user.agentIds !== "*" ||
-        user.actingEditor !== undefined
-      )
-        return;
-      provisioning.start(user.sub, async () => {
+      if (!personRequest) return;
+      provisioning.start(owner, async () => {
         await ensureAssistant();
         if (config.featureModes["security-check"] === "on")
           await securityChecks.ensure();
@@ -819,27 +730,15 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       });
     };
 
-    /* UNIT_BOUNDARY_DESCRIPTION: the security check follows the assistant. When the platform makes a person's assistant again, by the switch or by the onboarding reset, the check they have on moves to the new Agent, since its Schedule went with the old one. A failure is logged, not raised: the assistant itself was made. */
+    /* UNIT_BOUNDARY_DESCRIPTION: the security check follows the assistant. When the onboarding reset makes a person's assistant again, the check they have on moves to the new Agent, since its Schedule went with the old one. A failure is logged, not raised: the assistant itself was made. */
     const securityCheckFollowsAssistant = async (): Promise<void> => {
       try {
         if (await securityCheckOn()) await securityChecks.ensure();
       } catch (err) {
         process.stderr.write(
-          `[security-check] ${user.sub}: could not follow the assistant: ${(err as Error).message}\n`,
+          `[security-check] ${owner}: could not follow the assistant: ${(err as Error).message}\n`,
         );
       }
-    };
-
-    /* UNIT_BOUNDARY_DESCRIPTION: the switch itself is the ask, so this makes the assistant whenever the person has none under that name. */
-    const optInToAssistant = async () => {
-      if (
-        user.keyId !== undefined ||
-        user.agentIds !== "*" ||
-        user.actingEditor !== undefined
-      )
-        return;
-      await assistantOptIn();
-      await securityCheckFollowsAssistant();
     };
 
     const ctx: ApiContext = {
@@ -867,9 +766,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           });
         },
         slackDm: {
-          status: () => slackDm.status(user.sub),
+          status: () => slackDm.status(owner),
           connect: async (input) => {
-            const result = await slackDm.connect(user.sub, input);
+            const result = await slackDm.connect(owner, input);
             if (!result.ok)
               throw slackDmError(result.code, result.message, result.partial);
             return {
@@ -883,7 +782,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
             };
           },
           disconnect: async (input) => {
-            const result = await slackDm.disconnect(user.sub, input);
+            const result = await slackDm.disconnect(owner, input);
             if (!result.ok)
               throw slackDmError(result.code, result.message, result.partial);
             return {
@@ -895,8 +794,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           },
         },
         slackChannelChoices: async () => {
+          if (access.actor.kind !== "user") return { linked: false };
           const [choices, installs] = await Promise.all([
-            channelManager.slackChannelChoices(user.actingEditor ?? user.sub),
+            channelManager.slackChannelChoices(access.actor.id),
             listSlackInstalls(db)(),
           ]);
           return withWorkspaceNames(
@@ -925,9 +825,10 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       },
       egressRules,
       webSearch,
-      invocationsQuery,
-      environments: environmentsFor(user.sub),
-      invocationsControl,
+      environments: appsGatedByFeature(
+        environmentsFor(owner),
+        featureOn("apps"),
+      ),
       starterKits,
       kbShares,
       artifactLibrary,
@@ -935,42 +836,40 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       profiles,
       features,
       chatFormPreferences,
-      gettingStarted: gettingStarted.forOwner(user.sub),
-      sidebarOrder: sidebarOrder.forOwner(user.sub),
-      sessionPins: sessionPins.forOwner(user.sub, async (agentId) => {
-        if (await agentsRepo.isOwnedBy(agentId, user.sub)) return true;
-        const editorEmail = editorEmailOf(user);
-        if (editorEmail === null) return false;
-        const standing = await editorStanding(agentId, {
-          sub: user.sub,
-          editorEmail,
-        });
-        return standing?.permissions.includes("sessions") ?? false;
-      }),
+      gettingStarted: gettingStarted.forOwner(owner),
+      sidebarOrder: sidebarOrder.forOwner(owner),
+      ownerActivity: { touch: () => ownerActivity.touch(owner) },
+      sessionPins: sessionPins.forOwner(owner, (agentId) =>
+        agentsRepo.isOwnedBy(agentId, owner),
+      ),
       files,
       harnessConfig,
       links: config.links,
+      machineLinks: composeMachineLinksForOwner({ k8s: k8sClient, owner }),
       liveEvents,
       metrics,
       telemetry,
       terms,
-      usage: composeUsageForOwner(user.sub),
+      usage: composeUsageForOwner(owner),
       e2e,
       apiKeys,
       satellites,
       satelliteWorker: satellitesBoot.workerOps,
       budgets,
       spend: spendForOwner({
-        ownerSub: user.sub,
-        agentBinding: user.agentIds,
+        ownerSub: owner,
+        acting,
+        signedIn,
+        agentBinding: access.agents,
         isAgentOwnedBy: (agentId, ownerSub) =>
           agentsRepo.isOwnedBy(agentId, ownerSub),
       }),
-      spendCeilings: spendCeilingsForOperator(user.sub),
-      userBudgets: userBudgetsForOperator(user.sub),
-      loginTestimonials: loginTestimonials.forOperator(user.sub),
+      spendCeilings: spendCeilingsForOperator(owner),
+      userBudgets: userBudgetsForOperator(owner),
+      loginTestimonials: loginTestimonials.forOperator(owner),
       providerStatus,
-      user,
+      caller,
+      access,
       assistants: {
         ...assistants,
         resetOnboarding: async () => {
@@ -980,13 +879,46 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         },
       },
       provisionAssistant,
-      optInAssistant: optInToAssistant,
       e2eEnabled: config.e2eEnabled,
       featureModes: config.featureModes,
       telemetryBackend: telemetryReader !== null,
-      actOnAgent,
+      enforce: before.enforce,
     };
     return ctx;
   };
-  return contextFor;
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the context a request starts with: no service until the enforcement point has decided a call, then the services of what it allowed. A request that asks the same access again, such as the calls of one socket, reuses the services made for it; each call is still decided afresh. The assistant is provisioned for a person signed in, on their own account. */
+  const forRequest = (caller: Authenticated, surface: string): ApiContext => {
+    const made = new Map<string, ApiContext>();
+    const servicesOf = (access: RequestAccess): ApiContext => {
+      const key = `${access.account}\u0000${access.agents === "*" ? "*" : access.agents.join(",")}`;
+      const known = made.get(key);
+      if (known) return known;
+      const ctx = servicesFor(access, caller, surface, { enforce });
+      made.set(key, ctx);
+      return ctx;
+    };
+    const enforce: ApiContext["enforce"] = async (permission, target, call) =>
+      servicesOf(await enforcement.decide(caller, permission, target, call));
+    const { principal, credential } = caller;
+    const provisionAssistant = (): void => {
+      if (principal.kind !== "user" || credential.kind !== "session") return;
+      servicesOf({
+        actor: principal,
+        account: accountOfUser(principal.id),
+        agents: "*",
+      }).provisionAssistant();
+    };
+    return contextBeforeDecision({
+      caller,
+      enforce,
+      terms,
+      provisionAssistant,
+      e2eEnabled: config.e2eEnabled,
+      featureModes: config.featureModes,
+      telemetryBackend: telemetryReader !== null,
+    });
+  };
+
+  return { forRequest, enforcement };
 }

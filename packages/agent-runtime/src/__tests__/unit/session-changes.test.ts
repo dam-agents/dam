@@ -16,6 +16,8 @@ function fakeStore(): SessionMetadataStore {
     recordSeen: () => {},
     startRun: () => null,
     finishRun: () => {},
+    markFailed: () => {},
+    clearFailed: () => {},
     runStartsOf: () => [],
     recordSender: () => {},
     recordContinuation: () => {},
@@ -32,6 +34,7 @@ function fakeStore(): SessionMetadataStore {
     adopt: () => {},
     tombstone: () => {},
     isTombstoned: () => false,
+    settleTerminalSessions: () => ({ moved: [], kept: [], retired: [] }),
   };
 }
 

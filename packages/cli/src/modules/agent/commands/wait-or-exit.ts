@@ -81,14 +81,14 @@ export async function waitForRunningOrExit(
   }
 }
 
-export const REFUSAL_HINT =
+const REFUSAL_HINT =
   "hint: delete an agent you no longer use to free room, then start this one again; it may also start by itself once room frees";
 
-export function refusalReason(agent: AgentView): string {
+function refusalReason(agent: AgentView): string {
   return agent.overBudgetMessage ?? "your agents' resources are in use";
 }
 
-export function failureReason(agent: AgentView): string {
+function failureReason(agent: AgentView): string {
   return agent.error ?? agent.podTerminationReason ?? "unknown";
 }
 
@@ -98,7 +98,21 @@ export async function startFailure(
 ): Promise<string | null> {
   const now = await svc.get(agentId);
   if (!now.ok || now.value === null) return null;
+  if (now.value.disabled) return disabledReason(now.value);
   if (now.value.state === "over_budget") return refusalReason(now.value);
   if (now.value.state === "error") return failureReason(now.value);
   return null;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: why a disabled Agent does not answer, with the command that brings it back; it wins over any transport reason, which can only say the Agent is stopped. */
+export function disabledReason(agent: Pick<AgentView, "name">): string {
+  return `it is disabled; \`dam agent enable ${agent.name}\` turns it back on`;
+}
+
+export async function disabledAgentReason(
+  svc: AgentService,
+  agentId: string,
+): Promise<string | null> {
+  const now = await svc.get(agentId);
+  return now.ok && now.value?.disabled ? disabledReason(now.value) : null;
 }

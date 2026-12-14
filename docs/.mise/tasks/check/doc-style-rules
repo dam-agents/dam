@@ -1,0 +1,51 @@
+#!/usr/bin/env node
+//MISE description="The style check counts what a reader reads and names each rule a page breaks"
+/* TEST_OVERVIEW: check:doc-style measures four rules of the architecture style guide. It must count
+the prose a reader reads, not the Markdown around it, and must name each rule a page breaks with
+enough of the page to find the place. */
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { countWords, LIMITS, styleProblems } from "./doc-style";
+
+const page = (body, opening = "The gateway adds credentials to what an agent sends out.") => `# Gateway\n\nLast verified: 2026-12-02\n\n${opening}\n\n## How it works\n\n${body}\n`;
+const words = (n) => Array.from({ length: n }, (_, i) => (i === 0 ? "Word" : `word${i}`)).join(" ");
+
+describe("doc-style", () => {
+  // TEST_SCENARIO: A page that follows the guide must pass, or the check would refuse what the guide asks for.
+  it("passes a page that follows the guide", () => {
+    assert.deepEqual(styleProblems(page("It ends the agent's TLS.\nIt asks the api-server about each request.")), []);
+  });
+
+  // TEST_SCENARIO: Links, code spans and pictures are Markdown, not words a reader reads. A link counts as its text, a code span as one word, and a picture or a code block as nothing.
+  it("counts the words a reader reads", () => {
+    const body = "See [the gateway page](credential-gateway.md) and `envoy`.\n\n<picture>\n  <img src=\"x.svg\" alt=\"many words in the alt text here\">\n</picture>\n\n```sh\nmise run check with many words\n```";
+    const count = (markdown) => countWords(markdown.replace(/^#.*$/gm, ""));
+    const problems = styleProblems(page(body));
+    assert.deepEqual(problems, []);
+    assert.equal(count("See the gateway page and code."), 6);
+  });
+
+  // TEST_SCENARIO: Each measurable rule fails on its own, with a message that names the rule and its limit.
+  it("names each rule a page breaks", () => {
+    const long = page(Array.from({ length: 80 }, () => `${words(20)}.`).join("\n"), `${words(85)}.`);
+    const problems = styleProblems(`${long}\n\`\`\`mermaid\nflowchart LR\n\`\`\`\n\nOne ${words(31)}.\n`);
+    assert.match(problems[0], new RegExp(`words; a page is at most ${LIMITS.pageWords}`));
+    assert.ok(problems.some((p) => /has a 32-word sentence/.test(p)));
+    assert.ok(problems.some((p) => /has a Mermaid diagram/.test(p)));
+    assert.ok(problems.some((p) => /has a 85-word opening/.test(p)));
+  });
+
+  // TEST_SCENARIO: The opening is what a reader who stops early takes away, and the date says when the page was last checked. A page with neither must fail.
+  it("asks for an opening and a Last verified line", () => {
+    assert.deepEqual(styleProblems("# Gateway\n\nLast verified: 2026-12-02\n\n## How it works\n\nIt works.\n"), [
+      "has no opening: start with two to four sentences on what the subsystem is and what it is for",
+    ]);
+    assert.deepEqual(styleProblems("# Gateway\n\nIt adds credentials.\n"), ['has no "Last verified: YYYY-MM-DD" line under its title']);
+  });
+
+  // TEST_SCENARIO: One line may hold a list item or a table row with several short sentences. Each sentence is measured on its own, so short sentences on one line pass.
+  it("measures each sentence of a line on its own", () => {
+    assert.deepEqual(styleProblems(page(`- ${words(20)}. ${words(20)}.\n\n| a | ${words(25)} |\n| - | - |`)), []);
+  });
+});

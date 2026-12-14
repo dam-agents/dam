@@ -1,9 +1,11 @@
 import type { StarterKitView } from "api-server-api";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import {
   exitOnServiceError,
   serviceErrorDescription,
   type ErrorDescription,
 } from "../../shared/trpc/print.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
@@ -13,8 +15,27 @@ import type {
   KitRefusedError,
   TransportError,
 } from "../domain/errors.js";
-import { findCatalogKit, kitLinkUrl } from "../domain/kit-ref.js";
-import type { KitService } from "../services/kit-service.js";
+import { findCatalogKit, kitLinkUrl, kitRefOf } from "../domain/kit-ref.js";
+
+const REFUSALS = new Set([
+  "BAD_REQUEST",
+  "NOT_FOUND",
+  "CONFLICT",
+  "PRECONDITION_FAILED",
+  "BAD_GATEWAY",
+]);
+
+export function refusable<T>(fn: () => Promise<T>) {
+  return trpcCall(fn, (e, code): KitRefusedError | undefined =>
+    code !== undefined && REFUSALS.has(code)
+      ? {
+          kind: "kit-refused",
+          code,
+          reason: e instanceof Error ? e.message : code,
+        }
+      : undefined,
+  );
+}
 
 export function kitErrorDescription(
   error: KitRefusedError | TransportError | AuthRequiredError,
@@ -40,15 +61,15 @@ export function kitErrorDescription(
  * exits with an error that names it and points at `dam kit list`.
  */
 export async function resolveKitOrExit(
-  svc: KitService,
+  trpc: TrpcClient,
   ref: string,
   host: string,
-): Promise<{ kit: StarterKitView; catalogKits: readonly StarterKitView[] }> {
-  const listed = await svc.list();
-  exitOnServiceError(listed, host);
+): Promise<{ kit: StarterKitView; ref: string }> {
   const url = kitLinkUrl(ref);
   if (url !== null) {
-    const linked = await svc.inspect(url);
+    const linked = await refusable(() =>
+      trpc.starterKits.inspect.query({ url }),
+    );
     exitOnServiceError(linked, host, (error, h) =>
       error.kind === "kit-refused"
         ? {
@@ -60,8 +81,10 @@ export async function resolveKitOrExit(
           }
         : serviceErrorDescription(error, h),
     );
-    return { kit: linked.value, catalogKits: listed.value };
+    return { kit: linked.value, ref: kitRefOf(linked.value, []) };
   }
+  const listed = await trpcCall(() => trpc.starterKits.list.query());
+  exitOnServiceError(listed, host);
   const found = findCatalogKit(listed.value, ref);
   exitOnServiceError(found, host, (error) => ({
     stderr:
@@ -70,5 +93,5 @@ export async function resolveKitOrExit(
         : `error: no starter kit \`${ref}\` on this server\nhint: run \`dam kit list\` to see the starter kits\n`,
     exitCode: EXIT_INVALID_INPUT,
   }));
-  return { kit: found.value, catalogKits: listed.value };
+  return { kit: found.value, ref: kitRefOf(found.value, listed.value) };
 }

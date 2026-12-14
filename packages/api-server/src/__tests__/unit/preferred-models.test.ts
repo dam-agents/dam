@@ -3,8 +3,8 @@
  * provider's Connection cannot: which model a new agent runs when nobody
  * picked one, and which model Claude Code's permission classifier runs on. The
  * `work` list answers a harness with its own models first — Claude Code Claude,
- * Codex GPT, Bob Bob's own names — and then with DeepSeek V4.1 Flash, which
- * every install serves, so an agent runs on the models its harness was built
+ * Codex GPT, Bob Bob's own names — and then with CurveBender's Inkling 2
+ * Small, then DeepSeek V4.1 Flash, which every install serves, so an agent runs on the models its harness was built
  * for wherever a granted provider serves them. Its matcher folds the spellings
  * providers use for the same model and refuses a different version, so a
  * listing that holds only an older model falls through instead of running on
@@ -36,6 +36,10 @@ describe("the preferred model matcher", () => {
     ])
       expect(matches(id, "deepseek")).toBe(true);
     expect(matches("rits/deepseek-ai/DeepSeek-V3.2", "deepseek")).toBe(false);
+    expect(matches("rits/thinkingmachines/Inkling-2-Small", "inkling")).toBe(
+      true,
+    );
+    expect(matches("inkling-2", "inkling")).toBe(false);
     expect(matches("rits/deepseek-ai/DeepSeek-V4.1-Base", "deepseek")).toBe(
       false,
     );
@@ -81,6 +85,7 @@ describe("preferredModelOf", () => {
       "rits/zai-org/glm-5-4",
       "rits/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-NVFP4",
       "rits/deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      "rits/thinkingmachines/Inkling-2-Small",
     ],
   };
   const anthropic = {
@@ -99,8 +104,8 @@ describe("preferredModelOf", () => {
     listed: ["gpt-6.1-sol", "gpt-6.1-nano", "gpt-5.5"],
   };
 
-  // TEST_SCENARIO: a harness's own models come first in the list, so a Claude Code agent holding both Anthropic and CurveBender starts on Claude Opus, and one holding only CurveBender on DeepSeek; within one entry the providers' own order decides, and a provider that lists neither is passed over.
-  it("answers a harness with its own models, then with DeepSeek", () => {
+  // TEST_SCENARIO: a harness's own models come first in the list, so a Claude Code agent holding both Anthropic and CurveBender starts on Claude Opus, and one holding only CurveBender on Inkling; within one entry the providers' own order decides, and a provider that lists neither is passed over.
+  it("answers a harness with its own models, then with Inkling", () => {
     expect(preferredModelOf("work", [anthropic, cb], "claude-code")).toEqual({
       alias: "anthropic",
       upstreamId: "claude-opus-5-5",
@@ -111,7 +116,7 @@ describe("preferredModelOf", () => {
     });
     expect(preferredModelOf("work", [cb], "claude-code")).toEqual({
       alias: "cb",
-      upstreamId: "rits/deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      upstreamId: "rits/thinkingmachines/Inkling-2-Small",
     });
     expect(preferredModelOf("work", [anthropic, openai], "codex")).toEqual({
       alias: "openai",
@@ -123,20 +128,32 @@ describe("preferredModelOf", () => {
     });
     expect(preferredModelOf("work", [cb, bob], "claude-code")).toEqual({
       alias: "cb",
-      upstreamId: "rits/deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      upstreamId: "rits/thinkingmachines/Inkling-2-Small",
     });
   });
 
-  // TEST_SCENARIO: a harness that names no model of its own runs on DeepSeek, whatever its providers serve: Pi and the experimental harnesses, and a caller that names no harness at all, such as an unrouted image's own harness.
-  it("falls to DeepSeek for a harness with no models of its own", () => {
+  // TEST_SCENARIO: a harness that names no model of its own runs on Inkling, whatever its providers serve: Pi and the experimental harnesses, and a caller that names no harness at all, such as an unrouted image's own harness.
+  it("falls to Inkling for a harness with no models of its own", () => {
     for (const harness of ["pi", "hermes", "copilot", "gemini-cli", undefined])
       expect(preferredModelOf("work", [anthropic, cb], harness)).toEqual({
         alias: "cb",
-        upstreamId: "rits/deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        upstreamId: "rits/thinkingmachines/Inkling-2-Small",
       });
   });
 
-  // TEST_SCENARIO: another harness's models answer last, so an agent whose providers serve no DeepSeek still gets a curated model rather than the first one listed: Pi on Anthropic alone runs on Claude, and Claude Code on OpenAI alone on GPT.
+  // TEST_SCENARIO: a provider that serves DeepSeek but no Inkling, such as IBM's LiteLLM proxy, still answers a harness with no models of its own on DeepSeek rather than on another harness's model.
+  it("falls to DeepSeek where no provider lists Inkling", () => {
+    const litellm = {
+      alias: "ibm",
+      listed: ["aws/claude-opus-5-5", "azure/DeepSeek-V4.1-Flash"],
+    };
+    expect(preferredModelOf("work", [litellm], "pi")).toEqual({
+      alias: "ibm",
+      upstreamId: "azure/DeepSeek-V4.1-Flash",
+    });
+  });
+
+  // TEST_SCENARIO: another harness's models answer last, so an agent whose providers serve neither Inkling nor DeepSeek still gets a curated model rather than the first one listed: Pi on Anthropic alone runs on Claude, and Claude Code on OpenAI alone on GPT.
   it("answers another harness's models where nothing else is listed", () => {
     expect(preferredModelOf("work", [anthropic], "pi")).toEqual({
       alias: "anthropic",
@@ -148,7 +165,7 @@ describe("preferredModelOf", () => {
     });
     expect(preferredModelOf("work", [cb], "codex")).toEqual({
       alias: "cb",
-      upstreamId: "rits/deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      upstreamId: "rits/thinkingmachines/Inkling-2-Small",
     });
   });
 

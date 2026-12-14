@@ -1,11 +1,9 @@
 import { kcSanitize } from "keycloakify/lib/kcSanitize";
 import type { PageProps } from "keycloakify/login/pages/PageProps";
 
+import { buttonClass } from "../../components/button.js";
 import type { I18n } from "../i18n.js";
 import type { KcContext } from "../KcContext.js";
-
-const ACTION_LINK_CLASS =
-  "border-input bg-background hover:bg-muted focus-visible:ring-ring inline-flex h-11 w-full items-center justify-center gap-2 rounded-md border px-8 text-sm font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none";
 
 export default function Info(
   props: PageProps<Extract<KcContext, { pageId: "info.ftl" }>, I18n>,
@@ -62,7 +60,14 @@ export default function Info(
         />
 
         {action && (
-          <a href={action.href} className={ACTION_LINK_CLASS}>
+          <a
+            href={action.href}
+            className={buttonClass({
+              variant: "outline",
+              size: "lg",
+              className: "w-full",
+            })}
+          >
             {action.label}
           </a>
         )}

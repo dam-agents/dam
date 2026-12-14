@@ -10,11 +10,9 @@ import { emitToast } from "@/lib/toast";
 import { useAppConnections } from "../api/queries.js";
 import { OAuthPopupWait } from "../components/oauth-popup-wait.js";
 import { useTemplateCreateSubmit } from "../hooks/use-template-create-submit.js";
-import { useToolApprovalOffered } from "../hooks/use-tool-approval-offered.js";
 import { buildCreatePayload } from "../lib/build-create-payload.js";
 import { templateSubmitLabel } from "../lib/catalog-providers.js";
 import { newParentNameRule } from "../lib/connection-hierarchy.js";
-import { appScopeFieldsChosen } from "../lib/github-app-scope-fields.js";
 import {
   ANOTHER_HOST,
   hostChoicesOf,
@@ -29,9 +27,7 @@ import {
   templateFormDefaults,
   type TemplateFormValues,
 } from "../lib/template-form-schema.js";
-import { ownToolModeNames, pickableToolModes } from "../lib/tool-mode.js";
 import { DisclosureBox } from "./disclosure-box.js";
-import { GithubAppScopePicker } from "./github-app-scope-picker.js";
 import { GithubAppSetupHint } from "./github-app-setup-hint.js";
 import { GitHubEnterpriseHostPicker } from "./github-enterprise-host-picker.js";
 import { GithubStepsCallout } from "./github-steps-callout.js";
@@ -39,7 +35,6 @@ import { LabeledInput } from "./labeled-input.js";
 import { OAuthAppHint } from "./oauth-app-hint.js";
 import { OverridableSection } from "./overridable-section.js";
 import { TemplateFieldInput } from "./template-field-input.js";
-import { ToolModeField } from "./tool-mode-field.js";
 
 const NO_CONNECTIONS: ConnectionView[] = [];
 
@@ -109,13 +104,11 @@ export function TemplateCreateFormBody({
       },
     });
   const isGithubApp = template.authKind === "github-app";
-  const [access, fields, toolMode] = useWatch({
+  const [fields] = useWatch({
     control,
-    name: ["access", "fields", "toolMode"],
+    name: ["fields"],
   });
-  const toolApproval = useToolApprovalOffered();
-  const toolModes = pickableToolModes(template.toolAccess, toolApproval);
-  const alone = isGithubApp && access === "later";
+  const alone = isGithubApp;
 
   const {
     submit,
@@ -166,8 +159,6 @@ export function TemplateCreateFormBody({
   );
 
   const submitCopy = templateSubmitLabel(template.id);
-  const reachUnchosen =
-    isGithubApp && access === "narrowed" && !appScopeFieldsChosen(fields ?? {});
   const scopeInputNames = new Set(
     isGithubApp ? ["repositories", "repositoryIds", "permissions"] : [],
   );
@@ -191,9 +182,6 @@ export function TemplateCreateFormBody({
   );
   const overridable = template.inputs.filter((i) => i.state === "overridable");
 
-  const scopeFallbackInputs = template.inputs.filter(
-    (i) => i.name === "repositories" || i.name === "permissions",
-  );
   const optionalCollapsed = template.category === "mcp";
 
   const fieldsRegion = (
@@ -289,30 +277,6 @@ export function TemplateCreateFormBody({
         </DisclosureBox>
       )}
 
-      {template.toolAccess && toolModes.length > 0 && (
-        <ToolModeField
-          value={toolMode ?? template.toolAccess.defaultMode}
-          onChange={(next) => setValue("toolMode", next, { shouldDirty: true })}
-          modes={toolModes}
-          ownNames={ownToolModeNames(template.toolAccess)}
-          testIdPrefix="connection-access"
-        />
-      )}
-
-      {isGithubApp && (
-        <GithubAppScopePicker
-          control={control}
-          templateId={template.id}
-          setField={(name, value) =>
-            setValue(`fields.${name}`, value, { shouldDirty: true })
-          }
-          fallbackInputs={scopeFallbackInputs}
-          hostRequired={
-            template.inputs.find((i) => i.name === "host")?.state === "required"
-          }
-        />
-      )}
-
       {overridable.length > 0 && (
         <OverridableSection
           inputs={overridable}
@@ -355,7 +319,7 @@ export function TemplateCreateFormBody({
       </Button>
       <Button
         onClick={onSubmit}
-        disabled={pending || reachUnchosen}
+        disabled={pending}
         data-testid="connection-create-submit"
       >
         {verifying ? (

@@ -4,10 +4,9 @@ import { match } from "ts-pattern";
 import { formatDateTime } from "@/lib/format-time";
 
 import { getBrand } from "../../../brand.js";
-import { formatTokens } from "../../metrics/lib/format.js";
 import { joinNames } from "./coverage.js";
 import type { SpendBucket } from "./day-buckets.js";
-import { bareSpend, formatSpend } from "./format.js";
+import { bareSpend, formatSpend, formatTokens } from "./format.js";
 import { formatDay, formatRange, formatSoFar } from "./range-label.js";
 import type { PresetPeriod } from "./spend-period.js";
 import type { DayRange } from "./utc-day.js";
@@ -27,6 +26,8 @@ export const EDIT_IN_PROVIDERS = "Edit in Providers";
 
 export const AGENT_LIMIT_HELP =
   "Counts the paid API calls of this agent and its sub-agents.";
+
+export const SUB_AGENT_LIMIT_HELP = "Counts the paid API calls of this agent.";
 
 export const ALL_YOUR_AGENTS = "all your agents";
 
@@ -110,14 +111,6 @@ export function spentOfLimit(
       ? formatSpend(amountMicros, unit)
       : bareSpend(amountMicros, unit);
   return `${bareSpend(spentMicros, unit)} of ${limit}`;
-}
-
-export function spentOfLimitToday(
-  spentMicros: number,
-  amountMicros: number,
-  unit: SpendUnit,
-): string {
-  return `${spentOfLimit(spentMicros, amountMicros, unit)} today`;
 }
 
 export function percentOfLimit(
@@ -281,21 +274,6 @@ export const NO_SPEND_IN_PERIOD = "No API spend in this period.";
 
 export const SPEND_LOAD_ERROR = "Spend could not be loaded.";
 
-export function meteringNoticeTitle(startDay: string): string {
-  return `From ${formatDay(startDay)}, ${getBrand().name} measures the cost of each model call itself.`;
-}
-
-export const METERING_NOTICE_DETAIL =
-  "Before that, it only had estimates from the agents, so earlier days are not shown.";
-
-export const DISMISS_NOTICE = "Dismiss this notice";
-
-export function dismissNoticeHelp(earlierEstimatesOpen: boolean): string {
-  return earlierEstimatesOpen
-    ? "Hide this notice in this browser. The earlier estimates stay on Settings › Usage."
-    : "Hide this notice in this browser.";
-}
-
 export const SHOW_PLAN_USE = "Show what subscriptions cover";
 
 export const PLAN_USE_HELP =
@@ -406,17 +384,6 @@ export function noPriceYetHelp(): string {
   return `${brand} has no price yet for the model of these calls, so they count $0. When ${brand} gets the price, it prices them from their tokens, and these figures go up. Your operator can set a price sooner.`;
 }
 
-export const VIEW_EARLIER_ESTIMATES = "View the earlier estimates";
-
-export const HIDE_EARLIER_ESTIMATES = "Hide the earlier estimates";
-
-export const EARLIER_ESTIMATES_HEADING =
-  "Earlier estimates, reported by the agents";
-
-export function earlierEstimatesText(closesOn: string): string {
-  return `Each agent reported these figures about itself. They are estimates at list prices, and they include calls that a subscription covers. No spend limit uses them. This view closes on ${formatDay(closesOn)}.`;
-}
-
 export const MODEL_TIME = "Sum of call times";
 
 export const MODEL_TIME_HELP =
@@ -427,7 +394,7 @@ export const SPEND_BY_SESSION_TYPE = "Spend by session type";
 export const SUB_AGENTS = "Sub-agents";
 
 export const SUB_AGENTS_HELP =
-  "Calls by sub-agents. They count toward the agent that started them.";
+  "Calls by sub-agents. They count toward their parent.";
 
 export const NO_SESSION = "No session";
 
@@ -452,10 +419,6 @@ export function showMoreSubAgents(count: number): string {
 }
 
 export const SHOW_LESS = "Show less";
-
-export function subAgentOwnCalls(rootName: string): string {
-  return `These are this sub-agent's own calls. They count for the limits of ${rootName}.`;
-}
 
 function units(micros: number, decimals: number): string {
   const value = micros / 1_000_000;
@@ -504,10 +467,6 @@ export function callSpanLine(firstAt: string, lastAt: string): string {
       minute: "2-digit",
     });
   return `Calls from ${at(firstAt)} to ${at(lastAt)}.`;
-}
-
-export function subAgentPart(amounts: string): string {
-  return `Of this, ${amounts} came from sub-agents.`;
 }
 
 export const ESTIMATED_CALL_HELP =

@@ -1,4 +1,4 @@
-import { AGENT_PERMISSIONS } from "api-server-api";
+import { ROLES } from "api-server-api";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -8,7 +8,7 @@ import {
 import { resolveAgentDisplay } from "../../modules/agents/utils/agent-resolver.js";
 import type { AgentView } from "../../types.js";
 
-const OWNS = [...AGENT_PERMISSIONS];
+const OWNS = [...ROLES.owner];
 
 const agent = (id: string, state: AgentView["state"]): AgentView => ({
   id,
@@ -23,10 +23,12 @@ const agent = (id: string, state: AgentView["state"]): AgentView => ({
   image: "x:latest",
   requireConnectionAddress: false,
   webSearchControl: false,
+  restricted: false,
   whisper: true,
   grantedSecretIds: [],
   grantedConnectionIds: [],
   stopRequested: false,
+  disabled: false,
   overBudget: false,
   state,
   podRestarts: 0,
@@ -34,7 +36,6 @@ const agent = (id: string, state: AgentView["state"]): AgentView => ({
   unsupportedContributionKinds: [],
   workspaceFailures: [],
   channels: [],
-  spawnedBy: null,
   environmentOf: null,
   access: { role: "owner", editors: [], permissions: OWNS },
 });
@@ -73,6 +74,16 @@ describe("resolveAgentDisplay", () => {
     expect(out.state).toBe("starting");
     expect(out.slowStart).toBe(true);
     expect(out.powerAction).toBe("restart");
+  });
+
+  // TEST_SCENARIO: a disabled agent reads as disabled whatever its pod does, and offers neither Wake nor Restart, since only enabling it lets it run again.
+  test("a disabled agent shows disabled and offers no power action", () => {
+    const out = resolveAgentDisplay(
+      { ...agent("a", "hibernated"), disabled: true },
+      new Set(["a"]),
+    );
+    expect(out.state).toBe("disabled");
+    expect(out.powerAction).toBe(null);
   });
 
   // TEST_SCENARIO: an agent stopped after a start that never came up shows as an error with its Start action, not as an idle agent, so the failed start stays visible.

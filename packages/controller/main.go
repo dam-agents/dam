@@ -17,7 +17,9 @@ import (
 	"syscall"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -28,6 +30,9 @@ import (
 	"k8s.io/client-go/informers"
 	coreinformers "k8s.io/client-go/informers/core/v1"
 	"k8s.io/client-go/kubernetes"
+	coordinationv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
+	"k8s.io/client-go/metadata"
+	"k8s.io/client-go/metadata/metadatainformer"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/leaderelection"
@@ -75,10 +80,7 @@ func main() {
 	}
 
 	// UNIT_BOUNDARY_DESCRIPTION: a reconcile spends almost all of its time waiting for this limiter rather than for the API server. Measured on a 80-agent install: each reconcile issues around thirty calls, every one of them answered in single-digit milliseconds and then followed by a wait until the next token — twenty milliseconds apart at fifty a second, which is where a 700 ms reconcile goes. The drift sweep hands the queue every agent at once, so the fleet costs thirty calls times its size, and an agent created during that window waits behind all of it. Raising the ceiling is what shortens that wait: the agent workers all queue for the same tokens, since the limiter is shared, so more workers buy no throughput, and the API server was never the thing saying no.
-	if restCfg.QPS == 0 {
-		restCfg.QPS = 200
-		restCfg.Burst = 400
-	}
+	restCfg.QPS, restCfg.Burst = cfg.KubeQPS, cfg.KubeBurst
 	slog.Info("kube client rate limits", "qps", restCfg.QPS, "burst", restCfg.Burst)
 
 	restCfg.Wrap(telemetry.WrapTransport)
@@ -93,6 +95,11 @@ func main() {
 		slog.Error("creating dynamic client", "error", err)
 		os.Exit(1)
 	}
+	metaClient, err := metadata.NewForConfig(restCfg)
+	if err != nil {
+		slog.Error("creating metadata client", "error", err)
+		os.Exit(1)
+	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
@@ -101,7 +108,7 @@ func main() {
 	if markerName == "" {
 		markerName = agentstore.MarkerName(cfg.ReleaseName)
 	}
-	marker, err := agentstore.ReadMarker(ctx, client, cfg.Namespace, markerName)
+	marker, err := agentstore.WaitForAbsorb(ctx, client, cfg.Namespace, markerName, cfg.AgentStore, 3*time.Minute, 2*time.Second)
 	if err != nil {
 		slog.Error("reading the agent store marker", "name", markerName, "error", err)
 		os.Exit(1)
@@ -147,29 +154,37 @@ func main() {
 		})
 	}
 
-	lock := &resourcelock.LeaseLock{
-		LeaseMeta: metav1.ObjectMeta{Name: cfg.LeaseName, Namespace: cfg.Namespace},
-		Client:    client.CoordinationV1(),
-		LockConfig: resourcelock.ResourceLockConfig{
-			Identity: cfg.PodName,
-		},
+	// UNIT_BOUNDARY_DESCRIPTION: the lease is renewed through a client of its own, whose rate limiter no backlog of reconciles can hold a renewal behind. Each call on it gives up within half the gap between the renew deadline and the lease's end: a leader that failed to renew still tries to release the lease, with one more call, before its workers stop, and that call must end before another candidate may take the lease.
+	leaseCfg := rest.CopyConfig(restCfg)
+	leaseCfg.Timeout = (cfg.LeaseDuration - cfg.LeaseRenewDeadline) / 2
+	leaseClient, err := kubernetes.NewForConfig(leaseCfg)
+	if err != nil {
+		slog.Error("creating the lease client", "error", err)
+		os.Exit(1)
 	}
+	leaderelection.RunOrDie(ctx, leaderElection(cfg, leaseClient.CoordinationV1(), func(ctx context.Context) {
+		run(ctx, client, dynClient, metaClient, cfg, postgres, marker[agentstore.KeyAbsorbed], health)
+	}))
+}
 
-	leaderelection.RunOrDie(ctx, leaderelection.LeaderElectionConfig{
-		Lock:            lock,
-		LeaseDuration:   15 * time.Second,
-		RenewDeadline:   10 * time.Second,
-		RetryPeriod:     2 * time.Second,
+func leaderElection(cfg *config.Config, leases coordinationv1.CoordinationV1Interface, lead func(context.Context)) leaderelection.LeaderElectionConfig {
+	return leaderelection.LeaderElectionConfig{
+		Lock: &resourcelock.LeaseLock{
+			LeaseMeta:  metav1.ObjectMeta{Name: cfg.LeaseName, Namespace: cfg.Namespace},
+			Client:     leases,
+			LockConfig: resourcelock.ResourceLockConfig{Identity: cfg.PodName},
+		},
+		LeaseDuration:   cfg.LeaseDuration,
+		RenewDeadline:   cfg.LeaseRenewDeadline,
+		RetryPeriod:     config.LeaseRetryPeriod,
 		ReleaseOnCancel: true,
 		Callbacks: leaderelection.LeaderCallbacks{
-			OnStartedLeading: func(ctx context.Context) {
-				run(ctx, client, dynClient, cfg, postgres, marker[agentstore.KeyAbsorbed], health)
-			},
+			OnStartedLeading: lead,
 			OnStoppedLeading: func() {
 				slog.Info("lost leadership")
 			},
 		},
-	})
+	}
 }
 
 func logLevel() slog.Level {
@@ -183,17 +198,19 @@ func logLevel() slog.Level {
 	return level
 }
 
-func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Interface, cfg *config.Config, postgres *store.Store, absorbedStamp string, health *healthState) {
+func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Interface, metaClient metadata.Interface, cfg *config.Config, postgres *store.Store, absorbedStamp string, health *healthState) {
 	slog.Info("started leading", "namespace", cfg.Namespace, "agentStore", cfg.AgentStore)
+	health.lead()
 
 	// UNIT_BOUNDARY_DESCRIPTION: The rows are the Agent source in Postgres mode, so no informer watches
 	// UNIT_BOUNDARY_DESCRIPTION: the custom resources there. Everything else — pods, machines, Secrets,
 	// UNIT_BOUNDARY_DESCRIPTION: nodes — is still Kubernetes, and is wired the same in both modes.
 	var dynFactory dynamicinformer.DynamicSharedInformerFactory
-	var agentInformer informers.GenericInformer
+	var agentInformer, budgetInformer informers.GenericInformer
 	if postgres == nil {
 		dynFactory = dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynClient, 30*time.Second, cfg.Namespace, nil)
 		agentInformer = dynFactory.ForResource(reconciler.AgentsGVR)
+		budgetInformer = dynFactory.ForResource(reconciler.UserBudgetsGVR)
 	}
 
 	podFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
@@ -217,7 +234,39 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		stripManagedFields,
 	).Apps().V1().StatefulSets().Informer()
 
-	agentReconciler := reconciler.NewAgentReconciler(client, dynClient, cfg).WithPodCache(podInformer.Lister()).WithStatefulSetCache(statefulSetInformer)
+	agentReconciler := reconciler.NewAgentReconciler(client, dynClient, metaClient, cfg).WithPodCache(podInformer.Lister()).WithStatefulSetCache(statefulSetInformer)
+	// UNIT_BOUNDARY_DESCRIPTION: the small children a steady reconcile only compares — its ServiceAccount, Service and envoy bootstrap ConfigMap are watched as the Agent labels them select, and its owner's runner Service and ServiceAccount as the runner label does. The ConfigMap keeps a digest of each value rather than the rendered YAML. A kind the informer does not hold is read live, so a cluster that lists none of them reconciles exactly as before.
+	childFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
+		informers.WithNamespace(cfg.Namespace),
+		informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
+			opts.LabelSelector = reconciler.LabelAgent
+		}),
+		stripManagedFields,
+	)
+	agentServices := childFactory.Core().V1().Services()
+	agentAccounts := childFactory.Core().V1().ServiceAccounts()
+	// UNIT_BOUNDARY_DESCRIPTION: a runner's NetworkPolicy carries the runner's own labels rather than its agents', so this informer selects none: every NetworkPolicy in the agent namespace is one this install rendered or this controller wrote — an agent's gateway pair, a runner's, or the image cache's.
+	networkPolicyFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
+		informers.WithNamespace(cfg.Namespace),
+		stripManagedFields,
+	)
+	networkPolicies := networkPolicyFactory.Networking().V1().NetworkPolicies()
+	configMapFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
+		informers.WithNamespace(cfg.Namespace),
+		informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
+			opts.LabelSelector = reconciler.LabelAgent
+		}),
+		informers.WithTransform(reconciler.DigestConfigMapData),
+	)
+	configMaps := configMapFactory.Core().V1().ConfigMaps()
+	// UNIT_BOUNDARY_DESCRIPTION: a Certificate is the one cached child with two label schemes — an agent leaf is labelled with its Agent, a runner's with its owner — so the informer selects neither and watches the namespace, where every Certificate is this controller's own.
+	certificateFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynClient, 30*time.Second, cfg.Namespace, nil)
+	certificates := certificateFactory.ForResource(reconciler.CertificateGVR)
+	// UNIT_BOUNDARY_DESCRIPTION: an Agent's two AuthorizationPolicies sit in the release namespace beside the api-server, selected by the Agent's own label, where neither the certificates' factory nor the agent namespace's holds them.
+	releasePolicyFactory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynClient, 30*time.Second, cfg.ReleaseNamespace, func(opts *metav1.ListOptions) {
+		opts.LabelSelector = reconciler.LabelAgent
+	})
+	releasePolicies := releasePolicyFactory.ForResource(reconciler.AuthzPolicyGVR)
 	if postgres != nil {
 		agentReconciler.WithAgentBackend(postgres).
 			WithAgentCache(postgres.Lister()).
@@ -226,7 +275,11 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 				return postgres.AssertAbsorbed(ctx, absorbedStamp)
 			})
 	} else {
-		agentReconciler.WithAgentCache(agentInformer.Lister()).WithAgentCacheSynced(agentInformer.Informer().HasSynced)
+		agentReconciler.
+			WithBudgetCache(budgetInformer.Lister()).
+			WithBudgetCacheSynced(budgetInformer.Informer().HasSynced).
+			WithAgentCache(agentInformer.Lister()).
+			WithAgentCacheSynced(agentInformer.Informer().HasSynced)
 	}
 
 	var runnerInformer, runnerPodInformer, nodeInformer cache.SharedIndexInformer
@@ -240,7 +293,20 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	runnerInformer = runnerFactory.Apps().V1().Deployments().Informer()
 	runnerPods := runnerFactory.Core().V1().Pods()
 	runnerPodInformer = runnerPods.Informer()
-	agentReconciler.WithRunnerCaches(runnerInformer, runnerPods.Lister())
+	runnerServices := runnerFactory.Core().V1().Services()
+	// UNIT_BOUNDARY_DESCRIPTION: nothing else watches an owner's gateway: a crash-looping gateway pod changes only the status of its Deployment, which no agent's reconcile sees. Its list is not waited for, since a cluster that lists no owner gateway runs every other backend.
+	ownerGatewayFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
+		informers.WithNamespace(cfg.Namespace),
+		informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
+			opts.LabelSelector = reconciler.OwnerGatewaySelector
+		}),
+		stripManagedFields,
+	)
+	ownerGatewayDeployments := ownerGatewayFactory.Apps().V1().Deployments()
+	agentReconciler.WithRunnerCaches(runnerInformer, runnerPods.Lister()).
+		WithChildCaches(configMaps.Informer(), agentServices.Informer(), runnerServices.Informer(),
+			agentAccounts.Informer(), networkPolicies.Informer(), certificates.Informer()).
+		WithAuthzPolicyCache(releasePolicies.Informer())
 	// UNIT_BOUNDARY_DESCRIPTION: nodes are cluster-scoped, so they take a factory of their own. A not-ready agent's reconcile asks about a node on every retry, and on a lost node those retries add up across the owner's agents. The watch keeps only the name and the Ready condition: the rest of a node object carries every image and attached volume of a shared cluster to answer one question.
 	nodes := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second, informers.WithTransform(func(obj interface{}) (interface{}, error) {
 		if node, ok := obj.(*corev1.Node); ok {
@@ -258,11 +324,42 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	nodeInformer = nodes.Informer()
 	agentReconciler.WithNodeCache(nodes.Lister(), nodeInformer.HasSynced)
 
+	// UNIT_BOUNDARY_DESCRIPTION: a steady reconcile of a running machine read the agent's leaf Secret, its owner's runner token and the runner's certificate live, one key of each. These two watches hold their metadata alone — no payload enters this process — and their selectors are the labels those Secrets carry: cert-manager copies the leaf label from the Certificate, and every object of a runner carries the runner component.
+	// UNIT_BOUNDARY_DESCRIPTION: they are created and wired before the sweeps, the delete worker and the workers start, because a reconcile reading these fields while they were being assigned is a data race, and the delete worker starts first on the store path. A watch answers nothing until it has listed, so a reconcile that runs before they start reads live, as it did before them.
+	secretWatch := func(selector string) informers.SharedInformerFactory {
+		return informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
+			informers.WithNamespace(cfg.Namespace),
+			informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
+				opts.LabelSelector = selector
+			}),
+			informers.WithTransform(reconciler.StripAgentSecret),
+		)
+	}
+	leafSecretFactory, runnerSecretFactory := secretWatch(reconciler.LeafSecretSelector), secretWatch(reconciler.RunnerSecretSelector)
+	leafSecrets, runnerSecrets := leafSecretFactory.Core().V1().Secrets().Informer(), runnerSecretFactory.Core().V1().Secrets().Informer()
+	// UNIT_BOUNDARY_DESCRIPTION: one watch of every Secret in the namespace, selected by nothing. pullauth reads a pull Secret by its data key whatever its type, and a secretRef is honoured only while its Secret carries the named owner's label, so no selector over labels or types holds every Secret a running machine reads — only asking the agent does. It lists and watches metadata only, and drops the annotations kubectl apply fills with a whole manifest, so no value of a Secret reaches this process through it.
+	secretReadersFactory := metadatainformer.NewFilteredSharedInformerFactory(metaClient, 30*time.Second, cfg.Namespace, nil)
+	allSecrets := secretReadersFactory.ForResource(corev1.SchemeGroupVersion.WithResource("secrets")).Informer()
+	if err := allSecrets.SetTransform(func(obj interface{}) (interface{}, error) {
+		if m, err := meta.Accessor(obj); err == nil {
+			m.SetAnnotations(nil)
+			m.SetManagedFields(nil)
+		}
+		return obj, nil
+	}); err != nil {
+		slog.Error("stripping Secret metadata", "error", err)
+		return
+	}
+	agentReconciler.WithSecretCaches(leafSecrets, runnerSecrets)
+
 	idleChecker := reconciler.NewIdleChecker(client, dynClient, cfg).WithMachineHalt(agentReconciler.HaltMachine).WithOwnerLock(agentReconciler.OwnerLock)
 	if postgres != nil {
 		idleChecker.WithAgentBackend(postgres)
 	}
+	// UNIT_BOUNDARY_DESCRIPTION: the install check is synchronous, so the leader does not reach its workers until it answers; the stage holds that wait to the same bound as a first list that never finishes.
+	health.blockedOn("the VM install check to finish")
 	agentReconciler.CheckVMInstall(ctx)
+	health.blockedOn("")
 	go every(ctx, 5*time.Minute, func() { agentReconciler.CheckVMInstall(ctx) })
 	go idleChecker.RunLoop(ctx)
 
@@ -287,7 +384,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		}
 		if err := agentReconciler.ReconcileOrphanAnchors(sctx, func(name string) {
 			deleteQueue.Add(deletedAgent{name: name})
-		}); err != nil {
+		}, func() {}); err != nil {
 			slog.WarnContext(sctx, "anchor sweep failed", "error", err)
 		}
 		slog.DebugContext(sctx, "orphan sweep complete", "duration", time.Since(start))
@@ -295,8 +392,26 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	}
 	go func() {
 		orphanSweep()
-		every(ctx, 10*time.Minute, orphanSweep)
+		every(ctx, reconciler.OwnerSweepInterval, orphanSweep)
 	}()
+	var agentLister cache.GenericNamespaceLister
+	if postgres != nil {
+		agentLister = postgres.Lister().ByNamespace(cfg.Namespace)
+	} else {
+		agentLister = agentInformer.Lister().ByNamespace(cfg.Namespace)
+	}
+	agentQueue := newShardedAgentQueue(agentLister)
+	// UNIT_BOUNDARY_DESCRIPTION: a budget change names no Agent, and what it changes — a runner's claim grown to a raised storage limit — is applied by any reconcile of the owner's agents, which may all be asleep or settled. So a change is coalesced into one flag, and the half-minute tick hands the agents whose machine should run to the queue at once, and spreads the rest over the drift interval.
+	var budgetChanged atomic.Bool
+	defer agentQueue.ShutDown()
+	agentReconciler.WithRequeue(ctx, func(name string, after time.Duration) {
+		if after == 0 {
+			agentQueue.AddUrgent(name)
+			return
+		}
+		agentQueue.AddAfter(name, after)
+	})
+	// UNIT_BOUNDARY_DESCRIPTION: the rollout sweep starts only once the reconciler can requeue, since a roll or hand-off it finds waiting asks the owner's agents to look again.
 	rolloutSweep := func() {
 		sctx, finish := telemetry.StartPass(ctx, "runner rollout sweep")
 		agentReconciler.ReconcileRunnerRollout(sctx)
@@ -307,33 +422,22 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		every(ctx, 10*time.Minute, rolloutSweep)
 	}()
 
-	var agentLister cache.GenericNamespaceLister
-	if postgres != nil {
-		agentLister = postgres.Lister().ByNamespace(cfg.Namespace)
-	} else {
-		agentLister = agentInformer.Lister().ByNamespace(cfg.Namespace)
-	}
-	agentQueue := newShardedAgentQueue(agentLister)
-	defer agentQueue.ShutDown()
-	agentReconciler.WithRequeue(ctx, func(name string, after time.Duration) {
-		if after == 0 {
-			agentQueue.AddUrgent(name)
-			return
-		}
-		agentQueue.AddAfter(name, after)
-	})
-
 	if postgres != nil {
 		go postgres.Run(ctx, func(event store.Notify) {
 			switch {
 			case event.Table == "user_budgets":
 				agentReconciler.ForgetVMPools()
+				budgetChanged.Store(true)
 			case event.Delete:
 				deleteQueue.Add(deletedAgent{name: event.Name})
+			// UNIT_BOUNDARY_DESCRIPTION: a feed notification on the definition is always urgent, so a background one on it is the store's relist handing over the fleet.
+			case event.Name != "" && event.Table == "agents" && !event.Urgent:
+				agentQueue.addListed(event.Name)
 			case event.Name != "":
 				agentQueue.add(!event.Urgent, event.Name)
 			}
 		})
+		health.blockedOn("the Agent store's first list")
 		waitForStore(ctx, postgres)
 		// UNIT_BOUNDARY_DESCRIPTION: the delete worker starts before the anchor pass, because the pass hands it
 		// UNIT_BOUNDARY_DESCRIPTION: every anchor of a previous incarnation, and waiting for that cleanup is the
@@ -346,16 +450,21 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 			deleteQueue.Add(deletedAgent{name: name})
 		})
 		// UNIT_BOUNDARY_DESCRIPTION: a deletion that happened while no controller ran has its anchor and no row. It goes to the queue before any reconcile works, so the previous incarnation's children cannot be adopted by an Agent of the same name created since.
+		health.blockedOn("the startup anchor sweep to finish")
 		if err := agentReconciler.ReconcileOrphanAnchors(ctx, func(name string) {
 			deleteQueue.Add(deletedAgent{name: name})
-		}); err != nil {
+		}, health.progress); err != nil {
 			slog.Warn("the startup anchor sweep failed", "error", err)
 		}
+		health.blockedOn("")
 	} else {
 		agentInformer.Informer().AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
 			AddFunc: func(obj interface{}, isInInitialList bool) {
-				if u := unstructuredFrom(obj); u != nil {
-					agentQueue.add(isInInitialList, u.GetName())
+				switch u := unstructuredFrom(obj); {
+				case u != nil && isInInitialList:
+					agentQueue.addListed(u.GetName())
+				case u != nil:
+					agentQueue.AddUrgent(u.GetName())
 				}
 			},
 			UpdateFunc: func(oldObj, newObj interface{}) {
@@ -363,6 +472,9 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 					return
 				}
 				if u := unstructuredFrom(newObj); u != nil {
+					if old := unstructuredFrom(oldObj); old != nil {
+						agentReconciler.ForgetReplacedIncarnation(old, u)
+					}
 					agentQueue.add(!specOrAnnotationsChanged(unstructuredFrom(oldObj), u), u.GetName())
 				}
 			},
@@ -373,12 +485,29 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 			},
 		})
 		go runDeleteWorker(ctx, agentReconciler, deleteQueue)
+		budgetMoved := func() {
+			agentReconciler.ForgetVMPools()
+			budgetChanged.Store(true)
+		}
+		if _, err := budgetInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+			AddFunc: func(interface{}) { budgetMoved() },
+			UpdateFunc: func(oldObj, newObj interface{}) {
+				if resourceVersionChanged(oldObj, newObj) {
+					budgetMoved()
+				}
+			},
+			DeleteFunc: func(interface{}) { budgetMoved() },
+		}); err != nil {
+			slog.Error("watching user budgets", "error", err)
+			return
+		}
 	}
 
 	requeueOwner := func(obj interface{}, isInInitialList bool) {
 		if m, err := meta.Accessor(obj); err == nil {
-			for _, name := range agentReconciler.OwnerVMAgents(reconciler.AgentOwner(m.GetLabels())) {
-				agentQueue.add(isInInitialList, name)
+			// UNIT_BOUNDARY_DESCRIPTION: a runner that becomes ready is what a waking agent waits for, so the agents whose machine should run go in the urgent lane and their start reaches the new pod before the hibernated agents' stop calls, which hold the same owner lock one after another.
+			for _, name := range agentReconciler.OwnerAgentNames(reconciler.AgentOwner(m.GetLabels())) {
+				agentQueue.add(isInInitialList || !agentReconciler.MachineWanted(name), name)
 			}
 		}
 	}
@@ -400,6 +529,36 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		return
 	}
 	runnerFactory.Start(ctx.Done())
+	// UNIT_BOUNDARY_DESCRIPTION: an owner gateway's Deployment status is where a crash-looping gateway pod shows, and a readiness change reaches its owner's agents only through this watch. Only the agents whose machine should run are handed over, in the background lane: a sleeping agent has no traffic on the gateway, and a flapping gateway must not queue its owner's sleepers ahead of a wake. The initial list is skipped: every Agent is reconciling at startup anyway.
+	requeueGatewayOwner := func(obj interface{}) {
+		if m, err := meta.Accessor(obj); err == nil {
+			for _, name := range agentReconciler.OwnerAgentNames(reconciler.AgentOwner(m.GetLabels())) {
+				if agentReconciler.MachineWanted(name) {
+					agentQueue.add(true, name)
+				}
+			}
+		}
+	}
+	if _, err := ownerGatewayDeployments.Informer().AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
+		UpdateFunc: func(oldObj, newObj interface{}) {
+			oldDep, oldOK := oldObj.(*appsv1.Deployment)
+			newDep, newOK := newObj.(*appsv1.Deployment)
+			if !oldOK || !newOK || !resourceVersionChanged(oldObj, newObj) || equality.Semantic.DeepEqual(oldDep.Status, newDep.Status) {
+				return
+			}
+			requeueGatewayOwner(newDep)
+		},
+		DeleteFunc: func(obj interface{}) {
+			if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+				obj = tombstone.Obj
+			}
+			requeueGatewayOwner(obj)
+		},
+	}); err != nil {
+		slog.Error("watching owner gateway deployments", "error", err)
+		return
+	}
+	ownerGatewayFactory.Start(ctx.Done())
 	go nodeInformer.RunWithContext(ctx)
 
 	podInformer.TypedInformer().AddTypedEventHandler(cache.TypedResourceEventHandlerDetailedFuncs[*corev1.Pod]{
@@ -419,70 +578,218 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		},
 	})
 
+	if _, err := statefulSetInformer.AddEventHandler(gatewayStatefulSetWatch(agentQueue.add)); err != nil {
+		slog.Error("watching gateway statefulsets", "error", err)
+		return
+	}
+
+	// UNIT_BOUNDARY_DESCRIPTION: the children the reconciler now compares against a cache would keep a hand edit or a delete unseen until the next drift sweep, so each of their informers puts the Agent back on the queue: the one the LabelAgent names, or, for a runner's Service and Certificate, every agent of the owner it names. A relabel moves a child from one Agent or owner to another, so the Agent that lost it is requeued as well as the one that gained it.
+	childOwners := func(obj interface{}) []string {
+		m, err := meta.Accessor(obj)
+		if err != nil {
+			return nil
+		}
+		if name := m.GetLabels()[reconciler.LabelAgent]; name != "" {
+			return []string{name}
+		}
+		return agentReconciler.OwnerAgentNames(reconciler.AgentOwner(m.GetLabels()))
+	}
+	for _, informer := range []cache.SharedIndexInformer{configMaps.Informer(), agentServices.Informer(), agentAccounts.Informer(), networkPolicies.Informer(), runnerServices.Informer(), certificates.Informer(), releasePolicies.Informer()} {
+		if _, err := informer.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
+			UpdateFunc: func(oldObj, newObj interface{}) {
+				if !resourceVersionChanged(oldObj, newObj) {
+					return
+				}
+				previous, current := childOwners(oldObj), childOwners(newObj)
+				for _, name := range current {
+					agentQueue.add(false, name)
+				}
+				if !sets.New(previous...).Equal(sets.New(current...)) {
+					for _, name := range previous {
+						agentQueue.add(false, name)
+					}
+				}
+			},
+			DeleteFunc: func(obj interface{}) {
+				if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+					obj = tombstone.Obj
+				}
+				for _, name := range childOwners(obj) {
+					agentQueue.add(false, name)
+				}
+			},
+		}); err != nil {
+			slog.Error("watching a cached child kind", "error", err)
+			return
+		}
+	}
+
 	secretFactory := informers.NewSharedInformerFactoryWithOptions(client, 30*time.Second,
 		informers.WithNamespace(cfg.Namespace),
 		informers.WithTweakListOptions(func(opts *metav1.ListOptions) {
 			opts.LabelSelector = reconciler.CredentialSecretSelector
 		}),
-		informers.WithTransform(func(obj interface{}) (interface{}, error) {
-			if s, ok := obj.(*corev1.Secret); ok {
-				s.Data, s.StringData = nil, nil
-			}
-			return obj, nil
-		}),
+		informers.WithTransform(reconciler.StripCredentialSecret),
 	)
 	secretInformer := secretFactory.Core().V1().Secrets()
+	requeueCredentialHolders := func(s *corev1.Secret) {
+		if agent := reconciler.AgentKeyAgent(s.Labels); agent != "" {
+			agentQueue.add(false, agent)
+		}
+		for _, name := range agentReconciler.OwnerAgentNames(reconciler.AgentOwner(s.Labels)) {
+			agentQueue.add(false, name)
+		}
+	}
 	secretInformer.TypedInformer().AddTypedEventHandler(cache.TypedResourceEventHandlerDetailedFuncs[*corev1.Secret]{
-		// UNIT_BOUNDARY_DESCRIPTION: an Agent Key Secret comes and goes with its Agent's Environments rule, so its gateway is reconciled when one is written or removed, not only when one changes; any other credential Secret is reconciled when a grant names it, which the Agent's own spec change already does.
+		// UNIT_BOUNDARY_DESCRIPTION: a reconcile reads the owner's credential Secrets from this cache, so a Secret written or removed reconciles the owner's agents: a grant that names a Secret the cache did not hold yet rendered without it, and only this event renders it in. An Agent Key Secret comes and goes with its Agent's Environments rule, so its own agent is reconciled too.
 		AddFunc: func(s *corev1.Secret, isInInitialList bool) {
-			if agent := reconciler.AgentKeyAgent(s.Labels); agent != "" && !isInInitialList {
-				agentQueue.add(false, agent)
+			if !isInInitialList {
+				requeueCredentialHolders(s)
 			}
 		},
 		UpdateFunc: func(oldSecret, newSecret *corev1.Secret) {
 			if oldSecret.ResourceVersion == newSecret.ResourceVersion {
 				return
 			}
-			for _, a := range agentReconciler.OwnerAgents(reconciler.AgentOwner(newSecret.Labels)) {
-				agentQueue.add(false, a.GetName())
+			requeueCredentialHolders(newSecret)
+			if reconciler.AgentOwner(oldSecret.Labels) != reconciler.AgentOwner(newSecret.Labels) {
+				requeueCredentialHolders(oldSecret)
 			}
 		},
 		DeleteFunc: func(deleted coreinformers.DeletedSecret) {
 			if deleted.OptionalObj != nil {
-				agentQueue.add(false, reconciler.AgentKeyAgent(deleted.OptionalObj.Labels))
+				requeueCredentialHolders(deleted.OptionalObj)
 			}
 		},
 	})
+	agentReconciler.WithCredentialCache(secretInformer.Lister())
+
+	requeueSecretHolders := func(obj interface{}) {
+		m, err := meta.Accessor(obj)
+		if err != nil {
+			return
+		}
+		if agent := m.GetLabels()[reconciler.LabelAgent]; agent != "" {
+			agentQueue.add(false, agent)
+		}
+		for _, name := range agentReconciler.OwnerAgentNames(reconciler.AgentOwner(m.GetLabels())) {
+			agentQueue.add(false, name)
+		}
+	}
+	for _, informer := range []cache.SharedIndexInformer{leafSecrets, runnerSecrets} {
+		if _, err := informer.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
+			// UNIT_BOUNDARY_DESCRIPTION: a reconcile decides from these caches, so a Secret written or removed reconciles what it serves: the agent its leaf is named for, and every agent of the owner whose runner Secrets changed.
+			AddFunc: func(obj interface{}, isInInitialList bool) {
+				if !isInInitialList {
+					requeueSecretHolders(obj)
+				}
+			},
+			UpdateFunc: func(oldObj, newObj interface{}) {
+				if resourceVersionChanged(oldObj, newObj) {
+					requeueSecretHolders(newObj)
+				}
+			},
+			DeleteFunc: func(obj interface{}) {
+				if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+					obj = tombstone.Obj
+				}
+				// UNIT_BOUNDARY_DESCRIPTION: the watch has dropped the Secret, so nothing remembered of it can be served: without this, a runner token whose owner and agents are all gone would sit in memory for as long as this process runs.
+				if m, err := meta.Accessor(obj); err == nil {
+					agentReconciler.ForgetSecret(m.GetName())
+				}
+				requeueSecretHolders(obj)
+			},
+		}); err != nil {
+			slog.Error("watching VM Secrets", "error", err)
+			return
+		}
+	}
+
+	requeueSecretReaders := func(obj interface{}) {
+		if m, err := meta.Accessor(obj); err == nil {
+			for _, name := range agentReconciler.SecretReaders(m) {
+				agentQueue.add(true, name)
+			}
+		}
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a Secret that leaves the watch — it was deleted, or its ref was revoked — arrives as a delete, so the running agents that read it still hear about it; one that enters arrives as an add, and one edited reaches the readers of both the old and the new object, since a relabel moves readers from one owner to another. The list is waited for with the other caches, so no reconcile runs before it has listed: every change after that arrives as an event, and an Add in the first list is no change.
+	if _, err := allSecrets.AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
+		AddFunc: func(obj interface{}, isInInitialList bool) {
+			if !isInInitialList {
+				requeueSecretReaders(obj)
+			}
+		},
+		UpdateFunc: func(oldObj, newObj interface{}) {
+			if resourceVersionChanged(oldObj, newObj) {
+				requeueSecretReaders(newObj)
+				requeueSecretReaders(oldObj)
+			}
+		},
+		DeleteFunc: func(obj interface{}) {
+			if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+				obj = tombstone.Obj
+			}
+			requeueSecretReaders(obj)
+		},
+	}); err != nil {
+		slog.Error("watching Secret metadata", "error", err)
+		return
+	}
+	secretReadersFactory.Start(ctx.Done())
 
 	if dynFactory != nil {
 		dynFactory.Start(ctx.Done())
 	}
 	podFactory.Start(ctx.Done())
 	secretFactory.Start(ctx.Done())
+	leafSecretFactory.Start(ctx.Done())
+	runnerSecretFactory.Start(ctx.Done())
+	childFactory.Start(ctx.Done())
+	configMapFactory.Start(ctx.Done())
+	networkPolicyFactory.Start(ctx.Done())
+	certificateFactory.Start(ctx.Done())
+	releasePolicyFactory.Start(ctx.Done())
 	go statefulSetInformer.RunWithContext(ctx)
-	synced := []cache.InformerSynced{podInformer.Informer().HasSynced, secretInformer.Informer().HasSynced, statefulSetInformer.HasSynced, runnerInformer.HasSynced, runnerPodInformer.HasSynced}
+	synced := []cache.InformerSynced{podInformer.Informer().HasSynced, secretInformer.Informer().HasSynced, leafSecrets.HasSynced, runnerSecrets.HasSynced, allSecrets.HasSynced, statefulSetInformer.HasSynced, runnerInformer.HasSynced, runnerPodInformer.HasSynced,
+		configMaps.Informer().HasSynced, agentServices.Informer().HasSynced, agentAccounts.Informer().HasSynced, networkPolicies.Informer().HasSynced, runnerServices.Informer().HasSynced}
 	if postgres == nil {
 		// UNIT_BOUNDARY_DESCRIPTION: the workers and the memory and pool passes read the Agent cache without
 		// UNIT_BOUNDARY_DESCRIPTION: asking whether it has listed, exactly as before; the cache wait is what
 		// UNIT_BOUNDARY_DESCRIPTION: makes that true, so it stays in the list on the custom-resource path.
 		synced = append(synced, agentInformer.Informer().HasSynced)
 	}
-	// UNIT_BOUNDARY_DESCRIPTION: a cluster that cannot read nodes still runs every other backend, so the node watch is not waited for here — it reports nothing until it syncs, rather than holding every backend's reconcile behind a permission the node role alone grants.
+	// UNIT_BOUNDARY_DESCRIPTION: a cluster that cannot read nodes still runs every other backend, so the node watch is not waited for here — it reports nothing until it syncs, rather than holding every backend's reconcile behind a permission the node role alone grants. The Certificate watch is left out of the wait for the same reason: an install without cert-manager serves no such resource, and a list that never arrives would hold every reconcile to a cache the install cannot have. The release-namespace AuthorizationPolicy watch stays out for its own: an install without Istio serves neither.
+	health.blockedOn("the informer caches")
 	if !cache.WaitForCacheSync(ctx.Done(), synced...) {
 		slog.Error("failed to sync informer caches")
 		return
 	}
+	health.blockedOn("")
 	slog.Info("informer caches synced")
 
 	const driftInterval = 5 * time.Minute
+	driftPass := 0
 	go every(ctx, driftInterval, func() {
 		var n int
+		driftPass++
 		if postgres != nil {
-			n = spreadNames(postgres.Names(), agentQueue, driftInterval)
+			n = spreadNames(driftDue(postgres.Names(), driftPass, agentReconciler.Settled), agentQueue, driftInterval)
 		} else {
-			n = spreadStoreObjects(agentInformer.Informer().GetStore(), agentQueue, driftInterval)
+			n = spreadNames(driftDue(storeNames(agentInformer.Informer().GetStore()), driftPass, agentReconciler.Settled), agentQueue, driftInterval)
 		}
 		slog.DebugContext(ctx, "drift sweep enqueued agents", "count", n, "over", driftInterval)
+	})
+	go every(ctx, 30*time.Second, func() {
+		if !budgetChanged.Swap(false) {
+			return
+		}
+		var names []string
+		if postgres != nil {
+			names = postgres.Names()
+		} else {
+			names = storeNames(agentInformer.Informer().GetStore())
+		}
+		slog.DebugContext(ctx, "budget change enqueued agents", "count", enqueueBudgetChange(names, agentQueue, agentReconciler.MachineWanted, driftInterval), "over", driftInterval)
 	})
 	go every(ctx, 30*time.Second, func() {
 		parked := agentReconciler.ParkedForRetry()
@@ -514,7 +821,7 @@ const maxReconcileRetries = 15
 
 type agentReconcile interface {
 	Reconcile(ctx context.Context, agent *apiv1.Agent) error
-	SetBackoffExceeded(ctx context.Context, name string, attempts int, cause error)
+	SetBackoffExceeded(ctx context.Context, name string, cause error)
 }
 
 func runAgentWorker(ctx context.Context, r agentReconcile, agents cache.GenericNamespaceLister, queue agentQueue) {
@@ -527,7 +834,7 @@ func runAgentWorker(ctx context.Context, r agentReconcile, agents cache.GenericN
 		slog.DebugContext(ctx, "agent reconcile dequeued", "name", name, "queueDepth", queue.Len())
 		func() {
 			defer queue.Done(name)
-			rctx, finish := telemetry.StartReconcile(ctx, "agent", name)
+			rctx, finish := telemetry.StartReconcile(ctx, "agent")
 			obj, err := agents.Get(name)
 			var agent *apiv1.Agent
 			if err == nil {
@@ -546,7 +853,7 @@ func runAgentWorker(ctx context.Context, r agentReconcile, agents cache.GenericN
 				requeues := queue.NumRequeues(name)
 				telemetry.SetRequeues(rctx, requeues)
 				if requeues >= maxReconcileRetries {
-					r.SetBackoffExceeded(rctx, name, requeues, err)
+					r.SetBackoffExceeded(rctx, name, err)
 					slog.ErrorContext(rctx, "reconcile agent: backoff limit exceeded",
 						"name", name, "requeues", requeues, "error", err)
 					finish(telemetry.OutcomeBackoffExceeded, err)
@@ -616,6 +923,16 @@ func (q shardedAgentQueue) add(background bool, name string) {
 	if s, ok := q.shard(name); ok {
 		s.add(background, name)
 	}
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: an Agent handed over with the whole fleet, by the startup list or a store relist, waits in the background lane unless it is not settled: a start or a stop the previous controller was in the middle of, whose own urgent event died with that process, and that a wake or a scheduled run may be waiting on.
+func (q shardedAgentQueue) addListed(name string) {
+	obj, err := q.agents.Get(name)
+	if err != nil {
+		return
+	}
+	u, ok := obj.(*unstructured.Unstructured)
+	q.add(!ok || reconciler.AgentSettled(u), name)
 }
 
 func (q shardedAgentQueue) ShutDown() {
@@ -727,6 +1044,52 @@ func (l *agentLanes) Pop() string {
 	return name
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: readiness reads the gateway StatefulSet's observed generation and update revision, which the StatefulSet controller publishes after the pod those fields describe. A status that catches up wakes its Agent in the urgent lane, as the pod watch does; a gateway scaled to zero, a resync, and every other field wake nobody. A StatefulSet created or missed while the watch was down arrives in the relist as an Add whose pod may already be ready, so a non-initial Add of a current, scaled-up one wakes its Agent too, while the startup list and an ordinary create do not; a same-name replacement arrives as an Update, and is judged the same way.
+func gatewayStatefulSetWatch(add func(background bool, name string)) cache.ResourceEventHandlerDetailedFuncs {
+	return cache.ResourceEventHandlerDetailedFuncs{
+		AddFunc: func(obj interface{}, isInInitialList bool) {
+			ss, ok := obj.(*appsv1.StatefulSet)
+			if !ok || isInInitialList || !gatewayCurrent(ss) {
+				return
+			}
+			add(false, ss.Labels[reconciler.LabelAgent])
+		},
+		UpdateFunc: func(oldObj, newObj interface{}) {
+			oldSS, oldOK := oldObj.(*appsv1.StatefulSet)
+			newSS, newOK := newObj.(*appsv1.StatefulSet)
+			if !oldOK || !newOK {
+				return
+			}
+			if oldSS.UID != newSS.UID {
+				if gatewayCurrent(newSS) {
+					add(false, newSS.Labels[reconciler.LabelAgent])
+				}
+				return
+			}
+			if oldSS.ResourceVersion == newSS.ResourceVersion || !gatewayStatusCaughtUp(oldSS, newSS) {
+				return
+			}
+			add(false, newSS.Labels[reconciler.LabelAgent])
+		},
+	}
+}
+
+func gatewayCurrent(ss *appsv1.StatefulSet) bool {
+	return gatewayScaledUp(ss) && ss.Status.UpdateRevision != "" && ss.Status.ObservedGeneration == ss.Generation
+}
+
+func gatewayScaledUp(ss *appsv1.StatefulSet) bool {
+	return ss.Spec.Replicas == nil || *ss.Spec.Replicas > 0
+}
+
+func gatewayStatusCaughtUp(oldSS, newSS *appsv1.StatefulSet) bool {
+	if !gatewayScaledUp(newSS) {
+		return false
+	}
+	return oldSS.Status.ObservedGeneration != newSS.Status.ObservedGeneration ||
+		oldSS.Status.UpdateRevision != newSS.Status.UpdateRevision
+}
+
 func specOrAnnotationsChanged(oldAgent, newAgent *unstructured.Unstructured) bool {
 	return oldAgent == nil || oldAgent.GetGeneration() != newAgent.GetGeneration() ||
 		!maps.Equal(oldAgent.GetAnnotations(), newAgent.GetAnnotations())
@@ -777,17 +1140,15 @@ func resourceVersionChanged(oldObj, newObj interface{}) bool {
 	return oldMeta.GetResourceVersion() != newMeta.GetResourceVersion()
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the sweep re-checks every agent there is, and handing them to the workers at once is what makes an agent someone is waiting for queue behind the whole fleet — measured at forty seconds of a saturated worker on an eighty-agent install, and it grows with the fleet. Spread across the interval instead, each agent is re-checked exactly as often as before and the queue is never more than a reconcile or two deep, so a create arriving mid-sweep is answered rather than parked. The cost is that an agent's first check after startup can land up to one interval later than it used to; nothing waits on a drift check, and a real change arrives through the informer rather than through this.
-func spreadStoreObjects(store cache.Store, queue interface{ AddAfter(string, time.Duration) }, over time.Duration) int {
+func storeNames(store cache.Store) []string {
 	items := store.List()
-	for i, obj := range items {
-		u := unstructuredFrom(obj)
-		if u == nil {
-			continue
+	names := make([]string, 0, len(items))
+	for _, obj := range items {
+		if u := unstructuredFrom(obj); u != nil {
+			names = append(names, u.GetName())
 		}
-		queue.AddAfter(u.GetName(), time.Duration(i)*over/time.Duration(len(items)))
 	}
-	return len(items)
+	return names
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: openStore rides out a database that is restarting with the controller and refuses to lead without one. Six attempts span about half a minute; past that the pod exits and comes back, which is visible where a zombie leader was not.
@@ -834,12 +1195,13 @@ func awaitAbsorbed(ctx context.Context, st *store.Store, expected string) error 
 	return last
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: recordAnchorsWhenReady repeats the startup pass until every Agent has an anchor and the record is written. The api-server's barrier reads that record, so a pass that failed once must be tried again rather than left for a sweep that never records it; it runs beside the fleet, not in front of it.
+// UNIT_BOUNDARY_DESCRIPTION: recordAnchorsWhenReady repeats the startup pass until every Agent has an anchor and the record is written. The api-server's barrier reads that record, so a pass that failed once must be tried again rather than left for a sweep that never records it; it runs beside the fleet, not in front of it. A later round repeats only the Agents the previous one did not finish, so the record never waits for a fleet-sized pass twice.
 func recordAnchorsWhenReady(ctx context.Context, r *reconciler.AgentReconciler, st *store.Store, holder string, enqueue func(string)) {
 	backoff := time.Second
+	var only []string
 	for {
-		pending, err := r.EnsureAnchors(ctx, enqueue)
-		if err == nil && pending == 0 {
+		retry, err := r.EnsureAnchors(ctx, enqueue, only)
+		if err == nil && len(retry) == 0 {
 			err = st.RecordAnchorsEnsured(ctx, holder)
 			if err == nil {
 				slog.Info("the startup anchor pass is recorded", "holder", holder)
@@ -847,30 +1209,42 @@ func recordAnchorsWhenReady(ctx context.Context, r *reconciler.AgentReconciler, 
 			}
 		}
 		if err == nil {
-			err = fmt.Errorf("%d Agent(s) still wait for a previous anchor to be removed", pending)
+			err = fmt.Errorf("%d Agent(s) still wait for a previous anchor to be removed", len(retry))
 		}
-		slog.Warn("the startup anchor pass is not complete; retrying", "error", err, "in", backoff)
+		slog.Warn("the startup anchor pass is not complete; retrying", "error", err, "agents", len(retry), "in", backoff)
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(backoff):
 		}
+		only = retry
 		if backoff < 30*time.Second {
 			backoff *= 2
 		}
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: healthState is what the kubelet reads. Ready means this replica leads and has listed its fleet; healthy means the store answered within the last two minutes, so a leader holding the Lease with no fleet behind it is restarted instead of waiting for an operator.
+// UNIT_BOUNDARY_DESCRIPTION: leaderBlockedTimeout is how long a leader may stand unable to reconcile before its liveness probe gives up on it. A restart releases the Lease, and the standby takes over from a leader that only looked healthy: a store whose feed is down while it still answers a ping, or a startup stage that makes no progress (the install check, the first list, the anchor sweep, the cache sync). It sits well above a normal start and a resync, so a blip is not a restart, and a sweep that keeps finishing anchors is not a stall however long it runs.
+const leaderBlockedTimeout = 3 * time.Minute
+
+// UNIT_BOUNDARY_DESCRIPTION: healthState is what the kubelet reads. Ready means the store answered a ping within the last thirty seconds, for a leader and a standby alike: a standby must read ready or a one-replica Deployment's rolling update never replaces the leader. Live means this replica does its work, and only a leader is judged by that: one with no progress in a startup stage, or whose store has not served the fleet, for leaderBlockedTimeout, is restarted and the standby takes the Lease, while a standby is not restarted by an outage both replicas share. A worker that wedges after startup is not what these probes see.
 type healthState struct {
-	storeHealthy func() error
-	lastOK       atomic.Int64
+	// UNIT_BOUNDARY_DESCRIPTION: the store answers the fleet on its own clock, so the probe reads when it last did rather than accumulating probe results: a feed that reconnected between two probes is recovery, and a store that has served for longer than the bound is an outage, whoever looked last. The probe reads nothing else from the store, because asking it for its fleet waits on a relist that compares the fleet under a lock.
+	hasStore      bool
+	storeServedAt func() time.Time
+	lastOK        atomic.Int64
+	// UNIT_BOUNDARY_DESCRIPTION: leadingSince is zero while this replica is a standby, and the instant it started leading otherwise; the store's health and the startup stages only decide the probes of a leader.
+	leadingSince atomic.Int64
+	// UNIT_BOUNDARY_DESCRIPTION: stage names what a starting leader waits for and stageSince when it last moved, which a sweep that finishes one anchor at a time refreshes; the empty stage means the leader reached its workers.
+	stage      atomic.Value
+	stageSince atomic.Int64
 }
 
 func newHealth(postgres *store.Store) *healthState {
 	h := &healthState{}
 	if postgres != nil {
-		h.storeHealthy = postgres.Healthy
+		h.hasStore = true
+		h.storeServedAt = postgres.ServedAt
 	}
 	h.markContact()
 	return h
@@ -878,10 +1252,52 @@ func newHealth(postgres *store.Store) *healthState {
 
 func (h *healthState) markContact() { h.lastOK.Store(time.Now().Unix()) }
 
+func (h *healthState) lead() { h.leadingSince.Store(time.Now().Unix()) }
+
+// UNIT_BOUNDARY_DESCRIPTION: blockedOn names the stage a starting leader waits for and starts its clock; the empty stage clears both, which is where a leader that reached its workers stands.
+func (h *healthState) blockedOn(stage string) {
+	if stage == "" {
+		h.stage.Store("")
+		h.stageSince.Store(0)
+		return
+	}
+	h.stageSince.Store(time.Now().Unix())
+	h.stage.Store(stage)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: progress restarts a stage's clock, for a pass that works through the fleet one anchor at a time: a sweep that advances is not a wedged leader, however long it takes, and one that stands still is. It touches no other clock.
+func (h *healthState) progress() { h.stageSince.Store(time.Now().Unix()) }
+
+// UNIT_BOUNDARY_DESCRIPTION: blockedForSustained is what the liveness probe answers: why the leader cannot work, once it has been so for leaderBlockedTimeout, and nothing otherwise. Each clock is read once and a zero clock reads as recovered, so a leader that has just served the fleet again is never failed on a stale reading.
+func (h *healthState) blockedForSustained() error {
+	if h.leadingSince.Load() == 0 {
+		return nil
+	}
+	stage, _ := h.stage.Load().(string)
+	if since := h.stageSince.Load(); stage != "" && since != 0 && time.Since(time.Unix(since, 0)) >= leaderBlockedTimeout {
+		return fmt.Errorf("waiting for %s", stage)
+	}
+	if !h.hasStore {
+		return nil
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: a store that has not answered yet is the startup stage's business, not an outage: the stage that waits for its first list is set before it, and counting both would fail a leader whose install check and first list each took most of the bound while neither stood still.
+	served := h.storeServedAt()
+	if served.IsZero() || time.Since(served) < leaderBlockedTimeout {
+		return nil
+	}
+	return fmt.Errorf("the Agent store has not answered for %s", time.Since(served).Round(time.Second))
+}
+
 func (h *healthState) mux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		if h.storeHealthy != nil && time.Since(time.Unix(h.lastOK.Load(), 0)) > 2*time.Minute {
+		if err := h.blockedForSustained(); err != nil {
+			slog.Error("the leader cannot reconcile; failing liveness", "reason", err, "for", leaderBlockedTimeout)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = fmt.Fprintf(w, "the leader cannot reconcile: %s\n", err)
+			return
+		}
+		if h.leadingSince.Load() != 0 && h.hasStore && time.Since(time.Unix(h.lastOK.Load(), 0)) > 2*time.Minute {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, "the Agent store has not answered\n")
 			return
@@ -894,7 +1310,7 @@ func (h *healthState) mux() *http.ServeMux {
 	// UNIT_BOUNDARY_DESCRIPTION: new pod's readiness before it stops the old one. Readiness here means the
 	// UNIT_BOUNDARY_DESCRIPTION: process can serve the moment it acquires the Lease, which is its store answering.
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if h.storeHealthy != nil && time.Since(time.Unix(h.lastOK.Load(), 0)) > 30*time.Second {
+		if h.hasStore && time.Since(time.Unix(h.lastOK.Load(), 0)) > 30*time.Second {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, "the Agent store has not answered lately\n")
 			return
@@ -941,6 +1357,44 @@ func spreadNames(names []string, queue interface{ AddAfter(string, time.Duration
 		queue.AddAfter(name, time.Duration(i)*over/time.Duration(len(names)))
 	}
 	return len(names)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: how many drift passes a settled agent sits out of. Every reconcile costs a few dozen API calls, and on a fleet of thousands, most of it asleep or already running, reconciling every agent every pass was nearly all of the controller's requests. A settled agent — asleep with nothing left to converge, or running with every check that used to need this pass on a timer of its own: a hand-off or a held roll asks the owner's running agents to look again, a pressure watch the runner does not serve asks again on its own, a budget change reaches one whose machine should run at once, and an owner's gateway is watched — only repairs what changed without an event, so it is visited one pass in six.
+const sleeperDriftPasses = 6
+
+// UNIT_BOUNDARY_DESCRIPTION: what a budget change hands names to: the background lane at once, or a delayed add.
+type budgetQueue interface {
+	add(bool, string)
+	AddAfter(string, time.Duration)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a budget change handed to the queue: the agents whose machine should run go at once, because the spread reaches its last agent later than the drift pass a running machine was sure of rounding the change on, and the rest — asleep, or with nothing left to converge — take their turn in the spread.
+func enqueueBudgetChange(names []string, queue budgetQueue, wanted func(string) bool, over time.Duration) int {
+	var now, rest []string
+	for _, name := range names {
+		if wanted(name) {
+			now = append(now, name)
+		} else {
+			rest = append(rest, name)
+		}
+	}
+	for _, name := range now {
+		queue.add(true, name)
+	}
+	return len(now) + spreadNames(rest, queue, over)
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the agents a drift pass visits: every agent that is not settled, and of those that are, the sixth whose name hashes to this pass, so the settled agents spread evenly over the passes.
+func driftDue(names []string, pass int, settled func(string) bool) []string {
+	due := names[:0:0]
+	for _, name := range names {
+		h := fnv.New32a()
+		h.Write([]byte(name))
+		if !settled(name) || int(h.Sum32()%sleeperDriftPasses) == pass%sleeperDriftPasses {
+			due = append(due, name)
+		}
+	}
+	return due
 }
 
 func every(ctx context.Context, interval time.Duration, fn func()) {

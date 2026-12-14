@@ -279,35 +279,15 @@ mod tests {
     // TEST_OVERVIEW: platform-runc stands between every container runtime in a machine and runc. It must find the real runc whichever runtime called it, touch only the commands that start a container, give a container copies of the image's own CA bundles with the platform CA appended at a path of its own, without following the image's symlinks into the guest or mounting over the image's files, keep the roots a variable the image sets names, and change nothing when the image ships no bundle.
     use super::*;
     use std::os::unix::fs::symlink;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(name: &str) -> Self {
-            static NEXT: AtomicUsize = AtomicUsize::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "platform-runc-{name}-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).unwrap();
-            TempDir(fs::canonicalize(path).unwrap())
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     const CA: &[u8] = b"-----BEGIN CERTIFICATE-----\nplatform\n-----END CERTIFICATE-----\n";
+
+    // UNIT_BOUNDARY_DESCRIPTION: the wrapper canonicalizes every path it is handed before comparing it with the ones it builds, so a test's own directory has to be the canonical one: the temp directory is reached through a symlink on macOS.
+    fn tempdir() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = fs::canonicalize(dir.path()).unwrap();
+        (dir, path)
+    }
 
     fn executable(path: &Path) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -350,27 +330,26 @@ mod tests {
     // TEST_SCENARIO: under k3s the wrapper is named directly and k3s's own runc is on PATH; the wrapper hands the container to the first runc that is not itself.
     #[test]
     fn the_first_other_runc_on_path_is_the_real_one() {
-        let dir = TempDir::new("path");
-        let this = dir.path().join("platform/runc");
+        let (_dir, dir) = tempdir();
+        let this = dir.join("platform/runc");
         executable(&this);
-        executable(&dir.path().join("k3s/bin/runc"));
-        executable(&dir.path().join("docker/runc"));
-        let path =
-            std::env::join_paths([dir.path().join("k3s/bin"), dir.path().join("docker")]).unwrap();
+        executable(&dir.join("k3s/bin/runc"));
+        executable(&dir.join("docker/runc"));
+        let path = std::env::join_paths([dir.join("k3s/bin"), dir.join("docker")]).unwrap();
 
         assert_eq!(
             real_runc(Some(&path), &this).unwrap(),
-            dir.path().join("k3s/bin/runc")
+            dir.join("k3s/bin/runc")
         );
     }
 
     // TEST_SCENARIO: under docker the wrapper is docker's runc: the entrypoint moved the original aside and linked this binary in its place, because docker's builder only ever runs the runc on PATH. The wrapper must pick the original from beside the link and never exec itself.
     #[test]
     fn under_dockers_name_the_original_is_kept_beside_it() {
-        let dir = TempDir::new("aside");
-        let this = dir.path().join("platform/runc");
+        let (_dir, dir) = tempdir();
+        let this = dir.join("platform/runc");
         executable(&this);
-        let docker = dir.path().join("docker");
+        let docker = dir.join("docker");
         executable(&docker.join("runc.real"));
         symlink(&this, docker.join("runc")).unwrap();
         let path = std::env::join_paths([&docker]).unwrap();
@@ -384,13 +363,13 @@ mod tests {
     // TEST_SCENARIO: where docker's runc is read-only, the entrypoint links the wrapper as runc in a directory ahead of docker's on PATH. The wrapper skips its own link, which has no original beside it, and hands the container to docker's runc.
     #[test]
     fn a_link_ahead_of_docker_hands_to_dockers_runc() {
-        let dir = TempDir::new("ahead");
-        let this = dir.path().join("platform/runc");
+        let (_dir, dir) = tempdir();
+        let this = dir.join("platform/runc");
         executable(&this);
-        let link = dir.path().join("run/platform/bin");
+        let link = dir.join("run/platform/bin");
         fs::create_dir_all(&link).unwrap();
         symlink(&this, link.join("runc")).unwrap();
-        let docker = dir.path().join("docker");
+        let docker = dir.join("docker");
         executable(&docker.join("runc"));
         let path = std::env::join_paths([&link, &docker]).unwrap();
 
@@ -400,13 +379,13 @@ mod tests {
     // TEST_SCENARIO: a PATH with only the wrapper on it has no runtime to hand to. That is an error, never an exec of the wrapper itself, which would loop.
     #[test]
     fn a_path_with_only_the_wrapper_is_an_error() {
-        let dir = TempDir::new("alone");
-        let this = dir.path().join("platform/runc");
+        let (_dir, dir) = tempdir();
+        let this = dir.join("platform/runc");
         executable(&this);
-        let docker = dir.path().join("docker");
+        let docker = dir.join("docker");
         fs::create_dir_all(&docker).unwrap();
         symlink(&this, docker.join("runc")).unwrap();
-        let path = std::env::join_paths([&docker, &dir.path().join("platform")]).unwrap();
+        let path = std::env::join_paths([&docker, &dir.join("platform")]).unwrap();
 
         assert!(real_runc(Some(&path), &this).is_err());
     }
@@ -493,9 +472,9 @@ mod tests {
     // TEST_SCENARIO: the case that breaks today. A Fedora image keeps its bundle at a real file and links the other path to it; the container gets a copy of that file with the CA appended, in the wrapper's own directory mounted read-only, and every CA variable names the copy. The image's roots come first, and nothing is mounted over the image's own paths, so a build step that regenerates the bundle can still rename a new one into place.
     #[test]
     fn every_variable_names_a_copy_of_the_images_bundle_with_the_ca() {
-        let dir = TempDir::new("fedora");
+        let (_dir, dir) = tempdir();
         let bundle = bundle_with(
-            dir.path(),
+            dir.as_path(),
             &[(
                 "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
                 "public roots",
@@ -541,12 +520,12 @@ mod tests {
     // TEST_SCENARIO: an image's symlinks resolve against the guest when read from outside the container. A link on the way to a bundle path is not followed, so no file of the guest's is copied into a container.
     #[test]
     fn a_symlink_in_the_image_is_never_followed() {
-        let dir = TempDir::new("escape");
-        let bundle = bundle_with(dir.path(), &[], spec());
+        let (_dir, dir) = tempdir();
+        let bundle = bundle_with(dir.as_path(), &[], spec());
         fs::create_dir_all(bundle.join("rootfs/etc")).unwrap();
-        symlink(dir.path(), bundle.join("rootfs/etc/ssl")).unwrap();
-        fs::create_dir_all(dir.path().join("certs")).unwrap();
-        fs::write(dir.path().join("certs/ca-certificates.crt"), "guest file").unwrap();
+        symlink(dir.as_path(), bundle.join("rootfs/etc/ssl")).unwrap();
+        fs::create_dir_all(dir.join("certs")).unwrap();
+        fs::write(dir.join("certs/ca-certificates.crt"), "guest file").unwrap();
 
         assert_eq!(inject(&bundle, CA).unwrap(), 0);
         assert_eq!(
@@ -559,8 +538,8 @@ mod tests {
     // TEST_SCENARIO: an image with no CA bundle cannot do TLS at all, so there is nothing to add the CA to and the spec is left exactly as the runtime wrote it — no mount, no variables pointing at a file that is not there.
     #[test]
     fn an_image_without_a_bundle_is_left_alone() {
-        let dir = TempDir::new("slim");
-        let bundle = bundle_with(dir.path(), &[("/etc/os-release", "debian")], spec());
+        let (_dir, dir) = tempdir();
+        let bundle = bundle_with(dir.as_path(), &[("/etc/os-release", "debian")], spec());
 
         assert_eq!(inject(&bundle, CA).unwrap(), 0);
         assert_eq!(read_spec(&bundle), spec());
@@ -570,7 +549,7 @@ mod tests {
     // TEST_SCENARIO: a variable the image sets names the bundle that client reads, like the official curl image pointing CURL_CA_BUNDLE at a file outside every distribution path. It is pointed at a copy of that same file with the CA appended, so the image keeps its own roots. A value that is not a readable absolute path — one that climbs out with `..`, or names nothing — is left exactly as the image set it.
     #[test]
     fn a_variable_the_image_sets_keeps_its_roots_and_gains_the_ca() {
-        let dir = TempDir::new("named");
+        let (_dir, dir) = tempdir();
         let mut spec = spec();
         spec["process"]["env"] = json!([
             "PATH=/usr/bin",
@@ -579,7 +558,7 @@ mod tests {
             "NODE_EXTRA_CA_CERTS=/missing.pem",
         ]);
         let bundle = bundle_with(
-            dir.path(),
+            dir.as_path(),
             &[
                 ("/etc/ssl/certs/ca-certificates.crt", "alpine roots"),
                 ("/cacert.pem", "curl roots"),
@@ -615,11 +594,11 @@ mod tests {
     // TEST_SCENARIO: something already mounted at the wrapper's own path — a user's own volume there — is not mounted over a second time, and the spec is left alone.
     #[test]
     fn a_spec_that_already_mounts_the_wrappers_path_is_left_alone() {
-        let dir = TempDir::new("taken");
+        let (_dir, dir) = tempdir();
         let mut spec = spec();
         spec["mounts"] = json!([{"destination": GUEST_DIR, "type": "bind", "source": "/x"}]);
         let bundle = bundle_with(
-            dir.path(),
+            dir.as_path(),
             &[("/etc/ssl/certs/ca-certificates.crt", "roots")],
             spec.clone(),
         );
@@ -631,11 +610,11 @@ mod tests {
     // TEST_SCENARIO: docker's builder writes an absolute root path into the spec, containerd a relative one. Both resolve to the same rootfs.
     #[test]
     fn an_absolute_root_path_is_read_as_is() {
-        let dir = TempDir::new("absolute");
+        let (_dir, dir) = tempdir();
         let mut spec = spec();
-        spec["root"]["path"] = json!(dir.path().join("bundle/rootfs"));
+        spec["root"]["path"] = json!(dir.join("bundle/rootfs"));
         let bundle = bundle_with(
-            dir.path(),
+            dir.as_path(),
             &[("/etc/ssl/certs/ca-certificates.crt", "roots")],
             spec,
         );
@@ -646,8 +625,8 @@ mod tests {
     // TEST_SCENARIO: a spec that cannot be read is an error the caller reports, and the spec file is left as it was, so the container still starts, only without the CA.
     #[test]
     fn a_spec_that_is_not_json_is_an_error_and_left_untouched() {
-        let dir = TempDir::new("broken");
-        let bundle = dir.path().join("bundle");
+        let (_dir, dir) = tempdir();
+        let bundle = dir.join("bundle");
         fs::create_dir_all(&bundle).unwrap();
         fs::write(bundle.join("config.json"), "not json").unwrap();
 

@@ -4,7 +4,6 @@ export const SPEND_METADATA_NAMESPACE = "platform.spend";
 
 export interface SpendMetadata {
   readonly callId: string;
-  readonly payer: string;
   readonly path: string;
   readonly dialect: ApiDialect;
   readonly providers: readonly string[];
@@ -26,6 +25,7 @@ const DIALECTS: ReadonlySet<string> = new Set<ApiDialect>([
   "openai-embeddings",
   "bedrock-invoke",
   "bedrock-converse",
+  "unrecognized",
 ]);
 
 export function parseSpendMetadata(
@@ -33,12 +33,10 @@ export function parseSpendMetadata(
 ): SpendMetadata | null {
   if (!fields || fields.billable !== true) return null;
   const callId = text(fields.call_id);
-  const payer = text(fields.payer);
   const dialect = text(fields.dialect);
-  if (!callId || !payer || !dialect || !DIALECTS.has(dialect)) return null;
+  if (!callId || !dialect || !DIALECTS.has(dialect)) return null;
   return {
     callId,
-    payer,
     path: text(fields.path) ?? "",
     dialect: dialect as ApiDialect,
     providers: (text(fields.providers) ?? "").split(",").filter(Boolean),

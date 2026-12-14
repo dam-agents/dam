@@ -3,6 +3,19 @@
 [tools."pipx:AI-native-Systems-Research/agentic-strategy-evolution"]
 version = "v0.5.0"
 
+# Upstream wiki render/validation scripts (scripts/*.py) installed from the
+# pinned release tarball; _.oci_links places them at /app/working-dir/scripts.
+[tools."http:nous-scripts"]
+version = "v0.5.0"
+url = "https://github.com/AI-native-Systems-Research/agentic-strategy-evolution/archive/refs/tags/{{ version }}.tar.gz"
+checksum = "sha256:d246daef883f8557f40205f1774531103fece7f2e4667f0d75e5b24591877c98"
+strip_components = 1
+postinstall = 'tmp="$(mktemp -d)"; rc=0; { cp -a "$MISE_TOOL_INSTALL_PATH/scripts/visualize_campaign.py" "$MISE_TOOL_INSTALL_PATH/scripts/visualize_registry.py" "$MISE_TOOL_INSTALL_PATH/scripts/validate_concepts.py" "$MISE_TOOL_INSTALL_PATH/scripts/retrieve_wiki_context.py" "$tmp/" && find "$MISE_TOOL_INSTALL_PATH" -mindepth 1 -maxdepth 1 -exec rm -rf {} + && cp -a "$tmp"/*.py "$MISE_TOOL_INSTALL_PATH/"; } || rc=$?; rm -rf "$tmp"; exit "$rc"'
+
+# mise rejects an option its backend does not use, and never reads `_`.
+[_.oci_links]
+"http:nous-scripts" = "/app/working-dir/scripts"
+
 [oci.env]
 # Its root generation segment, after the default image's key (oci's build_thin).
 PLATFORM_ROOT_GENERATION = "nous-1"

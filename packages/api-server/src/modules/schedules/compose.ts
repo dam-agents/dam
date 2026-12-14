@@ -25,6 +25,7 @@ import {
 } from "./services/scheduler-runner.js";
 import type { SpendHoldGate } from "../spend/index.js";
 import type { RuntimeMutator } from "../runtime-delivery/index.js";
+import type { TriggerDeliveryReader } from "./domain/trigger-delivery.js";
 import { startResumeHeldOnceSaga } from "./sagas/resume-held-once.js";
 import type { FirePair, RunBoundary } from "../harness-config/index.js";
 import type { ProfileResolver } from "../profiles/index.js";
@@ -32,7 +33,7 @@ import type { ProfileResolver } from "../profiles/index.js";
 const ACTIVITY_STAMP_TTL_MS = 60 * 60 * 1000;
 
 const ONCE_RETENTION_DAYS = 30;
-const DEFAULT_AGENT_ONCE_LIMITS: AgentOnceLimits = {
+export const DEFAULT_AGENT_ONCE_LIMITS: AgentOnceLimits = {
   maxOpen: 20,
   maxPerHour: 30,
 };
@@ -71,6 +72,8 @@ export interface ComposeSchedulesAtBootOpts {
   redis: Redis;
   onboardingPending?: (agentId: string) => Promise<boolean>;
   spendHold?: SpendHoldGate;
+  triggerDelivery: TriggerDeliveryReader;
+  agentDisabled: (agentId: string) => Promise<boolean>;
 }
 
 export function composeSchedulesAtBoot(
@@ -101,6 +104,8 @@ export function composeSchedulesAtBoot(
       ? { validateSessionChoices: opts.validateSessionChoices }
       : {}),
     ...(opts.spendHold ? { spendHold: opts.spendHold } : {}),
+    triggerDelivery: opts.triggerDelivery,
+    agentDisabled: opts.agentDisabled,
     log,
   });
   const worker = startScheduleWorker({

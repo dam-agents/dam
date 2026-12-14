@@ -8,7 +8,6 @@ import type {
   SetScriptInput,
 } from "mock-agent-api";
 import type { MockState } from "../domain/state.js";
-import type { HarnessSpawn } from "./ports.js";
 
 export type ProxyFetch = (
   input: PerformFetchInput,
@@ -17,13 +16,12 @@ export type ProxyFetch = (
 export interface ScriptedMockDeps {
   state: MockState;
   proxyFetch: ProxyFetch;
-  harnessSpawn: HarnessSpawn;
 }
 
 export function createScriptedMockService(
   deps: ScriptedMockDeps,
 ): ScriptedMockService {
-  const { state, proxyFetch, harnessSpawn } = deps;
+  const { state, proxyFetch } = deps;
   return {
     setScript(input: SetScriptInput) {
       state.scriptEntries = input.entries;
@@ -38,6 +36,5 @@ export function createScriptedMockService(
       return { value: process.env[input.name] };
     },
     performFetch: proxyFetch,
-    spawnInvocation: harnessSpawn,
   };
 }

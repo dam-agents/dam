@@ -1,6 +1,6 @@
 # Code scanning
 
-Last verified: 2026-10-20
+Last verified: 2026-12-04
 
 ## CodeQL
 
@@ -11,7 +11,7 @@ GitHub **CodeQL** runs SAST (static application security testing) from the repos
 - **Rust** — vm-runner
 - **GitHub Actions** — the workflows themselves
 
-Each language's workflow runs on pushes to `main`, weekly, and on a PR only when the PR changes a file of that language.
+Each language's workflow runs on a push to `main` and on a PR only when the change touches one of that language's paths — its source files and its workflow files — and weekly in full.
 For Go and JavaScript / TypeScript the same job also runs CodeQL's `code-quality` query suite (maintainability and reliability) next to the security suite, so the quality results cost no separate job.
 GitHub's managed Code Quality setup is off: the CodeQL action runs it only in the workflow GitHub generates for it, where it would take a second job per language.
 

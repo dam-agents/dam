@@ -1,8 +1,7 @@
-import { ArrowLeft } from "@carbon/icons-react";
 import { TRPCClientError } from "@trpc/client";
 import { useCallback } from "react";
 
-import { Button } from "@/components/ui/button";
+import { DockedPanelHeader } from "@/components/docked-panel-header";
 import { LoadFailed, PanelMessage } from "@/components/ui/empty-state";
 
 import { TruncateStart } from "../../../components/truncate-start.js";
@@ -23,9 +22,9 @@ export function DockedFilePanel({ onOpenFile }: Props) {
   const openFilePath = useStore((s) =>
     s.dock?.kind === "file" ? s.dock.path : null,
   );
-  const openFileDirty = useStore((s) => s.openFileDirty);
+  const dockDirty = useStore((s) => s.dockDirty);
   const setDock = useStore((s) => s.setDock);
-  const showConfirm = useStore((s) => s.showConfirm);
+  const confirmDockDiscard = useStore((s) => s.confirmDockDiscard);
 
   const operable = useIsAgentOperable(selectedAgent);
   const {
@@ -36,20 +35,12 @@ export function DockedFilePanel({ onOpenFile }: Props) {
 
   const gone =
     error instanceof TRPCClientError && error.data?.code === "NOT_FOUND";
-  const openFile = gone && !openFileDirty ? undefined : stale;
+  const openFile = gone && !dockDirty ? undefined : stale;
 
   const close = useCallback(async () => {
-    if (
-      openFileDirty &&
-      !(await showConfirm("Your edits are lost.", "Discard unsaved changes?", {
-        kind: "destructive",
-        confirmLabel: "Discard",
-        cancelLabel: "Keep editing",
-      }))
-    )
-      return;
+    if (!(await confirmDockDiscard())) return;
     setDock(null);
-  }, [openFileDirty, showConfirm, setDock]);
+  }, [confirmDockDiscard, setDock]);
 
   if (openFile)
     return (
@@ -63,25 +54,15 @@ export function DockedFilePanel({ onOpenFile }: Props) {
   if (!openFilePath) return null;
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
-      <div className="flex h-12 shrink-0 items-center gap-2 pl-2 pr-4 border-b border-border">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="shrink-0"
-          onClick={() => void close()}
-          aria-label="Back to files"
-          tooltip="Back to files"
-        >
-          <ArrowLeft size={16} />
-        </Button>
+      <DockedPanelHeader>
         <TruncateStart
           className="text-sm font-medium text-foreground flex-1 min-w-0"
           title={openFilePath}
         >
           {openFilePath}
         </TruncateStart>
-        <SidePanelCloseButton />
-      </div>
+        <SidePanelCloseButton onClose={() => void close()} />
+      </DockedPanelHeader>
       <div className="flex-1 overflow-auto p-4">
         {gone ? (
           <PanelMessage tone="danger">

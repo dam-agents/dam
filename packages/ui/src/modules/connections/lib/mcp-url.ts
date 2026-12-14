@@ -8,5 +8,8 @@ export function validateMcpUrl(value: string): string | null {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return "The MCP server URL must use http or https.";
   }
+  if (parsed.username !== "" || parsed.password !== "") {
+    return "The MCP server URL must not contain embedded credentials.";
+  }
   return null;
 }

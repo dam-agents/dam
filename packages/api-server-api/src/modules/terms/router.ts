@@ -1,16 +1,19 @@
 import { TRPCError } from "@trpc/server";
+import { onAccount } from "../../access-procedures.js";
 import { t } from "../../trpc.js";
 import { termsAcceptInputSchema } from "./schemas.js";
 import type { StaleAcceptance } from "./types.js";
 
 export const termsRouter = t.router({
-  current: t.procedure.query(({ ctx }) => ctx.terms.current()),
-
-  latestAcceptance: t.procedure.query(({ ctx }) =>
-    ctx.terms.latestAcceptance(ctx.user.sub),
+  current: onAccount({ permission: "preferences:read" }).query(({ ctx }) =>
+    ctx.terms.current(),
   ),
 
-  accept: t.procedure
+  latestAcceptance: onAccount({ permission: "preferences:read" }).query(
+    ({ ctx }) => ctx.terms.latestAcceptance(ctx.access.account),
+  ),
+
+  accept: onAccount({ permission: "preferences:manage" })
     .input(termsAcceptInputSchema)
     .mutation(async ({ ctx, input }) => {
       const current = ctx.terms.current();
@@ -26,7 +29,10 @@ export const termsRouter = t.router({
           cause: stale,
         });
       }
-      const accepted = await ctx.terms.accept(ctx.user.sub, input.version);
+      const accepted = await ctx.terms.accept(
+        ctx.access.account,
+        input.version,
+      );
       if (!accepted.ok) {
         throw new TRPCError({
           code: "FORBIDDEN",

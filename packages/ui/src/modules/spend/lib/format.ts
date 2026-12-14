@@ -1,5 +1,35 @@
 import { MICROS_PER_UNIT, type SpendUnit } from "api-server-api";
 
+import { formatDurationMs } from "@/lib/format-time";
+
+const compactNumber = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
+export function formatTokens(count: number): string {
+  return compactNumber.format(count);
+}
+
+export function formatUsd(usd: number): string {
+  if (usd === 0) return "$0";
+  return usd >= 0.01 ? `$${usd.toFixed(2)}` : `$${usd.toPrecision(2)}`;
+}
+
+export function formatAxisUsd(value: number, step: number): string {
+  const decimals = step >= 1 ? 0 : step >= 0.01 ? 2 : 4;
+  return `$${value.toFixed(decimals)}`;
+}
+
+export function durationSegments(
+  ms: number,
+): { text: string; unit: boolean }[] {
+  return formatDurationMs(ms)
+    .split(/(\d+(?:\.\d+)?)/)
+    .filter((part) => part !== "")
+    .map((part) => ({ text: part, unit: !/^\d/.test(part) }));
+}
+
 function amount(micros: number, maxDecimals: number): string {
   return (micros / MICROS_PER_UNIT).toLocaleString("en-US", {
     minimumFractionDigits: 2,

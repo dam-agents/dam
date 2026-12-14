@@ -95,6 +95,19 @@ describe("the leading-dash rule", () => {
     expect(accepts(patterns, ["./y", "--", "-rf"])).toBe(true);
   });
 
+  it("keeps the -- across a repetition", () => {
+    const repeated = parse("./r ([--] *)...");
+    expect(accepts(repeated, ["./r", "--", "-a", "-b"])).toBe(true);
+    expect(accepts(repeated, ["./r", "-a"])).toBe(false);
+  });
+
+  it("only honours a -- that the matched pattern has, at that place", () => {
+    const optionValue = parse("./v -*", "./v -- -rfish");
+    expect(accepts(optionValue, ["./v", "-rf"])).toBe(true);
+    expect(accepts(optionValue, ["./v", "--", "-rf"])).toBe(false);
+    expect(accepts(optionValue, ["./v", "-x", "--", "-rfish"])).toBe(false);
+  });
+
   it("constrains the value, not the token", () => {
     const composite = parse("./z [--limit=*]");
     expect(accepts(composite, ["./z", "--limit=50"])).toBe(true);
@@ -147,6 +160,21 @@ describe("whole-argument regex", () => {
   it("may name a leading dash itself, because the author spelled the whole argument", () => {
     const flag = parse("./x ^--force$");
     expect(accepts(flag, ["./x", "--force"])).toBe(true);
+  });
+
+  it("refuses a leading dash that the regex does not name, but would take", () => {
+    const loose = parse("./x ^[a-z-]+$", "./z -*", "./w ^-v$|^--force$");
+    expect(accepts(loose, ["./x", "run"])).toBe(true);
+    expect(accepts(loose, ["./x", "-rf"])).toBe(false);
+    expect(accepts(loose, ["./z", "-rf"])).toBe(true);
+    expect(accepts(loose, ["./w", "-v"])).toBe(true);
+    expect(accepts(loose, ["./w", "--force"])).toBe(true);
+  });
+
+  it("counts a dash as named only when every branch names it", () => {
+    const mixed = parse("./x ^-v$|^.*$");
+    expect(accepts(mixed, ["./x", "run"])).toBe(true);
+    expect(accepts(mixed, ["./x", "-v"])).toBe(false);
   });
 
   it("holds the anchors across a top-level alternation", () => {

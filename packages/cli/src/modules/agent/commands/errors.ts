@@ -6,6 +6,7 @@ import {
   EXIT_AGENT_NOT_RESOLVED,
   EXIT_RUNTIME_FAILURE,
 } from "../../shared/exit-codes.js";
+import type { AuthRejectionOptions } from "../../shared/auth-message.js";
 import {
   exitOnServiceError,
   printTrpcError,
@@ -16,11 +17,12 @@ import {
   AgentUnavailableAtTransportError,
   NonJsonAnswerAtTransportError,
 } from "../../shared/trpc/trpc-client.js";
-import { startFailure } from "./wait-or-exit.js";
+import { disabledAgentReason, startFailure } from "./wait-or-exit.js";
 
 export function describeResolveError(
   error: ResolveError,
-  host: string,
+  host?: string,
+  authOptions?: AuthRejectionOptions,
 ): ErrorDescription {
   switch (error.kind) {
     case "not-found":
@@ -41,7 +43,7 @@ export function describeResolveError(
       };
     case "auth-required":
     case "transport":
-      return serviceErrorDescription(error, host);
+      return serviceErrorDescription(error, host, authOptions);
   }
 }
 
@@ -85,9 +87,11 @@ export async function exitOnAgentCallError(
     return process.exit(EXIT_RUNTIME_FAILURE);
   }
   const why =
+    (await disabledAgentReason(agentService, agent.id)) ??
     (unavailable instanceof AgentUnavailableAtTransportError
       ? unavailable.reason
-      : undefined) ?? (await startFailure(agentService, agent.id));
+      : undefined) ??
+    (await startFailure(agentService, agent.id));
   process.stderr.write(
     why
       ? `error: agent "${agent.name}" could not start: ${why}\n`

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="A functional CRD spec change bumps the crd-schema-generation annotation"
 #MISE sources=["helm/crds/*.yaml"]
-#MISE dir="{{vars.repo_root}}"
+#MISE dir="{{env.PLATFORM_REPO_ROOT}}"
 #USAGE flag "--baseline <ref>" help="Git ref to compare against (default: origin/main merge-base)"
 # any functional CRD .spec change must bump agent-platform.ai/crd-schema-generation.
 # Descriptions are stripped before comparing: the generation gate (crdcheck.Assert)

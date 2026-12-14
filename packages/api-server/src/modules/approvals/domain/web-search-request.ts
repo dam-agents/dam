@@ -1,4 +1,6 @@
 const WEB_SEARCH_TOOL_TYPE = /^web_search_\d+$/;
+const PROVIDER_SEARCH_TOOL_TYPE = /^web_search/;
+const CHAT_SEARCH_OPTIONS = "web_search_options";
 const MAX_DEPTH = 512;
 const MAX_QUERY_LENGTH = 1000;
 const CLAUDE_CODE_SEARCH_PROMPT =
@@ -6,10 +8,11 @@ const CLAUDE_CODE_SEARCH_PROMPT =
 const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
 const CONTROL_CHARACTER = /[\u0000-\u001f]/;
 
-// UNIT_BOUNDARY_DESCRIPTION: what a model call's body says about web search. `search` is a call that declares a native web search tool (`web_search_` and a date, the Messages API's server tool), with the whole query when the call has Claude Code's shape and null when the model chooses it; `stream` and `model` shape the failed search a refusal answers with. `unreadable` is a body that is not one strict JSON document with unique keys, which a provider could still read another way.
+// UNIT_BOUNDARY_DESCRIPTION: what a model call's body says about web search. `search` is a call that declares a native web search tool (`web_search_` and a date, the Messages API's server tool), with the whole query when the call has Claude Code's shape and null when the model chooses it; `stream` and `model` shape the failed search a refusal answers with. `provider-search` is a call that asks the provider for a search in any other shape: a tool in the body's own `tools` list whose type starts with `web_search` and is no dated Messages tool, as the Responses API's hosted `web_search` and `web_search_preview` are, or the Chat Completions `web_search_options` at the top of the body. Only the top of the body counts, because that is where both APIs read them: the same words deeper in, as in a tool call that a conversation's history carries, ask this provider for nothing. The provider runs such a search inside its reply, so no request of its own reaches the gateway and it cannot wait for an approval. A body that declares both shapes reads as `provider-search`. `unreadable` is a body that is not one strict JSON document with unique keys, which a provider could still read another way.
 export type WebSearchRequest =
   | { readonly kind: "none" }
   | { readonly kind: "unreadable" }
+  | { readonly kind: "provider-search" }
   | {
       readonly kind: "search";
       readonly query: string | null;
@@ -17,23 +20,30 @@ export type WebSearchRequest =
       readonly model: string;
     };
 
-type Role = "plain" | "tools" | "tool" | "toolType";
+type Role =
+  | "plain"
+  | "tools"
+  | "tool"
+  | "toolType"
+  | "topTools"
+  | "topTool"
+  | "topToolType";
 
 class Unreadable extends Error {}
 
-// UNIT_BOUNDARY_DESCRIPTION: a strict reader of one JSON document that answers whether any `tools` list in it, at any depth, holds a native web search tool. It accepts only what RFC 8259 allows, with no duplicate key in any object: a lenient parser upstream that takes NaN, a trailing comma, the first of two keys or the last one would otherwise read a tool this reader missed. It builds no value it does not need, so a long conversation costs one pass.
+// UNIT_BOUNDARY_DESCRIPTION: a strict reader of one JSON document that answers whether any `tools` list in it, at any depth, holds a native web search tool, whether the `tools` list of its top object holds another provider search tool, and whether its top object sets `web_search_options` to anything but null. It accepts only what RFC 8259 allows, with no duplicate key in any object: a lenient parser upstream that takes NaN, a trailing comma, the first of two keys or the last one would otherwise read a tool this reader missed. It builds no value it does not need, so a long conversation costs one pass.
 class ToolScanner {
   private i = 0;
   declaresWebSearch = false;
+  declaresProviderSearch = false;
 
   constructor(private readonly s: string) {}
 
-  scan(): boolean {
+  scan(): void {
     this.skipSpace();
     this.value("plain", 0);
     this.skipSpace();
     if (this.i !== this.s.length) throw new Unreadable();
-    return this.declaresWebSearch;
   }
 
   private skipSpace(): void {
@@ -48,12 +58,26 @@ class ToolScanner {
   private value(role: Role, depth: number): void {
     if (depth > MAX_DEPTH) throw new Unreadable();
     const c = this.s[this.i];
-    if (c === "{") return this.object(role === "tool", depth + 1);
-    if (c === "[") return this.array(role === "tools", depth + 1);
+    if (c === "{")
+      return this.object(
+        role === "topTool"
+          ? "topToolType"
+          : role === "tool"
+            ? "toolType"
+            : null,
+        depth + 1,
+      );
+    if (c === "[")
+      return this.array(
+        role === "topTools" ? "topTool" : role === "tools" ? "tool" : "plain",
+        depth + 1,
+      );
     if (c === '"') {
-      const text = this.string(role === "toolType");
-      if (text !== null && WEB_SEARCH_TOOL_TYPE.test(text))
-        this.declaresWebSearch = true;
+      const text = this.string(role === "toolType" || role === "topToolType");
+      if (text === null) return;
+      if (WEB_SEARCH_TOOL_TYPE.test(text)) this.declaresWebSearch = true;
+      else if (role === "topToolType" && PROVIDER_SEARCH_TOOL_TYPE.test(text))
+        this.declaresProviderSearch = true;
       return;
     }
     for (const literal of ["true", "false", "null"]) {
@@ -68,7 +92,7 @@ class ToolScanner {
     this.i += number[0].length;
   }
 
-  private object(isTool: boolean, depth: number): void {
+  private object(typeRole: Role | null, depth: number): void {
     this.i++;
     this.skipSpace();
     if (this.s[this.i] === "}") {
@@ -85,11 +109,19 @@ class ToolScanner {
       if (this.s[this.i] !== ":") throw new Unreadable();
       this.i++;
       this.skipSpace();
+      if (
+        depth === 1 &&
+        key === CHAT_SEARCH_OPTIONS &&
+        !this.s.startsWith("null", this.i)
+      )
+        this.declaresProviderSearch = true;
       this.value(
         key === "tools"
-          ? "tools"
-          : isTool && key === "type"
-            ? "toolType"
+          ? depth === 1
+            ? "topTools"
+            : "tools"
+          : typeRole !== null && key === "type"
+            ? typeRole
             : "plain",
         depth,
       );
@@ -101,7 +133,7 @@ class ToolScanner {
     }
   }
 
-  private array(isTools: boolean, depth: number): void {
+  private array(itemRole: Role, depth: number): void {
     this.i++;
     this.skipSpace();
     if (this.s[this.i] === "]") {
@@ -109,7 +141,7 @@ class ToolScanner {
       return;
     }
     for (;;) {
-      this.value(isTools ? "tool" : "plain", depth);
+      this.value(itemRole, depth);
       this.skipSpace();
       const next = this.s[this.i++];
       if (next === "]") return;
@@ -206,15 +238,16 @@ export function shownQuery(query: string | null): string | null {
 
 export function readWebSearchRequest(text: string): WebSearchRequest {
   if (text.trim() === "") return { kind: "none" };
-  let declares: boolean;
+  const scanner = new ToolScanner(text);
   try {
-    declares = new ToolScanner(text).scan();
+    scanner.scan();
   } catch (err) {
     if (err instanceof Unreadable || err instanceof RangeError)
       return { kind: "unreadable" };
     throw err;
   }
-  if (!declares) return { kind: "none" };
+  if (scanner.declaresProviderSearch) return { kind: "provider-search" };
+  if (!scanner.declaresWebSearch) return { kind: "none" };
   const parsed: unknown = JSON.parse(text);
   const request =
     typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
@@ -240,13 +273,17 @@ function routedPath(path: string): string {
   return decoded.toLowerCase().replace(/\/+/g, "/").replace(/\/+$/, "");
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: which endpoint of the Messages API a path reaches. `messages` creates a message, and is the one a failed search can answer in its own shape; `other` is any other Messages endpoint (batches, which run their requests later); `count` counts tokens and runs no tool; `none` is not the Messages API.
-export type MessagesEndpoint = "messages" | "other" | "count" | "none";
+// UNIT_BOUNDARY_DESCRIPTION: which model endpoint a path reaches. `messages` creates a message, and is the one a failed search can answer in its own shape; `other` is any other Messages endpoint (batches, which run their requests later); `count` counts tokens and runs no tool; `responses-or-chat` is an endpoint of the Responses or Chat Completions API, where a provider search is asked for in the call's body; `file-batch` creates a batch from an uploaded file, whose requests the gate never sees; `none` is no model endpoint.
+export type ModelEndpoint =
+  "messages" | "other" | "count" | "responses-or-chat" | "file-batch" | "none";
 
-export function messagesEndpointOf(path: string): MessagesEndpoint {
+export function modelEndpointOf(path: string): ModelEndpoint {
   const routed = routedPath(path);
   if (routed.endsWith("/messages/count_tokens")) return "count";
   if (routed.endsWith("/messages")) return "messages";
   if (routed.includes("/messages/")) return "other";
+  if (/\/(?:responses|chat\/completions)(?:\/|$)/.test(routed))
+    return "responses-or-chat";
+  if (routed.endsWith("/batches")) return "file-batch";
   return "none";
 }

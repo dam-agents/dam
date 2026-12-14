@@ -1,0 +1,138 @@
+#!/usr/bin/env node
+//MISE description="Architecture pages a branch changes follow the style guide: length, sentence length, an opening, no Mermaid"
+/* UNIT_BOUNDARY_DESCRIPTION: The style guide (docs/guidelines/architecture-style-guide.md) is
+mostly judgement, but four of its rules can be measured, and a page breaks them a sentence at a
+time without anyone noticing: its length, the length of a sentence, the opening that says what the
+subsystem is, and a diagram in a format the docs no longer draw. Only a page this working tree
+changes against main can fail, so a branch answers for what it touched; on main nothing differs, so
+the check passes and counts the pages that do not follow the guide yet. */
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+const ARCH_DIR = join(REPO_ROOT, "docs", "architecture");
+const INDEX_PATH = join(REPO_ROOT, "docs", "architecture.md");
+const GUIDE = "docs/guidelines/architecture-style-guide.md";
+
+export const LIMITS = { pageWords: 1500, sentenceWords: 30, openingWords: 80 };
+
+const WORD = /[\p{L}\p{N}][\p{L}\p{N}'’_./-]*/gu;
+export const countWords = (text) => text.match(WORD)?.length ?? 0;
+
+/* UNIT_BOUNDARY_DESCRIPTION: What a reader reads is the prose: a link counts as its text, a code
+span as one word, and a fenced block or an embedded picture as nothing, since a picture's words
+are in its spec. */
+export function prose(markdown) {
+  const out = [];
+  let fence = false;
+  let html = false;
+  for (const raw of markdown.split("\n")) {
+    const line = raw.trimEnd();
+    if (/^\s*(```|~~~)/.test(line)) {
+      fence = !fence;
+      continue;
+    }
+    if (fence) continue;
+    if (/^\s*<(picture|div|details|table)\b/.test(line)) html = true;
+    if (html) {
+      if (/<\/(picture|div|details|table)>\s*$/.test(line)) html = false;
+      continue;
+    }
+    out.push(
+      line
+        .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+        .replace(/`[^`]*`/g, "code")
+        .replace(/<[^>]+>/g, ""),
+    );
+  }
+  return out;
+}
+
+const isTable = (line) => /^\s*\|/.test(line);
+const isHeading = (line) => /^#{1,6}\s/.test(line);
+
+export function sentences(lines) {
+  return lines
+    .filter((line) => line.trim() && !isHeading(line) && !/^Last verified:/.test(line) && !/^\s*[-*_]{3,}\s*$/.test(line))
+    .flatMap((line) => (isTable(line) ? line.split("|") : line.replace(/^\s*([-*+]|\d+\.)\s+/, "").split(/(?<=[.!?])\s+(?=[A-Z"“(])/)))
+    .map((text) => text.trim())
+    .filter(Boolean);
+}
+
+export function styleProblems(markdown) {
+  const problems = [];
+  const lines = prose(markdown);
+  const words = countWords(lines.filter((line) => !isHeading(line) && !/^Last verified:/.test(line)).join("\n"));
+  if (words > LIMITS.pageWords) problems.push(`is ${words} words; a page is at most ${LIMITS.pageWords}, about a six-minute read: cut what the code holds, or split the page`);
+  for (const sentence of sentences(lines)) {
+    const n = countWords(sentence);
+    if (n > LIMITS.sentenceWords) problems.push(`has a ${n}-word sentence (at most ${LIMITS.sentenceWords}): "${sentence.slice(0, 70)}…"`);
+  }
+  if (/^\s*```mermaid/m.test(markdown)) problems.push("has a Mermaid diagram; draw it as a spec in docs/diagrams");
+  const title = lines.findIndex((line) => /^#\s/.test(line));
+  const verified = lines.findIndex((line) => /^Last verified: \d{4}-\d{2}-\d{2}$/.test(line));
+  if (title === -1 || verified === -1 || verified < title) problems.push('has no "Last verified: YYYY-MM-DD" line under its title');
+  else {
+    const next = lines.findIndex((line, i) => i > verified && isHeading(line));
+    const opening = lines.slice(verified + 1, next === -1 ? undefined : next).join("\n");
+    const n = countWords(opening);
+    if (n === 0) problems.push("has no opening: start with two to four sentences on what the subsystem is and what it is for");
+    else if (n > LIMITS.openingWords) problems.push(`has a ${n}-word opening (at most ${LIMITS.openingWords}): say what it is and what it is for, and move the rest into a section`);
+  }
+  return problems;
+}
+
+function git(...args) {
+  try {
+    return execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
+}
+
+const resolves = (ref) => git("rev-parse", "--verify", "--quiet", ref) !== null;
+const PAGESPEC = ["docs/architecture.md", "docs/architecture/*.md"];
+
+function mainRef() {
+  if (process.env.GITHUB_BASE_REF && resolves("HEAD^2")) return "HEAD^1";
+  return ["origin/main", "main"].find(resolves) ?? null;
+}
+
+function changedPages() {
+  const ref = mainRef();
+  if (!ref) return null;
+  const tracked = git("diff", "--name-only", "--diff-filter=d", ref, "--", ...PAGESPEC);
+  const untracked = git("ls-files", "--others", "--exclude-standard", "--", ...PAGESPEC);
+  if (tracked === null || untracked === null) return null;
+  return new Set(`${tracked}\n${untracked}`.split("\n").filter(Boolean));
+}
+
+function check() {
+  const pages = [INDEX_PATH, ...readdirSync(ARCH_DIR).filter((f) => f.endsWith(".md")).map((f) => join(ARCH_DIR, f))];
+  const changed = changedPages();
+  if (changed === null) {
+    process.stderr.write("❌ check:doc-style: cannot tell which pages this branch changes: no main branch to compare with.\n");
+    process.exit(1);
+  }
+  const failing = [];
+  let behind = 0;
+  for (const page of pages) {
+    const path = relative(REPO_ROOT, page);
+    const problems = styleProblems(readFileSync(page, "utf8"));
+    if (!problems.length) continue;
+    if (changed.has(path)) failing.push({ path, problems });
+    else behind += 1;
+  }
+  const note = behind ? ` ${behind} unchanged page(s) do not follow it yet.` : "";
+  if (!failing.length) {
+    process.stdout.write(`✅ check:doc-style: every architecture page this branch changes follows the style guide.${note}\n`);
+    return;
+  }
+  process.stderr.write(`❌ check:doc-style: pages this branch changes break the style guide (${GUIDE}).\n`);
+  for (const { path, problems } of failing) process.stderr.write(`\n${path}\n  - ${problems.join("\n  - ")}\n`);
+  process.exit(1);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) check();

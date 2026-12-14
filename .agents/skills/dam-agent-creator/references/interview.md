@@ -131,7 +131,7 @@ Determines: cadences, pre-flight scope, how much batching the design needs, the 
 The repo is its own Starter Kit, so a few answers decide what the operator never does by hand (`references/kit.md`).
 Blocks 3–8 settle most; confirm rather than re-ask.
 
-- **Catalog presentation**: display name, one-line tagline, category (`knowledge` / `software` / `productivity` / `research`).
+- **Catalog presentation**: display name, one-line tagline, category (`knowledge` / `software` / `productivity` / `research` / `other`).
 - **Hard-required connections**: they refuse the create when missing, so anything behind an opt-in config key is suggested, not required.
 - **Schedules shipped on**: an enabled schedule fires as soon as onboarding completes.
   Anything people-facing ships suggested-off, like every proactive surface.

@@ -10,6 +10,8 @@ import { configureLogger } from "../../core/logger.js";
 import {
   fakeMcpToolLister,
   noConnectionsParent,
+  unused,
+  ownerGrantCheck,
 } from "../helpers/connections-service.js";
 
 /**
@@ -21,27 +23,20 @@ import {
 
 configureLogger({ level: "error", write: () => {} });
 
-function unused<T extends object>(fields: Partial<T> = {}): T {
-  return new Proxy(fields, {
-    get(target, key) {
-      if (key in target) return Reflect.get(target, key);
-      throw new Error(`Unexpected dependency: ${String(key)}`);
-    },
-  }) as T;
-}
-
 function makeService() {
   const rows = new Map<string, Connection>();
   const secretWrites: string[] = [];
   const probed: string[] = [];
   const fannedOut: string[] = [];
   const svc = createConnectionsService({
+    agentHasEditors: async () => false,
+    signedIn: true,
     parentOf: noConnectionsParent,
-    damConnectionOffered: async () => true,
-    toolApprovalOffered: async () => true,
     mcpToolLister: fakeMcpToolLister(),
+    slackChannelLister: unused(),
     harnesses: { default: "claude-code", harnesses: [] },
     ownerId: "owner",
+    grantCheck: ownerGrantCheck(),
     templates: createConnectionTemplateRegistry(buildCatalog()),
     repo: unused<ConnectionsRepository>({
       insert: async (c) => void rows.set(c.id, c),
@@ -65,12 +60,16 @@ function makeService() {
       putFields: async (ref) => void secretWrites.push(ref.path),
     }),
     fanOut: {
+      project: async ({ agentId }) => void fannedOut.push(agentId),
+      publish: async () => {},
+      relist: async () => {},
       apply: async ({ agentId }) => void fannedOut.push(agentId),
     },
     oauthFlow: unused(),
     oauthEngine: unused(),
     githubAppEngine: unused(),
     s3CredentialProbe: unused(),
+    providerModelCatalog: unused(),
     providerBalance: unused(),
     credentialProbe: { probe: async () => ({ status: "passed" }) },
     providerKeyProbe: {

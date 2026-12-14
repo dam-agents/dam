@@ -19,20 +19,18 @@ export interface GreetingCopy {
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: whether this chat shows the greeting: the person's
- * own assistant, with the feature on for them, which the server says has never
- * been used. It is the row's mark alone that decides — not how many sessions the
- * Agent holds — so a New chat opens with the greeting even after older sessions,
- * and it is gone the moment a sent message marks the assistant used, until the
- * person resets their onboarding.
+ * own assistant, which the server says has never been used. It is the row's mark
+ * alone that decides — not how many sessions the Agent holds — so a New chat
+ * opens with the greeting even after older sessions, and it is gone the moment a
+ * sent message marks the assistant used, until the person resets their
+ * onboarding.
  */
 export function greetingShown(input: {
-  assistantOn: boolean;
   assistantId: string | null;
   selectedAgent: string | null;
   used: boolean | undefined;
 }): boolean {
   return (
-    input.assistantOn &&
     input.used === false &&
     input.assistantId !== null &&
     input.selectedAgent === input.assistantId
@@ -41,18 +39,15 @@ export function greetingShown(input: {
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: whether a chat is the assistant's own, which outlives
- * the greeting: the feature is on for the person and the record names the Agent
- * this chat belongs to, whatever the record says about its use.
+ * the greeting: the record names the Agent this chat belongs to, whatever the
+ * record says about its use.
  */
 export function isAssistantChat(input: {
-  assistantOn: boolean;
   assistantId: string | null;
   selectedAgent: string | null;
 }): boolean {
   return (
-    input.assistantOn &&
-    input.assistantId !== null &&
-    input.selectedAgent === input.assistantId
+    input.assistantId !== null && input.selectedAgent === input.assistantId
   );
 }
 
@@ -60,8 +55,8 @@ export function isAssistantChat(input: {
  * UNIT_BOUNDARY_DESCRIPTION: the greeting's words. The opening names the person
  * and the assistant, and the ideas are the assistant's five kinds of first task,
  * each labelled so the person sees what it would be learning. It names no model
- * provider: on an install with the shared CurveBender the notice above the
- * composer is what says which one the assistant runs on.
+ * provider: the model chip under the composer says which one the assistant runs
+ * on, and the welcome says that the shared CurveBender is free.
  */
 export function greetingCopy(input: {
   firstName: string | null;

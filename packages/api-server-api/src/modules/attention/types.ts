@@ -10,12 +10,7 @@ export const ATTENTION_FEED_LIMIT = 200;
 export const ATTENTION_PAGE_LIMIT = 20;
 
 export type AttentionItemKind =
-  | "session"
-  | "approval"
-  | "default-model"
-  | "outage-alert"
-  | "owner-question"
-  | "security-check";
+  "session" | "approval" | "default-model" | "outage-alert" | "security-check";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: why an Agent's saved default needs its owner:
@@ -59,28 +54,6 @@ export interface OutageAlertNotice {
   agents: OutageAlertAgent[];
 }
 
-/**
- * UNIT_BOUNDARY_DESCRIPTION: a question a sub-agent waits on, told to its
- * owner wherever they are: the sub-agent and what to call it, the question,
- * the time it waits until, and the Agent and Session whose chat puts the
- * question to the owner, where they answer it. The Session is null when the
- * sub-agent's start recorded none.
- */
-export interface OwnerQuestionNotice {
-  id: string;
-  title: string;
-  text: string;
-  askedAt: string;
-  answerBy: string;
-  agentId: string;
-  sessionId: string | null;
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: what a dismissal of a sub-agent's question names: the sub-agent and the time it asked, so a later question of the same sub-agent is told again.
-export const ownerQuestionNoticeKey = (
-  notice: Pick<OwnerQuestionNotice, "id" | "askedAt">,
-): string => `${notice.id}:${notice.askedAt}`;
-
 export interface AttentionItem {
   agentId: string;
   sessionId: string;
@@ -94,7 +67,29 @@ export interface AttentionItem {
   activityAt: string | null;
   seenAt: string | null;
   working: boolean;
+  failed: boolean;
+  promptedAt: string | null;
   startedBy?: Sender;
+}
+
+export interface AttentionTreeCounts {
+  total: number;
+  unread: number;
+  failed: number;
+  working: number;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: one owned Agent's group in the left nav tree,
+ * read from the attention record: the recent rows the owner wrote in, at most
+ * three and never a pinned one, and the counts behind the "N more" line.
+ * Unread and failed count only Sessions the owner wrote in, and failed only
+ * while the owner has not seen the Session since it failed.
+ */
+export interface AttentionTreeAgent {
+  agentId: string;
+  recent: AttentionItem[];
+  more: AttentionTreeCounts;
 }
 
 export interface DismissedEntry {
@@ -109,7 +104,6 @@ export interface AttentionList {
   defaultModels: DefaultModelNotice[];
   outageAlerts: OutageAlertNotice[];
   costReviews: CostReviewOffer[];
-  ownerQuestions: OwnerQuestionNotice[];
   securityChecks: SecurityCheckNotice[];
 }
 
@@ -135,5 +129,6 @@ export interface AttentionService {
     limit?: number | undefined;
   }): Promise<AttentionSessionPage>;
   sessionsForAgent(agentId: string): Promise<AttentionItem[]>;
+  treeForOwner(): Promise<AttentionTreeAgent[]>;
   dismiss(input: { items: readonly AttentionDismissal[] }): Promise<void>;
 }

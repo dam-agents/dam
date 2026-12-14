@@ -143,17 +143,7 @@ export function createSatelliteAgentOps(deps: AgentOpsDeps) {
       const at = now();
       const { owner, satellite } = await resolve(agentId, name);
 
-      const active = await deps.repo.activeJobs(owner, name);
-      const byTool = new Map<string, number>();
-      for (const job of active)
-        byTool.set(job.tool, (byTool.get(job.tool) ?? 0) + 1);
-
-      const verdict = admit(
-        satellite,
-        tool,
-        { total: active.length, byTool },
-        at,
-      );
+      const verdict = admit(satellite, tool, at);
       if (!verdict.ok)
         throw new TRPCError({ code: "BAD_REQUEST", message: verdict.reason });
 

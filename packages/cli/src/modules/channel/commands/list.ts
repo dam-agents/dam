@@ -12,7 +12,7 @@ function renderHuman(channels: readonly ChannelConfig[]): string {
   return channels.length === 0
     ? "No channels connected.\n"
     : renderTable([
-        ["TYPE", "IDENTIFIER", "AMBIENT", "HISTORY"],
+        ["TYPE", "IDENTIFIER", "AMBIENT", "HISTORY", "POST ONLY"],
         ...channels.map((c) =>
           c.type === ChannelType.Slack
             ? [
@@ -20,8 +20,9 @@ function renderHuman(channels: readonly ChannelConfig[]): string {
                 c.slackChannelId,
                 c.ambient ? "on" : "off",
                 c.history ? "on" : "off",
+                c.postOnly ? "on" : "off",
               ]
-            : ["telegram", "—", "—", "—"],
+            : ["telegram", "—", "—", "—", "—"],
         ),
       ]);
 }

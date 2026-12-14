@@ -84,7 +84,7 @@ export function ScheduleDialog<T extends DialogValues>({
   const showConfirm = useStore((state) => state.showConfirm);
   const routed = useHarnessConfigStatus(agentId).data?.modelRouter ?? false;
 
-  const presetFor = existing ? null : agentId;
+  const presetFor = existing || !routed ? null : agentId;
   const { data: schedules = [] } = useSchedules(presetFor);
   const { data: profiles = [] } = useProfiles(presetFor);
   const chatProfileId = useSessionDefaults(presetFor).data?.chatProfileId;

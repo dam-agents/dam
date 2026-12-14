@@ -6,25 +6,56 @@ import (
 	"sync"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
 
-// UNIT_BOUNDARY_DESCRIPTION: whether the Agent should be running, read from the record its reconcile keeps on its gateway Service, and from the gateway's own replicas for an Agent that has not written one yet.
-func (r *AgentReconciler) agentDesiredUp(ctx context.Context, name string) (bool, error) {
-	if up, ok, err := r.servedDesiredUp(ctx, name); err != nil || ok {
-		return up, err
+// UNIT_BOUNDARY_DESCRIPTION: whether an Agent's pair should be running, decided from the desired-up record on its gateway Services where one exists, and otherwise from its StatefulSets' replicas (unset replicas default to one in Kubernetes). A pair with neither record nor StatefulSet reports unknown.
+func gatewayDesiredUpFrom(sets []appsv1.StatefulSet, gateways []corev1.Service) (up, known bool) {
+	for i := range gateways {
+		if u, ok := desiredUpRecord(&gateways[i]); ok {
+			up, known = u, true
+		}
 	}
-	ss, err := r.client.AppsV1().StatefulSets(r.config.Namespace).Get(ctx, GatewayName(name), metav1.GetOptions{})
+	if known {
+		return up, true
+	}
+	if len(sets) == 0 {
+		return false, false
+	}
+	for i := range sets {
+		if sets[i].Spec.Replicas == nil || *sets[i].Spec.Replicas != 0 {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+func gatewayDesiredUp(ctx context.Context, kube kubernetes.Interface, namespace, name string) (up, known bool, err error) {
+	if up, ok, err := servedDesiredUp(ctx, kube, namespace, name); err != nil || ok {
+		return up, ok, err
+	}
+	ss, err := kube.AppsV1().StatefulSets(namespace).Get(ctx, GatewayName(name), metav1.GetOptions{})
 	if errors.IsNotFound(err) {
-		return false, nil
+		return false, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("reading the gateway statefulset: %w", err)
+		return false, false, fmt.Errorf("reading the gateway statefulset: %w", err)
 	}
-	return ss.Spec.Replicas != nil && *ss.Spec.Replicas >= 1, nil
+	up, known = gatewayDesiredUpFrom([]appsv1.StatefulSet{*ss}, nil)
+	return up, known, nil
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether the Agent should be running, read from the record its reconcile keeps on its gateway Service, and from the gateway's own replicas for an Agent that has not written one yet.
+func (r *AgentReconciler) gatewayDesiredUp(ctx context.Context, name string) (bool, error) {
+	up, _, err := gatewayDesiredUp(ctx, r.client, r.config.Namespace, name)
+	return up, err
 }
 
 func (r *AgentReconciler) recordParkedRetry(name string) {
@@ -61,6 +92,7 @@ func (r *AgentReconciler) ParkedForRetry() []string {
 // UNIT_BOUNDARY_DESCRIPTION: more loader rather than a failed wake, and keeps the stamp on
 // UNIT_BOUNDARY_DESCRIPTION: the Agent meaning only the room a reclaim earned.
 type memoryGrace struct {
+	uid          types.UID
 	lastActivity string
 	until        time.Time
 }
@@ -68,15 +100,15 @@ type memoryGrace struct {
 // UNIT_BOUNDARY_DESCRIPTION: whether this start is inside its grace, opening one if it has
 // UNIT_BOUNDARY_DESCRIPTION: never been given one; a start whose grace has run out, or that
 // UNIT_BOUNDARY_DESCRIPTION: has had its wait already, is answered false.
-func (r *AgentReconciler) memoryGrace(name, lastActivity string) bool {
+func (r *AgentReconciler) memoryGrace(name string, uid types.UID, lastActivity string) bool {
 	r.budgetMu.Lock()
 	defer r.budgetMu.Unlock()
 	grace, ok := r.memoryGraces[name]
-	if !ok || grace.lastActivity != lastActivity {
+	if !ok || grace.uid != uid || grace.lastActivity != lastActivity {
 		if r.memoryGraces == nil {
 			r.memoryGraces = make(map[string]memoryGrace)
 		}
-		r.memoryGraces[name] = memoryGrace{lastActivity: lastActivity, until: r.clockNow().Add(memoryGraceWait)}
+		r.memoryGraces[name] = memoryGrace{uid: uid, lastActivity: lastActivity, until: r.clockNow().Add(memoryGraceWait)}
 		return true
 	}
 	return r.clockNow().Before(grace.until)
@@ -84,33 +116,44 @@ func (r *AgentReconciler) memoryGrace(name, lastActivity string) bool {
 
 // UNIT_BOUNDARY_DESCRIPTION: this start has had its wait, so the refusal that follows is
 // UNIT_BOUNDARY_DESCRIPTION: the pool's rather than one given a grace of its own.
-func (r *AgentReconciler) markMemoryGraced(name, lastActivity string) {
+func (r *AgentReconciler) markMemoryGraced(name string, uid types.UID, lastActivity string) {
 	r.budgetMu.Lock()
 	defer r.budgetMu.Unlock()
 	if r.memoryGraces == nil {
 		r.memoryGraces = make(map[string]memoryGrace)
 	}
-	r.memoryGraces[name] = memoryGrace{lastActivity: lastActivity}
+	r.memoryGraces[name] = memoryGrace{uid: uid, lastActivity: lastActivity}
 }
 
-func (r *AgentReconciler) clearMemoryGrace(name string) {
+func (r *AgentReconciler) clearMemoryGrace(name string, uid types.UID) {
 	r.budgetMu.Lock()
 	defer r.budgetMu.Unlock()
-	delete(r.memoryGraces, name)
+	if grace, ok := r.memoryGraces[name]; ok && grace.uid == uid {
+		delete(r.memoryGraces, name)
+	}
+}
+
+type ownerLocker struct {
+	mu    sync.Mutex
+	locks map[string]*sync.Mutex
+}
+
+func (l *ownerLocker) lock(owner string) *sync.Mutex {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.locks == nil {
+		l.locks = make(map[string]*sync.Mutex)
+	}
+	m, ok := l.locks[owner]
+	if !ok {
+		m = &sync.Mutex{}
+		l.locks[owner] = m
+	}
+	return m
 }
 
 func (r *AgentReconciler) ownerLock(owner string) *sync.Mutex {
-	r.budgetMu.Lock()
-	defer r.budgetMu.Unlock()
-	if r.ownerLocks == nil {
-		r.ownerLocks = make(map[string]*sync.Mutex)
-	}
-	l, ok := r.ownerLocks[owner]
-	if !ok {
-		l = &sync.Mutex{}
-		r.ownerLocks[owner] = l
-	}
-	return l
+	return r.ownerLocks.lock(owner)
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the conditions a parked agent carries, for the reconcile that writes them beside the kill in one status update.

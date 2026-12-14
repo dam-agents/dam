@@ -1,18 +1,18 @@
 import { Command } from "commander";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { describeScheduleError } from "../domain/errors.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
-import type { ScheduleService } from "../services/schedule-service.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
+import { getSchedule } from "./get.js";
 
-export interface ToggleDeps {
-  compatService: CompatService;
-  configService: ConfigService;
-  createScheduleService: (host: string) => ScheduleService;
-}
-
-export function buildToggleCommand(deps: ToggleDeps, enable: boolean): Command {
+export function buildToggleCommand(
+  deps: TrpcCommandDeps,
+  enable: boolean,
+): Command {
   const verb = enable ? "enable" : "disable";
   return new Command(verb)
     .description(
@@ -27,9 +27,9 @@ export function buildToggleCommand(deps: ToggleDeps, enable: boolean): Command {
     .addHelpText("after", `\nExamples:\n  dam schedule ${verb} sched-abc123\n`)
     .action(async (id: string, opts: { server?: string; json?: boolean }) => {
       const host = await resolveActiveHost(deps, opts.server);
-      const svc = deps.createScheduleService(host);
+      const trpc = deps.buildTrpc(host);
 
-      const current = await svc.get(id);
+      const current = await getSchedule(trpc, id);
       exitOnServiceError(current, host, describeScheduleError);
 
       if (current.value.enabled === enable) {
@@ -41,7 +41,11 @@ export function buildToggleCommand(deps: ToggleDeps, enable: boolean): Command {
         process.exit(EXIT_SUCCESS);
       }
 
-      const result = await svc.toggle(id, enable);
+      const result = await trpcCall(
+        () => trpc.schedules.toggle.mutate({ id, enabled: enable }),
+        (_e, code) =>
+          code === "NOT_FOUND" ? { kind: "schedule-not-found", id } : undefined,
+      );
       exitOnServiceError(result, host, describeScheduleError);
 
       if (opts.json) {

@@ -21,7 +21,6 @@ export function composeAssistantsForOwner(deps: {
   owner: string;
   assistantName: string;
   brandName: string;
-  enabled: () => Promise<boolean>;
   admitted: () => Promise<boolean>;
   agentOf: (agentId: string) => Promise<InfraAgent | null>;
   agents: Pick<AgentsService, "list" | "create">;
@@ -35,7 +34,6 @@ export function composeAssistantsForOwner(deps: {
     owner: deps.owner,
     assistantName: deps.assistantName,
     brandName: deps.brandName,
-    enabled: deps.enabled,
     admitted: deps.admitted,
     agentOf: deps.agentOf,
     agents: deps.agents,

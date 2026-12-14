@@ -1,12 +1,17 @@
 import { z } from "zod";
 import { err, ok, type Result } from "../../../result.js";
+import { isVersion } from "../domain/compat.js";
 import type { ProbeError } from "../domain/errors.js";
 import { errorMessage, zodIssuesMessage } from "../../shared/error-message.js";
 
+const strictVersion = z
+  .string()
+  .refine(isVersion, "must be a valid semver version");
+
 const versionInfoSchema = z.object({
-  serverVersion: z.string(),
-  minClientVersion: z.string().optional(),
-  recommendedClientVersion: z.string().optional(),
+  serverVersion: strictVersion,
+  minClientVersion: strictVersion.optional(),
+  recommendedClientVersion: strictVersion.optional(),
 });
 
 export type VersionInfo = z.infer<typeof versionInfoSchema>;

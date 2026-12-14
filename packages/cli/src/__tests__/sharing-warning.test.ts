@@ -1,4 +1,5 @@
 import {
+  type AgentAccess,
   type ChannelConfig,
   ChannelType,
   type ConnectionView,
@@ -9,7 +10,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentView } from "../modules/agent/domain/agent-view.js";
 import type { AgentService } from "../modules/agent/index.js";
 import { buildSlackConnectCommand } from "../modules/channel/commands/slack-connect.js";
-import type { ChannelService } from "../modules/channel/index.js";
 import { buildGrantCommand } from "../modules/connection/commands/grant.js";
 import { buildGrantCommand as buildSatelliteGrantCommand } from "../modules/satellite/commands/manage.js";
 import type { TrpcClient } from "../modules/shared/trpc/trpc-client.js";
@@ -21,6 +21,12 @@ import {
   sharingWarning,
 } from "../modules/sharing/index.js";
 import { captureOutput, deps, ok, output, run } from "./connection-commands.js";
+
+const SHARED_WITH_ANA: AgentAccess = {
+  role: "owner",
+  editors: ["ana@example.com"],
+  permissions: [],
+};
 
 /**
  * TEST_OVERVIEW: Anyone who can steer an Agent uses every connection and
@@ -163,7 +169,7 @@ describe("the sharing warning", () => {
   it("counts the editors and every conversation but a 1:1 one", () => {
     const audience = audienceOf(
       {
-        access: { editors: ["ana@example.com"] },
+        access: SHARED_WITH_ANA,
         channels: [
           slack("D0123"),
           slack("C0456", { kind: "channel", name: "eng" }),
@@ -192,13 +198,12 @@ describe("commands that share an Agent's grants", () => {
   /** TEST_SCENARIO: granting a connection to an Agent that editors and a channel steer warns after the grant succeeds, and still prints the JSON result on stdout. */
   it("warns when a connection is granted to an Agent others steer", async () => {
     const agent = agentView({
-      access: { editors: ["ana@example.com"] },
+      access: SHARED_WITH_ANA,
       channels: [slack("C0456", { kind: "channel", name: "eng" })],
     });
-    const grant = vi.fn(async () => ok(["conn-gh"]));
     const stdout = await run(
       buildGrantCommand({
-        ...deps({ list: async () => ok([GITHUB]), grant }, agentLookup(agent)),
+        ...deps({ list: async () => ok([GITHUB]) }, agentLookup(agent)),
         createSharingService: sharing({
           telegramChats: [{ title: "Ops", direct: false }],
         }),
@@ -220,13 +225,7 @@ describe("commands that share an Agent's grants", () => {
     const agent = agentView({ channels: [slack("C0456")] });
     const stdout = await run(
       buildGrantCommand({
-        ...deps(
-          {
-            list: async () => ok([GITHUB]),
-            grant: async () => ok(["conn-gh"]),
-          },
-          agentLookup(agent),
-        ),
+        ...deps({ list: async () => ok([GITHUB]) }, agentLookup(agent)),
         createSharingService: () => ({
           telegramChats: async () => ({
             ok: false as const,
@@ -251,10 +250,7 @@ describe("commands that share an Agent's grants", () => {
     const shared = agentView({ channels: [slack("C0456")] });
     await run(
       buildGrantCommand({
-        ...deps(
-          { list: async () => ok([PROVIDER]), grant: async () => ok([]) },
-          agentLookup(shared),
-        ),
+        ...deps({ list: async () => ok([PROVIDER]) }, agentLookup(shared)),
         createSharingService: sharing(),
       }),
       ["scout", "--connection", "anthropic"],
@@ -263,10 +259,7 @@ describe("commands that share an Agent's grants", () => {
 
     await run(
       buildGrantCommand({
-        ...deps(
-          { list: async () => ok([GITHUB]), grant: async () => ok([]) },
-          agentLookup(agentView()),
-        ),
+        ...deps({ list: async () => ok([GITHUB]) }, agentLookup(agentView())),
         createSharingService: sharing(),
       }),
       ["scout", "--connection", "github-acme"],
@@ -276,18 +269,26 @@ describe("commands that share an Agent's grants", () => {
 
   /** TEST_SCENARIO: binding a channel lets everyone in it use what the Agent already holds, so the warning names the Agent's whole audience, its editors and Telegram groups included; binding a 1:1 DM shares nothing and does not warn. */
   it("warns when a shared Slack channel is bound, and not for a DM", async () => {
-    const agent = agentView({ access: { editors: ["ana@example.com"] } });
-    const connectSlack = vi.fn(async (_id: string, channelId: string) =>
-      ok([slack(channelId)]),
+    const agent = agentView({ access: SHARED_WITH_ANA });
+    const connectSlack = vi.fn(
+      async ({ slackChannelId }: { slackChannelId: string }) => ({
+        channels: [slack(slackChannelId)],
+      }),
     );
-    const channels = {
-      available: async () => ok({ [ChannelType.Slack]: true }),
-      connectSlack,
-    } as unknown as ChannelService;
+    const trpc = {
+      channels: {
+        available: {
+          query: async () => ({ [ChannelType.Slack]: true }),
+        },
+      },
+      agents: {
+        connectSlack: { mutate: connectSlack },
+      },
+    } as unknown as TrpcClient;
     const command = () =>
       buildSlackConnectCommand({
         ...deps({}, agentLookup(agent)),
-        createChannelService: () => channels,
+        buildTrpc: () => trpc,
         createSharingService: sharing({
           telegramChats: [{ title: "Ops", direct: false }],
           held: { connections: ["github-acme"], satellites: ["laptop"] },
@@ -305,7 +306,7 @@ describe("commands that share an Agent's grants", () => {
 
   /** TEST_SCENARIO: a satellite granted to an Agent others steer lets them run its tools, so the grant warns. */
   it("warns when a satellite is granted to an Agent others steer", async () => {
-    const agent = agentView({ access: { editors: ["ana@example.com"] } });
+    const agent = agentView({ access: SHARED_WITH_ANA });
     const mutate = vi.fn(async () => undefined);
     await run(
       buildSatelliteGrantCommand(

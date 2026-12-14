@@ -9,8 +9,8 @@ export const PROFILE_NAME_MAX_LENGTH = 64;
 
 const profileNameSchema = z.string().trim().min(1).max(PROFILE_NAME_MAX_LENGTH);
 
-/* UNIT_BOUNDARY_DESCRIPTION: the platform sub-agent slot is its own reference on
- * the agent, so a profile's settings never answer it a second time. */
+/* UNIT_BOUNDARY_DESCRIPTION: the subagent slot is its own reference on the
+ * agent, so a profile's settings never answer it a second time. */
 const profileSettingsSchema = sessionSettingsSchema.refine(
   (settings) =>
     Object.entries(settings).every(
@@ -19,8 +19,8 @@ const profileSettingsSchema = sessionSettingsSchema.refine(
   { message: "a profile holds only non-empty session settings" },
 );
 
-/* UNIT_BOUNDARY_DESCRIPTION: the platform sub-agent a profile names, which a
- * slot following the profile resolves to while its own sub-agent slot is
+/* UNIT_BOUNDARY_DESCRIPTION: the subagent choice a profile names, which a
+ * slot following the profile resolves to while its own subagent slot is
  * empty; null or absent is "Same as agent", the harness picking. */
 const profileSubagentSchema = z.object({
   providerTemplate: z.string().trim().min(1).max(100),

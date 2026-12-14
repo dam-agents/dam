@@ -3,12 +3,14 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 )
@@ -26,15 +28,19 @@ type Config struct {
 	DatabaseURL            string
 	HealthPort             int
 
+	// UNIT_BOUNDARY_DESCRIPTION: how long the leader's lease holds without a renewal, and how long the leader keeps trying to renew before it gives up leading. A stall of the control plane shorter than the renew deadline keeps the leader; a leader that is gone is replaced once its lease runs out.
+	LeaseDuration      time.Duration
+	LeaseRenewDeadline time.Duration
+
+	// UNIT_BOUNDARY_DESCRIPTION: the rate limit of the controller's kube clients, in requests a second and the burst above it. Every reconcile issues its reads and writes through this limiter, so a fleet that needs more requests than it allows waits in the limiter on every reconcile, an agent start among them.
+	KubeQPS   float32
+	KubeBurst int
+
 	AgentBase AgentBase
 
 	HarnessTemplateDefaults HarnessTemplateDefaults
 
-	VM          VMConfig
-	KubeAPIAddr string
-
-	DefaultUserCPUBudget    resource.Quantity
-	DefaultUserMemoryBudget resource.Quantity
+	VM VMConfig
 
 	HarnessServerURL       string
 	HarnessServerPort      int
@@ -55,13 +61,14 @@ type Config struct {
 	TelemetryCollectorPort int
 	ObjectStoreHost        string
 	ObjectStorePort        int
-	// UNIT_BOUNDARY_DESCRIPTION: the install's environments domain, empty when it serves no Environments, and the api-server's public port, where its Environment gate answers; an agent's gateway sends that domain there with the Agent's key.
-	EnvironmentsDomain string
-	APIServerPort      int
+	// UNIT_BOUNDARY_DESCRIPTION: the api-server's public port, where its Environment gate answers; an agent's gateway sends the environments domain there with the Agent's key.
+	APIServerPort int
 
 	GatewayUpstreamTrustBundle string
 	ExtraTrustedCAs            string
 	GatewayEgress              GatewayEgress
+	// UNIT_BOUNDARY_DESCRIPTION: whether every gateway writes one JSON line per request to its stdout, without an OTel exporter. The e2e lanes turn it on so a failed run shows where a request stalled; the line carries no header value and no query string.
+	GatewayAccessLog bool
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the port the controller's health and readiness endpoints listen on. A wedged leader — one that holds the Lease while its store has not answered for minutes — is visible to the kubelet only through a probe, so the port has a default rather than being absent on an install that sets nothing.
@@ -199,8 +206,28 @@ func LoadFromEnv() (*Config, error) {
 		AgentStore:             envOrDefault("PLATFORM_AGENT_STORE", "crd"),
 		AgentStoreMarker:       os.Getenv("PLATFORM_AGENT_STORE_MARKER"),
 		AgentStoreFrozen:       os.Getenv("PLATFORM_AGENT_STORE_FROZEN") == "true",
+		GatewayAccessLog:       os.Getenv("PLATFORM_GATEWAY_ACCESS_LOG") == "true",
 		DatabaseURL:            os.Getenv("PLATFORM_DATABASE_URL"),
 		HealthPort:             healthPort(os.Getenv("PLATFORM_HEALTH_PORT")),
+	}
+	var err error
+	if cfg.LeaseDuration, err = envDuration("PLATFORM_LEASE_DURATION", 30*time.Second); err != nil {
+		return nil, err
+	}
+	if cfg.LeaseRenewDeadline, err = envDuration("PLATFORM_LEASE_RENEW_DEADLINE", 20*time.Second); err != nil {
+		return nil, err
+	}
+	// UNIT_BOUNDARY_DESCRIPTION: the leader election's own rules, with the controller's two-second retry period: refused here so the error names the settings rather than a panic at the first election. The lease records its duration in whole seconds, so that is what has to outlast the renew deadline.
+	if cfg.LeaseDuration.Truncate(time.Second) <= cfg.LeaseRenewDeadline || cfg.LeaseRenewDeadline <= LeaseRetryPeriod*6/5 {
+		return nil, fmt.Errorf("PLATFORM_LEASE_DURATION (%s) must be longer than PLATFORM_LEASE_RENEW_DEADLINE (%s), which must be longer than %s", cfg.LeaseDuration, cfg.LeaseRenewDeadline, LeaseRetryPeriod*6/5)
+	}
+	qps, err := strconv.ParseFloat(envOrDefault("PLATFORM_KUBE_QPS", "500"), 32)
+	if err != nil || !(qps > 0) || math.IsInf(qps, 1) {
+		return nil, fmt.Errorf("PLATFORM_KUBE_QPS (%q) must be a positive finite number", os.Getenv("PLATFORM_KUBE_QPS"))
+	}
+	cfg.KubeQPS = float32(qps)
+	if cfg.KubeBurst, err = strconv.Atoi(envOrDefault("PLATFORM_KUBE_BURST", "1000")); err != nil || cfg.KubeBurst <= 0 {
+		return nil, fmt.Errorf("PLATFORM_KUBE_BURST (%q) must be a positive whole number", os.Getenv("PLATFORM_KUBE_BURST"))
 	}
 	if (cfg.AgentStore == "postgres" || cfg.AgentStore == "contract") && cfg.DatabaseURL == "" {
 		return nil, fmt.Errorf("PLATFORM_DATABASE_URL is required when PLATFORM_AGENT_STORE is postgres or contract")
@@ -257,9 +284,6 @@ func LoadFromEnv() (*Config, error) {
 	if d := cfg.VM.Runner.Rollout.StalledTimeout; d < 0 {
 		return nil, fmt.Errorf("AGENT_VM: runner.rollout.stalledTimeout is %s, it must not be negative", d.AsDuration())
 	}
-	if h := os.Getenv("KUBERNETES_SERVICE_HOST"); h != "" {
-		cfg.KubeAPIAddr = net.JoinHostPort(h, envOrDefault("KUBERNETES_SERVICE_PORT", "443"))
-	}
 	cfg.OTelEnv = collectOTelEnv()
 	cfg.GatewayOTLPEndpoint = os.Getenv("PLATFORM_GATEWAY_OTLP_ENDPOINT")
 	cfg.GatewayOTLPProtocol = os.Getenv("PLATFORM_GATEWAY_OTLP_PROTOCOL")
@@ -281,7 +305,6 @@ func LoadFromEnv() (*Config, error) {
 	}
 	cfg.IstioHostProbeSNAT = probeSNAT
 	cfg.TelemetryCollectorHost = os.Getenv("PLATFORM_TELEMETRY_COLLECTOR_HOST")
-	cfg.EnvironmentsDomain = strings.ToLower(strings.TrimSpace(os.Getenv("PLATFORM_ENVIRONMENTS_DOMAIN")))
 	cfg.APIServerPort = envOrDefaultInt("PLATFORM_APISERVER_PORT", 4000)
 	cfg.TelemetryCollectorPort = envOrDefaultInt("PLATFORM_TELEMETRY_COLLECTOR_PORT", 4318)
 	if extra := os.Getenv("PLATFORM_GATEWAY_UPSTREAM_EXTRA_CAS"); strings.TrimSpace(extra) != "" {
@@ -295,19 +318,6 @@ func LoadFromEnv() (*Config, error) {
 		}
 		cfg.GatewayUpstreamTrustBundle = bundle
 		cfg.ExtraTrustedCAs = extras
-	}
-	for _, q := range []struct {
-		dst      *resource.Quantity
-		key, def string
-	}{
-		{&cfg.DefaultUserCPUBudget, "DEFAULT_USER_CPU_BUDGET", "4"},
-		{&cfg.DefaultUserMemoryBudget, "DEFAULT_USER_MEMORY_BUDGET", "8Gi"},
-	} {
-		v, err := resource.ParseQuantity(envOrDefault(q.key, q.def))
-		if err != nil {
-			return nil, fmt.Errorf("%s is not a valid K8s quantity: %w", q.key, err)
-		}
-		*q.dst = v
 	}
 	if v := os.Getenv("PLATFORM_OBJECT_STORE_AUTHORITY"); v != "" {
 		host, port, err := net.SplitHostPort(v)
@@ -333,9 +343,6 @@ func (c *Config) validate() error {
 	}
 	if _, err := resource.ParseQuantity(c.HarnessTemplateDefaults.StorageSize); err != nil {
 		return fmt.Errorf("controller.agent.harnessTemplateDefaults.storageSize %q is not a valid K8s quantity: %w", c.HarnessTemplateDefaults.StorageSize, err)
-	}
-	if r := c.HarnessTemplateDefaults.Resources; r == nil || r.Limits.Cpu().IsZero() || r.Limits.Memory().IsZero() {
-		return fmt.Errorf("controller.agent.harnessTemplateDefaults.resources.limits must set cpu and memory (the default agent size and the budget fallback for legacy specs)")
 	}
 	return nil
 }
@@ -403,6 +410,21 @@ func envOrDefault(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: how often a candidate tries for the lease and the leader renews it.
+const LeaseRetryPeriod = 2 * time.Second
+
+func envDuration(key string, def time.Duration) (time.Duration, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", key, err)
+	}
+	return d, nil
 }
 
 func envOrDefaultInt(key string, def int) int {

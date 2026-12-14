@@ -19,15 +19,12 @@ export type {
   SessionListQuery,
   SessionPage,
   SessionsService,
-  SessionSubAgentContext,
-  SetSessionTitleInput,
-  StoreDelegationFramesInput,
-  DelegationFrames,
 } from "./modules/sessions/types.js";
 export {
   PIN_MODEL_METHOD,
   NO_MODEL_REASON,
   MODEL_REFUSED_BY_HARNESS_REASON,
+  PROVIDER_LISTING_FAILED_REASON,
   CONFIGURE_SESSION_METHOD,
 } from "./modules/sessions/types.js";
 export {
@@ -52,9 +49,7 @@ export {
   platformSubagentChoice,
   platformSubagentSettingsError,
   type SessionSettings,
-  type SubAgentHarnessConfig,
   type ToolApproval,
-  type ToolApprovalChoice,
 } from "./modules/harness-config/session-settings.js";
 export {
   senderSchema,
@@ -64,13 +59,10 @@ export {
   sessionTypeSchema,
   SESSION_CATEGORIES,
   SESSION_CHANNEL_TYPES,
-  SESSION_LIST_MAX_LIMIT,
-  SESSION_LIST_STATUSES,
   SESSION_TITLE_MAX_LENGTH,
   sessionTitleSchema,
   sessionDirectoryReportSchema,
   sessionHistorySchema,
-  delegationFramesSchema,
 } from "./modules/sessions/schemas.js";
 export {
   sessionCategoryOf,
@@ -120,7 +112,6 @@ export {
   skillDeleteLocalInputSchema,
   skillInstallInputSchema,
   skillPublishInputSchema,
-  skillListLocalInputSchema,
   skillReadLocalInputSchema,
   skillUninstallInputSchema,
 } from "./modules/skills/schemas.js";
@@ -134,10 +125,7 @@ export {
   normalizeGitUrl,
   parseGithubRepo,
 } from "./modules/skills/git-url.js";
-export {
-  SOURCE_FETCH_MODES,
-  planSourceFetch,
-} from "./modules/skills/source-fetch.js";
+export { planSourceFetch } from "./modules/skills/source-fetch.js";
 export type {
   EgressDenies,
   SourceFetchMode,
@@ -149,17 +137,11 @@ export type {
   NormalizedGitUrl,
   SourceLocation,
 } from "./modules/skills/git-url.js";
-export type { SshService } from "./modules/ssh/types.js";
 export type {
   HarnessCatalogView,
   CatalogProviderView,
   CatalogProviderStatus,
   CatalogModelView,
-  CatalogModelPrices,
-  CatalogMetadataSource,
-} from "./modules/harness-config/types.js";
-export type {
-  HarnessConfigNotice,
   HarnessConfigService,
 } from "./modules/harness-config/types.js";
 export { harnessConfigNoticeSchema } from "./modules/harness-config/schemas.js";
@@ -197,19 +179,14 @@ export {
   processContainerSchema,
   processListSchema,
   processNoticeSchema,
-  processOutputSchema,
-  processRowSchema,
-  setKeepInputSchema,
   startupItemDeclarationSchema,
   startupItemIdSchema,
-  startupItemSchema,
 } from "./modules/processes/schemas.js";
 
 export type {
   ChangeSet,
   ChangeSetDiff,
   ChangeSetList,
-  ChangesDomainError,
   ChangesNotice,
   ChangesService,
   CompareTo,
@@ -221,15 +198,9 @@ export type {
   SessionRepository,
 } from "./modules/changes/types.js";
 export {
-  changeSetDiffSchema,
-  changeSetListSchema,
-  changeSetSchema,
   changesNoticeSchema,
   compareToSchema,
-  fileDiffSchema,
   pullRequestLinkSchema,
-  pullRequestStateSchema,
-  sessionRepositorySchema,
 } from "./modules/changes/schemas.js";
 
 export {
@@ -237,6 +208,12 @@ export {
   type BackgroundWorkItem,
 } from "./modules/background-work/schemas.js";
 export { importBundleResultSchema } from "./modules/import/types.js";
+export {
+  FILE_UPLOAD_ROUTE,
+  type FileUploadResult,
+  fileUploadResultSchema,
+  MAX_FILE_UPLOAD_BYTES,
+} from "./modules/files/upload.js";
 export type { ImportBundleResult } from "./modules/import/types.js";
 export {
   contribution,
@@ -260,19 +237,14 @@ export {
   mergeMode,
   eventReportInput,
   SESSION_REF_HEADER,
-  RESULT_ACCEPTED_FIELD,
   PLATFORM_MCP_ENTRY_NAME,
-  onceOrigin,
-  onceOriginMode,
   initializationEventPayload,
   sessionDefaultKind,
   sessionDefaultsEventPayload,
   satelliteOutcomeEventPayload,
-  subAgentOutcomeEventPayload,
-  invocationScriptEventPayload,
-  invocationCancelEventPayload,
   sessionMessageEventPayload,
   startupItemsEventPayload,
+  connectionCredentialChangedEventPayload,
   workspaceCommandEventPayload,
   agentInstructionsEventPayload,
   workspaceSeedEventPayload,
@@ -280,8 +252,6 @@ export {
   helloInput,
 } from "./modules/runtime/types.js";
 export type {
-  InvocationScriptEventPayload,
-  InvocationCancelEventPayload,
   HarnessConfigCurrent,
   HarnessCapability,
   Contribution,
@@ -294,19 +264,17 @@ export type {
   MergeMode,
   FileFormat,
   TriggerEventPayload,
-  OnceOrigin,
-  OnceOriginMode,
+  OnceOriginSession,
   EventOutcome,
   EventStage,
   EventReportInput,
-  SatelliteOutcomeEventPayload,
   SessionDefaultKind,
   SessionDefaultPair,
   SessionDefaultsEventPayload,
-  SubAgentOutcomeEventPayload,
   SessionMessageEventPayload,
   ScheduleResetEventPayload,
   StartupItemsEventPayload,
+  ConnectionCredentialChangedEventPayload,
   WorkspaceSeedEventPayload,
   KitSeedEventPayload,
   HarnessConfigEventPayload,
@@ -343,7 +311,6 @@ export {
   ARTIFACT_API_PORT,
   ARTIFACT_API_TIMEOUT_MS,
   artifactApiCallerEmail,
-  artifactApiCallerSchema,
   artifactApiMethodSchema,
   artifactApiRequestInputSchema,
   type ArtifactApiCaller,
@@ -352,18 +319,18 @@ export {
   type ArtifactApiRequestResult,
 } from "./modules/artifact-api/schemas.js";
 export type { ArtifactApiService } from "./modules/artifact-api/types.js";
+export { isBlankAddress } from "./modules/browser/blank.js";
 export {
+  browserInUseSchema,
   browserSnapshotSchema,
-  pageStateSchema,
-  tabStateSchema,
 } from "./modules/browser/schemas.js";
 export type {
   BrowserAction,
   BrowserDomainError,
+  BrowserInUse,
   BrowserService,
   BrowserSnapshot,
   BrowserState,
   PageState,
-  TabAction,
   TabState,
 } from "./modules/browser/types.js";

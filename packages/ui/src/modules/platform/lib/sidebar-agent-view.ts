@@ -15,3 +15,17 @@ export function sidebarAgentAfterShown(
     ? null
     : sidebarAgent;
 }
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: an agent view ends, back to All agents, once the
+ * loaded agent list no longer holds its Agent, or holds it disabled: a
+ * disabled Agent's Sessions are on its stopped machine, so the view would
+ * list nothing true. The owner's own row has left the sidebar by then; a
+ * shared one stays under Shared with me, where a click opens its chat.
+ */
+export function sidebarAgentViewEnds(
+  sidebarAgent: string | null,
+  listed: { disabled: boolean } | null,
+): boolean {
+  return sidebarAgent !== null && (listed === null || listed.disabled);
+}

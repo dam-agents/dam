@@ -1,0 +1,33 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="239" height="174.51" viewBox="0 0 239 174.51" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Shapes">
+<g id="Shape / crescent">
+</g>
+<path id="Vector" d="M92.0208 41.1551C61.0267 48.9038 38.1263 72.2316 29.7393 101.261L33.2687 115.378C45.8098 90.8067 68.6311 71.4052 97.7627 64.1221C126.894 56.839 156.161 63.2181 178.79 78.9967L175.26 64.8793C154.199 43.2126 123.015 33.4063 92.0208 41.1551Z" fill="#CA6040"/>
+<g id="Shape / eye" clip-path="url(#clip0_0_4)">
+<path id="Vector_2" d="M22.5 129.5C10.08 129.5 0 139.58 0 152C0 164.42 10.08 174.5 22.5 174.5C34.92 174.5 45 164.42 45 152C45 139.58 34.92 129.5 22.5 129.5Z" fill="#E89DA8"/>
+</g>
+<g id="Shape / bar" clip-path="url(#clip1_0_4)">
+<path id="Vector_3" d="M44.2354 146.244L129.088 61.3913L154.765 87.0677L69.9117 171.921L44.2354 146.244Z" fill="#5B76D2"/>
+</g>
+<g id="Shape / halfDisc" clip-path="url(#clip2_0_4)">
+<path id="Vector_4" d="M109 133C120.467 157.469 145.303 174.51 174.075 174.51C202.866 174.51 227.544 157.496 239 133H109Z" fill="#DE9950"/>
+</g>
+<g id="Shape / singleWing" clip-path="url(#clip3_0_4)">
+<path id="Vector_5" d="M220.3 96.5456L178.593 133.241L178.573 76.1933C178.757 65.9865 183.707 54.4501 196.92 50.2774C210.645 45.9615 225.434 53.6319 229.77 67.3569C233.432 78.9956 228.727 89.0387 220.3 96.5456Z" fill="#3F6C45"/>
+</g>
+</g>
+<defs>
+<clipPath id="clip0_0_4">
+<rect width="45" height="45" fill="white" transform="translate(0 129.5)"/>
+</clipPath>
+<clipPath id="clip1_0_4">
+<rect width="120" height="36.3119" fill="white" transform="translate(44.2354 146.244) rotate(-45)"/>
+</clipPath>
+<clipPath id="clip2_0_4">
+<rect width="130" height="41.5099" fill="white" transform="translate(109 133)"/>
+</clipPath>
+<clipPath id="clip3_0_4">
+<rect width="53.1818" height="90" fill="white" transform="matrix(-1 0 0 1 231.182 45)"/>
+</clipPath>
+</defs>
+</svg>

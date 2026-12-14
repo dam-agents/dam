@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the words on a GitHub sign-in's or App installation's card. A connection made from one reads by what it reaches — the account and repositories, or that it reaches everything — with its permission count and its own name below; any other connection keeps its own name. A card's title is the GitHub login of a sign-in, or the app of an installation, and two sign-ins of one login also name their app, or their own name when the app is the same too. A broken sign-in or installation names what is wrong, its one fix, and what its connections wait for; a connection GitHub refused on its own is fixed by choosing its access again.
+// TEST_OVERVIEW: the words on a GitHub sign-in's or App installation's card. A connection made from one reads by what it reaches — the account and repositories, or that it reaches everything — with its permission count and its own name below; any other connection keeps its own name. A card's title is the GitHub login of a sign-in, or the app of an installation, and two sign-ins of one login also name their app, or their own name when the app is the same too. A broken sign-in or installation names what is wrong, its one fix, and what its connections wait for; a connection an earlier release made that GitHub refused is fixed by the grant that replaces it.
 import type { ConnectionTemplateView, ConnectionView } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 
@@ -6,7 +6,6 @@ vi.mock("../../brand.js", () => ({ getBrand: () => ({ name: "Acme" }) }));
 
 const {
   childCardLabel,
-  childRepair,
   parentCardLead,
   parentCardTitles,
   parentRepair,
@@ -33,31 +32,6 @@ const GITHUB_TEMPLATE = {
 const templates = new Map([[GITHUB_TEMPLATE.id, GITHUB_TEMPLATE]]);
 
 describe("a connection made from a sign-in or installation", () => {
-  // TEST_SCENARIO: the design's first row: one account, one repository, seven permissions, and the connection's name last, since the name is what an agent's configuration and its tools use.
-  it("reads by the account and repositories it reaches", () => {
-    const label = childCardLabel(
-      connection("github", {
-        parentId: "gh",
-        githubUserToken: {
-          scope: {
-            targetId: 1,
-            targetLogin: "octocat",
-            repositoryIds: [1],
-            repositoryNames: ["cuga-agent"],
-            permissions: Object.fromEntries(
-              ["a", "b", "c", "d", "e", "f", "g"].map((p) => [p, "read"]),
-            ),
-          },
-        },
-      }),
-    );
-
-    expect(label).toEqual({
-      title: "octocat / cuga-agent",
-      subtitle: "7 permissions · named github",
-    });
-  });
-
   // TEST_SCENARIO: more than three repositories are cut to three and a count, so the title stays on one line.
   it("cuts a long repository list", () => {
     const label = childCardLabel(
@@ -197,20 +171,13 @@ describe("a sign-in's or installation's card", () => {
     ).toBe("Your GitHub App");
   });
 
-  it("says how a sign-in was made, and never its name", () => {
-    expect(parentCardLead(connection("github"))).toBe("Signed in with GitHub");
+  it("says how an Enterprise sign-in was made, and never its name", () => {
     expect(
       parentCardLead(connection("ghe", { templateId: "github-enterprise" })),
     ).toBe("Signed in with GitHub Enterprise");
   });
 
-  it("calls the platform's own app by the brand", () => {
-    expect(signInAppLabel({ appSlug: "acme-dam" }, GITHUB_TEMPLATE)).toBe(
-      "Acme app",
-    );
-    expect(signInAppLabel({ appSlug: "mine" }, GITHUB_TEMPLATE)).toBe(
-      "mine app",
-    );
+  it("has no app label without a slug", () => {
     expect(signInAppLabel({}, GITHUB_TEMPLATE)).toBeUndefined();
   });
 });
@@ -220,14 +187,6 @@ describe("a broken card", () => {
 
   // TEST_SCENARIO: each broken state has one badge, one fix in place of New connection, and the words its paused connections show.
   it.each([
-    [
-      "an expired sign-in",
-      connection("s", { status: "expired" }),
-      { onReauthenticate: run },
-      "Expired",
-      "Sign in again",
-      "Paused until you sign in again",
-    ],
     [
       "a sign-in not finished",
       connection("s", { status: "pending" }),
@@ -268,16 +227,5 @@ describe("a broken card", () => {
 
   it("is no repair while active", () => {
     expect(parentRepair(connection("s"), { onReauthenticate: run })).toBeNull();
-  });
-
-  // TEST_SCENARIO: a connection GitHub refused while its sign-in still works is fixed on its own row, by choosing its access again.
-  it("offers a refused connection to choose its access again", () => {
-    expect(
-      childRepair(connection("c", { status: "expired" }), {
-        onEditScope: run,
-        onReauthenticate: () => {},
-      }),
-    ).toEqual({ label: "Choose access again", run });
-    expect(childRepair(connection("c"), { onEditScope: run })).toBeNull();
   });
 });

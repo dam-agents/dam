@@ -26,11 +26,17 @@ The virtual machine is the wall that contains those things.
 Every room has its own front door, called the *kernel* (the core of the operating system that every program talks to).
 If an attacker finds a bug in that door (a zero-day like the one in the example above), they take over only their own room's kernel, not the server's.
 To get further they need a second, much rarer bug, in the *hypervisor* that keeps the virtual machines apart.
-Even then they land in a locked-down process that belongs to the agent's owner, so the most they reach is that same owner's other agents, never anyone else's.
+Even then they land in a locked-down runner pod that belongs to the agent's owner — running in a Kubernetes user namespace as an unprivileged user on the node, with each virtual machine confined to its own files and, by default, a per-VM allowlist of system calls — so the most they reach is that same owner's other agents, never anyone else's.
 
 Inside the cluster, Platform also limits where a broken-out agent can go *laterally*.
-The agent's virtual machine has no network route to anything except its own gateway pod (enforced by the virtual machine's own network and again by a Kubernetes NetworkPolicy), and the platform's internal services only accept calls carrying a cryptographic mesh identity the agent doesn't have.
-See [security-and-credentials](../architecture/security-and-credentials.md) § Intra-cluster identity and admission for the details.
+Because the agent's virtual machine is a guest rather than a Kubernetes pod, it holds no Kubernetes login token and cannot query the cluster to see what else is running.
+Its own network reaches only its paired gateway pod by address — no sibling machine, no node, no cloud metadata endpoint, and no direct internet.
+Behind that per-agent allowlist, Kubernetes NetworkPolicies bound the owner's runner pod to that owner's gateways alone, and each gateway admits only that owner's runner.
+DNS queries from the agent go to its gateway's own resolver and are never forwarded to an upstream DNS server — external IPv4 lookups resolve to the gateway's address, while IPv6 answers are empty, other cluster-internal names return not found, and record types such as TXT are refused — closing DNS exfiltration.
+For calls back into the platform, Istio's identity service (`istiod`) gives each gateway pod an unforgeable SPIFFE workload certificate.
+The api-server's harness policy admits only the matching Agent's gateway identity — or, when per-owner gateways are enabled, the owner gateway's shared identity paired with the Agent name stamped by that Agent's listener — so one Agent's gateway cannot call another Agent's harness.
+The egress-check (`ext-authz`) port is enforced at the mesh namespace level rather than per gateway identity, admitting mesh callers from the agent namespace (plus the waypoint during upgrades).
+See [security-and-credentials](../architecture/security-and-credentials.md) § Trust boundaries for the details.
 
 There's one exception: the "local" version of Platform on a Mac, which runs the rest of the stack inside a virtual machine on your laptop and every agent on one shared runner on the Mac itself.
 That runner has no per-owner wall, so an agent that broke out of its virtual machine would reach every other agent on the laptop, and the Mac as the user who started it.
@@ -51,9 +57,21 @@ The agent's outbound traffic is forced through that gateway: its virtual machine
 The gateway swaps a placeholder for the real credential and only forwards the request if it's headed to the matching upstream.
 
 Here's how it works.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../diagrams/credential-injection.dark.svg">
+  <img src="../diagrams/credential-injection.light.svg" alt="A request leaves the machine with a placeholder; the gateway ends its TLS, asks the api-server whether it may go, adds the real credential from the Secret mounted on the gateway pod, and forwards it">
+</picture>
+
 Instead of giving the agent your real API keys, the agent only sees fake placeholders like `{{SLACK_TOKEN}}`.
 When the agent sends a request, say to Slack, the request passes through the gateway pod first.
-The gateway swaps the placeholder for the real key at the very last second, and only if the request is actually going to Slack.
+Before forwarding anything out of the cluster, Envoy asks the api-server's egress check (`ext-authz`) whether the Agent is allowed to make the call, and gets one of three verdicts:
+
+- **Allow** — forward the request and, when a matching Connection's credential applies to that host and path, swap the placeholder for the real key on the wire just before it leaves.
+- **Deny** — refuse the request (typically HTTP 403 for egress blocks, 429 or 400 for spend-limit refusals, or a closed connection on plain TCP passthrough).
+- **Hold-open** — pause the request while the owner approves or denies it from Home in the UI.
+  If denied or unanswered, the check fails closed and refuses the request.
+
 A request going anywhere else gets no key at all.
 
 The real keys are mounted only into the gateway pod; the agent's virtual machine never sees them.

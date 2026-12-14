@@ -1,10 +1,11 @@
 // TEST_OVERVIEW: Agent-management API keys can create with a known provider without listing credentials; invalid providers fail before any agent or registry credential is persisted.
+import { refuseUndecidableForSignedInOwner } from "../helpers/escalation.js";
 import { describe, expect, it, vi } from "vitest";
-import type {
-  ApiContext,
-  Connection,
-  ConnectionAuthConfig,
-  TemplateSpec,
+import {
+  type ApiContext,
+  type Connection,
+  type ConnectionAuthConfig,
+  type TemplateSpec,
 } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { markTermsProven } from "api-server-api/trpc";
@@ -25,10 +26,14 @@ import {
   attachProviderToBareAgents,
   connectionGrantProvisioner,
 } from "../../modules/agents/compose.js";
+import { callerContext, userKeyCaller } from "../helpers/caller-context.js";
 import {
   fakeMcpToolLister,
   noConnectionsParent,
+  ownerGrantCheck,
 } from "../helpers/connections-service.js";
+
+import { memoryParents } from "../helpers/agents-service-stub.js";
 
 type AgentsDeps = Parameters<typeof createAgentsService>[0];
 type ConnectionsDeps = Parameters<typeof createConnectionsService>[0];
@@ -89,16 +94,17 @@ function oauthAuth(
 function setup(
   rows: Connection[] = [provider],
   templates: Record<string, Partial<TemplateSpec>> = {},
-  opts: { damOffered?: boolean } = {},
 ) {
   const connections = createConnectionsService({
+    agentHasEditors: async () => false,
+    signedIn: true,
     parentOf: noConnectionsParent,
-    damConnectionOffered: async () => opts.damOffered ?? true,
-    toolApprovalOffered: async () => true,
     mcpToolLister: fakeMcpToolLister(),
+    slackChannelLister: unused(),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: async () => true,
     ownerId: "owner-1",
+    grantCheck: ownerGrantCheck("owner-1"),
     repo: unused<ConnectionsDeps["repo"]>({
       get: async (id: string, owner: string) =>
         rows.find((c) => c.id === id && c.ownerId === owner) ?? null,
@@ -116,6 +122,9 @@ function setup(
     ),
     damKey: {
       mint: async () => ({ id: "key-1", plaintext: "pk_secret" }),
+      mintForAgent: async () => ({ id: "key-2", plaintext: "pk_agent" }),
+      mintForNewAgent: async () => ({ id: "key-3", plaintext: "pk_new" }),
+      grantSwitches: async () => {},
       revoke: async () => {},
       active: async (ids: readonly string[]) => new Set(ids),
       ledger: {
@@ -131,6 +140,7 @@ function setup(
     oauthEngine: unused(),
     githubAppEngine: unused(),
     s3CredentialProbe: unused(),
+    providerModelCatalog: unused(),
     providerBalance: unused(),
     credentialProbe: unused(),
     providerKeyProbe: unused(),
@@ -190,7 +200,9 @@ function setup(
     }) => ({ ...pair, provider: "conn-checked" }),
   );
   const save = vi.fn(async (_agentId: string, _pair: unknown) => {});
+  const caller = userKeyCaller(["agents:manage"]);
   const agents = createAgentsService({
+    refuseUndecidable: refuseUndecidableForSignedInOwner(),
     defaultHarness: "claude-code",
     owner: "owner-1",
     actor: "owner-1",
@@ -219,7 +231,16 @@ function setup(
       }).resolveSpecGrants,
       defaultProviders,
       applyAfterCreate: applyGrants,
+      grantBeforeCreate: async (_agentId, sel) => ({
+        grantedConnectionIds: [...new Set(sel.connectionIds)],
+        derivedCredentials: [],
+      }),
+      ungrantBeforeCreate: async () => {},
+      inherited: async () => new Map(),
+      platformConnection: async () => null,
+      accounts: async () => [],
       providerHarnesses,
+      heldBy: async () => ({ connectionIds: [], providers: [] }),
     },
     newAgentDefault,
     startPair: { pick, check, save },
@@ -227,27 +248,26 @@ function setup(
     listChannelsByAgent: async () => [],
     deleteChannelByType: async () => {},
     deleteSlackChannelByAgent: async () => false,
-    deleteChannelsByAgentIds: async () => {},
+    forgetSlackThreads: async () => 0,
+    forgetAllSlackThreads: async () => {},
     unitOfWork: unused(),
+    clearDmOptOut: unused(),
     channelsTxRepo: unused(),
     resolveSlackWorkspace: async () => ({ kind: "unknown" }),
     findSlackBindings: async () => [],
     onboardingChecklists: { readMany: async () => new Map() },
     editors: unused<AgentsDeps["editors"]>(),
-    editorEmail: null,
+    actingAsOwner: async () => new Set(),
+    grantLock: (_agentId, fn) => fn(),
+    parents: memoryParents(),
+    subAgentsMax: 10,
+    viewer: caller,
     resolveUserEmail: async () => null,
   });
-  const ctx = unused<ApiContext>({
-    agents,
-    connections,
-    user: {
-      sub: "owner-1",
-      preferredUsername: "test",
-      scopes: ["agents:manage"],
-      agentIds: "*",
-      keyId: "key-1",
-    },
-  });
+  const ctx = callerContext(
+    unused<Partial<ApiContext>>({ agents, connections }),
+    caller,
+  );
   markTermsProven(ctx);
   return {
     caller: appRouter.createCaller(ctx),
@@ -959,6 +979,7 @@ describe("attachProviderToBareAgents", () => {
       bare: [],
       held: [owned[0]!.id],
       environment: [],
+      "sub-agent": [],
     };
     const granted: string[] = [];
     const deps = {
@@ -980,12 +1001,14 @@ describe("attachProviderToBareAgents", () => {
       { id: "bare", spec: {} },
       { id: "held", spec: {} },
       { id: "environment", spec: { environmentOf: "bare" } },
+      { id: "sub-agent", spec: {} },
     ];
     await attachProviderToBareAgents(
       deps,
       { harnesses: [] },
       agents,
       connectionId,
+      async (ids) => new Set(ids.filter((id) => id === "sub-agent")),
     );
     return granted;
   };
@@ -994,8 +1017,9 @@ describe("attachProviderToBareAgents", () => {
   /** TEST_SCENARIO: A user's first agent is created before they connect a
    * provider, so it holds none. Connecting one gives it to that agent, so its
    * first message has a model key; an agent that already holds a provider is
-   * left as it is, and an Environment, which holds none either, never gets
-   * the owner's provider. */
+   * left as it is, and an Environment or a sub-agent, which holds none
+   * either, never gets the owner's provider: a sub-agent holds only what its
+   * parent held when it was made, or what its owner grants it by name. */
   it("gives the owner's first provider to agents that hold none", async () => {
     expect(await attach([old], "old")).toEqual(["bare"]);
   });
@@ -1011,49 +1035,10 @@ describe("attachProviderToBareAgents", () => {
   });
 });
 
-describe("the flag that offers the install's own connection", () => {
-  // TEST_SCENARIO: an Agent that already holds it spawns a child naming it while the owner's flag is off, so the child's create is refused before anything is written — no Agent, no registry Secret, no grant — as the person's own create would be.
-  it("refuses a spawn that names it while the flag is off", async () => {
-    const { caller, persist, writeRegistry } = setup(
-      [provider, dam],
-      {},
-      { damOffered: false },
-    );
-    await expect(
-      caller.agents.create({ ...input, connectionIds: [dam.id] }),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(persist).not.toHaveBeenCalled();
-    expect(writeRegistry).not.toHaveBeenCalled();
-  });
-
-  // TEST_SCENARIO: the platform's mark is not expressible over the API: `platformGrants` in a raw create payload is stripped by the schema, so the same request is still refused.
-  it("refuses a payload that claims the platform's mark", async () => {
-    const { caller, persist } = setup(
-      [provider, dam],
-      {},
-      { damOffered: false },
-    );
-    await expect(
-      caller.agents.create({
-        ...input,
-        connectionIds: [dam.id],
-        platformGrants: true,
-      } as never),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(persist).not.toHaveBeenCalled();
-  });
-
-  // TEST_SCENARIO: the same is true where a person can make the Connection themselves: `createDam` takes no input, so a payload naming the platform's path buys nothing and the create is refused while the flag is off.
-  it("refuses a createDam payload that names the platform's path", async () => {
-    const { caller } = setup([provider, dam], {}, { damOffered: false });
-    await expect(
-      caller.connections.createDam({ platform: true } as never),
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
-  });
-
-  // TEST_SCENARIO: with the flag on, the same create goes through and the Agent names the grant.
-  it("allows the same create while the flag is on", async () => {
-    const { caller } = setup([provider, dam], {}, { damOffered: true });
+describe("an Agent created holding the install's own connection", () => {
+  // TEST_SCENARIO: an Agent that already holds it spawns a child naming it, and the child is created holding it too, beside the provider its create names.
+  it("grants it to a new Agent", async () => {
+    const { caller } = setup([provider, dam]);
     const result = await caller.agents.create({
       ...input,
       connectionIds: [dam.id],

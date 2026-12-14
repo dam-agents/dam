@@ -6,30 +6,13 @@ import {
   runOutcomeLine,
 } from "../../modules/schedules/lib/schedule-format.js";
 import type { Schedule } from "../../types.js";
+import { schedule } from "./support/schedule.js";
 
-const base: Schedule = {
+const base = schedule({
   id: "sched-1",
   name: "nightly triage",
-  agentId: "agent-1",
-  type: "rrule",
-  cron: null,
-  rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0",
   timezone: "Europe/Prague",
-  quietHours: [],
-  task: "Triage the new issues",
-  precheck: null,
-  enabled: true,
-  createdBy: "user",
-  status: null,
-  at: null,
-  inSession: null,
-  harness: null,
-  model: null,
-  settings: null,
-  profile: null,
-  migrationNote: null,
-  sessionTitle: null,
-};
+});
 
 const refusal =
   "no model provider granted to this agent can run its harness; grant one to run this schedule";

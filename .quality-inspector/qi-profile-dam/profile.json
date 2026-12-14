@@ -14,7 +14,7 @@
     "apply_chart_crds": true,
     "kvm": true,
     "host_dirs": ["/var/lib/platform-vm-images", "/var/lib/platform-vm-runner-releases"],
-    "environment_bridge": { "image": "mirror.gcr.io/envoyproxy/envoy:distroless-v1.40.0", "port": 4400 },
+    "environment_bridge": { "image": "mirror.gcr.io/envoyproxy/envoy:distroless-v1.40.2", "port": 4400 },
     "channels": {
       "main": { "tag": "^0\\.0\\.0-main\\.[0-9]+$", "order": "numeric-suffix" },
       "release": { "tag": "^[0-9]+\\.[0-9]+\\.[0-9]+$", "order": "semver" }
@@ -128,8 +128,16 @@
   ],
   "design": {
     "retired_words": [
-      { "word": "Experiment", "say": "Invocations written from a Driver script; the Driver SDK" },
-      { "word": "Experiments", "say": "Invocations written from a Driver script; the Driver SDK" },
+      { "word": "Experiment", "say": "a sub-agent, driven with the dam CLI" },
+      { "word": "Experiments", "say": "a sub-agent, driven with the dam CLI" },
+      { "word": "Invocation", "say": "sub-agent" },
+      { "word": "Invocations", "say": "sub-agents" },
+      { "word": "temporary agent", "say": "sub-agent" },
+      { "word": "temporary agents", "say": "sub-agents" },
+      { "word": "kept sub-agent", "say": "sub-agent" },
+      { "word": "kept sub-agents", "say": "sub-agents" },
+      { "word": "delegation", "say": "sub-agent" },
+      { "word": "Driver SDK", "say": "the dam CLI" },
       { "word": "your sandbox", "say": "your agent" },
       { "word": "your sandboxes", "say": "your agents" },
       { "word": "Delete sandbox", "say": "Delete agent" },
@@ -138,7 +146,13 @@
       { "word": "Update sandboxes", "say": "Update agents" },
       { "word": "Configure sandbox", "say": "Configure agent" },
       { "word": "Sandbox actions", "say": "Agent actions" },
-      { "word": "temporary sandbox", "say": "temporary agent" }
+      { "word": "temporary sandbox", "say": "sub-agent" },
+      { "word": "Environments", "say": "Apps" },
+      { "word": "Delete Environment", "say": "Delete App" },
+      { "word": "Environment members", "say": "App members" },
+      { "word": "No such Environment", "say": "No such App" },
+      { "word": "from Environment", "say": "from App" },
+      { "word": "Choose who may open Environments", "say": "Choose who may open Apps" }
     ],
     "tokens": { "prefixes": ["--color-", "--text-", "--radius-"], "spacing_step": "--spacing" }
   },

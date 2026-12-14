@@ -87,7 +87,8 @@ function validator(over?: {
             } as never);
       },
     },
-    getCapabilities: async () => over?.capabilities ?? ROUTED,
+    getCapabilities: async () =>
+      over && "capabilities" in over ? over.capabilities : ROUTED,
     /* UNIT_BOUNDARY_DESCRIPTION: the owner's listing for one Connection and harness, which says what runs natively there (D193B). */
     ownerCatalog: async () =>
       ({
@@ -180,46 +181,35 @@ describe("session choices on a runtime that routes by model name", () => {
 });
 
 describe("session choices on a runtime without the router", () => {
-  const legacy = {
-    sessionModel: true,
-    harnessConfigCatalog: {
-      options: [
-        {
-          id: "model",
-          name: "Model",
-          category: "model",
-          choices: [
-            { value: "sonnet", name: "Sonnet" },
-            { value: "claude/azure/gpt-5.5", name: "GPT 5.5" },
-          ],
-        },
-      ],
-    },
-  };
+  const legacy = { sessionModel: true };
 
-  /** TEST_SCENARIO: Such a runtime takes no harness or settings; its model
-   * must be one of the listed choices, as before the router. A name the
-   * migration qualified with its provider still passes when the old list
-   * carries it in the old spelling (bare, or under Claude Code's prefix). */
-  it("keeps the listed-choices rule and refuses harness or settings", async () => {
+  /** TEST_SCENARIO: A booted runtime without Model Router refuses model changes at save with an upgrade error, while letting existing schedules fire on their bare model without sending qualified names; an unbooted agent with null capabilities is not misclassified as outdated. */
+  it("refuses model changes at save while letting existing bare-model fires run", async () => {
     const check = validator({ capabilities: legacy });
-    await expect(
-      check("agent-1", { model: "sonnet" }),
-    ).resolves.toBeUndefined();
-    await expect(
-      check("agent-1", { model: "ibm/sonnet" }),
-    ).resolves.toBeUndefined();
-    await expect(
-      check("agent-1", { model: "ibm/azure/gpt-5.5" }),
-    ).resolves.toBeUndefined();
-    await expect(check("agent-1", { model: "opus" })).resolves.toMatch(
-      /choose one of: sonnet/,
+    await expect(check("agent-1", {})).resolves.toBeUndefined();
+    await expect(check("agent-1", { model: "sonnet" })).resolves.toBe(
+      "update this agent's image to change models",
     );
-    await expect(check("agent-1", { model: "ibm/opus" })).resolves.toMatch(
-      /choose one of: sonnet/,
+    await expect(check("agent-1", { harness: "codex" })).resolves.toBe(
+      "update this agent's image to change models",
     );
-    await expect(check("agent-1", { harness: "codex" })).resolves.toMatch(
-      /takes no harness or settings/,
+    await expect(
+      check("agent-1", { model: "sonnet" }, undefined, { firing: true }),
+    ).resolves.toBeUndefined();
+    await expect(
+      check("agent-1", { model: "ibm/sonnet" }, undefined, { firing: true }),
+    ).resolves.toBe("update this agent's image to change models");
+    const noSessionModel = validator({
+      capabilities: { sessionModel: false },
+    });
+    await expect(
+      noSessionModel("agent-1", { model: "sonnet" }, undefined, {
+        firing: true,
+      }),
+    ).resolves.toMatch(/cannot run a session on a chosen model/);
+    const unbooted = validator({ capabilities: null });
+    await expect(unbooted("agent-1", { model: "ibm/sonnet" })).resolves.toBe(
+      "start this agent once before choosing a model",
     );
   });
 });

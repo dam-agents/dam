@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 865 560" width="865" height="560" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">A metered model call</title><desc id="d">The harness in the agent's machine sends a model call to its gateway. The gateway asks the api-server whether the call may go. Under every limit, the gateway adds the credential, sends the call to the provider, passes the reply back unchanged, and sends a spend record of the call to the api-server, which prices it and adds it to the day. When a limit is reached, the api-server refuses the call, the gateway answers the harness with a refusal, and the api-server asks the owner whether to continue.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="865" height="560" rx="14" fill="#f9f9f7"/>
+<path d="M117.4 82 V552" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M288.5 82 V552" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M459.79 82 V552" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M645.59 82 V552" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<path d="M789.06 82 V552" stroke="#d7d7cf" stroke-dasharray="3 4"/>
+<rect x="34" y="24" width="166.8" height="58" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="50" y="49" font-size="14.5" font-weight="600" fill="#0b0b0b">Harness</text>
+<text x="50" y="68" font-size="12" fill="#5c5b57">In the agent's machine</text>
+<rect x="228.8" y="24" width="119.39" height="58" rx="10" fill="#edf9f3" stroke="#1baf7a" stroke-width="1.25"/>
+<text x="244.8" y="49" font-size="14.5" font-weight="600" fill="#0b0b0b">gateway</text>
+<text x="244.8" y="68" font-size="12" fill="#5c5b57">Meters the call</text>
+<rect x="376.19" y="24" width="167.19" height="58" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="392.19" y="49" font-size="14.5" font-weight="600" fill="#0b0b0b">api-server</text>
+<text x="392.19" y="68" font-size="12" fill="#5c5b57">Checks, prices, counts</text>
+<rect x="571.38" y="24" width="148.41" height="58" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="587.38" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">Model provider</text>
+<rect x="747.79" y="24" width="82.54" height="58" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="763.79" y="51" font-size="14.5" font-weight="600" fill="#0b0b0b">Owner</text>
+<rect x="24" y="170" width="816.33" height="368" rx="8" fill="none" stroke="#b4b3a8"/>
+<text x="36" y="188" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">UNDER EVERY LIMIT</text>
+<path d="M24 389 H840.33" stroke="#b4b3a8" stroke-dasharray="4 4"/>
+<text x="36" y="407" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">A LIMIT IS REACHED</text>
+<path d="M117.4 122 H287.5" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="170.6" cy="110" r="9" fill="#52514e"/><text x="170.6" y="113.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">1</text>
+<text x="214.95" y="114" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">model call</text>
+<path d="M288.5 156 H458.79" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="341.14" cy="144" r="9" fill="#52514e"/><text x="341.14" y="147.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">2</text>
+<text x="386.14" y="148" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">may it go?</text>
+<path d="M459.79 220 H289.5" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="356.14" cy="208" r="9" fill="#52514e"/><text x="356.14" y="211.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">3</text>
+<text x="386.14" y="212" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">allow</text>
+<path d="M288.5 254 H644.59" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="398.02" cy="242" r="9" fill="#52514e"/><text x="398.02" y="245.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">4</text>
+<text x="479.04" y="246" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">call, with the credential</text>
+<path d="M645.59 288 H289.5" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="415.36" cy="276" r="9" fill="#52514e"/><text x="415.36" y="279.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">5</text>
+<text x="479.04" y="280" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">reply, with usage</text>
+<path d="M288.5 322 H118.4" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="150.27" cy="310" r="9" fill="#52514e"/><text x="150.27" y="313.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">6</text>
+<text x="214.95" y="314" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">reply, unchanged</text>
+<path d="M288.5 356 H458.79" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="333.13" cy="344" r="9" fill="#52514e"/><text x="333.13" y="347.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">7</text>
+<text x="386.14" y="348" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">spend record</text>
+<text x="374.14" y="371" font-size="11" text-anchor="middle" fill="#5c5b57">priced, added to the day</text>
+<path d="M459.79 435 H289.5" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="353.14" cy="423" r="9" fill="#52514e"/><text x="353.14" y="426.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">8</text>
+<text x="386.14" y="427" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">refuse</text>
+<path d="M288.5 469 H118.4" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="180.28" cy="457" r="9" fill="#52514e"/><text x="180.28" y="460.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">9</text>
+<text x="214.95" y="461" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">refusal</text>
+<path d="M459.79 503 H788.06" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="592.76" cy="491" r="9" fill="#52514e"/><text x="592.76" y="494.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#f9f9f7">10</text>
+<text x="636.42" y="495" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">continue?</text>
+<text x="624.42" y="518" font-size="11" text-anchor="middle" fill="#5c5b57">a spend-limit approval</text>
+</svg>

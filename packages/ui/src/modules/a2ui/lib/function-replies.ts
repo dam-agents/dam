@@ -8,46 +8,53 @@ import { parseUserText } from "./prompts.js";
 
 export const MAX_AUTOMATIC_REPLIES = 3;
 
-export function userText(message: Message): string {
+export interface SurfaceAnswer {
+  surfaceId: string;
+  at: number;
+}
+
+export interface UserRepliesSummary {
+  answers: readonly SurfaceAnswer[];
+  answeredCalls: ReadonlySet<string>;
+  trailingAutomaticReplies: number;
+}
+
+function userText(message: Message): string {
   return message.parts
     .flatMap((part) => (part.kind === "text" ? [part.text] : []))
     .join("\n");
 }
 
-function rendererResponses(message: Message): string[] {
-  return parseUserText(userText(message)).messages.flatMap((rendererMessage) =>
-    "rendererFunctionResponse" in rendererMessage
-      ? [rendererMessage.rendererFunctionResponse.functionCallId]
-      : [],
-  );
-}
+export function summarizeUserReplies(
+  messages: readonly Message[],
+): UserRepliesSummary {
+  const answers: SurfaceAnswer[] = [];
+  const answeredCalls = new Set<string>();
+  let trailingAutomaticReplies = 0;
 
-function isAutomaticReply(message: Message): boolean {
-  const parsed = parseUserText(userText(message));
-  return (
-    parsed.text === "" &&
-    parsed.messages.length > 0 &&
-    parsed.messages.every((m) => "rendererFunctionResponse" in m)
-  );
-}
-
-export function answeredCallIds(messages: readonly Message[]): Set<string> {
-  return new Set(
-    messages
-      .filter((message) => message.role === "user")
-      .flatMap(rendererResponses),
-  );
-}
-
-export function trailingAutomaticReplies(messages: readonly Message[]): number {
-  let count = 0;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
+  for (let at = 0; at < messages.length; at += 1) {
+    const message = messages[at];
     if (message.role !== "user") continue;
-    if (!isAutomaticReply(message)) break;
-    count += 1;
+    const parsed = parseUserText(userText(message));
+    let responseCount = 0;
+    for (const rendererMessage of parsed.messages) {
+      if ("action" in rendererMessage) {
+        answers.push({ surfaceId: rendererMessage.action.surfaceId, at });
+      } else if ("rendererFunctionResponse" in rendererMessage) {
+        answeredCalls.add(
+          rendererMessage.rendererFunctionResponse.functionCallId,
+        );
+        responseCount += 1;
+      }
+    }
+    const automatic =
+      parsed.text === "" &&
+      parsed.messages.length > 0 &&
+      responseCount === parsed.messages.length;
+    trailingAutomaticReplies = automatic ? trailingAutomaticReplies + 1 : 0;
   }
-  return count;
+
+  return { answers, answeredCalls, trailingAutomaticReplies };
 }
 
 export function pendingResponses(

@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { TRPCError } from "@trpc/server";
 import { applyWSSHandler } from "@trpc/server/adapters/ws";
-import type { ApiContext, UserIdentity } from "api-server-api";
+import type { ApiContext, Authenticated } from "api-server-api";
 import { appRouter } from "api-server-api/router";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
@@ -52,7 +52,7 @@ export interface TrpcWsDeps {
   authenticate: Authenticate;
   surfaceAttribution: SurfaceAttribution;
   composeApiContext: (
-    user: UserIdentity,
+    caller: Authenticated,
     surface: string,
   ) => Promise<ApiContext>;
 }
@@ -134,19 +134,19 @@ export function createTrpcWsEndpoint(deps: TrpcWsDeps) {
         await firstRequestOrTimeout(res, DENIAL_HOLD_MS);
         throw new TRPCError(trpcDenial[admitted.kind]);
       }
-      const { user } = admitted.principal;
+      const { caller } = admitted.principal;
 
       emitUserAuthenticated(admitted.principal, deps.surfaceAttribution);
-      logWsAttach(user.sub, site);
+      logWsAttach(caller, site);
       attachCredentialLifecycle(res, admitted.principal.expiresAt);
-      if (user.keyId !== undefined && res.readyState === res.OPEN) {
+      if (caller.credential.kind !== "session" && res.readyState === res.OPEN) {
         const stop = watchApiKey(deps.authenticate, token, site, () =>
           res.close(CLOSE_CREDENTIAL_EXPIRED, "credential revoked"),
         );
         res.once("close", stop);
       }
       return deps.composeApiContext(
-        user,
+        caller,
         clientSurface(admitted.principal, deps.surfaceAttribution),
       );
     },

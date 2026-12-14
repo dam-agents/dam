@@ -4,6 +4,7 @@ export const linksSchema = z.object({
   docs: z.string().nullable(),
   computeRequest: z.string().nullable(),
   slackInstallRequest: z.string().nullable(),
+  community: z.string().nullable(),
 });
 
 export type Links = z.infer<typeof linksSchema>;

@@ -3,6 +3,19 @@ name: CodeQL (javascript-typescript)
 on:
   push:
     branches: [main]
+    paths:
+      - "**/*.ts"
+      - "**/*.tsx"
+      - "**/*.js"
+      - "**/*.jsx"
+      - "**/*.mjs"
+      - "**/*.cjs"
+      - "**/*.mts"
+      - "**/*.cts"
+      - "**/package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/codeql-analyze.yml"
+      - ".github/workflows/codeql-javascript-typescript.yml"
   pull_request:
     branches: [main]
     paths:
@@ -12,6 +25,8 @@ on:
       - "**/*.jsx"
       - "**/*.mjs"
       - "**/*.cjs"
+      - "**/*.mts"
+      - "**/*.cts"
       - "**/package.json"
       - "pnpm-lock.yaml"
       - ".github/workflows/codeql-analyze.yml"

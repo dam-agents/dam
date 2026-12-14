@@ -4,8 +4,6 @@ import type { LiveEvent } from "api-server-api";
 import { queryClient } from "../../query-client.js";
 import { trpc } from "../../trpc.js";
 import { agentsKeys } from "../agents/api/queries.js";
-import { approvalsKeys } from "../approvals/api/queries.js";
-import { egressRulesKeys } from "../egress-rules/api/queries.js";
 
 type Topic = Exclude<LiveEvent["topic"], "sync">;
 
@@ -16,19 +14,19 @@ const harnessConfigOf = (agentId?: string): QueryKey =>
 
 const invalidations: Record<Topic, (agentId?: string) => readonly QueryKey[]> =
   {
-    approvals: () => [approvalsKeys.all, egressRulesKeys.all],
+    approvals: () => [trpc.approvals.pathKey(), trpc.egressRules.pathKey()],
     agents: (agentId) => [
       agentsKeys.root,
       trpc.starterKits.updates.queryKey(),
       trpc.budgets.pathKey(),
-      trpc.environments.list.pathKey(),
+      trpc.apps.list.pathKey(),
       harnessConfigOf(agentId),
       // UNIT_BOUNDARY_DESCRIPTION: the assistant's used mark is announced on this family, so a tab that watched a channel turn use it stops greeting on its own.
       trpc.assistants.state.queryKey(),
     ],
     schedules: () => [trpc.schedules.pathKey(), trpc.attention.pathKey()],
     harnessConfig: (agentId) => [harnessConfigOf(agentId)],
-    kbShares: () => [trpc.kbShares.pathKey()],
+    kbShares: () => [],
     artifacts: () => [trpc.artifactLibrary.pathKey()],
     attention: () => [trpc.attention.pathKey()],
     gettingStarted: () => [

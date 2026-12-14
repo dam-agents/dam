@@ -1,33 +1,44 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 
-// UNIT_BOUNDARY_DESCRIPTION: a fresh directory for one test, removed when the test ends. Tests run in parallel threads of one process, so the name carries the process id and a counter as well as the test's own label, and no two tests ever share one. The prefix is short because some tests put a Unix socket in the directory, and a socket path holds at most 104 bytes on macOS, where the temp directory alone takes about 50.
-pub(crate) struct TempDir(PathBuf);
+// UNIT_BOUNDARY_DESCRIPTION: a fresh directory for one test, removed when the test ends. The prefix stays short and the test's name goes last because some tests put a Unix socket in the directory, and a socket path holds at most 104 bytes on macOS, where the temp directory alone takes about 50.
+pub(crate) struct TempDir(tempfile::TempDir);
 
 impl TempDir {
     pub(crate) fn new(name: &str) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "vmr-{}-{}-{name}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(
+            tempfile::Builder::new()
+                .prefix("vmr-")
+                .suffix(&format!("-{name}"))
+                .tempdir()
+                .unwrap(),
+        )
     }
 
     pub(crate) fn path(&self) -> &Path {
-        &self.0
+        self.0.path()
     }
 }
 
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+impl std::ops::Deref for TempDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        self.path()
     }
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether a directory this process may not read by its mode is one it cannot read: root, and any process holding DAC_OVERRIDE, walks it anyway, so a test that proves something about an unreadable tree holds only where the mode keeps the process out and must skip rather than fail where it does not.
+#[cfg(test)]
+pub(crate) fn mode_keeps_out_the_process() -> bool {
+    let dir = TempDir::new("unreadable-probe");
+    let hidden = dir.path().join("hidden");
+    fs::create_dir(&hidden).unwrap();
+    fs::set_permissions(&hidden, fs::Permissions::from_mode(0o000)).unwrap();
+    let refused = fs::read_dir(&hidden).is_err();
+    let _ = fs::set_permissions(&hidden, fs::Permissions::from_mode(0o755));
+    refused
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a script another process execs, created by a child process so this one never holds a descriptor on the inode that is executed. Linux fails an exec with ETXTBSY while any process holds the file open for writing, and a fork on another test thread copies such a descriptor into a child that keeps it until it execs, so the body goes to a staged name nothing execs and `cp` writes the script itself.

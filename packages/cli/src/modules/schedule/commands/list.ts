@@ -3,16 +3,16 @@ import { onceState, rruleToText } from "api-server-api";
 import { localTimeIn } from "../domain/once-flags.js";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
-import type {
-  ScheduleService,
-  ScheduleView,
-} from "../services/schedule-service.js";
+import type { ScheduleView } from "./get.js";
 
 function recurrenceText(view: ScheduleView): string {
   switch (view.type) {
@@ -30,12 +30,11 @@ function resultText(view: ScheduleView): string {
   return view.status?.lastResult ?? "—";
 }
 
-export function buildListCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createScheduleService: (host: string) => ScheduleService;
-}): Command {
+export function buildListCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("list")
     .description("List the schedules attached to an Agent")
     .argument("<agent>", "Agent Ref — name or 'agent-…' ID")
@@ -57,7 +56,14 @@ export function buildListCommand(deps: {
         host,
       );
 
-      const result = await deps.createScheduleService(host).list(agent.id);
+      const result = await trpcCall(
+        () =>
+          deps
+            .buildTrpc(host)
+            .schedules.list.query({ agentId: agent.id }) as Promise<
+            readonly ScheduleView[]
+          >,
+      );
       exitOnServiceError(result, host);
 
       if (opts.json) {

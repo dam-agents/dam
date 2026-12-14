@@ -1,3 +1,4 @@
+import type { AgentVisitor } from "./domain/gate.js";
 import type { Redis } from "ioredis";
 import type { Hono } from "hono";
 import { createRedisTtlStore } from "../../core/ttl-store.js";
@@ -25,9 +26,10 @@ import {
   createMembersRepository,
   type MembersRepository,
 } from "./infrastructure/members-repository.js";
+import { createEnvironmentResources } from "./services/environment-resource.js";
 import { agentServiceAddress } from "../agents/infrastructure/k8s.js";
 import type { Db } from "db";
-import type { AgentsService } from "api-server-api";
+import type { AgentResource, AgentsService } from "api-server-api";
 import type { RuntimeMutator } from "../runtime-delivery/index.js";
 import { workspaceCommandEvent } from "../runtime-delivery/index.js";
 import {
@@ -41,15 +43,16 @@ import {
   type EnvironmentsServiceImpl,
 } from "./services/environments-service.js";
 
-// UNIT_BOUNDARY_DESCRIPTION: an Agent the cluster holds, as the orphan sweep reads it: its id, owner and the owning Agent it names, if any.
+// UNIT_BOUNDARY_DESCRIPTION: an Agent the cluster holds, as the orphan sweep reads it: its id, owner, the parent it is an Environment of, if any, and the Agent that launched it, which alone may open a link into its machine, if any.
 export interface ListedAgent {
   id: string;
   owner: string;
   environmentOf?: string;
+  linkFrom?: string;
   createdAt: Date;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: how long an Environment Agent may exist without its row before the sweep deletes it: longer than a create takes between its two writes, so a create still running is never cut short.
+// UNIT_BOUNDARY_DESCRIPTION: how long an Environment's Agent may exist without its row before the sweep deletes it: longer than a create takes between its two writes, so a create still running is never cut short.
 const ORPHAN_GRACE_MS = 10 * 60_000;
 
 export interface ComposeEnvironmentsDeps {
@@ -58,7 +61,11 @@ export interface ComposeEnvironmentsDeps {
   runtimeMutator: RuntimeMutator;
   config: EnvironmentsConfig;
   listAgents: () => Promise<ListedAgent[]>;
+  // UNIT_BOUNDARY_DESCRIPTION: which of some Agents have a stored parent: every sub-agent, an Environment included.
+  withParent: (agentIds: readonly string[]) => Promise<ReadonlySet<string>>;
   editorsOf: (owningAgentId: string) => Promise<string[]>;
+  // UNIT_BOUNDARY_DESCRIPTION: an Agent as the one access decision reads it, by its id alone, whoever's it is: null when it does not exist.
+  agentResource: (agentId: string) => Promise<AgentResource | null>;
   describeAgent: AgentDirectory["describe"];
 }
 
@@ -105,8 +112,11 @@ export function environmentNameLookup(
  * deleted, deletes the Environments it owned and the row of an Environment
  * itself, so neither outlives its Agent, and takes the Agent off every list
  * that names it; the sweep deletes every Environment
- * whose expiry passed, as its owner, and every Environment Agent left without
- * a row by a create that died between its two writes. An Environment's `start` command is
+ * whose expiry passed, as its owner, every Environment's Agent left without
+ * a row by a create that died between its two writes, and every Agent with
+ * a launch record and no parent, since every Agent made with a launch record,
+ * an Environment, has its parent recorded before it exists. An
+ * Environment's `start` command is
  * delivered as a one-shot workspace command that writes it as a Startup Item,
  * an openrc user service, which then runs at every boot.
  */
@@ -141,6 +151,7 @@ export function composeEnvironmentsOver(
       repo,
       members,
       editorsOf: deps.editorsOf,
+      agentResource: deps.agentResource,
       directory,
       agents: deps.agentsFor(owner),
       config: deps.config,
@@ -180,13 +191,30 @@ export function composeEnvironmentsOver(
     async sweepExpired() {
       const rows = new Set(await repo.listAgentIds());
       const now = Date.now();
-      for (const agent of await deps.listAgents()) {
+      const agents = await deps.listAgents();
+      const parented = await deps.withParent(
+        agents.filter((a) => a.linkFrom !== undefined).map((a) => a.id),
+      );
+      for (const agent of agents) {
+        if (agent.linkFrom !== undefined && !parented.has(agent.id)) {
+          try {
+            await deps.agentsFor(agent.owner).delete(agent.id);
+            process.stderr.write(
+              `[environments] deleted ${agent.id}, a launched Agent with no parent\n`,
+            );
+          } catch (err) {
+            process.stderr.write(
+              `[environments] could not delete launched Agent ${agent.id}: ${err instanceof Error ? err.message : err}\n`,
+            );
+          }
+          continue;
+        }
         if (!agent.environmentOf || rows.has(agent.id)) continue;
         if (now - agent.createdAt.getTime() < ORPHAN_GRACE_MS) continue;
         try {
           await deps.agentsFor(agent.owner).delete(agent.id);
           process.stderr.write(
-            `[environments] deleted ${agent.id}, an Environment Agent with no record\n`,
+            `[environments] deleted ${agent.id}, an Environment's Agent with no record\n`,
           );
         } catch (err) {
           process.stderr.write(
@@ -236,8 +264,9 @@ export interface ComposeEnvironmentGateDeps {
   stampActivity: (agentId: string) => Promise<void>;
   namespace: string;
   brandName: string;
-  editorsOf: (owningAgentId: string) => Promise<string[]>;
-  agentOfKey: (key: string) => Promise<{ agentId: string } | null>;
+  // UNIT_BOUNDARY_DESCRIPTION: an Agent as the one access decision reads it, by its id alone, whoever's it is: null when it does not exist.
+  agentResource: (agentId: string) => Promise<AgentResource | null>;
+  agentOfKey: (key: string) => Promise<AgentVisitor | null>;
 }
 
 export interface EnvironmentGateComposition {
@@ -269,17 +298,10 @@ export function composeEnvironmentGate(
   const shareBase = deps.shareBaseUrl.replace(/\/+$/, "");
   const repo = createEnvironmentsRepository(deps.db);
   const members = createMembersRepository(deps.db);
-  const agentMembers = (owningAgentId: string) =>
-    members.ofAgent(owningAgentId);
-  const environmentMembers = (environmentId: string) =>
-    members.ofEnvironment(environmentId);
-  const memberAgents = async (record: {
-    agentId: string;
-    owningAgentId: string;
-  }) => [
-    ...(await members.agentsOfAgent(record.owningAgentId)),
-    ...(await members.agentsOfEnvironment(record.agentId)),
-  ];
+  const environmentResource = createEnvironmentResources({
+    agentResource: deps.agentResource,
+    members,
+  });
   const signIn: EnvironmentSignIn = createEnvironmentSignIn({
     handoffs: createRedisTtlStore(deps.redis, "env:handoff", HANDOFF_TTL_MS),
     sessions: createRedisTtlStore(deps.redis, "env:session", SESSION_TTL_MS),
@@ -309,10 +331,7 @@ export function composeEnvironmentGate(
     signOutUrl: (address) =>
       deps.share.logoutUrl(`${FRONT_DOOR_PREFIX}${address}`),
     repo,
-    agentMembers,
-    environmentMembers,
-    editorsOf: deps.editorsOf,
-    memberAgents,
+    environmentResource,
     agentOfKey: deps.agentOfKey,
     recordAgentVisit: (environmentId, agentId) =>
       members.recordVisit(environmentId, agentId, new Date()),
@@ -332,9 +351,7 @@ export function composeEnvironmentGate(
     domain,
     addressUrl,
     repo,
-    agentMembers,
-    environmentMembers,
-    editorsOf: deps.editorsOf,
+    environmentResource,
     signIn,
     share: deps.share,
     brandName: deps.brandName,

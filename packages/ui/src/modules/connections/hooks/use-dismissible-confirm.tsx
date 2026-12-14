@@ -14,11 +14,6 @@ export interface DismissibleConfirmRequest {
   confirmLabel: string;
 }
 
-export interface DismissibleConfirm {
-  dismissed: boolean;
-  confirm: (request: DismissibleConfirmRequest) => Promise<boolean>;
-}
-
 export interface DismissibleConfirms {
   dismissed: (storageKey: string) => boolean;
   confirm: (
@@ -67,16 +62,6 @@ export function useDismissibleConfirms(): DismissibleConfirms {
     [showConfirm],
   );
   return { dismissed, confirm };
-}
-
-export function useDismissibleConfirm(storageKey: string): DismissibleConfirm {
-  const confirms = useDismissibleConfirms();
-  const { confirm: confirmAll } = confirms;
-  const confirm = useCallback(
-    (request: DismissibleConfirmRequest) => confirmAll(request, [storageKey]),
-    [confirmAll, storageKey],
-  );
-  return { dismissed: confirms.dismissed(storageKey), confirm };
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the body a confirmable question is shown with. A question that cannot be dismissed — one no storage key guards, such as the warning before granting the Connection that acts as the owner — offers no "don't show again", because nothing would be recorded and the box would promise what the dialog cannot do. */

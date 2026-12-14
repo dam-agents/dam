@@ -1,11 +1,10 @@
 import { type ReactNode, useMemo, useState } from "react";
 
-import { SectionHeading } from "@/components/ui/section-heading";
-
 import { getBrand } from "../../../brand.js";
 import { useStore } from "../../../store.js";
 import { useAgent } from "../../agents/api/queries.js";
 import { OwnerOnlyNotice } from "../../agents/components/owner-only-notice.js";
+import { SubAgentReachNotice } from "../../agents/components/sub-agent-parent-notice.js";
 import { ownerName } from "../../agents/lib/agent-permissions.js";
 import { useSetPreferredConnection } from "../../connections/api/mutations.js";
 import { ConnectionAudienceNotice } from "../../connections/components/connection-audience-notice.js";
@@ -13,8 +12,13 @@ import { ConnectionAudienceSentence } from "../../connections/components/connect
 import { ConnectionCatalogModal } from "../../connections/components/connection-catalog-modal.js";
 import { useCatalogGroups } from "../../connections/hooks/use-catalog-groups.js";
 import {
+  catalogRowScope,
+  useGrantRowScope,
+} from "../../connections/hooks/use-grant-row-scope.js";
+import { useGrantScopeAgent } from "../../connections/hooks/use-grant-scope-agent.js";
+import {
   damAudienceSentence,
-  isDamConnection,
+  grantActsAsOwner,
 } from "../../connections/lib/dam-connection.js";
 import { SatellitesGroup } from "../../satellites/components/satellites-group.js";
 import { useAgentSatellites } from "../../satellites/hooks/use-agent-satellites.js";
@@ -29,7 +33,6 @@ interface Props {
   header: SectionHeaderSlot;
   leading?: ReactNode;
   onGoToChannels?: () => void;
-  panelHeading?: string;
 }
 
 export function ConnectionsSection({
@@ -38,7 +41,6 @@ export function ConnectionsSection({
   header,
   leading,
   onGoToChannels,
-  panelHeading,
 }: Props) {
   const {
     granted,
@@ -55,6 +57,8 @@ export function ConnectionsSection({
   const access = agent?.access;
   const setPreferred = useSetPreferredConnection();
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const catalogScope = catalogRowScope(useGrantRowScope(grants));
+  const scopeAgent = useGrantScopeAgent(agentId);
   const openAgentSettings = useStore((st) => st.openAgentSettings);
   const satellites = useAgentSatellites(agentId);
 
@@ -64,6 +68,11 @@ export function ConnectionsSection({
   return (
     <>
       {header()}
+      <SubAgentReachNotice
+        agentId={agentId}
+        section="connections"
+        className="mb-6"
+      />
       {access && !managesConnections && (
         <OwnerOnlyNotice
           title="Only the owner changes connections."
@@ -74,7 +83,7 @@ export function ConnectionsSection({
           one, remove one, or re-authenticate an expired one.
         </OwnerOnlyNotice>
       )}
-      {listed.some(isDamConnection) && (
+      {listed.some((c) => grantActsAsOwner(c, grants.get(c.id)?.scope)) && (
         <ConnectionAudienceNotice
           className="mb-6"
           testId="connections-dam-notice"
@@ -94,13 +103,6 @@ export function ConnectionsSection({
         </ConnectionAudienceNotice>
       )}
       {leading}
-      {panelHeading && (
-        <SectionHeading
-          label={panelHeading}
-          addLabel="Add connection"
-          onAdd={managesConnections ? () => setCatalogOpen(true) : undefined}
-        />
-      )}
       <GrantedConnectionsPanel
         readOnly={!managesConnections}
         groups={groups}
@@ -113,14 +115,7 @@ export function ConnectionsSection({
           setPreferred.mutate({ agentId, connectionId })
         }
         preferPending={setPreferred.isPending}
-        addRowHidden={panelHeading !== undefined}
-        flush={panelHeading !== undefined}
-        flat={panelHeading !== undefined}
-        toolAccessFor={
-          agent && access?.role === "owner"
-            ? { id: agentId, name: agent.name }
-            : undefined
-        }
+        toolAccessFor={scopeAgent}
         extraGroups={
           managesConnections &&
           satellites.granted.length > 0 && (
@@ -147,11 +142,12 @@ export function ConnectionsSection({
             grantedIds,
             onToggleGrant: toggleGrant,
             onRevoke: revokeGrants,
+            ...(catalogScope ? { grantScope: catalogScope } : {}),
+            ...(scopeAgent ? { scopeFor: scopeAgent } : {}),
           }}
           sharing={shareConfirm}
           satelliteGrant={satellites.grantControls}
           oauthReturnView={oauthReturnView}
-          singlePage={panelHeading !== undefined}
         />
       )}
     </>

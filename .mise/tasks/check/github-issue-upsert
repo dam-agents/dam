@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 #MISE description="issue-upsert edits, creates and closes the one issue it finds by title, and needs a close comment to close"
+#MISE sources=[".mise/tasks/github/issue-upsert"]
+#MISE outputs=[]
+#MISE cache.enabled=true
 #MISE hide=true
 # github/issue-upsert is the sequence the nightly base-pin check and the
 # vulnerability summary both run. Its failures are silent on a scheduled job:

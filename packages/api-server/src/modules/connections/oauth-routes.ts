@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { getLogger } from "../../core/logger.js";
 import type { Db } from "db";
 import type { OAuthEngine } from "./infrastructure/oauth-engine.js";
 import type { GitHubAppEngine } from "./infrastructure/github-app-engine.js";
@@ -58,17 +59,19 @@ export function createOAuthRoutes(deps: OAuthCallbackDeps) {
     const returnTo = sanitizeReturnTo(peeked?.ctx.returnTo);
     const popup = Boolean(peeked?.ctx.popup);
 
-    const respondSuccess = (connectionId: string) => {
+    const respondSuccess = (ticket: string, connection: string) => {
       if (popup)
         return c.html(
           renderPopupResult(targetOrigin, deps.brandName, {
             oauth: "success",
-            connection: connectionId,
+            ticket,
+            connection,
           }),
         );
       const params = new URLSearchParams();
       params.set("oauth", "success");
-      params.set("connection", connectionId);
+      params.set("ticket", ticket);
+      params.set("connection", connection);
       return c.redirect(`${deps.uiBaseUrl}${returnTo}?${params.toString()}`);
     };
 
@@ -87,7 +90,12 @@ export function createOAuthRoutes(deps: OAuthCallbackDeps) {
       return c.redirect(`${deps.uiBaseUrl}${returnTo}?${params.toString()}`);
     };
 
-    if (providerError) return respondError(providerError);
+    if (providerError)
+      return respondError(
+        providerError === "access_denied"
+          ? "The sign-in was cancelled."
+          : "The sign-in did not finish.",
+      );
     if (!code || !state) return respondError("missing parameters");
     if (!peeked) return respondError("invalid state");
 
@@ -106,10 +114,10 @@ export function createOAuthRoutes(deps: OAuthCallbackDeps) {
 
     try {
       const result = await flow.completeOAuth(state, code);
-      return respondSuccess(result.connectionId);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      return respondError(msg);
+      return respondSuccess(result.ticket, result.connectionId);
+    } catch {
+      getLogger().warn({}, "oauth.callback.park_failed");
+      return respondError("The sign-in did not finish.");
     }
   });
 
@@ -119,6 +127,7 @@ export function createOAuthRoutes(deps: OAuthCallbackDeps) {
 interface PopupResult {
   oauth: "success" | "error";
   connection?: string;
+  ticket?: string;
   message?: string;
 }
 

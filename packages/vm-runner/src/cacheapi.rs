@@ -12,7 +12,9 @@ use axum::routing::post;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::api::{RunnerImageCache, REASON_IMAGE_UNAVAILABLE, REASON_OUT_OF_CAPACITY};
+use crate::api::{
+    RunnerImageCache, REASON_CACHE_FULL, REASON_IMAGE_UNAVAILABLE, REASON_OUT_OF_CAPACITY,
+};
 use crate::fetch::{cache_unreachable, failure_reason, Refusal};
 use crate::imagecache::{Fetched, ImageCache, Images, Lookup, Resolved, RESOLVE_DEADLINE};
 
@@ -77,12 +79,20 @@ async fn resolve(
         Err(e) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             Json(ResolveFailure {
-                reason: failure_reason(&e).to_string(),
+                reason: published(failure_reason(&e)).to_string(),
                 message: format!("{e:#}"),
                 fetched: lookup.fetched,
             }),
         )
             .into_response(),
+    }
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the reason a refusal is published under on this socket. A cache with no room keeps the reason runners of the previous release read, since one of them turns a reason it does not know into an untyped failure and reports a boot that broke, and the image-update job then convicts an image that is fine. A runner of this release reads it back as the cache's own reason.
+fn published(reason: &'static str) -> &'static str {
+    match reason {
+        REASON_CACHE_FULL => REASON_OUT_OF_CAPACITY,
+        reason => reason,
     }
 }
 
@@ -264,10 +274,13 @@ impl Images for CacheClient {
                 "it answered {status} with no reason this client reads"
             ));
         };
-        let error = match [REASON_IMAGE_UNAVAILABLE, REASON_OUT_OF_CAPACITY]
-            .into_iter()
-            .find(|reason| *reason == failure.reason)
-        {
+        // UNIT_BOUNDARY_DESCRIPTION: the cache's own shortages only, under the reason that names the node's cache. The service publishes a full cache under the reason runners of the previous release read, so this reads it back as the cache's: a runner that passed it on would be answered as the owner's memory being full, which is no room a node cache frees.
+        let reason = match failure.reason.as_str() {
+            REASON_IMAGE_UNAVAILABLE => Some(REASON_IMAGE_UNAVAILABLE),
+            REASON_CACHE_FULL | REASON_OUT_OF_CAPACITY => Some(REASON_CACHE_FULL),
+            _ => None,
+        };
+        let error = match reason {
             Some(reason) => Refusal {
                 reason,
                 message: failure.message,
@@ -316,6 +329,10 @@ impl Images for CacheClient {
 mod tests {
     use super::*;
     use crate::api::REASON_CACHE_UNREACHABLE;
+    use crate::imagecache::{
+        CacheConfig, ImageCache, HOLD_LEASE, PUBLIC_FRESH, PUBLIC_GRACE, REF_FRESH,
+    };
+    use std::time::Duration;
 
     // TEST_SCENARIO: the client reads the answer to its own request by hand, so both body framings a server may use must read as the same body, and a reply that is not HTTP must read as nothing rather than as some status.
     #[test]
@@ -326,6 +343,44 @@ mod tests {
             b"HTTP/1.1 422 Unprocessable Entity\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n{\r\n1\r\n}\r\n0\r\n\r\n";
         assert_eq!(parse_response(chunked), Some((422, b"{}".to_vec())));
         assert_eq!(parse_response(b"garbage"), None);
+    }
+
+    // TEST_SCENARIO: the cache service and the runners of one node roll apart, and a runner of the previous release reads only the reasons it knew: one it does not read becomes an untyped failure, which the controller reports as a boot that broke and the image-update job convicts the image for. So a cache with no room answers a resolve under the reason that release reads, read off the body the handler answers a runner's request with rather than off the mapping, so a mapping the handler stopped using fails here.
+    #[tokio::test]
+    async fn a_full_cache_answers_a_resolve_with_the_reason_runners_before_the_split_read() {
+        let dir = crate::testdir::TempDir::new("cache-full");
+        crate::testdir::exec_script(
+            &dir.path().join("crane"),
+            "#!/bin/sh\nif [ \"$1\" = digest ]; then printf 'sha256:%064d\\n' 0; exit 0; fi\nprintf '{\"config\":{\"Entrypoint\":[\"/entry\"],\"Cmd\":[]}}'\n",
+        );
+        let cache = Arc::new(ImageCache::open(CacheConfig {
+            dir: dir.path().join("images"),
+            budget: 64 << 20,
+            crane: dir.path().join("crane").to_string_lossy().into_owned(),
+            pins: Vec::new(),
+            lifetime: tokio_util::sync::CancellationToken::new(),
+            ref_fresh: REF_FRESH,
+            public_fresh: PUBLIC_FRESH,
+            public_grace: PUBLIC_GRACE,
+            hold_lease: HOLD_LEASE,
+            hold_grace: Duration::ZERO,
+            fetch_ceiling: Some(0),
+            min_free_percent: 0,
+        }));
+        let answer = resolve(
+            State(cache),
+            Json(ResolveRequest {
+                reference: "quay.io/x/vm:1".into(),
+                pull_auths: Vec::new(),
+            }),
+        )
+        .await;
+        let body = axum::body::to_bytes(answer.into_body(), usize::MAX)
+            .await
+            .expect("the answer reads");
+        let failure: ResolveFailure = serde_json::from_slice(&body).expect("the body is a refusal");
+        assert_eq!(failure.reason, REASON_OUT_OF_CAPACITY);
+        assert!(failure.message.contains("ceiling"), "{}", failure.message);
     }
 
     // TEST_SCENARIO: a socket nobody serves is the node's fault and lets the runner boot a tree it holds, while a service that took the request and then failed is refused as an image the cache cannot serve, since a fetch of one image can wedge or kill the service too. Both name the socket and the mount that carried it, so an operator looking at a "connection refused" finds the directory this runner mounted beside it.

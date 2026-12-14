@@ -1,22 +1,14 @@
 import { describe, it, expect } from "vitest";
-import type { AgentsService } from "api-server-api";
 import { configureLogger } from "../../core/logger.js";
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
-import type { AcpClient, SendPromptOpts } from "../../core/acp-client.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
-import { createSlackWorker } from "../../modules/channels/infrastructure/slack.js";
+import type { SendPromptOpts } from "../../core/acp-client.js";
+import { EventType, type ChannelTurnRelayed } from "../../events.js";
 import {
-  EventType,
-  type ChannelTurnRelayed,
-  type DomainEvent,
-} from "../../events.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 
 configureLogger({ level: "error", write: () => {} });
 
-const OWNER = "kc|owner-1";
 const ASKER = "U-ASKER";
 const OWNER_SLACK = "U-OWNER";
 const STRANGER = "U-STRANGER";
@@ -34,76 +26,33 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
  * the agent is not prompted again to answer what the person stopped.
  */
 function harness() {
-  const gw = createFakeSlackGateway();
-  const events: DomainEvent[] = [];
   const prompts: SendPromptOpts[] = [];
   const cancelled: string[] = [];
   let finishTurn: () => void = () => {};
-  const acp: AcpClient = {
-    steer: async () => "unsupported" as const,
-    listSessions: async () => [],
-    sendPrompt: async (_prompt, opts) => {
-      prompts.push(opts);
-      opts.onSession?.("s-1");
-      await new Promise<void>((resolve) => {
-        finishTurn = resolve;
-        opts.signal?.addEventListener("abort", () => {
-          cancelled.push("s-1");
-          resolve();
+  const { gw, events, worker } = slackWorkerHarness({
+    makeAcp: (base) => ({
+      ...base,
+      sendPrompt: async (_prompt, opts) => {
+        prompts.push(opts);
+        opts.onSession?.("s-1");
+        await new Promise<void>((resolve) => {
+          finishTurn = resolve;
+          opts.signal?.addEventListener("abort", () => {
+            cancelled.push("s-1");
+            resolve();
+          });
         });
-      });
-      return "";
+        return "";
+      },
+      turnStatus: async () => "ended" as const,
+    }),
+    deps: {
+      identityLinks: {
+        resolve: async (_provider: string, slackUserId: string) =>
+          slackUserId === OWNER_SLACK ? OWNER : null,
+      } as never,
+      wakeWait: { sleep: async () => {} },
     },
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "ended" as const,
-  };
-  const worker = createSlackWorker({
-    makeAcpClient: () => acp,
-    createGateway: () => gw,
-    agents: () =>
-      ({
-        ensureReady: async () => {},
-        get: async () => ({ name: "Helper" }),
-      }) as unknown as AgentsService,
-    identityLinks: {
-      resolve: async (_provider: string, slackUserId: string) =>
-        slackUserId === OWNER_SLACK ? OWNER : null,
-    } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () => [
-        {
-          instanceName: "agent-1",
-          owner: OWNER,
-          ambient: false,
-          isDefault: true,
-        },
-      ],
-      resolveSlackChannelsByInstance: async () => [{ id: "C1", teamId: "" }],
-    } as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
-    },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: (e) => events.push(e),
-    settleMs: 0,
-    wakeWait: { sleep: async () => {} },
   });
 
   let turn: Promise<void> = Promise.resolve();

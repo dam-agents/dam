@@ -13,20 +13,33 @@ function describeRule(rule: WrittenRule): string {
   return `${hostWide ? "host-wide " : ""}egress rule (${formatEgressRuleInline(rule)})`;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a durable verdict that falls back to a verdict for this call only when the server finds the durable one not actionable. A held MCP tool call (mcp_tool_call) takes only once verdicts, and the CLI cannot tell an approval's type before it answers, so a bare `approve` or `deny` of one answers it once. For every other type a pending approval takes the durable verdict, so the fallback finds nothing left to answer.
+// UNIT_BOUNDARY_DESCRIPTION: a durable verdict that falls back to a verdict for this call only when the server finds the durable one not actionable. A held MCP tool call (mcp_tool_call) takes only once verdicts, and so does a held web search whose query was flagged as holding personal data or a secret. The CLI cannot tell these before it answers, so a bare `approve` or `deny` of one answers it once, and `answeredOnce` says so, since the outcome line must not name a rule that was not written. For every other approval a pending one takes the durable verdict, so the fallback finds nothing left to answer.
 export async function durableOrOnce<E>(
   durable: () => Promise<Result<ApprovalActionOutcome, E>>,
   once: () => Promise<Result<ApprovalActionOutcome, E>>,
-): Promise<Result<ApprovalActionOutcome, E>> {
+): Promise<{
+  result: Result<ApprovalActionOutcome, E>;
+  answeredOnce: boolean;
+}> {
   const result = await durable();
   return result.ok && result.value.outcome === "not_actionable"
-    ? once()
-    : result;
+    ? { result: await once(), answeredOnce: true }
+    : { result, answeredOnce: false };
+}
+
+export async function asAsked<E>(
+  call: Promise<Result<ApprovalActionOutcome, E>>,
+): Promise<{
+  result: Result<ApprovalActionOutcome, E>;
+  answeredOnce: boolean;
+}> {
+  return { result: await call, answeredOnce: false };
 }
 
 export interface OutcomeWording {
   pastTense: string;
   onceLine: string;
+  slackPostLine: string;
   spendLimitLine?: string;
   webSearchRuleLine: string;
   expiredEffect: string;
@@ -61,6 +74,8 @@ export function printOutcomeAndExit(
         process.stdout.write(
           `${wording.pastTense} — the proposed egress rule was not written.\n`,
         );
+      } else if (outcome.type === "slack_post") {
+        process.stdout.write(`${wording.slackPostLine}\n`);
       } else if (opts.once || outcome.type === "mcp_tool_call") {
         process.stdout.write(`${wording.onceLine}\n`);
       } else {

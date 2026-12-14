@@ -26,6 +26,9 @@ export function parseClusterEndpoint(raw: string): {
   } catch {
     return { host: trimmed };
   }
+  if (url.username !== "" || url.password !== "") {
+    throw new Error("Host must not contain embedded credentials");
+  }
   const raw6 = url.hostname;
   const host =
     raw6.startsWith("[") && raw6.endsWith("]") ? raw6.slice(1, -1) : raw6;

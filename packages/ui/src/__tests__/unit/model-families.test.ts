@@ -164,11 +164,13 @@ describe("a model id's family, size and version", () => {
       prettyModelLabel("rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4"),
       prettyModelLabel("meta/muse-spark-1.1"),
       prettyModelLabel("ibm/granite-3.0-8b-instruct"),
+      prettyModelLabel("rits/thinkingmachines/Inkling-2-Small"),
     ]).toEqual([
       "Granite 5.0 230B",
       "Muse Spark 816B",
       "Muse Spark 1.1",
       "Granite 3.0 8B",
+      "Inkling Small 2",
     ]);
     expect(prettyModelLabel("bob/premium-ide")).toBe("Bob premium-ide");
     expect(prettyModelLabel("azure/gpt-5.5")).toBe("GPT 5.5");

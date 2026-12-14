@@ -10,7 +10,7 @@ export function registerKbShareTools(
 ): void {
   server.tool(
     "share_knowledge_base",
-    `Publish THIS knowledge base as a read-only shared snapshot; if it is already shared, return its current share status. Knowledge base sharing is paused while it is redesigned: do not offer sharing and do not call this tool, because the owner cannot see or stop a share from the UI. To check an existing share, call get_share_status. ${OWNER_LINK_NOTE}`,
+    `Knowledge base sharing is paused and creating new shares is disabled. Do not call this tool to create a share; if this knowledge base is already shared, call get_share_status to inspect it or refresh_knowledge_base_share to republish it. ${OWNER_LINK_NOTE}`,
     {},
     () =>
       run(async () => {

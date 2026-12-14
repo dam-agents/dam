@@ -1,9 +1,9 @@
 import { useStore } from "../../../store.js";
 import type { AgentView } from "../../../types.js";
 import { useUnlockedAvatars } from "../../getting-started/hooks/use-unlocked-avatars.js";
-import { useTemplates } from "../../templates/api/queries.js";
 import { useCreateAgent } from "../api/mutations.js";
 import { useAgents } from "../api/queries.js";
+import { useTemplates } from "../api/templates.js";
 import { defaultAvatar } from "../lib/default-avatar.js";
 import { nextAgentName } from "../lib/sandbox-name.js";
 
@@ -17,7 +17,7 @@ export function useCreateDefaultAgent() {
   return {
     ready:
       list !== undefined && templates !== undefined && !createAgent.isPending,
-    create: async ({ navigate = true } = {}): Promise<
+    create: async ({ navigate = true, restricted = false } = {}): Promise<
       AgentView | undefined
     > => {
       if (!list || !templates) return;
@@ -32,6 +32,7 @@ export function useCreateDefaultAgent() {
           egressPreset: "trusted",
           ...(templateId ? { templateId } : {}),
           avatar: defaultAvatar(name, unlocked, list),
+          ...(restricted ? { restricted: true } : {}),
         });
         if (navigate) {
           setKitBrowserOpen(false);

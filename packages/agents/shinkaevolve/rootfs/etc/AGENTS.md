@@ -112,7 +112,7 @@ So at the **start of each turn**, check any run you care about: if its `run.pid`
 ShinkaEvolve detects the existing `results/programs.sqlite`, restores the population, and runs only the generations still missing from the budget — `--num_generations` is a **total**, not a per-invocation count, so never inflate it on resume.
 A run that's reached its budget is done; raising the budget is a new, re-gated decision, not a resume.
 
-If a run lives outside the background-work contract (launched detached, or the report was refused), an open terminal or SSH session pins the sandbox awake until it finishes.
+If a run lives outside the background-work contract (launched detached, or the report was refused), an open terminal pins the sandbox awake until it finishes.
 
 ## Hard guardrails
 

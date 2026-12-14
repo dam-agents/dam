@@ -1,10 +1,14 @@
 import { match } from "ts-pattern";
-import { ARTIFACT_RESTORE_WINDOW_DAYS } from "api-server-api";
+import {
+  ARTIFACT_RESTORE_WINDOW_DAYS,
+  type AgentResource,
+} from "api-server-api";
 
 import type { ArtifactService } from "../../artifacts/services/artifact-service.js";
 import type { ShareSession } from "../domain/share-session.js";
 import {
-  decideRestrictedView,
+  artifactResource,
+  decideSharedView,
   type ViewDecision,
 } from "../domain/viewer-access.js";
 import type {
@@ -47,6 +51,8 @@ export interface ShareViewerService {
 export function createShareViewerService(deps: {
   repo: ArtifactLibraryRepository;
   artifacts: ArtifactService;
+  // UNIT_BOUNDARY_DESCRIPTION: an Agent as the one access decision reads it, by its id alone: null when it does not exist.
+  agentResource: (agentId: string) => Promise<AgentResource | null>;
 }): ShareViewerService {
   const { repo, artifacts } = deps;
 
@@ -79,8 +85,15 @@ export function createShareViewerService(deps: {
     },
 
     async canView(artifact, session) {
+      const agent =
+        artifact.agentId === null
+          ? null
+          : await deps.agentResource(artifact.agentId);
       const viewers = await repo.listViewers(artifact.id);
-      return decideRestrictedView(artifact, session, viewers);
+      return decideSharedView(
+        artifactResource(artifact, agent, viewers),
+        session,
+      );
     },
 
     async resolveFolder(slug) {

@@ -129,6 +129,21 @@ describe("turn presenter — status arc", () => {
     expect(last.status).toBe("");
   });
 
+  it("shows a wake as the waking status, then clears it at end", async () => {
+    const gw = spyGateway();
+    const p = createTurnPresenter(gw, baseOpts);
+
+    p.setThinking();
+    p.setWaking();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(gw.setStatus.mock.calls.at(-1)![0].status).toBe(
+      "is waking the agent…",
+    );
+
+    await p.clearStatus();
+    expect(gw.setStatus.mock.calls.at(-1)![0].status).toBe("");
+  });
+
   it("does not treat assistant text as status activity", async () => {
     const gw = spyGateway();
     const p = createTurnPresenter(gw, baseOpts);
@@ -152,6 +167,37 @@ describe("turn presenter — status arc", () => {
     p.onUpdate({ kind: "tool", title: "Search" });
     await vi.advanceTimersByTimeAsync(5_000);
     expect(gw.setStatus).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * TEST_SCENARIO: a status write and the clear at the end both fail with
+   * Slack's own sentence beside a code the platform knows. The debug lines name
+   * the step and that code, never the sentence.
+   */
+  it("keeps Slack's text out of a failed status line", async () => {
+    const failure = () =>
+      Object.assign(new Error("An API error occurred: provider-marker"), {
+        data: { error: "invalid_arguments" },
+      });
+    const declared: string[] = [];
+    configureLogger({ level: "debug", write: (line) => declared.push(line) });
+    const gw = spyGateway({
+      setStatus: vi.fn(async () => {
+        throw failure();
+      }),
+    });
+    const p = createTurnPresenter(gw, baseOpts);
+
+    p.setThinking();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await p.clearStatus();
+    configureLogger({ level: "error", write: () => {} });
+
+    const log = declared.join("");
+    expect(log).toContain("slack.status.failed");
+    expect(log).toContain("slack status clear errored");
+    expect(log).toContain('"code":"invalid_arguments"');
+    expect(log).not.toContain("provider-marker");
   });
 
   /**

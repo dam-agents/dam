@@ -34,7 +34,7 @@ func TestTransparentTLSFeedsTheEgressCheckedChainsOnlyForAMachine(t *testing.T) 
 	cfg := *bootstrapTestCfg
 	cfg.TelemetryCollectorHost = "platform-clickstack-collector.platform.svc.cluster.local"
 	cfg.TelemetryCollectorPort = 4318
-	vm, err := renderEnvoyBootstrap("inst-1", "", &cfg, []envoyHostChain{credentialedChain("platform-conn-github", "github.com")}, true)
+	vm, err := renderEnvoyBootstrap("inst-1", &cfg, []envoyHostChain{credentialedChain("platform-conn-github", "github.com")}, true)
 	require.NoError(t, err)
 	listeners := bootstrapListeners(t, mustParseBootstrap(t, vm))
 	require.Len(t, listeners, 2, "TLS without CONNECT arrives on the proxy listener, not on a listener of its own")
@@ -77,7 +77,7 @@ func TestTransparentTLSFeedsTheEgressCheckedChainsOnlyForAMachine(t *testing.T) 
 	}
 	assert.Equal(t, 1, unchecked, "the collector chain is the only one without an egress check")
 
-	container, err := renderEnvoyBootstrap("inst-1", "", bootstrapTestCfg, nil, false)
+	container, err := renderEnvoyBootstrap("inst-1", bootstrapTestCfg, nil, false)
 	require.NoError(t, err)
 	containerOuter := bootstrapListeners(t, mustParseBootstrap(t, container))["agent_egress"]
 	assert.Nil(t, containerOuter["listener_filters"], "a container agent's proxy listener is unchanged")
@@ -126,7 +126,7 @@ func TestTheMachineResolverAnswersLocallyAndForwardsNothing(t *testing.T) {
 	assert.Contains(t, corefile, "IN A {$"+machineDNSGatewayIPEnv+"}")
 	assert.Contains(t, corefile, "template ANY ANY {\n        rcode REFUSED")
 
-	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", "", bootstrapTestCfg, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
+	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", bootstrapTestCfg, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
 	require.NoError(t, err)
 	assert.Equal(t, corefile, cm.Data[machineDNSCorefileKey], "every Agent is a machine, so every gateway resolves for one")
 }
@@ -146,6 +146,8 @@ func TestTheResolverSidecarRunsOnlyInAMachinesGateway(t *testing.T) {
 	assert.Nil(t, dns.SecurityContext.RunAsUser)
 	assert.Nil(t, dns.SecurityContext.RunAsGroup)
 	assert.True(t, *dns.SecurityContext.ReadOnlyRootFilesystem)
+	assert.False(t, *dns.SecurityContext.AllowPrivilegeEscalation, "a process that cannot gain privilege cannot leave its own")
+	assert.Equal(t, corev1.SeccompProfileTypeRuntimeDefault, dns.SecurityContext.SeccompProfile.Type)
 
 	container := BuildGatewayStatefulSet("my-instance", testOwner, false, "", testConfig, configMapOwnerRef(testOwnerCM), nil, nil, gatewayChoices{})
 	assert.Len(t, container.Spec.Template.Spec.Containers, 1)
@@ -174,8 +176,9 @@ func TestAnExistingGatewayServiceGainsThePortsInPlace(t *testing.T) {
 	old.Spec.ClusterIP = "172.30.9.9"
 	client := fake.NewSimpleClientset(old)
 
+	r := NewAgentReconciler(client, nil, newFakeMetadata(client, nil), testConfig)
 	desired := BuildGatewayService("my-instance", testConfig, configMapOwnerRef(testOwnerCM))
-	live, err := ensureGatewayService(context.Background(), client, desired, "agent", "my-instance", false)
+	live, err := r.reconcileGatewayService(context.Background(), desired, "")
 	require.NoError(t, err)
 	assert.Equal(t, "172.30.9.9", live.Spec.ClusterIP)
 	assert.Len(t, live.Spec.Ports, 5)
@@ -186,11 +189,10 @@ func TestAnExistingGatewayServiceGainsThePortsInPlace(t *testing.T) {
 	assert.True(t, sameServicePorts(stored.Spec.Ports, desired.Spec.Ports))
 
 	client.ClearActions()
-	_, err = ensureGatewayService(context.Background(), client, desired, "agent", "my-instance", false)
+	_, err = r.reconcileGatewayService(context.Background(), desired, "")
 	require.NoError(t, err)
-	for _, a := range client.Actions() {
-		assert.NotEqual(t, "update", a.GetVerb(), "a Service already carrying the ports must not be rewritten")
-	}
+	assert.Equal(t, 1, countActions(client.Actions(), "get", "services"), "unchanged gateway Service reconcile makes one live GET")
+	assert.Zero(t, countActions(client.Actions(), "update", ""), "a Service already carrying the ports must not be rewritten")
 }
 
 func itoa(n int32) string { return strconv.Itoa(int(n)) }

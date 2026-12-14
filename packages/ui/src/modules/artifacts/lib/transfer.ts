@@ -1,3 +1,5 @@
+import { downloadBlob } from "@/lib/download-blob";
+
 import { getAccessToken } from "../../../auth.js";
 import { getErrorMessage } from "../../../lib/errors.js";
 import { formatBytes } from "../../../lib/format-size.js";
@@ -107,9 +109,7 @@ export async function downloadArtifact(
     const filename =
       filenameFromDisposition(response.headers.get("Content-Disposition")) ??
       "artifact";
-    const url = URL.createObjectURL(blob);
-    saveAs(url, filename);
-    setTimeout(() => URL.revokeObjectURL(url), 0);
+    downloadBlob(blob, filename);
   } catch (err) {
     emitToast({ kind: "error", message: getErrorMessage(err) });
   }

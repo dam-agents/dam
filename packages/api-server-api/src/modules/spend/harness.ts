@@ -11,8 +11,6 @@ export const harnessCallCostsInputSchema = z.object({
     .max(HARNESS_CALL_COSTS_MAX),
 });
 
-export type HarnessCallCostsInput = z.infer<typeof harnessCallCostsInputSchema>;
-
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the measured cost of an agent's own model calls,
  * by the call id the Model Router stamped, so a harness can show what its

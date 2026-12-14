@@ -109,8 +109,12 @@ vi.mock("../../modules/spend/components/all-agents-provider-limit.js", () => ({
 vi.mock("../../modules/agents/api/queries.js", () => ({
   useAgent: () => null,
 }));
-vi.mock("../../modules/agents/hooks/use-root-driver.js", () => ({
-  useRootDriver: () => null,
+vi.mock("../../modules/agents/hooks/use-sub-agents.js", () => ({
+  useSubAgents: () => [],
+  useParentAgent: () => null,
+}));
+vi.mock("../../modules/agents/api/mutations.js", () => ({
+  useChangeAgentConnections: () => ({ mutate: vi.fn() }),
 }));
 vi.mock("../../modules/sessions/hooks/use-provider-usage.js", () => ({
   useProviderUsage: () => () => ({

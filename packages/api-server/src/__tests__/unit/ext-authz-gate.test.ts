@@ -1,6 +1,6 @@
-import { ruleSpeaksFor } from "../../modules/egress-rules/domain/rule-speaks-for.js";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
+import * as securityLogModule from "../../core/security-log.js";
 import {
   makeFakeApprovalsBus as makeFakeBus,
   makeFakeApprovalsRepo as makeFakeRepo,
@@ -13,6 +13,17 @@ import {
   EventType,
   type ApprovalResolved,
 } from "../../events.js";
+
+const unlinkedReach = { reachOf: async () => "unlinked" as const };
+
+function withTurnKinds<T extends object>(attendance: T) {
+  return {
+    channelTurnKinds: async () => [],
+    hasAddressedTurn: async () => false,
+    hasReleasedTurn: async () => false,
+    ...attendance,
+  };
+}
 
 const noSpend = {
   checkCall: async () => ({ verdict: "allow" as const, rule: anyRule }),
@@ -53,10 +64,10 @@ describe("ext-authz gate", () => {
     const gate = createExtAuthzGate({
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
       repo: repo.repo,
       bus: bus.bus,
-      attendance: attended,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
       identityResolver,
       ruleMatcher: { match: async () => ({ verdict: "allow", rule: anyRule }) },
       providerScopes: noProviderScopes,
@@ -80,204 +91,173 @@ describe("ext-authz gate", () => {
     expect(bus.publishes).toHaveLength(0);
   });
 
-  // TEST_SCENARIO: a child launched with open egress is decided by its own rules alone: a host they allow passes, and a host they do not list is denied with no prompt, since the user chose not to see that child's traffic.
-  it("denies an open child's unlisted host without holding", async () => {
-    const repo = makeFakeRepo();
-    const bus = makeFakeBus();
-    const gate = createExtAuthzGate({
-      toolAccess: noToolAccessLimit,
-      toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
-      repo: repo.repo,
-      bus: bus.bus,
-      attendance: attended,
-      identityResolver: {
-        resolve: async () => ({
-          ownerSub: "user-1",
-          agentId: "agent-child",
-          own: { mode: "open" as const, parentAgentId: "agent-driver" },
-        }),
-      },
-      ruleMatcher: {
-        match: async (_agentId: string, host: string) =>
-          host === "allowed.example.com"
-            ? {
-                verdict: "allow" as const,
-                rule: { host, method: "*", pathPattern: "*" },
-              }
-            : null,
-      },
-      providerScopes: noProviderScopes,
-      holdSeconds: 30,
-      spend: noSpend,
-      questions: noQuestions,
-      platformAllowedAuthorities: [],
-    });
-    const request = (host: string) =>
-      gate.gateRequest({
-        agentId: "agent-child",
-        host,
-        port: 443,
-        tls: true,
-        method: "GET",
-        path: "/",
-      });
-    expect(await request("allowed.example.com")).toBe("allow");
-    expect(await request("other.example.com")).toBe("deny");
-    expect(repo.rows).toHaveLength(0);
-    expect(bus.publishes).toHaveLength(0);
-  });
-
-  // TEST_SCENARIO: an open child's driver asked for a rule that waits for the owner. A request that rule would allow is held on that request, not refused: it passes when the owner allows the rule, and is refused with the reason in the answer when the owner declines it. The gate files no request of its own, and a host the driver never asked for is still denied at once.
-  it("holds an open child's request that a waiting rule would allow", async () => {
-    const repo = makeFakeRepo();
-    const bus = makeFakeBus();
-    const waiting = (id: string, host: string) =>
-      repo.setInitial({
-        id,
-        type: "egress_proposal",
-        agentId: "agent-child",
-        ownerSub: "user-1",
-        sessionId: null,
-        payload: {
-          kind: "egress_proposal",
-          host,
-          method: "GET",
-          path: "/api/*",
-          reason: "",
-          forAgentId: "agent-driver",
-          widerThanDriver: true,
+  // TEST_SCENARIO: a request's query can carry a signed link's signature or a token the caller put there, so no audit log line of any decision carries a query value: every line keeps the path and the names of its parameters, while the rules still match the whole path and the approval still shows it.
+  it("records the path and query parameter names, never a value", async () => {
+    const log = vi.spyOn(securityLogModule, "securityLog");
+    const path = "/v1/x?X-Amz-Signature=s3cr3t&sig=a%20b";
+    const asked: string[] = [];
+    const gateWith = (
+      over: Partial<Parameters<typeof createExtAuthzGate>[0]> = {},
+    ) =>
+      createExtAuthzGate({
+        toolAccess: noToolAccessLimit,
+        toolCallLabels: noToolCallLabels,
+        repo: makeFakeRepo().repo,
+        bus: makeFakeBus().bus,
+        cardReach: unlinkedReach,
+        attendance: withTurnKinds(attended),
+        identityResolver,
+        ruleMatcher: {
+          match: async (_id, host, _port, _tls, _method, requested) => {
+            asked.push(requested);
+            return host === "h"
+              ? { verdict: "deny" as const, rule: anyRule }
+              : null;
+          },
         },
-        createdAt: new Date(),
-        expiresAt: new Date(Date.now() + 1_800_000),
-        resolvedAt: null,
-        verdict: null,
-        decidedBy: null,
-        status: "pending",
-        deliveredAt: null,
+        providerScopes: noProviderScopes,
+        holdSeconds: 30,
+        spend: noSpend,
+        questions: noQuestions,
+        platformAllowedAuthorities: [],
+        ...over,
       });
-    waiting("ask-1", "allowed-later.example.com");
-    waiting("ask-2", "declined-later.example.com");
-    repo.repo.listPendingChildEgressRequests = async (childId) =>
-      repo.rows.filter((r) => r.agentId === childId && r.status === "pending");
-    const gate = createExtAuthzGate({
-      toolAccess: noToolAccessLimit,
-      toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
-      repo: repo.repo,
-      bus: bus.bus,
-      attendance: attended,
-      identityResolver: {
-        resolve: async () => ({
-          ownerSub: "user-1",
-          agentId: "agent-child",
-          own: { mode: "open" as const, parentAgentId: "agent-driver" },
-        }),
-      },
-      ruleMatcher: { match: async () => null },
-      providerScopes: noProviderScopes,
-      holdSeconds: 30,
-      spend: noSpend,
-      questions: noQuestions,
-      platformAllowedAuthorities: [],
-    });
-    const request = (host: string, path: string) =>
-      gate.gateRequest({
-        agentId: "agent-child",
-        host,
-        port: 443,
-        tls: true,
-        method: "GET",
-        path,
-      });
-
-    expect(await request("allowed-later.example.com", "/other")).toBe("deny");
-    expect(await request("never-asked.example.com", "/api/x")).toBe("deny");
-
-    const allowed = request("allowed-later.example.com", "/api/x");
-    const declined = request("declined-later.example.com", "/api/x");
-    await flushMicrotasks();
-    repo.resolve("ask-1", "allow");
-    bus.fire("approval:ask-1", "");
-    repo.resolve("ask-2", "deny");
-    bus.fire("approval:ask-2", "");
-
-    expect(await allowed).toBe("allow");
-    expect(await declined).toMatchObject({
-      verdict: "refuse",
-      response: { status: 403, body: expect.stringContaining("declined") },
-    });
-    expect(repo.inserts).toBe(0);
-    expect(repo.expirePendingCalls).toHaveLength(0);
-  });
-
-  // TEST_SCENARIO: a child launched with scoped egress holds a host its copied rules do not list as its own approval, so approving widens the child's rules alone, and the approval names the parent whose page shows it; whether anyone attends is the parent's, since the child has no session.
-  it("holds a scoped child's unlisted host as its own, shown on the parent", async () => {
-    const repo = makeFakeRepo();
-    const bus = makeFakeBus();
-    const attendanceAsked: string[] = [];
-    const gate = createExtAuthzGate({
-      toolAccess: noToolAccessLimit,
-      toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
-      repo: repo.repo,
-      bus: bus.bus,
-      attendance: {
-        hasOpenChannelTurn: async (agentId: string) => {
-          attendanceAsked.push(agentId);
-          return false;
-        },
-        hasInteractiveSession: async () => false,
-      },
-      identityResolver: {
-        resolve: async () => ({
-          ownerSub: "user-1",
-          agentId: "agent-child",
-          own: { mode: "scoped" as const, parentAgentId: "agent-driver" },
-        }),
-      },
-      ruleMatcher: noMatchRules,
-      providerScopes: noProviderScopes,
-      holdSeconds: 30,
-      spend: noSpend,
-      questions: noQuestions,
-      platformAllowedAuthorities: [],
-    });
-    void gate.gateRequest({
-      agentId: "agent-child",
-      host: "new.example.com",
+    const request = {
+      agentId: "inst-1",
+      host: "h",
       port: 443,
       tls: true,
       method: "GET",
-      path: "/",
+      path,
+    };
+    const held = makeFakeRepo();
+    const heldBus = makeFakeBus();
+
+    expect(await gateWith().gateRequest(request)).toMatchObject({
+      verdict: "refuse",
+      basis: "rule",
+    });
+    expect(
+      await gateWith({ platformAllowedAuthorities: ["h:443"] }).gateRequest(
+        request,
+      ),
+    ).toBe("allow");
+    void gateWith({ repo: held.repo, bus: heldBus.bus }).gateRequest({
+      ...request,
+      host: "unlisted",
     });
     await flushMicrotasks();
-    expect(repo.rows).toHaveLength(1);
-    expect(repo.rows[0]).toMatchObject({
-      agentId: "agent-child",
-      payload: { host: "new.example.com", forAgentId: "agent-driver" },
-    });
-    expect(attendanceAsked).toEqual(["agent-driver"]);
+    expect(
+      await gateWith().gateRequest({ ...request, path: "/v1/x" }),
+    ).toMatchObject({ verdict: "refuse", basis: "rule" });
+
+    expect(asked).toEqual([path, path, "/v1/x"]);
+    const lines = JSON.stringify(log.mock.calls);
+    expect(lines).not.toContain("s3cr3t");
+    expect(lines).not.toContain("a%20b");
+    const details = log.mock.calls.map(
+      ([, , fields]) =>
+        fields.detail as {
+          path?: string;
+          queryParameters?: readonly string[];
+        },
+    );
+    expect(details).toHaveLength(4);
+    for (const detail of details) expect(detail.path).toBe("/v1/x");
+    expect(details.filter((d) => d.queryParameters === undefined)).toHaveLength(
+      1,
+    );
+    for (const detail of details) {
+      if (detail.queryParameters === undefined) continue;
+      expect(detail.queryParameters).toEqual(["X-Amz-Signature", "sig"]);
+    }
+
+    expect(held.rows[0].payload).toMatchObject({ kind: "ext_authz", path });
+    expect(heldBus.publishes[0].payload).toContain(path);
+    log.mockRestore();
   });
 
-  // TEST_SCENARIO: an Environment's request falls under its Owning Agent: the Owning Agent's rule decides it, and a host with no rule files one approval as the Owning Agent's, naming the Environment it came from, so the verdict becomes the Owning Agent's rule.
-  it("decides an Environment's request by its Owning Agent's rules and files its approval as theirs", async () => {
+  // TEST_SCENARIO: the lines that refuse a request before its rules answer narrow the path the same way: an unresolved identity, a dot segment and an unattended channel turn each keep the path and the names of its parameters only.
+  it("narrows the path of every refusal it logs", async () => {
+    const log = vi.spyOn(securityLogModule, "securityLog");
+    const path = "/v1/x?sig=s3cr3t";
+    const gateWith = (
+      over: Partial<Parameters<typeof createExtAuthzGate>[0]> = {},
+      requestPath = path,
+    ) => {
+      const gate = createExtAuthzGate({
+        toolAccess: noToolAccessLimit,
+        toolCallLabels: noToolCallLabels,
+        repo: makeFakeRepo().repo,
+        bus: makeFakeBus().bus,
+        cardReach: unlinkedReach,
+        attendance: withTurnKinds(attended),
+        identityResolver,
+        ruleMatcher: noMatchRules,
+        providerScopes: noProviderScopes,
+        holdSeconds: 30,
+        spend: noSpend,
+        questions: noQuestions,
+        platformAllowedAuthorities: [],
+        ...over,
+      });
+      return gate.gateRequest({
+        agentId: "inst-1",
+        host: "h",
+        port: 443,
+        tls: true,
+        method: "GET",
+        path: requestPath,
+      });
+    };
+
+    expect(await gateWith({}, "/v1/../x?sig=s3cr3t")).toBe("deny");
+    expect(
+      await gateWith({ identityResolver: { resolve: async () => null } }),
+    ).toBe("deny");
+    expect(
+      await gateWith({
+        attendance: withTurnKinds({
+          hasOpenChannelTurn: async () => true,
+          hasInteractiveSession: async () => false,
+        }),
+      }),
+    ).toBe("deny");
+
+    const details = log.mock.calls.map(
+      ([, , fields]) =>
+        fields.detail as {
+          path?: string;
+          queryParameters?: readonly string[];
+        },
+    );
+    expect(details.length).toBeGreaterThanOrEqual(3);
+    expect(JSON.stringify(log.mock.calls)).not.toContain("s3cr3t");
+    for (const detail of details) {
+      expect(detail.path).not.toContain("?");
+      expect(detail.queryParameters).toEqual(["sig"]);
+    }
+    log.mockRestore();
+  });
+
+  // TEST_SCENARIO: an Environment's request falls under the Environment itself: its own rule decides it, and a host with no rule files one approval under the Environment's own agent id, naming the Environment by its name, so the verdict becomes the Environment's rule and never its parent's.
+  it("decides an Environment's request by its own rules and files its approval as its own", async () => {
     const repo = makeFakeRepo();
     const bus = makeFakeBus();
     const asked: string[] = [];
     const gate = createExtAuthzGate({
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
       repo: repo.repo,
       bus: bus.bus,
-      attendance: attended,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
       identityResolver: {
         resolve: async (agentId: string) =>
           agentId === "agent-env"
             ? {
                 ownerSub: "user-1",
-                agentId: "agent-owning",
+                agentId: "agent-env",
                 environment: "pr-42",
               }
             : null,
@@ -313,16 +293,19 @@ describe("ext-authz gate", () => {
     void request("new.example.com");
     await flushMicrotasks();
 
-    expect(asked.every((id) => id === "agent-owning")).toBe(true);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((id) => id === "agent-env")).toBe(true);
     expect(repo.rows).toHaveLength(1);
     expect(repo.rows[0]).toMatchObject({
-      agentId: "agent-owning",
+      agentId: "agent-env",
       payload: {
         host: "new.example.com",
-        viaAgentId: "agent-env",
         viaEnvironment: "pr-42",
       },
     });
+    expect(
+      (repo.rows[0]!.payload as { viaAgentId?: string }).viaAgentId,
+    ).toBeUndefined();
   });
 
   it("denies when identity can't be resolved", async () => {
@@ -331,10 +314,10 @@ describe("ext-authz gate", () => {
     const gate = createExtAuthzGate({
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
       repo: repo.repo,
       bus: bus.bus,
-      attendance: attended,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
       identityResolver,
       ruleMatcher: noMatchRules,
       providerScopes: noProviderScopes,
@@ -357,16 +340,115 @@ describe("ext-authz gate", () => {
     expect(repo.inserts).toBe(0);
   });
 
+  // TEST_SCENARIO: a sub-agent's model call is refused at a spend limit. The spend check found the payer, the sub-agent's parent, and the gate asks the owner its questions for that payer; the call itself names no payer.
+  it("asks a refused call's spend questions for the payer the check found", async () => {
+    const asked: { agentId: string; ownerSub: string }[] = [];
+    const checked: Record<string, unknown>[] = [];
+    const gate = createExtAuthzGate({
+      toolAccess: noToolAccessLimit,
+      toolCallLabels: noToolCallLabels,
+      repo: makeFakeRepo().repo,
+      bus: makeFakeBus().bus,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
+      identityResolver,
+      ruleMatcher: noMatchRules,
+      providerScopes: noProviderScopes,
+      holdSeconds: 30,
+      spend: {
+        checkCall: async (call) => {
+          checked.push({ ...call });
+          return {
+            verdict: "refuse",
+            payer: "builder",
+            reason: "limit",
+            response: { status: 429, headers: {}, body: "" },
+            questions: [],
+          };
+        },
+      },
+      questions: {
+        ask: async ({ agentId, ownerSub }) => {
+          asked.push({ agentId, ownerSub });
+        },
+      },
+      platformAllowedAuthorities: [],
+    });
+
+    const verdict = await gate.gateRequest({
+      agentId: "tester",
+      host: "llm.example.com",
+      port: 443,
+      tls: true,
+      method: "POST",
+      path: "/v1/messages",
+      spendCall: {
+        callId: "call-1",
+        connectionId: "conn-1",
+        providers: ["anthropic"],
+        sessionId: null,
+        dialect: "anthropic-messages",
+      },
+    });
+
+    expect(verdict).toMatchObject({ verdict: "refuse", basis: "spend" });
+    expect(checked).toEqual([
+      expect.not.objectContaining({ payer: expect.anything() }),
+    ]);
+    expect(asked).toEqual([{ agentId: "builder", ownerSub: "user-1" }]);
+  });
+
+  // TEST_SCENARIO: the spend check cannot say who pays, because the store of parents is down. The gate does not decide the call: the check's failure is the gate's, which the gateway's check server answers with a denial.
+  it("fails with the spend check when the check cannot find the payer", async () => {
+    const gate = createExtAuthzGate({
+      toolAccess: noToolAccessLimit,
+      toolCallLabels: noToolCallLabels,
+      repo: makeFakeRepo().repo,
+      bus: makeFakeBus().bus,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
+      identityResolver,
+      ruleMatcher: { match: async () => ({ verdict: "allow", rule: anyRule }) },
+      providerScopes: noProviderScopes,
+      holdSeconds: 30,
+      spend: {
+        checkCall: async () => {
+          throw new Error("parents unreadable");
+        },
+      },
+      questions: noQuestions,
+      platformAllowedAuthorities: [],
+    });
+
+    await expect(
+      gate.gateRequest({
+        agentId: "tester",
+        host: "api.x",
+        port: 443,
+        tls: true,
+        method: "POST",
+        path: "/v1/messages",
+        spendCall: {
+          callId: "call-1",
+          connectionId: "conn-1",
+          providers: ["anthropic"],
+          sessionId: null,
+          dialect: "anthropic-messages",
+        },
+      }),
+    ).rejects.toThrow("parents unreadable");
+  });
+
   it("inserts a pending row, publishes the synth frame, and waits for verdict via bus", async () => {
     const repo = makeFakeRepo();
     const bus = makeFakeBus();
     const gate = createExtAuthzGate({
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
       repo: repo.repo,
       bus: bus.bus,
-      attendance: attended,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
       identityResolver,
       ruleMatcher: noMatchRules,
       providerScopes: noProviderScopes,
@@ -403,10 +485,10 @@ describe("ext-authz gate", () => {
     const gate = createExtAuthzGate({
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
       repo: repo.repo,
       bus: bus.bus,
-      attendance: attended,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
       identityResolver,
       ruleMatcher: noMatchRules,
       providerScopes: noProviderScopes,
@@ -444,10 +526,10 @@ describe("ext-authz gate", () => {
       const gate = createExtAuthzGate({
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
-        waitingRuleSpeaksFor: ruleSpeaksFor,
         repo: repo.repo,
         bus: makeFakeBus().bus,
-        attendance: attended,
+        cardReach: unlinkedReach,
+        attendance: withTurnKinds(attended),
         identityResolver,
         ruleMatcher: noMatchRules,
         providerScopes: noProviderScopes,
@@ -479,10 +561,10 @@ describe("ext-authz gate", () => {
     const gate = createExtAuthzGate({
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
       repo: repo.repo,
       bus: bus.bus,
-      attendance: attended,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
       identityResolver,
       ruleMatcher: noMatchRules,
       providerScopes: noProviderScopes,
@@ -525,6 +607,116 @@ describe("ext-authz gate", () => {
     expect(await retry).toBe("allow");
   });
 
+  // TEST_SCENARIO: two identical requests wait on one network approval, and the owner allows one. The answer releases the request that used it up, and the other is refused with a body that says why, so one press sends one request and no more.
+  it("sends only the request that an allow once released", async () => {
+    const repo = makeFakeRepo();
+    const bus = makeFakeBus();
+    const gate = createExtAuthzGate({
+      toolAccess: noToolAccessLimit,
+      toolCallLabels: noToolCallLabels,
+      repo: repo.repo,
+      bus: bus.bus,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
+      identityResolver,
+      ruleMatcher: noMatchRules,
+      providerScopes: noProviderScopes,
+      holdSeconds: 30,
+      spend: noSpend,
+      questions: noQuestions,
+      platformAllowedAuthorities: [],
+    });
+    const request = {
+      agentId: "inst-1",
+      host: "h",
+      port: 443,
+      tls: true,
+      method: "GET",
+      path: "/p",
+    };
+
+    const first = gate.gateRequest(request);
+    await flushMicrotasks();
+    const second = gate.gateRequest(request);
+    await flushMicrotasks();
+    expect(repo.inserts).toBe(1);
+
+    const id = repo.rows[0].id;
+    repo.resolve(id, "allow_once");
+    bus.fire(`approval:${id}`, "");
+
+    const decisions = await Promise.all([first, second]);
+    expect(decisions.filter((decision) => decision === "allow")).toHaveLength(
+      1,
+    );
+    const refused = decisions.find((decision) => decision !== "allow");
+    expect(refused).toMatchObject({
+      verdict: "refuse",
+      basis: "allow-once-taken",
+      response: { status: 403 },
+    });
+    const body = typeof refused === "object" ? refused.response.body : "";
+    expect(body).toContain("the owner allowed one request to h");
+    expect(body).toContain("another request was already made with that answer");
+  });
+
+  // TEST_SCENARIO: two identical requests with a query wait on one allow once, and the audit lines of a request that is sent, one refused for losing the answer and one refused for an answer that cannot be spent keep the path and the parameter names, never a value.
+  it.each(["taken", "unreadable"])(
+    "logs the requests of an allow once without their query values (%s)",
+    async (outcome) => {
+      const log = vi.spyOn(securityLogModule, "securityLog");
+      const repo = makeFakeRepo();
+      const bus = makeFakeBus();
+      const gate = createExtAuthzGate({
+        toolAccess: noToolAccessLimit,
+        toolCallLabels: noToolCallLabels,
+        repo: repo.repo,
+        bus: bus.bus,
+        cardReach: unlinkedReach,
+        attendance: withTurnKinds(attended),
+        identityResolver,
+        ruleMatcher: noMatchRules,
+        providerScopes: noProviderScopes,
+        holdSeconds: 30,
+        spend: noSpend,
+        questions: noQuestions,
+        platformAllowedAuthorities: [],
+      });
+      const request = {
+        agentId: "inst-1",
+        host: "h",
+        port: 443,
+        tls: true,
+        method: "GET",
+        path: "/p?sig=s3cr3t",
+      };
+      const first = gate.gateRequest(request);
+      await flushMicrotasks();
+      const second = gate.gateRequest(request);
+      await flushMicrotasks();
+      if (outcome === "unreadable")
+        repo.repo.consumeAllowOnce = async () => {
+          throw new Error("write failed");
+        };
+      const id = repo.rows[0].id;
+      repo.resolve(id, "allow_once");
+      bus.fire(`approval:${id}`, "");
+      await Promise.all([first, second]);
+
+      expect(JSON.stringify(log.mock.calls)).not.toContain("s3cr3t");
+      const decided = log.mock.calls
+        .filter(([, event, fields]) => {
+          const f = fields as { correlationId?: string };
+          return event === "egress.decision" && f.correlationId === id;
+        })
+        .map(([, , fields]) => fields.detail);
+      expect(decided).toHaveLength(2);
+      for (const detail of decided)
+        expect(detail).toMatchObject({ path: "/p", queryParameters: ["sig"] });
+      log.mockRestore();
+    },
+  );
+
   it("raises the prompt of a hold opened before the current session attached (#4327)", async () => {
     const repo = makeFakeRepo();
     const bus = makeFakeBus();
@@ -546,10 +738,10 @@ describe("ext-authz gate", () => {
     const gate = createExtAuthzGate({
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
       repo: repo.repo,
       bus: bus.bus,
-      attendance: attended,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
       identityResolver,
       ruleMatcher: noMatchRules,
       providerScopes: noProviderScopes,
@@ -590,10 +782,10 @@ describe("ext-authz gate", () => {
     const gate = createExtAuthzGate({
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
       repo: repo.repo,
       bus: bus.bus,
-      attendance: attended,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
       identityResolver,
       ruleMatcher: { match: ruleMatch },
       providerScopes: noProviderScopes,
@@ -626,10 +818,10 @@ describe("ext-authz gate", () => {
     const gate = createExtAuthzGate({
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
       repo: repo.repo,
       bus: bus.bus,
-      attendance: attended,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
       identityResolver,
       ruleMatcher: noMatchRules,
       providerScopes: noProviderScopes,
@@ -662,10 +854,10 @@ describe("ext-authz gate", () => {
     const gate = createExtAuthzGate({
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
       repo: repo.repo,
       bus: bus.bus,
-      attendance: attended,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
       identityResolver,
       ruleMatcher: { match: ruleMatch },
       providerScopes: noProviderScopes,
@@ -716,10 +908,10 @@ describe("ext-authz gate", () => {
     const gate = createExtAuthzGate({
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
       repo: repo.repo,
       bus: makeFakeBus().bus,
-      attendance: attended,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
       identityResolver,
       ruleMatcher: { match: ruleMatch },
       providerScopes: noProviderScopes,
@@ -760,10 +952,10 @@ describe("ext-authz gate", () => {
     const gate = createExtAuthzGate({
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
       repo: repo.repo,
       bus: bus.bus,
-      attendance: attended,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
       identityResolver,
       ruleMatcher: { match: ruleMatch },
       providerScopes: noProviderScopes,
@@ -800,10 +992,10 @@ describe("ext-authz gate", () => {
     const gate = createExtAuthzGate({
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
-      waitingRuleSpeaksFor: ruleSpeaksFor,
       repo: repo.repo,
       bus: bus.bus,
-      attendance: attended,
+      cardReach: unlinkedReach,
+      attendance: withTurnKinds(attended),
       identityResolver,
       ruleMatcher: noMatchRules,
       providerScopes: noProviderScopes,
@@ -858,10 +1050,10 @@ describe("ext-authz gate", () => {
       createExtAuthzGate({
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
-        waitingRuleSpeaksFor: ruleSpeaksFor,
         repo: repo.repo,
         bus: makeFakeBus().bus,
-        attendance: attended,
+        cardReach: unlinkedReach,
+        attendance: withTurnKinds(attended),
         identityResolver,
         ruleMatcher: { match: ruleMatch },
         providerScopes: { covers },
@@ -960,10 +1152,10 @@ describe("ext-authz gate", () => {
       const gate = createExtAuthzGate({
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
-        waitingRuleSpeaksFor: ruleSpeaksFor,
         repo: repo.repo,
         bus: bus.bus,
-        attendance: unattended,
+        cardReach: unlinkedReach,
+        attendance: withTurnKinds(unattended),
         identityResolver,
         ruleMatcher: noMatchRules,
         providerScopes: noProviderScopes,
@@ -994,10 +1186,10 @@ describe("ext-authz gate", () => {
       const gate = createExtAuthzGate({
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
-        waitingRuleSpeaksFor: ruleSpeaksFor,
         repo: repo.repo,
         bus: bus.bus,
-        attendance: unattended,
+        cardReach: unlinkedReach,
+        attendance: withTurnKinds(unattended),
         identityResolver,
         ruleMatcher: noMatchRules,
         providerScopes: noProviderScopes,
@@ -1025,10 +1217,10 @@ describe("ext-authz gate", () => {
       const gate = createExtAuthzGate({
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
-        waitingRuleSpeaksFor: ruleSpeaksFor,
         repo: repo.repo,
         bus: bus.bus,
-        attendance: unattended,
+        cardReach: unlinkedReach,
+        attendance: withTurnKinds(unattended),
         identityResolver,
         ruleMatcher: noMatchRules,
         providerScopes: noProviderScopes,
@@ -1059,13 +1251,13 @@ describe("ext-authz gate", () => {
       const gate = createExtAuthzGate({
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
-        waitingRuleSpeaksFor: ruleSpeaksFor,
         repo: repo.repo,
         bus: bus.bus,
-        attendance: {
+        cardReach: unlinkedReach,
+        attendance: withTurnKinds({
           hasOpenChannelTurn: async () => true,
           hasInteractiveSession: async () => true,
-        },
+        }),
         identityResolver,
         ruleMatcher: noMatchRules,
         providerScopes: noProviderScopes,
@@ -1101,13 +1293,13 @@ describe("ext-authz gate", () => {
       const gate = createExtAuthzGate({
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
-        waitingRuleSpeaksFor: ruleSpeaksFor,
         repo: repo.repo,
         bus: bus.bus,
-        attendance: {
+        cardReach: unlinkedReach,
+        attendance: withTurnKinds({
           hasOpenChannelTurn,
           hasInteractiveSession: async () => false,
-        },
+        }),
         identityResolver,
         ruleMatcher: {
           match: async () => ({ verdict: "allow", rule: anyRule }),

@@ -76,15 +76,7 @@ export function scopeCovers(
 }
 
 function pathMatches(pattern: string, path: string): boolean {
-  const like = pattern.replaceAll("*", "%");
-  let source = "";
-  for (let i = 0; i < like.length; i++) {
-    const ch = like[i]!;
-    if (ch === "\\" && i + 1 < like.length) source += escapeRegExp(like[++i]!);
-    else if (ch === "%") source += ".*";
-    else if (ch === "_") source += ".";
-    else source += escapeRegExp(ch);
-  }
+  const source = pattern.split("*").map(escapeRegExp).join(".*");
   return new RegExp(`^${source}$`, "s").test(path);
 }
 

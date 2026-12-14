@@ -14,7 +14,6 @@ import { ApiKeysList } from "../../api-keys/components/api-keys-list.js";
 import { ConnectionsView } from "../../connections/views/connections-view.js";
 import { FeaturesTab } from "../../features/components/features-tab.js";
 import { InternalFeaturesTab } from "../../features/components/internal-features-tab.js";
-import { UsageView } from "../../metrics/views/usage-view.js";
 import { OperatorView } from "../../operator/views/operator-view.js";
 import { routeToPath } from "../../platform/lib/routes.js";
 import { NewAgentDefaultPicker } from "../../profiles/components/new-agent-default-picker.js";
@@ -23,6 +22,7 @@ import { ProviderSection } from "../../providers/components/provider-section.js"
 import { OwnerSchedulesView } from "../../schedules/views/owner-schedules-view.js";
 import { ThinkingSetting } from "../../sessions/components/thinking-setting.js";
 import { SlackWorkspacesView } from "../../slack/views/slack-workspaces-view.js";
+import { UsageView } from "../../spend/views/usage-view.js";
 import { UsageAnalyticsView } from "../../usage/views/usage-analytics-view.js";
 import { AboutTab } from "../components/about-tab.js";
 import { ToolActivitySetting } from "../components/tool-activity-setting.js";

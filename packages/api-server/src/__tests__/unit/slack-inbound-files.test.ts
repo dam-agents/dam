@@ -1,21 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { AgentsService } from "api-server-api";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
 
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { configureLogger } from "../../core/logger.js";
-import { AcpSessionLoadError, type AcpClient } from "../../core/acp-client.js";
-import type { DomainEvent } from "../../events.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
-import {
-  createSlackWorker,
-  type SlackOAuthPending,
-} from "../../modules/channels/infrastructure/slack.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
+import { AcpSessionLoadError } from "../../core/acp-client.js";
 import { recordingWorkspaceFiles } from "../helpers/workspace-files.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
+import { slackWorkerHarness } from "../helpers/slack-worker.js";
 
-const OWNER = "kc|owner-1";
 const USER = "U-SENDER";
 const CHANNEL = "C-CHAN";
 const FILE_URL = "https://files.slack.com/files-pri/T1-F1/spec.pdf";
@@ -34,89 +24,40 @@ function harness(opts?: {
   failResume?: boolean;
   gateFirstPrompt?: boolean;
 }) {
-  const gw = createFakeSlackGateway();
-  const events: DomainEvent[] = [];
   const prompts: Array<string | ContentBlock[]> = [];
   let releaseFirstPrompt: (() => void) | undefined;
   const workspace = recordingWorkspaceFiles(
     opts?.failStagingWith ? { failWith: opts.failStagingWith } : undefined,
   );
-  const acp: AcpClient = {
-    steer: async () => "unsupported" as const,
-    listSessions: async () =>
-      opts?.resumableThreadKey
-        ? [
-            {
-              sessionId: "s-1",
-              platform: { threadTs: opts.resumableThreadKey },
-            } as never,
-          ]
-        : [],
-    sendPrompt: async (prompt, sendOpts) => {
-      if (opts?.failResume && "resumeSessionId" in sendOpts) {
-        throw new AcpSessionLoadError("resume failed");
-      }
-      if (opts?.gateFirstPrompt && prompts.length === 0) {
-        prompts.push(prompt);
-        await new Promise<void>((r) => {
-          releaseFirstPrompt = r;
-        });
-        return "the answer";
-      }
-      prompts.push(prompt);
-      return "the answer";
-    },
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  };
-  const agents = {
-    ensureReady: async () => {},
-    isAllowedUser: async () => false,
-  } as unknown as AgentsService;
-
-  const worker = createSlackWorker({
-    makeAcpClient: () => acp,
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: { resolve: async () => null } as never,
-    oauthConfig: {
-      keycloakExternalUrl: "http://kc",
-      keycloakUrl: "http://kc",
-      keycloakRealm: "platform",
-      keycloakClientId: "c",
-      callbackUrl: "http://ui/api/slack/oauth/callback",
-    } as never,
-    pendingOAuthFlows: createMemoryTtlStore<SlackOAuthPending>(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () => [
-        {
-          instanceName: "agent-1",
-          owner: OWNER,
-          ambient: true,
-          isDefault: true,
-        },
-      ],
-    } as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
-    },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
+  const { gw, worker } = slackWorkerHarness({
+    ambient: true,
+    agentNames: {},
     workspaceFiles: workspace.factory,
-    listWorkspaces: async () => [],
-    emit: (e) => events.push(e),
+    sessions: opts?.resumableThreadKey
+      ? [
+          {
+            sessionId: "s-1",
+            platform: { threadTs: opts.resumableThreadKey },
+          } as never,
+        ]
+      : [],
+    makeAcp: (base) => ({
+      ...base,
+      sendPrompt: async (prompt, sendOpts) => {
+        if (opts?.failResume && "resumeSessionId" in sendOpts) {
+          throw new AcpSessionLoadError("resume failed");
+        }
+        if (opts?.gateFirstPrompt && prompts.length === 0) {
+          prompts.push(prompt);
+          await new Promise<void>((r) => {
+            releaseFirstPrompt = r;
+          });
+          return "the answer";
+        }
+        prompts.push(prompt);
+        return "the answer";
+      },
+    }),
   });
 
   const attach = (over?: {

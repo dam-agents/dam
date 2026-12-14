@@ -4,6 +4,7 @@ package vmrunner
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -83,6 +84,23 @@ func TestAnUnreachableRunnerIsDescribedWithoutItsAddress(t *testing.T) {
 	assert.Contains(t, err.Error(), "could not be reached")
 	assert.False(t, strings.Contains(err.Error(), strings.TrimPrefix(addr, "http://")), "the dialled address leaked: %s", err)
 	assert.NotNil(t, errors.Unwrap(unreachable))
+}
+
+// TEST_SCENARIO: a runner that answers an ensure with a status it never sends, and no length that says how much is missing, has not refused the machine: it stopped answering. The call reads as an unreachable runner, so a hand-off underway is not stalled as though the release refused the ensure.
+func TestAnAnswerWithNoStatusIsUnreachable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := NewClient(srv.URL, "t", "")
+	require.NoError(t, err)
+
+	_, err = c.Ensure(context.Background(), "m1", MachineSpec{Running: true})
+
+	require.Error(t, err)
+	var unreachable *UnreachableError
+	require.ErrorAs(t, err, &unreachable)
+	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 }
 
 // TEST_SCENARIO: a proxy in front of the runner answers with an error page far larger than any message. The client reads only the start of it, so the page is neither held in memory whole nor carried into the error.

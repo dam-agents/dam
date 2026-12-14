@@ -73,7 +73,6 @@ export interface PaletteActions {
   denyAll: (approvals: readonly ApprovalView[]) => void;
   setChecklistOpen: (open: boolean) => void;
   newSession: (agentId: string) => void;
-  newTerminal: (agentId: string) => void;
   openSession: (session: IndexedSession) => void;
   configure: (agentId: string, section: SandboxSection) => void;
   toggleBrowser: (agentId: string, open: boolean) => void;

@@ -1,5 +1,7 @@
 import { initTRPC, TRPCError } from "@trpc/server";
 import type { ApiContext } from "./context.js";
+import type { ProcedureAccess } from "./access-procedures.js";
+import { accountableUser } from "./modules/access/principals.js";
 import { hasOversizedArray, OVERSIZED_ARRAY_MESSAGE } from "./input-bounds.js";
 import { storageFullSchema } from "./modules/budgets/schemas.js";
 import type { BudgetStorageFull } from "./modules/budgets/types.js";
@@ -67,25 +69,28 @@ const REDACTED_MESSAGES: Partial<Record<TRPCError["code"], string>> = {
   UNSUPPORTED_MEDIA_TYPE: "unsupported content-type",
 };
 
-const tBase = initTRPC.context<ApiContext>().create({
-  errorFormatter: ({ shape, error }) => {
-    const scanFailure = extractScanFailure(error.cause);
-    const storageFull = extractStorageFull(error.cause);
-    return {
-      ...shape,
-      message: REDACTED_MESSAGES[error.code] ?? shape.message,
-      data: {
-        ...shape.data,
-        stack: undefined,
-        ...(scanFailure ? { scanFailure } : {}),
-        ...(storageFull ? { storageFull } : {}),
-        ...(isTermsStaleCause(error.cause)
-          ? { termsStale: true as const }
-          : {}),
-      },
-    };
-  },
-});
+const tBase = initTRPC
+  .context<ApiContext>()
+  .meta<ProcedureAccess>()
+  .create({
+    errorFormatter: ({ shape, error }) => {
+      const scanFailure = extractScanFailure(error.cause);
+      const storageFull = extractStorageFull(error.cause);
+      return {
+        ...shape,
+        message: REDACTED_MESSAGES[error.code] ?? shape.message,
+        data: {
+          ...shape.data,
+          stack: undefined,
+          ...(scanFailure ? { scanFailure } : {}),
+          ...(storageFull ? { storageFull } : {}),
+          ...(isTermsStaleCause(error.cause)
+            ? { termsStale: true as const }
+            : {}),
+        },
+      };
+    },
+  });
 
 const termsProven = new WeakSet<ApiContext>();
 
@@ -118,7 +123,7 @@ export const rejectOversizedArrays = guards.middleware(
 const requireTermsAccepted = tBase.middleware(async ({ ctx, path, next }) => {
   if (PRE_TERMS_PROCEDURES.has(path)) return next();
   if (!termsProven.has(ctx)) {
-    if (!(await ctx.terms.isAccepted(ctx.user.sub))) {
+    if (!(await ctx.terms.isAccepted(accountableUser(ctx.caller.principal)))) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "terms not accepted",

@@ -1,8 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
+import { TRPCError } from "@trpc/server";
 import type { Skill } from "api-server-api";
 import type { AgentsRepository } from "../../modules/agents/infrastructure/agents-repository.js";
 import type { AgentRuntimeSkillsClient } from "../../modules/skills/infrastructure/agent-runtime-client.js";
-import { PublicArchiveNotFoundError } from "../../modules/skills/infrastructure/public-archive-scanner.js";
+import {
+  PublicArchiveLinkError,
+  PublicArchiveNotFoundError,
+} from "../../modules/skills/infrastructure/public-archive-scanner.js";
 import type { SkillsRepository } from "../../modules/skills/infrastructure/skills-repository.js";
 import {
   createSkillsService,
@@ -73,5 +77,28 @@ describe("skills list scan scope", () => {
       owner: OWNER,
       agentId: AGENT_ID,
     });
+  });
+});
+
+describe("a public scan the archive scanner refuses", () => {
+  // TEST_SCENARIO: the source's SKILL.md is a link, so the archive scan refuses it; the owner reads that a link must become a regular file, not that the repository may work on a retry.
+  it("reports a linked source as its own scan failure", async () => {
+    const { service } = serviceWithScanSpy(async () => {
+      throw new PublicArchiveLinkError(
+        "SKILL.md is a symbolic link: skills/linked",
+      );
+    });
+
+    const err = await service
+      .list(SOURCE_ID, AGENT_ID)
+      .catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(TRPCError);
+    expect((err as TRPCError).code).toBe("BAD_REQUEST");
+    expect(
+      (err as TRPCError).cause as {
+        scanFailure?: { code?: string };
+      },
+    ).toMatchObject({ scanFailure: { code: "source_has_links" } });
   });
 });

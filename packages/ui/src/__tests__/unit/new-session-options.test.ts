@@ -1,6 +1,6 @@
-// TEST_OVERVIEW: An empty chat offers ways to start a session elsewhere, as launcher cards. Each way shows only to a person who holds the Agent Permission it needs, so an Agent Editor of a Shared Agent is offered no terminal, local editor or messenger.
-import { AGENT_PERMISSIONS, type AgentPermission } from "api-server-api";
-import { createElement, type ReactElement } from "react";
+// TEST_OVERVIEW: An empty chat offers ways to start a session elsewhere, as launcher cards. Each way shows only to a person who holds the permission it needs, so an Agent Editor of a Shared Agent is offered the CLI chat, as any chat, but no messenger.
+import { type Permission, ROLES } from "api-server-api";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 
@@ -21,13 +21,10 @@ vi.mock(
   "../../modules/links/api/queries.js",
   () => import("./support/fake-links.js"),
 );
-vi.mock("../../modules/sessions/components/terminal-harness-menu.js", () => ({
-  TerminalHarnessMenu: ({ children }: { children: ReactElement }) => children,
-}));
 
-const OWNER = { role: "owner", editors: [], permissions: AGENT_PERMISSIONS };
-const EDITOR_PERMISSIONS: AgentPermission[] = AGENT_PERMISSIONS.filter(
-  (p) => p !== "terminal" && p !== "channels",
+const OWNER = { role: "owner", editors: [], permissions: [...ROLES.owner] };
+const EDITOR_PERMISSIONS: Permission[] = ROLES.owner.filter(
+  (p) => p !== "terminal:manage" && p !== "channels:manage",
 );
 const EDITOR = {
   role: "editor",
@@ -38,34 +35,30 @@ const EDITOR = {
 
 function render(access: object = OWNER) {
   const agent = { id: "a1", name: "scout", access } as unknown as AgentView;
-  return renderToStaticMarkup(
-    createElement(NewSessionOptions, {
-      agent,
-      onNewTerminal: () => {},
-    }),
-  );
+  return renderToStaticMarkup(createElement(NewSessionOptions, { agent }));
 }
 
-// TEST_SCENARIO: the launcher cards offer the web terminal, the local terminal and editor, and the messengers.
+// TEST_SCENARIO: the launcher cards offer the CLI and the messengers.
 it("keeps the launcher cards", () => {
   const html = render();
   expect(html).toContain('data-testid="new-session-launcher"');
   expect(html).not.toContain("aria-expanded");
 });
 
-// TEST_SCENARIO: an editor's empty chat in the current layout offers no cards at all: every card needs the terminal or the channels permission, which only the owner holds.
-it("offers an editor no launcher cards", () => {
+// TEST_SCENARIO: `dam chat` is a chat like the web chat, so an editor who may chat is offered the CLI card; binding a messenger needs the channels permission, which only the owner holds.
+it("offers an editor the CLI card and no messenger", () => {
   const html = render(EDITOR);
-  expect(html).toBe("");
+  expect(html).toContain("Chat with the agent from your own terminal");
+  expect(html).not.toContain("Slack");
 });
 
-// TEST_SCENARIO: a person who may open terminals but not bind channels gets the terminal cards and no Slack card.
-it("keeps the terminal cards without the channels permission", () => {
+// TEST_SCENARIO: a person who may chat but may not bind channels gets the CLI card and no Slack card.
+it("keeps the CLI card without the channels permission", () => {
   const html = render({
     ...OWNER,
-    permissions: AGENT_PERMISSIONS.filter((p) => p !== "channels"),
+    permissions: ROLES.owner.filter((p) => p !== "channels:manage"),
   });
-  expect(html).toContain("Web terminal");
-  expect(html).toContain("VS Code and Zed");
+  expect(html).toContain("Chat with the agent from your own terminal");
+  expect(html).not.toContain("Web terminal");
   expect(html).not.toContain("Slack");
 });

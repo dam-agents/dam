@@ -1,7 +1,9 @@
 // UNIT_BOUNDARY_DESCRIPTION: how the mount talks to the platform: one GET for the grant list and one POST per file operation, both outbound HTTP through the machine's gateway, under the Agent's own path and with no credential of its own. It is a client of plain HTTP rather than HTTPS on purpose — the gateway is reached by an IP literal, so nothing here resolves a name, and a static binary that called getaddrinfo would resolve it against the image's resolver rather than the platform's. The proxy is set from the launch environment instead of being read by the library, for the same reason.
 use std::time::{Duration, Instant};
 
-use super::wire::{Answer, Failure, Grant, GrantList, Refusal, Request};
+use fuser::Errno;
+
+use super::wire::{named_errno, status_errno, Answer, Grant, GrantList, Refusal, Request};
 
 // UNIT_BOUNDARY_DESCRIPTION: how long one operation may wait on the platform, retries included. The api-server drops an operation that waited 30 s for a worker, so an answer that has not come by then cannot come, and the mount answers EIO instead of holding the Agent's command open.
 pub const OP_TIMEOUT: Duration = Duration::from_secs(35);
@@ -88,11 +90,11 @@ impl Client {
         satellite: &str,
         request: &Request,
         read_only: bool,
-    ) -> Result<Answer, Failure> {
+    ) -> Result<Answer, Errno> {
         let url = self.op_url(agent, satellite);
-        let body = serde_json::to_vec(request).map_err(|_| Failure::Io)?;
+        let body = serde_json::to_vec(request).map_err(|_| Errno::EIO)?;
         let deadline = Instant::now() + OP_TIMEOUT;
-        let mut last = Failure::Io;
+        let mut last = Errno::EIO;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             if left < RETRY_PAUSE {
@@ -100,11 +102,11 @@ impl Client {
             }
             match self.attempt(&url, &body, left.min(OP_TIMEOUT)) {
                 Ok(answer) => return Ok(answer),
-                Err((failure, again)) => {
+                Err((errno, again)) => {
                     if !read_only || !again {
-                        return Err(failure);
+                        return Err(errno);
                     }
-                    last = failure;
+                    last = errno;
                     std::thread::sleep(RETRY_PAUSE);
                 }
             }
@@ -112,7 +114,7 @@ impl Client {
     }
 
     // UNIT_BOUNDARY_DESCRIPTION: one attempt, and whether it is worth another: an answer the api-server gave, or the failure it named in its body — which it does whatever the status, so 403 EACCES and 503 EHOSTDOWN are read rather than inferred. Only a refusal with no errno in it, and a request that never arrived, could be the work of something in front of the route — a proxy, an ingress, a replica of a rolling deploy — so those are what a read-only operation is sent again for; a body that names EHOSTDOWN is the platform's answer and is returned at once, which is what keeps a machine that just went quiet saying so without a deadline's wait.
-    fn attempt(&self, url: &str, body: &[u8], wait: Duration) -> Result<Answer, (Failure, bool)> {
+    fn attempt(&self, url: &str, body: &[u8], wait: Duration) -> Result<Answer, (Errno, bool)> {
         let sent = self
             .http
             .post(url)
@@ -122,18 +124,18 @@ impl Client {
             .send();
         let response = match sent {
             Ok(response) => response,
-            Err(_) => return Err((Failure::Io, true)),
+            Err(_) => return Err((Errno::EIO, true)),
         };
         let status = response.status().as_u16();
         let text = response.text().unwrap_or_default();
         if status == 200 {
-            return serde_json::from_str(&text).map_err(|_| (Failure::Io, false));
+            return Answer::decode(&text).map_err(|errno| (errno, false));
         }
         match serde_json::from_str::<Refusal>(&text) {
             Ok(refusal) if refusal.errno.is_some() => {
-                Err((Failure::named(refusal.errno.as_deref()), false))
+                Err((named_errno(refusal.errno.as_deref()), false))
             }
-            _ => Err((Failure::status(status), status == 502 || status == 503)),
+            _ => Err((status_errno(status), status == 502 || status == 503)),
         }
     }
 

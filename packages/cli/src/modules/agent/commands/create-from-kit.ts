@@ -1,21 +1,20 @@
 import { isAvatarCharacter } from "api-server-api/avatar/svg";
-import {
-  starterKitApplyInputSchema,
-  type StarterKitView,
-} from "api-server-api";
+import { starterKitApplyInputSchema } from "api-server-api";
 import {
   checkKitFlagsOrExit,
-  kitErrorDescription,
   kitGrantsOrExit,
-  kitRefOf,
-  remainingSteps,
-  renderSteps,
+} from "../../kit/commands/kit-flags.js";
+import {
+  kitErrorDescription,
+  refusable,
   resolveKitOrExit,
-  type KitService,
-} from "../../kit/index.js";
+} from "../../kit/commands/resolve-kit.js";
+import { remainingSteps } from "../../kit/domain/kit-plan.js";
+import { renderSteps } from "../../kit/domain/render-steps.js";
 import { parseOrExit } from "../../shared/parse-or-exit.js";
 import { printable } from "../../shared/printable.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import {
   defaultProviderLine,
@@ -24,7 +23,6 @@ import {
 } from "../domain/agent-view.js";
 import type { AgentService } from "../services/agent-service.js";
 import { fetchOrFallback } from "../services/fetch-or-fallback.js";
-import type { AvatarUploader } from "../infrastructure/avatar-upload-client.js";
 import { avatarFromFlagsOrExit, type AvatarOpts } from "./avatar-flags.js";
 import { waitForRunningOrExit } from "./wait-or-exit.js";
 import {
@@ -46,9 +44,8 @@ export interface KitCreateOpts extends AvatarOpts {
 }
 
 export interface KitCreateDeps {
+  buildTrpc: (host: string) => TrpcClient;
   createAgentService: (host: string) => AgentService;
-  createKitService: (host: string) => KitService;
-  createAvatarUploader: (host: string) => AvatarUploader;
 }
 
 /**
@@ -67,15 +64,15 @@ export async function runCreateFromKit(
   deps: KitCreateDeps,
 ): Promise<never> {
   const { host } = ctx;
-  const kits = deps.createKitService(host);
-  const { kit, catalogKits } = await resolveKitOrExit(kits, opts.kit, host);
+  const trpc = deps.buildTrpc(host);
+  const { kit, ref: kitRef } = await resolveKitOrExit(trpc, opts.kit, host);
   checkKitFlagsOrExit(
     kit,
     opts,
     "so the agent is created from the kit you checked",
   );
   const { owned, templates, connectionIds } = await kitGrantsOrExit(
-    kits,
+    trpc,
     kit,
     opts.connection,
     host,
@@ -83,15 +80,13 @@ export async function runCreateFromKit(
 
   const agents = deps.createAgentService(host);
   const avatar =
-    (await avatarFromFlagsOrExit(opts, {
-      agentService: agents,
-      uploader: deps.createAvatarUploader(host),
-      host,
-    })) ?? (await kitAvatar(kit, agents));
+    (await avatarFromFlagsOrExit(opts, { agentService: agents, host })) ??
+    (isAvatarCharacter(kit.avatar) ? kit.avatar : undefined);
   const input = await parseOrExit(starterKitApplyInputSchema, {
     catalog: kit.catalog,
     kitId: kit.id,
     ...(kit.link && { link: { url: kit.link.url, commit: kit.version } }),
+    ...(kit.reviewedDigest && { reviewedDigest: kit.reviewedDigest }),
     name,
     ...(avatar && { avatar }),
     ...(opts.template !== undefined && { templateId: opts.template }),
@@ -100,7 +95,7 @@ export async function runCreateFromKit(
     skipSchedules: opts.skipSchedule,
   });
 
-  const created = await kits.create(input);
+  const created = await refusable(() => trpc.starterKits.create.mutate(input));
   exitOnServiceError(created, host, (error, h) => {
     const described = kitErrorDescription(error, h);
     return {
@@ -147,7 +142,6 @@ export async function runCreateFromKit(
     owned ?? [],
     templates,
   );
-  const kitRef = kitRefOf(kit, catalogKits);
   const audience = audienceOf(finalAgent, []);
   if (granted === null && audience.conversations.length > 0)
     process.stderr.write(
@@ -186,14 +180,4 @@ export async function runCreateFromKit(
     );
   process.stdout.write(renderSteps(steps));
   return process.exit(EXIT_SUCCESS);
-}
-
-async function kitAvatar(
-  kit: Pick<StarterKitView, "avatar">,
-  agents: AgentService,
-): Promise<string | undefined> {
-  if (kit.avatar === undefined || isAvatarCharacter(kit.avatar))
-    return kit.avatar;
-  const custom = await agents.customAvatarsEnabled();
-  return custom.ok && custom.value ? kit.avatar : undefined;
 }

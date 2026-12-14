@@ -3,6 +3,7 @@ import { formatError } from "../../../core/format-error.js";
 import { getLogger } from "../../../core/logger.js";
 import type { SpendWorkStopped } from "../../../events.js";
 import {
+  agentOf,
   countsAllAgents,
   stopMessage,
   type StopNotice,
@@ -43,8 +44,15 @@ export function createSpendAlertsService(deps: {
       const key = stopKeyOf(event);
       if (await deps.told.told(key)) return;
       if (!(await ownerUnaware(event))) return;
-      const agent = await deps.agentName(event.payer);
-      if (agent === null && !countsAllAgents(event.level)) return;
+      const about = [event.level, ...event.near.map((near) => near.level)];
+      const agents = new Map<string, string | null>();
+      for (const agentId of new Set(
+        about.map((level) => agentOf(level, event.payer)),
+      )) {
+        agents.set(agentId, await deps.agentName(agentId));
+      }
+      const stopped = agents.get(agentOf(event.level, event.payer)) ?? null;
+      if (stopped === null && !countsAllAgents(event.level)) return;
       const reset = resetOf(event.day);
       if (!(await deps.told.claim(key, reset, deps.now()))) return;
       const connections = await deps
@@ -61,7 +69,7 @@ export function createSpendAlertsService(deps: {
         stopMessage(
           event,
           {
-            agent: agent ?? "An agent",
+            agent: (agentId) => agents.get(agentId) ?? "An agent",
             connection: (id) => connections.get(id) ?? "provider",
           },
           reset,

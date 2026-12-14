@@ -44,57 +44,12 @@ Docs do not introduce new domain terms; code does, and docs follow.
 
 ## Architecture Documentation Guidelines
 
-Architecture pages are the **authoritative, self-contained description of the current system** — both what it looks like and enough of the *why* to work in it.
-That "why" is **operational** — the couplings and invariants you need to work in the system — not **decision history** (why an alternative was weighed and rejected), which lives in the ADR log.
-They must stand alone: a reader never needs an ADR to understand a page, and pages never link to ADRs.
-Make drift the harder path, not the default.
+Architecture pages describe the current system: what each subsystem is, why it exists, how it works and what it promises.
+The code, its tests and the ADRs hold the detail.
+How to write a page — its shape, its length, its words and its pictures — is the [architecture style guide](architecture-style-guide.md).
 
-### Structure
-
-- One page per subsystem under [`docs/architecture/`](../architecture/), indexed from [`docs/architecture.md`](../architecture.md).
-- Adding a new subsystem means adding a new page and linking it from the landing page.
-- No shared template.
-  Free-form per page, under a per-page cap on its letters and digits — whitespace, punctuation and Markdown syntax do not count (enforced by `mise run check` and a write-time hook).
-  The cap is a forcing function, not a style rule: going over means the page dropped to the level of the code, or grew to cover more than one subsystem.
-  Reconcile by raising the level and cutting volatile detail, or by splitting the subsystem and reconsidering its boundaries — not by rewording to fit.
-  Do not offload description into an ADR to relieve size: the log holds decisions authored when they were made, not documentation spillover.
-- Cross-page concept ownership: one page owns each concept in depth; others one-liner + cross-link.
-
-### Mandatory headers
-
-Each subsystem page starts with one header directly under the title:
-
-- `Last verified: YYYY-MM-DD` — bumped whenever you edit the page.
-  A date older than the last subsystem refactor is a smell.
-
-### Content policy
-
-**Durable content only.** Architecture pages outlive refactors; volatile facts rot.
-Write at the level of architecture — roles, decisions, couplings, and contracts — in the project's [ubiquitous language](#vocabulary), not at the level of the code.
-If a sentence would break when someone renames a field, reorders a function's arguments, or adds an optional property, it is pitched too low — raise it until it describes the *meaning*, not the *shape*.
-
-- **Include**: component roles, who-talks-to-whom, protocols *and what their messages mean*, persistence substrates, resource-model invariants, framework-level tech, security layers, trust boundaries.
-- **Omit**: exact package names, file paths, Helm template tree, implementation phase markers, library-level choices below framework level, and **code-level shape** — type signatures, field names, function arguments, enum members.
-  Name the concept in domain vocabulary, not the symbol in the code.
-- **Describe protocols semantically.** A protocol belongs on the page; its literal type signature does not.
-  Say what is exchanged and what each outcome *means* — e.g. "`applyState` returns either *applied* (with any per-driver failures) or *stale*" — then link out to the contract package as the field-level source of truth.
-  Do not transcribe the type; a reader who needs exact fields follows the link, and the page never drifts when those fields change.
-- **Link out** for volatile content rather than restating it (repo paths like [`packages/`](../../packages/), [`helm/templates/`](../../helm/templates/)).
-
-Shared vocabulary is what makes this safe: because [code names concepts in the same ubiquitous language the docs use](#vocabulary), speaking abstractly is not vaguer than the code — it is the same concept, named once, at the level that survives.
-
-### Diagrams
-
-- Mermaid only — renders on GitHub, reviewable as text in PR diffs.
-- One system-context diagram on the landing page.
-- Subsystem pages include a diagram only if it adds clarity: sequence diagrams for flows, component diagrams for topology.
-- Box labels use code names (`api-server`, `agent-runtime`, `envoy`, …).
-
-### Links
-
-- Repo-relative, pointing to main (no SHA pins).
-- Never link to ADRs.
-
-### Drift rule
-
-When your work changes the behavior or responsibility of a subsystem, update its page in the same PR.
+- One page per subsystem under [`docs/architecture/`](../architecture/), linked from [`docs/architecture.md`](../architecture.md).
+  A new subsystem gets a new page and a line on the landing page.
+- One page owns each concept; other pages say it in a line and link there.
+- A page stands alone: a reader never needs an ADR to understand it, and no page links to one.
+- **Drift rule:** a change to what a subsystem does or owns updates its page in the same pull request.

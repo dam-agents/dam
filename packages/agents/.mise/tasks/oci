@@ -1,6 +1,6 @@
 #!/usr/bin/env -S usage bash
 #MISE description="Build agent images as dist/oci/<agent>.tar, or reuse them from the registry while their source is unchanged"
-#MISE dir="{{vars.repo_root}}"
+#MISE dir="{{env.PLATFORM_REPO_ROOT}}"
 #USAGE flag "--build" help="Never reuse an image from the registry"
 #USAGE flag "--no-tar" help="Linux only: keep an image as its OCI layout"
 #USAGE flag "--lock" help="Refresh packages/agents/base/image.lock and image-locks/; builds nothing"
@@ -55,20 +55,21 @@ reused() {
   .mise/tasks/image/pull "${d#REUSE }" "$(tar_of "$1")" "platform-$1:latest"
 }
 
-# A workload's own tools too big for CI's tools cache: k-search's venv is
-# gigabytes, so --warm leaves it out and its build installs it afresh.
-uncached=" k-search "
-
-state="${XDG_CACHE_HOME:-$HOME/.cache}/platform-agent-oci"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+state="$cache/platform-agent-oci"
 work="$state/build"
 stage="$work/stage"
 runtime="$work/runtime"
-oci_out="${AGENT_OCI_OUT:-$state/out}"
+# A build's layouts are the checkout's own, keyed by its path as lima-build.sh
+# keys the VM's copy of it: a --no-tar caller reads them after the build released
+# its lock, and off Linux the host tars them out after the VM's build ended.
+outkey="$(printf '%s' "$root" | cksum | cut -d' ' -f1)"
+oci_out="${AGENT_OCI_OUT:-$state/out/$outkey}"
+vm_out="platform-agent-oci/$outkey"
 
 build_runtime() {
   pnpm install --frozen-lockfile
   pnpm --filter agent-runtime exec tsup
-  pnpm --filter driver-sdk exec tsup
   rm -rf "$runtime"
   npm_config_inject_workspace_packages=true \
     pnpm --filter agent-runtime deploy --frozen-lockfile --prod --node-linker=hoisted "$runtime"
@@ -177,7 +178,7 @@ lock_mise() (
 warm_mise() (
   build_apt_base
   (stage_default && install_tools)
-  all=($(for a in $(all_images); do case "$uncached" in *" $a "*) ;; *) echo "$a" ;; esac; done))
+  all=($(all_images))
   stage_project "${all[@]}"
   cd "$stage"
   envs="${all[*]}"
@@ -237,7 +238,7 @@ build_default() (
   install_tools
   b="$stage/build"
   install -d "$b"/{app,home/agent,etc/logrotate.d,opt/ms-playwright,usr/local/bin} \
-    "$b"/usr/local/lib/platform-python "$b"/usr/local/lib/docker/cli-plugins
+    "$b"/usr/local/lib/docker/cli-plugins
   for a in $bare_harnesses; do
     h="$(sed -n 's/^PLATFORM_HARNESS = "\(.*\)"$/\1/p' "$agents/$a/image.toml")"
     r="$stage/$a/rootfs"
@@ -250,13 +251,12 @@ build_default() (
   cp -a "$stage/etc/." "$b/etc/"
   cp -a "$runtime/package.json" "$runtime/node_modules" "$b/app/"
   cp -a packages/agent-runtime/dist/js "$b/app/dist"
-  install -m 644 packages/driver-sdk/dist/js/driver-sdk.mjs "$b/usr/local/lib/driver-sdk.mjs"
+  install -m 644 packages/agent-runtime/src/core/settings-file-lock.mts "$b/usr/local/lib/settings-file-lock.mts"
   # The dam CLI this image carries, as one file the /usr/local/bin/dam wrapper
   # runs. The image ships no install command for it: an agent gets the server
   # URL and a placeholder token from the Connection that grants this install.
   pnpm --filter @dam-agents/cli exec tsup
   install -D -m 644 packages/cli/dist/js/bin.js "$b/usr/local/lib/dam/dam.mjs"
-  install -m 644 packages/driver-sdk-py/src/driver_sdk.py "$b/usr/local/lib/platform-python/driver_sdk.py"
   bake_source "$stage/build-source/usr/local/share/platform-source"
 
   # Not -C: mise reads .miserc.toml from the working directory only.
@@ -379,6 +379,9 @@ stage_default() {
     a="$(basename "$f" .toml)"
     [ "$a" != harness.default ] || continue
     tools_tables < "$f" > "$etc/conf.d/${a#harness.}.toml"
+    # A harness's uvx overrides, at the absolute path its uvx_args names: the
+    # installer's chroot holds /etc/mise and none of the agent dirs.
+    [ ! -f "$stage/${a#harness.}/overrides.txt" ] || install -D -m 644 "$stage/${a#harness.}/overrides.txt" "$etc/${a#harness.}/overrides.txt"
   done
   # The image's mise settings, which the installer runs under too.
   cp "$stage/mise/conf.d/settings.toml" "$etc/conf.d/settings.toml"
@@ -515,11 +518,17 @@ build_thin() (
     install -d build/opt && ln -s "$name" build/opt/venv
     layers+=("--layer=65532:0=/opt/$name=build-venv/opt/$name")
   fi
-  awk '/^\[/ { s = $0 == "[_.oci_links]" } s && /^"/ { gsub(/"/, ""); print $1, $3 }' "$f" | while read -r tool link; do
-    mkdir -p "build-links$link"
-    cp -a "$(mise -E "$envs" where "$tool")/." "build-links$link/"
-  done
-  [ ! -d build-links ] || layers+=("--layer=0:0=/=build-links")
+  # Each link gets its own layer at its target path so a link under a
+  # non-root-owned directory (e.g. /app) does not reset that parent's owner.
+  i=0
+  while read -r tool link; do
+    src="$(mise -E "$envs" where "$tool")"
+    [ -n "$src" ] || { echo "$tool has no install path" >&2; exit 1; }
+    install -d "build$link" "build-links/$i"
+    cp -a "$src/." "build-links/$i/"
+    layers+=("--layer=0:0=$link=build-links/$i")
+    i=$((i + 1))
+  done < <(awk '/^\[/ { s = $0 == "[_.oci_links]" } s && /^"/ { gsub(/"/, ""); print $1, $3 }' "$f")
   mapfile -t flags < <(pack_flags "$f")
   # Its root generation is its own segment after the default image's key, so
   # it never keeps a root the default image wrote, and a new default key is a
@@ -576,11 +585,10 @@ build_apt_base() {
   # entrypoint replaces them, and a machine's /run tmpfs hides them; an
   # update-ca-certificates hook links the path again. uid 0's
   # home is the agent's, so OpenSSH keeps root's keys and known hosts in the
-  # home on a machine, where the agent is root. The host keys
-  # openssh-server's postinst generated would be every image's. Every image
-  # already shares one machine id, so it is one that follows the package list.
-  # openrc's runlevels start empty: the services Debian enables there (ssh,
-  # cgroups, procps) are the platform's to start, or platform-init's to set up.
+  # home on a machine, where the agent is root. Every image shares one machine
+  # id, so it is one that follows the package list.
+  # openrc's runlevels start empty: the services Debian enables there (cgroups,
+  # procps) are the platform's to start, or platform-init's to set up.
   # OpenRC alone comes from forky, through base/apt's pin, for its user
   # services; the pin stays in the image so an update keeps it.
   ${sudo[@]+"${sudo[@]}"} unshare --mount --propagation private sh -euc '
@@ -596,7 +604,7 @@ build_apt_base() {
     cp "$5/openrc-forky" "$r/etc/apt/preferences.d/openrc-forky"
     chroot "$r" env SOURCE_DATE_EPOCH="$epoch" sh -euc "apt-get update -q && apt-get install -qy --no-install-recommends $packages && apt-get clean" </dev/null
     umount -R "$r/dev" "$r/proc" "$r/sys"
-    rm -rf "$r"/var/lib/apt/lists/* "$r/usr/sbin/policy-rc.d" "$r"/etc/ssh/ssh_host_* \
+    rm -rf "$r"/var/lib/apt/lists/* "$r/usr/sbin/policy-rc.d" \
       "$r"/var/log/*.log "$r"/var/log/apt/* "$r"/var/cache/ldconfig/aux-cache "$r"/var/cache/debconf/*-old
     find "$r/etc/runlevels" -mindepth 2 -delete
     for f in etc/machine-id var/lib/dbus/machine-id; do [ ! -e "$r/$f" ] || echo "$machine_id" > "$r/$f"; done
@@ -645,12 +653,25 @@ build_in_vm() {
   # mise runs the arm64 node it installs, which links libatomic. jq reads the
   # OCI manifests, and the Debian cloud images carry none.
   lima_build libatomic1 "node pnpm usage crane uv jq" \
-    sh -c 'c=$1; shift; PLATFORM_SOURCE_COMMIT="$c" AGENT_OCI_OUT="$HOME/platform-agent-oci" exec packages/agents/.mise/tasks/oci --build --no-tar "$@"' _ "$(git rev-parse HEAD)" "$@"
+    sh -c 'c=$1; o=$2; shift 2; PLATFORM_SOURCE_COMMIT="$c" AGENT_OCI_OUT="$HOME/$o" exec packages/agents/.mise/tasks/oci --build --no-tar "$@"' _ "$(git rev-parse HEAD)" "$vm_out" "$@"
 }
 layout() {
   if [ "$(uname -s)" = Linux ]; then tar -C "$oci_out/$1" -c $(ls -A "$oci_out/$1")
-  else limactl shell --workdir / "$LIMA_BUILD_VM" sh -c 'cd ~/platform-agent-oci/"$1" && tar -c $(ls -A)' _ "$1"; fi
+  else limactl shell --workdir / "$LIMA_BUILD_VM" sh -c 'cd ~/"$1"/"$2" && tar -c $(ls -A)' _ "$vm_out" "$1"; fi
 }
+
+# One oci run at a time on this host: --lock, --warm and a build all write
+# $state's stage, runtime, tool layers, apt base and layouts, so a second run
+# deleted the first's stage and shipped its image. Off Linux the VM's oci run
+# takes the lock, in the same place; --lock on macOS writes the host's stage
+# unlocked, which that host has no flock for. fd 9 is inherited, so a build's
+# processes hold the lock until the last of them exits, and the kernel drops it
+# then, a killed build's included.
+if [ "$(uname -s)" = Linux ]; then
+  mkdir -p "$cache"
+  exec 9>"$state.lock"
+  flock -n 9 || { echo "waiting for another agent image build to release $state.lock" >&2; flock 9; }
+fi
 
 if [ "$lock" = true ]; then lock_mise; exit; fi
 if [ "$warm" = true ]; then

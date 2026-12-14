@@ -16,16 +16,9 @@ import { createConnectionsService } from "../../modules/connections/services/con
 import {
   fakeMcpToolLister,
   noConnectionsParent,
+  unused,
+  ownerGrantCheck,
 } from "../helpers/connections-service.js";
-
-function unused<T extends object>(fields: Partial<T> = {}): T {
-  return new Proxy(fields, {
-    get(target, key) {
-      if (key in target) return Reflect.get(target, key);
-      throw new Error(`Unexpected dependency: ${String(key)}`);
-    },
-  }) as T;
-}
 
 const harness = (
   name: HarnessView["name"],
@@ -89,14 +82,16 @@ function makeService(
   } | null>,
 ) {
   return createConnectionsService({
+    agentHasEditors: async () => false,
+    signedIn: true,
     parentOf: noConnectionsParent,
-    damConnectionOffered: async () => true,
-    toolApprovalOffered: async () => true,
     mcpToolLister: fakeMcpToolLister(),
+    slackChannelLister: unused(),
     ...(newAgentProvider && { newAgentProvider }),
     harnesses: { default: defaultHarness, harnesses: CATALOG },
     isOwnedAgent: async () => true,
     ownerId: "owner",
+    grantCheck: ownerGrantCheck(),
     templates: createConnectionTemplateRegistry(buildCatalog()),
     repo: unused<ConnectionsRepository>({
       get: async (id) => oldestFirst.find((c) => c.id === id) ?? null,
@@ -110,6 +105,7 @@ function makeService(
     oauthEngine: unused(),
     githubAppEngine: unused(),
     s3CredentialProbe: unused(),
+    providerModelCatalog: unused(),
     providerBalance: unused(),
     credentialProbe: unused(),
     providerKeyProbe: unused(),

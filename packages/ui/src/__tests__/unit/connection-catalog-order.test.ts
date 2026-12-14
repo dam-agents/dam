@@ -1,7 +1,10 @@
 // TEST_OVERVIEW: the Add connection catalog puts the providers the user already holds a connection with first, so adding one of those to another agent is not a scroll, and keeps FAMILY_ORDER for the rest.
 import type { ConnectionTemplateView, ConnectionView } from "api-server-api";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { ConnectionIcon } from "../../modules/connections/components/connection-icon.js";
 import { groupCatalog } from "../../modules/connections/lib/catalog-providers.js";
 
 const template = (id: string, familyId: string): ConnectionTemplateView => ({
@@ -50,5 +53,32 @@ describe("groupCatalog", () => {
   // TEST_SCENARIO: without a connection anywhere, the catalog keeps the order a new user meets the providers in.
   it("keeps FAMILY_ORDER among the providers the user holds nothing on", () => {
     expect(apps([]).indexOf("github")).toBeLessThan(apps([]).indexOf("figma"));
+  });
+});
+
+describe("ConnectionIcon", () => {
+  it.each([
+    "slack",
+    "telegram",
+    "github",
+    "github-enterprise",
+    "kubernetes",
+    "spotify",
+    "youtube",
+  ])("draws %s in currentColor", (slug) => {
+    const html = renderToStaticMarkup(
+      createElement(ConnectionIcon, { iconSlug: slug, alt: "Brand" }),
+    );
+    expect(html).not.toContain("<img");
+    expect(html).toContain('fill="currentColor"');
+    expect(html).toContain('aria-label="Brand"');
+  });
+
+  it("hides a decorative mark", () => {
+    const html = renderToStaticMarkup(
+      createElement(ConnectionIcon, { iconSlug: "slack", alt: "" }),
+    );
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).not.toContain("aria-label");
   });
 });

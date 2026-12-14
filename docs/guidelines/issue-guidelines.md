@@ -76,9 +76,10 @@ Keep it short, and make it say what is wanted.
 
 ## Acceptance criteria
 
-An issue does not need acceptance criteria, and the templates below do not ask for them.
-When the requester supplies them, add a `## Done when` section with one `### AC-<k>` block per criterion, in the format of [acceptance-criteria.md](acceptance-criteria.md).
-A tester — a person or the QA agent — checks each one through the web UI, Slack or GitHub without reading the code, so write only what a user can see.
+An issue carries no spec: no acceptance criteria, Rules or Examples, and the templates below do not ask for them.
+It states the problem and the goal, so a person or an agent can file it fast.
+The developer who picks it up writes the spec in a pull request, in grilling with the person who asked ([acceptance-criteria.md](acceptance-criteria.md)).
+A task and a research task keep a plain **Done when** that names the end state.
 
 ## Attribution
 

@@ -19,7 +19,7 @@ const TIMEOUT_MS = 5000;
 const authConfigSchema = z.object({
   issuer: z.string().min(1),
   clientId: z.string().min(1),
-  cliClientId: z.string().min(1).optional(),
+  cliClientId: z.string().min(1),
 });
 
 export function createAuthConfigProbe(): AuthConfigProbe {
@@ -63,15 +63,6 @@ export function createAuthConfigProbe(): AuthConfigProbe {
           kind: "auth-config-probe",
           code: "malformed-response",
           message: zodIssuesMessage(parsed.error),
-        });
-      }
-
-      if (parsed.data.cliClientId === undefined) {
-        return err({
-          kind: "auth-config-probe",
-          code: "missing-cli-client-id",
-          message:
-            "server's /api/auth/config did not advertise cliClientId — the server is older than the CLI auth feature",
         });
       }
 

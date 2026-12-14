@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that the Bob preload opens tools outside the work directory per approval posture in what Bob reads of its settings file, keeps the posture out of what Bob writes while keeping Bob's own changes, and is loaded by the terminal too"
 //MISE sources=["bob/rootfs/usr/local/lib/bob-outside-workspace.mjs", "bob/rootfs/usr/local/lib/bob-settings-file.mjs", "bob/rootfs/usr/local/lib/bob-preload-lib.mjs", "bob/rootfs/usr/local/bin/harness-terminal", "bob/rootfs/app/bob-settings.mjs", ".mise/tasks/test/bob-outside-workspace"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

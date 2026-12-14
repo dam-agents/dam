@@ -1,6 +1,8 @@
 import { isCancel, text } from "@clack/prompts";
 import { Command } from "commander";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { printServiceError } from "../../shared/trpc/print.js";
+import { mapPublishError } from "../domain/errors.js";
 import {
   EXIT_AGENT_NOT_REACHABLE,
   EXIT_INVALID_INPUT,
@@ -64,7 +66,7 @@ export function buildPublishCommand(deps: SkillCommandDeps): Command {
         }
         const name = opts.name;
 
-        const { host, agentId, svc, source } = await resolveSkillTarget(
+        const { host, agentId, trpc, source } = await resolveSkillTarget(
           deps,
           ref,
           opts.source,
@@ -80,13 +82,17 @@ export function buildPublishCommand(deps: SkillCommandDeps): Command {
 
         const { title, body } = await resolveTitleBody(name, opts, json);
 
-        const res = await svc.publish({
-          agentId,
-          sourceId: source.id,
-          name,
-          title,
-          body,
-        });
+        const res = await trpcCall(
+          () =>
+            trpc.skills.publish.mutate({
+              agentId,
+              sourceId: source.id,
+              name,
+              title,
+              body,
+            }),
+          mapPublishError,
+        );
         if (!res.ok) {
           const e = res.error;
           switch (e.kind) {

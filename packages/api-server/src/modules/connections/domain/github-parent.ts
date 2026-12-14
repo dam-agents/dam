@@ -1,9 +1,4 @@
-import type {
-  Connection,
-  ConnectionAuthConfig,
-  GitHubUserTokenScope,
-  SecretRef,
-} from "api-server-api";
+import type { Connection, ConnectionAuthConfig } from "api-server-api";
 import type { GitHubAppScope } from "./github-app-scope.js";
 import { supportsGitHubUserTokenScope } from "./github-user-token-scope.js";
 
@@ -22,9 +17,51 @@ export function splitsIntoParent(
   );
 }
 
-export function isGrantable(conn: Pick<Connection, "isParent">): boolean {
-  return conn.isParent !== true;
+/* UNIT_BOUNDARY_DESCRIPTION: whether an Agent may hold a Connection itself. A GitHub sign-in or App installation may be held: its grant carries the Agent's scope and names a token made for it, never the parent's own credential. */
+export function isGrantable(
+  conn: Pick<Connection, "isParent"> & { auth: { kind: string } },
+): boolean {
+  return conn.isParent !== true || isGitHubParent(conn);
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: a GitHub parent: a sign-in or an App installation, whose grants each name a token for their scope. */
+export function isGitHubParent(
+  conn: Pick<Connection, "isParent"> & { auth: { kind: string } },
+): boolean {
+  return isGitHubSignIn(conn) || isGitHubInstallation(conn);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a GitHub App installation: the parent that holds the App's key, which every grant's installation token and every connection made from it come from. */
+export function isGitHubInstallation(
+  conn: Pick<Connection, "isParent"> & { auth: { kind: string } },
+): boolean {
+  return conn.isParent === true && conn.auth.kind === "github-app";
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a GitHub sign-in: the parent an OAuth sign-in through a GitHub App makes, whose user token every grant's token and every connection made from it come from. */
+export function isGitHubSignIn(
+  conn: Pick<Connection, "isParent"> & { auth: { kind: string } },
+): boolean {
+  return conn.isParent === true && conn.auth.kind === "oauth";
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether the inputs of a new GitHub App installation name what it reaches: full access, repositories or permissions. An installation is connected whole, so such inputs only say what the Agent that asks for the installation is given. */
+export function namesInstallationReach(input: {
+  fullAccess?: boolean | undefined;
+  repositories?: string | undefined;
+  repositoryIds?: string | undefined;
+  permissions?: string | undefined;
+}): boolean {
+  return (
+    input.fullAccess === true ||
+    [input.repositories, input.repositoryIds, input.permissions].some(
+      (value) => value !== undefined && value.trim() !== "",
+    )
+  );
+}
+
+export const INSTALLATION_CONNECTED_WHOLE =
+  "A GitHub App installation is connected whole. Choose what an agent reaches when you add the installation to that agent.";
 
 export function hasAppScope(scope: GitHubAppScope): boolean {
   return (
@@ -36,34 +73,6 @@ export function hasAppScope(scope: GitHubAppScope): boolean {
 
 type OAuthAuth = Extract<ConnectionAuthConfig, { kind: "oauth" }>;
 type GitHubAppAuth = Extract<ConnectionAuthConfig, { kind: "github-app" }>;
-
-export type ChildScope =
-  | { fullAccess: true }
-  | { userTokenScope: GitHubUserTokenScope }
-  | { appScope: GitHubAppScope };
-
-export function childScopeOf(input: {
-  fullAccess?: boolean | undefined;
-  userTokenScope?: GitHubUserTokenScope | undefined;
-  appScope?: GitHubAppScope | undefined;
-}): ChildScope {
-  const narrowed =
-    input.userTokenScope !== undefined ||
-    (input.appScope !== undefined && hasAppScope(input.appScope));
-  if (input.fullAccess && narrowed) {
-    throw new Error(
-      "Choose either full access or the repositories and permissions, not both.",
-    );
-  }
-  if (input.fullAccess) return { fullAccess: true };
-  if (input.userTokenScope) return { userTokenScope: input.userTokenScope };
-  if (input.appScope && hasAppScope(input.appScope)) {
-    return { appScope: input.appScope };
-  }
-  throw new Error(
-    "Choose what this connection reaches — an account, repositories and permissions — or pick full access.",
-  );
-}
 
 export function withoutScope<A extends OAuthAuth | GitHubAppAuth>(auth: A): A {
   const next = { ...auth };
@@ -83,38 +92,4 @@ export function withoutParentScope<A extends OAuthAuth | GitHubAppAuth>(
   auth: A,
 ): A {
   return conn.isParent ? withoutScope(auth) : auth;
-}
-
-export function withScope<A extends OAuthAuth | GitHubAppAuth>(
-  auth: A,
-  scope: ChildScope,
-): A {
-  const next = withoutScope(auth);
-  if ("fullAccess" in scope) return { ...next, fullAccess: true };
-  if ("userTokenScope" in scope && next.kind === "oauth") {
-    return { ...next, githubUserTokenScope: scope.userTokenScope };
-  }
-  if ("appScope" in scope && next.kind === "github-app") {
-    return { ...next, ...scope.appScope };
-  }
-  throw new Error(`a ${next.kind} scope does not fit this connection`);
-}
-
-export function childAuthOf(
-  parent: ConnectionAuthConfig,
-  scope: ChildScope,
-  tokenRef: SecretRef,
-  connectedAt: number,
-): OAuthAuth | GitHubAppAuth {
-  if (parent.kind !== "oauth" && parent.kind !== "github-app") {
-    throw new Error(
-      `a ${parent.kind} connection has no connections made from it`,
-    );
-  }
-  const base = { ...withoutScope(parent), accessTokenRef: tokenRef };
-  delete base.expiresAt;
-  delete base.refreshFailedAt;
-  delete base.refreshBackoff;
-  if (base.kind === "oauth") delete base.refreshTokenRef;
-  return withScope({ ...base, connectedAt }, scope);
 }

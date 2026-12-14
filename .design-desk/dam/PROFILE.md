@@ -23,10 +23,14 @@ Folder names in the code are internal: `sandboxes` is an agent's settings modal,
 
 - **Home** — what changed since the user last looked: agents, usage, spend.
 - **An agent's chat** — the conversation, with the Files and Artifacts sections beside it, which start closed and open from the agent menu on the agent's name, and a composer whose + menu reaches the agent's skills, schedules and connections.
-- **An agent's settings** — its harness, model, connections, schedules, skills, login items and environments, in one modal over whatever is on screen, which every wrench and the chat's agent menu open; there is no settings page.
+- **An agent's settings** — its harness, model, connections, schedules, skills, login items and Apps, in one modal over whatever is on screen, which *Agent settings* opens from the chat's agent menu and from the Agent actions ⋮ of a sidebar row or a Home card; there is no settings page.
 - **Artifacts** — the library of published work, with sharing.
-- **Starter kits** — ready setups an agent is created from, each tile and kit modal saying who publishes the kit: the platform team or a named user.
+- **Starter kits** — ready setups an agent is created from, under a banner of the kits the install features, on two tabs, the platform team's kits and the community's, under category headings; each card shows the kit's name, its short description and the connections it needs, a community card names its author, and the kit modal says who publishes the kit: the platform team or a named user.
 - **Settings** — providers, profiles, connections, API keys, usage, appearance.
+- **The left nav tree** — an Internal Feature, off by default: the sidebar shows each agent as a group of its own sessions in place of the Agents and Sessions lists.
+- **A restricted agent**: an Internal Feature, off by default.
+  The + of the Agents section and a starter kit's page offer one, a confirmation says what it does, and the agent then carries a *Restricted* badge beside its name in the chat and in its settings, and a lock in the left nav.
+  It is a mock that enforces nothing yet.
 
 ## Design rules the code does not state
 
@@ -57,8 +61,11 @@ Build every screen inside the app's real frame.
 The imports from `packages/ui/src/app.tsx` are the map; these paths are hints that may move.
 
 - The sidebar: its width when expanded is `SIDEBAR_DEFAULT_W` in `modules/platform/lib/sidebar-layout.ts`; its destinations, in order, come from `modules/platform/hooks/use-sidebar-destinations.ts`, with the agents, then Pinned and Sessions, under them; a click on an agent narrows the sidebar to that agent (`sidebarAgent` in `modules/platform/store/sidebar.ts`).
+  The sidebar has two left navs, and the `nav-tree` Internal Feature chooses between them in `modules/platform/components/sidebar/sidebar-content.tsx` and `sidebar.tsx`.
+  Off, the default, it shows the lists above.
+  On, the tree takes their place: one group for each agent, with its pinned sessions, its recent sessions and an "N more" line; its code is `modules/nav-tree/`.
 - The page column: its padding and the maximum width of the view you change.
-- The right side: `modules/sessions/components/side-panel-bar.tsx`, and which tabs a view hides (`hiddenSidePanelTabs()` in `modules/sessions/lib/side-panel.ts`).
+- The right side: the Notifications bell (`modules/sessions/components/approvals-bell-button.tsx`) and docked panel host (`modules/sessions/components/app-side-panel.tsx`).
 - An agent's settings: `modules/sandboxes/components/agent-configuration.tsx`, which the settings modal (`components/configure-agent-modal.tsx`, mounted by `components/agent-settings-host.tsx`) shows, its sections in `components/sandbox-section-nav.tsx`, and their derived counts in `hooks/use-section-summaries.ts`.
   Read the function behind a count ("4 enabled") and make sample data agree with it.
 - The chat: `modules/sessions/views/chat-view.tsx`, whose only layout is `modules/sessions/components/classic-chat-layout.tsx`.
@@ -74,12 +81,12 @@ A flag can change more than layout: even an icon (the Artifacts destination's) c
 Never draw an icon by hand or use a letter tile for an agent.
 Render these with `<ui-component>`:
 
-| Part                       | File (under `packages/ui/src/`)                     | Export, props                                                                                                                                                               |
-| -------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An agent's avatar          | `modules/agents/components/avatar/agent-avatar.tsx` | `AgentAvatar`, `{name, size, mood}`: `awake` for every live agent, also when hibernated: the UI shows no sleep state; `disabled` (grey) only where a deleted agent is drawn |
-| The brand mark             | `components/brand-logo.tsx`                         | `BrandLogo`                                                                                                                                                                 |
-| Harness and provider marks | `components/brand-icons.tsx`                        | `ClaudeIcon`, `CodexIcon`, `PiIcon`, `BobFilledIcon`, … (harness tiles in `components/harness-icons.tsx`, provider marks in `modules/providers/components/card-icon.tsx`)   |
-| Icons                      | `@carbon/icons-react`                               | `<ui-icon name="…">` with the name the code imports                                                                                                                         |
+| Part                       | File (under `packages/ui/src/`)                     | Export, props                                                                                                                                                                                  |
+| -------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An agent's avatar          | `modules/agents/components/avatar/agent-avatar.tsx` | `AgentAvatar`, `{name, size, mood}`: `awake` for every live agent, also when hibernated: the UI shows no sleep state; `disabled` (grey) for a disabled agent, and where a deleted one is drawn |
+| The brand mark             | `components/brand-logo.tsx`                         | `BrandLogo`                                                                                                                                                                                    |
+| Harness and provider marks | `components/brand-icons.tsx`                        | `ClaudeIcon`, `CodexIcon`, `PiIcon`, `BobFilledIcon`, … (harness tiles in `components/harness-icons.tsx`, provider marks in `modules/providers/components/card-icon.tsx`)                      |
+| Icons                      | `@carbon/icons-react`                               | `<ui-icon name="…">` with the name the code imports                                                                                                                                            |
 
 For a new action with no icon yet, use the icon the app already uses for the closest action, and say so.
 Menus are portalled to the page body by the review bar; dialogs reuse `confirm-dialog.tsx`'s markup.
@@ -91,6 +98,7 @@ Menus are portalled to the page body by the review bar; dialogs reuse `confirm-d
 | Buttons, badges, cards, menus, dialogs, tabs | `components/ui/`                                                                         |
 | Page headers, list sections, empty states    | `components/ui/page-header.tsx`, `list-section.tsx`, `empty-state.tsx`, `empty-hero.tsx` |
 | The app shell and sidebar                    | `modules/platform/`                                                                      |
+| The left nav tree (Internal Feature)         | `modules/nav-tree/`                                                                      |
 | An agent's chat                              | `modules/sessions/`                                                                      |
 | An agent's settings                          | `modules/sandboxes/`                                                                     |
 | Theme tokens                                 | `App.css`                                                                                |
@@ -103,7 +111,7 @@ Menus are portalled to the page body by the review bar; dialogs reuse `confirm-d
 
 ## What a live prototype can and cannot show
 
-A live prototype is a full install of the branch in an Environment, signed in with a demo account the agent shows on the Desk.
+A live prototype is a full install of the branch in an App, signed in with a demo account the agent shows on the Desk.
 It starts empty, like a new user's DAM: no agents, no artifacts, no providers.
 It has no model provider, no Slack and no GitHub, so an agent cannot run a turn; screens, navigation, dialogs, forms and empty states can all be tried.
 The install takes many minutes the first time; a later design change rebuilds only the UI.

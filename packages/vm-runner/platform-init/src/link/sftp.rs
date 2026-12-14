@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use russh_sftp::protocol::{
-    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Status, StatusCode, Version,
+    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, Status, StatusCode,
+    Version,
 };
 
 const READ_MAX: u32 = 256 << 10;
@@ -16,12 +17,12 @@ const NAMES_PER_REPLY: usize = 128;
 
 enum Open {
     File(Arc<fs::File>),
-    Dir(Option<Vec<File>>),
+    Dir(std::vec::IntoIter<File>),
 }
 
 pub struct Files {
     home: PathBuf,
-    open: HashMap<String, Open>,
+    open: HashMap<SftpHandle, Open>,
     next: u64,
 }
 
@@ -46,14 +47,14 @@ impl Files {
         }
     }
 
-    fn keep(&mut self, open: Open) -> String {
+    fn keep(&mut self, open: Open) -> SftpHandle {
         self.next += 1;
-        let handle = self.next.to_string();
+        let handle = SftpHandle::from(self.next.to_string());
         self.open.insert(handle.clone(), open);
         handle
     }
 
-    fn file(&self, handle: &str) -> Result<Arc<fs::File>, StatusCode> {
+    fn file(&self, handle: &SftpHandle) -> Result<Arc<fs::File>, StatusCode> {
         match self.open.get(handle) {
             Some(Open::File(file)) => Ok(file.clone()),
             _ => Err(StatusCode::Failure),
@@ -185,7 +186,7 @@ impl russh_sftp::server::Handler for Files {
         Ok(Handle { id, handle })
     }
 
-    async fn close(&mut self, id: u32, handle: String) -> Result<Status, Self::Error> {
+    async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, Self::Error> {
         self.open.remove(&handle);
         Ok(ok(id))
     }
@@ -193,7 +194,7 @@ impl russh_sftp::server::Handler for Files {
     async fn read(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         len: u32,
     ) -> Result<Data, Self::Error> {
@@ -214,7 +215,7 @@ impl russh_sftp::server::Handler for Files {
     async fn write(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         offset: u64,
         data: Vec<u8>,
     ) -> Result<Status, Self::Error> {
@@ -232,7 +233,7 @@ impl russh_sftp::server::Handler for Files {
         })
     }
 
-    async fn fstat(&mut self, id: u32, handle: String) -> Result<Attrs, Self::Error> {
+    async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
         let file = self.file(&handle)?;
         let metadata = blocking(move || file.metadata()).await?;
         Ok(Attrs {
@@ -255,7 +256,7 @@ impl russh_sftp::server::Handler for Files {
     async fn fsetstat(
         &mut self,
         id: u32,
-        handle: String,
+        handle: SftpHandle,
         attrs: FileAttributes,
     ) -> Result<Status, Self::Error> {
         let file = self.file(&handle)?;
@@ -286,21 +287,22 @@ impl russh_sftp::server::Handler for Files {
     async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, Self::Error> {
         let path = self.path(&path);
         let files = blocking(move || listing(&path)).await?;
-        let handle = self.keep(Open::Dir(Some(files)));
+        let handle = self.keep(Open::Dir(files.into_iter()));
         Ok(Handle { id, handle })
     }
 
-    async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, Self::Error> {
-        let Some(Open::Dir(listing)) = self.open.get_mut(&handle) else {
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, Self::Error> {
+        let Some(Open::Dir(iter)) = self.open.get_mut(&handle) else {
             return Err(StatusCode::Failure);
         };
-        let Some(files) = listing.as_mut().filter(|files| !files.is_empty()) else {
-            *listing = None;
-            return Err(StatusCode::Eof);
-        };
-        let rest = files.split_off(files.len().min(NAMES_PER_REPLY));
-        let batch = std::mem::replace(files, rest);
-        Ok(Name { id, files: batch })
+        let files: Vec<File> = iter.by_ref().take(NAMES_PER_REPLY).collect();
+        if iter.len() == 0 {
+            *iter = Vec::new().into_iter();
+            if files.is_empty() {
+                return Err(StatusCode::Eof);
+            }
+        }
+        Ok(Name { id, files })
     }
 
     async fn remove(&mut self, id: u32, filename: String) -> Result<Status, Self::Error> {

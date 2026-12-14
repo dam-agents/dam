@@ -8,7 +8,6 @@ export interface CostReviewsRepository {
   accepted(agentId: string): Promise<boolean>;
   accept(agentId: string, at: Date): Promise<boolean>;
   dismiss(agentIds: readonly string[], at: Date): Promise<string[]>;
-  listAgentIds(): Promise<string[]>;
   deleteForAgent(agentId: string): Promise<void>;
 }
 
@@ -81,13 +80,6 @@ export function createCostReviewsRepository(db: Db): CostReviewsRepository {
           setWhere: eq(agentCostReviews.decision, DISMISSED),
         })
         .returning({ agentId: agentCostReviews.agentId });
-      return rows.map((r) => r.agentId);
-    },
-
-    async listAgentIds() {
-      const rows = await db
-        .select({ agentId: agentCostReviews.agentId })
-        .from(agentCostReviews);
       return rows.map((r) => r.agentId);
     },
 

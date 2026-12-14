@@ -14,8 +14,8 @@ import { Input } from "@/components/ui/input";
 import { SectionLabel } from "@/components/ui/section-label";
 import { Textarea } from "@/components/ui/textarea";
 
-import { uploadAvatarImage } from "../../../lib/upload-avatar-image.js";
 import type { TestimonialFields } from "../lib/draft.js";
+import { uploadTestimonialPhoto } from "../lib/upload-testimonial-photo.js";
 import { LengthCount, lengthError } from "./length-hint.js";
 import { TestimonialPhoto } from "./testimonial-photo.js";
 
@@ -23,7 +23,7 @@ type Fields = TestimonialFields;
 
 const EMPTY: Fields = { name: "", role: "", quote: "", photoId: null };
 
-// UNIT_BOUNDARY_DESCRIPTION: adds or edits one testimonial. Text is never cut: a field past its limit (the contract's LOGIN_TESTIMONIAL_LIMITS) says by how much and keeps Save off, and the quote shows its count as it is typed. A photo uploads as soon as it is picked, through the avatar upload, which crops it to a square; its refusal shows under the photo. Save stores the testimonial at once, and the dialog closes once it is stored.
+// UNIT_BOUNDARY_DESCRIPTION: adds or edits one testimonial. Text is never cut: a field past its limit (the contract's LOGIN_TESTIMONIAL_LIMITS) says by how much and keeps Save off, and the quote shows its count as it is typed. A photo uploads as soon as it is picked, through the image upload, which crops it to a square; its refusal shows under the photo. Save stores the testimonial at once, and the dialog closes once it is stored.
 export function TestimonialDialog({
   testimonial,
   saving,
@@ -61,7 +61,7 @@ export function TestimonialDialog({
     setUploading(true);
     setPhotoError(undefined);
     try {
-      set({ photoId: await uploadAvatarImage(file) });
+      set({ photoId: await uploadTestimonialPhoto(file) });
     } catch (err) {
       setPhotoError(err instanceof Error ? err.message : String(err));
     } finally {

@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 925 606" width="925" height="606" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">Trust boundaries and identities</title><desc id="d">Who each party is, and what proves it on every hop. A user signs in at Keycloak and calls the api-server with a token. The api-server reaches a machine with no token, behind a NetworkPolicy. The controller drives the VM runner with a bearer token over TLS. A machine can send only to its gateway. The gateway calls the api-server under its mesh identity, and is the only place where a real credential is added to a request.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="925" height="606" rx="14" fill="#f9f9f7"/>
+<rect x="24" y="24" width="205" height="262" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="36" y="16" width="135.31" height="16" fill="#f9f9f7"/>
+<text x="43" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">OUTSIDE · PEOPLE</text>
+<rect x="327" y="24" width="237" height="514" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="339" y="16" width="157.2" height="16" fill="#f9f9f7"/>
+<text x="346" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">PLATFORM · TRUSTED</text>
+<rect x="675" y="24" width="226" height="98" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="687" y="16" width="78.06" height="16" fill="#f9f9f7"/>
+<text x="694" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">INTERNET</text>
+<rect x="675" y="148" width="226" height="138" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="687" y="140" width="109.72" height="16" fill="#f9f9f7"/>
+<text x="694" y="151.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">GATEWAY POD</text>
+<rect x="675" y="326" width="226" height="212" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="687" y="318" width="99.37" height="16" fill="#f9f9f7"/>
+<text x="694" y="329.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">RUNNER POD</text>
+<path d="M213 77 L343 77" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="278" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">sign-in</text>
+<text x="278" y="94" font-size="11" text-anchor="middle" fill="#5c5b57">OIDC</text>
+<path d="M213 221 L343 221" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="278" y="213" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">token</text>
+<text x="278" y="238" font-size="11" text-anchor="middle" fill="#5c5b57">JWT or API key</text>
+<path d="M445.5 172 L445.5 106" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="455.5" y="143" font-size="12" font-weight="600" fill="#0b0b0b">JWKS</text>
+<path d="M691 221 L548 221" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="619.5" y="213" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">mesh identity</text>
+<text x="619.5" y="238" font-size="11" text-anchor="middle" fill="#5c5b57">one per Agent</text>
+<path d="M548 396 L691 396" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="619.5" y="388" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">ACP relay</text>
+<text x="619.5" y="413" font-size="11" text-anchor="middle" fill="#5c5b57">no token</text>
+<path d="M548 493 L691 493" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="619.5" y="485" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">machine API</text>
+<text x="619.5" y="510" font-size="11" text-anchor="middle" fill="#5c5b57">bearer token, TLS</text>
+<path d="M812 350 L812 270" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="822" y="303" font-size="12" font-weight="600" fill="#0b0b0b">allowlist</text>
+<text x="822" y="318" font-size="11" fill="#5c5b57">placeholder only</text>
+<path d="M812 172 L812 106" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="822" y="139" font-size="12" font-weight="600" fill="#0b0b0b">real credential</text>
+<rect x="40" y="48" width="173" height="222" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="56" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">User</text>
+<text x="56" y="92" font-size="12" fill="#5c5b57">Browser or CLI</text>
+<text x="56" y="109" font-size="12" fill="#5c5b57">Holds a Keycloak token</text>
+<text x="56" y="126" font-size="12" fill="#5c5b57">or an API key</text>
+<rect x="343" y="48" width="205" height="58" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="359" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">Keycloak</text>
+<text x="359" y="92" font-size="12" fill="#5c5b57">Signs users in</text>
+<rect x="343" y="172" width="205" height="270" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="359" y="197" font-size="14.5" font-weight="600" fill="#0b0b0b">api-server</text>
+<text x="359" y="216" font-size="12" fill="#5c5b57">Checks every token</text>
+<text x="359" y="233" font-size="12" fill="#5c5b57">Writes the Secrets</text>
+<text x="359" y="250" font-size="12" fill="#5c5b57">Decides each egress</text>
+<rect x="343" y="464" width="205" height="58" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="359" y="489" font-size="14.5" font-weight="600" fill="#0b0b0b">controller</text>
+<text x="359" y="508" font-size="12" fill="#5c5b57">Mounts Secrets on gateways</text>
+<rect x="691" y="48" width="194" height="58" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="707" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">External service</text>
+<text x="707" y="92" font-size="12" fill="#5c5b57">GitHub, a model, an API</text>
+<rect x="691" y="172" width="194" height="98" rx="10" fill="#edf9f3" stroke="#1baf7a" stroke-width="1.25"/>
+<text x="707" y="197" font-size="14.5" font-weight="600" fill="#0b0b0b">gateway</text>
+<text x="707" y="216" font-size="12" fill="#5c5b57">Has a mesh identity</text>
+<rect x="707" y="230" width="162" height="28" rx="7" fill="#fcfcfb" stroke="#d7d7cf"/>
+<g fill="none" stroke="#5c5b57" stroke-width="1.3" stroke-linecap="round"><circle cx="721" cy="244" r="3.6"/><path d="M724.6 244 h8 m-2.4 0 v3.2"/></g>
+<text x="740" y="248" font-size="11.5" fill="#0b0b0b">The owner's Secrets</text>
+<rect x="691" y="350" width="194" height="92" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="707" y="375" font-size="14.5" font-weight="600" fill="#0b0b0b">machine</text>
+<text x="707" y="394" font-size="12" fill="#5c5b57">Runs untrusted code</text>
+<text x="707" y="411" font-size="12" fill="#5c5b57">No credential, no</text>
+<text x="707" y="428" font-size="12" fill="#5c5b57">Kubernetes token</text>
+<rect x="691" y="464" width="194" height="58" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="707" y="489" font-size="14.5" font-weight="600" fill="#0b0b0b">vm-runner</text>
+<text x="707" y="508" font-size="12" fill="#5c5b57">Boots the machines</text>
+<path d="M24 562 H901" stroke="#d7d7cf"/>
+<rect x="24" y="576" width="9" height="9" rx="2" fill="#2a78d6"/>
+<text x="40" y="585" font-size="11.5" fill="#5c5b57">Platform services</text>
+<rect x="166.76" y="576" width="9" height="9" rx="2" fill="#1baf7a"/>
+<text x="182.76" y="585" font-size="11.5" fill="#5c5b57">Holds one owner's Secrets</text>
+<rect x="363.55" y="576" width="9" height="9" rx="2" fill="#eb6834"/>
+<text x="379.55" y="585" font-size="11.5" fill="#5c5b57">Holds no credential</text>
+</svg>

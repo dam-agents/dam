@@ -143,13 +143,10 @@ describe("Artifact API — a page shared with named viewers", () => {
 describe("Artifact API — who may not call", () => {
   /**
    * TEST_SCENARIO: Only an interactive html artifact that an agent published
-   * may call, and only by its owner. A public page is refused even for its
-   * owner, so a public link can never be a way to the agent. User uploads
-   * have no agent to call. In every case the agent stays asleep and its app
-   * sees nothing.
+   * may call, and only by its owner. User uploads have no agent to call. In
+   * every case the agent stays asleep and its app sees nothing.
    */
   it.each<[string, PublishOptions]>([
-    ["shared by public link", { visibility: "public" }],
     ["not interactive", { interactive: false }],
     ["not an html page", { kind: "markdown" }],
     ["uploaded by the user", { by: null }],

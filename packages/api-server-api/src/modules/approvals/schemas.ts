@@ -10,6 +10,7 @@ export const approvalTypeSchema = z.enum([
   "egress_proposal",
   "web_search",
   "mcp_tool_call",
+  "slack_post",
 ]);
 
 export const approvalListOptionsSchema = z.object({
@@ -30,7 +31,6 @@ export const approvalListForInstanceInputSchema =
 export const approvalApproveOnceInputSchema = idSchema;
 export const approvalApprovePermanentInputSchema = idSchema;
 export const approvalApproveHostInputSchema = idSchema;
-export const approvalApproveForChildrenInputSchema = idSchema;
 export const approvalDenyForeverInputSchema = idSchema;
 export const approvalDismissInputSchema = idSchema;
 export const approvalDismissManyInputSchema = z.object({

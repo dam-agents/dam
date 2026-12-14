@@ -8,7 +8,6 @@ import {
 import type { FileOpAnswer, FileOpRequest, FileOps } from "./file-ops.js";
 import {
   describeOffline,
-  FenceUnsupportedError,
   SatelliteRemovedError,
   type FileWorkerTransport,
   type WorkerLog,
@@ -20,12 +19,38 @@ const IDLE_MS = 1000;
 const BUSY_MS = 100;
 const SUMMARY_MS = 60_000;
 const STOP_CLAIM_WAIT_MS = 2000;
+const DRAIN_GRACE_MS = 15_000;
 
 const CREATING_OPS = new Set(["create", "mkdir", "symlink"]);
 const DELETING_OPS = new Set(["unlink", "rmdir"]);
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function untilCutoff<T>(
+  work: Promise<T>,
+  signal: AbortSignal,
+): Promise<T | undefined> {
+  work.catch(() => {});
+  if (signal.aborted) return Promise.resolve(undefined);
+  return new Promise<T | undefined>((resolve, reject) => {
+    const onAbort = (): void => resolve(undefined);
+    const cleanup = (): void => {
+      signal.removeEventListener("abort", onAbort);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      (value) => {
+        cleanup();
+        resolve(value);
+      },
+      (error: unknown) => {
+        cleanup();
+        reject(error);
+      },
+    );
+  });
 }
 
 type Counters = {
@@ -104,6 +129,7 @@ export function createFileWorker(deps: {
   log: WorkerLog;
   retry?: BackoffOptions;
   summaryMs?: number;
+  drainGraceMs?: number;
   guide?: string[];
 }) {
   const { name, transport, log } = deps;
@@ -111,16 +137,45 @@ export function createFileWorker(deps: {
   const opened = new Set<string>();
   const inFlight = new Set<string>();
   let incarnation: string | undefined;
+  let connecting: Promise<{ incarnation: string }> | undefined;
   let connected = false;
   let everConnected = false;
   let draining = false;
   let stopped = false;
   let stopping: Promise<void> = Promise.resolve();
   const slotWaiters = new Set<() => void>();
-  let releaseStop: () => void = () => {};
-  const stopSignal = new Promise<void>((resolve) => {
-    releaseStop = resolve;
-  });
+  const drainCutoff = new AbortController();
+  const claimCutoff = new AbortController();
+  let drainCutoffTimer: ReturnType<typeof setTimeout> | undefined;
+  let claimCutoffTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function clearCutoffTimers(): void {
+    if (drainCutoffTimer !== undefined) {
+      clearTimeout(drainCutoffTimer);
+      drainCutoffTimer = undefined;
+    }
+    if (claimCutoffTimer !== undefined) {
+      clearTimeout(claimCutoffTimer);
+      claimCutoffTimer = undefined;
+    }
+  }
+
+  function armCutoff(
+    controller: AbortController,
+    currentTimer: ReturnType<typeof setTimeout> | undefined,
+    ms: number,
+  ): ReturnType<typeof setTimeout> | undefined {
+    if (controller.signal.aborted || currentTimer !== undefined) {
+      return currentTimer;
+    }
+    if (ms <= 0) {
+      controller.abort();
+      return undefined;
+    }
+    const timer = setTimeout(() => controller.abort(), ms);
+    timer.unref?.();
+    return timer;
+  }
 
   const manifest = (): SatelliteManifest => ({
     name,
@@ -164,14 +219,8 @@ export function createFileWorker(deps: {
   async function sendAnswer(
     item: FileWorkItem,
     answer: FileOpAnswer,
-    at: string | undefined,
+    at: string,
   ): Promise<void> {
-    if (at === undefined) {
-      log.line(
-        `dropped the answer to an operation for ${item.agent?.name ?? item.agent?.id ?? "an agent"}: this worker never registered, so the platform has no registration to answer under`,
-      );
-      return;
-    }
     if (stopped) return;
     await transport.fileResult({
       satellite: name,
@@ -187,25 +236,22 @@ export function createFileWorker(deps: {
    * answered "Host is down" through the same request the answer would have taken,
    * and the Agent's own tools stop waiting at once instead of at their deadline.
    */
-  function refuseClaimed(items: readonly WorkItem[]): void {
+  function refuseClaimed(items: readonly WorkItem[], at: string): void {
     const claimed = items.filter((item) => item.kind === "file");
     if (claimed.length === 0) return;
     log.line(
       `answered ${claimed.length} operation(s) with \"Host is down\" — this worker is stopping`,
     );
     for (const item of claimed)
-      void sendAnswer(
-        item,
-        { ok: false, errno: "EHOSTDOWN" },
-        incarnation,
-      ).catch((err: unknown) => {
-        log.line(`could not answer a claimed operation: ${String(err)}`);
-      });
+      void sendAnswer(item, { ok: false, errno: "EHOSTDOWN" }, at).catch(
+        (err: unknown) => {
+          log.line(`could not answer a claimed operation: ${String(err)}`);
+        },
+      );
   }
 
-  function startOperation(item: FileWorkItem): void {
+  function startOperation(item: FileWorkItem, at: string): void {
     inFlight.add(item.id);
-    const at = incarnation;
     const deadline = Date.now() + item.remainingMs;
     if (item.remainingMs <= 0) {
       log.line(
@@ -274,26 +320,32 @@ export function createFileWorker(deps: {
     while (!stopped) {
       if (draining && inFlight.size === 0) return;
       try {
-        const registered = await transport.connect({
+        const attempt = transport.connect({
           manifest: manifest(),
           host: deps.host,
           ...(incarnation === undefined ? {} : { resume: incarnation }),
         });
-        if (registered?.incarnation !== undefined)
-          incarnation = registered.incarnation;
+        attempt.catch(() => {});
+        connecting = attempt;
+        const settled = attempt.finally(() => {
+          if (connecting === attempt) connecting = undefined;
+        });
+        const registered = await untilCutoff(settled, drainCutoff.signal);
+        if (registered === undefined) return;
+        incarnation = registered.incarnation;
+        if (stopped || (draining && inFlight.size === 0)) return;
       } catch (err) {
+        if (stopped || (draining && inFlight.size === 0)) return;
         if (err instanceof SatelliteRemovedError) {
           log.line(
             `${name} was removed on the platform — no longer claiming work; start it again to register it anew`,
           );
           draining = true;
-          releaseStop();
           return;
         }
         const refused = refusedManifest(err);
         if (refused !== null) {
           stopped = true;
-          releaseStop();
           throw new Error(refused);
         }
         connected = false;
@@ -317,16 +369,25 @@ export function createFileWorker(deps: {
   }
 
   async function tellPlatformItIsDraining(): Promise<void> {
+    let at = incarnation;
+    if (at === undefined && connecting !== undefined) {
+      at = await untilCutoff(connecting, drainCutoff.signal).then(
+        (registered) => {
+          if (registered !== undefined) incarnation ??= registered.incarnation;
+          return registered?.incarnation;
+        },
+        () => undefined,
+      );
+    }
+    if (at === undefined) return;
     try {
-      await transport.drain({
-        satellite: name,
-        ...(incarnation === undefined ? {} : { incarnation }),
-      });
+      await untilCutoff(
+        transport.drain({ satellite: name, incarnation: at }),
+        drainCutoff.signal,
+      );
     } catch (err) {
       log.line(
-        err instanceof FenceUnsupportedError
-          ? `could not tell the platform this machine is draining: it does not enforce registrations — ${name} goes offline on its own window instead`
-          : `could not tell the platform this machine is draining: ${String(err)}`,
+        `could not tell the platform this machine is draining: ${String(err)}`,
       );
     }
   }
@@ -341,12 +402,12 @@ export function createFileWorker(deps: {
     async start(): Promise<void> {
       const retry = createBackoff(deps.retry);
       const heartbeat = setInterval(() => {
-        if (!connected || stopped) return;
+        if (!connected || stopped || incarnation === undefined) return;
         void transport
           .heartbeat({
             satellite: name,
             running: [],
-            ...(incarnation === undefined ? {} : { incarnation }),
+            incarnation,
           })
           .catch((err: unknown) => {
             if (!stopped) log.line(`heartbeat failed: ${String(err)}`);
@@ -367,6 +428,8 @@ export function createFileWorker(deps: {
             await connect(retry);
             continue;
           }
+          if (incarnation === undefined) continue;
+          const currentIncarnation = incarnation;
           const capacity = deps.maxConcurrent - inFlight.size;
           if (capacity <= 0) {
             await Promise.race([slotFreed(), sleep(CLAIM_WAIT_MS)]);
@@ -375,17 +438,16 @@ export function createFileWorker(deps: {
           let items: WorkItem[];
           const claimStartedAt = Date.now();
           try {
-            items = await Promise.race([
-              transport.claim({
-                satellite: name,
-                capacity,
-                waitMs: CLAIM_WAIT_MS,
-                ...(incarnation === undefined ? {} : { incarnation }),
-              }),
-              stopSignal.then(() =>
-                sleep(STOP_CLAIM_WAIT_MS).then((): WorkItem[] => []),
-              ),
-            ]);
+            items =
+              (await untilCutoff(
+                transport.claim({
+                  satellite: name,
+                  capacity,
+                  waitMs: CLAIM_WAIT_MS,
+                  incarnation: currentIncarnation,
+                }),
+                claimCutoff.signal,
+              )) ?? [];
             retry.reset();
           } catch (err) {
             if (err instanceof SatelliteRemovedError) {
@@ -400,13 +462,13 @@ export function createFileWorker(deps: {
             continue;
           }
           if (stopped || draining) {
-            refuseClaimed(items);
+            refuseClaimed(items, currentIncarnation);
             continue;
           }
           let started = 0;
           for (const item of items)
             if (item.kind === "file") {
-              startOperation(item);
+              startOperation(item, currentIncarnation);
               started += 1;
             }
           const waited = Date.now() - claimStartedAt;
@@ -417,13 +479,23 @@ export function createFileWorker(deps: {
         clearInterval(heartbeat);
         clearInterval(summary);
         await stopping;
+        clearCutoffTimers();
         summaryLine();
       }
     },
 
     async drain(): Promise<void> {
       draining = true;
-      releaseStop();
+      drainCutoffTimer = armCutoff(
+        drainCutoff,
+        drainCutoffTimer,
+        deps.drainGraceMs ?? DRAIN_GRACE_MS,
+      );
+      claimCutoffTimer = armCutoff(
+        claimCutoff,
+        claimCutoffTimer,
+        STOP_CLAIM_WAIT_MS,
+      );
       log.line(
         inFlight.size === 0
           ? "draining — nothing in flight, exiting"
@@ -436,7 +508,9 @@ export function createFileWorker(deps: {
     forceStop(): void {
       stopped = true;
       draining = true;
-      releaseStop();
+      clearCutoffTimers();
+      drainCutoff.abort();
+      claimCutoff.abort();
       inFlight.clear();
     },
   };

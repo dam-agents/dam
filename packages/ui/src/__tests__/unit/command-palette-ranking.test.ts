@@ -234,11 +234,14 @@ describe("destructive commands", () => {
         prior: RANKING.PRIOR.denyAll,
         destructive: true,
       }),
-      cmd("approvals: open panel", { prior: RANKING.PRIOR.approvalsPanel }),
+      cmd("notifications: open panel", {
+        text: "notifications: open panel approvals",
+        prior: RANKING.PRIOR.approvalsPanel,
+      }),
     ];
     const habit = ctx({ frecency: () => 50 });
     expect(order(list, "approvals", habit)).toEqual([
-      "approvals: open panel",
+      "notifications: open panel",
       "approvals: deny all",
     ]);
   });

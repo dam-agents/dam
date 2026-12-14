@@ -19,6 +19,7 @@ interface Props {
   agentName: string;
   slackChannelId: string;
   channelTitle: string | null;
+  postOnly: boolean;
 }
 
 export function SlackBindSuccess({
@@ -26,6 +27,7 @@ export function SlackBindSuccess({
   agentName,
   slackChannelId,
   channelTitle,
+  postOnly,
 }: Props) {
   const brand = getBrand();
   const saveModes = useSetSlackModes();
@@ -45,6 +47,26 @@ export function SlackBindSuccess({
   };
 
   const channel = channelTitle ? `#${channelTitle}` : "this channel";
+
+  if (postOnly)
+    return (
+      <BindSuccessPage
+        messenger="slack"
+        title={`${agentName} can now post in ${channel}`}
+      >
+        <p>
+          Nobody in the channel can talk to it. Ask {agentName} in chat to post
+          here.
+        </p>
+        <p>
+          Remove it anytime with{" "}
+          <CommandChip>
+            /{brand.short} unbind {agentName}
+          </CommandChip>
+          .
+        </p>
+      </BindSuccessPage>
+    );
 
   return (
     <BindSuccessPage

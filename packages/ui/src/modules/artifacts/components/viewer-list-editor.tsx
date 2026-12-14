@@ -16,6 +16,7 @@ interface Props {
   onDraftChange: (draft: string) => void;
   caption?: string;
   inputLabel?: string;
+  adding?: boolean;
 }
 
 interface ViewerRowProps {
@@ -51,13 +52,15 @@ export function ViewerListEditor({
   onDraftChange,
   caption,
   inputLabel = "Viewer email address",
+  adding = true,
 }: Props) {
   const errorId = useId();
   const [error, setError] = useState<string | null>(null);
   const full = viewers.length >= VIEWER_ALLOWLIST_MAX;
+  const closed = disabled || full || !adding;
 
   function handleAdd() {
-    if (disabled || full) return;
+    if (closed) return;
     const email = normalizeViewerEmail(draft);
     if (!email) {
       setError(draft.trim().length > 0 ? "Enter a full email address" : null);
@@ -88,7 +91,7 @@ export function ViewerListEditor({
           variant={error ? "invalid" : "standard"}
           aria-invalid={error !== null}
           aria-describedby={error ? errorId : undefined}
-          disabled={disabled || full}
+          disabled={closed}
           onChange={(e) => {
             onDraftChange(e.target.value);
             setError(null);
@@ -105,7 +108,7 @@ export function ViewerListEditor({
           type="button"
           variant="outline"
           size="sm"
-          disabled={disabled || full || draft.trim().length === 0}
+          disabled={closed || draft.trim().length === 0}
           onClick={handleAdd}
         >
           <Add size={16} /> Add

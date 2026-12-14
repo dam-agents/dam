@@ -22,7 +22,7 @@ function setup(fail?: Error) {
     async start(opts) {
       calls.push(opts);
       if (fail) throw fail;
-      return { sessionId: opts.resumeSessionId ?? "s-new", openedOn: null };
+      return { sessionId: opts.resumeSessionId ?? "s-new" };
     },
   };
   const handler = createSessionMessagePlugin({

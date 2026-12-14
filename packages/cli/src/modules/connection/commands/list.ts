@@ -3,27 +3,34 @@ import {
   aliasForTemplateId,
   PROVIDER_TEMPLATE_IDS,
   type ConnectionView,
-  type GrantToolAccess,
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { formatExpiry } from "../domain/credential-check.js";
 import {
   defaultCell,
   defaultMarks,
+  type AgentGrant,
   type DefaultMark,
 } from "../domain/default-account.js";
+import { grantReach } from "../domain/github-grant.js";
 import { childrenOf, parentLabel } from "../domain/github-parent.js";
 import { formatScope, scopeKindOf, scopeOf } from "../domain/github-scope.js";
 import { formatToolAccess } from "../domain/grant-tool-access.js";
 import { formatToolMode } from "../domain/tool-mode.js";
-import type { ConnectionService } from "../services/connection-service.js";
+import {
+  readAgentGrants,
+  refusedByServer,
+} from "./resolve-agent-connections.js";
 
 const HEADER = [
   "ID",
@@ -62,20 +69,21 @@ function statusCell({ status, check, retiredHost }: ConnectionView): string {
     : status;
 }
 
-type GrantAccess = ReadonlyMap<string, GrantToolAccess>;
+type GrantsById = ReadonlyMap<string, AgentGrant>;
 
 function scopeCell(
   c: ConnectionView,
   children: number,
-  access?: GrantAccess,
+  grants?: GrantsById,
 ): string {
-  const granted = access?.get(c.id);
-  if (granted) return formatToolAccess(granted);
+  const grant = grants?.get(c.id);
+  if (grant?.toolAccess) return formatToolAccess(grant.toolAccess);
   if (c.toolAccess) return formatToolMode(c.toolAccess.mode);
   if (!c.isParent) return formatScope(scopeOf(c), scopeKindOf(c));
+  if (grant !== undefined) return grantReach(c, grant.scope ?? null);
   return children > 0
-    ? `${parentLabel(c)} (never granted itself)`
-    : `${parentLabel(c)} (no connection made from it yet)`;
+    ? `${parentLabel(c)} (${children} made from it by an earlier release)`
+    : parentLabel(c);
 }
 
 function treeRows(
@@ -101,7 +109,7 @@ function treeRows(
 function tableFor(
   views: readonly ConnectionView[],
   marks?: ReadonlyMap<string, DefaultMark>,
-  access?: GrantAccess,
+  grants?: GrantsById,
 ): string {
   return renderTable([
     marks ? [...HEADER, "DEFAULT"] : HEADER,
@@ -113,7 +121,7 @@ function tableFor(
       providerCell(c),
       c.hosts.join(","),
       c.check?.expiresAt ? formatExpiry(c.check.expiresAt) : "—",
-      scopeCell(c, children, access),
+      scopeCell(c, children, grants),
       ...(marks ? [defaultCell(marks.get(c.id))] : []),
     ]),
   ]);
@@ -122,17 +130,21 @@ function tableFor(
 function withScope(
   views: readonly ConnectionView[],
   marks?: ReadonlyMap<string, DefaultMark>,
-  access?: GrantAccess,
+  grants?: GrantsById,
 ) {
   return views.map((c) => {
     const scope = scopeOf(c);
     const mark = marks?.get(c.id);
-    const grantToolAccess = access?.get(c.id);
+    const grant = grants?.get(c.id);
+    const grantToolAccess = grant?.toolAccess;
+    const grantScope =
+      grant !== undefined && c.isParent ? (grant.scope ?? null) : undefined;
     return {
       ...c,
       ...(scope && { scope }),
       ...(mark && { default: mark }),
       ...(grantToolAccess && { grantToolAccess }),
+      ...(grantScope !== undefined && { grantScope }),
     };
   });
 }
@@ -149,12 +161,11 @@ function onlyProviders(
     : views;
 }
 
-export function buildListCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createConnectionService: (host: string) => ConnectionService;
-}): Command {
+export function buildListCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("list")
     .description(
       "List team connections, or the connections granted to one Agent",
@@ -170,10 +181,10 @@ export function buildListCommand(deps: {
     )
     .option(
       "--json",
-      "emit raw JSON instead of the default table; a GitHub connection carries scope { restricted, fullAccess?, account?, repositories?, repositoryIds?, permissions? }, " +
-        "with fullAccess: true when it reaches everything its sign-in or installation reaches; " +
+      "emit raw JSON instead of the default table; a GitHub sign-in or installation carries isParent: true and, listed for an agent, " +
+        "grantScope, the scope on that agent's grant, null when it reaches everything; " +
+        "a connection an earlier release made from one carries parentId and scope { restricted, fullAccess?, account?, repositories?, repositoryIds?, permissions? }; " +
         "an MCP connection carries toolAccess { mode, modes, defaultMode, tools, listedAt, listError }, with mode allow-all, read-only or needs-approval; " +
-        "a GitHub sign-in or installation carries isParent: true, and each connection made from it parentId; " +
         "a connection on a GitHub Enterprise host the server retired carries retiredHost; " +
         "a checked credential carries its last check { status: passed|failed|unchecked, account?, expiresAt?, scopes?, installedOn?, repositories?, repositoriesTruncated?, reason?, at }; " +
         "listed for an agent, a connection that shares its host with another granted one carries default { kind, scope, active }, " +
@@ -181,10 +192,12 @@ export function buildListCommand(deps: {
     )
     .addHelpText(
       "after",
-      "\nA GitHub sign-in or GitHub App installation holds the credential and is never\n" +
-        "granted to an agent. The connections made from it are listed under it, each\n" +
-        "with its own SCOPE. FULL ACCESS marks one that reaches everything its sign-in\n" +
-        "or installation reaches; limit it with `dam connection scope`.\n" +
+      "\nListed for an agent, the SCOPE of a GitHub sign-in or GitHub App installation\n" +
+        "is what that agent reaches through it: the scope on the agent's grant, or FULL\n" +
+        "ACCESS for everything it reaches. Change it with\n" +
+        "`dam connection scope <sign-in or installation> --agent <agent>`.\n" +
+        "A connection that an earlier release made from a sign-in or installation is\n" +
+        "listed under it until the platform turns it into a grant.\n" +
         "\nAn MCP connection's SCOPE is its tool mode: `allow all`, `read only` (only\n" +
         "the tools that read pass) or `needs approval` (the tools that read pass,\n" +
         "every other tool call waits until someone approves it). A Slack Account is\n" +
@@ -214,10 +227,10 @@ export function buildListCommand(deps: {
         opts: { server?: string; json?: boolean; providers?: boolean },
       ) => {
         const host = await resolveActiveHost(deps, opts.server);
-        const svc = deps.createConnectionService(host);
+        const trpc = deps.buildTrpc(host);
 
         if (ref === undefined) {
-          const result = await svc.list();
+          const result = await trpcCall(() => trpc.connections.list.query());
           exitOnServiceError(result, host);
           const views = onlyProviders(result.value, opts.providers);
           if (opts.json) {
@@ -244,13 +257,24 @@ export function buildListCommand(deps: {
         );
 
         const [grantsRes, allRes] = await Promise.all([
-          svc.agentGrants(agent.id),
-          svc.list(),
+          readAgentGrants(trpc, agent.id),
+          trpcCall(() => trpc.connections.list.query()),
         ]);
         exitOnServiceError(grantsRes, host);
-        exitOnServiceError(allRes, host);
+        /* UNIT_BOUNDARY_DESCRIPTION: a caller the server refuses the account's connections, such as an Agent's own key, still reads what an Agent holds: each grant carries its connection, and those are shown. */
+        const all = allRes.ok
+          ? allRes.value
+          : refusedByServer(allRes.error)
+            ? grantsRes.value.flatMap((g) =>
+                g.connection ? [g.connection] : [],
+              )
+            : null;
+        if (all === null) exitOnServiceError(allRes, host);
 
-        const byId = new Map(allRes.value.map((c) => [c.id, c]));
+        const byId = new Map((all ?? []).map((c) => [c.id, c]));
+        const grantsById = new Map(
+          grantsRes.value.map((g) => [g.connectionId, g]),
+        );
         const granted: ConnectionView[] = [];
         const missing: string[] = [];
         for (const { connectionId } of grantsRes.value) {
@@ -258,17 +282,12 @@ export function buildListCommand(deps: {
           if (view) granted.push(view);
           else missing.push(connectionId);
         }
-        const marks = defaultMarks(granted, grantsRes.value);
-        const access: GrantAccess = new Map(
-          grantsRes.value.flatMap((g) =>
-            g.toolAccess ? [[g.connectionId, g.toolAccess] as const] : [],
-          ),
-        );
+        const marks = defaultMarks(granted, grantsById);
         const matched = onlyProviders(granted, opts.providers);
 
         if (opts.json) {
           return writeStdoutAndExit(
-            `${JSON.stringify(withScope(matched, marks, access))}\n`,
+            `${JSON.stringify(withScope(matched, marks, grantsById))}\n`,
             EXIT_SUCCESS,
           );
         }
@@ -285,7 +304,7 @@ export function buildListCommand(deps: {
         }
         if (matched.length > 0) {
           return writeStdoutAndExit(
-            tableFor(matched, marks, access),
+            tableFor(matched, marks, grantsById),
             EXIT_SUCCESS,
           );
         }

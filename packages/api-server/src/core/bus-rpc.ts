@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { RedisBus } from "./redis-bus.js";
+import { NotSentError, type RedisBus } from "./redis-bus.js";
 
 export interface BusRpc<Req, Res> {
   call(request: Req): Promise<Res>;
@@ -8,7 +8,12 @@ export interface BusRpc<Req, Res> {
   close(): void;
 }
 
-type Envelope<T> = { id: string; replyTo: string; body: T };
+type Envelope<T> = {
+  id: string;
+  replyTo: string;
+  body: T;
+  expiresAt?: number;
+};
 type Reply<T> =
   { id: string; ok: true; body: T } | { id: string; ok: false; error: string };
 
@@ -16,11 +21,17 @@ const envelopeSchema = z.object({
   id: z.string(),
   replyTo: z.string(),
   body: z.unknown(),
+  expiresAt: z.number().optional(),
 });
 const replySchema = z.union([
   z.object({ id: z.string(), ok: z.literal(true), body: z.unknown() }),
   z.object({ id: z.string(), ok: z.literal(false), error: z.string() }),
 ]);
+const CLOCK_SKEW_MARGIN_MS = 1_000;
+
+function expired(expiresAt: number | undefined, now: number): boolean {
+  return expiresAt !== undefined && now >= expiresAt - CLOCK_SKEW_MARGIN_MS;
+}
 
 export function createBusRpc<Req, Res>(opts: {
   bus: RedisBus;
@@ -60,6 +71,7 @@ export function createBusRpc<Req, Res>(opts: {
   return {
     call(request) {
       const id = randomUUID();
+      const expiresAt = Date.now() + timeoutMs;
       return new Promise<Res>((resolve, reject) => {
         const timer = setTimeout(() => {
           pending.delete(id);
@@ -69,14 +81,26 @@ export function createBusRpc<Req, Res>(opts: {
         }, timeoutMs);
         timer.unref?.();
         pending.set(id, { resolve, reject, timer });
-        void opts.bus.publish(
-          requestChannel,
-          JSON.stringify({
-            id,
-            replyTo: replyChannel,
-            body: request,
-          } satisfies Envelope<Req>),
-        );
+        opts.bus
+          .publishNow(
+            requestChannel,
+            JSON.stringify({
+              id,
+              replyTo: replyChannel,
+              body: request,
+              expiresAt,
+            } satisfies Envelope<Req>),
+          )
+          .catch((err: unknown) => {
+            if (!(err instanceof NotSentError)) return;
+            const waiter = pending.get(id);
+            if (!waiter) return;
+            pending.delete(id);
+            clearTimeout(waiter.timer);
+            waiter.reject(
+              new Error(`${opts.service} rpc not sent: ${err.message}`),
+            );
+          });
       });
     },
 
@@ -88,10 +112,16 @@ export function createBusRpc<Req, Res>(opts: {
           const body = opts.requestSchema
             ? opts.requestSchema.parse(parsed.body)
             : (parsed.body as Req);
-          envelope = { id: parsed.id, replyTo: parsed.replyTo, body };
+          envelope = {
+            id: parsed.id,
+            replyTo: parsed.replyTo,
+            body,
+            expiresAt: parsed.expiresAt,
+          };
         } catch {
           return;
         }
+        if (expired(envelope.expiresAt, Date.now())) return;
         void (async () => {
           if (opts.claim) {
             let won = false;
@@ -102,6 +132,7 @@ export function createBusRpc<Req, Res>(opts: {
             }
             if (!won) return;
           }
+          if (expired(envelope.expiresAt, Date.now())) return;
           let reply: Reply<Res>;
           try {
             reply = {

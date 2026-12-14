@@ -229,16 +229,3 @@ export async function importBundle({
   }
   return postBundle(agentId, tar, "bundle.tar");
 }
-
-type ImportRawBundleArgs = {
-  agentId: string;
-  bundle: Blob | File;
-};
-
-export async function importRawBundle({
-  agentId,
-  bundle,
-}: ImportRawBundleArgs): Promise<ImportBundleResult> {
-  const filename = bundle instanceof File ? bundle.name : "bundle.tar.gz";
-  return postBundle(agentId, bundle, filename);
-}

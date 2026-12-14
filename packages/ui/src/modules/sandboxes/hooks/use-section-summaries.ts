@@ -17,7 +17,6 @@ import {
   useSkillSourceCount,
   useSkillsState,
 } from "../../agents/api/skills.js";
-import { useRootDriver } from "../../agents/hooks/use-root-driver.js";
 import { peopleSummary } from "../../agents/lib/agent-editors.js";
 import {
   useAgentPageConnections,
@@ -197,13 +196,10 @@ export function useSectionSummaries(agent: AgentView | null): {
   const limitCoverage = agentLimitCoverage(
     providers.granted.map((p) => p.templateId),
   );
-  const root = useRootDriver(agentId ?? null);
-  const rootName = root?.name;
   const { data: spendStatus, isError: spendUnavailable } = useAgentSpendStatus(
-    agentId && root === null ? agentId : null,
+    agentId ?? null,
   );
   const usageSummary = useMemo(() => {
-    if (rootName !== undefined) return `Counts toward ${rootName}`;
     if (spendUnavailable) return "Not available";
     if (!spendStatus || !agentId) return undefined;
     const usdMicros =
@@ -222,7 +218,6 @@ export function useSectionSummaries(agent: AgentView | null): {
     ];
     return parts.length > 0 ? `${parts.join(" · ")} today` : "No spend today";
   }, [
-    rootName,
     spendUnavailable,
     spendStatus,
     agentId,

@@ -35,6 +35,7 @@ export function takesOverChat(state: AgentDisplayState | null): boolean {
       "preparing_workspace",
       "running",
       "hibernating",
+      "disabled",
       () => false,
     )
     .with("hibernated", "over_budget", "error", () => true)

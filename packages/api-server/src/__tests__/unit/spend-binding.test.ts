@@ -54,7 +54,7 @@ describe("bindingOf", () => {
   // TEST_SCENARIO: the plan's example — an agent limit of $5 with $1.10 spent and an all-agents limit of $20 with $19.50 spent on the key: the all-agents limit stops first with $0.50 left, and the agent limit is listed as the other.
   it("names the all-agents provider limit when it has less left", () => {
     const rows = bindingOf({
-      agentId: AGENT,
+      agentIds: [AGENT],
       limits: [
         limit(
           "l-agent",
@@ -86,7 +86,7 @@ describe("bindingOf", () => {
   // TEST_SCENARIO: the agent limit, the own limit and the ceiling count dollars only, so a subscription Connection's row is decided by its own limits alone even when a dollar limit has less left.
   it("keeps dollar-only limits off a subscription Connection", () => {
     const rows = bindingOf({
-      agentId: AGENT,
+      agentIds: [AGENT],
       limits: [
         limit(
           "l-plan",
@@ -110,7 +110,7 @@ describe("bindingOf", () => {
   // TEST_SCENARIO: on a dollar Connection the ceiling and the own limit compete with the Connection's limits, and the across-Connections row compares only the agent limit, the own limit and the ceiling.
   it("lets the ceiling stop a dollar Connection and the agent's dollars", () => {
     const rows = bindingOf({
-      agentId: AGENT,
+      agentIds: [AGENT],
       limits: [
         limit(
           "l-all",
@@ -137,7 +137,7 @@ describe("bindingOf", () => {
   // TEST_SCENARIO: when two limits have the same amount left, the one set closest to the agent is named, so a tie between the agent's provider limit and the all-agents one names the agent's.
   it("breaks a tie towards the narrower limit", () => {
     const rows = bindingOf({
-      agentId: AGENT,
+      agentIds: [AGENT],
       limits: [
         limit(
           "l-all",
@@ -165,7 +165,7 @@ describe("bindingOf", () => {
   // TEST_SCENARIO: another agent's limits never count this agent's calls, and a Connection with no limit counting it gets no row, nor does the agent's dollar spend when no dollar limit exists.
   it("ignores other agents' limits and leaves out unlimited rows", () => {
     const rows = bindingOf({
-      agentId: AGENT,
+      agentIds: [AGENT],
       limits: [
         limit(
           "l-other",

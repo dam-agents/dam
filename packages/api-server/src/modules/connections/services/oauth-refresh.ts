@@ -14,12 +14,17 @@ import {
   REFRESH_BACKOFF_MAX_MS,
   REFRESH_SKEW_SECONDS,
   tokenRejectionOf,
+  withoutRefreshFailureMarker,
 } from "../domain/refresh-failure-marker.js";
 import { securityLog } from "../../../core/security-log.js";
 import type { SecretStore } from "../../secret-store/index.js";
 import { mintClientCredentialsToken } from "./client-credentials.js";
 import { refreshOAuthAccessToken } from "./oauth-token.js";
-import { gitHubAppMintLockKey, mintGitHubAppToken } from "./github-app.js";
+import {
+  gitHubAppMintLockKey,
+  mintAppGrantTokens,
+  mintGitHubAppToken,
+} from "./github-app.js";
 import { createXactLock, type XactLock } from "../../../core/xact-lock.js";
 import { createConnectionsRepository } from "../infrastructure/connections-repository.js";
 import { withoutParentScope } from "../domain/github-parent.js";
@@ -72,7 +77,12 @@ export function createOAuthRefreshLoop(deps: RefreshDeps): OAuthRefreshLoop {
       const due = await createConnectionsRepository(deps.db).listDue(skewSec);
       for (const conn of due) {
         if (conn.auth.kind === "oauth" && !conn.auth.refreshTokenRef) continue;
-        if (conn.auth.kind === "github-app" && conn.isParent) continue;
+        if (
+          conn.auth.kind === "github-app" &&
+          conn.isParent &&
+          !conn.auth.derived?.length
+        )
+          continue;
         const state =
           "refreshBackoff" in conn.auth ? conn.auth.refreshBackoff : undefined;
         if (state && startedAt < state.nextAttempt * 1000) {
@@ -84,6 +94,8 @@ export function createOAuthRefreshLoop(deps: RefreshDeps): OAuthRefreshLoop {
             await refreshOne(conn, conn.auth, deps);
           } else if (conn.auth.kind === "client-credentials") {
             await remintOne(conn, conn.auth, deps);
+          } else if (conn.auth.kind === "github-app" && conn.isParent) {
+            await remintGitHubAppGrantTokens(conn, conn.auth, deps);
           } else if (conn.auth.kind === "github-app") {
             await remintGitHubAppOne(conn, conn.auth, deps);
           } else {
@@ -271,7 +283,10 @@ async function refreshOne(
         secretStore: deps.secretStore,
         children: createConnectionsRepository(deps.db),
       });
-      return renewedAuth(withoutParentScope(fresh, freshAuth), next.expiresAt);
+      return {
+        ...renewedAuth(withoutParentScope(fresh, freshAuth), next.expiresAt),
+        ...(next.derived ? { derived: next.derived } : {}),
+      };
     },
   );
 }
@@ -306,6 +321,48 @@ export async function remintOne(
       });
       await writeToken(deps.secretStore, fresh, freshAuth, next.accessToken);
       return renewedAuth(freshAuth, next.expiresAt);
+    },
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: an App installation's grant tokens renew together, minted again with the App's key under the installation's mint lock, and the installation's renewal date moves to when it is next due. A token GitHub fails to give never marks the installation failed, since that would stop the renewal of every other grant's token. */
+export async function remintGitHubAppGrantTokens(
+  conn: Connection,
+  auth: Extract<ConnectionAuthConfig, { kind: "github-app" }>,
+  deps: {
+    githubAppEngine: GitHubAppEngine;
+    secretStore: SecretStore;
+    db: Db;
+    connectionLock?: XactLock;
+  },
+): Promise<void> {
+  await mintUnderLock(
+    conn,
+    auth,
+    writerDeps(deps, gitHubAppMintLockKey(conn.id)),
+    async (fresh, freshAuth) => {
+      const privateKeyPem = await deps.secretStore.getField(
+        freshAuth.privateKeyRef,
+      );
+      if (!privateKeyPem)
+        throw new Error(
+          `private key missing at ${freshAuth.privateKeyRef.path}`,
+        );
+      const { due, derived } = await mintAppGrantTokens(
+        deps,
+        fresh,
+        freshAuth,
+        privateKeyPem,
+        {
+          actor: "system:oauth-refresh",
+          actorKind: "system",
+        },
+      );
+      return {
+        ...withoutRefreshFailureMarker(freshAuth),
+        derived,
+        ...(due !== undefined ? { expiresAt: due } : {}),
+      };
     },
   );
 }

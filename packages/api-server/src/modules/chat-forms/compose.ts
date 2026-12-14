@@ -28,14 +28,3 @@ export function createChatFormPreferencesReader(
     return preferences.forms === "off" ? null : preferences;
   };
 }
-
-export function createChatFormPreferencesCleanup(db: Db): {
-  listAgentIds(): Promise<string[]>;
-  cleanup(agentId: string): Promise<void>;
-} {
-  const repo = createChatFormPreferencesRepository(db);
-  return {
-    listAgentIds: () => repo.listAgentIds(),
-    cleanup: (agentId) => repo.deleteForAgent(agentId),
-  };
-}

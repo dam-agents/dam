@@ -8,7 +8,8 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/labels"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
@@ -33,21 +34,29 @@ const (
 // UNIT_BOUNDARY_DESCRIPTION: state is not a machine that stopped, so it
 // UNIT_BOUNDARY_DESCRIPTION: forgets nothing: what the runner last reported
 // UNIT_BOUNDARY_DESCRIPTION: stands until it reads the machine again.
-func (r *AgentReconciler) noteMachineUse(name string, machine vmrunner.MachineStatus) {
+func (r *AgentReconciler) noteMachineUse(name string, uid types.UID, machine vmrunner.MachineStatus) {
 	if machine.State == vmrunner.StateUnknown {
 		return
 	}
 	if machine.State == vmrunner.StateRunning {
-		r.vmLive.Store(name, machine)
+		r.vmLive.Store(name, machineUse{uid: uid, machine: machine})
 		return
 	}
 	r.vmLive.Delete(name)
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the running machine as remembered, with the Agent incarnation it was remembered for, so the cleanup of a deleted Agent forgets its own machine and never that of an Agent created since under the same name.
+type machineUse struct {
+	uid     types.UID
+	machine vmrunner.MachineStatus
+}
+
+func (u machineUse) incarnation() types.UID { return u.uid }
+
 func (r *AgentReconciler) liveMachine(name string) vmrunner.MachineStatus {
 	live, _ := r.vmLive.Load(name)
-	machine, _ := live.(vmrunner.MachineStatus)
-	return machine
+	use, _ := live.(machineUse)
+	return use.machine
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what a machine that should run is counted at,
@@ -237,18 +246,10 @@ func (r *AgentReconciler) MemoryPass(ctx context.Context) []string {
 	if !r.agentCacheReady() || r.backendHealthy() != nil {
 		return nil
 	}
-	items, err := r.agentCache.ByNamespace(r.config.Namespace).List(labels.Everything())
+	byOwner, err := r.agentsByOwner()
 	if err != nil {
 		slog.WarnContext(ctx, "vm memory: listing agents", "error", err)
 		return nil
-	}
-	byOwner := map[string][]*apiv1.Agent{}
-	for _, obj := range items {
-		a, err := FromCacheObject[apiv1.Agent](obj)
-		if err != nil || a.Labels[envoyOwnerLabel] == "" {
-			continue
-		}
-		byOwner[a.Labels[envoyOwnerLabel]] = append(byOwner[a.Labels[envoyOwnerLabel]], a)
 	}
 	var moved []string
 	for owner, agents := range byOwner {
@@ -284,9 +285,9 @@ func (r *AgentReconciler) ownerMemoryPass(ctx context.Context, owner string, age
 	if err != nil {
 		return "", false
 	}
-	r.refreshVMPool(ctx, owner)
+	r.refreshVMPoolFromCache(ctx, owner)
 	var first *apiv1.Agent
-	var up []string
+	var up []*apiv1.Agent
 	lock := r.ownerLock(owner)
 	for _, a := range agents {
 		if r.specFromCustomResources() && !a.Spec.IsVM() {
@@ -296,7 +297,7 @@ func (r *AgentReconciler) ownerMemoryPass(ctx context.Context, owner string, age
 		if err != nil || !running {
 			continue
 		}
-		up = append(up, a.Name)
+		up = append(up, a)
 		if first == nil && !r.refusedWithoutMachine(a) {
 			first = a
 		}
@@ -304,28 +305,26 @@ func (r *AgentReconciler) ownerMemoryPass(ctx context.Context, owner string, age
 	if first == nil {
 		return "", false
 	}
-	// UNIT_BOUNDARY_DESCRIPTION: one usage read answers for every machine of the owner, where a status read each was a round trip per running agent every half minute. A machine the read does not list is one the runner does not hold, and its last measurement is forgotten as a status read of it would forget it. A runner that does not mark its machines with the memory figures is older than them — a runner release the controller has not rolled yet — and is asked about each machine in turn, as it was before, since its zeroes would count a warming machine at its measured use and forget the size a machine still runs at. A failed read leaves the last measurements in place, as a failed status read of one machine did, and does not end the pass: a measured machine counts at its last use and one never measured at its warm-up floor, or its size when that is smaller, as it does on any pass, and under the runner's pressure signal the need comes from the kernel's working set, which needs no measurement at all. Every sample is kept under the owner's lock, the one a reconcile records the runner's answer under, so the two cannot cross: a sample read before a refusal is kept before it, and the answer that follows drops it.
+	// UNIT_BOUNDARY_DESCRIPTION: one usage read answers for every machine of the owner, where a status read each was a round trip per running agent every half minute. A machine the read does not list is one the runner does not hold, and its last measurement is forgotten as a status read of it would forget it. A failed read leaves the last measurements in place, as a failed status read of one machine did, and does not end the pass: a measured machine counts at its last use and one never measured at its warm-up floor, or its size when that is smaller, as it does on any pass, and under the runner's pressure signal the need comes from the kernel's working set, which needs no measurement at all. Every sample is kept under the owner's lock, the one a reconcile records the runner's answer under, so the two cannot cross: a sample read before a refusal is kept before it, and the answer that follows drops it.
 	lock.Lock()
 	usage, err := runner.Usage(ctx)
-	switch {
-	case err != nil:
+	if err != nil {
 		slog.WarnContext(ctx, "vm memory: reading the runner's usage", "owner", owner, "error", err)
-	case usage.MachineFigures:
+	} else {
 		held := make(map[string]vmrunner.MachineUsage, len(usage.Machines))
 		for _, m := range usage.Machines {
 			held[m.ID] = m
 		}
-		for _, name := range up {
-			m := held[name]
-			r.noteMachineUse(name, vmrunner.MachineStatus{State: m.State, CPUs: m.CPUs, MemoryMiB: m.MemoryMiB, UsedMiB: m.UsedMiB, Warming: m.Warming})
-		}
-	default:
-		for _, name := range up {
-			status, err := runner.Status(ctx, name)
-			if err != nil {
-				continue
+		for _, a := range up {
+			// UNIT_BOUNDARY_DESCRIPTION: the pass read its Agents before it took the lock, so the name may belong to an Agent created since, whose machine this reading is: it is left to that Agent's own reconcile, or a later cleanup of the deleted one would forget it.
+			if r.agentCache != nil {
+				current, err := r.agentCache.ByNamespace(r.config.Namespace).Get(a.Name)
+				if err != nil || current.(metav1.Object).GetUID() != a.UID {
+					continue
+				}
 			}
-			r.noteMachineUse(name, status)
+			m := held[a.Name]
+			r.noteMachineUse(a.Name, a.UID, vmrunner.MachineStatus{State: m.State, CPUs: m.CPUs, MemoryMiB: m.MemoryMiB, UsedMiB: m.UsedMiB, Warming: m.Warming})
 		}
 	}
 	lock.Unlock()
@@ -372,10 +371,8 @@ func roundedMiB(mib int) int {
 	return (mib + memoryRequestStepMiB - 1) / memoryRequestStepMiB * memoryRequestStepMiB
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: puts the agents a reclaim chose to sleep, and answers how many of them it did. The idle probe they were chosen on takes time, and the api-server writes pins and activity without taking the owner's lock, so each victim is read again just before its stamp: one that gained a pin, fresh activity, a stop request or a migration since selection is left running, and so is one whose version moved between that read and the stamp. The other victims are still reclaimed, since the room the start needs is freed by whichever of them holds it. The count is what the caller counts as room made even when a later one fails: a failure stops the loop, so the agents it did hibernate are the side effects the retry finds and the ones it did not are the work a later pass repeats. A victim whose stop was accepted and whose gateway is down counts even when the status write that publishes it failed, because that room is freed and the next pass cannot choose it again; one it skipped counts nothing, since it still holds its room.
+// UNIT_BOUNDARY_DESCRIPTION: puts the agents a reclaim chose to sleep, and answers how many of them it did. The idle probe they were chosen on takes time, and the api-server writes pins and activity without taking the owner's lock, so each victim is read again just before its stamp: one that gained a pin, fresh activity, a stop request or a migration since selection is left running, and so is one whose version moved between that read and the stamp. Each victim is stamped at its own turn, so a pass that read activity after the batch began still finds that victim's stamp newer than what it read. The other victims are still reclaimed, since the room the start needs is freed by whichever of them holds it. The count is what the caller counts as room made even when a later one fails: a failure stops the loop, so the agents it did hibernate are the side effects the retry finds and the ones it did not are the work a later pass repeats. A victim whose stop was accepted and whose gateway is down counts even when the status write that publishes it failed, because that room is freed and the next pass cannot choose it again; one it skipped counts nothing, since it still holds its room.
 func (r *AgentReconciler) hibernateReclaimed(ctx context.Context, chosen []reclaimCandidate, owner, forName, why string) (int, error) {
-	now := r.clockNow().UTC()
-	stamp := now.Format(time.RFC3339Nano)
 	hibernated := 0
 	for _, c := range chosen {
 		live, err := r.backend.Get(ctx, c.name)
@@ -386,6 +383,8 @@ func (r *AgentReconciler) hibernateReclaimed(ctx context.Context, chosen []recla
 		if err != nil {
 			return hibernated, err
 		}
+		now := r.clockNow().UTC()
+		stamp := now.Format(time.RFC3339Nano)
 		if _, ok := reclaimEligible(peer, effectiveIdleTimeout(peer.Spec.HibernationTimeout, r.config.AgentBase), now, r.reclaimFloor(peer, now, c.forRefusedStart)); !ok {
 			slog.InfoContext(ctx, "left an agent running: it stopped being idle while its reclaim was being decided", "agent", c.name, "for", forName, "owner", owner)
 			continue

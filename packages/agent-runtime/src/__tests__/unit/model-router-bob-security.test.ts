@@ -137,7 +137,6 @@ async function routerFor(
       bob: {
         dialects: ["openai-chat"],
         modelFromSession: true,
-        tierAliases: ["premium-ide"],
         bobGateway: true,
       },
     },

@@ -16,7 +16,8 @@ const (
 	istioResource = "authorizationpolicies"
 )
 
-var authzPolicyGVR = schema.GroupVersionResource{
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's two AuthorizationPolicies, which the controller writes in the release namespace and the release-namespace sweep reads.
+var AuthzPolicyGVR = schema.GroupVersionResource{
 	Group:    istioGroup,
 	Version:  istioVersion,
 	Resource: istioResource,

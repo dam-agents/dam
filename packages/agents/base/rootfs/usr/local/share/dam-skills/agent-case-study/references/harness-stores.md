@@ -25,7 +25,7 @@ Shape:
 
 All `meta` fields are optional.
 `tombstones` lists sessions the owner deleted — skip them.
-Classify: `type == "schedule_cron"` is a scheduled run, `type == "invocation"` is a run a driver agent spawned, `threadTs` present is channel-driven, otherwise on-demand.
+Classify: `type == "schedule_cron"` is a scheduled run, `type == "invocation"` is an older kind that only stored sessions carry, `threadTs` present is channel-driven, otherwise on-demand.
 Count the window like:
 
 ```sh
@@ -68,7 +68,6 @@ Read a whole session: the file top-to-bottom is the conversation; assistant line
 Store: SQLite at `~/.bob/db/bob.db`, tables `tasks` (one per conversation) and `messages`.
 `tasks` carries `id`, `title`, `first_message`, `directory`, `updated_at` (epoch milliseconds).
 `messages` carries `role`, `data` (JSON: `{"role": …, "content": string | [{"text": …}]}`), `created_at` (epoch milliseconds).
-Platform session id ↔ bob task id map: `~/.bob/platform-shim-sessions.json`.
 
 List conversations in the window:
 

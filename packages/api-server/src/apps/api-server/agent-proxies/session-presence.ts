@@ -45,22 +45,13 @@ export function createSessionPresence(
 
   async function scanAgentIds(pattern: string): Promise<Set<string>> {
     const ids = new Set<string>();
-    let cursor = "0";
-    do {
-      const [next, keys] = await redis.scan(
-        cursor,
-        "MATCH",
-        pattern,
-        "COUNT",
-        500,
-      );
-      cursor = next;
-      for (const key of keys) {
+    for await (const keys of redis.scanStream({ match: pattern, count: 500 })) {
+      for (const key of keys as string[]) {
         const rest = key.slice(KEY_PREFIX.length);
         const cut = rest.lastIndexOf(":");
         if (cut > 0) ids.add(rest.slice(0, cut));
       }
-    } while (cursor !== "0");
+    }
     return ids;
   }
 

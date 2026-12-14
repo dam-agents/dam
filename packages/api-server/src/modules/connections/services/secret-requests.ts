@@ -4,8 +4,11 @@ import type {
   ConnectionsService,
   SecretRequestsService,
   SecretRequestView,
+  SecretlessConnectionCreateInput,
 } from "api-server-api";
 import { CredentialCheckNotPassed } from "../domain/credential-check.js";
+import { parseGitHubAppScope } from "../domain/github-app-scope.js";
+import { hasAppScope } from "../domain/github-parent.js";
 import { securityLog } from "../../../core/security-log.js";
 import type { TtlStore } from "../../../core/ttl-store.js";
 import type { ConnectionTemplateRegistry } from "../domain/connection-template.js";
@@ -62,7 +65,11 @@ export function createSecretRequestsService(deps: {
   >;
   connections: Pick<
     ConnectionsService,
-    "createFromTemplate" | "update" | "getConnection" | "updateAgentConnections"
+    | "createFromTemplate"
+    | "update"
+    | "getConnection"
+    | "updateAgentConnections"
+    | "setGrantScope"
   >;
   agentName: (agentId: string) => Promise<string | null>;
   now?: () => number;
@@ -95,11 +102,58 @@ export function createSecretRequestsService(deps: {
     return pending;
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: gives the Agent that asked for a GitHub App installation the installation itself, with the scope its request named on the Agent's grant, in one step; a request that named full access gets a grant with no scope, and one that named nothing gets no grant, since the owner chose to give it none. A grant that fails is logged and answers false: the installation is saved either way. */
+  async function grantAccount(
+    agentId: string,
+    connectionId: string,
+    requested: SecretlessConnectionCreateInput,
+  ): Promise<boolean> {
+    if (requested.authKind !== "github-app") return false;
+    if (requested.fullAccess) return grantTo(agentId, connectionId);
+    let scope: ReturnType<typeof parseGitHubAppScope>;
+    try {
+      scope = parseGitHubAppScope(requested);
+    } catch {
+      return false;
+    }
+    if (!hasAppScope(scope)) return false;
+    try {
+      await deps.connections.setGrantScope({
+        agentId,
+        connectionId,
+        scope: {
+          kind: "github-installation",
+          scope: {
+            ...(scope.repositories?.length
+              ? { repositories: scope.repositories as [string, ...string[]] }
+              : {}),
+            ...(scope.repositoryIds?.length
+              ? { repositoryIds: scope.repositoryIds as [number, ...number[]] }
+              : {}),
+            ...(scope.permissions ? { permissions: scope.permissions } : {}),
+          },
+        },
+      });
+      return true;
+    } catch (err) {
+      securityLog("warn", "connection.secret_request_grant_failed", {
+        category: "credential",
+        actor: deps.ownerId,
+        actorKind: "user",
+        agentId,
+        target: connectionId,
+        result: "failure",
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
+  }
+
   async function grantedAgents(
     conn: Connection,
   ): Promise<{ id: string; name: string }[]> {
     const holders = conn.isParent
-      ? (await deps.repo.listChildren(conn.id)).map((c) => c.id)
+      ? [conn.id, ...(await deps.repo.listChildren(conn.id)).map((c) => c.id)]
       : [conn.id];
     const ids = [
       ...new Set(
@@ -246,7 +300,7 @@ export function createSecretRequestsService(deps: {
       try {
         if (claimed.action === "create") {
           connectionId = await deps.connections.createFromTemplate(
-            withSecret(claimed.connection, secret),
+            withSecret(accountOnly(claimed.connection), secret),
             policy,
           );
         } else {
@@ -272,9 +326,13 @@ export function createSecretRequestsService(deps: {
       const granted =
         claimed.agentId && claimed.action === "create"
           ? {
-              granted:
-                !saved?.isParent &&
-                (await grantTo(claimed.agentId, connectionId)),
+              granted: saved?.isParent
+                ? await grantAccount(
+                    claimed.agentId,
+                    connectionId,
+                    claimed.connection,
+                  )
+                : await grantTo(claimed.agentId, connectionId),
             }
           : {};
       await deps.outcomes.set(requestId, {
@@ -312,4 +370,17 @@ export function createSecretRequestsService(deps: {
       });
     },
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a request for a GitHub App installation, as the installation alone: what the Agent that asked may reach goes on its grant, never into a connection made from the installation. */
+function accountOnly(
+  input: SecretlessConnectionCreateInput,
+): SecretlessConnectionCreateInput {
+  if (input.authKind !== "github-app") return input;
+  const account = { ...input };
+  delete account.fullAccess;
+  delete account.repositories;
+  delete account.repositoryIds;
+  delete account.permissions;
+  return account;
 }

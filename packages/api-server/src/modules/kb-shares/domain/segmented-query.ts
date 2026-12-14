@@ -1,7 +1,13 @@
 import type { IndexSegment } from "agent-runtime-api/kb-snapshot";
 import { tokenize } from "agent-runtime-api/kb-snapshot";
 
-import { BM25_B, BM25_K1, type SearchHit } from "./legacy-search-index.js";
+const BM25_K1 = 1.2;
+const BM25_B = 0.75;
+
+export interface SearchHit {
+  path: string;
+  score: number;
+}
 
 export function querySegments(
   segments: readonly IndexSegment[],

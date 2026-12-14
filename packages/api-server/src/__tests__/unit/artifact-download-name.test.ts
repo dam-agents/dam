@@ -7,6 +7,7 @@ import type { ArtifactLibraryServiceImpl } from "../../modules/artifact-library/
 import { createArtifactLibraryRoutes } from "../../modules/artifact-library/library-routes.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
 import { contentDisposition } from "../../core/content-disposition.js";
+import { signedIn, signedInRequest } from "../helpers/caller-context.js";
 
 /**
  * TEST_SCENARIO: A file name with a character outside Latin-1 (a Czech `ž`, an
@@ -78,16 +79,18 @@ function libraryApp(fileName: string) {
   } as unknown as ArtifactService;
 
   const app = new Hono<{ Variables: ApiVariables }>();
-  app.use("*", (c, next) => {
-    c.set("user", {
-      sub: "u1",
-      preferredUsername: "u1",
-      scopes: [],
-      agentIds: "*",
-    });
-    c.set("surface", "ui");
-    return next();
-  });
+  app.use(
+    "*",
+    signedInRequest(
+      signedIn("u1"),
+      {
+        records: {
+          artifact: async () => ({ owner: "u1", agentId: null }),
+        },
+      },
+      "ui",
+    ),
+  );
   app.route(
     "/",
     createArtifactLibraryRoutes({

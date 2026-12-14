@@ -1,7 +1,6 @@
 import { useCallback } from "react";
 
 import { getErrorMessage } from "../../../lib/errors.js";
-import { formatBytes } from "../../../lib/format-size.js";
 import { emitToast } from "../../../lib/toast.js";
 import { useStore } from "../../../store.js";
 import { type BundleEntry, importBundle } from "../api/import-bundle.js";
@@ -12,7 +11,9 @@ import {
   useFileRenameMutation,
   useFileUploadMutation,
   useFolderCreateMutation,
+  workspaceFileExists,
 } from "../api/queries.js";
+import { tooLargeMessage, UploadConflictError } from "../api/upload-file.js";
 import { trackImport } from "../track-import.js";
 import { useIsImporting } from "./use-is-importing.js";
 
@@ -54,16 +55,6 @@ function isConflictError(err: unknown): boolean {
 
 function sanitizeUploadName(name: string): string {
   return name.replace(/\\/g, "/").split("/").filter(Boolean).join("/") || name;
-}
-
-async function fileToBase64(file: File): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
 }
 
 export function useFileMutations(agentId: string | null) {
@@ -232,31 +223,21 @@ export function useFileMutations(agentId: string | null) {
       const dir = (targetDir ?? "").replace(/^\/+|\/+$/g, "");
       const prefix = dir ? `${dir}/` : "";
 
-      const uploadOne = async (
-        path: string,
-        contentBase64: string,
-        contentType: string | undefined,
-      ) => {
+      const confirmOverwrite = (path: string) =>
+        showConfirm(`"${path}" already exists. Overwrite?`, "Overwrite");
+
+      const uploadOne = async (path: string, file: File) => {
+        const exists = agentId
+          ? await workspaceFileExists(agentId, path).catch(() => false)
+          : false;
+        if (exists && !(await confirmOverwrite(path))) return false;
         try {
-          await uploadMutation.mutateAsync({
-            path,
-            contentBase64,
-            contentType,
-          });
+          await uploadMutation.mutateAsync({ path, file, overwrite: exists });
           return true;
         } catch (err) {
-          if (!isConflictError(err)) throw err;
-          const ok = await showConfirm(
-            `"${path}" already exists. Overwrite?`,
-            "Overwrite",
-          );
-          if (!ok) return false;
-          await uploadMutation.mutateAsync({
-            path,
-            contentBase64,
-            contentType,
-            overwrite: true,
-          });
+          if (!(err instanceof UploadConflictError)) throw err;
+          if (!(await confirmOverwrite(path))) return false;
+          await uploadMutation.mutateAsync({ path, file, overwrite: true });
           return true;
         }
       };
@@ -264,19 +245,14 @@ export function useFileMutations(agentId: string | null) {
       await trackImport(agentId, async () => {
         for (const file of list) {
           if (file.size > MAX_UPLOAD_BYTES) {
-            emitToast({
-              kind: "error",
-              message: `${file.name} exceeds ${formatBytes(MAX_UPLOAD_BYTES)} — skipped`,
-            });
+            emitToast({ kind: "error", message: tooLargeMessage(file) });
             continue;
           }
           const safe = sanitizeUploadName(file.name);
           if (!safe) continue;
           const path = `${prefix}${safe}`;
           try {
-            const contentBase64 = await fileToBase64(file);
-            const contentType = file.type || undefined;
-            const written = await uploadOne(path, contentBase64, contentType);
+            const written = await uploadOne(path, file);
             if (written)
               emitToast({ kind: "success", message: `Uploaded ${path}` });
           } catch (err) {

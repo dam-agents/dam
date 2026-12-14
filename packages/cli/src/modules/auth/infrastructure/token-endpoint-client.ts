@@ -60,6 +60,7 @@ async function postTokenEndpoint(
   try {
     res = await fetch(tokenEndpoint, {
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
         Accept: "application/json",

@@ -1,21 +1,20 @@
 {{- if .Values.postgres.enabled }}
 {{- /*
-Converge the in-cluster Postgres onto the split-role layout.
+Converge roles and grants on the in-cluster Postgres.
 
 The official image's entrypoint runs /docker-entrypoint-initdb.d scripts only
-on first PGDATA init, so an existing single-superuser cluster never re-runs
-`01-roles.sql` on its own. This post-install/post-upgrade hook runs that same
-idempotent SQL against the running database:
+on first PGDATA init, so an existing cluster never re-runs `01-roles.sql` on
+its own. This post-install/post-upgrade hook runs that same idempotent SQL
+against the running database:
   - fresh install: a harmless no-op (the init script already applied it);
-  - upgrade from the single-`platform`-superuser chart: creates the two
-    NOSUPERUSER app roles, hands each database + its objects to its app role,
-    and revokes cross-database CONNECT — with no manual SQL step.
+  - upgrade: converges roles, passwords, database ownership, and CONNECT
+    grants on the existing split-role database with no manual SQL step.
 
-It connects as the bootstrap superuser (`postgres.adminUser`) using the admin
-password, which postgres-secrets.yaml carries forward from the pre-upgrade
-shared password so authentication still works on the running database. App
-pods may CrashLoop in the short window between the rollout and this Job
-finishing; they recover once the roles they connect as exist.
+It connects as the bootstrap superuser (`postgres.adminUser`) using
+`POSTGRES_ADMIN_PASSWORD`, which postgres-secrets.yaml preserves across
+upgrades. Any pod waiting on a newly added role may CrashLoop in the short
+window between the rollout and this Job finishing; it recovers once the Job
+completes.
 */ -}}
 {{- $pgName := include "platform.postgres.fullname" . }}
 apiVersion: batch/v1

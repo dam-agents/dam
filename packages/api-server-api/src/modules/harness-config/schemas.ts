@@ -121,10 +121,6 @@ export const sessionDefaultsViewSchema = sessionDefaultsSchema.extend({
     .optional(),
 });
 
-export const harnessConfigSettledSchema = z.object({
-  settled: z.boolean(),
-});
-
 const harnessConfigSnapshotFields = z.object({
   model: z.string().nullable(),
   mode: z.string().nullable(),

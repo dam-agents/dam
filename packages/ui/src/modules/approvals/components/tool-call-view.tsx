@@ -1,9 +1,12 @@
-import type { ApprovalStatus, McpToolCallPayload } from "api-server-api";
+import {
+  type ApprovalStatus,
+  type McpToolCallPayload,
+  templateToolCallOf,
+} from "api-server-api";
 import { match } from "ts-pattern";
 
 import { toolCallArgumentRows } from "../lib/tool-call-argument-rows.js";
 import { toolCallArgumentsOf } from "../lib/tool-call-arguments.js";
-import { templateToolCallOf } from "../lib/tool-call-renderers.js";
 import { ArgumentsBlock } from "./arguments-block.js";
 import { SlackMessagePreview } from "./slack-message-preview.js";
 import { ToolCallArgumentList } from "./tool-call-argument-list.js";

@@ -434,18 +434,6 @@ vi.mock("../../modules/sessions/api/session-pair.js", () => ({
     operable: state.operable,
     refetch: state.refetch,
   }),
-  useProviderModels: (_agent: string, _harness: string, provider: string) => {
-    state.providersAsked.push(provider);
-    return {
-      data: state.models[provider],
-      isLoading: state.loading,
-      isFetching: state.loading,
-      isError: false,
-      operable: state.operable,
-      answerable: state.answerable ?? state.operable,
-      refetch: state.refetch,
-    };
-  },
 }));
 
 state.catalog = routedCatalog;
@@ -652,7 +640,7 @@ describe("the new session panel", () => {
     expect(document.activeElement).toBe(curve);
   });
 
-  /** TEST_SCENARIO: the panel opens on the fields while the profile in use is the only profile there is (QA: every new agent runs on the one profile "Default", so the chip and "Use a different provider" opened a list with one entry, and the provider choice was one hop further). */
+  /** TEST_SCENARIO: the panel opens on the fields while the profile in use is the only profile there is (QA: every new agent runs on the one profile "Default", so the chip opened a list with one entry, and the provider choice was one hop further). */
   it("opens on the fields while one profile is the only one", () => {
     state.chosen = {
       harness: "pi",
@@ -676,19 +664,6 @@ describe("the new session panel", () => {
     profilesState = [profile(), profile({ id: "p2", name: "Second" })];
     const node = mount(picker());
     expect(node.textContent).toContain("Saved profiles");
-  });
-
-  /** TEST_SCENARIO: "Use a different provider" in the CurveBender notice asks which provider to use, so the panel it opens lands on that row rather than on the harness above it. */
-  it("opens on the Provider row when the notice asked for a provider", () => {
-    state.chosen = {
-      harness: "pi",
-      provider: "ibm",
-      model: "ibm/aws/claude-opus-5-5",
-    };
-    mount(picker({ initialFocus: "provider" }));
-    expect(document.activeElement?.getAttribute("aria-label")).toContain(
-      "Provider:",
-    );
   });
 
   /** TEST_SCENARIO: a greyed provider cannot be picked at all: clicking it or pressing Enter or Space on it changes no chat default and saves nothing; an enabled provider is applied exactly once. */
@@ -2209,19 +2184,43 @@ describe("a model from a provider the agent is not connected to", () => {
 });
 
 describe("the old runtime path", () => {
-  /** TEST_SCENARIO: an agent whose runtime does not route by model name keeps today's per-provider model lists, leaving the routed panel to runtimes that do. */
-  it("lists each attached provider's models under its own heading", () => {
-    state.models = {
-      ibm: { availableModels: [{ value: "ibm-model", name: "IBM model" }] },
-      curve: {
-        availableModels: [{ value: "curve-model", name: "Curve model" }],
-      },
-    };
+  /** TEST_SCENARIO: an agent whose runtime has booted without Model Router renders a read-only image-upgrade notice and offers no qualified `<provider>/<model>` selection. */
+  it("shows a read-only upgrade notice without offering qualified models", () => {
     const html = renderToStaticMarkup(picker({ routed: false }));
-    expect(html).toContain("IBM model");
-    expect(html).toContain("Curve model");
-    expect(html).toContain('aria-label="Session settings"');
-    expect(html).not.toContain("More options");
+    expect(html).toContain("Update this agent&#x27;s image to change models.");
+    expect(html).not.toContain("ibm/azure/gpt-5.5");
+    expect(html).not.toContain("cb/rits/zai-org/glm-5-3");
+    expect(html).not.toContain('data-testid="session-pair-picker"');
+
+    const indicator = renderToStaticMarkup(
+      createElement(ModelIndicator, {
+        onToolApproval: () => {},
+        agentId: "agent",
+        sessionId: "s1",
+        harness: "pi",
+        provider: "ibm",
+        model: "sonnet",
+        carried,
+        routed: false,
+        onChoose: vi.fn(),
+        onConfigure: vi.fn(),
+        onNewSession: state.newSession,
+        onManageProviders: () => state.navigate("agent", "providers"),
+      }),
+    );
+    expect(indicator).toContain(
+      "sonnet · Update this agent&#x27;s image to change models.",
+    );
+    expect(indicator).not.toContain('data-testid="session-model-picker"');
+  });
+
+  /** TEST_SCENARIO: a never-booted agent (`hasRun: false`, no reported harnesses) is not misclassified as outdated and never asks to update its image. */
+  it("does not mark a never-booted agent as outdated", () => {
+    const html = renderToStaticMarkup(
+      picker({ routed: false, hasRun: false, carried: [] }),
+    );
+    expect(html).toContain("Start this agent once to choose a model.");
+    expect(html).not.toContain("Update this agent&#x27;s image");
   });
 });
 

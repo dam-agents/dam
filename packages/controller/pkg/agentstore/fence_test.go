@@ -36,16 +36,6 @@ func TestRefusal(t *testing.T) {
 	}
 }
 
-func TestRefusalWithAPostgresReader(t *testing.T) {
-	absorbed := map[string]string{MarkerKey: ModePostgres, KeyAbsorbed: "2026-10-24T00:00:00Z"}
-	if got := RefusalFor(ModePostgres, absorbed, true); got != "" {
-		t.Fatalf("a build that reads Postgres refused an absorbed store: %q", got)
-	}
-	if got := RefusalFor(ModeCRD, absorbed, true); got == "" {
-		t.Fatal("a build that reads Postgres accepted the custom resources after the switch")
-	}
-}
-
 func TestReadsRows(t *testing.T) {
 	for _, mode := range []string{ModePostgres, ModeContract} {
 		if !ReadsRows(mode) {
@@ -54,11 +44,5 @@ func TestReadsRows(t *testing.T) {
 	}
 	if ReadsRows(ModeCRD) {
 		t.Fatal("ReadsRows(crd) = true, want false: that release reads the custom resources")
-	}
-}
-
-func TestMarkerName(t *testing.T) {
-	if got := MarkerName("platform"); got != "platform-agent-store" {
-		t.Fatalf("MarkerName(platform) = %q, want platform-agent-store", got)
 	}
 }

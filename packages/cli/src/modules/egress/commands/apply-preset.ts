@@ -2,19 +2,20 @@ import { Command, Option } from "commander";
 import type { EgressPreset } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { confirm, exitCancelled } from "../../shared/prompt.js";
-import type { EgressService } from "../services/egress-service.js";
 
-export function buildApplyPresetCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createEgressService: (host: string) => EgressService;
-}): Command {
+export function buildApplyPresetCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("apply-preset")
     .description(
       "Replace existing preset rules on the Agent. Manual and connection-derived rules are preserved.",
@@ -72,9 +73,12 @@ export function buildApplyPresetCommand(deps: {
           if (!(await confirm("Continue?"))) exitCancelled(opts);
         }
 
-        const result = await deps
-          .createEgressService(host)
-          .applyPreset(agent.id, opts.preset);
+        const result = await trpcCall(async () => {
+          await deps.buildTrpc(host).egressRules.applyPreset.mutate({
+            agentId: agent.id,
+            preset: opts.preset,
+          });
+        });
         exitOnServiceError(result, host);
 
         if (opts.json) {

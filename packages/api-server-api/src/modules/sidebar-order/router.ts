@@ -1,17 +1,13 @@
 import { t } from "../../trpc.js";
-import {
-  browserOnlyProcedure,
-  readAgentProcedure,
-  requireWildcardBinding,
-} from "../../auth-procedures.js";
+import { onAccount } from "../../access-procedures.js";
 import { sidebarOrderAgentsInputSchema } from "./schemas.js";
 
 export const sidebarOrderRouter = t.router({
-  get: readAgentProcedure
-    .use(requireWildcardBinding)
-    .query(({ ctx }) => ctx.sidebarOrder.get()),
+  get: onAccount({ permission: "preferences:read" }).query(({ ctx }) =>
+    ctx.sidebarOrder.get(),
+  ),
 
-  setAgents: browserOnlyProcedure
+  setAgents: onAccount({ permission: "preferences:manage" })
     .input(sidebarOrderAgentsInputSchema)
     .mutation(({ ctx, input }) => ctx.sidebarOrder.setAgents(input.agentIds)),
 });

@@ -1,0 +1,149 @@
+{
+  "title": "Who reaches an artifact, and on which origin",
+  "desc": "An agent publishes with its platform tools and the owner works in the app; both reach the api-server's library, which keeps metadata in Postgres and bytes in the object store. A visitor with a share link opens a share page on the share host, which signs restricted visitors in; the artifact itself runs in a frame served from the content host, an origin with no cookie and no sign-in. Neither by-link host shares anything with the app origin.",
+  "zones": [
+    {
+      "label": "App and agent tools",
+      "col": 1,
+      "row": [
+        0,
+        1
+      ]
+    },
+    {
+      "label": "By-link hosts \u00b7 no app cookie",
+      "col": [
+        1,
+        2
+      ],
+      "row": 2
+    }
+  ],
+  "nodes": {
+    "agent": {
+      "col": 0,
+      "row": 0,
+      "kind": "workspace",
+      "title": "Agent",
+      "text": "Publishes with its tools",
+      "code": "packages/api-server/src/modules/artifact-library/mcp-tools.ts#export function registerArtifactLibraryTools("
+    },
+    "owner": {
+      "col": 0,
+      "row": 1,
+      "title": "Owner",
+      "text": "In the app",
+      "external": true
+    },
+    "library": {
+      "col": 1,
+      "row": [
+        0,
+        1
+      ],
+      "kind": "control",
+      "title": "Artifact library",
+      "text": [
+        "In the api-server:",
+        "versions, sharing,",
+        "host gate"
+      ],
+      "code": "packages/api-server/src/modules/artifact-library/services/artifact-library-service.ts#export function createArtifactLibraryService("
+    },
+    "store": {
+      "col": 2,
+      "row": 0,
+      "title": "Object store",
+      "text": "Content bytes",
+      "external": true
+    },
+    "postgres": {
+      "col": 2,
+      "row": 1,
+      "kind": "neutral",
+      "title": "Postgres",
+      "text": "Metadata, viewers",
+      "code": "packages/api-server/src/modules/artifact-library/infrastructure/artifact-library-repository.ts"
+    },
+    "visitor": {
+      "col": 0,
+      "row": 2,
+      "title": "Visitor",
+      "text": "Holds the link",
+      "external": true
+    },
+    "share": {
+      "col": 1,
+      "row": 2,
+      "kind": "boundary",
+      "title": "Share host",
+      "text": [
+        "Share page,",
+        "share sign-in"
+      ],
+      "code": "packages/api-server/src/modules/artifact-library/viewer/viewer-app.ts#export function createShareViewerApp("
+    },
+    "content": {
+      "col": 2,
+      "row": 2,
+      "kind": "boundary",
+      "title": "Content host",
+      "text": [
+        "The framed artifact,",
+        "no sign-in"
+      ],
+      "code": "packages/api-server/src/modules/artifact-library/viewer/content-app.ts#export function createContentApp("
+    }
+  },
+  "edges": [
+    {
+      "from": "agent",
+      "to": "library",
+      "label": "MCP tools",
+      "code": "packages/api-server/src/modules/artifact-library/mcp-tools.ts#export function registerArtifactLibraryTools("
+    },
+    {
+      "from": "owner",
+      "to": "library",
+      "label": "app",
+      "code": "packages/api-server-api/src/modules/artifact-library"
+    },
+    {
+      "from": "library",
+      "to": "store",
+      "label": "bytes",
+      "code": "packages/api-server/src/modules/artifacts/infrastructure/s3-artifact-store.ts#export function createS3ArtifactStore("
+    },
+    {
+      "from": "library",
+      "to": "postgres",
+      "label": "rows",
+      "code": "packages/api-server/src/modules/artifact-library/infrastructure/artifact-library-repository.ts#export function createArtifactLibraryRepository("
+    },
+    {
+      "from": "visitor",
+      "to": "share",
+      "label": "share link",
+      "code": "packages/api-server/src/modules/artifact-library/viewer/by-link-host-gate.ts#export function createByLinkHostGate("
+    },
+    {
+      "from": "share",
+      "to": "content",
+      "label": "frames"
+    }
+  ],
+  "legend": [
+    {
+      "kind": "control",
+      "label": "Platform services"
+    },
+    {
+      "kind": "boundary",
+      "label": "By-link origins"
+    },
+    {
+      "kind": "workspace",
+      "label": "Agent workspace"
+    }
+  ]
+}

@@ -227,16 +227,3 @@ export function parentRepair(
 }
 
 export const REFUSED_ACCESS = "GitHub refused this access";
-
-export function childRepair(
-  child: Pick<ConnectionView, "status">,
-  maintenance: RowMaintenanceActions | undefined,
-): CardFix | null {
-  if (child.status !== "expired") return null;
-  return (
-    fixOf(
-      "Choose access again",
-      maintenance?.onEditScope ?? maintenance?.onReauthenticate,
-    ) ?? null
-  );
-}

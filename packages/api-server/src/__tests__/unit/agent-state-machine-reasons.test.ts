@@ -44,6 +44,14 @@ describe("computeAgentState with a machine reason", () => {
     expect(computeAgentState(notReady("MachineStorageFull"))).toBe("error");
   });
 
+  it("reads a start refused for the node's full image cache as an error, not as one still starting", () => {
+    expect(computeAgentState(notReady("MachineImageCacheFull"))).toBe("error");
+  });
+
+  it("reads a start refused because the runner has no port free as an error", () => {
+    expect(computeAgentState(notReady("MachineOutOfPorts"))).toBe("error");
+  });
+
   it("reads a runner whose node the cluster has lost as an error, not as one still starting", () => {
     expect(computeAgentState(notReady("MachineRunnerNodeLost"))).toBe("error");
   });

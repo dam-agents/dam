@@ -3,8 +3,6 @@ import { useStore } from "../../../store.js";
 import { STORAGE_PARTS, type StorageRow } from "../lib/pools.js";
 
 const PART_HINT: Record<string, string> = {
-  [STORAGE_PARTS.retained]:
-    "Space a machine's disk copy still holds on your server's storage.",
   [STORAGE_PARTS.rest]: "Logs and records that keep your agents running.",
 };
 

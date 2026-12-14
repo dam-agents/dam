@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 #MISE description="A failed e2e provision writes its status, and the wait reports it"
+#MISE sources=[".github/workflows/e2e.yml"]
+#MISE outputs=[]
+#MISE cache.enabled=true
 # Both halves are a workflow's shell, which nothing else runs, so this runs the
 # deployed scripts against a stubbed provision: one that fails, one that hangs,
 # one that fails late, one that succeeds. No cluster, no Lima.

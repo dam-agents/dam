@@ -1,6 +1,6 @@
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect } from "vitest";
-import type { Db } from "db";
+import { DEFAULT_DB_POOL_MAX, type Db } from "db";
 import {
   connectionAuthConfigSchema,
   type Connection,
@@ -61,6 +61,7 @@ function makeDeps(opts: { clientSecret: string | null }) {
 
   const dbUpdates: { auth: ConnectionAuthConfig }[] = [];
   const db = {
+    $client: { options: { max: DEFAULT_DB_POOL_MAX } },
     transaction: async <T>(fn: (tx: unknown) => Promise<T>) =>
       fn({ execute: async () => [] }),
     select: () => ({

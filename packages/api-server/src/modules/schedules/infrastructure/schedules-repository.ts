@@ -68,6 +68,12 @@ export interface SchedulesRepository {
     patch: ScheduleStatusWrite,
     tx?: Db | DbTx,
   ): Promise<void>;
+  replaceNextRun(
+    id: string,
+    expected: Date,
+    patch: ScheduleStatusWrite,
+    overtaken?: ScheduleStatusWrite,
+  ): Promise<boolean>;
   transaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T>;
   applyStatusPatch(id: string, patch: ScheduleStatusPatch): Promise<void>;
   clearPrecheckStatus(id: string): Promise<void>;
@@ -358,6 +364,42 @@ export function createSchedulesRepository(
           updatedAt: new Date(),
         })
         .where(eq(schedulesTable.id, id));
+    },
+
+    async replaceNextRun(id, expected, patch, overtaken): Promise<boolean> {
+      const columns = (write: ScheduleStatusWrite) => ({
+        ...(write.lastFiredAt !== undefined && {
+          lastFiredAt: write.lastFiredAt,
+        }),
+        ...(write.lastFiredResult !== undefined && {
+          lastFiredResult: write.lastFiredResult,
+        }),
+        ...(write.nextRun !== undefined && { nextRun: write.nextRun }),
+        updatedAt: new Date(),
+      });
+      const rows = await db
+        .update(schedulesTable)
+        .set(columns(patch))
+        .where(
+          and(
+            eq(schedulesTable.id, id),
+            eq(schedulesTable.enabled, true),
+            eq(schedulesTable.nextRun, expected),
+          ),
+        )
+        .returning({ id: schedulesTable.id });
+      if (rows.length > 0) return true;
+      if (overtaken)
+        await db
+          .update(schedulesTable)
+          .set(columns(overtaken))
+          .where(
+            and(
+              eq(schedulesTable.id, id),
+              sql`(${schedulesTable.lastFiredAt} is null or ${schedulesTable.lastFiredAt} < ${expected.toISOString()}::timestamptz)`,
+            ),
+          );
+      return false;
     },
 
     transaction(fn) {

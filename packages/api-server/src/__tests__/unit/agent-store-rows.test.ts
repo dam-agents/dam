@@ -25,8 +25,6 @@ const stored: KubeObject = {
       "agent-platform.ai/last-activity": "2026-10-24T10:00:00Z",
       "agent-platform.ai/stop-requested": "2026-10-24T10:05:00Z",
       "agent-platform.ai/roll-rev": "rev-7",
-      "agent-platform.ai/sweepable": "true",
-      "agent-platform.ai/lifetime-ms": "3600000",
       "agent-platform.ai/agent-kind": "stock",
       "agent-platform.ai/kb-template": "kb-1",
       "agent-platform.ai/kb-share-roots": "/home/agent/work,/home/agent/notes",
@@ -59,11 +57,11 @@ const stored: KubeObject = {
     backend: { type: "vm", vm: { nestedVirtualization: true } },
     requireConnectionAddress: true,
     webSearchControl: true,
-    telemetryAttributionId: "agent-root",
     secretRef: "agent-secrets",
     imagePullSecretRef: "registry-pull",
     l7Hosts: ["*.example.test", "api.example.test"],
     grantedConnectionIds: ["conn-1", "conn-2"],
+    derivedCredentials: [{ connectionId: "conn-2", key: "agent-agent-abc" }],
   },
   status: {
     observedGeneration: 12,
@@ -83,7 +81,7 @@ const stored: KubeObject = {
 };
 
 describe("an Agent crossing to rows and back", () => {
-  // TEST_SCENARIO: The api-server's readers, its tRPC contracts and the UI read one Agent; after the switch they must read the same one from rows. Every field a reader decides from has to survive both directions, including the ones only the controller writes.
+  // TEST_SCENARIO: The api-server's readers, its tRPC contracts and the UI read one Agent; after the switch they must read the same one from rows. Every field a reader decides from has to survive both directions, including the ones only the controller writes. The grant that has a derived credential of its own keeps it, because an Environment created from the Agent decides from it which grants it may take.
   it("keeps everything a reader decides from", () => {
     const mapped = rowsFromResource(stored, DEFAULTS, SWITCHED_AT);
     expect(mapped.refusal).toBeUndefined();
@@ -99,8 +97,6 @@ describe("an Agent crossing to rows and back", () => {
       resourceVersion: "12",
       stopRequested: true,
       disabled: false,
-      sweepable: true,
-      lifetimeMs: 3_600_000,
       kbTemplateId: "kb-1",
       kbShareRoots: ["/home/agent/work", "/home/agent/notes"],
       starterKit: "python-service",
@@ -119,11 +115,11 @@ describe("an Agent crossing to rows and back", () => {
       backend: { type: "vm", vm: { nestedVirtualization: true } },
       requireConnectionAddress: true,
       webSearchControl: true,
-      telemetryAttributionId: "agent-root",
       secretRef: "agent-secrets",
       imagePullSecretRef: "registry-pull",
       l7Hosts: ["*.example.test", "api.example.test"],
       grantedConnectionIds: ["conn-1", "conn-2"],
+      derivedCredentials: [{ connectionId: "conn-2", key: "agent-agent-abc" }],
     });
     expect(rebuilt.starterKitSeed).toEqual(before.starterKitSeed);
     expect(rebuilt.kitUpdatePending?.targetCommit).toBe(

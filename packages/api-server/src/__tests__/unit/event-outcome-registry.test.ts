@@ -14,15 +14,15 @@ describe("event outcome registry", () => {
       ran.push("hint");
     });
     registry.add("workspace-seed", async () => {
-      ran.push("invocation");
+      ran.push("next");
     });
 
     await registry.dispatch("workspace-seed")!(event, report);
 
-    expect(ran).toEqual(["hint", "invocation"]);
+    expect(ran).toEqual(["hint", "next"]);
   });
 
-  // TEST_SCENARIO: the hint handler emits to an RxJS subject, so a throwing subscriber propagates into the fan-out. The invocation's setup-failure handler must still run, or a failed seed leaves the Invocation waiting out its whole deadline.
+  // TEST_SCENARIO: the hint handler emits to an RxJS subject, so a throwing subscriber propagates into the fan-out. A handler registered after it must still run, or the report it reacts to is lost: the event report is already claimed and is never delivered again.
   test("a throwing handler does not cancel the handlers after it", async () => {
     const ran: string[] = [];
     const logged: string[] = [];
@@ -33,12 +33,12 @@ describe("event outcome registry", () => {
       throw new Error("subscriber raised");
     });
     registry.add("workspace-command", async () => {
-      ran.push("invocation");
+      ran.push("next");
     });
 
     await registry.dispatch("workspace-command")!(event, report);
 
-    expect(ran).toEqual(["invocation"]);
+    expect(ran).toEqual(["next"]);
     expect(logged).toEqual([
       "agent-1: workspace-command outcome handler failed: subscriber raised",
     ]);

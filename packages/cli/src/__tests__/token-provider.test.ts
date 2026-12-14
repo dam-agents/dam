@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ok, type Result } from "../result.js";
+import { createTokenEndpointResolver } from "../modules/auth/compose.js";
 import { createTokenProvider } from "../modules/auth/services/token-provider.js";
 import type {
   AuthStore,
@@ -389,5 +390,128 @@ describe("TokenProvider — not-logged-in path", () => {
       expect(r.error.kind).toBe("not-logged-in");
       if (r.error.kind === "not-logged-in") expect(r.error.host).toBe(HOST);
     }
+  });
+});
+
+describe("TokenProvider — a refresh stays with the sign-in it refreshes", () => {
+  // TEST_SCENARIO: the issuer a refresh goes to travels with the refresh token it sends, so the provider hands the resolver the issuer of the record it read and reads the store only once.
+  it("hands the resolver the issuer of the record it refreshes", async () => {
+    const saved = makeAuth(new Date(NOW.getTime() + 30_000).toISOString());
+    let reads = 0;
+    const store: AuthStore = {
+      async read() {
+        reads += 1;
+        return ok(new Map<HostUrl, HostAuth>([[HOST, saved]]));
+      },
+      async write() {
+        return ok(undefined);
+      },
+      async remove() {
+        return ok(undefined);
+      },
+    };
+    const calls: unknown[][] = [];
+    const tp = createTokenProvider({
+      authStore: store,
+      authEnvReader: envReader(undefined),
+      tokenEndpointClient: refreshClient(
+        ok({
+          kind: "success",
+          access_token: "AT-new",
+          refresh_token: "RT-new",
+          expires_in: 3600,
+          token_type: "Bearer",
+        }),
+      ),
+      hostMetadata: {
+        async resolve(...args: unknown[]) {
+          calls.push(args);
+          return ok({ tokenEndpoint: `${saved.issuer}/token` });
+        },
+      } as HostMetadataResolver,
+      now: () => NOW,
+    });
+
+    await tp.getValidAccessToken(HOST);
+
+    expect(reads).toBe(1);
+    expect(calls).toEqual([[HOST, saved.issuer]]);
+  });
+
+  /**
+   * TEST_SCENARIO: a sign-in completes between the store read that yields the
+   * saved sign-in and anything that follows it. The refresh keeps that record's
+   * refresh token and issuer together: the token goes to the issuer saved beside
+   * it, and nothing reads the store again to find another issuer.
+   */
+  it("sends the saved refresh token to the issuer saved beside it", async () => {
+    const saved = makeAuth(new Date(NOW.getTime() + 30_000).toISOString());
+    const signedInAgain: HostAuth = {
+      ...saved,
+      issuer: "http://other-idp/realms/platform",
+      refreshToken: "RT-of-the-new-sign-in",
+    };
+    let reads = 0;
+    const store: AuthStore = {
+      async read() {
+        reads += 1;
+        return ok(
+          new Map<HostUrl, HostAuth>([
+            [HOST, reads === 1 ? saved : signedInAgain],
+          ]),
+        );
+      },
+      async write() {
+        return ok(undefined);
+      },
+      async remove() {
+        return ok(undefined);
+      },
+    };
+    const asked: string[] = [];
+    const hostMetadata = createTokenEndpointResolver({
+      async discover(issuer) {
+        asked.push(issuer);
+        return ok({
+          tokenEndpoint: `${issuer}/token`,
+          revocationEndpoint: `${issuer}/revoke`,
+          deviceAuthorizationEndpoint: `${issuer}/device`,
+        });
+      },
+    });
+    const sent: Array<{ tokenEndpoint: string; refreshToken: string }> = [];
+    const tp = createTokenProvider({
+      authStore: store,
+      authEnvReader: envReader(undefined),
+      tokenEndpointClient: {
+        async exchangeDeviceCode() {
+          throw new Error("not used in token-provider tests");
+        },
+        async refresh(input) {
+          sent.push(input);
+          return ok({
+            kind: "success",
+            access_token: "AT-new",
+            refresh_token: "RT-new",
+            expires_in: 3600,
+            token_type: "Bearer",
+          });
+        },
+      },
+      hostMetadata,
+      now: () => NOW,
+    });
+
+    await tp.getValidAccessToken(HOST);
+
+    expect(reads).toBe(1);
+    expect(asked).toEqual([saved.issuer]);
+    expect(sent).toEqual([
+      {
+        tokenEndpoint: `${saved.issuer}/token`,
+        clientId: saved.cliClientId,
+        refreshToken: saved.refreshToken,
+      },
+    ]);
   });
 });

@@ -8,6 +8,15 @@ depends = [":check:*"]
 description = "Regenerate every docs projection"
 depends = [":fix:*"]
 
+[tasks."check:diagrams"]
+description = "Every picture in docs/diagrams matches its spec and fits a doc page"
+run = { task = "//docs:fix:diagrams", args = ["--check"] }
+sources = ["diagrams/*", ".mise/lib/diagram/*", ".mise/tasks/fix/diagrams"]
+outputs = []
+cache.enabled = true
+deny_net = true
+deny_write = true
+
 [tasks."check:adr-index"]
 description = "docs/adrs/index.md matches its regeneration from ADR frontmatter"
 run = { task = "//docs:fix:adr-index", args = ["--check"] }
@@ -24,10 +33,22 @@ deny_write = true
 # event moved.
 [tasks."fix:activity-events"]
 description = "Regenerate docs/activity-events.md from the event registry"
-dir = "{{vars.repo_root}}/packages/api-server"
+dir = "{{env.PLATFORM_REPO_ROOT}}/packages/api-server"
 run = "node scripts/event-coverage.mjs --doc"
 
 [tasks."check:activity-events"]
 description = "docs/activity-events.md matches the event registry"
-dir = "{{vars.repo_root}}/packages/api-server"
+dir = "{{env.PLATFORM_REPO_ROOT}}/packages/api-server"
+# The registry is read through the package's TypeScript program, which its tsconfig's include selects.
+sources = [
+  "src/**",
+  "tsconfig.json",
+  "scripts/event-coverage.mjs",
+  "../dev-config/tsconfig.base.json",
+  "../dev-config/package.json",
+  "../../pnpm-lock.yaml",
+  "../../docs/activity-events.md",
+]
+outputs = []
+cache.enabled = true
 run = "node scripts/event-coverage.mjs --check-doc"

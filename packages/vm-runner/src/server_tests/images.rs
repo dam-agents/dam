@@ -176,7 +176,7 @@ async fn a_pinned_reference_is_never_resolved() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_machine_on_a_node_cache_boots_the_tree_the_service_unpacked() {
     let h = Harness::with("node-cache", on_node_cache);
-    let (service, _stop) = node_service(&h, Duration::from_millis(300)).await;
+    let (service, _stop) = node_service(&h, Duration::from_millis(300), |_| {}).await;
     h.server.put("m1", spec(true)).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
     let (image, launch) = locked(&h.fake.created).get("m1").cloned().unwrap();
@@ -197,11 +197,27 @@ async fn a_machine_on_a_node_cache_boots_the_tree_the_service_unpacked() {
     );
 }
 
+// TEST_SCENARIO: the cache service publishes a cache with no room under the reason runners of the previous release read, so the runner translates it back: the machine is refused under the cache's own reason, with the service's own message, and never under the memory reason the controller reclaims room for. A mapping the client stopped applying answers a boot that broke, or the owner's memory being full, for a node's disk.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cache_with_no_room_is_refused_under_the_caches_own_reason_through_the_service() {
+    let h = Harness::with("cache-full-service", on_node_cache);
+    let (_service, _stop) = node_service(&h, HOLD_LEASE, |c| c.fetch_ceiling = Some(0)).await;
+    h.server.put("m1", spec(true)).unwrap();
+    let status = h.settle("m1").await;
+    assert_eq!(status.reason, REASON_CACHE_FULL, "{status:?}");
+    assert!(
+        status.message.contains("ceiling"),
+        "the service's own message did not reach the machine: {status:?}"
+    );
+    assert_eq!(status.state, STATE_ABSENT, "{status:?}");
+    assert!(h.fake.calls().is_empty(), "{:?}", h.fake.calls());
+}
+
 // TEST_SCENARIO: a hibernated agent's machine must not keep its tree on the node cache, or every deploy would leave one retired image per stopped machine held until the service refuses every fetch. Once the machine is stopped the runner holds nothing for it, the service evicts the tree, and the next start fetches it again and boots.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stopped_machine_holds_nothing_and_fetches_its_tree_again_on_start() {
     let h = Harness::with("nc-stop", on_node_cache);
-    let (service, _stop) = node_service(&h, Duration::from_millis(300)).await;
+    let (service, _stop) = node_service(&h, Duration::from_millis(300), |_| {}).await;
     h.server.put("m1", spec(true)).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
     h.server.put("m1", spec(false)).unwrap();
@@ -228,7 +244,7 @@ async fn a_stopped_machine_holds_nothing_and_fetches_its_tree_again_on_start() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_cache_that_cannot_be_reached_boots_only_what_the_runner_holds() {
     let h = Harness::with("node-cache-down", on_node_cache);
-    let (_service, stop) = node_service(&h, HOLD_LEASE).await;
+    let (_service, stop) = node_service(&h, HOLD_LEASE, |_| {}).await;
     h.server.put("m1", spec(true)).unwrap();
     assert_eq!(h.settle("m1").await.state, STATE_RUNNING);
     stop.cancel();
@@ -259,4 +275,36 @@ async fn a_node_cache_that_cannot_be_reached_boots_only_what_the_runner_holds() 
         "the refusal does not say the mount is the runner's own read-only one: {refused:?}"
     );
     assert!(!locked(&h.fake.created).contains_key("m3"));
+}
+
+// TEST_SCENARIO: the tree a cache that cannot be reached still boots is one this runner holds. A reference pinned by digest is answered by that digest alone: a machine whose stored spec names the same pin may have stopped mid-update on another digest, and a scan by name would boot that other image for a caller that pinned this one. It is refused as the cache's fault, like any other reference the runner cannot serve.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_cache_that_cannot_be_reached_never_boots_another_digest_for_a_pin() {
+    let h = Harness::with("pinned-down", on_node_cache);
+    let pinned = format!("quay.io/x/vm:1@sha256:{}", "a".repeat(64));
+    let other = format!("sha256:{}", "b".repeat(64));
+    let entry = digest_path(&h.dir.join("images"), &other);
+    fs::create_dir_all(entry.join(ROOTFS_DIR)).unwrap();
+    fs::write(
+        entry.join(LAUNCH_FILE),
+        r#"{"entrypoint":["/from-tree"],"cmd":[],"env":[],"workingDir":"/"}"#,
+    )
+    .unwrap();
+    let machine = h.dir.join("machines/m1");
+    fs::create_dir_all(&machine).unwrap();
+    let mut left = spec(true);
+    left.image.clone_from(&pinned);
+    write_spec(&h.dir.join("machines"), "m1", &left).unwrap();
+    fs::write(machine.join(IMAGE_DIGEST_FILE), &other).unwrap();
+
+    let mut asked = spec(true);
+    asked.image = pinned;
+    h.server.put("m2", asked).unwrap();
+    let refused = h.settle("m2").await;
+    assert_eq!(refused.reason, REASON_CACHE_UNREACHABLE, "{refused:?}");
+    assert!(refused.message.contains("cannot be reached"), "{refused:?}");
+    assert!(
+        !locked(&h.fake.created).contains_key("m2"),
+        "a machine pinned to one digest booted another"
+    );
 }

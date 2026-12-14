@@ -1,6 +1,12 @@
 import type { z } from "zod";
 import type { SessionChoiceSlots } from "../harness-config/types.js";
 import type {
+  ArtifactPageState,
+  PageDataListResult,
+  PageDataPiece,
+  PageDataReadResult,
+} from "./page-data.js";
+import type {
   artifactCallAgentApiInputSchema,
   artifactPromptChoiceInputSchema,
   artifactCallAgentApiResultSchema,
@@ -122,24 +128,18 @@ export interface FolderUpdateInput {
   name?: string;
 }
 
-export interface ArtifactUploadTicket {
-  url: string;
-  uploadRef: string;
-  expiresSeconds: number;
-  maxBytes: number;
-}
-
 export interface ArtifactLibraryService {
-  listTouches(input: {
-    agentId: string;
-    sessionIds: readonly string[];
-    limit?: number;
-  }): Promise<ArtifactTouch[]>;
   list(filter?: ArtifactListFilter): Promise<LibraryArtifact[]>;
   get(id: string): Promise<LibraryArtifact | null>;
   getContent(id: string, version?: number): Promise<ArtifactContent | null>;
   getPreviewHtml(id: string, version?: number): Promise<string | null>;
   listVersions(id: string): Promise<ArtifactVersionInfo[]>;
+  listPageData(id: string, prefix?: string): Promise<PageDataPiece[]>;
+  readPiece(id: string, name: string): Promise<PageDataReadResult>;
+  listPieceNames(id: string, prefix?: string): Promise<PageDataListResult>;
+  getSnapshotCheckHtml(id: string): Promise<string | null>;
+  refreshSnapshot(id: string): Promise<void>;
+  pageState(id: string): Promise<ArtifactPageState | null>;
   create(
     input: ArtifactCreateInput,
     attribution?: {
@@ -155,7 +155,6 @@ export interface ArtifactLibraryService {
   ): Promise<LibraryArtifact>;
   setSharing(id: string, input: ArtifactSharingInput): Promise<LibraryArtifact>;
   delete(id: string): Promise<void>;
-  createUploadUrl(fileName: string): Promise<ArtifactUploadTicket>;
 
   listFolders(): Promise<ArtifactFolder[]>;
   createFolder(name: string): Promise<ArtifactFolder>;
@@ -188,14 +187,6 @@ export interface ArtifactPromptChoiceRow {
   id: string;
   title: string;
   choice: SessionChoiceSlots;
-}
-
-export interface ArtifactTouch {
-  artifactId: string;
-  version: number;
-  sessionId: string;
-  touchedAt: string;
-  fileName: string;
 }
 
 export interface ArtifactTouchService {

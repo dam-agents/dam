@@ -113,6 +113,8 @@ function tokenPrices(prices: DollarTokenPrices): TokenPrices {
   );
 }
 
-function micros(dollars: number): number {
+export function dollarsToMicros(dollars: number): number {
   return Math.round(dollars * MICROS_PER_DOLLAR);
 }
+
+const micros = dollarsToMicros;

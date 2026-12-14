@@ -132,4 +132,46 @@ describe("discoverIssuerFromResourceHost", () => {
     const { impl } = fetchStub({});
     expect(await discoverIssuerFromResourceHost(HOST, impl)).toBeNull();
   });
+
+  // TEST_SCENARIO: when protected-resource metadata names an issuer whose token_endpoint carries embedded credentials and the origin fallback finds nothing, discovery rethrows the field-named credential error instead of reporting null.
+  it("rethrows DiscoveryEndpointCredentialsError when the named issuer has embedded credentials and origin fallback finds nothing", async () => {
+    const { impl } = fetchStub({
+      [`${HOST}/.well-known/oauth-protected-resource`]: {
+        authorization_servers: [ISSUER],
+      },
+      [`${ISSUER}/.well-known/oauth-authorization-server`]: {
+        token_endpoint: "https://u:secret-pw@auth.example.com/token",
+      },
+    });
+
+    const failure = await discoverIssuerFromResourceHost(HOST, impl).catch(
+      (e: Error) => e,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toBe(
+      "OAuth metadata token_endpoint must not contain embedded credentials",
+    );
+    expect((failure as Error).message).not.toContain("secret-pw");
+    expect((failure as Error).message).not.toContain("auth.example.com");
+  });
+
+  // TEST_SCENARIO: when the issuer named in protected-resource metadata has embedded credentials on its token endpoint but the origin fallback serves clean metadata, the clean fallback wins.
+  it("lets a clean origin fallback win when the named issuer had embedded credentials", async () => {
+    const { impl } = fetchStub({
+      [`${HOST}/.well-known/oauth-protected-resource`]: {
+        authorization_servers: [ISSUER],
+      },
+      [`${ISSUER}/.well-known/oauth-authorization-server`]: {
+        token_endpoint: "https://u:secret-pw@auth.example.com/token",
+      },
+      [`${HOST}/.well-known/oauth-authorization-server`]: {
+        token_endpoint: `${HOST}/token`,
+      },
+    });
+
+    expect(await discoverIssuerFromResourceHost(HOST, impl)).toEqual({
+      issuerUrl: HOST,
+      tokenEndpoint: `${HOST}/token`,
+    });
+  });
 });

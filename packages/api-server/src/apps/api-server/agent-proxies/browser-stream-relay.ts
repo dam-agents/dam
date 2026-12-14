@@ -1,9 +1,9 @@
 import { agentServiceAddress } from "../../../modules/agents/infrastructure/k8s.js";
 import type { AgentsRepository } from "../../../modules/agents/infrastructure/agents-repository.js";
 import type { SessionPresence } from "./session-presence.js";
-import { sanitizeCloseCode } from "./acp-relay.js";
 import {
   createWakeGatedRelay,
+  sanitizeCloseCode,
   type WakeGatedRelay,
 } from "./wake-gated-relay.js";
 
@@ -40,6 +40,7 @@ export function createBrowserStreamRelay(
     `ws://${agentServiceAddress(agentId, namespace)}`,
 ): BrowserStreamRelay {
   return createWakeGatedRelay({
+    name: "browser",
     repo,
     upstreamBase,
     upstreamPath: () => upstreamPath,

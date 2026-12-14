@@ -12,11 +12,6 @@ import {
 import type { ArtifactService } from "../artifacts/services/artifact-service.js";
 import { createAgentsRuntimeRepo } from "../runtime-delivery/infrastructure/outbox-repo.js";
 import { kbShareRowId, secretsEqual } from "./domain/share-string.js";
-import { workspacePrefixFrom } from "./domain/workspace-path.js";
-import {
-  createAgentFilesClient,
-  type AgentFilesClient,
-} from "./infrastructure/agent-files-client.js";
 import { createKbPublishPodClient } from "./infrastructure/kb-publish-client.js";
 import {
   claimPublish,
@@ -25,14 +20,12 @@ import {
   findActiveShareById,
   finishPublishFailure,
   finishPublishSuccess,
-  insertShare,
   findLatestShareByAgent,
   listActiveShareAgentIds,
   listActiveSharesByOwner,
   listDirtyActiveShares,
   releasePublishClaim,
   revokeShareByAgent,
-  updateSharePublicName,
   updateShareRoots,
   updateShareSecret,
 } from "./infrastructure/kb-shares-repository.js";
@@ -55,11 +48,6 @@ export type KbShareStorePort = Pick<
   ArtifactService,
   "put" | "get" | "delete" | "stat" | "createUploadUrl"
 >;
-
-export interface WorkspaceLocation {
-  agentHome: string;
-  agentWorkDir: string;
-}
 
 function resolveLimits(
   partial?: Partial<KbSharePublishLimits>,
@@ -112,20 +100,6 @@ function composeNudge(opts: {
   });
 }
 
-function makeListWorkspaceRoots(
-  files: AgentFilesClient,
-  workspacePrefix: string,
-): (agentId: string) => Promise<string[]> {
-  return async (agentId) => {
-    const [result] = await files.listDirs(agentId, [workspacePrefix]);
-    if (!result || !result.ok) return [];
-    return result.entries
-      .filter((entry) => entry.type === "dir" && !entry.name.startsWith("."))
-      .map((entry) => entry.name)
-      .sort();
-  };
-}
-
 interface ComposeShareServiceOpts {
   owner: string;
   db: Db;
@@ -133,38 +107,24 @@ interface ComposeShareServiceOpts {
   namespace: string;
   store: KbShareStorePort;
   ensureReady: (agentId: string) => Promise<void>;
-  workspace: WorkspaceLocation;
-  objectStoreConfigured: boolean;
   publishLimits?: Partial<KbSharePublishLimits>;
   logActor?: "user" | "agent";
 }
 
 function composeShareService(opts: ComposeShareServiceOpts): KbSharesService {
-  const workspacePrefix = workspacePrefixFrom(
-    opts.workspace.agentHome,
-    opts.workspace.agentWorkDir,
-  );
   const gate = composeKbPublishGate(opts);
   const nudge = composeNudge(opts);
   return createKbSharesService({
     owner: opts.owner,
     agents: opts.agents,
     findActiveByAgent: findActiveShareByAgent(opts.db),
-    findActiveById: findActiveShareById(opts.db),
     listActiveByOwner: listActiveSharesByOwner(opts.db),
-    insert: insertShare(opts.db),
     updateSecret: updateShareSecret(opts.db),
-    updatePublicName: updateSharePublicName(opts.db),
     updateRoots: updateShareRoots(opts.db),
     revokeByAgent: revokeShareByAgent(opts.db),
     purgeShareObjects: (row) => gate.purgeShareObjects(row),
     requestFlush: (agentId) => nudge.requestFlush(agentId),
     unconfigurePod: (agentId) => nudge.unconfigure(agentId),
-    listWorkspaceRoots: makeListWorkspaceRoots(
-      createAgentFilesClient(opts.namespace),
-      workspacePrefix,
-    ),
-    objectStoreConfigured: opts.objectStoreConfigured,
     ...(opts.logActor ? { logActor: opts.logActor } : {}),
   });
 }
@@ -181,10 +141,9 @@ export interface KbShareAgentOps {
   status(agentId: string): Promise<KbShareView | null>;
 }
 
-export function composeKbShareAgentOps(
-  opts: Omit<ComposeShareServiceOpts, "logActor">,
+export function kbShareAgentOps(
+  service: Pick<KbSharesService, "status" | "create" | "refresh">,
 ): KbShareAgentOps {
-  const service = composeShareService({ ...opts, logActor: "agent" });
   return {
     async share(agentId) {
       const existing = await service.status(agentId);
@@ -194,6 +153,12 @@ export function composeKbShareAgentOps(
     refresh: (agentId) => service.refresh({ agentId }),
     status: (agentId) => service.status(agentId),
   };
+}
+
+export function composeKbShareAgentOps(
+  opts: Omit<ComposeShareServiceOpts, "logActor">,
+): KbShareAgentOps {
+  return kbShareAgentOps(composeShareService({ ...opts, logActor: "agent" }));
 }
 
 export function createKbShareResolver(db: Db): (

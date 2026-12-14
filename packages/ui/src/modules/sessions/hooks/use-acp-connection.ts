@@ -1,8 +1,7 @@
 import type { ClientConnection } from "@agentclientprotocol/sdk";
 import {
+  platformCatchUpMetaSchema,
   platformClippedReplayMetaSchema,
-  type PlatformContinuedFrom,
-  platformContinuedFromSchema,
   platformQueueMetaSchema,
   platformReplayTurnMetaSchema,
   platformRunStartsMetaSchema,
@@ -28,33 +27,32 @@ import { unstoredSessionPrompts } from "../../acp/errors.js";
 import {
   appendInterruptedNotice,
   appendUndelivered,
-  applyUpdate,
-  dropSuperseded,
   failQueuedOnDisconnect,
   heldStillUndelivered,
   mergeLocalFailures,
-  settleReplay,
+  withWorkingReply,
 } from "../../acp/session-projection.js";
 import type { AcpUpdate, FrameMeta, UpdateHandler } from "../../acp/types.js";
 import { RECONNECT_DELAYS } from "../../acp/utils.js";
 import { agentsKeys } from "../../agents/api/queries.js";
 import { isAccessRevokedClose } from "../../agents/lib/access-revoked.js";
-import { readContinuedFrom } from "../../invocations/api/queries.js";
-import { handOverUndelivered } from "../api/acp-session-ops.js";
 import { seedStartedSession } from "../api/queries.js";
 import { settledNextSessionPair } from "../api/session-pair.js";
 import { draftKey } from "../lib/draft-key.js";
+import { projectLines } from "../lib/project-lines.js";
 import {
   type PromptDelivery,
   withDeliveryTracking,
 } from "../lib/prompt-delivery.js";
 import { lastOutputAtOf } from "../lib/quiet-turn.js";
+import { sessionCache } from "../lib/session-cache.js";
 import { pairMeta } from "../lib/session-pair-options.js";
 import { lastReportedCommands } from "../lib/skill-commands.js";
 import {
-  clearUndelivered,
+  forgetSending,
   forgetUndelivered,
   readUndelivered,
+  SENDING_REASON,
 } from "../lib/undelivered-store.js";
 
 const REPLAY_IDLE_WINDOW_MS = 3000;
@@ -127,6 +125,22 @@ interface UseAcpConnectionResult {
   reset: () => void;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: a send's record waits in the browser until the runtime confirms the prompt, accepted or started, on whichever connection that confirmation arrives; then the record goes, so a reload never sends a confirmed prompt again. */
+function confirmingSends(
+  agentId: string | null,
+  inner: UpdateHandler,
+): UpdateHandler {
+  return (update, sessionId, frame) => {
+    if (
+      agentId !== null &&
+      (update.sessionUpdate === "platform_prompt_accepted" ||
+        update.sessionUpdate === "platform_prompt_started")
+    )
+      forgetSending(draftKey(agentId, sessionId), update.promptId);
+    inner(update, sessionId, frame);
+  };
+}
+
 export function useAcpConnection(
   opts: UseAcpConnectionOptions,
 ): UseAcpConnectionResult {
@@ -150,6 +164,7 @@ export function useAcpConnection(
   const reconnectAttemptRef = useRef(0);
   const isMountedRef = useRef(true);
   const reconnectFnRef = useRef<(() => void) | null>(null);
+  const reconnectNowRef = useRef<(() => Promise<void>) | null>(null);
   const pendingReloadRef = useRef<PendingReload | null>(null);
   const generationRef = useRef(0);
   const agentForksRef = useRef(false);
@@ -212,7 +227,6 @@ export function useAcpConnection(
       ws: WebSocket,
       agentId: string,
       startedSessionId: string,
-      continuedFrom: PlatformContinuedFrom | null,
       capabilities: StartedCapabilities,
     ) => {
       connectionRef.current?.ws.close();
@@ -228,7 +242,6 @@ export function useAcpConnection(
         draftKey(agentId, null),
         draftKey(agentId, startedSessionId),
       );
-      store.setContinuedFrom(continuedFrom);
       store.setHarnessForks(capabilities.forks);
       store.setSessionSteering(capabilities.steering);
       store.setSessionId(startedSessionId);
@@ -240,20 +253,6 @@ export function useAcpConnection(
     async (holders: { count: number }): Promise<StartedSession> => {
       if (!selectedAgent) throw new Error("No agent selected");
       const agentId = selectedAgent;
-      const continuesInvocation =
-        useStore.getState().drafts[draftKey(agentId, null)]
-          ?.continuesInvocation;
-      const read =
-        continuesInvocation === undefined
-          ? null
-          : await readContinuedFrom(agentId, continuesInvocation);
-      if (read?.kind === "unavailable") {
-        useStore.getState().dropDraftContinuation(agentId);
-        throw new Error(
-          `${read.reason} Send again to start the chat without it.`,
-        );
-      }
-      const continuedFrom = read?.kind === "ready" ? read.copy : null;
 
       let generation = generationRef.current;
       let listening = true;
@@ -262,10 +261,13 @@ export function useAcpConnection(
       const handler = makeUpdateHandler();
       const { connection, ws, forksSessions } = await openInitializedConnection(
         selectedAgent,
-        withDeliveryTracking(delivery, (update, updateSessionId, frame) => {
-          if (listening && generation === generationRef.current)
-            handler(update, updateSessionId, frame);
-        }),
+        withDeliveryTracking(
+          delivery,
+          confirmingSends(selectedAgent, (update, updateSessionId, frame) => {
+            if (listening && generation === generationRef.current)
+              handler(update, updateSessionId, frame);
+          }),
+        ),
       );
       ws.addEventListener("close", () => releaseStartSlot(holders));
 
@@ -282,7 +284,6 @@ export function useAcpConnection(
               type: SessionType.Regular,
               ...(next && pairMeta(next.pair)),
               ...(next?.pair.settings && { settings: next.pair.settings }),
-              ...(continuedFrom && { continuedFrom }),
               ...(next && { follows: next.picked ? null : "chat" }),
             },
           },
@@ -298,8 +299,6 @@ export function useAcpConnection(
         try {
           ws.close();
         } catch {}
-        if (continuedFrom && isInvalidParams(err))
-          useStore.getState().dropDraftContinuation(agentId);
         throw err;
       }
 
@@ -311,20 +310,12 @@ export function useAcpConnection(
           if (settled) return kept;
           settled = true;
           releaseStartSlot(holders);
-          if (continuedFrom) useStore.getState().dropDraftContinuation(agentId);
           kept = keep && ws.readyState === WebSocket.OPEN;
           if (!kept) {
             listening = false;
             return false;
           }
-          keepAsLive(
-            connection,
-            ws,
-            agentId,
-            startedSessionId,
-            continuedFrom,
-            capabilities,
-          );
+          keepAsLive(connection, ws, agentId, startedSessionId, capabilities);
           generation = generationRef.current;
           return true;
         },
@@ -361,7 +352,10 @@ export function useAcpConnection(
       if (!selectedAgent) throw new Error("No agent selected");
       const { connection, ws } = await openInitializedConnection(
         selectedAgent,
-        withDeliveryTracking(delivery, () => {}),
+        withDeliveryTracking(
+          delivery,
+          confirmingSends(selectedAgent, () => {}),
+        ),
       );
       const close = () => {
         try {
@@ -398,23 +392,36 @@ export function useAcpConnection(
     const existing = connectionRef.current;
     if (existing && existing.ws.readyState === WebSocket.OPEN) return existing;
     if (!selectedAgent) throw new Error("No agent selected");
+    const agentId = selectedAgent;
     const generation = generationRef.current;
     const handler = makeUpdateHandler();
     const { connection, ws, forksSessions } = await openInitializedConnection(
       selectedAgent,
-      withDeliveryTracking(delivery, (update, updateSessionId, frame) => {
-        if (generation !== generationRef.current) return;
-        const collector = collectorRef.current;
-        if (
-          collector &&
-          updateSessionId === collector.sid &&
-          frame?.replayFor === collector.token
-        ) {
-          collector.updates.push({ update, frame });
-          return;
-        }
-        handler(update, updateSessionId, frame);
-      }),
+      withDeliveryTracking(
+        delivery,
+        confirmingSends(selectedAgent, (update, updateSessionId, frame) => {
+          if (generation !== generationRef.current) return;
+          const collector = collectorRef.current;
+          if (
+            collector &&
+            updateSessionId === collector.sid &&
+            frame?.replayFor === collector.token
+          ) {
+            collector.updates.push({ update, frame });
+            return;
+          }
+          if (
+            updateSessionId &&
+            useStore.getState().sessionId === updateSessionId
+          )
+            sessionCache.append(agentId, updateSessionId, {
+              update,
+              frame: frame ?? {},
+            });
+          if (frame?.ownEcho) return;
+          handler(update, updateSessionId, frame);
+        }),
+      ),
     );
     if (generation !== generationRef.current) {
       ws.close();
@@ -434,6 +441,13 @@ export function useAcpConnection(
       const generation = generationRef.current;
       const live = await openConnection();
       const loadToken = crypto.randomUUID();
+      const cacheEpoch = selectedAgent
+        ? sessionCache.epoch(selectedAgent, sid)
+        : 0;
+      const base =
+        replayBefore === undefined && selectedAgent
+          ? sessionCache.whole(selectedAgent, sid)
+          : null;
       const collector = {
         sid,
         token: loadToken,
@@ -450,7 +464,12 @@ export function useAcpConnection(
             platform:
               replayBefore !== undefined
                 ? { replayBefore, loadToken }
-                : { tail: true, loadToken },
+                : {
+                    tail: true,
+                    loadToken,
+                    ownEchoes: true,
+                    ...(base && { since: base.address }),
+                  },
           },
         });
       } finally {
@@ -466,9 +485,11 @@ export function useAcpConnection(
               superseded?: unknown;
               runStarts?: unknown;
               queue?: unknown;
-              continuedFrom?: unknown;
               senders?: unknown;
               verdicts?: unknown;
+              address?: unknown;
+              epochChanged?: unknown;
+              gap?: unknown;
             };
           };
         } | null
@@ -502,9 +523,6 @@ export function useAcpConnection(
       const verdicts = platformVerdictsMetaSchema.safeParse(
         platformMeta?.verdicts ?? [],
       );
-      const continuedFrom = platformContinuedFromSchema.safeParse(
-        platformMeta?.continuedFrom,
-      );
       const clipped =
         clippedRaw === undefined
           ? null
@@ -524,38 +542,54 @@ export function useAcpConnection(
               ...collector.updates,
             ]
           : collector.updates;
-      const settled = dropSuperseded(
-        settleReplay(
-          updates.reduce<Message[]>(
-            (acc, { update, frame }) => applyUpdate(acc, update, frame),
-            [],
-          ),
-          { turnInFlight: turn.success && turn.data.inFlight },
-        ),
-        superseded.success ? superseded.data : [],
-      );
+      const catchUp = platformCatchUpMetaSchema.safeParse({
+        address: platformMeta?.address,
+        epochChanged: platformMeta?.epochChanged,
+        gap: platformMeta?.gap,
+      });
+      const caughtUp =
+        base !== null &&
+        catchUp.success &&
+        catchUp.data.epochChanged !== true &&
+        catchUp.data.gap !== true;
+      const lines = caughtUp ? [...base.lines, ...updates] : updates;
+      if (selectedAgent && generation === generationRef.current) {
+        if (replayBefore === undefined)
+          sessionCache.replace(selectedAgent, sid, lines, cacheEpoch);
+        else
+          sessionCache.prependPage(selectedAgent, sid, replayBefore, updates);
+      }
+      const settled = projectLines(lines, {
+        turnInFlight: turn.success && turn.data.inFlight,
+        superseded: superseded.success ? superseded.data : [],
+      });
       const localKey = selectedAgent ? draftKey(selectedAgent, sid) : null;
-      const recorded = localKey === null ? [] : readUndelivered(localKey);
+      const recorded =
+        localKey === null || replayBefore !== undefined
+          ? []
+          : readUndelivered(localKey);
+      const known = new Set([
+        ...(queue.success ? queue.data : []).map((q) => q.promptId),
+        ...(undelivered.success ? undelivered.data : []).map((u) => u.id),
+      ]);
       const held = heldStillUndelivered(
         recorded,
         settled,
         superseded.success ? superseded.data : [],
-      );
+      ).filter((r) => !known.has(r.id));
       if (localKey !== null)
         for (const r of recorded)
           if (!held.includes(r)) forgetUndelivered(localKey, r.id);
-      if (selectedAgent && localKey !== null && held.length > 0) {
-        handOverUndelivered(selectedAgent, sid, held)
-          .then(() => {
-            clearUndelivered(localKey);
-          })
-          .catch(() => {});
-      }
       const replayed = appendInterruptedNotice(
-        appendUndelivered(settled, [
-          ...(undelivered.success ? undelivered.data : []),
-          ...held,
-        ]),
+        appendUndelivered(
+          replayBefore === undefined
+            ? withWorkingReply(settled, turn.success && turn.data.inFlight)
+            : settled,
+          [
+            ...(undelivered.success ? undelivered.data : []),
+            ...held.filter((r) => r.reason !== SENDING_REASON),
+          ],
+        ),
         turn.success ? turn.data : undefined,
       );
       if (replayBefore === undefined && generation === generationRef.current) {
@@ -564,6 +598,12 @@ export function useAcpConnection(
           .setRunStarts([
             ...new Set([...useStore.getState().runStarts, ...runStarts]),
           ]);
+        if (selectedAgent)
+          sessionCache.keepQueue(
+            selectedAgent,
+            sid,
+            queue.success ? queue.data : [],
+          );
         useStore.getState().setQueuedPrompts(queue.success ? queue.data : []);
         useStore
           .getState()
@@ -572,6 +612,7 @@ export function useAcpConnection(
           );
         const commands = lastReportedCommands(collector.updates);
         if (commands) useStore.getState().setReportedCommands(sid, commands);
+        useStore.getState().setTurnRunning(turn.success && turn.data.inFlight);
         useStore.getState().setAttribution({
           senders: senders.success ? senders.data : [],
           verdicts: verdicts.success ? verdicts.data : [],
@@ -580,9 +621,6 @@ export function useAcpConnection(
               ? (turn.data.sender ?? null)
               : null,
         });
-        useStore
-          .getState()
-          .setContinuedFrom(continuedFrom.success ? continuedFrom.data : null);
         if (
           turn.success &&
           !turn.data.inFlight &&
@@ -677,21 +715,41 @@ export function useAcpConnection(
       reconnectAttemptRef.current = attempt + 1;
       setState("reconnecting");
 
-      reconnectTimerRef.current = setTimeout(async () => {
-        reconnectTimerRef.current = null;
-        if (!isMountedRef.current || !operableRef.current) return;
-        const currentSid = useStore.getState().sessionId;
-        const currentInst = useStore.getState().selectedAgent;
-        if (!currentSid || currentInst !== selectedAgent) return;
-        try {
-          await ensureLive();
-          reconnectAttemptRef.current = 0;
-        } catch {
-          reconnectFnRef.current?.();
-        }
-      }, delay);
+      reconnectTimerRef.current = setTimeout(reconnect, delay);
     };
+    const reconnect = async () => {
+      reconnectTimerRef.current = null;
+      if (!isMountedRef.current || !operableRef.current) return;
+      const currentSid = useStore.getState().sessionId;
+      const currentInst = useStore.getState().selectedAgent;
+      if (!currentSid || currentInst !== selectedAgent) return;
+      try {
+        await ensureLive();
+        reconnectAttemptRef.current = 0;
+      } catch {
+        reconnectFnRef.current?.();
+      }
+    };
+    reconnectNowRef.current = reconnect;
   }, [selectedAgent, ensureLive]);
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a reconnect waiting out its backoff runs at once
+   * when the tab comes back to the front. A background tab throttles its timers
+   * and its failed attempts push the backoff up, while the person who looks at
+   * the chat again is the one waiting for it. */
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      if (!reconnectTimerRef.current) return;
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+      reconnectAttemptRef.current = 0;
+      void reconnectNowRef.current?.();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () =>
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
 
   useEffect(() => {
     reconnectAttemptRef.current = 0;
@@ -783,13 +841,4 @@ export function useAcpConnection(
     connectionRef,
     reset,
   };
-}
-
-function isInvalidParams(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "code" in err &&
-    err.code === -32602
-  );
 }

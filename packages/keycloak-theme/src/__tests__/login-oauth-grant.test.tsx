@@ -86,21 +86,16 @@ async function click(id: string) {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-// TEST_SCENARIO: The bug: "No" posted only `code`, so Keycloak granted. The POST for "No" must carry `cancel`, and not `accept`.
-it("No submits cancel", async () => {
-  await click("kc-cancel");
-  expect(submitted).toEqual([["cancel", "code"]]);
-});
-
 // TEST_SCENARIO: "Yes" must still grant: its POST carries `accept`, and not `cancel`.
 it("Yes submits accept", async () => {
   await click("kc-login");
   expect(submitted).toEqual([["accept", "code"]]);
 });
 
-// TEST_SCENARIO: After the first click the page waits for Keycloak's answer. The buttons show they are busy, and a second click, on either button, sends no second POST.
+// TEST_SCENARIO: "No" must carry `cancel` (not just `code`, which Keycloak would treat as a grant). After that first click the buttons show they are busy, and a second click, on either button, sends no second POST.
 it("a second click does not submit again", async () => {
   await click("kc-cancel");
+  expect(submitted).toEqual([["cancel", "code"]]);
   await click("kc-login");
   await click("kc-cancel");
   expect(submitted).toEqual([["cancel", "code"]]);

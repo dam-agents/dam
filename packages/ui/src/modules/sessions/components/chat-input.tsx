@@ -16,7 +16,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { HOVER_ACTION } from "@/components/ui/hover-action";
 import { Textarea } from "@/components/ui/textarea";
-import { formatBytes } from "@/lib/format-size";
 import { cn } from "@/lib/utils";
 
 import { useAutoResize } from "../../../hooks/use-auto-resize.js";
@@ -24,7 +23,11 @@ import { isMobile } from "../../../lib/breakpoints.js";
 import { emitToast } from "../../../lib/toast.js";
 import { useStore } from "../../../store.js";
 import type { Attachment } from "../../../types.js";
-import { MAX_UPLOAD_BYTES } from "../../files/api/queries.js";
+import {
+  MAX_UPLOAD_BYTES,
+  RELAY_UPLOAD_BYTES,
+  tooLargeMessage,
+} from "../../files/api/upload-file.js";
 import { useCommandMenu } from "../hooks/use-command-menu.js";
 import { usePromptHistory } from "../hooks/use-prompt-history.js";
 import { useRotatingExample } from "../hooks/use-rotating-example.js";
@@ -47,6 +50,7 @@ export interface ChatInputProps {
   onStop: () => void;
   onTakeBack?: (() => void) | null;
   blockedReason?: string | null;
+  sendWaits?: "opening" | "reconnecting" | null;
   onBlockedClick?: () => void;
   stopBlockedReason?: string | null;
   harness?: string | null;
@@ -63,6 +67,7 @@ export function ChatInput({
   onStop,
   onTakeBack,
   blockedReason,
+  sendWaits = null,
   onBlockedClick,
   stopBlockedReason,
   harness = null,
@@ -109,11 +114,22 @@ export function ChatInput({
   const addFiles = useCallback(
     (files: FileList | File[]) => {
       if (!key) return;
+      const append = (attachment: Attachment) => {
+        const current = useStore.getState().drafts[key] ?? EMPTY_DRAFT;
+        setDraft(key, { attachments: [...current.attachments, attachment] });
+      };
       for (const file of Array.from(files)) {
         if (file.size > MAX_UPLOAD_BYTES) {
-          emitToast({
-            kind: "error",
-            message: `${file.name} exceeds ${formatBytes(MAX_UPLOAD_BYTES)} — skipped`,
+          emitToast({ kind: "error", message: tooLargeMessage(file) });
+          continue;
+        }
+        if (!IMAGE_MIME.includes(file.type) || file.size > RELAY_UPLOAD_BYTES) {
+          append({
+            kind: "file",
+            name: file.name,
+            file,
+            mimeType: file.type || "application/octet-stream",
+            size: file.size,
           });
           continue;
         }
@@ -122,23 +138,11 @@ export function ChatInput({
           const dataUrl = reader.result as string;
           const base64 = dataUrl.split(",")[1];
           if (!base64) return;
-          const attachment: Attachment = IMAGE_MIME.includes(file.type)
-            ? {
-                kind: "image",
-                data: base64,
-                mimeType: file.type,
-                name: file.name,
-              }
-            : {
-                kind: "file",
-                name: file.name,
-                data: base64,
-                mimeType: file.type || "application/octet-stream",
-                size: file.size,
-              };
-          const current = useStore.getState().drafts[key] ?? EMPTY_DRAFT;
-          setDraft(key, {
-            attachments: [...current.attachments, attachment],
+          append({
+            kind: "image",
+            data: base64,
+            mimeType: file.type,
+            name: file.name,
           });
         };
         reader.readAsDataURL(file);
@@ -241,47 +245,19 @@ export function ChatInput({
     apply: applyCommand,
   });
 
-  const [heldSendFor, setHeldSendFor] = useState<string | null>(null);
+  /* UNIT_BOUNDARY_DESCRIPTION: a send goes out at once, also while the session opens: the runtime holds a prompt for a session it is still loading and runs it once the history is in, and the send's record keeps it across a reload until the runtime confirms it. Only a dropped channel keeps the message in the draft, since a send held across a reconnect could go out after a Stop. */
+  const waiting = sendWaits === "reconnecting" ? "reconnecting" : null;
   const send = useCallback(() => {
-    if (!key || blockedReason) return;
+    if (!key || blockedReason || waiting === "reconnecting") return;
     const current = useStore.getState().drafts[key] ?? EMPTY_DRAFT;
     const text = current.text.trim();
     const files =
       current.attachments.length > 0 ? current.attachments : undefined;
     if (!text && !files) return;
-    if (loadingSession) {
-      setHeldSendFor(key);
-      return;
-    }
     promptHistory.reset();
     clearDraftContent(key);
     onSend(text, files);
-  }, [
-    key,
-    loadingSession,
-    blockedReason,
-    clearDraftContent,
-    onSend,
-    promptHistory,
-  ]);
-
-  /* UNIT_BOUNDARY_DESCRIPTION: a send typed while the session loads waits for it
-   * and goes out when the conversation is open, so a message to a waking agent is
-   * never dropped. Any other end leaves it in the draft, unsent: the person moved
-   * to another conversation, the load failed, or the composer is blocked. */
-  useEffect(() => {
-    if (heldSendFor === null) return;
-    if (heldSendFor !== key) {
-      setHeldSendFor(null);
-      return;
-    }
-    if (loadingSession) return;
-    setHeldSendFor(null);
-    const failed = useStore.getState().sessionError;
-    if (blockedReason || failed?.sessionId === useStore.getState().sessionId)
-      return;
-    send();
-  }, [heldSendFor, loadingSession, blockedReason, key, send]);
+  }, [key, waiting, blockedReason, clearDraftContent, onSend, promptHistory]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (commandMenu.onKeyDown(e)) {
@@ -354,9 +330,9 @@ export function ChatInput({
               ))}
             </div>
           )}
-          {heldSendFor !== null && (
+          {waiting === "reconnecting" && hasContent && (
             <div className="px-3 pt-3 text-2xs text-muted-foreground">
-              Sending as soon as this conversation opens…
+              Reconnecting to this agent — your message stays in the draft.
             </div>
           )}
           <div className="flex items-end gap-1 px-2 min-h-[56px]">
@@ -412,7 +388,12 @@ export function ChatInput({
                 size="icon"
                 className={`shrink-0 mb-[9px] ${hasContent ? "text-foreground" : "text-muted-foreground"} disabled:opacity-40`}
                 onClick={send}
-                disabled={sendDisabled || !key || !!blockedReason}
+                disabled={
+                  sendDisabled ||
+                  !key ||
+                  !!blockedReason ||
+                  waiting === "reconnecting"
+                }
                 aria-label={isComputing ? "Queue" : "Send"}
                 tooltip={isComputing ? "Queue" : "Send"}
               >

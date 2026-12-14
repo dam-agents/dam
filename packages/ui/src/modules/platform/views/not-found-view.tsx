@@ -1,15 +1,21 @@
-import { PageEmptyState } from "@/components/ui/page-empty-state";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 
 import { useStore } from "../../../store.js";
 
 export function NotFoundView() {
   const setView = useStore((s) => s.setView);
   return (
-    <PageEmptyState
+    <EmptyState
+      variant="page"
       title="Page not found"
-      message="This address does not match any page."
-      actionLabel="Go to Home"
-      onAction={() => setView("home")}
-    />
+      action={
+        <Button className="mt-1" onClick={() => setView("home")}>
+          Go to Home
+        </Button>
+      }
+    >
+      This address does not match any page.
+    </EmptyState>
   );
 }

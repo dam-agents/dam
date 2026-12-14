@@ -1,5 +1,9 @@
-import { Add, ChevronDown, Information } from "@carbon/icons-react";
-import { internalModel } from "api-server-api";
+import {
+  Add,
+  ChevronDown,
+  Information,
+  WarningAltFilled,
+} from "@carbon/icons-react";
 import { useId, useState } from "react";
 import { flushSync } from "react-dom";
 import type {
@@ -30,22 +34,17 @@ import { cn } from "@/lib/utils";
 import { FormError } from "../../../components/form-error.js";
 import { FormField } from "../../../components/form-field.js";
 import { useStore } from "../../../store.js";
-import { useHarnessConfigStatus } from "../../agents/api/harness-config.js";
+import {
+  useHarnessConfigStatus,
+  useResolvedHarnessConfig,
+} from "../../agents/api/harness-config.js";
 import { useIsAgentOperable } from "../../agents/api/queries.js";
 import { useProfiles } from "../../profiles/api/queries.js";
 import { AwakeModelsGate } from "../../sessions/components/awake-models-gate.js";
-import {
-  type Choice,
-  OptionPicker,
-} from "../../sessions/components/model-settings-panel.js";
 import { SessionPairPicker } from "../../sessions/components/session-pair-picker.js";
 import { StoredPairSummary } from "../../sessions/components/stored-pair-summary.js";
 import { nextSlots } from "../../sessions/lib/subagent-choice.js";
-import {
-  useHasHarnessDefault,
-  useScheduleDefault,
-  useSessionModelChoices,
-} from "../api/session-model.js";
+import { useScheduleDefault } from "../api/session-model.js";
 import {
   DAYS_ISO,
   daysSummary,
@@ -453,62 +452,6 @@ export function RowAddButton({
   );
 }
 
-const MODEL_HINT =
-  "Default is the harness's own default; where the agent has none, a schedule without a model follows the agent's model.";
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: Old runtime path: remove when agents.runtimeFleet.outdated is empty on prod.
- * The single model field of a schedule: a bare name from the agent's list.
- */
-export function ScheduleModelField({
-  agentId,
-  value,
-  onChange,
-}: {
-  agentId: string;
-  value: string;
-  onChange: (model: string) => void;
-}) {
-  const choices = useSessionModelChoices(agentId || null).filter(
-    (c) => c.value === value || !internalModel(c.value),
-  );
-  const hasDefault = useHasHarnessDefault(agentId || null);
-  const supported = choices.length > 0;
-  if (!supported && !value) return null;
-  const options: Choice[] = choices.map((c) => ({
-    id: c.value,
-    name: c.name,
-    description: c.description,
-  }));
-  if (value && !options.some((c) => c.id === value))
-    options.push({
-      id: value,
-      name: value,
-      description: supported
-        ? "Not in this agent's model list"
-        : "This agent can't switch a session's model; clear it so runs follow the agent",
-    });
-
-  return (
-    <FormField label="Model" hint={MODEL_HINT}>
-      <OptionPicker
-        title="Model"
-        choices={options}
-        value={value || null}
-        clearable
-        {...(hasDefault
-          ? {}
-          : {
-              placeholder: "Same as agent",
-              clearedLabel: "Same as agent",
-              clearedDescription: "Follows the model the agent is set to",
-            })}
-        onSelect={(id) => onChange(id ?? "")}
-      />
-    </FormField>
-  );
-}
-
 const SESSION_TITLE_HINT =
   "Shown in the session list instead of the title the agent derives from the prompt. Every run of a fresh schedule gets the same title.";
 
@@ -563,6 +506,7 @@ export function ScheduleChoicesField<T extends ChoicesControl>({
 }) {
   const typed = control as unknown as Control<ChoicesControl>;
   const { data: status } = useHarnessConfigStatus(agentId || null);
+  const { hasRun } = useResolvedHarnessConfig(agentId || null);
   const agentOperable = useIsAgentOperable(agentId || null);
   const openAgentSettings = useStore((s) => s.openAgentSettings);
   const routed = status?.modelRouter ?? false;
@@ -591,23 +535,34 @@ export function ScheduleChoicesField<T extends ChoicesControl>({
     routed && agentId ? agentId : null,
     null,
   );
-  const listedByRunningAgent =
-    !status?.harnesses ||
-    (!routed && status.sessionModel && !!status.defaultHarness);
-  if (agentId && status && !agentOperable && listedByRunningAgent)
+  const booted = hasRun || !!status?.harnesses;
+  if (agentId && status && !booted && !agentOperable)
     return (
       <FormField label="Model">
         <AwakeModelsGate agentId={agentId} />
       </FormField>
     );
-  if (!routed)
+  if (booted && !routed)
     return (
-      <ScheduleModelField
-        agentId={agentId}
-        value={modelField.value}
-        onChange={modelField.onChange}
-      />
+      <FormField label="Model">
+        <p
+          role="status"
+          className="flex items-center gap-1.5 text-sm text-muted-foreground"
+        >
+          <WarningAltFilled
+            size={14}
+            className="shrink-0 text-warning"
+            aria-hidden
+          />
+          <span>
+            {modelField.value
+              ? `${modelField.value} · Update this agent's image to change models.`
+              : "Update this agent's image to change models."}
+          </span>
+        </p>
+      </FormField>
     );
+  if (!routed) return null;
   const slots = scheduleSlots({
     profile: profileField.value,
     harness: harnessField.value,

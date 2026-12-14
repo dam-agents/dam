@@ -84,7 +84,7 @@ describe("proxyAgentForUrl", () => {
 });
 
 describe("wsClientOptions", () => {
-  // TEST_SCENARIO: inside an Agent the CLI's token is a placeholder, and the gateway swaps the real key in only for the Authorization header. Every WebSocket the CLI opens sends its token there as well as in the query, so `dam run`, `dam chat` and `dam ssh` reach the relay as the owner from inside an Agent.
+  // TEST_SCENARIO: inside an Agent the CLI's token is a placeholder, and the gateway swaps the real key in only for the Authorization header. Every WebSocket the CLI opens sends its token there as well as in the query, so `dam run` and `dam chat` reach the relay as the owner from inside an Agent.
   it("sends the URL's token as a bearer header", () => {
     const opts = wsClientOptions(
       "wss://dam.example.com/api/agents/a/acp?token=platform%3Aconn%3Aconn-dam",

@@ -4,6 +4,11 @@ import {
   ARTIFACT_REQUEST_TYPE,
   ARTIFACT_RESPONSE_TYPE,
   ARTIFACT_WHOAMI_TYPE,
+  ARTIFACT_DATA_TYPE,
+  ARTIFACT_STORAGE_TYPE,
+  ARTIFACT_STORAGE_NAME_PREFIX,
+  PAGE_STORAGE_MAX_BYTES,
+  pageStorageKey,
   artifactIconDataUrl,
   type ArtifactKind,
 } from "api-server-api";
@@ -11,7 +16,9 @@ import type { ArtifactApiCaller } from "agent-runtime-api";
 import { extensionOf } from "../domain/artifact-kind.js";
 import {
   ARTIFACT_BRIDGE_SHIM,
-  ARTIFACT_SHARED_BRIDGE_SHIM,
+  ARTIFACT_SNAPSHOT_BRIDGE_SHIM,
+  ARTIFACT_SNAPSHOT_CHECK_SHIM,
+  PAGE_STORAGE_FALLBACK,
 } from "./bridge-shim.js";
 import { ARTIFACT_SIZE_REPORTER, FRAME_PRINT_BODY } from "./print-size.js";
 import { escapeHtml } from "../../../core/escape-html.js";
@@ -77,12 +84,22 @@ export interface WrapperInput {
   version: number;
   downloadName: string;
   relay?: { token: string; caller: ArtifactApiCaller };
+  snapshot?: {
+    takenAt: Date;
+    signInHref: string | null;
+    agent: "live" | "disabled" | "deleted";
+  };
+  liveForSignedIn?: {
+    email: string | null;
+    publicHref: string;
+    signOutNext: string;
+  };
 }
 
 const FRAME_SANDBOX =
-  "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox";
+  "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox";
 export const RELAYED_FRAME_SANDBOX =
-  "allow-scripts allow-popups allow-popups-to-escape-sandbox";
+  "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox";
 
 export const VIEWER_PROMPT_NOTICES = {
   sent: "Sent to the agent. It answers on the page, not here.",
@@ -145,6 +162,11 @@ function renderViewerRelay(
       reply(Object.assign({ ok: true }, caller));
       return;
     }
+    if (data.type === ${JSON.stringify(ARTIFACT_DATA_TYPE)}) {
+      void post("/data", { op: data.op, name: data.name, prefix: data.prefix })
+        .then((result) => reply(result && typeof result.ok === "boolean" ? result : { ok: false, reason: "unavailable" }));
+      return;
+    }
     if (data.type !== ${JSON.stringify(ARTIFACT_REQUEST_TYPE)}) return;
     if (inFlight >= ${ARTIFACT_REQUEST_MAX_IN_FLIGHT}) {
       reply({ ok: false, reason: "too-many-requests" });
@@ -160,6 +182,62 @@ function renderViewerRelay(
 </script>`;
 }
 
+function renderSnapshotRelay(slug: string): string {
+  const base = `/a/${encodeURIComponent(slug)}`;
+  return `<script>
+(() => {
+  const frame = document.querySelector("iframe");
+  window.addEventListener("message", (event) => {
+    const page = frame && frame.contentWindow;
+    if (!page || event.source !== page) return;
+    const data = event.data;
+    if (!data || typeof data !== "object" || typeof data.id !== "string") return;
+    if (data.type !== ${JSON.stringify(ARTIFACT_DATA_TYPE)}) return;
+    void fetch(${jsStringLiteral(base)} + "/snapshot-data", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ op: data.op, name: data.name, prefix: data.prefix }),
+    })
+      .then((res) => res.json())
+      .catch(() => ({ ok: false, reason: "unavailable" }))
+      .then((result) => {
+        if (frame.contentWindow !== page) return;
+        page.postMessage(Object.assign({ type: ${JSON.stringify(ARTIFACT_RESPONSE_TYPE)}, id: data.id }, result && typeof result.ok === "boolean" ? result : { ok: false, reason: "unavailable" }), "*");
+      });
+  });
+})();
+</script>`;
+}
+
+function snapshotStamp(takenAt: Date): string {
+  return takenAt.toISOString().slice(0, 16).replace("T", " ") + " UTC";
+}
+
+function renderPageStorage(slug: string): string {
+  return `<script>
+(() => {
+  const key = ${jsStringLiteral(pageStorageKey(slug))};
+  let kept = "";
+  try { kept = localStorage.getItem(key) || ""; } catch {}
+  const placeholder = document.querySelector("iframe");
+  const frame = placeholder.cloneNode(false);
+  frame.name = ${jsStringLiteral(ARTIFACT_STORAGE_NAME_PREFIX)} + (kept || "{}");
+  placeholder.replaceWith(frame);
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (event.source !== frame.contentWindow || !data || data.type !== ${JSON.stringify(ARTIFACT_STORAGE_TYPE)}) return;
+    if (!data.items || typeof data.items !== "object") return;
+    const items = {};
+    for (const [k, v] of Object.entries(data.items)) if (typeof v === "string") items[k] = v;
+    const text = JSON.stringify(items);
+    if (text.length > ${PAGE_STORAGE_MAX_BYTES}) return;
+    try { localStorage.setItem(key, text); } catch {}
+  });
+})();
+</script>`;
+}
+
 const FRAME_FRAGMENT_BODY = `
 (() => {
   const frame = document.querySelector("iframe");
@@ -170,7 +248,7 @@ const FRAME_FRAGMENT_BODY = `
 `;
 
 export function renderWrapper(input: WrapperInput): string {
-  const { slug, version, relay } = input;
+  const { slug, version, relay, snapshot, liveForSignedIn } = input;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -190,6 +268,15 @@ ${input.iconHref ? `<link rel="icon" href="${escapeHtml(input.iconHref)}"/>` : S
   .banner a { color: inherit; text-decoration: none; border: 1px solid light-dark(#dde1e6, #393939); border-radius: 6px; padding: 3px 10px; }
   .banner a:hover { background: light-dark(#f2f4f8, #262626); }
   iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+  .banner .snapshot { font-weight: 600; color: light-dark(#8a3c00, #ffb784); }
+  .banner .live { font-weight: 600; color: light-dark(#0e6027, #6fdc8c); }
+  .banner .signout { margin: 0; }
+  .banner .signout button { font: inherit; color: inherit; background: none; cursor: pointer; border: 1px solid light-dark(#dde1e6, #393939); border-radius: 6px; padding: 3px 10px; }
+  @media (max-width: 720px) {
+    .banner { height: auto; min-height: 40px; flex-wrap: wrap; row-gap: 4px; padding: 6px 12px; }
+    .banner .brandline { display: none; }
+    .banner .spacer { display: none; }
+  }
   .relay-status { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 8px 14px; border-radius: 6px; background: #161616; color: #fafaf9; font: 13px/1.4 system-ui, sans-serif; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
   @media print {
     html, body { height: auto; }
@@ -201,23 +288,29 @@ ${input.iconHref ? `<link rel="icon" href="${escapeHtml(input.iconHref)}"/>` : S
 <body>
 <div class="banner">
   <span class="title">${escapeHtml(input.title)}</span>
-  <span>user-generated content · shared via ${escapeHtml(input.brandName)}</span>
+  ${snapshot ? `<span class="snapshot" title="The page as it was at that time. It is not connected to its agent, so nothing on it reaches the agent.">Snapshot · as of <time datetime="${snapshot.takenAt.toISOString()}">${escapeHtml(snapshotStamp(snapshot.takenAt))}</time> · not live${snapshot.agent === "live" ? "" : ` · its agent is ${snapshot.agent}`}</span>` : ""}
+  <span class="brandline">user-generated content · shared via ${escapeHtml(input.brandName)}</span>
   <span class="spacer"></span>
-  <a href="/a/${escapeHtml(slug)}/raw?v=${version}&download=1" download="${escapeHtml(input.downloadName)}">Source</a>
+  ${snapshot?.signInHref ? `<a href="${escapeHtml(snapshot.signInHref)}">Invited? Sign in for the live page</a>` : ""}
+  ${liveForSignedIn ? `<span class="live">Live page${liveForSignedIn.email ? ` · signed in as ${escapeHtml(liveForSignedIn.email)}` : ""} · anyone else with the link sees a snapshot</span><a href="${escapeHtml(liveForSignedIn.publicHref)}">View as the public</a><form class="signout" method="post" action="/auth/logout"><input type="hidden" name="next" value="${escapeHtml(liveForSignedIn.signOutNext)}"><button type="submit">Sign out</button></form>` : ""}
+  ${snapshot ? "" : `<a href="/a/${escapeHtml(slug)}/raw?v=${version}&download=1" download="${escapeHtml(input.downloadName)}">Source</a>`}
 </div>
 <iframe sandbox="${relay ? RELAYED_FRAME_SANDBOX : FRAME_SANDBOX}" data-src="${escapeHtml(input.contentUrl)}" title="${escapeHtml(input.title)}"></iframe>
+${renderPageStorage(slug)}
 <script>${FRAME_FRAGMENT_BODY}</script>
 <script>${FRAME_PRINT_BODY}</script>
 ${relay ? `<div id="relay-status" class="relay-status" role="status" hidden></div>\n${renderViewerRelay(slug, relay.token, relay.caller)}` : ""}
+${snapshot ? renderSnapshotRelay(slug) : ""}
 </body>
 </html>`;
 }
 
-export type ArtifactBridge = "owner" | "shared";
+export type ArtifactBridge = "owner" | "snapshot" | "snapshot-check";
 
 const BRIDGE_SHIMS: Record<ArtifactBridge, string> = {
   owner: ARTIFACT_BRIDGE_SHIM,
-  shared: ARTIFACT_SHARED_BRIDGE_SHIM,
+  snapshot: ARTIFACT_SNAPSHOT_BRIDGE_SHIM,
+  "snapshot-check": ARTIFACT_SNAPSHOT_CHECK_SHIM,
 };
 
 const OWN_ICON = /<link\b[^>]*\brel\s*=\s*["']?[^"'>]*\bicon\b/i;
@@ -226,8 +319,14 @@ export function renderHtmlInner(
   content: string,
   bridge?: ArtifactBridge,
   icon?: string | null,
+  snapshotPieces?: Record<string, string>,
 ): string {
-  const shim = bridge ? BRIDGE_SHIMS[bridge] : "";
+  const pieces = snapshotPieces
+    ? `<script>window.__platformSnapshotPieces = ${JSON.stringify(snapshotPieces).replaceAll("<", "\\u003c")};</script>`
+    : "";
+  const shim = bridge
+    ? `${PAGE_STORAGE_FALLBACK}${pieces}${BRIDGE_SHIMS[bridge]}`
+    : "";
   const base = /<base[\s>]/i.test(content) ? "" : `<base target="_blank">`;
   const favicon = OWN_ICON.test(content) ? "" : iconLink(icon);
   const prelude = `${ARTIFACT_SIZE_REPORTER}${shim}${base}${favicon}`;
@@ -272,7 +371,7 @@ function renderJsxInner(
 ${iconLink(icon)}
 ${ARTIFACT_SIZE_REPORTER}
 <script type="importmap">${JSX_IMPORT_MAP}</script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.26.4/babel.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.26.4/babel.min.js" integrity="sha384-x/ilTFv/u/eu6YSmkFDZl5V5Mm/pkxxcVv2cVJOrr1J0rvILhMvRBCy6yA75wYBj" crossorigin="anonymous"></script>
 <script src="https://cdn.tailwindcss.com/3.4.16"></script>
 <style>#error-display { font: 13px/1.5 ui-monospace, monospace; color: #dc2626; white-space: pre-wrap; padding: 16px; }</style>
 </head>
@@ -343,8 +442,8 @@ function renderMarkdownInner(
 <title>${escapeHtml(title)}</title>
 ${iconLink(icon)}
 ${ARTIFACT_SIZE_REPORTER}
-<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js" integrity="sha384-/TQbtLCAerC3jgaim+N78RZSDYV7ryeoBCVqTuzRrFec2akfBkHS7ACQ3PQhvMVi" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js" integrity="sha384-+VfUPEb0PdtChMwmBcBmykRMDd+v6D/oFmB3rZM/puCMDYcIvF968OimRh4KQY9a" crossorigin="anonymous"></script>
 <style>
   :root { color-scheme: light dark; }
   body { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; font: 15px/1.65 system-ui, -apple-system, sans-serif; background: light-dark(#fff, #161616); color: light-dark(#121619, #fafaf9); }
@@ -407,9 +506,9 @@ function renderCodeInner(
 <title>${escapeHtml(title)}</title>
 ${iconLink(icon)}
 ${ARTIFACT_SIZE_REPORTER}
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" media="(prefers-color-scheme: light)"/>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" media="(prefers-color-scheme: dark)"/>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous" media="(prefers-color-scheme: light)"/>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" integrity="sha384-wH75j6z1lH97ZOpMOInqhgKzFkAInZPPSPlZpYKYTOqsaizPvhQZmAtLcPKXpLyH" crossorigin="anonymous" media="(prefers-color-scheme: dark)"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
 <style>
   :root { color-scheme: light dark; }
   body { margin: 0; background: light-dark(#fff, #0d1117); }
@@ -431,9 +530,11 @@ export function renderTextKindInner(
     icon?: string | null;
     fileName: string;
     bridge?: ArtifactBridge;
+    snapshotPieces?: Record<string, string>;
   },
 ): string {
-  if (kind === "html") return renderHtmlInner(source, opts.bridge, opts.icon);
+  if (kind === "html")
+    return renderHtmlInner(source, opts.bridge, opts.icon, opts.snapshotPieces);
   if (kind === "jsx") return renderJsxInner(source, opts.title, opts.icon);
   if (kind === "markdown")
     return renderMarkdownInner(source, opts.title, opts.icon);
@@ -578,13 +679,16 @@ export function renderSignInFailed(input: {
 
 export function renderNoAccess(input: {
   email: string | null;
+  emailVerified?: boolean;
   brandName: string;
   next: string;
 }): string {
   const detail =
     input.email === null
       ? "Your account has no email address on record, so it cannot be on a viewer list."
-      : `You are signed in as <strong>${escapeHtml(input.email)}</strong>. Ask the person who sent you this link to add you, or sign in with another account.`;
+      : input.emailVerified === false
+        ? `You are signed in as <strong>${escapeHtml(input.email)}</strong>, but that email address is not verified, so it does not count for a viewer list. Verify it, then sign in again.`
+        : `You are signed in as <strong>${escapeHtml(input.email)}</strong>. Ask the person who sent you this link to add you, or sign in with another account.`;
   return chromePage(
     `You don't have access · ${input.brandName}`,
     `<div class="center-card"><div class="card">

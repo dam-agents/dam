@@ -3,7 +3,7 @@
 # The pillow floor and overrides.txt are CVE fixes the package's own pins do
 # not reach.
 [tools."pipx:shinka-evolve"]
-version = "0.0.7"
+version = "0.0.8"
 uvx_args = "--with pillow>=12.3.0 --overrides {{config_root}}/shinkaevolve/overrides.txt"
 postinstall = '"$MISE_TOOL_INSTALL_PATH/shinka-evolve/bin/python" -c "import shinka, hydra"'
 

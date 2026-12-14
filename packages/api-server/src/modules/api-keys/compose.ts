@@ -5,22 +5,30 @@ import {
   deleteApiKeyRevocation,
   deleteApiKeyRevocationsForConnection,
   findActiveApiKeyByHash,
+  findActiveApiKeyById,
   insertApiKey,
   insertApiKeyRevocation,
   isApiKeyNamedByAConnection,
   listApiKeyRevocations,
   listApiKeyRevocationsForConnection,
   listApiKeysByOwner,
-  listScopedAgentIds,
-  removeAgentIdFromScopes,
+  listKeyAgentIds,
+  setAgentKeySwitches,
   revokeApiKey,
+  revokeApiKeysOfAgent,
   touchApiKeyLastUsed,
 } from "./infrastructure/api-keys-repository.js";
 import {
   createApiKeyValidator,
+  createLiveApiKeyById,
   type ApiKeyValidator,
+  type LiveApiKeyById,
 } from "./services/api-key-validator.js";
 import { createApiKeysService } from "./services/api-keys-service.js";
+import { createAgentKeysCleanup } from "./services/agent-keys-cleanup.js";
+import { createAgentKeyIssuer } from "./services/agent-key-issuer.js";
+
+export type AgentKeyIssuer = ReturnType<typeof createAgentKeyIssuer>;
 import {
   createOwnerActiveProbe,
   type OwnerActiveState,
@@ -44,6 +52,7 @@ export function composeApiKeysModule(deps: {
   ownerDirectory: OwnerDirectoryPort;
 }): {
   validator: ApiKeyValidator;
+  liveKeyById: LiveApiKeyById;
   verifyOwnerActive: (sub: string) => Promise<OwnerActiveState>;
   createService: (perRequest: {
     ownerSub: string;
@@ -52,6 +61,7 @@ export function composeApiKeysModule(deps: {
   activeKeyIds: (ids: readonly string[]) => Promise<ReadonlySet<string>>;
   keyLedger: (ownerSub: string) => ApiKeyLedger;
   sweepRevocations: () => Promise<number>;
+  agentKeys: AgentKeyIssuer;
 } {
   const { db, hmacKey, isAgentOwnedBy } = deps;
   const codec = createApiKeyTokenCodec(hmacKey);
@@ -75,6 +85,7 @@ export function composeApiKeysModule(deps: {
 
   return {
     validator,
+    liveKeyById: createLiveApiKeyById(findActiveApiKeyById(db)),
     verifyOwnerActive: createOwnerActiveProbe({
       directory: deps.ownerDirectory,
     }),
@@ -93,6 +104,13 @@ export function composeApiKeysModule(deps: {
         namedByAConnection,
         drop: deleteRevocation,
       }).run(),
+    agentKeys: createAgentKeyIssuer({
+      insert,
+      revoke,
+      setSwitches: setAgentKeySwitches(db),
+      mintToken: codec.mint,
+      isAgentOwnedBy,
+    }),
     createService: ({ ownerSub, surface }) =>
       createApiKeysService({
         ownerSub,
@@ -109,9 +127,9 @@ export function composeApiKeysModule(deps: {
 export function createApiKeysCleanupHook(
   db: Db,
 ): (agentId: string) => Promise<void> {
-  return removeAgentIdFromScopes(db);
+  return createAgentKeysCleanup({ revokeOwn: revokeApiKeysOfAgent(db) });
 }
 
 export function listApiKeyAgentIds(db: Db): Promise<string[]> {
-  return listScopedAgentIds(db)();
+  return listKeyAgentIds(db)();
 }

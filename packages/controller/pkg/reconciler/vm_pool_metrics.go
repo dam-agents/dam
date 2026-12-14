@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -113,8 +112,8 @@ func (r *AgentReconciler) vmPool(ctx context.Context) (telemetry.VMPool, map[str
 			pool.Pending[reason]++
 		}
 	}
-	classes := r.poolClaims(ctx, component, &pool)
-	r.poolCapacity(ctx, classes, &pool)
+	r.poolClaims(ctx, component, &pool)
+	r.poolCapacity(ctx, &pool)
 	// UNIT_BOUNDARY_DESCRIPTION: a runner Deployment is counted, not its pods: a pod admission refuses is never created, which is exactly the failure this signal exists for. A Deployment scaled to zero or going away is not a runner that should be up. A failed list says nothing about any runner, so this keeps the last count rather than reporting zero and clearing the alert, and leaves the notices alone: nil tells the caller it learned nothing.
 	var unavailable map[string]time.Time
 	deps, err := r.client.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{LabelSelector: component.String()})
@@ -137,7 +136,11 @@ func (r *AgentReconciler) vmPool(ctx context.Context) (telemetry.VMPool, map[str
 		}
 		r.unavailableLast.Store(pool.Unavailable)
 	}
-	agents := r.vmAgentsByOwner(ctx)
+	agents, err := r.agentsByOwner()
+	if err != nil {
+		slog.WarnContext(ctx, "vm pool: listing agents", "error", err)
+		agents = map[string][]*apiv1.Agent{}
+	}
 	r.poolLevels.Range(func(key, _ any) bool {
 		if owner, _, _ := strings.Cut(key.(string), "/"); !owners[owner] {
 			r.poolLevels.Delete(key)
@@ -180,25 +183,20 @@ func resizePending(pod *corev1.Pod) (runnerCapacityState, bool) {
 	return runnerCapacityState{}, false
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: Σ the runner claims' requests, and the storage classes they are on, which is where storage capacity is looked up.
-func (r *AgentReconciler) poolClaims(ctx context.Context, component labels.Selector, pool *telemetry.VMPool) []string {
+// UNIT_BOUNDARY_DESCRIPTION: Σ the runner claims' requests. No storage capacity is set against it: the storage driver publishes only what is left to provision, per topology, which is not the size of the pool behind the claims, and the claims are thin and overcommitted on purpose.
+func (r *AgentReconciler) poolClaims(ctx context.Context, component labels.Selector, pool *telemetry.VMPool) {
 	claims, err := r.client.CoreV1().PersistentVolumeClaims(r.config.Namespace).List(ctx, metav1.ListOptions{LabelSelector: component.String()})
 	if err != nil {
 		slog.WarnContext(ctx, "vm pool: listing runner claims", "error", err)
-		return nil
+		return
 	}
-	var classes []string
 	for _, c := range claims.Items {
 		pool.Committed["storage"] += c.Spec.Resources.Requests.Storage().Value()
-		if c.Spec.StorageClassName != nil && !slices.Contains(classes, *c.Spec.StorageClassName) {
-			classes = append(classes, *c.Spec.StorageClassName)
-		}
 	}
-	return classes
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the nodes that could run a runner hold — schedulable, matching the runner's node selector, advertising its devices — and the storage the runner claims' classes have left where their driver publishes it. A driver that publishes nothing leaves storage capacity out rather than reported as zero.
-func (r *AgentReconciler) poolCapacity(ctx context.Context, classes []string, pool *telemetry.VMPool) {
+// UNIT_BOUNDARY_DESCRIPTION: what the nodes that could run a runner hold — schedulable, matching the runner's node selector, advertising its devices.
+func (r *AgentReconciler) poolCapacity(ctx context.Context, pool *telemetry.VMPool) {
 	want := corev1.ResourceList{}
 	for name, v := range r.config.VM.Runner.Devices {
 		if q, err := resource.ParseQuantity(v); err == nil {
@@ -217,19 +215,6 @@ func (r *AgentReconciler) poolCapacity(ctx context.Context, classes []string, po
 			}
 			pool.Capacity["memory"] += n.Status.Allocatable.Memory().Value()
 			pool.Capacity["cpu"] += n.Status.Allocatable.Cpu().MilliValue()
-		}
-	}
-	if len(classes) == 0 {
-		return
-	}
-	capacities, err := r.client.StorageV1().CSIStorageCapacities(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		slog.DebugContext(ctx, "vm pool: listing storage capacities", "error", err)
-		return
-	}
-	for _, c := range capacities.Items {
-		if c.Capacity != nil && slices.Contains(classes, c.StorageClassName) {
-			pool.Capacity["storage"] += c.Capacity.Value()
 		}
 	}
 }
@@ -286,15 +271,14 @@ func (r *AgentReconciler) poolCriticalAnnounced(ctx context.Context, agents []*a
 	}
 	return false
 }
-func (r *AgentReconciler) vmAgentsByOwner(ctx context.Context) map[string][]*apiv1.Agent {
+func (r *AgentReconciler) agentsByOwner() (map[string][]*apiv1.Agent, error) {
 	byOwner := map[string][]*apiv1.Agent{}
 	if r.agentCache == nil {
-		return byOwner
+		return byOwner, nil
 	}
 	items, err := r.agentCache.ByNamespace(r.config.Namespace).List(labels.Everything())
 	if err != nil {
-		slog.WarnContext(ctx, "vm pool: listing agents", "error", err)
-		return byOwner
+		return nil, err
 	}
 	for _, obj := range items {
 		a, err := FromCacheObject[apiv1.Agent](obj)
@@ -303,7 +287,7 @@ func (r *AgentReconciler) vmAgentsByOwner(ctx context.Context) map[string][]*api
 		}
 		byOwner[a.Labels[envoyOwnerLabel]] = append(byOwner[a.Labels[envoyOwnerLabel]], a)
 	}
-	return byOwner
+	return byOwner, nil
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: keeps each user's resize state for their agents' next reconcile, writes one Warning Event on each of their vm Agents when the state appears or changes reason, and returns those agents so their condition follows at once.

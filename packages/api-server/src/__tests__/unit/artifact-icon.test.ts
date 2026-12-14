@@ -18,6 +18,8 @@ import type {
 import { createArtifactLibraryService } from "../../modules/artifact-library/services/artifact-library-service.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
 import { renderTextKindInner } from "../../modules/artifact-library/viewer/renderer.js";
+import { pageDataStub } from "../helpers/page-data-stub.js";
+import { scanPageScripts } from "../../modules/artifact-library/infrastructure/page-script-scanner.js";
 
 function faviconHref(html: string): string | null {
   const match = html.match(/<link rel="icon" href="([^"]*)"\/>/);
@@ -140,6 +142,8 @@ function serviceOver(rows: ArtifactRow[]) {
     put: () => Promise.resolve(),
   } as unknown as ArtifactService;
   return createArtifactLibraryService({
+    pageData: pageDataStub(),
+    scanPage: scanPageScripts,
     repo,
     artifacts,
     owner: "o1",
@@ -226,7 +230,7 @@ async function mcpClient() {
   };
   const session = createMcpSession("agent-1", {
     channelManager: {},
-    k8s: { namespace: "platform" },
+    namespace: "platform",
     maxArtifactBytes: 10 * 1024 * 1024,
     artifactLibrary,
   } as unknown as McpSessionDeps);

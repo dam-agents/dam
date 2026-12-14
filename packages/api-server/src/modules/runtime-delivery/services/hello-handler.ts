@@ -36,8 +36,19 @@ export function createHelloHandler(deps: {
   uow: UnitOfWork;
   resolveOwner: (agentId: string) => Promise<string | null>;
   eventOutcomeHandler?: (kind: string) => EventOutcomeHandler | undefined;
+  permissionWaitMs?: (ownerSub: string) => Promise<number | undefined>;
   log: (msg: string) => void;
 }): RuntimeDeliveryService {
+  async function settingsFor(
+    ownerSub: string | null,
+  ): Promise<Pick<HelloResult, "permissionWaitMs">> {
+    const waitMs =
+      ownerSub && deps.permissionWaitMs
+        ? await deps.permissionWaitMs(ownerSub).catch(() => undefined)
+        : undefined;
+    return waitMs === undefined ? {} : { permissionWaitMs: waitMs };
+  }
+
   async function stateDrifted(
     agentId: string,
     input: HelloInput,
@@ -109,6 +120,7 @@ export function createHelloHandler(deps: {
       if (ownerSub) {
         emit({ type: EventType.RuntimeHelloReceived, agentId, ownerSub });
       }
+      const settings = await settingsFor(ownerSub);
 
       if (bumpedVersion !== null) {
         deps.log(
@@ -118,7 +130,7 @@ export function createHelloHandler(deps: {
       const row =
         bumpedVersion === null ? await deps.outboxRepo.getRow(agentId) : null;
       let desiredVersion = bumpedVersion ?? row?.version;
-      if (desiredVersion === undefined) return { events: [] };
+      if (desiredVersion === undefined) return { events: [], ...settings };
       if (
         row &&
         desiredVersion === input.lastAppliedVersion &&
@@ -133,7 +145,7 @@ export function createHelloHandler(deps: {
       if (desiredVersion > (input.lastAppliedVersion ?? 0)) {
         await deps.queue.enqueue(agentId, { retryUntilReady: true });
       }
-      return { events: [] };
+      return { events: [], ...settings };
     },
   };
 }

@@ -1,4 +1,4 @@
-import type { ChildInheritance } from "api-server-api";
+import type { FeaturedKitAddress } from "api-server-api";
 import type { AgentAccess } from "../../modules/agent-keys/index.js";
 import type { CoreV1Api } from "@kubernetes/client-node";
 import type { EnvironmentGate } from "../../modules/environments/index.js";
@@ -20,10 +20,12 @@ import type {
   RunBoundary,
 } from "../../modules/harness-config/index.js";
 import type { RedisBus } from "../../core/redis-bus.js";
+import type { OwnerActivity } from "../../core/owner-activity.js";
 import type { SpendHoldGate, SpendSystem } from "../../modules/spend/index.js";
 import type { UserBudgetsForOperator } from "../../modules/budgets/index.js";
 import type { OutageAlertNotices } from "../../modules/outage-alerts/index.js";
 import type { TtlStore } from "../../core/ttl-store.js";
+import type { MeshSelfcheck } from "../../core/mesh-selfcheck.js";
 import type {
   AgentCleanupHook,
   AgentsRepository,
@@ -37,7 +39,6 @@ import type { KeycloakUserDirectory } from "../../modules/agents/infrastructure/
 import type { PublicAgentPageService } from "../../modules/agents/index.js";
 import type { composeApiKeysModule } from "../../modules/api-keys/index.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
-import type { DelegationFramesPort } from "../../modules/invocations/index.js";
 import type { ArtifactLibraryFor } from "../../modules/artifact-library/index.js";
 import type {
   ApprovalsRelayService,
@@ -45,7 +46,9 @@ import type {
 } from "../../modules/approvals/compose.js";
 import type { ChannelManager } from "../../modules/channels/services/channel-manager.js";
 import type { IdentityLinkService } from "../../modules/channels/services/identity-link-service.js";
+import type { SlackDmBridgeService } from "../../modules/channels/services/slack-dm-bridge-service.js";
 import type { SlackOAuthPending } from "../../modules/channels/infrastructure/slack.js";
+import type { SlackLinkConfirm } from "../../modules/channels/infrastructure/slack-oauth.js";
 import type {
   TelegramBindFlowStore,
   TelegramOAuthPending,
@@ -61,9 +64,10 @@ import type {
 import type { SchedulesBoot } from "../../modules/schedules/index.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
 import type { SkillSourceSeed } from "../../modules/skills/index.js";
-import type { MetricsReader } from "../../modules/metrics/index.js";
-import type { TelemetryReader } from "../../modules/telemetry/index.js";
-import type { SessionDirectory } from "../../modules/session-directory/index.js";
+import type {
+  MetricsReader,
+  TelemetryReader,
+} from "../../modules/telemetry/index.js";
 import type { TemplatesRepository } from "../../modules/templates/infrastructure/templates-repository.js";
 import type {
   KitUpstream,
@@ -81,6 +85,7 @@ import type { AddressSets } from "../../core/address-sets.js";
 import type {
   LoginTestimonialsForOperator,
   PublicTestimonials,
+  TestimonialPhotos,
 } from "../../modules/login-testimonials/index.js";
 import type { GettingStartedModule } from "../../modules/getting-started/index.js";
 import type { SidebarOrderModule } from "../../modules/sidebar-order/index.js";
@@ -89,13 +94,16 @@ export type { ApiVariables };
 
 export interface ApiServerDeps {
   config: Config;
+  meshSelfcheck: MeshSelfcheck;
   api: CoreV1Api;
   db: Db;
   /* UNIT_BOUNDARY_DESCRIPTION: one per-owner transaction around the first result, taken by its report and by every onboarding reset. */
   assistantFirstResultLock: XactTxLock;
   channelManager: ChannelManager;
   identityLinkService: IdentityLinkService;
+  slackDm: SlackDmBridgeService;
   pendingSlackOAuthFlows: TtlStore<SlackOAuthPending>;
+  pendingSlackLinkConfirms: TtlStore<SlackLinkConfirm>;
   pendingTelegramOAuthFlows: TtlStore<TelegramOAuthPending>;
   pendingSlackInstalls: TtlStore<SlackInstallPending>;
   slackInstalls: SlackInstallService;
@@ -107,7 +115,6 @@ export interface ApiServerDeps {
     | { kind: "unreachable" }
     | { kind: "none" }
   >;
-  slackInstallCallbackUrl: string;
   telegramBindFlows?: TelegramBindFlowStore;
   slackBindFlows: SlackBindFlowStore;
   seedSources: SkillSourceSeed[];
@@ -119,15 +126,13 @@ export interface ApiServerDeps {
   loginTestimonials: {
     forOperator: LoginTestimonialsForOperator;
     readPublic: PublicTestimonials;
+    photos: TestimonialPhotos;
   };
   providerStatus: ProviderStatusService;
   outageAlerts: OutageAlertNotices;
   approvalsRelay: ApprovalsRelayService;
   wrapperFrameSender: WrapperFrameSender;
   presetSeeder: PresetSeeder;
-  childEgressSeeder?: {
-    seed(agentId: string, inheritance: ChildInheritance): Promise<void>;
-  };
   // UNIT_BOUNDARY_DESCRIPTION: what follows the platform's Environments egress rule: the Agent's key.
   platformAccess: AgentAccess;
   trustedHosts: readonly string[];
@@ -147,14 +152,11 @@ export interface ApiServerDeps {
   /* UNIT_BOUNDARY_DESCRIPTION: `agents` keeps its owner pseudonymised, so a
    * module that joins it by owner hashes the caller's subject the same way. */
   subPseudonymizer: SubPseudonymizer;
-  metricsReader: MetricsReader | null;
-  telemetryReader: TelemetryReader | null;
-  sessionDirectory: SessionDirectory;
+  telemetryReader: (TelemetryReader & MetricsReader) | null;
   terms: TermsService;
   isTermsAccepted: IsAcceptedPort;
   e2e: E2eService;
   artifacts: ArtifactService;
-  delegationFrames: DelegationFramesPort;
   liveEvents: LiveEventsService;
   userDirectory: Pick<
     KeycloakUserDirectory,
@@ -172,18 +174,19 @@ export interface ApiServerDeps {
   starterKitsRepo: StarterKitsRepository;
   kitUpstream: KitUpstream;
   linkedKits: LinkedKits;
+  featuredKits: readonly FeaturedKitAddress[];
   apiKeysModule: ReturnType<typeof composeApiKeysModule>;
   satellitesBoot: SatellitesComposition;
   auth: ReturnType<typeof createAuth>;
   jwksWarmup: ReturnType<typeof startJwksWarmup>;
   surfaceAttribution: SurfaceAttribution;
-  slackOauthCallbackUrl: string;
   addresses: AddressSets;
   shareHostGate: MiddlewareHandler;
   environmentGate: EnvironmentGate;
   publicAgentPageService: PublicAgentPageService;
   gettingStarted: GettingStartedModule;
   sidebarOrder: SidebarOrderModule;
+  ownerActivity: OwnerActivity;
   sessionPins: SessionPinsModule;
   sessionPresence: SessionPresence;
   wakeAgent: (agentId: string) => Promise<void>;

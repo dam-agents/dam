@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 942 354" width="942" height="354" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">Channels: Slack and Telegram reach an Agent</title><desc id="d">Slack and Telegram reach the channel workers, which run in one api-server replica over connections the api-server opened itself. A worker finds the conversation's binding in Postgres and relays the message to the agent's harness as an ACP prompt. The agent answers by calling a tool on its per-Agent MCP endpoint, which hands the post back to the worker for its messenger.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="942" height="354" rx="14" fill="#0d0d0d"/>
+<rect x="24" y="24" width="182" height="178" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="36" y="16" width="103.12" height="16" fill="#0d0d0d"/>
+<text x="43" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">MESSENGERS</text>
+<rect x="270" y="24" width="386" height="262" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="282" y="16" width="84.28" height="16" fill="#0d0d0d"/>
+<text x="289" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">PLATFORM</text>
+<rect x="736" y="24" width="182" height="178" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="748" y="16" width="121.68" height="16" fill="#0d0d0d"/>
+<text x="755" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">AGENT MACHINE</text>
+<path d="M190 77 L286 77" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<text x="238" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">events</text>
+<path d="M190 157 L286 157" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+<text x="238" y="149" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">updates</text>
+<path d="M367.5 186 L367.5 212" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="377.5" y="203" font-size="12" font-weight="600" fill="#f0efec">resolve</text>
+<path d="M449 77 L490 77" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="469.5" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">turn</text>
+<path d="M640 77 L752 77" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="696" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">prompt</text>
+<path d="M752 157 L640 157" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="696" y="149" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">reply, post</text>
+<path d="M490 157 L449 157" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="469.5" y="149" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">post</text>
+<rect x="40" y="48" width="150" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="56" y="73" font-size="14.5" font-weight="600" fill="#f0efec">Slack</text>
+<text x="56" y="92" font-size="12" fill="#b5b4aa">Socket Mode</text>
+<rect x="40" y="128" width="150" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="56" y="153" font-size="14.5" font-weight="600" fill="#f0efec">Telegram</text>
+<text x="56" y="172" font-size="12" fill="#b5b4aa">Long poll</text>
+<rect x="286" y="48" width="163" height="138" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="302" y="73" font-size="14.5" font-weight="600" fill="#f0efec">Channel workers</text>
+<text x="302" y="92" font-size="12" fill="#b5b4aa">Slack worker</text>
+<text x="302" y="109" font-size="12" fill="#b5b4aa">Telegram worker</text>
+<text x="302" y="126" font-size="12" fill="#b5b4aa">Run on one replica</text>
+<rect x="286" y="212" width="163" height="58" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="302" y="237" font-size="14.5" font-weight="600" fill="#f0efec">Bindings</text>
+<text x="302" y="256" font-size="12" fill="#b5b4aa">Postgres</text>
+<rect x="490" y="48" width="150" height="58" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="506" y="73" font-size="14.5" font-weight="600" fill="#f0efec">ACP relay</text>
+<text x="506" y="92" font-size="12" fill="#b5b4aa">Inbound turns</text>
+<rect x="490" y="128" width="150" height="58" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="506" y="153" font-size="14.5" font-weight="600" fill="#f0efec">MCP endpoint</text>
+<text x="506" y="172" font-size="12" fill="#b5b4aa">Per Agent</text>
+<rect x="752" y="48" width="150" height="138" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
+<text x="768" y="73" font-size="14.5" font-weight="600" fill="#f0efec">Harness</text>
+<text x="768" y="92" font-size="12" fill="#b5b4aa">Answers only</text>
+<text x="768" y="109" font-size="12" fill="#b5b4aa">by tool calls</text>
+<path d="M24 310 H918" stroke="#484843"/>
+<rect x="24" y="324" width="9" height="9" rx="2" fill="#3987e5"/>
+<text x="40" y="333" font-size="11.5" fill="#b5b4aa">Platform services</text>
+<rect x="166.76" y="324" width="9" height="9" rx="2" fill="#d95926"/>
+<text x="182.76" y="333" font-size="11.5" fill="#b5b4aa">Agent workspace</text>
+</svg>

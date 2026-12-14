@@ -8,8 +8,10 @@ import {
   buildStarterKitApplyInput,
   connectionRequirements,
   describeAccepts,
+  heldReview,
   isProviderRequirement,
   isStarterKitSetupComplete,
+  kitPageState,
   kitScheduleCadence,
   ownedMatches,
   preselectedGrants,
@@ -44,10 +46,12 @@ const kit: Pick<
   | "link"
   | "version"
   | "channels"
+  | "reviewedDigest"
 > = {
   id: "code-reviewer",
   catalog: "platform",
   version: "abc123",
+  reviewedDigest: "d".repeat(64),
   image: undefined,
   seed: undefined,
   install: undefined,
@@ -129,6 +133,108 @@ describe("isStarterKitSetupComplete", () => {
   });
 });
 
+describe("heldReview", () => {
+  const page = "platform/code-reviewer";
+  const first = kit as StarterKitView;
+  const moved = {
+    ...first,
+    version: "def456",
+    reviewedDigest: "e".repeat(64),
+  } as StarterKitView;
+  const settled = (data?: StarterKitView) => ({
+    data,
+    fetchStatus: "idle" as const,
+    isError: false,
+  });
+  const refetching = (data?: StarterKitView) => ({
+    data,
+    fetchStatus: "fetching" as const,
+    isError: false,
+  });
+
+  test("keeps the first view of a page while a refresh brings another", () => {
+    const held = heldReview(null, page, settled(first));
+    expect(heldReview(held, page, settled(moved))).toEqual(held);
+  });
+
+  test("waits for the first view before it holds one", () => {
+    expect(heldReview(null, page, settled(undefined))).toBeNull();
+    expect(heldReview(null, page, settled(first))).toEqual({
+      page,
+      kit: first,
+    });
+  });
+
+  test("holds nothing when the page names another kit", () => {
+    const held = heldReview(null, page, settled(first));
+    expect(heldReview(held, "platform/another", settled(undefined))).toBeNull();
+    expect(heldReview(held, "platform/another", settled(moved))).toEqual({
+      page: "platform/another",
+      kit: moved,
+    });
+  });
+
+  test("a cached view is not held while this mount's refetch is pending, and the refetched view's digest is applied", () => {
+    const cached = heldReview(null, page, refetching(first));
+    expect(cached).toBeNull();
+    const held = heldReview(cached, page, settled(moved));
+    expect(held?.kit).toBe(moved);
+    expect(
+      buildStarterKitApplyInput(held!.kit, complete, owned, templates)
+        .reviewedDigest,
+    ).toBe("e".repeat(64));
+  });
+
+  test("a cached view is not held while its refetch is paused or after it failed", () => {
+    expect(
+      heldReview(null, page, {
+        data: first,
+        fetchStatus: "paused",
+        isError: false,
+      }),
+    ).toBeNull();
+    expect(
+      heldReview(null, page, {
+        data: first,
+        fetchStatus: "idle",
+        isError: true,
+      }),
+    ).toBeNull();
+    expect(heldReview(null, page, settled(moved))?.kit).toBe(moved);
+  });
+});
+
+describe("kitPageState", () => {
+  const view = kit as StarterKitView;
+  const idle = { isPending: false, fetchStatus: "idle" as const };
+  const fetching = { isPending: false, fetchStatus: "fetching" as const };
+
+  test("a cached view whose mount refetch is pending shows the skeleton, not the error", () => {
+    expect(kitPageState(undefined, fetching)).toBe("skeleton");
+  });
+
+  test("a paused refetch shows the skeleton", () => {
+    expect(
+      kitPageState(undefined, { isPending: false, fetchStatus: "paused" }),
+    ).toBe("skeleton");
+  });
+
+  test("the first load shows the skeleton", () => {
+    expect(
+      kitPageState(undefined, { isPending: true, fetchStatus: "fetching" }),
+    ).toBe("skeleton");
+  });
+
+  test("a load that settled with no view shows the error", () => {
+    expect(kitPageState(undefined, idle)).toBe("error");
+  });
+
+  test("a held view shows the page, even when a refresh behind it is pending", () => {
+    expect(kitPageState(view, idle)).toBe("ready");
+    expect(kitPageState(view, fetching)).toBe("ready");
+  });
+});
+
 describe("buildStarterKitApplyInput", () => {
   test("trims the name, dedupes the grants, passes Slack and skipped schedules", () => {
     expect(
@@ -150,6 +256,7 @@ describe("buildStarterKitApplyInput", () => {
       slackChannelIds: ["C123"],
       skipSchedules: ["benchmark"],
       scheduleOverrides: [],
+      reviewedDigest: "d".repeat(64),
     });
   });
 

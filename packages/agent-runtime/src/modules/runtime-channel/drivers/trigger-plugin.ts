@@ -4,6 +4,7 @@ import type {
   EventHandler,
   EventOutcome,
   EventReportInput,
+  OnceOriginSession,
   Plugin,
   ScheduleResetEventPayload,
   TriggerEventPayload,
@@ -11,6 +12,7 @@ import type {
 import { SessionMode, SessionType } from "api-server-api";
 import {
   NoSessionModelError,
+  PromptRefusedError,
   SessionModelError,
   type TriggerSessionDriver,
 } from "../../acp/index.js";
@@ -38,7 +40,6 @@ function continuationPrompt(name: string, task: string): string {
 }
 
 function sessionTypeOf(payload: TriggerEventPayload): SessionType {
-  if (payload.invocation) return SessionType.Invocation;
   return payload.once ? SessionType.ScheduleOnce : SessionType.ScheduleCron;
 }
 
@@ -54,62 +55,21 @@ function withContext(task: string, context: string | undefined): string {
  */
 const CATALOG_WAIT_MS = 10_000;
 
-const START_ATTEMPTS = 3;
-const START_RETRY_MS = 5_000;
-/**
- * UNIT_BOUNDARY_DESCRIPTION: how long a sub-agent's run may take to start
- * before it fails. The start runs detached from the event, so a harness that
- * stays silent at startup would otherwise leave the run unwatched until its
- * deadline. A start past the bound is not retried: it may still be under way.
- */
-const START_TIMEOUT_MS = 120_000;
-
-class StartTimeoutError extends Error {
-  constructor() {
-    super(`the harness did not answer within ${START_TIMEOUT_MS / 1000} s`);
-    this.name = "StartTimeoutError";
-  }
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: a run told to continue a session this machine no longer holds (deleted, or never here) fails at once instead of starting a new conversation the driver did not ask for.
-class SessionGoneError extends Error {
-  constructor(sessionId: string) {
-    super(
-      `session ${sessionId} is not on this sub-agent any more; run in a new session instead`,
-    );
-    this.name = "SessionGoneError";
-  }
-}
-
-export interface InvocationSessions {
-  holds(sessionId: string): boolean;
-}
-
-function withinStartBound<T>(start: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new StartTimeoutError()), START_TIMEOUT_MS);
-    timer.unref?.();
-  });
-  return Promise.race([start, timeout]).finally(() => clearTimeout(timer));
-}
-
 export function createTriggerPlugin(deps: {
   driver: TriggerSessionDriver;
   stateStore: TriggerStateStore;
   runPrecheck: PrecheckRunner;
   log: (msg: string) => void;
   reporter: EventReporter;
-  findSessionByRef?: (ref: string) => string | undefined;
+  findOriginSession?: (origin: OnceOriginSession) => string | undefined;
   recordContinuation?: (sessionId: string, scheduleId: string) => void;
   catalogListed?: () => Promise<void>;
-  invocationSessions?: InvocationSessions;
 }): Plugin {
   const startSession = async (
     payload: TriggerEventPayload,
     task: string,
     eventId: string,
-  ): Promise<string> => {
+  ): Promise<void> => {
     if (deps.catalogListed)
       await Promise.race([
         deps.catalogListed(),
@@ -129,24 +89,10 @@ export function createTriggerPlugin(deps: {
       ...(payload.settings !== undefined && { settings: payload.settings }),
       follows: payload.onDefault ? ("scheduled" as const) : null,
       ...(payload.once === true && { fireEvent: eventId }),
-      ...(payload.invocation === true && { invocationRun: eventId }),
     };
-    if (payload.invocation && payload.invocationSession) {
-      const sessionId = payload.invocationSession;
-      if (!deps.invocationSessions?.holds(sessionId))
-        throw new SessionGoneError(sessionId);
-      const res = await deps.driver.start({
-        task,
-        mcpServers: payload.mcpServers,
-        resumeSessionId: sessionId,
-        model,
-        invocationRun: eventId,
-      });
-      return res.sessionId;
-    }
     const origin = payload.origin;
     if (origin?.mode === "continue") {
-      const originSession = deps.findSessionByRef?.(origin.sessionRef);
+      const originSession = deps.findOriginSession?.(origin);
       if (originSession) {
         const res = await deps.driver.start({
           task: continuationPrompt(origin.name, task),
@@ -157,62 +103,53 @@ export function createTriggerPlugin(deps: {
           keepSessionModel: true,
         });
         deps.recordContinuation?.(res.sessionId, payload.scheduleId);
-        return res.sessionId;
+        return;
       }
       deps.log(
         `[trigger] ${payload.scheduleId}: the session that scheduled it is gone; running in a fresh session`,
       );
     }
     if (origin?.mode === "report") {
-      const res = await deps.driver.start({
+      await deps.driver.start({
         task,
         mcpServers: payload.mcpServers,
         platformMeta: {
           ...platformMeta,
-          reportTo: origin.sessionRef,
+          ...("sessionId" in origin
+            ? { reportToSession: origin.sessionId }
+            : { reportTo: origin.sessionRef }),
           reportName: origin.name,
         },
         model,
       });
-      return res.sessionId;
+      return;
     }
     if (!payload.once && (payload.sessionMode ?? "fresh") === "continuous") {
       const prior = deps.stateStore.getSessionForSchedule(payload.scheduleId);
-      const res = await deps.driver
-        .start({
-          task,
-          mcpServers: payload.mcpServers,
-          ...(prior
-            ? {
-                resumeSessionId: prior,
-                follows: payload.onDefault ? ("scheduled" as const) : null,
-              }
-            : { platformMeta }),
-          model,
-        })
-        .catch((err: unknown) => {
-          if (!prior && err instanceof SessionModelError && err.sessionId)
-            deps.stateStore.setSessionForSchedule(
-              payload.scheduleId,
-              err.sessionId,
-            );
-          throw err;
-        });
+      const res = await deps.driver.start({
+        task,
+        mcpServers: payload.mcpServers,
+        ...(prior
+          ? {
+              resumeSessionId: prior,
+              follows: payload.onDefault ? ("scheduled" as const) : null,
+            }
+          : { platformMeta }),
+        model,
+      });
       if (!prior)
         deps.stateStore.setSessionForSchedule(
           payload.scheduleId,
           res.sessionId,
         );
-      return res.sessionId;
+      return;
     }
-    const res = await deps.driver.start({
+    await deps.driver.start({
       task,
       mcpServers: payload.mcpServers,
       platformMeta,
       model,
-      ...(payload.invocation === true && { invocationRun: eventId }),
     });
-    return res.sessionId;
   };
 
   const report = (input: EventReportInput): Promise<boolean> =>
@@ -238,7 +175,8 @@ export function createTriggerPlugin(deps: {
     } catch (err) {
       if (
         !(err instanceof SessionModelError) &&
-        !(err instanceof NoSessionModelError)
+        !(err instanceof NoSessionModelError) &&
+        !(err instanceof PromptRefusedError)
       )
         throw err;
       deps.log(`[trigger] ${payload.scheduleId} not run: ${err.message}`);
@@ -293,55 +231,10 @@ export function createTriggerPlugin(deps: {
     );
   };
 
-  const runInvocation = async (
-    payload: TriggerEventPayload,
-    eventId: string,
-  ): Promise<void> => {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await withinStartBound(startSession(payload, payload.task, eventId));
-        return;
-      } catch (err) {
-        if (
-          err instanceof SessionModelError ||
-          err instanceof StartTimeoutError ||
-          err instanceof SessionGoneError ||
-          attempt >= START_ATTEMPTS
-        ) {
-          failInvocation(payload, eventId, err);
-          return;
-        }
-        deps.log(
-          `[trigger] ${payload.scheduleId} start attempt ${attempt} failed: ${(err as Error).message}`,
-        );
-        await new Promise((resolve) => setTimeout(resolve, START_RETRY_MS));
-      }
-    }
-  };
-
-  const failInvocation = (
-    payload: TriggerEventPayload,
-    eventId: string,
-    err: unknown,
-  ): void => {
-    const detail =
-      err instanceof SessionModelError || err instanceof SessionGoneError
-        ? err.message
-        : `the run could not start: ${(err as Error).message}`;
-    deps.log(`[trigger] ${payload.scheduleId} ${detail}`);
-    void report(refusedReport(eventId, detail.slice(0, DETAIL_MAX)));
-  };
-
   const fire = async (
     payload: TriggerEventPayload,
     ctx: EventContext,
   ): Promise<void> => {
-    if (payload.invocation) {
-      void runInvocation(payload, ctx.eventId).catch((err) =>
-        deps.log(`[trigger] invocation run failed: ${(err as Error).message}`),
-      );
-      return;
-    }
     if (!payload.precheck) {
       const refused = await runOrRefuse(payload, payload.task, ctx.eventId);
       if (refused) void report(refusedReport(ctx.eventId, refused));

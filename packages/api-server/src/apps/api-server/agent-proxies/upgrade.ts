@@ -1,15 +1,21 @@
-import type { WebSocket, WebSocketServer } from "ws";
+import type { WebSocketServer } from "ws";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { URLPattern } from "node:url";
-import type { AgentPermission, UserIdentity } from "api-server-api";
+import {
+  accountableUser,
+  signedInEmailOf,
+  type Authenticated,
+  type Permission,
+  type RequestAccess,
+} from "api-server-api";
+import { TRPCError } from "@trpc/server";
 import { getLogger } from "../../../core/logger.js";
 import { securityLog } from "../../../core/security-log.js";
 import type { IsAcceptedPort } from "../../../modules/terms/index.js";
 import {
   clientSurface,
-  hasAgentBinding,
-  hasScope,
+  actorOf,
   logWsAttach,
   upgradeSourceIp,
   type Authenticate,
@@ -19,7 +25,12 @@ import {
 } from "../admission/auth.js";
 import { watchApiKey } from "../admission/api-key-watch.js";
 import { emit, EventType } from "../../../events.js";
-import type { EditorSockets } from "./editor-sockets.js";
+import type { Decide, PermissionsOn } from "../access/enforcement.js";
+import type { AccessChanges } from "./access-changes.js";
+import {
+  RUNTIME_PERMISSIONS,
+  runtimePermissionOf,
+} from "../access/runtime-calls.js";
 
 export type RelayDenialKind = "not-owner" | "not-permitted" | "terms-stale";
 
@@ -35,43 +46,35 @@ const upgradeDenial: Record<RelayAdmissionDenialKind, string> = {
   "not-permitted": "403 Forbidden",
 };
 
-export interface RelayEditor {
-  email: string;
-  ownerSub: string;
-  permissions: AgentPermission[];
-}
-
-export type RelayStanding =
-  { role: "owner" } | ({ role: "editor" } & RelayEditor);
-
 export type RelayAdmissionResult =
   | {
       ok: true;
-      user: UserIdentity;
+      caller: Authenticated;
       surface: string;
-      editor: RelayEditor | null;
+      mayCall: (path: string) => boolean;
+      marksSeen: boolean;
+      stillAllowed: () => Promise<boolean>;
       attached: () => void;
-      opened: (client: WebSocket) => void;
       watchKey: (onDead: () => void) => () => void;
+      watchAccess: (onChange: () => void) => () => void;
     }
   | { ok: false; kind: RelayAdmissionDenialKind };
 
 export interface RelayAdmissionDeps {
   authenticate: Authenticate;
-  standingOf: (
-    agentId: string,
-    user: UserIdentity,
-  ) => Promise<RelayStanding | null>;
-  editorSockets: EditorSockets;
+  decide: Decide;
+  permissionsOn: PermissionsOn;
+  accessChanges: AccessChanges;
   isTermsAccepted: IsAcceptedPort;
   surfaceAttribution: SurfaceAttribution;
+  ownerMayAct?: (sub: string) => Promise<boolean>;
 }
 
 export type RelayAdmission = (
   req: IncomingMessage,
   url: URL,
   agentId: string,
-  relay: { kind: string; permission: AgentPermission },
+  relay: { kind: string; permission: Permission },
 ) => Promise<RelayAdmissionResult>;
 
 const BEARER = "Bearer ";
@@ -89,6 +92,17 @@ export function upgradeToken(req: IncomingMessage, url: URL): string | null {
   return url.searchParams.get("token");
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: Admits a socket to one Agent's runtime through
+ * the one enforcement point, as an API call on that Agent is admitted: the
+ * relay's permission must be allowed there, then the user who answers for
+ * the caller must have accepted the current terms. The socket keeps what its
+ * caller holds of the runtime's own procedures, so each call it carries is
+ * screened. It is decided again every minute while it stays open, and at
+ * once when who may reach the Agent changes, what it holds taken afresh. A
+ * decision that fails closes it like a refusal, and so does one through
+ * another role, which the client opens again under that role.
+ */
 export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
   return async (req, url, agentId, { kind: relayKind, permission }) => {
     const connectedAt = performance.now();
@@ -102,48 +116,30 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
     const token = upgradeToken(req, url);
     const admitted = await deps.authenticate(token, site);
     if (!admitted.ok) return admitted;
-    const { user } = admitted.principal;
+    const { caller } = admitted.principal;
+    const target = {
+      on: "agent" as const,
+      agent: { kind: "agent" as const, agentId },
+    };
+    const call = { path: `relay.${relayKind}`, type: "subscription" as const };
+    const decided = async (): Promise<
+      RequestAccess | RelayAdmissionDenialKind
+    > => {
+      try {
+        return await deps.decide(caller, permission, target, call);
+      } catch (err) {
+        if (!(err instanceof TRPCError)) throw err;
+        return err.code === "NOT_FOUND" ? "not-owner" : "not-permitted";
+      }
+    };
+    const access = await decided();
+    if (typeof access === "string") return { ok: false, kind: access };
 
-    const standing = await deps.standingOf(agentId, user);
-    if (standing === null) {
-      securityLog("warn", "ws.owner_mismatch", {
-        category: "authz",
-        actor: user.sub,
-        actorKind: "user",
-        surface: "ws",
-        agentId,
-        decision: "deny",
-        reason: "not-owner",
-        sourceIp: site.sourceIp,
-        detail: { relay: relayKind },
-      });
-      return { ok: false, kind: "not-owner" };
-    }
-    const editor = standing.role === "editor" ? standing : null;
-    if (editor) {
-      const allowed = editor.permissions.includes(permission);
-      securityLog(allowed ? "info" : "warn", "agent.editor_act", {
-        category: "authz",
-        actor: user.sub,
-        actorKind: "user",
-        surface: "ws",
-        agentId,
-        result: allowed ? "success" : "failure",
-        decision: allowed ? "allow" : "deny",
-        sourceIp: site.sourceIp,
-        detail: { ownerSub: editor.ownerSub, permission, relay: relayKind },
-      });
-      if (!allowed) return { ok: false, kind: "not-permitted" };
-    }
-    if (!hasScope(user, "agents:operate") || !hasAgentBinding(user, agentId)) {
-      return { ok: false, kind: "not-permitted" };
-    }
-
-    if (!(await deps.isTermsAccepted(user.sub))) {
+    const answering = accountableUser(caller.principal);
+    if (!(await deps.isTermsAccepted(answering))) {
       securityLog("warn", "ws.terms_block", {
         category: "authz",
-        actor: user.sub,
-        actorKind: "user",
+        ...actorOf(caller),
         surface: "ws",
         agentId,
         decision: "deny",
@@ -154,57 +150,67 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
       return { ok: false, kind: "terms-stale" };
     }
 
+    let held = await deps.permissionsOn(caller, agentId, RUNTIME_PERMISSIONS);
     const surface = clientSurface(admitted.principal, deps.surfaceAttribution);
     if (url.searchParams.get("passive") !== "1") {
       emit({
         type: EventType.AgentRelayAttached,
         agentId,
-        actorSub: user.sub,
+        actorSub: caller.principal.id,
         surface,
         relay: relayKind,
       });
     }
     return {
       ok: true,
-      user,
+      caller,
       surface,
-      editor: editor && {
-        email: editor.email,
-        ownerSub: editor.ownerSub,
-        permissions: editor.permissions,
+      mayCall: (path) => {
+        const needs = runtimePermissionOf(path);
+        return needs !== null && held.has(needs);
       },
-      opened: (client) => {
-        if (editor)
-          deps.editorSockets.track(
-            agentId,
-            { sub: user.sub, email: editor.email },
-            client,
-          );
+      marksSeen: viewsAsOwner(access),
+      stillAllowed: async () => {
+        try {
+          if (deps.ownerMayAct && !(await deps.ownerMayAct(answering)))
+            return false;
+          const now = await decided();
+          if (typeof now === "string") return false;
+          if (viewsAsOwner(now) !== viewsAsOwner(access)) return false;
+          held = await deps.permissionsOn(caller, agentId, RUNTIME_PERMISSIONS);
+          return true;
+        } catch (err) {
+          getLogger().warn({ err, agentId }, "relay.recheck_failed");
+          return false;
+        }
       },
       attached: () =>
-        logWsAttach(
-          user.sub,
-          site,
-          Math.round(performance.now() - connectedAt),
-        ),
+        logWsAttach(caller, site, Math.round(performance.now() - connectedAt)),
       watchKey: (onDead) =>
-        user.keyId === undefined
+        caller.credential.kind === "session"
           ? () => {}
           : watchApiKey(deps.authenticate, token, site, onDead),
+      watchAccess: (onChange) => deps.accessChanges.watch(agentId, onChange),
     };
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether what a socket shows marks the owner's sessions seen. Read state is the owner's, so only a socket that acts through the owner's role, the one role that reaches the whole account, marks it; an editor's or an Agent's view leaves a session unread for the owner. */
+function viewsAsOwner(access: RequestAccess): boolean {
+  return access.agents === "*";
 }
 
 interface UpgradeTarget {
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void;
 }
+/* UNIT_BOUNDARY_DESCRIPTION: who a relay carries a socket for: the principal's id, a person's verified email when one signed in, the client surface, which of the runtime's own procedures the caller may call, and whether what it shows marks the owner's sessions seen. */
 export interface RelayActor {
   sub: string;
   email: string | null;
   surface: string;
-  editor: RelayEditor | null;
+  mayCall: (path: string) => boolean;
+  marksSeen: boolean;
   attached: () => void;
-  opened: (client: WebSocket) => void;
 }
 
 interface RelayTarget {
@@ -227,6 +233,8 @@ export type UpgradeRouteHandler = (
 
 const HSTS = "Strict-Transport-Security: max-age=31536000; includeSubDomains";
 
+const STANDING_RECHECK_MS = 60_000;
+
 export function addUpgradeSecurityHeaders(wss: WebSocketServer): void {
   wss.on("headers", (headers) => {
     headers.push(HSTS);
@@ -246,20 +254,21 @@ export function createUpgradeHandler(
     socket: Duplex,
     head: Buffer,
   ): Promise<void> => {
-    const url = new URL(req.url!, `http://${req.headers.host}`);
-    for (const { pattern, handler } of table) {
-      const match = pattern.exec(url.href);
-      if (!match) continue;
-      try {
+    let path = "";
+    try {
+      const url = new URL(req.url!, `http://${req.headers.host}`);
+      path = url.pathname;
+      for (const { pattern, handler } of table) {
+        const match = pattern.exec(url.href);
+        if (!match) continue;
         await handler(req, socket, head, url, match.pathname.groups);
-      } catch (err) {
-        getLogger().error(
-          { path: url.pathname, error: (err as Error).message },
-          "upgrade.route.failed",
-        );
-        socket.destroy();
+        return;
       }
-      return;
+    } catch (err) {
+      getLogger().error(
+        { path, error: (err as Error).message },
+        "upgrade.route.failed",
+      );
     }
     socket.destroy();
   };
@@ -275,7 +284,7 @@ export function relayRoute(
   admission: RelayAdmission,
   relay: RelayTarget,
   relayKind: string,
-  permission: AgentPermission,
+  permission: Permission,
   agentAllows?: (agentId: string) => Promise<boolean>,
 ): UpgradeRouteHandler {
   return async (req, socket, head, url, params) => {
@@ -296,17 +305,26 @@ export function relayRoute(
     if (agentAllows && !(await agentAllows(agentId)))
       return deny("not-permitted");
     if (socket.destroyed) return;
+    const decideAgain = () => {
+      if (socket.destroyed) return;
+      void admitted.stillAllowed().then((allowed) => {
+        if (!allowed) socket.destroy();
+      });
+    };
+    const standing = setInterval(decideAgain, STANDING_RECHECK_MS);
+    socket.once("close", () => clearInterval(standing));
+    socket.once("close", admitted.watchAccess(decideAgain));
     socket.once(
       "close",
       admitted.watchKey(() => socket.destroy()),
     );
     relay.handleUpgrade(req, socket, head, agentId, {
-      sub: admitted.user.sub,
-      email: admitted.user.email ?? null,
+      sub: admitted.caller.principal.id,
+      email: signedInEmailOf(admitted.caller),
       surface: admitted.surface,
-      editor: admitted.editor,
+      mayCall: admitted.mayCall,
+      marksSeen: admitted.marksSeen,
       attached: admitted.attached,
-      opened: admitted.opened,
     });
   };
 }

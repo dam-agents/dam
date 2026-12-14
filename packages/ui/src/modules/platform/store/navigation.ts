@@ -2,6 +2,7 @@ import type { StateCreator } from "zustand";
 
 import { resolveReturnPathname } from "../../../lib/return-path.js";
 import type { PlatformStore } from "../../../store.js";
+import type { KitSource } from "../../starter-kits/lib/catalog-cards.js";
 import {
   parseRoute,
   routeToNavigationState,
@@ -23,6 +24,7 @@ export interface NavigationSlice {
   starterKitCatalog: string | null;
   starterKitId: string | null;
   kitBrowserOpen: boolean;
+  kitSource: KitSource;
   hydrateRoute: () => void;
   setView: (v: ParameterlessView) => void;
   navigateBack: () => void;
@@ -33,6 +35,7 @@ export interface NavigationSlice {
   setUsagePeriod: (period: string) => void;
   navigateToStarterKit: (catalog: string, kitId: string) => void;
   setKitBrowserOpen: (open: boolean) => void;
+  setKitSource: (source: KitSource) => void;
   mobileScreen: "files" | "chat";
   setMobileScreen: (screen: "files" | "chat") => void;
 }
@@ -67,9 +70,19 @@ function initialPath(): string {
   return restored;
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: every move to another page goes through here. The
+ * Agent's settings modal sits above every view, so a page opened from it — its
+ * Connect a provider or Manage providers link — would open hidden behind it;
+ * the move closes it, and only once the chat lets the person leave.
+ */
 function leaveView(get: () => PlatformStore, navigate: () => void): void {
-  if (get().view === "chat") get().leaveChatContext(navigate);
-  else navigate();
+  const go = () => {
+    get().closeAgentSettings();
+    navigate();
+  };
+  if (get().view === "chat") get().leaveChatContext(go);
+  else go();
 }
 
 export const createNavigationSlice: StateCreator<
@@ -80,6 +93,7 @@ export const createNavigationSlice: StateCreator<
 > = (set, get) => ({
   ...routeToNavigationState(parseRoute(initialPath(), window.location.search)),
   kitBrowserOpen: false,
+  kitSource: "team",
   hydrateRoute: () =>
     set(
       routeToNavigationState(
@@ -140,6 +154,7 @@ export const createNavigationSlice: StateCreator<
       });
     }),
   setKitBrowserOpen: (open) => set({ kitBrowserOpen: open }),
+  setKitSource: (source) => set({ kitSource: source }),
   mobileScreen: "chat",
   setMobileScreen: (screen) => set({ mobileScreen: screen }),
 });

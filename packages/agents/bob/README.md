@@ -7,13 +7,13 @@ The harness ships in the default image every harness Template boots, built by `/
 
 ## Stack
 
-| Component          | Source                                                        | Purpose                                                                                                                                                                                                              |
-| ------------------ | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Harness            | `@ibm/bob` 2.1.0 (npm, as a mise `npm:` tool)                 | `bob acp` is the ACP agent for chat sessions; `bob chat` is the TUI for terminal sessions                                                                                                                            |
-| Settings bootstrap | [`bob-settings.mjs`](rootfs/app/bob-settings.mjs)             | Translates the platform's `BOB_*` env pins into `~/.bob/settings/settings.json`, and re-asserts the platform and agent instructions rules links and the terminal-session pin hook; runs before either surface starts |
-| Session ref        | [`bob-mcp-file.mjs`](rootfs/usr/local/lib/bob-mcp-file.mjs)   | Preloaded into `bob acp` only: hides the file's platform MCP entry from Bob, so the per-session entry carrying the session ref is the one Bob uses (see [Session ref](#session-ref))                                 |
-| MCP startup        | [`bob-acp-patch.mjs`](rootfs/usr/local/lib/bob-acp-patch.mjs) | Preloaded into `bob acp` only: starts the servers of `mcp.json` in the background, so one that never gets ready cannot hold every chat session back (see [MCP startup](#mcp-startup))                                |
-| Storage            | `/home/agent`, on the machine's disk                          | Bob's task history lives in SQLite under `~/.bob/db/bob.db`; settings under `~/.bob/settings/`; survives restarts and hibernation                                                                                    |
+| Component          | Source                                                        | Purpose                                                                                                                                                                                                                                                                                 |
+| ------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Harness            | `@ibm/bob` 2.1.0 (npm, as a mise `npm:` tool)                 | `bob acp` is the ACP agent for chat sessions; `bob chat` is the TUI for terminal sessions                                                                                                                                                                                               |
+| Settings bootstrap | [`bob-settings.mjs`](rootfs/app/bob-settings.mjs)             | Translates the platform's `BOB_*` env pins into `~/.bob/settings/settings.json`, and re-asserts the platform and agent instructions rules links and the terminal-session pin hook; runs before either surface starts                                                                    |
+| Session ref        | [`bob-mcp-file.mjs`](rootfs/usr/local/lib/bob-mcp-file.mjs)   | Preloaded into `bob acp` only: hides the file's platform MCP entry from Bob, so the per-session entry carrying the session ref is the one Bob uses (see [Session ref](#session-ref))                                                                                                    |
+| MCP startup        | [`bob-acp-patch.mjs`](rootfs/usr/local/lib/bob-acp-patch.mjs) | Preloaded into `bob acp` only: starts the servers of `mcp.json` in the background, so one that never gets ready cannot hold every chat session back (see [MCP startup](#mcp-startup)), and gives every command the session's id (see [Session id on commands](#session-id-on-commands)) |
+| Storage            | `/home/agent`, on the machine's disk                          | Bob's task history lives in SQLite under `~/.bob/db/bob.db`; settings under `~/.bob/settings/`; survives restarts and hibernation                                                                                                                                                       |
 
 ## ACP
 
@@ -51,18 +51,18 @@ The platform uses that for one server, its own, so each chat session calls the p
 The platform MCP server learns which session calls it from the `x-platform-session-ref` header.
 agent-runtime gives every session an opaque ref and adds the platform entry, with that header, to the `mcpServers` of each `session/new`, `session/load` and `session/resume` it sends.
 Bob registers it, but keeps one server per name and lets an entry of `~/.bob/settings/mcp.json` outrank one a session carried, and the mcp-entry driver writes the platform entry there under the same name for the terminal's `bob chat`.
-Left alone, the file's entry wins and every Bob chat session calls the platform tools anonymously: its platform sub-agent settings cannot apply, a `schedule_once` with `inSession: continue` is refused, and a sub-agent it spawns shows in every chat.
+Left alone, the file's entry wins and every Bob chat session calls the platform tools anonymously: a `rename_session` is refused, as it cannot tell which session to rename.
 
 So `harness-chat` always preloads [`bob-mcp-file.mjs`](rootfs/usr/local/lib/bob-mcp-file.mjs) into `bob acp`.
 It wraps Bob's reads of that one file to drop `platform-outbound`, and its writes (and renames or copies onto the file) to put the entry back from the file on disk, so a `bob mcp add` from a chat session never loses it.
 Bob's watch on the file is untouched, so a Connection's MCP entry written mid-process still reloads.
 `bob chat` runs without the preload and reads the whole file, so terminal sessions keep the platform tools and, like every harness's terminal, name no session.
-One visible side effect: Bob's own `read_file` tool, in a chat session, shows `mcp.json` without the platform entry, while `cat`, the terminal and SSH show the whole file.
+One visible side effect: Bob's own `read_file` tool, in a chat session, shows `mcp.json` without the platform entry, while `cat` and the terminal show the whole file.
 The preload takes its own `--import` out of `NODE_OPTIONS` only once the process reads the file, so a parent that merely starts the real Bob still hands it down, and it writes one line to stderr the first time it reads the file and finds nothing to hide, since the only other symptom would be anonymous platform calls.
-The Bob preloads share [`bob-preload-lib.mjs`](rootfs/usr/local/lib/bob-preload-lib.mjs): the path an fs call names, the wrapping of renames and copies, and the `NODE_OPTIONS` cleanup.
+The Bob preloads share [`bob-preload-lib.mjs`](rootfs/usr/local/lib/bob-preload-lib.mjs): the path an fs call names, the file read/write/move interception, and the `NODE_OPTIONS` cleanup.
 
 The preload is written against Bob 2.1.0, which reads and writes the file through `node:fs` by that path.
-`mise run //packages/agents:check:bob-mcp-file` fails when the image pins another Bob than the preload names, so a bump runs `mise run //packages/agents:test:bob-session-ref` with `BOB_CLI` naming the new Bob: its control scenario fails when Bob starts preferring a session's own entry, which is the moment to delete the preload, its line in `harness-chat`, and these tests; its other scenarios fail when Bob stops reading the file the way the preload expects.
+`mise run //packages/agents:check:harness-patch-pins` fails when the image pins another Bob than the preload names, so a bump runs `mise run //packages/agents:test:bob-session-ref` with `BOB_CLI` naming the new Bob: its control scenario fails when Bob starts preferring a session's own entry, which is the moment to delete the preload, its line in `harness-chat`, its pin entry, and these tests; its other scenarios fail when Bob stops reading the file the way the preload expects.
 `mise run //packages/agents:test:bob-mcp-file` checks the preload itself with a fake Bob and runs in CI.
 
 ### MCP startup
@@ -79,7 +79,7 @@ The servers a session carries, the platform entry among them, are registered aft
 A server that never gets ready still has its name in Bob's own log, `~/.bob/logs/shell/`, and nowhere in the chat.
 The patch takes its own `--import` out of `NODE_OPTIONS` once Bob's bundle loads, and writes one `bob-acp-patch: not applied` line to stderr when the bundle is not the Bob it targets or its edit no longer matches.
 
-`mise run //packages/agents:check:bob-acp-patch` fails when the image pins another Bob than the patch names, so a bump runs `mise run //packages/agents:test:bob-mcp-startup` with `BOB_CLI` naming the new Bob.
+`mise run //packages/agents:check:harness-patch-pins` fails when the image pins another Bob than the patch names, so a bump runs `mise run //packages/agents:test:bob-mcp-startup` with `BOB_CLI` naming the new Bob.
 Its control scenario fails when Bob starts the servers in the background on its own, which is the moment to delete the patch, its line in `harness-chat`, the test and the check; its other scenario fails when the patch stops working.
 
 ### Compaction and cancel
@@ -90,6 +90,22 @@ A cancel during that compaction made Bob replace the whole history with an empty
 Bob 2.1.0 keeps the history when the compaction was cancelled, but it still starts a compaction in a loop already cancelled and still replaces the history with an empty summary.
 The same patch therefore makes two more edits: a loop already cancelled starts no compaction, and a compaction that produced an empty summary leaves the history as it was.
 Drop them once a Bob release does both on its own.
+
+### Session id on commands
+
+A command an agent runs, such as `dam`, finds its session through the variable the manifest's `sessionEnvVar` names.
+Bob 2.1.0 sets no session id on the commands it runs: `execute_command` starts each one with Bob's own environment, and Bob's hooks cannot change it.
+So the same patch makes two more edits, and the manifest names `PLATFORM_SESSION_ID`.
+Each `execute_command` spawn, in the foreground or the background, gets `PLATFORM_SESSION_ID` set to the id of its task's root task.
+The root task's id is the session's id (see [ACP](#acp)).
+A subagent or a subtask is a task of its own under the root, so a command it runs carries the session's id too, never its own.
+Bob keeps a task's parent in one field, and the patch notes each parent as Bob sets it.
+A command whose task names no id gets no `PLATFORM_SESSION_ID`, even when the Bob process inherited one.
+The id only tells the platform where a command's work lands, and nothing uses it to decide access.
+
+`mise run //packages/agents:test:bob-session-root` checks the patch with a fake Bob and runs in CI.
+`mise run //packages/agents:test:bob-session-env`, with `BOB_CLI` naming a real Bob, checks a command in the foreground, in the background and in a subagent.
+Its control scenario fails when Bob sets the variable on its own, which is the moment to drop these edits.
 
 ### Send now and a running command
 
@@ -121,7 +137,7 @@ With the API key present Bob never asks to authenticate, so the `sso` auth metho
 
 Some Bob backends (`/key/info?key=<value>`) read the credential from a URL query parameter.
 The Bob Connection Template therefore carries a second `egress-inject` Contribution on the same host with `queryParamName: key`, so the gateway injects the same credential there too.
-See [credential-gateway](../../../docs/architecture/credential-gateway.md#envoy-credential-injection) for the Envoy URL-rewrite path.
+See [credential-gateway](../../../docs/architecture/credential-gateway.md#how-it-works) for the Envoy URL-rewrite path.
 
 ## Autonomy posture
 
@@ -165,9 +181,9 @@ Writes to `~/.bob` and commands Bob's own safety check flags stay protected on b
 
 The posture never reaches the file.
 In what Bob writes back, to the file or to its `settings.json.bak` backup, each group whose value is still the one the preload laid over gets the file's own entries back, or none, while every other change Bob saves, a group a person changes in the TUI included, lands as written.
-A `bob` started by hand, over SSH for example, runs without the preload and reads the file as it is.
+A `bob` started by hand, in a terminal shell for example, runs without the preload and reads the file as it is.
 The preload comes after [`bob-settings-file.mjs`](rootfs/usr/local/lib/bob-settings-file.mjs) in `harness-chat`, so it works on the path Bob names whether or not the process has a settings copy of its own.
-`mise run //packages/agents:test:bob-outside-workspace` checks the posture, the write-back and both harness scripts; `mise run //packages/agents:check:bob-outside-workspace` fails when the image pins another Bob than the preload names, so a bump checks the protected rule and the group list again.
+`mise run //packages/agents:test:bob-outside-workspace` checks the posture, the write-back and both harness scripts; `mise run //packages/agents:check:harness-patch-pins` fails when the image pins another Bob than the preload names, so a bump checks the protected rule and the group list again.
 
 ## Configuration
 
@@ -177,7 +193,7 @@ The model has one more rung: the agent's default provider for Bob (`PLATFORM_BOB
 
 Bob cannot switch a live session's model and reads one settings file per process, so every model call goes to the agent-runtime [Model Router](../../../docs/architecture/harness-config.md#the-model-router): the runtime sets `BOB_GATEWAY_URL` (the variable Bob's own client reads) to the router with a placeholder key, and the router routes each call by the model the runtime set for the session, keyed by the `X-Task-Id` Bob stamps on its calls (the root task id is the ACP session id).
 Bob stamps it on every call except the first call of a new task, which asks for the model `background`.
-The router books that call's [spend](../../../docs/architecture/spend-limits.md#ledger) to the running Bob turn still waiting for its first call.
+The router books that call's [spend](../../../docs/architecture/spend-limits.md#the-ledger) to the running Bob turn still waiting for its first call.
 The settings file's `session.model` is only the fallback for a call made before that choice is known: the agent's default model for Bob, `PLATFORM_BOB_DEFAULT_MODEL`, which the runtime sets unless that default is Bob's own gateway.
 Bob accepts a reply naming another model than it asked for, so one Bob process serves every session and provider.
 Bob's subagents ask for a tier alias of Bob's own gateway (`premium-ide`, `explorer`) with `X-Parent-Task-Id` on their calls; the router sends those to the session's subagent model, else to the session's model.
@@ -205,7 +221,7 @@ Two consequences worth knowing:
 
 - **A change lands on the next harness start — which the apply now brings about.** Neither surface re-reads the file mid-session, so the platform recycles the harness after writing the panel event: idle, right away; mid-turn, once the work drains.
   A session in flight keeps the posture it started with and is closed by the recycle, so the pick applies without waiting for something else to restart Bob.
-- **The file stays yours.** A panel value is never reconciled away, so a hand-edit through the Files panel or SSH survives — including one to the `platform` section.
+- **The file stays yours.** A panel value is never reconciled away, so a hand-edit through the Files panel or a terminal survives — including one to the `platform` section.
 
 ### Where the Model list comes from
 
@@ -222,7 +238,6 @@ A listing that cannot be read keeps that Connection's last known list and never 
 
 These ride on the secret's `envMappings`, so every agent granted the Bob secret inherits them automatically — no per-agent re-entry.
 A routed Connection's env stays out of a harness process, so the manifest names the five settings in `modelRouter.connectionEnv`, and the runtime lays them under the agent's own env of the Bob processes it starts, the chat process and the web terminal alike; a change on the provider recycles the chat process the way any env change does, and reaches a terminal when it is next opened.
-An SSH shell keeps the env it always had, the first provider's whole layer, so a `bob chat` started by hand follows that provider rather than these settings.
 
 | Env var                   | Translated to                                    | Effect                                                                                                                                                                                                                                                                                                      |
 | ------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -258,7 +273,7 @@ Less common toggles, not surfaced on the provider card.
 | `BOB_TELEMETRY_*`  | The platform's export rail, not free-form: `BOB_TELEMETRY_PROVIDER`, `_URL`, `_SERVICE_PATH` and `_AGENT_OPS_ENABLED` are set for the agent when the telemetry backend is enabled, pointing Bob's OTLP exporter at the platform collector through the ordinary gateway egress. Overriding them by hand redirects the agent's spend telemetry, so leave them to the rail. Bob also reads the standard `OTEL_EXPORTER_OTLP_*` variables: a set endpoint among them overrides the provider and also sends a copy of the export to IBM's own endpoint, so those stay unset as well. The exporter ignores `HTTPS_PROXY`, so on the platform the export does not reach the collector today. |
 
 Telemetry has no env switch.
-Bob reads `telemetry.enabled` from `~/.bob/settings/settings.json`, and the bootstrap keeps whatever that section already holds apart from asserting `excludePayload`, so setting it to `false` by hand (Files panel or SSH) survives every restart.
+Bob reads `telemetry.enabled` from `~/.bob/settings/settings.json`, and the bootstrap keeps whatever that section already holds apart from asserting `excludePayload`, so setting it to `false` by hand (Files panel or terminal) survives every restart.
 
 Gone, and silently ignored if an old agent still sets them: `BOBSHELL_HIDE_ENVS`, `BOB_SHELL_PRE_CHECK_AUTO_APPROVED`, `BOB_SHELL_SYSTEM_MD` (custom instructions now ride the `.bob/rules/` directory — the image links the platform instructions there), `BOB_RESUME_MAX_MESSAGES` and `BOB_SHIM_TRACE` (both belonged to the bridge — resume is native and there are no shim frames to trace).
 

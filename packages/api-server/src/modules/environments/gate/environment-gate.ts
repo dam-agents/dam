@@ -12,7 +12,6 @@ import {
   cookieValue,
   decideAccess,
   decideAgentAccess,
-  effectiveAccess,
   endpointAddresses,
   environmentOrigins,
   isSignInToken,
@@ -36,6 +35,7 @@ import {
 import { AGENT_KEY_HEADER, isAgentKey } from "../../agent-keys/index.js";
 import type { EnvironmentRecord } from "../domain/environment.js";
 import type { EnvironmentsRepository } from "../infrastructure/environments-repository.js";
+import type { EnvironmentResourceOf } from "../services/environment-resource.js";
 import type { EnvironmentSignIn } from "../services/environment-signin.js";
 import type { JWTVerifyGetKey } from "jose";
 import {
@@ -95,12 +95,9 @@ export interface EnvironmentGateDeps {
   ) => string;
   signOutUrl: (address: string) => string;
   repo: Pick<EnvironmentsRepository, "getByHost">;
-  agentMembers: (owningAgentId: string) => Promise<string[]>;
-  environmentMembers: (environmentId: string) => Promise<string[]>;
-  editorsOf: (owningAgentId: string) => Promise<string[]>;
-  // UNIT_BOUNDARY_DESCRIPTION: the Agents that may open an Environment: those its own list and its Owning Agent's list name.
-  memberAgents: (record: EnvironmentRecord) => Promise<string[]>;
-  // UNIT_BOUNDARY_DESCRIPTION: the Agent an Agent Key names, or null.
+  // UNIT_BOUNDARY_DESCRIPTION: an Environment as the one access decision reads it, with its Agent and the people and Agents its lists name, read at each request.
+  environmentResource: EnvironmentResourceOf;
+  // UNIT_BOUNDARY_DESCRIPTION: the Agent an Agent Key names, and the owner the key was made for, or null.
   agentOfKey: (key: string) => Promise<AgentVisitor | null>;
   // UNIT_BOUNDARY_DESCRIPTION: records that an Agent opened an Environment; the gate calls it at most once a minute per pair.
   recordAgentVisit: (environmentId: string, agentId: string) => Promise<void>;
@@ -238,8 +235,7 @@ export function createEnvironmentGate(
     return {
       visitor,
       access: decideAgentAccess(
-        record,
-        await deps.memberAgents(record),
+        await deps.environmentResource(record),
         visitor,
       ),
     };
@@ -383,8 +379,8 @@ export function createEnvironmentGate(
     if (!isPageLoad(c))
       return c.text(
         state === "failed"
-          ? "The Environment could not be started."
-          : "The Environment is starting.",
+          ? "The App could not be started."
+          : "The App is starting.",
         503,
       );
     const url = new URL(c.req.url);
@@ -393,13 +389,13 @@ export function createEnvironmentGate(
         ? renderGatePage({
             brandName: deps.brandName,
             title: "Did not start",
-            body: "The Environment could not be started.",
+            body: "The App could not be started.",
             retry: `${START_PATH}?next=${encodeURIComponent(`${url.pathname}${url.search}`)}`,
           })
         : renderGatePage({
             brandName: deps.brandName,
             title: "Starting…",
-            body: "The Environment is starting. This page opens it as soon as it is ready.",
+            body: "The App is starting. This page opens it as soon as it is ready.",
             waitFor: { statusPath: STATUS_PATH, slowAfterMs: SLOW_AFTER_MS },
           }),
       503,
@@ -514,7 +510,7 @@ export function createEnvironmentGate(
           c,
           400,
           "Sign-in expired",
-          "This sign-in link was used, has expired, or was opened in another browser. Open the Environment's link again.",
+          "This sign-in link was used, has expired, or was opened in another browser. Open the App's link again.",
         );
       }
       setCookie(c, cookieName, redeemed.sessionId, {
@@ -544,7 +540,7 @@ export function createEnvironmentGate(
         renderGatePage({
           brandName: deps.brandName,
           title: "Signing you in",
-          body: "Signing you in to every part of this Environment.",
+          body: "Signing you in to every part of this App.",
           continueTo: deps.frontDoorUrl(
             address,
             "/",
@@ -650,15 +646,15 @@ export function createEnvironmentGate(
     // UNIT_BOUNDARY_DESCRIPTION: an Agent Key is for the Environment gate alone; a request that carries one to any other host of the api-server is refused before any route reads it.
     if (resolved === null && c.req.header(AGENT_KEY_HEADER) !== undefined) {
       gateHeaders(c);
-      return c.text("An agent key opens Environment addresses only.", 421);
+      return c.text("An agent key opens App addresses only.", 421);
     }
     if (resolved === null) return next();
     if (resolved === "none")
       return page(
         c,
         404,
-        "No such Environment",
-        "This address names no Environment, or one that was deleted.",
+        "No such App",
+        "This address names no App, or one that was deleted.",
       );
     const { record, address } = resolved;
     if (
@@ -672,7 +668,7 @@ export function createEnvironmentGate(
         c,
         403,
         "Refused",
-        "A page of another site asked for this in your name, so the Environment did not answer it.",
+        "A page of another site asked for this in your name, so the App did not answer it.",
       );
     }
     const agentKey = agentKeyOf(c.req.header(AGENT_KEY_HEADER));
@@ -686,7 +682,7 @@ export function createEnvironmentGate(
         c,
         403,
         "Refused",
-        "An agent opens an Environment without signing in.",
+        "An agent opens an App without signing in.",
       );
     if (c.req.path.startsWith(RESERVED_PREFIX) && !startPath)
       return reserved(c, address, record);
@@ -726,7 +722,7 @@ export function createEnvironmentGate(
           403,
           "You don't have access",
           agent.visitor
-            ? "This agent is not on this Environment's list. Ask its owner to add the agent's id in its Share dialog."
+            ? "This agent is not on this App's list. Ask its owner to add the agent's id in its Share dialog."
             : "This agent's key is not known here.",
         );
       }
@@ -750,12 +746,7 @@ export function createEnvironmentGate(
 
     const visitor = await session(getCookie(c, cookieName));
     const access = decideAccess(
-      record,
-      effectiveAccess(
-        await deps.agentMembers(record.owningAgentId),
-        await deps.environmentMembers(record.agentId),
-        await deps.editorsOf(record.owningAgentId),
-      ),
+      await deps.environmentResource(record),
       visitor,
       address,
     );
@@ -778,15 +769,15 @@ export function createEnvironmentGate(
         gateHeaders(c);
         if (deps.oauth)
           c.header("WWW-Authenticate", wwwAuthenticate(resourceFor(address)));
-        return c.text("Not signed in to this Environment address.", 401);
+        return c.text("Not signed in to this App address.", 401);
       }
       return page(
         c,
         403,
         "You don't have access",
         visitor?.email
-          ? `You are signed in as ${visitor.email}, which is no longer on this Environment's list. Ask the person who sent you the link to add you again.`
-          : "Your account has no verified email address, so it cannot be on this Environment's list. Ask the person who sent you the link.",
+          ? `You are signed in as ${visitor.email}, which is no longer on this App's list. Ask the person who sent you the link to add you again.`
+          : "Your account has no verified email address, so it cannot be on this App's list. Ask the person who sent you the link.",
       );
     }
 
@@ -848,7 +839,7 @@ export function createEnvironmentGate(
     return c.json(
       {
         error: error ?? "unauthorized",
-        error_description: "Sign in again to use this Environment.",
+        error_description: "Sign in again to use this App.",
       },
       401,
     );
@@ -869,12 +860,7 @@ export function createEnvironmentGate(
   ): Promise<Response> {
     const { record, address } = resolved;
     const access = decideAccess(
-      record,
-      effectiveAccess(
-        await deps.agentMembers(record.owningAgentId),
-        await deps.environmentMembers(record.agentId),
-        await deps.editorsOf(record.owningAgentId),
-      ),
+      await deps.environmentResource(record),
       {
         sub: visitor.sub,
         email: visitor.email,
@@ -899,8 +885,8 @@ export function createEnvironmentGate(
         {
           error: "insufficient_scope",
           error_description: visitor.email
-            ? `${visitor.email} is not on this Environment's list. Ask its owner to add you in its Share dialog.`
-            : "Your account has no verified email address, so it cannot be on this Environment's list.",
+            ? `${visitor.email} is not on this App's list. Ask its owner to add you in its Share dialog.`
+            : "Your account has no verified email address, so it cannot be on this App's list.",
         },
         403,
       );
@@ -1057,12 +1043,7 @@ export function createEnvironmentGate(
               }
             : await session(cookie);
         const access = decideAccess(
-          resolved.record,
-          effectiveAccess(
-            await deps.agentMembers(resolved.record.owningAgentId),
-            await deps.environmentMembers(resolved.record.agentId),
-            await deps.editorsOf(resolved.record.owningAgentId),
-          ),
+          await deps.environmentResource(resolved.record),
           visitor,
           resolved.address,
         );

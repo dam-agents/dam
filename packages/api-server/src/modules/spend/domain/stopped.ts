@@ -10,6 +10,7 @@ import type { SpendUnit } from "./units.js";
 
 export interface DayRefusal {
   readonly payerAgentId: string;
+  readonly callingAgentId: string;
   readonly connectionId: string;
   readonly sessionId: string;
   readonly unit: SpendUnit;
@@ -22,7 +23,6 @@ interface Reached extends SpendStoppedLimit {
 
 function fromLimit(
   limit: SpendLimitView,
-  agentId: string,
   names: ReadonlyMap<string, string>,
 ): Reached {
   const connectionId =
@@ -38,7 +38,7 @@ function fromLimit(
     amountMicros: limit.amountMicros,
     leftMicros: limit.leftMicros,
     rank: NARROWNESS.indexOf(limit.scope.kind),
-    counts: (refusal) => counts(limit, agentId, refusal),
+    counts: (refusal) => counts(limit, refusal),
   };
 }
 
@@ -56,16 +56,15 @@ function fromCeiling(ceiling: SpendCeilingView): Reached {
   };
 }
 
-function counts(
-  limit: SpendLimitView,
-  agentId: string,
-  refusal: DayRefusal,
-): boolean {
+/* UNIT_BOUNDARY_DESCRIPTION: whether a limit counts a refused call, as it would have counted the call: a limit on an Agent counts the calls that Agent pays for and the calls it makes. */
+function counts(limit: SpendLimitView, refusal: DayRefusal): boolean {
   const { scope } = limit;
+  const isOf = (agentId: string) =>
+    agentId === refusal.payerAgentId || agentId === refusal.callingAgentId;
   switch (scope.kind) {
     case "connection":
       return (
-        scope.agentId === agentId &&
+        isOf(scope.agentId) &&
         scope.connectionId === refusal.connectionId &&
         limit.unit === refusal.unit
       );
@@ -75,7 +74,7 @@ function counts(
         limit.unit === refusal.unit
       );
     case "agent":
-      return scope.agentId === agentId && refusal.unit === "usd";
+      return isOf(scope.agentId) && refusal.unit === "usd";
     case "owner":
       return refusal.unit === "usd";
   }
@@ -99,8 +98,8 @@ export function stoppedAgent(input: {
   const reached: Reached[] = [];
   for (const refusal of refusals) {
     for (const limit of limits) {
-      if (limit.state === "reached" && counts(limit, agentId, refusal))
-        reached.push(fromLimit(limit, agentId, connectionNames));
+      if (limit.state === "reached" && counts(limit, refusal))
+        reached.push(fromLimit(limit, connectionNames));
     }
     if (ceiling?.state === "reached" && refusal.unit === "usd")
       reached.push(fromCeiling(ceiling));

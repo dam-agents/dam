@@ -1,5 +1,6 @@
 import type { Db } from "db";
-import { agentEditors, and, asc, eq, inArray } from "db";
+import { agentEditors, and, asc, eq, inArray, removedAgentEditors } from "db";
+import type { RemovedAgentEditor } from "api-server-api";
 
 export interface EditorListChange {
   editors: string[];
@@ -15,6 +16,8 @@ export interface AgentEditorsRepository {
   remove(agentId: string, email: string): Promise<boolean>;
   deleteForAgent(agentId: string): Promise<string[]>;
   listAgentIds(): Promise<string[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent Editors the platform took off an Agent, oldest first. */
+  listRemoved(agentId: string): Promise<RemovedAgentEditor[]>;
 }
 
 export function createAgentEditorsRepository(db: Db): AgentEditorsRepository {
@@ -97,6 +100,24 @@ export function createAgentEditorsRepository(db: Db): AgentEditorsRepository {
         .selectDistinct({ agentId: agentEditors.agentId })
         .from(agentEditors);
       return rows.map((r) => r.agentId);
+    },
+
+    async listRemoved(agentId) {
+      const rows = await db
+        .select({
+          email: removedAgentEditors.email,
+          removedAt: removedAgentEditors.removedAt,
+        })
+        .from(removedAgentEditors)
+        .where(eq(removedAgentEditors.agentId, agentId))
+        .orderBy(
+          asc(removedAgentEditors.removedAt),
+          asc(removedAgentEditors.email),
+        );
+      return rows.map((r) => ({
+        email: r.email,
+        removedAt: r.removedAt.toISOString(),
+      }));
     },
   };
 }

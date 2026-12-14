@@ -46,7 +46,13 @@ const refusal = (
   connectionId: string,
   sessionId: string,
   unit: SpendUnit = "usd",
-): DayRefusal => ({ payerAgentId: AGENT, connectionId, sessionId, unit });
+): DayRefusal => ({
+  payerAgentId: AGENT,
+  callingAgentId: AGENT,
+  connectionId,
+  sessionId,
+  unit,
+});
 
 const reachedCeiling: SpendCeilingView = {
   amountMicros: usd(50),

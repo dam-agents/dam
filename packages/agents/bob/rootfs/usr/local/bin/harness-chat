@@ -10,7 +10,8 @@
 preload="--import=/usr/local/lib/bob-mcp-file.mjs"
 # bob-acp-patch.mjs: Bob's chat process would wait for every MCP server of
 # mcp.json before it answers a session, so one server that never gets ready
-# would stop every chat; see the Bob README, "MCP startup".
+# would stop every chat; see the Bob README, "MCP startup". It also gives every
+# command Bob runs the session's id; see "Session id on commands".
 preload="$preload --import=/usr/local/lib/bob-acp-patch.mjs"
 # The platform runs one Bob process per approval posture (and, on an older
 # runtime, per provider and model). Bob reads and watches one fixed settings

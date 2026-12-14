@@ -5,7 +5,6 @@ import type { AgentL7HostsPort } from "../infrastructure/k8s-agent-l7-hosts-port
 interface AgentL7State {
   agentId: string;
   current: readonly string[];
-  environmentOf?: string;
 }
 
 export async function reconvergeAgentL7Hosts(
@@ -52,11 +51,9 @@ export async function reconcileL7Promotions(deps: {
 
   let drifted = 0;
   let failed = 0;
-  // UNIT_BOUNDARY_DESCRIPTION: an Environment's egress follows its Owning Agent's rules, so its gateway inspects the hosts the Owning Agent's path-scoped rules promote; it has no rules of its own, unless its egress is its own, in which case the source names no environmentOf and its own rules promote.
-  for (const { agentId, current, environmentOf } of agents) {
-    const desired = promotedHosts(
-      desiredByAgent.get(environmentOf ?? agentId) ?? [],
-    );
+  // UNIT_BOUNDARY_DESCRIPTION: every Agent's gateway inspects the hosts its own path-scoped rules promote, an Environment's too: its requests are decided by its own rules alone.
+  for (const { agentId, current } of agents) {
+    const desired = promotedHosts(desiredByAgent.get(agentId) ?? []);
     if (sameSet(current, desired)) continue;
     drifted++;
     try {

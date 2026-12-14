@@ -1,19 +1,27 @@
-// TEST_OVERVIEW: the browser panel's tab bar shows the agent's browser's tabs as the runtime reports them, sized as in Safari; a select or close shows at once, the way the runtime will apply it, so the active tab, the address and the title never lag the click.
-import type { BrowserSnapshot } from "agent-runtime-api";
-import { describe, expect, test } from "vitest";
+// @vitest-environment happy-dom
+// TEST_OVERVIEW: the browser panel's tab bar shows the agent's browser's tabs, each as wide as its title up to a readable width, reveals the active tab when resized, and applies local select/close transitions without waiting on the runtime.
+import type { BrowserSnapshot, TabState } from "agent-runtime-api";
+import { act, createElement, Fragment, type PropsWithChildren } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, test, vi } from "vitest";
 
+import { BrowserTabBar } from "../../modules/browser/components/browser-tab-bar.js";
 import {
   closeTabLocally,
-  READABLE_TAB_WIDTH,
   selectTabLocally,
-  showsTabBar,
-  SHRUNK_TAB_WIDTH,
-  TAB_GAP,
   tabLabel,
-  tabWidths,
 } from "../../modules/browser/lib/tabs.js";
 
-const tab = (id: string, url = `http://${id}/`, title = id.toUpperCase()) => ({
+vi.mock("@/components/ui/tooltip", () => ({
+  Tooltip: ({ children }: PropsWithChildren) =>
+    createElement(Fragment, null, children),
+}));
+
+const tab = (
+  id: string,
+  url = `http://${id}/`,
+  title = id.toUpperCase(),
+): TabState => ({
   id,
   url,
   title,
@@ -34,59 +42,59 @@ const snapshot = (activeTab: string, ids: string[]): BrowserSnapshot => ({
   activeTab,
 });
 
-// TEST_SCENARIO: as in Safari, a browser with one tab shows no tab bar; the bar shows once there are two tabs, typically one the agent opened, and hides again when one is left.
-test("shows the tab bar from two tabs on", () => {
-  expect(showsTabBar(undefined)).toBe(false);
-  expect(showsTabBar([])).toBe(false);
-  expect(showsTabBar([tab("a")])).toBe(false);
-  expect(showsTabBar([tab("a"), tab("b")])).toBe(true);
-});
+// TEST_SCENARIO: tabs are sized by CSS alone (as wide as the title, between 64px and 176px, no inline width style), the active one on a muted fill, and a ResizeObserver re-reveals the active tab when the tablist resizes.
+test("sizes tabs with CSS and re-reveals the active tab on resize", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const scrollIntoView = vi.fn();
+  Element.prototype.scrollIntoView = scrollIntoView;
+  let onResize: ResizeObserverCallback | undefined;
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(cb: ResizeObserverCallback) {
+        onResize = cb;
+      }
+      observe = vi.fn();
+      disconnect = disconnect;
+      unobserve = vi.fn();
+    },
+  );
 
-describe("tabWidths", () => {
-  const bar = (tabs: number, each: number) =>
-    tabs * each + (tabs - 1) * TAB_GAP;
-
-  // TEST_SCENARIO: as in Safari, tabs whose titles are readable at an even share split the bar's width evenly, whichever tab is active, and fill it.
-  test("splits the bar evenly while every title is readable", () => {
-    expect(tabWidths(bar(2, 300), 2, 0)).toEqual([300, 300]);
-    expect(tabWidths(bar(3, 200), 3, 2)).toEqual([200, 200, 200]);
-    expect(tabWidths(bar(4, READABLE_TAB_WIDTH), 4, 1)).toEqual(
-      Array(4).fill(READABLE_TAB_WIDTH),
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    act(() =>
+      root.render(
+        createElement(BrowserTabBar, {
+          tabs: [tab("a"), tab("b")],
+          activeTab: "b",
+          onSelect: vi.fn(),
+          onClose: vi.fn(),
+          onNewTab: vi.fn(),
+        }),
+      ),
     );
-  });
+    const items = [...container.querySelectorAll<HTMLElement>("[data-tab-id]")];
+    expect(items.every((el) => el.getAttribute("style") === null)).toBe(true);
+    expect(items.every((el) => el.className.includes("min-w-16"))).toBe(true);
+    expect(items.every((el) => el.className.includes("max-w-44"))).toBe(true);
+    expect(items[0]!.className.split(" ")).not.toContain("bg-muted");
+    expect(items[1]!.className.split(" ")).toContain("bg-muted");
 
-  // TEST_SCENARIO: with too many tabs for an even share to be readable, the active tab keeps a readable width and the inactive tabs share the rest of the bar evenly; the bar is still filled, never more.
-  test("reserves a readable width for the active tab when titles do not fit", () => {
-    const width = bar(6, 100);
-    const widths = tabWidths(width, 6, 2);
-    expect(widths[2]).toBe(READABLE_TAB_WIDTH);
-    const inactive = widths.filter((_, i) => i !== 2);
-    expect(new Set(inactive).size).toBe(1);
-    expect(inactive[0]).toBeLessThan(100);
-    const total = widths.reduce((a, b) => a + b, 0) + 5 * TAB_GAP;
-    expect(total).toBeLessThanOrEqual(width);
-    expect(total).toBeGreaterThan(width - 6);
-  });
-
-  // TEST_SCENARIO: selecting another tab moves the reserved width with it: the newly active tab grows and the one before shrinks, so the panel animates between the two.
-  test("moves the reserved width with the selection", () => {
-    const before = tabWidths(bar(6, 100), 6, 2);
-    const after = tabWidths(bar(6, 100), 6, 4);
-    expect(after[4]).toBe(READABLE_TAB_WIDTH);
-    expect(after[2]).toBe(before[4]);
-  });
-
-  // TEST_SCENARIO: inactive tabs never shrink below a minimum; past it the tabs overflow the bar, which scrolls and offers the list of all tabs instead.
-  test("keeps inactive tabs at a minimum width, then overflows", () => {
-    const widths = tabWidths(400, 20, 0);
-    expect(widths[0]).toBe(READABLE_TAB_WIDTH);
-    expect(widths.slice(1)).toEqual(Array(19).fill(SHRUNK_TAB_WIDTH));
-  });
-
-  // TEST_SCENARIO: while the active tab is not in the list yet, no tab gets the reserved width, and the tabs share the bar evenly, down to the minimum.
-  test("shares the bar evenly without an active tab", () => {
-    expect(tabWidths(bar(6, 100), 6, -1)).toEqual(Array(6).fill(100));
-  });
+    scrollIntoView.mockClear();
+    onResize?.([], {} as ResizeObserver);
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      block: "nearest",
+      inline: "nearest",
+    });
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+  expect(disconnect).toHaveBeenCalledOnce();
 });
 
 describe("tabLabel", () => {

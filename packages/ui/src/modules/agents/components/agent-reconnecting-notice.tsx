@@ -13,11 +13,12 @@ export function AgentReconnectingNotice({
   const lost = state === "lost";
   return (
     <div
-      className="flex items-center gap-2 border-b border-border/50 px-4 py-2 text-xs text-muted-foreground"
+      role="status"
+      className="pointer-events-auto flex w-fit max-w-full items-center gap-2 rounded-full border border-border bg-background/95 px-3 py-1.5 text-xs text-muted-foreground shadow-md backdrop-blur"
       data-testid="agent-reconnecting-notice"
     >
       <Spinner size={12} label={lost ? "Reconnecting" : "Connecting"} />
-      <span className="flex-1">
+      <span>
         {lost ? "Reconnecting" : "Connecting"} to {name}…
       </span>
       {onRetry && (

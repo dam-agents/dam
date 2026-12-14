@@ -1,17 +1,15 @@
 export {
   composeAgentEditors,
-  composeEditorStanding,
+  composeAgentResources,
+  composeSubAgentsOf,
+  composeParentPayer,
+  composeParentRowsCleanup,
+  composeStoredParents,
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,
   connectionGrantProvisioner,
-  childrenMirroringConnections,
-  connectionsParentOf,
-  inheritanceCleanup,
-  nearestOwnEgress,
-  inheritanceOf,
-  ownEgressAgentIds,
-  childEgressGrants,
+  storedParentOf,
 } from "./compose.js";
 export type {
   AgentCleanupHook,
@@ -26,19 +24,10 @@ export {
   type AgentsRepository,
   type AgentActivityStamp,
 } from "./infrastructure/agents-repository.js";
-export { startWaitOf } from "./domain/start-wait.js";
 export { createAgentEnvRepository } from "./infrastructure/agent-env-repository.js";
 export { createAgentRegistrySecretPort } from "./infrastructure/agent-registry-secret-port.js";
-export {
-  createAvatarImageRoutes,
-  createAvatarImagesRepository,
-  MAX_AVATAR_BYTES,
-  storeAvatarImage,
-  sweepAvatarImages,
-} from "./infrastructure/avatar-image-routes.js";
 export { createKeycloakUserDirectory } from "./infrastructure/keycloak-user-directory.js";
 export type { InfraAgent } from "./infrastructure/agent-mappers.js";
-export { createAgentSweep } from "./services/agent-sweep.js";
 export { createImageUpdate } from "./services/image-update.js";
 export { createIdleOverrideSweep } from "./services/idle-override-sweep.js";
 export { agentServiceIsIdle } from "./infrastructure/agent-service-status-client.js";
@@ -61,10 +50,6 @@ export {
 } from "./domain/out-of-memory.js";
 export type { AgentsInstallSettings } from "./compose.js";
 export { createInputFromSetup } from "./domain/agent-setup.js";
-export {
-  environmentCreateInput,
-  subAgentCreateInput,
-} from "./domain/child-launch.js";
 export { agentStreamable } from "./domain/streamable.js";
 export { type PublicAgentPageService } from "./services/public-agent-page-service.js";
 export { createPublicAgentRoutes } from "./infrastructure/public-agent-routes.js";
@@ -73,9 +58,7 @@ export {
   type DefaultResourceLimits,
 } from "./domain/spec-assembly.js";
 export {
-  allChannelAgentIds,
   findChannelOwnerByAgent,
-  deleteChannelsByAgent,
   listChannelsByOwner,
   findSlackBindingsByChannelId,
   claimUnscopedSlackBindings,

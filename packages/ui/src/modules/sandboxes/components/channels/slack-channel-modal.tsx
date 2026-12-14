@@ -99,11 +99,30 @@ export function SlackChannelModal({
 
           <Controller
             control={control}
+            name="postOnly"
+            render={({ field }) => (
+              <ChannelSwitchCard
+                label="Post only"
+                checked={field.value}
+                onChange={field.onChange}
+              >
+                The agent can post new messages here and edit them, and nothing
+                else. Nobody in the conversation can talk to it, and it reads
+                nothing there. Use it for a channel the agent only announces in.
+                It is never the agent's default conversation, so the agent posts
+                here only when its task names this one.
+              </ChannelSwitchCard>
+            )}
+          />
+
+          <Controller
+            control={control}
             name="ambient"
             render={({ field }) => (
               <ChannelSwitchCard
                 label="Ambient mode"
-                checked={field.value}
+                disabled={watch("postOnly")}
+                checked={!watch("postOnly") && field.value}
                 onChange={field.onChange}
               >
                 The agent reads along in the channel and may chime in without
@@ -120,7 +139,8 @@ export function SlackChannelModal({
             render={({ field }) => (
               <ChannelSwitchCard
                 label="Channel history"
-                checked={field.value}
+                disabled={watch("postOnly")}
+                checked={!watch("postOnly") && field.value}
                 onChange={field.onChange}
               >
                 The agent can read the channel's older messages and its threads

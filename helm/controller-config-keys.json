@@ -461,6 +461,7 @@
           "headroomMiB": "int64",
           "hostAddress": "string",
           "hostPort": "int64",
+          "idleScaleDown": "string",
           "image": "string",
           "imageCacheBudget": "string",
           "imageCacheHostPath": "string",
@@ -482,6 +483,10 @@
             "values": "string"
           },
           "priorityClassName": "string",
+          "releaseDigest": {
+            "items": "string",
+            "kind": "array"
+          },
           "releaseHostPath": "string",
           "reserveMiB": "int64",
           "resources": {

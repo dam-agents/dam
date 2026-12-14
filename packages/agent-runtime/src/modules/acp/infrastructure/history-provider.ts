@@ -1,12 +1,31 @@
-import { DEFAULT_EXPORT_NAME } from "./history-worker.js";
-import { createWorkerCall } from "./worker-call.js";
+import { createWorkerCall, DEFAULT_EXPORT_NAME } from "./module-worker.js";
+
+export interface HistoryWindow {
+  lines: string[];
+  older: string | null;
+}
+
+export interface HistoryWindowAsk {
+  frames: number;
+  before?: string;
+}
 
 export interface HistoryProvider {
   fetch(sessionId: string): Promise<string[] | null>;
+  window?(
+    sessionId: string,
+    ask: HistoryWindowAsk,
+  ): Promise<HistoryWindow | null>;
+  missingAfter?(
+    sessionId: string,
+    after: string,
+    opts?: { cutOff?: boolean },
+  ): Promise<string[] | null>;
   warm?(): void;
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+const MISSING_TIMEOUT_MS = 5_000;
 
 function validateLines(
   sessionId: string,
@@ -48,6 +67,11 @@ export interface WorkerHistoryProviderDeps {
  * Any failure — spawn, import, per-request error, crash, timeout, invalid
  * frames — resolves that fetch to null so the caller falls back to the
  * harness `session/load`; a dead worker is respawned on the next fetch.
+ * missingAfter asks the same function, with `{ sessionId, after }`, for the
+ * messages newer than `after`, the time a Session's Replay Log was last
+ * written, and `cutOff` when that log ended mid-turn, which asks the reader
+ * to look however close the two times are; it waits at most a few seconds,
+ * and any failure answers null.
  */
 export function createWorkerHistoryProvider(
   deps: WorkerHistoryProviderDeps,
@@ -59,6 +83,13 @@ export function createWorkerHistoryProvider(
     label: "history provider",
     log: deps.log,
   });
+  const linesOf = (sessionId: string, result: unknown): string[] | null => {
+    if (!Array.isArray(result)) return null;
+    const lines = validateLines(sessionId, result as string[]);
+    if (lines === null)
+      deps.log(`history provider for ${sessionId}: emitted an invalid frame`);
+    return lines;
+  };
   return {
     warm: () => worker.warm(),
     async fetch(sessionId) {
@@ -67,13 +98,20 @@ export function createWorkerHistoryProvider(
         deps.log(`history provider for ${sessionId}: ${outcome.error}`);
         return null;
       }
-      if (!Array.isArray(outcome.result)) return null;
-      const lines = validateLines(sessionId, outcome.result as string[]);
-      if (lines === null) {
-        deps.log(`history provider for ${sessionId}: emitted an invalid frame`);
+      return linesOf(sessionId, outcome.result);
+    },
+    async missingAfter(sessionId, after, opts) {
+      const outcome = await worker.call(
+        { sessionId, after, ...(opts?.cutOff && { cutOff: true }) },
+        MISSING_TIMEOUT_MS,
+      );
+      if (!outcome.ok) {
+        deps.log(
+          `history provider for ${sessionId}: no missing lines read: ${outcome.error}`,
+        );
         return null;
       }
-      return lines;
+      return linesOf(sessionId, outcome.result);
     },
   };
 }

@@ -7,4 +7,5 @@
 # CLAUDE_CODE_EXECUTABLE here, so each of those processes prunes the platform's
 # own servers from the cache before Claude Code reads it.
 node /usr/local/lib/forget-platform-mcp-auth.mjs
-exec "${PLATFORM_CLAUDE_CLI:-claude}" "$@"
+. /usr/local/lib/claude-web-search.sh
+exec "${PLATFORM_CLAUDE_CLI:-claude}" "$@" $CLAUDE_WEB_SEARCH_OPTS

@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 export interface SavedSignIn {
   host: string;
+  issuer?: string;
   accessToken?: string;
   expiresAt?: string;
 }
@@ -17,7 +18,7 @@ export async function writeSavedSignIns(
   const tables = signIns.map((s) =>
     [
       `[hosts."${s.host}"]`,
-      'issuer = "http://keycloak.test/realms/platform"',
+      `issuer = "${s.issuer ?? "http://keycloak.test/realms/platform"}"`,
       `username = "user-of-${new URL(s.host).hostname}"`,
       'sub = "sub"',
       'cli_client_id = "platform-cli"',

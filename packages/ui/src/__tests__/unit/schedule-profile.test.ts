@@ -17,6 +17,7 @@ import {
 } from "../../modules/schedules/forms/schedule-form-schema.js";
 import { nextSlots } from "../../modules/sessions/lib/subagent-choice.js";
 import type { Schedule } from "../../types.js";
+import { schedule as makeSchedule } from "./support/schedule.js";
 
 const state = vi.hoisted(() => ({
   profiles: [] as ProfileWithUsage[],
@@ -83,6 +84,7 @@ vi.mock("@/components/ui/tooltip", () => ({
 }));
 
 vi.mock("../../modules/agents/api/harness-config.js", () => ({
+  useResolvedHarnessConfig: () => ({ hasRun: true }),
   useHarnessConfigStatus: () => ({
     data: {
       modelRouter: state.routed,
@@ -130,9 +132,7 @@ vi.mock("../../modules/sessions/api/session-pair.js", () => ({
 }));
 
 vi.mock("../../modules/schedules/api/session-model.js", () => ({
-  useHasHarnessDefault: () => false,
   useScheduleDefault: () => ({ data: state.fallback }),
-  useSessionModelChoices: () => [],
 }));
 
 const profile = (
@@ -151,29 +151,14 @@ const profile = (
 });
 
 const schedule = (profileId: string | null): Schedule =>
-  ({
+  makeSchedule({
     id: `s-${profileId ?? "custom"}`,
     name: "Daily brief",
     agentId: "a1",
-    type: "rrule",
-    cron: null,
     rrule: "FREQ=DAILY",
-    at: null,
-    inSession: null,
-    harness: null,
-    model: null,
-    settings: null,
     profile: profileId,
-    migrationNote: null,
-    sessionTitle: null,
-    timezone: "UTC",
-    quietHours: [],
     task: "Go",
-    precheck: null,
-    enabled: true,
-    createdBy: "user",
-    status: null,
-  }) as Schedule;
+  });
 
 interface Choices {
   harness: string;

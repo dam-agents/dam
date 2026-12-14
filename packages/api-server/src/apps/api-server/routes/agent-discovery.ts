@@ -90,7 +90,7 @@ export function parseAgentSkill(
   };
 }
 
-function tarEntry({ path, bytes }: AgentSkillFile): Buffer[] {
+function tarEntry({ path, bytes }: AgentSkillFile): Uint8Array[] {
   const header = new Header({
     path,
     mode: 0o644,

@@ -1,7 +1,6 @@
 import type { z } from "zod";
 import type {
   e2ePerformFetchInputSchema,
-  e2eSpawnInvocationInputSchema,
   getEnvResultSchema,
   getReceivedPromptsResultSchema,
   performFetchResultSchema,
@@ -20,7 +19,6 @@ import type {
   slackTokenStateResultSchema,
   slackOutboundRecordSchema,
   slackReadOutboundResultSchema,
-  spawnInvocationResultSchema,
 } from "./schemas.js";
 
 export type SetScriptInput = z.infer<typeof setScriptInputSchema>;
@@ -34,11 +32,6 @@ export type PerformFetchInput = Omit<
   z.infer<typeof e2ePerformFetchInputSchema>,
   "agentId"
 >;
-export type SpawnInvocationInput = Omit<
-  z.infer<typeof e2eSpawnInvocationInputSchema>,
-  "agentId"
->;
-export type SpawnInvocationResult = z.infer<typeof spawnInvocationResultSchema>;
 
 export type SlackConnectWorkspaceInput = z.infer<
   typeof slackConnectWorkspaceInputSchema
@@ -74,10 +67,6 @@ export interface E2eService {
     agentId: string,
     input: PerformFetchInput,
   ): Promise<PerformFetchResult>;
-  spawnInvocation(
-    agentId: string,
-    input: SpawnInvocationInput,
-  ): Promise<SpawnInvocationResult>;
   slackFireMention(input: SlackFireMentionInput): Promise<ResetResult>;
   slackFireMessage(input: SlackFireMessageInput): Promise<ResetResult>;
   slackFireCommand(

@@ -4,7 +4,8 @@ import { createTtlMap } from "../../core/ttl-map.js";
 /**
  * TEST_OVERVIEW: The expiring map the channel worker's caches are built on. An
  * entry is absent once its TTL has passed, a `set` on a live key restarts its
- * TTL, and past the entry cap a `set` sweeps only the expired entries.
+ * TTL, and past the entry cap a `set` sweeps expired entries only unless
+ * `evictLive` opts in to evicting the oldest live entries.
  */
 
 describe("createTtlMap", () => {
@@ -68,6 +69,43 @@ describe("createTtlMap", () => {
     now = 50;
     map.set("b", 2);
     now = 120;
+    map.set("c", 3);
+    expect(map.get("a")).toBeUndefined();
+    expect(map.get("b")).toBe(2);
+    expect(map.get("c")).toBe(3);
+  });
+
+  /**
+   * TEST_SCENARIO: Without evictLive, live entries past the cap must survive
+   * so state-holding callers never lose live entries before their TTL.
+   */
+  it("keeps live entries past maxEntries by default under a fixed clock", () => {
+    const map = createTtlMap<string, number>({
+      ttlMs: 100,
+      maxEntries: 2,
+      now: () => 0,
+    });
+    map.set("a", 1);
+    map.set("b", 2);
+    map.set("c", 3);
+    expect(map.get("a")).toBe(1);
+    expect(map.get("b")).toBe(2);
+    expect(map.get("c")).toBe(3);
+  });
+
+  /**
+   * TEST_SCENARIO: With evictLive enabled for reconstructible caches, a burst
+   * of live writes evicts the oldest live keys so size stays within maxEntries.
+   */
+  it("evicts the oldest live entry when evictLive is set under a fixed clock", () => {
+    const map = createTtlMap<string, number>({
+      ttlMs: 100,
+      maxEntries: 2,
+      now: () => 0,
+      evictLive: true,
+    });
+    map.set("a", 1);
+    map.set("b", 2);
     map.set("c", 3);
     expect(map.get("a")).toBeUndefined();
     expect(map.get("b")).toBe(2);

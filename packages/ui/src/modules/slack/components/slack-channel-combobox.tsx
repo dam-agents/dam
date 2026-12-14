@@ -95,14 +95,21 @@ export function SlackChannelCombobox({
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (open) choose(options[highlight]);
-    } else if (e.key === "Escape" && open) {
-      e.preventDefault();
-      setOpen(false);
     }
   };
 
   return (
-    <div ref={containerRef} className="relative w-full">
+    <div
+      ref={containerRef}
+      data-escape-layer={open ? "" : undefined}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open) {
+          e.preventDefault();
+          setOpen(false);
+        }
+      }}
+      className="relative w-full"
+    >
       <div className="flex h-10 w-full items-center gap-2 rounded-md border border-input bg-background px-3 focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2">
         <Search size={14} className="shrink-0 text-muted-foreground" />
         <input

@@ -27,7 +27,7 @@ schemaVersion: v1
 id: {{AGENT_NAME}}
 name: <display name>
 description: <one paragraph — what it does, on what unit of work>
-category: software          # knowledge | software | productivity | research
+category: software          # knowledge | software | productivity | research | other
 seed:
   self: true                # this repository, at the commit the kit was read at
   into: home                # the definition IS $HOME — this skill's shape
@@ -111,7 +111,7 @@ schedules:
   Every scheduled run gets one except the audit, whose worklist always carries work; the monitor's is `precheck.sh monitor`.
 - The apply form shows each precheck with its schedule, to keep, replace or drop.
 - **The kit schema has no `model` or `sessionTitle`** (`references/platform-dam.md` → Scheduling), so a kit-created schedule starts on the platform's default model and untitled.
-  ONBOARDING's reconcile compares every designed schedule on `name`, cron, `task`, `precheck`, `model` and `sessionTitle`; a differing one is created corrected and the old id deleted (`create_schedule` never updates).
+  ONBOARDING's reconcile compares every designed schedule on `name`, cron, `task`, `precheck`, `model` and `sessionTitle`; a differing one is created corrected and the old id deleted (`dam schedule update` never edits a cron schedule).
   Declare the fields in the kit and drop the reconcile step for them once the schema carries them.
 - A cron is the platform's default cadence; an instance's window or timezone is its own (`work/CONFIG.md`), registered by ONBOARDING.
   Default to 24/7 at the active interval (`references/preflight.md` → Cadence).
@@ -121,24 +121,24 @@ schedules:
 
 All optional; declare only what the design needs.
 
-| Field                                    | When                                                                                                                                                                                                           |
-| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tagline`, `icon`, `docsUrl`             | catalog presentation — a one-line hook, an icon name, a link to README                                                                                                                                         |
-| `avatar`                                 | the agent's starting avatar: a character (`shield`), `"emoji:🛡️"`, or `{path: avatar.png}`, a JPG or PNG of at most 2 MB in the repo; emoji and image need the `custom-avatars` feature                        |
-| `harnesses: [claude-code, …]`            | the definition depends on a harness family's conventions (hooks under `scripts/harness/<harness>/`, a command spelling)                                                                                        |
-| `providers: [...]`                       | the workload needs specific provider presets                                                                                                                                                                   |
-| `resources: {storage, note}`             | the workload needs more disk than the install default; `note` says why. `storage` is fixed at create, and CPU and memory are the owner's pool, so a kit names neither                                          |
-| `egressRules: [{host, verdict, …}]`      | hosts the job always needs beyond the preset, or must never reach (`verdict: deny`); same shape as a rule written by hand                                                                                      |
-| `egressPreset: none \| trusted \| all`   | the agent's web access at create. Omit for the platform default (`trusted`); `none` for a job that needs no network beyond its connections, `all` only when the job browses arbitrary sites                    |
-| `requireConnectionAddress: true`         | the agent runs tools (Docker containers, nested agents) that call the same services with their own credentials or none, so its gateway must inject only requests that name a connection and leave theirs alone |
-| `env: [{name, value}]`                   | a **fixed** value every deployment shares. Instance values belong in the config dialog, never here                                                                                                             |
-| `bundledSkills: {path}`                  | the design bundles a skill — a scan root (`.agents/skills`); declared for display, the platform installs nothing                                                                                               |
-| `skills: [{source, name}]`               | a skill from another repository, installed at apply from a connected Skill Source                                                                                                                              |
-| `channels: [{type, conversation, note}]` | the agent listens on Slack or Telegram; suggested only, never blocks apply; `conversation: direct` for a one-person DM agent                                                                                   |
-| `install: {command}`                     | a bootstrap that must run before the first session. Rarely needed here — ONBOARDING is this skill's bootstrap, and it runs as a conversation                                                                   |
-| `startupItems: [{name, command, args}]`  | a program the agent runs at every boot (a dashboard, a local API, a watcher), written at create as a Login item — never an onboarding step. `command` is a program, never a shell line                         |
-| `knowledgeBase: {shareRoots}`            | the agent publishes a knowledge base from named workspace paths                                                                                                                                                |
-| `image: {ref, harness, providers}`       | never, for a generated definition — it runs on a harness the operator picks                                                                                                                                    |
+| Field                                    | When                                                                                                                                                                                        |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tagline`, `icon`, `docsUrl`             | catalog presentation — a one-line hook, an icon name, a link to README                                                                                                                      |
+| `avatar`                                 | the agent's starting avatar: one of the built-in characters (`shield`)                                                                                                                      |
+| `harnesses: [claude-code, …]`            | the definition depends on a harness family's conventions (hooks under `scripts/harness/<harness>/`, a command spelling)                                                                     |
+| `providers: [...]`                       | the workload needs specific provider presets                                                                                                                                                |
+| `resources: {storage, note}`             | the workload needs more disk than the install default; `note` says why. `storage` is fixed at create, and CPU and memory are the owner's pool, so a kit names neither                       |
+| `egressRules: [{host, verdict, …}]`      | hosts the job always needs beyond the preset, or must never reach (`verdict: deny`); same shape as a rule written by hand                                                                   |
+| `egressPreset: none \| trusted \| all`   | the agent's web access at create. Omit for the platform default (`trusted`); `none` for a job that needs no network beyond its connections, `all` only when the job browses arbitrary sites |
+| `requireConnectionAddress: true`         | the agent works through the browser panel, which only an Agent that requires named connections has; the gateway names a connection on every Agent                                           |
+| `env: [{name, value}]`                   | a **fixed** value every deployment shares. Instance values belong in the config dialog, never here                                                                                          |
+| `bundledSkills: {path}`                  | the design bundles a skill — a scan root (`.agents/skills`); declared for display, the platform installs nothing                                                                            |
+| `skills: [{source, name}]`               | a skill from another repository, installed at apply from a connected Skill Source                                                                                                           |
+| `channels: [{type, conversation, note}]` | the agent listens on Slack or Telegram; suggested only, never blocks apply; `conversation: direct` for a one-person DM agent                                                                |
+| `install: {command}`                     | a bootstrap that must run before the first session. Rarely needed here — ONBOARDING is this skill's bootstrap, and it runs as a conversation                                                |
+| `startupItems: [{name, command, args}]`  | a program the agent runs at every boot (a dashboard, a local API, a watcher), written at create as a Login item — never an onboarding step. `command` is a program, never a shell line      |
+| `knowledgeBase: {shareRoots}`            | the agent publishes a knowledge base from named workspace paths                                                                                                                             |
+| `image: {ref, harness, providers}`       | never, for a generated definition — it runs on a harness the operator picks                                                                                                                 |
 
 ## Constraints
 

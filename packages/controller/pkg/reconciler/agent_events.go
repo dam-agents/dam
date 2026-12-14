@@ -9,10 +9,36 @@ import (
 	"unicode"
 
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
 )
+
+// UNIT_BOUNDARY_DESCRIPTION: an Event on an object, so transitions are legible in `kubectl get events` without reading the controller's log. When name is empty, the nanosecond suffix lets consecutive transitions write distinct Events; when non-empty, an existing Event of that name is left as it is. An Event that cannot be written is logged and never fails the step it describes.
+func (r *AgentReconciler) emitEvent(ctx context.Context, name, namePrefix string, target corev1.ObjectReference, eventType, reason, message string) {
+	now := metav1.Now()
+	if name == "" {
+		if namePrefix == "" {
+			namePrefix = target.Name
+		}
+		name = fmt.Sprintf("%s.%x", namePrefix, now.UnixNano())
+	}
+	event := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: name, Namespace: target.Namespace},
+		InvolvedObject: target,
+		Reason:         reason,
+		Message:        message,
+		Type:           eventType,
+		Source:         corev1.EventSource{Component: "platform-controller"},
+		FirstTimestamp: now,
+		LastTimestamp:  now,
+		Count:          1,
+	}
+	if _, err := r.client.CoreV1().Events(target.Namespace).Create(ctx, event, metav1.CreateOptions{}); err != nil && !k8serrors.IsAlreadyExists(err) {
+		slog.Warn("writing an event failed", "object", target.Name, "kind", target.Kind, "reason", reason, "error", err)
+	}
+}
 
 // UNIT_BOUNDARY_DESCRIPTION: an Event on the Agent, so a state the controller reaches is visible in `kubectl get events` without reading its status. An Event that cannot be written is logged and never fails the step it describes.
 func (r *AgentReconciler) agentEvent(ctx context.Context, agent *apiv1.Agent, eventType, reason, message string) {
@@ -20,21 +46,7 @@ func (r *AgentReconciler) agentEvent(ctx context.Context, agent *apiv1.Agent, ev
 	if !ok {
 		return
 	}
-	now := metav1.Now()
-	event := &corev1.Event{
-		ObjectMeta:     metav1.ObjectMeta{Name: fmt.Sprintf("%s.%x", agent.Name, now.UnixNano()), Namespace: r.config.Namespace},
-		InvolvedObject: target,
-		Reason:         reason,
-		Message:        r.sanitizeFor(agent, message),
-		Type:           eventType,
-		Source:         corev1.EventSource{Component: "platform-controller"},
-		FirstTimestamp: now,
-		LastTimestamp:  now,
-		Count:          1,
-	}
-	if _, err := r.client.CoreV1().Events(r.config.Namespace).Create(ctx, event, metav1.CreateOptions{}); err != nil {
-		slog.Warn("writing an event on the agent failed", "agent", agent.Name, "reason", reason, "error", err)
-	}
+	r.emitEvent(ctx, "", agent.Name, target, eventType, reason, r.sanitizeFor(agent, message))
 }
 
 func (r *AgentReconciler) sanitizeFor(agent *apiv1.Agent, msg string) string {

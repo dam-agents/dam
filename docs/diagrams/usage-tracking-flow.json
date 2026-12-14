@@ -1,0 +1,86 @@
+{
+  "title": "How usage tracking records and serves activity",
+  "desc": "Other modules of the api-server raise domain events as people work. The usage sagas turn them into rows, and pseudonymize every user id before it reaches Postgres. Postgres holds the activity log and the usage views. The api-server's usage routes read the views for an inspector, and an external analytics consumer reads the passthrough views directly as a member of a read-only group role.",
+  "zones": [{ "label": "api-server", "col": 0, "row": [0, 2] }],
+  "nodes": {
+    "events": {
+      "col": 0,
+      "row": 0,
+      "kind": "control",
+      "title": "Other modules",
+      "text": "Raise domain events",
+      "code": "packages/api-server/src/events.ts#export function emit(event: DomainEvent)"
+    },
+    "sagas": {
+      "col": 0,
+      "row": 1,
+      "kind": "control",
+      "title": "Usage sagas",
+      "text": "One row per event",
+      "chip": "Every user id hashed",
+      "code": [
+        "packages/api-server/src/modules/usage/sagas/persist-activity.ts#export function startPersistActivitySaga(",
+        "packages/api-server/src/core/sub-pseudonymizer.ts#export function createSubPseudonymizer("
+      ]
+    },
+    "routes": {
+      "col": 0,
+      "row": 2,
+      "kind": "control",
+      "title": "Usage routes",
+      "text": "Report and views",
+      "code": "packages/api-server/src/modules/usage/routes.ts#export function createUsageRoutes("
+    },
+    "postgres": {
+      "col": 1,
+      "row": 1,
+      "kind": "neutral",
+      "title": "Postgres",
+      "text": ["Activity log,", "usage views"],
+      "code": "packages/db/src/schema.ts#\"activity_events\""
+    },
+    "analytics": {
+      "col": 2,
+      "row": 1,
+      "title": "Analytics consumer",
+      "text": "Read-only group role",
+      "external": true
+    },
+    "inspector": {
+      "col": 0,
+      "row": 3,
+      "title": "Inspector",
+      "text": "Inspector realm role",
+      "external": true
+    }
+  },
+  "edges": [
+    { "from": "events", "to": "sagas", "label": "events" },
+    {
+      "from": "sagas",
+      "to": "postgres",
+      "label": "rows",
+      "code": "packages/api-server/src/modules/usage/infrastructure/activity-events-repository.ts#export function insertActivityEvent("
+    },
+    {
+      "from": "postgres",
+      "to": "routes",
+      "label": "usage views",
+      "route": "vh",
+      "code": "packages/api-server/src/modules/usage/infrastructure/analytics-repository.ts#export function createAnalyticsRepository("
+    },
+    {
+      "from": "postgres",
+      "to": "analytics",
+      "label": "passthroughs",
+      "code": "packages/db/drizzle/0001_baseline_views_and_triggers.sql"
+    },
+    {
+      "from": "routes",
+      "to": "inspector",
+      "label": "report",
+      "code": "packages/api-server/src/modules/usage/routes.ts#export function createUsageRoutes("
+    }
+  ],
+  "legend": [{ "kind": "control", "label": "Platform services" }]
+}

@@ -265,9 +265,11 @@ function modelIdOf(
   return id && (allModes || !/embed/i.test(id)) ? id : null;
 }
 
+class InvalidDiscoveryJson extends Error {}
+
 export function createModelDiscovery(deps: {
   log: (msg: string) => void;
-  fetchImpl?: typeof globalThis.fetch;
+  fetchImpl?: (url: string | URL, init?: RequestInit) => Promise<Response>;
 }): ModelDiscovery {
   const doFetch = deps.fetchImpl ?? globalThis.fetch;
 
@@ -286,10 +288,16 @@ export function createModelDiscovery(deps: {
           signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
         });
         if (!res.ok) {
-          deps.log(`[harness-config] model discovery ${url} → ${res.status}`);
+          deps.log(
+            `[harness-config] model discovery ${via} → HTTP ${res.status}`,
+          );
           return { refused: res.status };
         }
-        const body = (await res.json()) as Record<string, unknown>;
+        const parsed = await res.json().catch(() => null);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new InvalidDiscoveryJson();
+        }
+        const body = parsed as Record<string, unknown>;
         const raw = body[listReaders[shape].listKey];
         const data = Array.isArray(raw) ? raw : null;
         if (!data) return { status: "unavailable" };
@@ -315,7 +323,7 @@ export function createModelDiscovery(deps: {
         );
         if (entries.length === 0) {
           deps.log(
-            `[harness-config] model discovery ${url} → empty model list`,
+            `[harness-config] model discovery ${via} → empty model list`,
           );
           return { status: "unavailable" };
         }
@@ -326,8 +334,14 @@ export function createModelDiscovery(deps: {
           via,
         };
       } catch (err) {
+        const reason =
+          err instanceof Error && err.name === "TimeoutError"
+            ? "timed out"
+            : err instanceof InvalidDiscoveryJson
+              ? "invalid JSON"
+              : "request failed";
         deps.log(
-          `[harness-config] model discovery failed for ${url}: ${(err as Error).message}${last ? "" : " — retrying"}`,
+          `[harness-config] model discovery failed for ${via}: ${reason}${last ? "" : " — retrying"}`,
         );
         if (last) return { status: "unavailable" };
       }

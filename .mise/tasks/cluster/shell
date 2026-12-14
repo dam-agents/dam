@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Open a shell inside the k3s VM (or run command directly in sandbox mode, or on an Environment with --environment <name>)"
+#MISE description="Open a shell inside the k3s VM (or run command directly in sandbox mode, or on an App with --environment <name>)"
 #MISE raw=true
 . "$MISE_CONFIG_ROOT/.mise/lib/cluster.sh"
 if [ "$CLUSTER_TARGET" = environment ]; then

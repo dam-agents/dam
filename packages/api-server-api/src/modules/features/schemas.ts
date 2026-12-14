@@ -3,16 +3,15 @@ import { z } from "zod";
 export const featureIdSchema = z.enum([
   "advanced-connections",
   "processes",
-  "custom-avatars",
-  "environments",
+  "apps",
   "hermes",
   "github-enterprise-hosts",
-  "dambledore",
-  "damConnection",
   "chat-network-approvals",
   "one-time-tasks",
   "security-check",
-  "mcp-tool-approval",
+  "nav-tree",
+  "restricted-agents",
+  "slack-owner-requests",
 ]);
 
 export const featureLevelSchema = z.enum(["internal", "experimental"]);

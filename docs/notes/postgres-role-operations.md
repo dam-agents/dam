@@ -1,6 +1,6 @@
 # Postgres role separation — operations
 
-Last verified: 2026-10-24
+Last verified: 2026-12-07
 
 Operational runbook for the split-role Postgres layout.
 This note carries the *how* — the parts that move when the chart changes.
@@ -52,19 +52,15 @@ Local dev: `mise run cluster:uninstall && mise run cluster:install` re-bootstrap
 Automatic — just upgrade the chart (`mise run cluster:install`, or `helm upgrade`).
 No manual SQL step.
 
-A cluster that predates the split runs a single `platform` role, created by the image as the bootstrap superuser.
-The init script does not re-run on an existing PGDATA, so the `platform-postgres-migrate-roles` Job does the convergence: as a `post-install,post-upgrade` hook it runs the same `01-roles.sql` against the running database, which
+The init script does not re-run on an existing PGDATA, so the `platform-postgres-migrate-roles` Job converges roles and grants on upgrade: as a `post-install,post-upgrade` hook it runs the same `01-roles.sql` against the running database, which
 
-- creates `platform_apiserver` / `platform_keycloak` as `LOGIN NOSUPERUSER`,
-- makes each the owner of its database and of the objects in it (so it can `ALTER`/`DROP` them in future migrations),
-- revokes cross-database `CONNECT` and grants it back only to the owner,
-- attaches the `log_statement = 'all'` default to the admin role.
+- creates or updates `platform_apiserver`, `platform_keycloak`, and `platform_controller` as `LOGIN NOSUPERUSER` and `usage_readers` as `NOLOGIN`,
+- ensures the `platform` and `keycloak` databases exist and are owned by their app roles,
+- revokes cross-database `CONNECT` and grants it back only to the roles that need it,
+- attaches the `log_statement = 'all'` default to the admin role and fails if any app role is `SUPERUSER`.
 
-The existing `platform` superuser is kept as the admin role — it is **not** renamed (Postgres forbids renaming the role you are connected as, and the bootstrap superuser cannot be demoted) and the objects it owns are moved per-object rather than with `REASSIGN OWNED` (which the bootstrap superuser cannot be the source of, since it owns pinned system objects).
-
-The Job authenticates as `platform` with the admin password.
-The chart carries that password forward: on upgrade the Secret's `lookup` reuses the pre-upgrade shared `POSTGRES_PASSWORD` as `POSTGRES_ADMIN_PASSWORD`, so it still matches the running role.
-The api-server and Keycloak pods may CrashLoop in the short window between the rollout and the Job finishing; they recover once the roles they connect as exist.
+The Job authenticates as `platform` with `POSTGRES_ADMIN_PASSWORD`, which the Secret's `lookup` preserves across upgrades.
+Any pod waiting on a newly added role may CrashLoop in the short window between the rollout and the Job finishing; it recovers once the Job completes.
 
 **Manual fallback** (only if the hook was disabled or failed): re-run the same script from the postgres pod, where it is mounted with the environment it needs.
 It is idempotent, so re-running is safe.

@@ -1,3 +1,5 @@
+import { DockedPanelHeader } from "@/components/docked-panel-header";
+
 import { useStore } from "../../../store.js";
 import { useAgentReach } from "../../agents/api/queries.js";
 import { SidePanelCloseButton } from "../../sessions/components/side-panel-close-button.js";
@@ -25,7 +27,7 @@ export function DockedProcessesPanel({ agentId }: { agentId: string }) {
       className="flex h-full min-h-0 flex-col"
       data-testid="docked-processes"
     >
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
+      <DockedPanelHeader>
         <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 truncate text-sm font-medium text-foreground">
           Processes
           {running > 0 && (
@@ -38,7 +40,7 @@ export function DockedProcessesPanel({ agentId }: { agentId: string }) {
         <span className="flex shrink-0 max-md:hidden">
           <SidePanelCloseButton onClose={() => setDock(null)} />
         </span>
-      </div>
+      </DockedPanelHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <ProcessesSectionBody
           agentId={agentId}

@@ -187,14 +187,11 @@ function ConnectionMaintenanceHost({
   const rowActions: RowActions = (connection) => {
     const actions = maintenance.rowActions(connection);
     if (!actions) return actions;
-    const { onUpdateCredential, onEditScope, onMoveHost } = actions;
+    const { onUpdateCredential, onMoveHost } = actions;
     return {
       ...actions,
       ...(onUpdateCredential && {
         onUpdateCredential: () => closeMenuAndThen(onUpdateCredential),
-      }),
-      ...(onEditScope && {
-        onEditScope: () => closeMenuAndThen(onEditScope),
       }),
       ...(onMoveHost && { onMoveHost: () => closeMenuAndThen(onMoveHost) }),
     };

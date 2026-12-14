@@ -12,6 +12,7 @@ const fake = vi.hoisted(() => ({
   get: vi.fn(),
   del: vi.fn(),
   startOAuth: vi.fn(),
+  finishOAuth: vi.fn(),
 }));
 
 vi.mock("@/lib/toast", () => ({
@@ -23,6 +24,7 @@ vi.mock("../../api.js", () => ({
       get: { query: fake.get },
       delete: { mutate: fake.del },
       startOAuth: { mutate: fake.startOAuth },
+      finishOAuth: { mutate: fake.finishOAuth },
     },
   },
 }));
@@ -166,6 +168,23 @@ it("a broadcast for another connection is ignored", async () => {
   await flush();
   expect(fake.created).toEqual([]);
   expect(submitHook.awaitingPopup).toBe(true);
+});
+
+// TEST_SCENARIO: a broadcast carrying a confirmation ticket finishes the sign-in, but only in the flow the popup was opened for: another connection's ticket is ignored.
+it("takes a ticket broadcast for its own connection alone", async () => {
+  fake.finishOAuth.mockResolvedValue({ connectionId: "conn-1" });
+  await submitAndSever();
+
+  broadcast({ oauth: "success", connection: "conn-other", ticket: "t-other" });
+  await flush();
+  expect(fake.finishOAuth).not.toHaveBeenCalled();
+
+  fake.connection = { id: "conn-1", status: "active" };
+  broadcast({ oauth: "success", connection: "conn-1", ticket: "t-1" });
+  await flush();
+
+  expect(fake.finishOAuth).toHaveBeenCalledWith({ ticket: "t-1" });
+  expect(fake.created).toEqual(["conn-1"]);
 });
 
 // TEST_SCENARIO: a provider error at the callback reaches the form through the broadcast too, and the half-made connection is removed.

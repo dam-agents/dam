@@ -2,6 +2,7 @@ import {
   type ApprovalView,
   MCP_TOOL_CALL_ARGUMENTS_MAX_BYTES,
   type McpToolCallPayload,
+  templateToolCallOf,
 } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
@@ -10,7 +11,6 @@ import {
   groupBy,
 } from "../../modules/approvals/lib/group-approvals.js";
 import { toolCallArgumentsOf } from "../../modules/approvals/lib/tool-call-arguments.js";
-import { templateToolCallOf } from "../../modules/approvals/lib/tool-call-renderers.js";
 import { egressApprovalsWaiting } from "../../modules/approvals/lib/waiting-egress.js";
 import {
   approvalDetail,
@@ -69,15 +69,15 @@ describe("a held tool call", () => {
     expect(approvalDetail(approval)).toBe("create_issue on Issue Tracker");
   });
 
-  // TEST_SCENARIO: the chat shows a waiting tool call beside the network approvals, and one from a scoped child on its parent's page.
-  it("waits in the agent's chat", () => {
+  // TEST_SCENARIO: the chat shows a waiting tool call beside the network approvals. A sub-agent's call is its own and waits in the sub-agent's chat, never on its parent's page.
+  it("waits in the chat of the agent that called", () => {
     const own = toolCall();
     const child = toolCall(
       { id: "tc-child", agentId: "child-1" },
-      { key: "k2", forAgentId: "a-1" },
+      { key: "k2" },
     );
-    expect(egressApprovalsWaiting([own, child], "a-1", NOW)).toEqual([
-      own,
+    expect(egressApprovalsWaiting([own, child], "a-1", NOW)).toEqual([own]);
+    expect(egressApprovalsWaiting([own, child], "child-1", NOW)).toEqual([
       child,
     ]);
   });

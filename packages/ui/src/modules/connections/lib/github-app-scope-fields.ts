@@ -121,9 +121,3 @@ export function appScopeChoice(selection: {
     ...(permissions ? { permissions } : {}),
   };
 }
-
-export function appScopeFieldsChosen(fields: Record<string, string>): boolean {
-  return ["repositories", "repositoryIds", "permissions"].some(
-    (name) => (fields[name] ?? "").trim().length > 0,
-  );
-}

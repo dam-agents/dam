@@ -1,6 +1,10 @@
 import { channelNetworkAccessGuidance } from "./network-access-copy.js";
 import { channelOwnerGuidance, type ChannelOwner } from "./owner-copy.js";
 import { channelPermissionCheckGuidance } from "./permission-check-copy.js";
+import {
+  slackWebLinkSentences,
+  type SlackWebLinks,
+} from "./slack-turn-copy.js";
 import { escapeFrameText } from "./frame-text.js";
 import { CHANGED_MESSAGES_NOTE, editedMessageText } from "./slack-edit-copy.js";
 import { OUTBOUND_TOOL_PREFIX } from "../../../core/platform-mcp.js";
@@ -73,6 +77,7 @@ export function ownedThreadGuidance(ctx: {
   brandName: string;
   steered: boolean;
   several: boolean;
+  webLinks?: SlackWebLinks;
 }): string {
   return [
     "<slack-thread-reply>",
@@ -99,6 +104,7 @@ export function ownedThreadGuidance(ctx: {
     channelOwnerGuidance(ctx.owner, ctx.brandName),
     channelNetworkAccessGuidance(ctx.brandName),
     channelPermissionCheckGuidance,
+    ...(ctx.webLinks ? [slackWebLinkSentences(ctx.webLinks)] : []),
   ].join("\n");
 }
 

@@ -1,25 +1,20 @@
 // TEST_OVERVIEW: File listings name every entry of a directory, marking directories with a trailing slash, and recursively enumerate workspace paths through the existing file API, failing without partial output if a directory cannot be read.
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
-import { appRouter } from "api-server-api/router";
-import {
-  AGENT_UNREACHABLE,
-  ALL_SCOPES,
-  type Agent,
-  type ApiContext,
-} from "api-server-api";
-import { appRouter as runtimeRouter } from "agent-runtime-api/router";
-import type { AgentRuntimeContext, DirListResult } from "agent-runtime-api";
+import { AGENT_UNREACHABLE, type Agent } from "api-server-api";
+import type { DirListResult } from "agent-runtime-api";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  type FakeApiServer,
+  makeAgent,
+  startFakeApiServer,
+} from "./fake-api-server.js";
 import { runDam } from "./run-dam.js";
-import { ownedAgents } from "./owned-agents.js";
 
 describe("dam file list (integration)", () => {
   let home: string;
-  let server: Server;
+  let fixture: FakeApiServer | undefined;
   let host: string;
   let directories: Record<string, DirListResult>;
   let requested: string[];
@@ -60,90 +55,50 @@ describe("dam file list (integration)", () => {
         entries: [{ name: "hello world.ts", type: "file" }],
       },
     };
-    const apiContext = {
-      user: { sub: "fixture-user", scopes: ALL_SCOPES, agentIds: "*" },
-      actOnAgent: async () => ({ ok: true, ctx: apiContext }),
-      terms: { isAccepted: async () => true },
-      invocationsQuery: { listTargets: async () => [] },
-      agents: ownedAgents({
-        get: async (): Promise<Agent> => ({
-          id: "agent-0000000000000001",
-          name: "demo",
-          templateId: "claude-code",
-          spec: { name: "demo", image: "" },
-          state: "running",
-          effectiveHibernationTimeoutMin: 60,
-          features: { liveUpdates: true },
-          stopRequested: false,
-          overBudget: false,
-          podRestarts: 0,
-          contributionFailures: [],
-          unsupportedContributionKinds: [],
-          workspaceFailures: [],
-          channels: [],
-          ...agentState,
-        }),
-      }),
-    } as unknown as ApiContext;
-    const runtimeContext = {
-      files: {
-        listDirs: async (paths: string[]) => {
-          requested.push(...paths);
-          batches.push(paths);
-          return paths.map(
-            (path): DirListResult =>
-              directories[path] ?? { path, ok: false, error: "not-found" },
-          );
+    fixture = await startFakeApiServer({
+      agents: { get: async () => makeAgent(agentState) },
+      expectAuthorization: "Bearer test-token",
+      onRequest: (req, res) => {
+        requestLengths.push(Buffer.byteLength(req.url ?? ""));
+        if (relayAnswer && req.url?.startsWith("/api/agents/")) {
+          if (req.headers.authorization !== "Bearer test-token") {
+            res.writeHead(401).end();
+            return true;
+          }
+          res.writeHead(relayAnswer.status, {
+            "Content-Type": relayAnswer.type,
+          });
+          res.end(relayAnswer.body);
+          return true;
+        }
+        return false;
+      },
+      runtime: {
+        agentId: "agent-0000000000000001",
+        ctx: {
+          files: {
+            listDirs: async (paths: string[]) => {
+              requested.push(...paths);
+              batches.push(paths);
+              return paths.map(
+                (path): DirListResult =>
+                  directories[path] ?? { path, ok: false, error: "not-found" },
+              );
+            },
+          },
         },
       },
-    } as unknown as AgentRuntimeContext;
-
-    server = createServer(async (req, res) => {
-      requestLengths.push(Buffer.byteLength(req.url ?? ""));
-      if (req.url === "/api/version") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({ serverVersion: "0.0.1", minClientVersion: "0.0.0" }),
-        );
-        return;
-      }
-      if (req.headers.authorization !== "Bearer test-token") {
-        res.writeHead(401).end();
-        return;
-      }
-      if (relayAnswer && req.url?.startsWith("/api/agents/")) {
-        res.writeHead(relayAnswer.status, { "Content-Type": relayAnswer.type });
-        res.end(relayAnswer.body);
-        return;
-      }
-      const request = new Request(`http://localhost${req.url}`);
-      const response = req.url?.startsWith(
-        "/api/agents/agent-0000000000000001/trpc/",
-      )
-        ? await fetchRequestHandler({
-            endpoint: "/api/agents/agent-0000000000000001/trpc",
-            req: request,
-            router: runtimeRouter,
-            createContext: () => runtimeContext,
-          })
-        : await fetchRequestHandler({
-            endpoint: "/api/trpc",
-            req: request,
-            router: appRouter,
-            createContext: () => apiContext,
-          });
-      res.writeHead(response.status, Object.fromEntries(response.headers));
-      res.end(Buffer.from(await response.arrayBuffer()));
     });
-    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("no port");
-    host = `http://127.0.0.1:${address.port}`;
+    host = fixture.url;
   });
 
   afterEach(async () => {
-    await new Promise<void>((done) => server.close(() => done()));
-    await rm(home, { recursive: true, force: true });
+    try {
+      await fixture?.close();
+    } finally {
+      fixture = undefined;
+      if (home) await rm(home, { recursive: true, force: true });
+    }
   });
 
   function runList(...args: string[]) {

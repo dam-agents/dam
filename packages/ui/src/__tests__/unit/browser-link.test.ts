@@ -10,6 +10,7 @@ import {
   streamPageReload,
 } from "../../modules/browser/lib/browser-link.js";
 import { createBrowserSlice } from "../../modules/browser/store.js";
+import { createAgentPanelsSlice } from "../../modules/sessions/store/agent-panels.js";
 import { createSidePanelSlice } from "../../modules/sessions/store/side-panel.js";
 import type { PlatformStore } from "../../store.js";
 
@@ -69,6 +70,7 @@ describe("browser open request", () => {
         ({
           ...createBrowserSlice(...a),
           ...createSidePanelSlice(...a),
+          ...createAgentPanelsSlice(...a),
         }) as unknown as PlatformStore,
     );
     store.getState().setOpenBrowser("agent-1", "http://localhost:4444/");

@@ -6,9 +6,11 @@
 import type { LibraryArtifact } from "api-server-api";
 import { act, createElement, type FunctionComponent } from "react";
 import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "../../components/ui/tooltip.js";
+import { ArtifactInteractiveBadge } from "../../modules/artifacts/components/artifact-badges.js";
 
 const fake = vi.hoisted(() => ({
   saved: [] as unknown[],
@@ -165,4 +167,21 @@ describe("changing the icon in the Rename dialog", () => {
     expect(fake.saved).toEqual([]);
     expect(fake.closed).toBe(1);
   });
+});
+
+// TEST_SCENARIO: the badge is exactly as tall as the chip line, with no vertical padding to push its lower part out of it.
+it("is no taller than the row's chip line", () => {
+  const html = renderToStaticMarkup(
+    createElement(
+      TooltipProvider,
+      null,
+      createElement(ArtifactInteractiveBadge),
+    ),
+  );
+  const badge = /<span class="([^"]*rounded-full[^"]*)"/.exec(html);
+  expect(badge).not.toBeNull();
+  const classes = badge![1]!.split(" ");
+  expect(classes).toContain("h-4");
+  expect(classes).toContain("py-0");
+  expect(classes).not.toContain("py-0.5");
 });

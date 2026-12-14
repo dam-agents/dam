@@ -22,6 +22,11 @@ import {
   type PlannedConnection,
   type SecretRequestOutcome,
 } from "../domain/secret-request.js";
+import {
+  INSTALLATION_CONNECTED_WHOLE,
+  namesInstallationReach,
+  splitsIntoParent,
+} from "../domain/github-parent.js";
 import type { ConnectionsRepository } from "../infrastructure/connections-repository.js";
 
 export const SECRET_REQUEST_TTL_MS = 10 * 60 * 1000;
@@ -69,12 +74,20 @@ export async function issueSecretRequest(
       );
     }
     if (
+      !agentId &&
+      input.connection.authKind === "github-app" &&
+      splitsIntoParent(template.id, "github-app") &&
+      namesInstallationReach(input.connection)
+    ) {
+      throw badRequest(INSTALLATION_CONNECTED_WHOLE);
+    }
+    if (
       agentId &&
       input.connection.authKind === "github-app" &&
       input.connection.fullAccess
     ) {
       throw badRequest(
-        "only your owner can give a connection full access to a GitHub App installation; ask for repositories and permissions instead",
+        "only your owner can give an agent everything a GitHub App installation reaches; ask for repositories and permissions instead",
       );
     }
   } else {

@@ -25,7 +25,6 @@ const span = (over: Partial<TelemetrySpan>): TelemetrySpan => ({
   statusCode: "STATUS_CODE_UNSET",
   statusMessage: "",
   agentId: "a1",
-  invocationId: null,
   attributes: {},
   ...over,
 });
@@ -38,7 +37,6 @@ const log = (over: Partial<UnattachedLog>): UnattachedLog => ({
   severity: "INFO",
   service: "nous",
   agentId: "a1",
-  invocationId: null,
   attributes: {},
   ...over,
 });

@@ -1,4 +1,5 @@
-import type { SlackMessageCall } from "../lib/tool-call-renderers.js";
+import type { SlackMessageCall } from "api-server-api";
+
 import { SlackMarkup } from "./slack-markup.js";
 
 export function SlackMessagePreview({

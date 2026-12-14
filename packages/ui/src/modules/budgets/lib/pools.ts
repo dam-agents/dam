@@ -105,13 +105,8 @@ export function memoryBar(
 }
 
 export const STORAGE_PARTS = {
-  retained: "Machine disk copies",
   rest: "Logs and system",
 } as const;
-
-const storageParts = (usage: BudgetVmUsage): PoolPart[] => [
-  { label: STORAGE_PARTS.retained, bytes: usage.storage.seedBytes },
-];
 
 export function storageBar(
   usage: BudgetVmUsage,
@@ -123,7 +118,6 @@ export function storageBar(
     usage.storage.usableBytes,
     usage.storage.level,
     STORAGE_PARTS.rest,
-    storageParts(usage),
   );
 }
 
@@ -135,14 +129,13 @@ export interface StorageRow {
   homeFull: boolean;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what fills the owner's shared storage, largest first: each agent's disk, the disk copies the runner still holds, and the runner's own logs and records as what is left. A part that takes nothing is left out, but a row whose own storage is full stays even at zero bytes: a disk the runner could not read reports none, and the mark is why the owner is looking.
+// UNIT_BOUNDARY_DESCRIPTION: what fills the owner's shared storage, largest first: each agent's disk, and the runner's own logs and records as what is left. A part that takes nothing is left out, but a row whose own storage is full stays even at zero bytes: a disk the runner could not read reports none, and the mark is why the owner is looking.
 export function storageRows(
   usage: BudgetVmUsage,
   agents: readonly AgentView[],
 ): StorageRow[] {
   const shares = vmShares(usage, agents, "storageUsedBytes", () => true);
-  const parts = storageParts(usage);
-  const counted = [...shares, ...parts].reduce((sum, s) => sum + s.bytes, 0);
+  const counted = shares.reduce((sum, s) => sum + s.bytes, 0);
   const full = new Set(
     usage.agents.filter((share) => share.homeFull).map((share) => share.id),
   );
@@ -153,7 +146,6 @@ export function storageRows(
       bytes,
       homeFull: full.has(agent.id),
     })),
-    ...parts.map((part) => ({ agent: null, homeFull: false, ...part })),
     {
       agent: null,
       homeFull: false,

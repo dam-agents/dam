@@ -35,7 +35,7 @@ They will not appear in `activity_events`, so they answer nothing about usage.
 | `ConnectionCreated` | `connection_added` | connections |
 | `ConnectionRemoved` | `connection_removed` | connections |
 | `ConnectionCredentialChanged` | _elsewhere_ | connections |
-| `FilesImported` | `files_imported` | agent-proxies/import-proxy, files |
+| `FilesImported` | `files_imported` | agent-proxies/file-upload-proxy, agent-proxies/import-proxy, files |
 | `ContributionApplyFailed` | `contribution_apply_failed` | runtime-delivery |
 | `ContributionRecovered` | `contribution_recovered` | runtime-delivery |
 | `ContributionApplyGaveUp` | `contribution_apply_gave_up` | runtime-delivery |
@@ -44,6 +44,8 @@ They will not appear in `activity_events`, so they answer nothing about usage.
 | `ContributionGapChanged` | _elsewhere_ | runtime-delivery |
 | `ApprovalRequested` | _elsewhere_ | approvals |
 | `ApprovalResolved` | _elsewhere_ | approvals |
+| `ApprovalRouteRaised` | _elsewhere_ | approvals |
+| `ApprovalWaitChanged` | _elsewhere_ | approvals |
 | `SpendLimitsChanged` | _elsewhere_ | spend |
 | `SpendWorkStopped` | _elsewhere_ | spend |
 | `GatewayCallEnded` | _elsewhere_ | spend |
@@ -53,7 +55,7 @@ They will not appear in `activity_events`, so they answer nothing about usage.
 | `ScheduleDeleted` | _elsewhere_ | schedules |
 | `SchedulePrecheckReported` | _elsewhere_ | schedules |
 | `HarnessConfigChanged` | `harness_config_changed` | harness-config |
-| `AttentionChanged` | _elsewhere_ | assistant-schedules, attention, cost-reviews, harness-config, invocations, outage-alerts |
+| `AttentionChanged` | _elsewhere_ | assistant-schedules, attention, cost-reviews, harness-config, outage-alerts |
 | `ArtifactCreated` | _elsewhere_ | artifact-library |
 | `ArtifactUpdated` | _elsewhere_ | artifact-library |
 | `ArtifactDeleted` | `artifact_deleted` | artifact-library |
@@ -67,7 +69,6 @@ They will not appear in `activity_events`, so they answer nothing about usage.
 | `SkillSetDeleted` | `skill_set_deleted` | skills |
 | `SkillSourceChanged` | `skill_source_<action>` | skills |
 | `StarterKitApplied` | `starter_kit_applied` | starter-kits |
-| `InvocationSpawned` | `invocation_spawned` | invocations |
 | `FeatureFlagChanged` | `feature_flag_changed` | features |
 | `ApiKeyChanged` | `api_key_<action>` | api-keys |
 | `EntryPointChosen` | `entry_point_chosen` | usage |

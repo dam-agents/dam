@@ -6,7 +6,11 @@ import type {
   SatelliteTool,
   WorkItem,
 } from "api-server-api";
-import { AuthRequiredAtTransportError } from "../../shared/trpc/trpc-client.js";
+import {
+  AuthRequiredAtTransportError,
+  HostMovedAtTransportError,
+} from "../../shared/trpc/trpc-client.js";
+import { authRejectionLines } from "../../shared/auth-message.js";
 import {
   createBackoff,
   type Backoff,
@@ -21,7 +25,6 @@ const PAUSE_STEP_MS = 250;
 const MAX_UNSENT = 16;
 const CRASH_LOOP_MS = 10_000;
 const DRAIN_GRACE_MS = 15_000;
-const DRAIN_RETRY_MS = 1_000;
 const CHILD_CLOSE_MS = 5_000;
 const FORCE_REPORT_MS = 2_000;
 
@@ -47,25 +50,25 @@ export interface WorkerTransport {
     manifest: SatelliteManifest;
     host: string;
     resume?: string;
-  }): Promise<{ incarnation: string } | undefined>;
+  }): Promise<{ incarnation: string }>;
   claim(input: {
     satellite: string;
     capacity: number;
     waitMs: number;
-    incarnation?: string;
+    incarnation: string;
   }): Promise<WorkItem[]>;
   heartbeat(input: {
     satellite: string;
     running: number[];
-    incarnation?: string;
+    incarnation: string;
   }): Promise<void>;
   report(input: {
     satellite: string;
     sequence: number;
-    incarnation?: string;
+    incarnation: string;
     outcome: ReportOutcome;
   }): Promise<void>;
-  drain(input: { satellite: string; incarnation?: string }): Promise<void>;
+  drain(input: { satellite: string; incarnation: string }): Promise<void>;
 }
 
 /**
@@ -84,19 +87,6 @@ export class SatelliteRemovedError extends Error {
   constructor(satellite: string) {
     super(`${satellite} is no longer registered on the platform`);
     this.name = "SatelliteRemovedError";
-  }
-}
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: The endpoint has no fenced procedure, so it cannot
- * be trusted with a call that names a registration. It is not a drop to retry:
- * an unfenced call would settle whichever machine holds the name now, so what
- * was being sent is given up and the lease is left to settle the Job.
- */
-export class FenceUnsupportedError extends Error {
-  constructor(satellite: string) {
-    super(`${satellite}'s platform does not enforce registrations`);
-    this.name = "FenceUnsupportedError";
   }
 }
 
@@ -134,10 +124,13 @@ function firstLine(text: string): string {
  */
 export function describeOffline(err: unknown): string {
   for (let at: unknown = err; at instanceof Error; at = at.cause) {
-    if (at instanceof AuthRequiredAtTransportError)
-      return `not signed in (${at.message}) — run \`dam login\`, or set DAM_TOKEN to a key with the satellites:serve scope`;
-    if (at instanceof FenceUnsupportedError)
-      return `this platform does not enforce registrations, so it cannot serve a worker that knows its own (${at.message})`;
+    if (
+      at instanceof AuthRequiredAtTransportError ||
+      at instanceof HostMovedAtTransportError
+    )
+      return authRejectionLines(at.message, {
+        moved: at instanceof HostMovedAtTransportError,
+      }).replace(/\nhint: /, " — ");
   }
   return `offline: ${String(err)}`;
 }
@@ -181,7 +174,7 @@ function reportable(outcome: CallOutcome): ReportOutcome {
   };
 }
 
-type Unsent = { outcome: ReportOutcome; incarnation: string | undefined };
+type Unsent = { outcome: ReportOutcome; incarnation: string };
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The loop between the platform queue and whatever
@@ -199,12 +192,11 @@ export function createWorker(deps: {
   guide?: string[];
   retry?: BackoffOptions;
   drainGraceMs?: number;
-  drainRetryMs?: number;
   childCloseMs?: number;
 }) {
   const { name, backend, transport, log } = deps;
   const running = new Set<number>();
-  const claimed = new Map<number, string | undefined>();
+  const claimed = new Map<number, string>();
   const reporting = new Set<Promise<void>>();
   const unsent = new Map<number, Unsent>();
   let draining = false;
@@ -212,6 +204,7 @@ export function createWorker(deps: {
   let connected = false;
   let everConnected = false;
   let incarnation: string | undefined;
+  let connecting: Promise<{ incarnation: string }> | undefined;
   const slotWaiters = new Set<() => void>();
   let cancelPoll: Promise<void> | null = null;
   const stopWaiters = new Set<() => void>();
@@ -274,24 +267,18 @@ export function createWorker(deps: {
   const report = (input: {
     sequence: number;
     outcome: ReportOutcome;
-    at: string | undefined;
+    at: string;
   }): void => {
     const sent = guarded(
       transport.report({
         satellite: name,
         sequence: input.sequence,
-        ...(input.at === undefined ? {} : { incarnation: input.at }),
+        incarnation: input.at,
         outcome: input.outcome,
       }),
     )
       .catch((err: unknown) => {
         if (stopped || err instanceof SatelliteStoppedError) return;
-        if (err instanceof FenceUnsupportedError) {
-          log.line(
-            `dropping the outcome of ${name}#${input.sequence}: this platform does not enforce registrations, so a result cannot be told from another machine's Job of the same number — the Job is settled as interrupted`,
-          );
-          return;
-        }
         if (unsent.size >= MAX_UNSENT)
           unsent.delete(unsent.keys().next().value as number);
         unsent.set(input.sequence, {
@@ -315,25 +302,12 @@ export function createWorker(deps: {
    * again before more work is taken. A Job's lease runs out a minute after its
    * last heartbeat and the sweep then reports the outcome as unknown, so an
    * outage shorter than that is a result the Agent would otherwise never see.
-   * An outcome is replayed only with the registration it was claimed under.
-   * A name can be registered again from another machine, whose Job sequence
-   * starts over, so settling its #1 with this machine's #1 would be wrong — and
-   * a result claimed before the platform named registrations cannot be told
-   * from that other machine's, so it is never replayed at all.
-   *
-   * Nothing is replayed to a server that does not name registrations: a fence
-   * the endpoint ignores is no fence, and a result sent there could settle the
-   * Job of a machine that replaced this one.
+   * An outcome is replayed only with the registration it was claimed under: a
+   * name can be registered again from another machine, whose Job sequence
+   * starts over, so settling its #1 with this machine's #1 would be wrong.
    */
   async function flushUnsent(): Promise<void> {
     for (const [sequence, entry] of [...unsent]) {
-      if (entry.incarnation === undefined) {
-        unsent.delete(sequence);
-        log.line(
-          `dropping the outcome of ${name}#${sequence}: it was claimed before the platform named registrations, so it cannot be told from the same number of another machine — the Job is settled as interrupted`,
-        );
-        continue;
-      }
       if (incarnation !== undefined && entry.incarnation !== incarnation) {
         unsent.delete(sequence);
         log.line(
@@ -353,12 +327,6 @@ export function createWorker(deps: {
         unsent.delete(sequence);
       } catch (err) {
         if (err instanceof SatelliteStoppedError) return;
-        if (err instanceof FenceUnsupportedError) {
-          unsent.delete(sequence);
-          log.line(
-            `dropping the outcome of ${name}#${sequence}: this platform does not enforce registrations, so a result cannot be told from another machine's Job of the same number — the Job is settled as interrupted`,
-          );
-        }
       }
     }
   }
@@ -419,17 +387,27 @@ export function createWorker(deps: {
       if (stopped || (draining && running.size === 0)) return false;
       try {
         await ensureLocal(crashRetry);
+        if (stopped || draining) return false;
+        const attempt = transport.connect({
+          manifest: manifest(backend.tools),
+          host: deps.host,
+          ...(incarnation === undefined ? {} : { resume: incarnation }),
+        });
+        connecting = attempt;
         const registered = await guarded(
-          transport.connect({
-            manifest: manifest(backend.tools),
-            host: deps.host,
-            ...(incarnation === undefined ? {} : { resume: incarnation }),
+          attempt.finally(() => {
+            if (connecting === attempt) connecting = undefined;
           }),
         );
-        if (registered?.incarnation !== undefined)
-          incarnation = registered.incarnation;
+        incarnation = registered.incarnation;
+        if (stopped || (draining && running.size === 0)) return false;
       } catch (err) {
-        if (stopped || err instanceof SatelliteStoppedError) return false;
+        if (
+          stopped ||
+          err instanceof SatelliteStoppedError ||
+          (draining && running.size === 0)
+        )
+          return false;
         if (err instanceof SatelliteRemovedError) {
           stopClaiming(err);
           return true;
@@ -504,11 +482,10 @@ export function createWorker(deps: {
     tools,
   });
 
-  function startJob(item: CallWorkItem): void {
+  function startJob(item: CallWorkItem, at: string): void {
     running.add(item.sequence);
-    claimed.set(item.sequence, incarnation);
+    claimed.set(item.sequence, at);
     const startedAt = Date.now();
-    const at = incarnation;
     log.line(
       `REQUEST #${item.sequence} from ${agentLabel(item.agent)}: ${backend.describeCall(item.tool, item.args)}`,
     );
@@ -556,17 +533,42 @@ export function createWorker(deps: {
     });
   }
 
-  function handle(items: WorkItem[]): number {
+  function handle(items: WorkItem[], at: string): number {
     let started = 0;
     for (const item of items)
       if (item.kind === "cancel") {
         log.line(`CANCEL REQUESTED #${item.sequence}`);
         backend.cancel(item.sequence);
       } else if (item.kind === "call") {
-        startJob(item);
+        startJob(item, at);
         started++;
       }
     return started;
+  }
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: Tells the platform this machine is going away
+   * under the registration it serves. When a stop arrives while the initial
+   * connect is still in flight, the server may already have accepted it, so the
+   * worker waits up to the shutdown grace for the returned incarnation and
+   * drains fenced with it rather than leaving the registration open until its
+   * timeout or draining unfenced by name.
+   */
+  async function tellPlatformItIsDraining(): Promise<void> {
+    let at = incarnation;
+    if (at === undefined && connecting !== undefined) {
+      at = await guarded(connecting).then(
+        (registered) => {
+          incarnation ??= registered.incarnation;
+          return registered.incarnation;
+        },
+        () => undefined,
+      );
+    }
+    if (at === undefined) return;
+    await guarded(transport.drain({ satellite: name, incarnation: at })).catch(
+      () => {},
+    );
   }
 
   /**
@@ -576,41 +578,6 @@ export function createWorker(deps: {
    * log with an error that never resolves. What is running finishes and the
    * process exits; a supervisor that starts it again gets a fresh registration.
    */
-  /**
-   * UNIT_BOUNDARY_DESCRIPTION: Tells the platform this machine is going away, in
-   * the form that names the registration it serves. A server that does not
-   * enforce registrations refuses that call, and its answer is never turned into
-   * a bare-name drain — that could drain a machine that replaced this one — so
-   * the attempt is repeated while the stop still has time, and given up on with
-   * one line. The Satellite then goes offline on its own window, which admission
-   * already refuses.
-   */
-  async function tellPlatformItIsDraining(): Promise<void> {
-    let refused = false;
-    for (;;) {
-      try {
-        await guarded(
-          transport.drain({
-            satellite: name,
-            ...(incarnation === undefined ? {} : { incarnation }),
-          }),
-        );
-        return;
-      } catch (err) {
-        if (err instanceof FenceUnsupportedError) refused = true;
-        else if (!(err instanceof SatelliteStoppedError)) return;
-        if (abandoning || stopped) break;
-        await new Promise((resolve) =>
-          setTimeout(resolve, deps.drainRetryMs ?? DRAIN_RETRY_MS),
-        );
-      }
-    }
-    if (refused)
-      log.line(
-        `could not tell the platform this machine is draining: it does not enforce registrations — ${name} goes offline on its own window instead`,
-      );
-  }
-
   function stopClaiming(err: SatelliteRemovedError): void {
     log.line(
       `${name} was removed on the platform — no longer claiming work (${err.message}); start it again to register it anew`,
@@ -648,12 +615,12 @@ export function createWorker(deps: {
       const crashRetry = createBackoff(deps.retry);
 
       const heartbeat = setInterval(() => {
-        if (!connected || stopped) return;
+        if (!connected || stopped || incarnation === undefined) return;
         void guarded(
           transport.heartbeat({
             satellite: name,
             running: [...running],
-            ...(incarnation === undefined ? {} : { incarnation }),
+            incarnation,
           }),
         ).catch((err: unknown) => {
           if (!stopped && !(err instanceof SatelliteStoppedError))
@@ -669,7 +636,8 @@ export function createWorker(deps: {
             continue;
           }
           if (!(await ready(retry, crashRetry))) break;
-          if (stopped || draining) continue;
+          if (stopped || draining || incarnation === undefined) continue;
+          const currentIncarnation = incarnation;
           if (unsent.size > 0) await flushUnsent();
           if (stopped || draining) continue;
           const capacity = deps.maxConcurrent - running.size;
@@ -679,10 +647,10 @@ export function createWorker(deps: {
                 satellite: name,
                 capacity: 0,
                 waitMs: CLAIM_WAIT_MS,
-                ...(incarnation === undefined ? {} : { incarnation }),
+                incarnation: currentIncarnation,
               }),
             )
-              .then((items) => void handle(items))
+              .then((items) => void handle(items, currentIncarnation))
               .catch(async (err: unknown) => {
                 if (stopped || err instanceof SatelliteStoppedError) return;
                 if (err instanceof SatelliteRemovedError) {
@@ -704,12 +672,12 @@ export function createWorker(deps: {
                 satellite: name,
                 capacity,
                 waitMs: CLAIM_WAIT_MS,
-                ...(incarnation === undefined ? {} : { incarnation }),
+                incarnation: currentIncarnation,
               }),
             );
             retry.reset();
             if (stopped || draining) continue;
-            const started = handle(items);
+            const started = handle(items, currentIncarnation);
             if (started === 0 && !stopped && !draining) await pause(IDLE_MS);
           } catch (err) {
             if (stopped || err instanceof SatelliteStoppedError) break;
@@ -756,12 +724,12 @@ export function createWorker(deps: {
       backend.killAll();
       const reports = [...running].map((sequence) => {
         const at = claimed.get(sequence);
-        if (at !== undefined && at !== incarnation) return Promise.resolve();
+        if (at === undefined || at !== incarnation) return Promise.resolve();
         return transport
           .report({
             satellite: name,
             sequence,
-            ...(at === undefined ? {} : { incarnation: at }),
+            incarnation: at,
             outcome: {
               status: "interrupted",
               reason: "the satellite was stopped while this job was running",

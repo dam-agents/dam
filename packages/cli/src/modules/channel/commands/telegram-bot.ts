@@ -1,19 +1,17 @@
 import { Command } from "commander";
 import { ChannelType } from "api-server-api";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { telegramBotView } from "../domain/telegram-bot.js";
-import type { ChannelService } from "../services/channel-service.js";
 
-export function buildTelegramBotCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createChannelService: (host: string) => ChannelService;
-}): Command {
+export function buildTelegramBotCommand(deps: TrpcCommandDeps): Command {
   return new Command("bot")
     .description(
       "Show this host's Telegram bot: its username and the t.me link a user opens to bind a chat",
@@ -33,15 +31,15 @@ export function buildTelegramBotCommand(deps: {
     )
     .action(async (opts: { server?: string; json?: boolean }) => {
       const host = await resolveActiveHost(deps, opts.server);
-      const svc = deps.createChannelService(host);
+      const trpc = deps.buildTrpc(host);
 
-      const available = await svc.available();
+      const available = await trpcCall(() => trpc.channels.available.query());
       exitOnServiceError(available, host);
       const enabled = available.value[ChannelType.Telegram] === true;
 
       let bot: { username: string } | null = null;
       if (enabled) {
-        const res = await svc.telegramBot();
+        const res = await trpcCall(() => trpc.channels.telegramBot.query());
         exitOnServiceError(res, host);
         bot = res.value;
       }

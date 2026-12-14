@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 // TEST_OVERVIEW: A2UI v1.0 in agent chat text — blocks split out of markdown, surfaces replay across the Session Transcript, catalog functions evaluate against the data model, and a streaming block renders the components that are already complete.
 import {
   A2UI_BASIC_CATALOG_ID as BASIC_CATALOG_ID,
@@ -6,7 +7,21 @@ import {
   renderedNodeCount,
   splitA2uiBlocks,
 } from "api-server-api/chat-forms";
-import { describe, expect, test } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, test, vi } from "vitest";
+
+vi.mock("../../modules/features/api/queries.js", () => ({
+  useFeatures: () => {
+    throw new Error("a chat form must not read the user's feature settings");
+  },
+  useInstallCapabilities: () => {
+    throw new Error("a chat form must not read the install's feature modes");
+  },
+}));
+
+const { A2uiBlock } =
+  await import("../../modules/a2ui/components/a2ui-block.js");
 
 import { buildConversation } from "../../modules/a2ui/lib/build-conversation.js";
 import { composerLocked } from "../../modules/a2ui/lib/composer-lock.js";
@@ -256,5 +271,33 @@ describe("A2UI v1.0", () => {
     ]);
     expect(answered.blocks.get("b")?.errors).toEqual([]);
     expect(composerLocked(answered, "m2")).toBe(false);
+  });
+
+  // TEST_SCENARIO: a new user, who never stored a feature choice, opens a reply carrying a form: the form's own text shows, not a notice to turn chat forms on.
+  test("renders an agent's form for a user with no feature settings", () => {
+    const formSource = JSON.stringify([
+      {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "pick",
+          catalogId: BASIC_CATALOG_ID,
+          components: [
+            { id: "root", component: "Column", children: ["title"] },
+            { id: "title", component: "Text", text: "Pick a region" },
+          ],
+        },
+      },
+    ]);
+    const html = renderToStaticMarkup(
+      createElement(A2uiBlock, {
+        blockKey: "reply:0:0",
+        source: formSource,
+        closed: true,
+        interactive: true,
+      }),
+    );
+
+    expect(html).toContain("Pick a region");
+    expect(html).not.toContain("Experimental features");
   });
 });

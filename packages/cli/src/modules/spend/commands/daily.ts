@@ -7,13 +7,15 @@ import {
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { SpendService } from "../services/spend-service.js";
 
 const DEFAULT_DAYS = 7;
 
@@ -34,12 +36,11 @@ function utcDaysBack(days: number): { from: string; to: string } {
   };
 }
 
-export function buildDailyCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createSpendService: (host: string) => SpendService;
-}): Command {
+export function buildDailyCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("daily")
     .description(
       "Show the spend that the platform measured, per UTC day, for one Agent or for all your Agents",
@@ -86,9 +87,11 @@ export function buildDailyCommand(deps: {
           ref === undefined
             ? undefined
             : await resolveAgentOrExit(agents, ref, host);
-        const result = await deps
-          .createSpendService(host)
-          .daily({ ...window.data, agentId: agent?.id });
+        const result = await trpcCall(() =>
+          deps
+            .buildTrpc(host)
+            .spend.daily.query({ ...window.data, agentId: agent?.id }),
+        );
         exitOnServiceError(result, host);
 
         if (opts.json) {

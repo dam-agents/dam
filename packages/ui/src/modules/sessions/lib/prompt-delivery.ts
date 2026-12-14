@@ -4,13 +4,9 @@ export const DELIVERY_TIMEOUT_MS = 60_000;
 // UNIT_BOUNDARY_DESCRIPTION: a prompt sent to an agent that is not running first wakes it. The api-server holds the relay open for up to 120 s while the agent wakes and only then forwards the prompt, so the runtime cannot acknowledge before the wake ends. The wait for a waking agent is that wake budget plus the ordinary acknowledgement window; without it a wake of more than a minute, which a vm agent on a slow host takes, marked every first prompt undelivered although it was delivered.
 export const WAKE_DELIVERY_TIMEOUT_MS = 120_000 + DELIVERY_TIMEOUT_MS;
 
-export type DeliveryState = "sending" | "accepted" | "queued" | "started";
-
-interface DeliveryRecord {
-  state: DeliveryState;
+interface PendingAck {
   timer: ReturnType<typeof setTimeout> | null;
-  fail: () => void;
-  failed: boolean;
+  timedOut: boolean;
   recover: (() => void) | undefined;
 }
 
@@ -26,9 +22,9 @@ export interface PromptDelivery {
 }
 
 export function createPromptDelivery(): PromptDelivery {
-  const records = new Map<string, DeliveryRecord>();
+  const pending = new Map<string, PendingAck>();
 
-  const clearTimer = (record: DeliveryRecord) => {
+  const clearTimer = (record: PendingAck) => {
     if (record.timer !== null) {
       clearTimeout(record.timer);
       record.timer = null;
@@ -37,57 +33,42 @@ export function createPromptDelivery(): PromptDelivery {
 
   return {
     beginSend: (promptId, fail, opts) => {
-      const record: DeliveryRecord = {
-        state: "sending",
+      const record: PendingAck = {
         timer: null,
-        fail,
-        failed: false,
+        timedOut: false,
         recover: opts?.recover,
       };
-      records.set(promptId, record);
+      pending.set(promptId, record);
       record.timer = setTimeout(
         () => {
           record.timer = null;
-          if (record.state !== "sending") return;
-          record.failed = true;
-          record.fail();
+          record.timedOut = true;
+          fail();
         },
         opts?.waking ? WAKE_DELIVERY_TIMEOUT_MS : DELIVERY_TIMEOUT_MS,
       );
     },
     handleUpdate: (update) => {
-      const kind = update.sessionUpdate;
       if (
-        kind !== "platform_prompt_accepted" &&
-        kind !== "platform_prompt_started"
+        update.sessionUpdate !== "platform_prompt_accepted" &&
+        update.sessionUpdate !== "platform_prompt_started"
       )
         return;
-      const record = records.get(update.promptId);
+      const record = pending.get(update.promptId);
       if (!record) return;
+      pending.delete(update.promptId);
       clearTimer(record);
-      if (record.failed) {
-        record.failed = false;
-        record.recover?.();
-      }
-      if (kind === "platform_prompt_accepted") {
-        record.state = update.steered
-          ? "started"
-          : update.queued
-            ? "queued"
-            : "accepted";
-        return;
-      }
-      record.state = "started";
+      if (record.timedOut) record.recover?.();
     },
     endSend: (promptId) => {
-      const record = records.get(promptId);
+      const record = pending.get(promptId);
       if (!record) return;
       clearTimer(record);
-      records.delete(promptId);
+      pending.delete(promptId);
     },
     cancelAll: () => {
-      for (const record of records.values()) clearTimer(record);
-      records.clear();
+      for (const record of pending.values()) clearTimer(record);
+      pending.clear();
     },
   };
 }

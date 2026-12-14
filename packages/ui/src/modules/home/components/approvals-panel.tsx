@@ -8,26 +8,25 @@ import { useNow } from "@/hooks/use-now";
 import { timeAgo } from "../../../lib/format-time.js";
 import { useStore } from "../../../store.js";
 import { useDenyApprovals } from "../../approvals/hooks/use-deny-approvals.js";
-import { deniableApprovalIds } from "../../approvals/lib/deny-all.js";
+import {
+  deniableApprovalIds,
+  denyAllLabel,
+} from "../../approvals/lib/deny-all.js";
 import {
   approvalGroupKey,
   groupBy,
 } from "../../approvals/lib/group-approvals.js";
-import { FeedCostReviewCard } from "../../cost-reviews/components/feed-cost-review-card.js";
-import { useCostReviewOffers } from "../../cost-reviews/hooks/use-cost-review-offers.js";
-import { FeedSecurityCheckCard } from "../../security-checks/components/feed-security-check-card.js";
-import { useSecurityCheckNotices } from "../../security-checks/hooks/use-security-check-notices.js";
-import { SidebarSection } from "../../sessions/components/sidebar-section.js";
 import { useOpenSession } from "../../sessions/hooks/use-open-session.js";
+import { FeedCostReviewCard } from "../../spend/components/feed-cost-review-card.js";
+import { useCostReviewOffers } from "../../spend/hooks/use-cost-review-offers.js";
 import { useFeed } from "../api/queries.js";
 import { useDefaultModelNotices } from "../hooks/use-default-model-notices.js";
 import { useDismissals } from "../hooks/use-dismissals.js";
 import { useOutageAlerts } from "../hooks/use-outage-alerts.js";
-import { useOwnerQuestionNotices } from "../hooks/use-owner-question-notices.js";
+import { useSecurityCheckNotices } from "../hooks/use-security-check-notices.js";
 import { useStickyResolved } from "../hooks/use-sticky-resolved.js";
 import {
   ALL_AGENTS_SUBJECT,
-  approvalSubjectId,
   approvalSubjectName,
   countsAllAgents,
 } from "../lib/approval-copy.js";
@@ -35,7 +34,7 @@ import { FeedApprovalCard } from "./feed-approval-card.js";
 import { FeedCardSkeleton } from "./feed-card-skeleton.js";
 import { FeedDefaultModelCard } from "./feed-default-model-card.js";
 import { FeedOutageAlertCard } from "./feed-outage-alert-card.js";
-import { FeedOwnerQuestionCard } from "./feed-owner-question-card.js";
+import { FeedSecurityCheckCard } from "./feed-security-check-card.js";
 
 const MINUTE_MS = 60_000;
 
@@ -47,7 +46,6 @@ function useApprovals() {
   const defaultModels = useDefaultModelNotices();
   const outageAlerts = useOutageAlerts();
   const costReviews = useCostReviewOffers();
-  const ownerQuestions = useOwnerQuestionNotices();
   const securityChecks = useSecurityCheckNotices();
   const now = useNow(MINUTE_MS);
 
@@ -77,7 +75,6 @@ function useApprovals() {
     defaultModels,
     outageAlerts,
     costReviews,
-    ownerQuestions,
     securityChecks,
     loadingFeed,
     now,
@@ -87,18 +84,19 @@ function useApprovals() {
 type ApprovalsView = ReturnType<typeof useApprovals>;
 
 function DenyAllButton({ view }: { view: ApprovalsView }) {
-  if (deniableApprovalIds(view.pending).length === 0) return null;
+  const count = deniableApprovalIds(view.pending).length;
+  if (count === 0) return null;
   return (
     <Button
       variant="link"
       size="inline"
       disabled={view.denying}
       onClick={() => void view.denyAll(view.pending)}
-      title="Denies every approval shown here, once each. Nothing is remembered, so an agent asks again if it tries again."
+      title="Denies each request shown here once. Spend limits stay. Nothing is remembered, so an agent asks again if it tries again."
       data-testid="deny-all-approvals"
       className="text-sm"
     >
-      Deny all
+      {denyAllLabel(count)}
     </Button>
   );
 }
@@ -115,30 +113,6 @@ function ApprovalsList({
   const openAgent = useStore((s) => s.selectAgent);
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
-      {view.ownerQuestions.waiting.length > 0 && (
-        <div className="mb-1 flex flex-col gap-1">
-          {view.ownerQuestions.waiting.map((group) => {
-            const agentId = group[0]!.agentId;
-            const agent = agentOf(agentId);
-            return (
-              <FeedOwnerQuestionCard
-                key={agentId}
-                notices={group}
-                agentName={agent?.name ?? agentId}
-                avatarName={agent?.name}
-                avatar={agent?.avatar}
-                onDismiss={() => view.ownerQuestions.dismiss(group)}
-                onOpen={(notice) => {
-                  if (notice.sessionId)
-                    openSession(notice.agentId, notice.sessionId);
-                  else openAgent(notice.agentId);
-                  onNavigate?.();
-                }}
-              />
-            );
-          })}
-        </div>
-      )}
       {view.securityChecks.waiting.length > 0 && (
         <div className="mb-1 flex flex-col gap-1">
           {view.securityChecks.waiting.map((notice) => {
@@ -204,32 +178,31 @@ function ApprovalsList({
       ) : approvals.length === 0 ? (
         view.defaultModels.waiting.length === 0 &&
         view.outageAlerts.waiting.length === 0 &&
-        view.ownerQuestions.waiting.length === 0 &&
         view.securityChecks.waiting.length === 0 &&
         view.costReviews.offers.length === 0 &&
         view.costReviews.startingAgentId === null && (
-          <EmptyState bordered={false}>No approvals waiting.</EmptyState>
+          <EmptyState bordered={false}>Nothing needs you right now.</EmptyState>
         )
       ) : (
         <div className="flex flex-col gap-1">
           {groups.map((group) => {
             const item = group[0]!;
             const allAgents = countsAllAgents(item.approval);
-            const subjectId = approvalSubjectId(item.approval);
-            const agent = allAgents ? undefined : agentOf(subjectId);
+            const agent = allAgents
+              ? undefined
+              : agentOf(item.approval.agentId);
             return (
               <FeedApprovalCard
                 key={groupKeyOf(item)}
                 approval={item.approval}
                 ids={group.map((member) => member.approval.id)}
-                members={group.map((member) => member.approval)}
                 agentName={
                   allAgents
                     ? ALL_AGENTS_SUBJECT
                     : (approvalSubjectName(
                         item.approval,
                         (id) => agentOf(id)?.name,
-                      ) ?? subjectId)
+                      ) ?? item.approval.agentId)
                 }
                 avatarName={agent?.name}
                 avatar={agent?.avatar}
@@ -251,20 +224,6 @@ function ApprovalsList({
   );
 }
 
-export function ApprovalsPanel({ className }: { className?: string }) {
-  const view = useApprovals();
-  return (
-    <SidebarSection
-      title="Approvals"
-      open
-      className={className}
-      headerRight={<DenyAllButton view={view} />}
-    >
-      <ApprovalsList view={view} />
-    </SidebarSection>
-  );
-}
-
 export function ApprovalsDrawer({ onClose }: { onClose: () => void }) {
   const view = useApprovals();
   const [closing, setClosing] = useState(false);
@@ -272,13 +231,13 @@ export function ApprovalsDrawer({ onClose }: { onClose: () => void }) {
   return (
     <SideDrawer
       side="right"
-      label="Approvals"
+      label="Notifications"
       closing={closing}
       onClose={requestClose}
       onClosed={onClose}
       className="max-w-[520px]"
     >
-      <SideDrawerHeader title="Approvals" onClose={requestClose}>
+      <SideDrawerHeader title="Notifications" onClose={requestClose}>
         <DenyAllButton view={view} />
       </SideDrawerHeader>
       <ApprovalsList view={view} onNavigate={onClose} />

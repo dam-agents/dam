@@ -7,9 +7,8 @@ export const CURVE_BENDER_RESTRICTIONS_URL =
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the statement that CurveBender's models are
  * approved for restricted use cases only, with the phrase linking to the page
- * that says which. Legal requires it wherever a person is told about
- * CurveBender, so the chat notice and the Providers explainer share this one
- * line.
+ * that says which, in the Providers explainer. The welcome's CurveBender step
+ * links to the same page.
  */
 export function CurveBenderRestriction({ className }: { className?: string }) {
   return (

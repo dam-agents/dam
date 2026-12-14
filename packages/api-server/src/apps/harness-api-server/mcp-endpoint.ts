@@ -1,8 +1,3 @@
-import { match } from "ts-pattern";
-import {
-  registerEnvironmentTools,
-  type OwningAgentEnvironments,
-} from "../../modules/environments/index.js";
 import { basename } from "node:path";
 import type { Hono } from "hono";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -11,53 +6,25 @@ import { TRPCClientError } from "@trpc/client";
 import {
   AGENT_HOME_DIR,
   AGENT_WORK_DIR,
-  RESULT_ACCEPTED_FIELD,
   SESSION_REF_HEADER,
   sessionTitleSchema,
 } from "agent-runtime-api";
-import type { SatelliteView, SpendStatus } from "api-server-api";
-import {
-  ownerQuestionInputSchema,
-  skillSourcePathSchema,
-} from "api-server-api";
+import type { SatelliteView } from "api-server-api";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import {
-  ChannelType,
-  onceState,
-  precheckSchema,
-  scheduleHarnessSchema,
-  scheduleModelSchema,
-  scheduleSettingsSchema,
-  quietWindowSchema,
-  type SchedulesService,
-  type SkillsService,
-} from "api-server-api";
+import { ChannelType } from "api-server-api";
 import type {
   ChannelManager,
   ChannelAttachment,
 } from "./../../modules/channels/services/channel-manager.js";
-import type {
-  K8sClient,
-  KubeObject,
-} from "../../modules/agents/infrastructure/k8s.js";
+import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
 import { agentServiceClient } from "../../core/agent-service-client.js";
-import type {
-  SubAgentAwaitMarks,
-  InvocationsService,
-} from "../../modules/invocations/index.js";
 import { resolveAgent } from "./agent-auth.js";
-import type { DriverOps, DriverOpsFor } from "./driver-ops.js";
-import {
-  registerSubAgentTools,
-  SessionSettingsUnreadableError,
-} from "./sub-agent-tools.js";
 import { rejectOversizedArrays } from "../../core/mcp-input-bounds.js";
 import {
   refuseRemovedArguments,
   type RemovedArguments,
 } from "../../core/mcp-removed-arguments.js";
-import { registerSpendLimitsTool } from "./spend-limits-tool.js";
 import { registerSessionMessageTools } from "./session-message-tools.js";
 import { blocksSchema, registerThreadTools } from "./thread-tools.js";
 import type { SessionMessages } from "../../modules/runtime-delivery/index.js";
@@ -66,7 +33,6 @@ import { emit, EventType } from "../../events.js";
 import {
   errorResult,
   json,
-  run,
   textResult,
   type TextContent,
   type ToolContent,
@@ -96,20 +62,17 @@ import {
   type CaseStudyInspectionService,
   type CaseStudySubmissionsService,
 } from "../../modules/case-studies/index.js";
-import {
-  registerAgentTelemetryTools,
-  type AgentTelemetryService,
-} from "../../modules/metrics/index.js";
-import {
-  DEFAULT_SATELLITE_WAIT_MS,
-  registerSatelliteTools,
-} from "../../modules/satellites/index.js";
+import { registerSatelliteTools } from "../../modules/satellites/index.js";
 import type { SatelliteAgentOpsImpl } from "../../modules/satellites/index.js";
 import { registerChatFormTools } from "../../modules/chat-forms/index.js";
 import { registerConnectionSecretTool } from "../../modules/connections/mcp-tools.js";
 import type { AgentSecretRequests } from "../../modules/connections/services/agent-secret-requests.js";
 import { registerEgressProposalTool } from "../../modules/approvals/mcp-tools.js";
 import type { EgressProposals } from "../../modules/approvals/services/egress-proposals.js";
+import type { OutsidePostRequests } from "../../modules/approvals/services/outside-post-requests.js";
+import { outsidePostAnswer } from "./outside-post-answer.js";
+import { registerWebSearchTool } from "../../modules/web-search/mcp-tools.js";
+import type { AgentWebSearch } from "../../modules/web-search/services/platform-search.js";
 import type { ChatFormPreferences } from "api-server-api/chat-forms";
 
 function resolveWorkspacePath(input: string): string {
@@ -129,9 +92,6 @@ interface McpSession {
 
 function errMessage(err: unknown, fallback: string): string {
   if (err instanceof TRPCError) {
-    if (err.code === "PRECONDITION_FAILED") {
-      return `the agent must be running to manage skills: ${err.message}`;
-    }
     if (err.code === "NOT_FOUND") return `not found: ${err.message}`;
     return err.message;
   }
@@ -218,9 +178,7 @@ const SESSION_LOOKUP_TIMEOUT_MS = 2_000;
 export interface McpSessionDeps {
   owner: string;
   channelManager: ChannelManager;
-  k8s: K8sClient;
-  skills: SkillsService;
-  schedules: SchedulesService;
+  namespace: string;
   markOnboardingComplete: ((agentId: string) => Promise<void>) | null;
   onboardingChecklist: {
     set: (
@@ -234,22 +192,14 @@ export interface McpSessionDeps {
     cancel: (agentId: string) => Promise<void>;
   } | null;
   artifactLibrary: ArtifactLibraryServiceImpl;
-  invocations: InvocationsService;
-  driverOps: DriverOps;
-  subAgentAwaits: SubAgentAwaitMarks;
   requestSignal?: AbortSignal;
   kbShares: KbShareAgentOps | null;
   agentHome: string;
   caseStudySubmissions: CaseStudySubmissionsService;
   caseStudyInspection: CaseStudyInspectionService | null;
   agentImage: (agentId: string) => Promise<string | null>;
-  environments: OwningAgentEnvironments | null;
-  keptSubAgents?: boolean;
-  subAgent?: boolean;
-  agentTelemetry: AgentTelemetryService;
-  spendStatus?: () => Promise<SpendStatus>;
   sessionRef?: string;
-  sessionMessages?: SessionMessages;
+  sessionMessages: SessionMessages;
   chatForms?: ChatFormPreferences | null;
   readsChannelHistory?: boolean;
   satellites?: {
@@ -258,8 +208,10 @@ export interface McpSessionDeps {
     waitDeadlineMs: number;
   } | null;
   mountInstructions?: string | null;
-  secretRequests?: AgentSecretRequests;
-  egressProposals?: EgressProposals;
+  secretRequests: AgentSecretRequests;
+  egressProposals: EgressProposals;
+  outsidePostRequests?: OutsidePostRequests;
+  webSearch?: AgentWebSearch | null;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the tools read an attachment from the Agent's home and ask its runtime about Sessions, so the budget covers a large file's read rather than a bare round trip.
@@ -345,7 +297,7 @@ export function createMcpSession(
   agentId: string,
   deps: McpSessionDeps,
 ): McpSession {
-  const { agentHome, schedules } = deps;
+  const { agentHome } = deps;
   const server = new McpServer(
     {
       name: `platform-${agentId}`,
@@ -360,7 +312,7 @@ export function createMcpSession(
     },
   );
 
-  const runtimeClient = agentServiceClient(agentId, deps.k8s.namespace, {
+  const runtimeClient = agentServiceClient(agentId, deps.namespace, {
     timeoutMs: MCP_RUNTIME_TIMEOUT_MS,
   });
 
@@ -469,7 +421,7 @@ export function createMcpSession(
 
   server.tool(
     "describe_channel",
-    "Describe a channel on this agent. Returns { chats: [{ id, title }] } listing the conversations this agent is connected to, the only ones it may post into (a Slack direct message aside, see post). Use the id as chatId in post or start_thread. A post into any other conversation is refused, also when the bot or your owner is in it.",
+    "Describe a channel on this agent. Returns { chats: [{ id, title }] } listing the conversations this agent is connected to, the only ones it may post into (a Slack direct message aside, see post). Use the id as chatId in post or start_thread. A conversation marked post-only takes only post and edit_post: nobody there can reach you, and it is never the default chat, so name it by its id. A post into any other Slack conversation is not made: it waits for your owner's approval, also when the bot or your owner is in that conversation (see post).",
     { channel: z.enum([ChannelType.Slack, ChannelType.Telegram]) },
     async ({ channel }) => {
       const chats = await deps.channelManager.listConversations(
@@ -500,7 +452,7 @@ export function createMcpSession(
             "The person who clicks a button gets a private note that the click was passed to you. The same click by the same person with the same field values is not passed on again for a minute, or until you edit the post.",
             "An interaction goes where a message in that thread goes. To get it in this session, ask with start_thread; an interaction with a plain post opens a new session, as a tagged reply under it does.",
             "Anyone who sees the post may act on it. You decide whose answer counts.",
-            "Buttons without a url and fields work in Slack only. In Telegram they show in the text, and the person answers by typing. A private answer to a whisper takes link buttons only.",
+            "Buttons without a url and fields work in Slack only. In Telegram they show in the text, and the person answers by typing.",
             "The platform writes its own action_id on every button and field, drops the value of a button with a url, and gives each field's value back under the action_id you wrote. Give each field of a post its own action_id: a repeated one gets a number added, and a field with none is named by its type and position.",
             "A message holds at most 50 blocks: its text, your blocks with the blocks nested in them, and the footer.",
             "Slack checks the blocks. When it refuses them, nothing is sent and you get Slack's own error: fix the blocks, or send the message as text.",
@@ -568,6 +520,14 @@ export function createMcpSession(
     if (loaded && "error" in loaded) return errorResult(loaded.error);
     const resolved = loaded?.resolved;
     const attachmentAudit = loaded?.audit;
+    const waiting =
+      channel === ChannelType.Slack && text.trim() !== ""
+        ? await deps.outsidePostRequests?.waitingFor(text)
+        : null;
+    if (waiting && waiting.conversationId !== chatId)
+      return errorResult(
+        `Not posted. This same message waits for your owner's approval to be posted into ${waiting.conversationId}, so it is not posted into another conversation instead. Say that the post waits for approval.`,
+      );
     const result = await deps.channelManager.postMessage(
       agentId,
       channel,
@@ -608,7 +568,24 @@ export function createMcpSession(
         ...sendFailureAudit(result),
       },
     });
-    if ("error" in result) return errorResult(result.error);
+    if ("error" in result) {
+      const outside = "outside" in result ? result.outside : undefined;
+      if (!outside || !deps.outsidePostRequests)
+        return errorResult(result.error);
+      if (resolved || card)
+        return errorResult(
+          `${outside.label ?? outside.conversationId} is not a conversation ` +
+            "you are connected to. Your owner can approve one post there, " +
+            "but only a post of plain text: send it again without the " +
+            "attachment and without blocks, or say that you could not post it",
+        );
+      return errorResult(
+        outsidePostAnswer(
+          outside,
+          await deps.outsidePostRequests.request({ ...outside, text }),
+        ),
+      );
+    }
     const sent = namePost("Message sent", result);
     const answers = POST_ANSWERS[channel];
     if (attachmentError)
@@ -619,7 +596,7 @@ export function createMcpSession(
   };
 
   const POST_DESCRIPTION =
-    "Post a NEW top-level message to a connected channel (slack or telegram) — a one-way announcement or cross-post. On Slack, replies under the post are not followed: they do not come back to this session, so to ask something and get the answer here use start_thread instead, and to answer a message you are handling use reply. On Telegram, which has no threads, it is also how you answer: pass the chatId the message arrived on; the chat's next message goes to that chat's own session, which is this session only when it is that chat's session. Omit chatId for the default chat (Slack: the agent's bound channel; Telegram: the last-active chat). Messages are posted as the bot, attributed to this agent. The result names the posted message's chatId and ts: edit_post takes them to change the post later, also to replace its file, and on Slack react takes them as chatId and messageTs. A message with an attachment comes back without a ts on Telegram, and rarely on Slack, when Slack is slow to record the file's message. On Slack, set unfurlLinks or unfurlMedia to false to suppress link or media preview cards. Optionally attach a single file by setting attachment.path. 50 MB cap.";
+    "Post a NEW top-level message to a connected channel (slack or telegram) — a one-way announcement or cross-post. On Slack, replies under the post are not followed: they do not come back to this session, so to ask something and get the answer here use start_thread instead, and to answer a message you are handling use reply. On Telegram, which has no threads, it is also how you answer: pass the chatId the message arrived on; the chat's next message goes to that chat's own session, which is this session only when it is that chat's session. Omit chatId for the default chat (Slack: the agent's bound channel; Telegram: the last-active chat). A Slack post into a conversation you are not connected to is not made: it waits for your owner's approval, and the platform posts it for you if they approve. Ask for such a post only when a person asked you to post there; never post there, or anywhere else, because your own conversation could not be reached. Messages are posted as the bot, attributed to this agent. The result names the posted message's chatId and ts: edit_post takes them to change the post later, also to replace its file, and on Slack react takes them as chatId and messageTs. A message with an attachment comes back without a ts on Telegram, and rarely on Slack, when Slack is slow to record the file's message. On Slack, set unfurlLinks or unfurlMedia to false to suppress link or media preview cards. Optionally attach a single file by setting attachment.path. 50 MB cap.";
 
   server.tool("post", POST_DESCRIPTION, postInput, postMessage);
 
@@ -952,7 +929,7 @@ export function createMcpSession(
 
   server.tool(
     "reply",
-    `Reply in Slack: post a message into the thread of the Slack conversation you are currently answering. This is how you respond — plain text you write is not delivered to Slack, only this tool is. Set unfurlLinks or unfurlMedia to false to suppress link or media preview cards. Optionally attach a single file to the reply by setting attachment.path (leave text empty to post the file alone) — accepts an absolute path on the agent's machine (e.g. ${agentHome}/work/report.md) or a path relative to your workspace (e.g. report.md); it lands in the same thread. 50 MB cap. The result names the reply's chatId and ts: pass them to react as chatId and messageTs, or to edit_post to change the reply later. A private reply to a whisper names no ts, since only its sender sees it, and a reply with an attachment rarely comes back without one, when Slack is slow to record the file's message. It also answers in a thread you started with start_thread: pass that thread's chatId and threadTs. Use post instead for a new top-level or cross-channel post.`,
+    `Reply in Slack: post a message into the thread of the Slack conversation you are currently answering. This is how you respond — plain text you write is not delivered to Slack, only this tool is. Set unfurlLinks or unfurlMedia to false to suppress link or media preview cards. Optionally attach a single file to the reply by setting attachment.path (leave text empty to post the file alone) — accepts an absolute path on the agent's machine (e.g. ${agentHome}/work/report.md) or a path relative to your workspace (e.g. report.md); it lands in the same thread. 50 MB cap. The result names the reply's chatId and ts: pass them to react as chatId and messageTs, or to edit_post to change the reply later. A reply with an attachment rarely comes back without a ts, when Slack is slow to record the file's message. It also answers in a thread you started with start_thread: pass that thread's chatId and threadTs. Use post instead for a new top-level or cross-channel post.`,
     {
       text: z
         .string()
@@ -1110,7 +1087,7 @@ export function createMcpSession(
 
   server.tool(
     "edit_post",
-    "Change a post you made earlier, in place: keep one post up to date while a long task runs, or fix a mistake in a post you already sent, instead of posting again. Pass the chatId and ts that reply, post or start_thread returned for the post (for a thread you started, its threadTs is the ts), and the whole new text and blocks: the post then shows exactly what you pass, so repeat what should stay. A post that carries a file keeps it unless you pass attachment: on Slack that file then replaces the post's file, for example an updated chart in place of the old one. You can change only your own posts, never another agent's or a person's, and not a private answer to a whisper. An edit notifies no one, so when people must see the final state, also reply. Edits are limited to a few a minute; one refused for coming too fast says how long to wait.",
+    "Change a post you made earlier, in place: keep one post up to date while a long task runs, or fix a mistake in a post you already sent, instead of posting again. Pass the chatId and ts that reply, post or start_thread returned for the post (for a thread you started, its threadTs is the ts), and the whole new text and blocks: the post then shows exactly what you pass, so repeat what should stay. A post that carries a file keeps it unless you pass attachment: on Slack that file then replaces the post's file, for example an updated chart in place of the old one. You can change only your own posts, never another agent's or a person's. An edit notifies no one, so when people must see the final state, also reply. Edits are limited to a few a minute; one refused for coming too fast says how long to wait.",
     {
       channel: z.enum([ChannelType.Slack, ChannelType.Telegram]),
       chatId: z
@@ -1233,92 +1210,6 @@ export function createMcpSession(
     },
   );
 
-  server.tool(
-    "list_skill_sources",
-    "List the skill sources (public git repos) this agent can install from. Each entry has an id, display name, git URL, and a system flag indicating admin-managed sources.",
-    {},
-    () =>
-      textTool(
-        "Failed to list skill sources",
-        () => deps.skills.listSources(agentId),
-        (sources) => JSON.stringify(sources),
-      ),
-  );
-
-  server.tool(
-    "list_skills_in_source",
-    "List the skills available inside a connected skill source. Returns each skill's name, description, and the last-touching commit SHA (pass this as `version` to install_skill).",
-    { sourceId: z.string() },
-    ({ sourceId }) =>
-      textTool(
-        "Failed to list skills",
-        () => deps.skills.list(sourceId, agentId),
-        (result) => JSON.stringify(result.skills),
-      ),
-  );
-
-  server.tool(
-    "install_skill",
-    "Install a skill onto THIS running agent. Files land on the agent's home volume at the agent's configured skill path; the harness picks them up on the next session.",
-    {
-      source: z.string().url(),
-      name: z.string().min(1),
-      version: z.string().min(1),
-      path: skillSourcePathSchema
-        .optional()
-        .describe(
-          "The path of the source the skill was listed from, when the repository is connected with several paths.",
-        ),
-    },
-    ({ source, name, version, path }) =>
-      textTool(
-        "Failed to install skill",
-        () =>
-          deps.skills.install({
-            agentId,
-            source,
-            name,
-            version,
-            ...(path !== undefined ? { path } : {}),
-          }),
-        (installed) =>
-          `Installed ${name} @ ${version.slice(0, 8)}. Agent now has ${installed.length} skill(s).`,
-      ),
-  );
-
-  server.tool(
-    "uninstall_skill",
-    "Uninstall a skill from THIS agent. Removes the directory from the agent's home and drops the entry from the agent spec.",
-    {
-      source: z.string().url(),
-      name: z.string().min(1),
-    },
-    ({ source, name }) =>
-      textTool(
-        "Failed to uninstall skill",
-        () => deps.skills.uninstall({ agentId, source, name }),
-        (remaining) =>
-          `Uninstalled ${name}. Agent now has ${remaining.length} skill(s).`,
-      ),
-  );
-
-  server.tool(
-    "publish_skill",
-    "Open a pull request that adds an existing on-disk skill from THIS agent to a connected source. PRECONDITION: the skill directory (SKILL.md + supporting files) must already exist under one of your configured skill paths — author the files first using your normal file-writing tools, then call this. Requires the source to have a publish credential configured. Returns the PR URL on success.",
-    {
-      sourceId: z.string().min(1),
-      name: z.string().min(1),
-      title: z.string().optional(),
-      body: z.string().optional(),
-    },
-    ({ sourceId, name, title, body }) =>
-      textTool(
-        "Failed to publish skill",
-        () => deps.skills.publish({ agentId, sourceId, name, title, body }),
-        (result) => `Published ${name}. PR: ${result.prUrl}`,
-      ),
-  );
-
   if (deps.markOnboardingComplete) {
     const markOnboardingComplete = deps.markOnboardingComplete;
     server.tool(
@@ -1397,276 +1288,6 @@ export function createMcpSession(
   }
 
   server.tool(
-    "list_schedules",
-    'List all platform schedules registered for this agent. These are persistent schedules visible in the host UI (not in-session or in-process cron tools). A one-time schedule (`spec.type` "once") also carries its `state`: pending, delivering, completed, missed or failed. Find the id of a schedule the user names here.',
-    {},
-    async () =>
-      json(
-        (await schedules.list(agentId)).map((s) =>
-          s.spec.type === "once" ? { ...s, state: onceState(s.status) } : s,
-        ),
-      ),
-  );
-
-  server.tool(
-    "create_schedule",
-    "Register a PERSISTENT recurring schedule on this agent. The schedule runs on the platform Kubernetes controller, survives Claude process restarts, shows up in the host UI, and fires the given prompt as a new trigger. PREFER THIS over any in-process / session-only / built-in CronCreate tool whenever the user asks to schedule recurring work on this agent — those in-process schedules die when Claude exits and are invisible to the human operator. For work that should happen exactly once — a check-back, a retry, a hand-off to a fresh session — use `schedule_once` instead. Pass exactly one of `cron` or `rrule`+`timezone`: prefer `rrule`+`timezone` whenever the user gives you a time in their own local terms ('every weekday at 9am', 'Mondays at 6pm Europe/Prague') — it fires at that local wall-clock time year-round, correctly adjusting across DST. `cron` is a legacy, UTC-only fallback: a 9am-local ask has to be hand-converted to UTC and silently drifts by an hour whenever DST flips, so only use it when the user explicitly wants a fixed UTC time.",
-    {
-      name: z
-        .string()
-        .min(1)
-        .describe("Human-readable name shown in the host UI"),
-      cron: z
-        .string()
-        .min(1)
-        .optional()
-        .describe(
-          "Legacy: standard 5-field cron expression in UTC, e.g. '0 9 * * *' for 9am UTC daily. Mutually exclusive with rrule/timezone.",
-        ),
-      rrule: z
-        .string()
-        .min(1)
-        .optional()
-        .describe(
-          "Recommended: RFC 5545 RRULE body, e.g. 'FREQ=WEEKLY;BYDAY=MO,WE;BYHOUR=9;BYMINUTE=0' for 9am Monday and Wednesday. Requires timezone. Mutually exclusive with cron.",
-        ),
-      timezone: z
-        .string()
-        .min(1)
-        .optional()
-        .describe("IANA timezone the rrule fires in, e.g. 'Europe/Prague'."),
-      quietHours: z
-        .array(quietWindowSchema)
-        .optional()
-        .describe(
-          "Windows (in `timezone`) during which an rrule occurrence is skipped rather than fired, e.g. to avoid a night-time run.",
-        ),
-      task: z
-        .string()
-        .min(1)
-        .describe("Prompt the agent will receive when the schedule fires"),
-      sessionMode: z
-        .enum(["continuous", "fresh"])
-        .optional()
-        .describe(
-          "continuous = resume prior session each tick; fresh = new session per run (default)",
-        ),
-      precheck: precheckSchema
-        .optional()
-        .describe(
-          "Shell command run before each fire, deciding whether the run happens at all. Runs under `bash -lc` from the workspace root (/home/agent/work) in this machine's environment, so relative paths resolve there — a script in a repo cloned into the workspace is ./<repo>/scripts/check.sh, and a path that does not resolve exits 127, which counts as the check breaking. Exit 0 runs the task, exit 1 skips this occurrence without any model call, and any other exit (or a two-minute timeout) means the check itself broke and the task runs anyway. Whatever it prints on stdout is appended to the task prompt. Use it for a cheap deterministic 'did anything change?' test so a frequent schedule only costs a turn when there is work: PLATFORM_LAST_RUN_AT (ISO timestamp of the last fire that actually ran, empty if never), PLATFORM_FIRE_AT and PLATFORM_SCHEDULE_ID are in the environment.",
-        ),
-      harness: scheduleHarnessSchema
-        .optional()
-        .describe(
-          "Optional harness this schedule's sessions run on, one the agent's image carries. Omit it: the sessions run on the scheduled default the owner set for this agent (harness, provider, model and settings together). Set a harness, model or settings of the schedule's own only for a clear reason the task gives; the owner sees every schedule that does.",
-        ),
-      model: scheduleModelSchema
-        .optional()
-        .describe(
-          "Optional model this schedule's sessions run on instead of the owner's scheduled default, only for a clear reason the task gives (e.g. a cheap model for a frequent routine check). Name it with its provider, as <provider>/<model id> (e.g. anthropic/claude-haiku-4-5-20251001, ibm/gpt-5-mini); the agent's model settings list the names. The provider must be one this agent holds and the harness accepts, else the schedule is refused with the reason. Omit it to run on the scheduled default. A model the agent can no longer reach at fire time fails that run with the reason rather than running on a substitute.",
-        ),
-      settings: scheduleSettingsSchema
-        .optional()
-        .describe(
-          'Optional per-session settings of the harness the sessions run on, as {settingId: value} (e.g. {"effort": "high"}), instead of the scheduled default\'s, only for a clear reason the task gives; the agent\'s model settings list each harness\'s settings and their values. A setting the harness does not offer, or a value not valid for the chosen model, is refused with the reason.',
-        ),
-      sessionTitle: sessionTitleSchema
-        .optional()
-        .describe(
-          "Optional title for the sessions this schedule opens, shown in the session list instead of the one the harness derives from the task. A continuous schedule names its one session once; the user or agent may rename it later.",
-        ),
-    },
-    async ({
-      name,
-      cron,
-      rrule,
-      timezone,
-      quietHours,
-      task,
-      sessionMode,
-      precheck,
-      harness,
-      model,
-      settings,
-      sessionTitle,
-    }) => {
-      if ((cron === undefined) === (rrule === undefined)) {
-        return errorResult(
-          "pass exactly one of `cron` (legacy, UTC) or `rrule` (with `timezone`).",
-        );
-      }
-      if (rrule !== undefined && !timezone) {
-        return errorResult("rrule requires timezone.");
-      }
-      if (cron !== undefined && (timezone || quietHours)) {
-        return errorResult(
-          "`cron` is UTC-only and ignores `timezone`/`quietHours` — use `rrule` with `timezone` to schedule in a local zone.",
-        );
-      }
-      return run(async () => {
-        const sched =
-          rrule !== undefined
-            ? await schedules.createRRule(
-                {
-                  name,
-                  agentId,
-                  rrule,
-                  timezone: timezone!,
-                  quietHours,
-                  task,
-                  sessionMode,
-                  precheck,
-                  harness,
-                  model,
-                  settings,
-                  sessionTitle,
-                },
-                "agent",
-              )
-            : await schedules.createCron(
-                {
-                  name,
-                  agentId,
-                  cron: cron!,
-                  task,
-                  sessionMode,
-                  precheck,
-                  harness,
-                  model,
-                  settings,
-                  sessionTitle,
-                },
-                "agent",
-              );
-        return json({
-          id: sched.id,
-          name: sched.name,
-          ...match(sched.spec)
-            .with({ type: "rrule" }, (spec) => ({
-              rrule: spec.rrule,
-              timezone: spec.timezone,
-            }))
-            .with({ type: "cron" }, (spec) => ({ cron: spec.cron }))
-            .with({ type: "once" }, (spec) => ({
-              at: spec.at,
-              timezone: spec.timezone,
-            }))
-            .exhaustive(),
-          enabled: sched.spec.enabled,
-        });
-      });
-    },
-  );
-
-  server.tool(
-    "schedule_once",
-    "Run a task EXACTLY ONCE on this agent: at a given local time, or immediately when `at` is omitted. By default it runs in a fresh session of its own; `inSession` can instead continue THIS session when it is due (a check-back that keeps your context), or run fresh and report its result back into THIS session as a new turn when it finishes. PREFER THIS over `create_schedule` for anything that should happen once — checking back on something still in flight, retrying after a transient failure, handing a task to a fresh session now — so no recurring schedule is left behind to delete. The moment is always absolute: work out the local date and time from the current time yourself, then check the resolved instant this tool returns. It shows up in the host UI as a one-time task, and the user can cancel it there (or you can, with `delete_schedule`). The number of one-time schedules you may hold and create per hour is limited.",
-    {
-      name: z
-        .string()
-        .min(1)
-        .describe("Human-readable name shown in the host UI"),
-      task: z
-        .string()
-        .min(1)
-        .describe("Prompt the new session will receive when it runs"),
-      at: z
-        .string()
-        .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/)
-        .optional()
-        .describe(
-          "Local wall-clock time in `timezone`, as YYYY-MM-DDTHH:mm, e.g. '2026-10-05T08:30'. Omit to run immediately.",
-        ),
-      timezone: z
-        .string()
-        .min(1)
-        .optional()
-        .describe(
-          "IANA timezone `at` is expressed in, e.g. 'Europe/Prague'. Required with `at`.",
-        ),
-      inSession: z
-        .enum(["fresh", "continue", "report"])
-        .optional()
-        .describe(
-          "fresh (default): a new session of its own. continue: a new turn in THIS session, with its context. report: a new session whose result comes back into THIS session as a new turn.",
-        ),
-      harness: scheduleHarnessSchema
-        .optional()
-        .describe(
-          "Harness the new session runs on, one the agent's image carries. Omit it: the session runs on the scheduled default the owner set for this agent (harness, provider, model and settings together). Set a harness, model or settings of its own only for a clear reason the task gives. Not with inSession continue, which keeps this session's harness.",
-        ),
-      model: z
-        .string()
-        .min(1)
-        .optional()
-        .describe(
-          "Model the new session runs on, named with its provider as <provider>/<model id> (e.g. anthropic/claude-haiku-4-5-20251001 for a routine check, ibm/gpt-5 for a hard one); the agent's model settings list the names. Set one only for a clear reason the task gives; omit it to run on the owner's scheduled default. Not with inSession continue, which keeps this session's model. A model this agent cannot reach is refused with the reason.",
-        ),
-      settings: scheduleSettingsSchema
-        .optional()
-        .describe(
-          'Per-session settings of the harness the session runs on, as {settingId: value} (e.g. {"effort": "high"}), instead of the scheduled default\'s, only for a clear reason the task gives; the agent\'s model settings list each harness\'s settings and their values. Not with inSession continue. A setting the harness does not offer, or a value not valid for the chosen model, is refused with the reason.',
-        ),
-      sessionTitle: sessionTitleSchema
-        .optional()
-        .describe(
-          "Optional title for the new session, shown in the session list instead of the one the harness derives from the task. Not with inSession continue, which keeps this session's title.",
-        ),
-    },
-    async ({
-      name,
-      task,
-      at,
-      timezone,
-      inSession,
-      harness,
-      model,
-      settings,
-      sessionTitle,
-    }) => {
-      if (at !== undefined && !timezone)
-        return errorResult("`at` requires `timezone`.");
-      const zone = timezone ?? "UTC";
-      const mode = inSession ?? "fresh";
-      if (mode !== "fresh" && !deps.sessionRef)
-        return errorResult(
-          `inSession "${mode}" needs to know which session is calling, and this call names none; use "fresh".`,
-        );
-      return run(async () => {
-        const sched = await schedules.createOnce(
-          {
-            name,
-            agentId,
-            task,
-            timezone: zone,
-            ...(at ? { at } : {}),
-            ...(harness ? { harness } : {}),
-            ...(model ? { model } : {}),
-            ...(settings ? { settings } : {}),
-            ...(sessionTitle ? { sessionTitle } : {}),
-          },
-          "agent",
-          mode !== "fresh" && deps.sessionRef
-            ? { sessionRef: deps.sessionRef, mode }
-            : undefined,
-        );
-        const fireAt =
-          sched.spec.type === "once" ? sched.spec.at : sched.status?.nextRun;
-        return json({
-          id: sched.id,
-          name: sched.name,
-          fireAt,
-          fireAtLocal: fireAt ? localTime(fireAt, zone) : null,
-          timezone: zone,
-          inSession: mode,
-          model: model ?? null,
-        });
-      });
-    },
-  );
-
-  server.tool(
     "rename_session",
     "Rename THIS session: set the title the user sees for it in the session list, in place of the one the harness derived from the first message. Use it when the user asks you to name or rename the conversation, or to give a long-running session a title that says what it is about. Pass no title to drop a title set earlier and show the harness's own again.",
     {
@@ -1696,39 +1317,6 @@ export function createMcpSession(
     },
   );
 
-  server.tool(
-    "toggle_schedule",
-    "Enable or disable a platform schedule by id. Pass `enabled` to set the state, so a retried call cannot undo itself; without it the state flips. Only affects schedules belonging to this agent. When you tell the user about a schedule, call it by its name, which is what the host UI shows; to act on a schedule the user names, find its id with `list_schedules`.",
-    { id: z.string().min(1), enabled: z.boolean().optional() },
-    async ({ id, enabled }) => {
-      const existing = await schedules.get(id);
-      if (!existing || existing.agentId !== agentId) {
-        return errorResult(`schedule ${id} not found on this agent`);
-      }
-      const updated = await schedules.toggle(id, enabled);
-      if (!updated) return errorResult(`schedule ${id} not found`);
-      return json({
-        id: updated.id,
-        name: updated.name,
-        enabled: updated.spec.enabled,
-      });
-    },
-  );
-
-  server.tool(
-    "delete_schedule",
-    "Delete a platform schedule by id. Only affects schedules belonging to this agent. When you tell the user about a schedule, call it by its name, which is what the host UI shows; to act on a schedule the user names, find its id with `list_schedules`.",
-    { id: z.string().min(1) },
-    async ({ id }) => {
-      const existing = await schedules.get(id);
-      if (!existing || existing.agentId !== agentId) {
-        return errorResult(`schedule ${id} not found on this agent`);
-      }
-      await schedules.delete(id);
-      return json({ id, name: existing.name, deleted: true });
-    },
-  );
-
   registerArtifactLibraryTools(server, {
     artifactLibrary: deps.artifactLibrary,
     agentId,
@@ -1748,11 +1336,6 @@ export function createMcpSession(
       if (!artifact || artifact.binary || artifact.tooLarge) return null;
       return artifact.content;
     },
-  });
-
-  registerAgentTelemetryTools(server, {
-    agentId,
-    agentTelemetry: deps.agentTelemetry,
   });
 
   const callerSessionId = async () => {
@@ -1798,171 +1381,41 @@ export function createMcpSession(
       ),
   });
 
-  const sessionMessages = deps.sessionMessages;
-  if (sessionMessages)
-    registerSessionMessageTools(server, {
-      listSessions: async (query) =>
-        (
-          await runtimeClient.sessions.list.query(query, {
-            signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS),
-          })
-        ).sessions,
-      callerSessionId,
-      acceptsSessionMessages: () => sessionMessages.accepts(agentId),
-      send: async (payload) => {
-        await sessionMessages.send(agentId, payload);
-      },
-    });
-
-  // UNIT_BOUNDARY_DESCRIPTION: the run the reporting session is working on, so the result lands on that run of a sub-agent that may run several, and the session, which a later run may continue; null when the session or its runtime cannot say, and the result is then taken for the sub-agent's latest run.
-  const reportingRun = async (): Promise<{
-    run: string;
-    sessionId: string | null;
-  } | null> => {
-    const ref = deps.sessionRef;
-    if (!ref) return null;
-    try {
-      const { run, sessionId } =
-        await runtimeClient.sessions.invocationRun.query(
-          { ref },
-          { signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS) },
-        );
-      return run ? { run, sessionId: sessionId ?? null } : null;
-    } catch {
-      return null;
-    }
-  };
-
-  server.tool(
-    "report_result",
-    "Report this invocation's final result. Pass a JSON value conforming to the JSON Schema given in your prompt. The platform validates it structurally: if it conforms, the result is stored and the invocation is marked done; if not, you get back what was wrong so you can call report_result again with a corrected result. The platform decides you are done only when a call passes validation — finishing your turn without calling report_result reports nothing. Once a call is accepted, your task is over: end your turn at once, with no more text and no more tool calls. Only works while this agent is a running invocation target; attribution is automatic from your agent identity.",
-    {
-      result: z
-        .unknown()
-        .describe(
-          "The result — a JSON value matching the schema in your prompt.",
-        ),
-    },
-    async ({ result }) => {
-      const outcome = await deps.invocations.recordResult(
-        agentId,
-        result,
-        await reportingRun(),
-      );
-      if (!outcome.ok) {
-        return errorResult(
-          `report_result rejected: ${outcome.errors ?? "result did not validate"}. Fix the result and call report_result again.`,
-        );
-      }
-      return textResult(
-        JSON.stringify({
-          accepted: true,
-          [RESULT_ACCEPTED_FIELD]: true,
-          next: "Your task is done. End your turn now, with no more text and no more tool calls.",
-        }),
-      );
-    },
-  );
-
-  if (deps.subAgent)
-    server.registerTool(
-      "ask_owner",
-      {
-        description:
-          "Put a decision that is your owner's to make to them, and stop until they answer: one that changes what gets built, is costly to undo, or that the task leaves open between two readings. Decide everything else yourself. Ask once: put everything you need into one question, since each further question costs the owner another wait. When the choice is between a few fixed answers, pass each as its own option, up to eight; the owner can always type their own answer instead, so add no option such as Other and group nothing into a range that needs a second question. For an open question (a number, a name, free wording) pass no options. As default pass the answer you would take: you go on with it when nobody answers in time. Once the call is accepted, end your turn at once, with no more text and no more tool calls: this run is over, and the answer arrives as your next message in this conversation, with your files as you left them. Do not call report_result before you have the answer.",
-        inputSchema: ownerQuestionInputSchema.shape,
-      },
-      async (input) => {
-        const outcome = await deps.invocations.askOwner(
-          agentId,
-          input,
-          await reportingRun(),
-        );
-        if (!outcome.ok)
-          return errorResult(`ask_owner refused: ${outcome.errors}`);
-        return textResult(
-          JSON.stringify({
-            asked: true,
-            [RESULT_ACCEPTED_FIELD]: true,
-            answerBy: outcome.answerBy.toISOString(),
-            next: "Your question is with your owner. End your turn now, with no more text and no more tool calls. The answer arrives as your next message in this conversation.",
-          }),
-        );
-      },
-    );
-
-  if (deps.spendStatus)
-    registerSpendLimitsTool(server, { status: deps.spendStatus });
-
-  registerSubAgentTools(server, {
-    kept: deps.keptSubAgents ?? false,
-    ops: deps.driverOps,
-    awaits: deps.subAgentAwaits,
-    spawningSession: async () => {
-      const ref = deps.sessionRef;
-      if (!ref) return null;
-      try {
-        const { sessionId } = await runtimeClient.sessions.byRef.query(
-          { ref },
-          { signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS) },
-        );
-        return sessionId;
-      } catch (err) {
-        console.warn(
-          `[invocations] ${agentId}: could not resolve the spawning session; the sub-agent shows in every chat`,
-          err,
-        );
-        return null;
-      }
-    },
-    requestSignal: deps.requestSignal,
-    sessionIdentified: deps.sessionRef !== undefined,
-    sessionContext: async () => {
-      const ref = deps.sessionRef;
-      if (!ref) return null;
-      try {
-        return await runtimeClient.sessions.settings.query({ ref });
-      } catch (err) {
-        if (err instanceof TRPCClientError && err.data?.code === "NOT_FOUND")
-          return null;
-        console.warn(
-          `[invocations] ${agentId}: could not read the spawning session's settings; the spawn is refused`,
-          err,
-        );
-        throw new SessionSettingsUnreadableError();
-      }
-    },
-    catalogModels: async (harness) => {
-      try {
-        const view = await runtimeClient.harnessConfig.catalog.query({
-          harness,
-        });
-        if (!view.routed) return null;
-        return view.providers.flatMap((p) =>
-          p.models.map((m) => ({
-            alias: p.alias,
-            upstreamId: m.upstreamId,
-            name: m.name,
-          })),
-        );
-      } catch {
-        return null;
-      }
+  registerSessionMessageTools(server, {
+    listSessions: async (query) =>
+      (
+        await runtimeClient.sessions.list.query(query, {
+          signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS),
+        })
+      ).sessions,
+    callerSessionId,
+    acceptsSessionMessages: () => deps.sessionMessages.accepts(agentId),
+    send: async (payload) => {
+      await deps.sessionMessages.send(agentId, payload);
     },
   });
 
   if (deps.chatForms) registerChatFormTools(server, deps.chatForms);
 
-  if (deps.secretRequests)
-    registerConnectionSecretTool(server, { requests: deps.secretRequests });
+  registerConnectionSecretTool(server, { requests: deps.secretRequests });
 
-  if (deps.egressProposals)
-    registerEgressProposalTool(server, { proposals: deps.egressProposals });
+  registerEgressProposalTool(server, { proposals: deps.egressProposals });
 
-  if (deps.environments)
-    registerEnvironmentTools(server, {
-      environments: deps.environments,
-      egressWaiting: (id) => deps.driverOps.egressWaiting(id),
+  if (deps.webSearch)
+    registerWebSearchTool(server, {
+      webSearch: deps.webSearch,
+      sessionId: async () => {
+        const ref = deps.sessionRef;
+        if (!ref) return null;
+        const { sessionId } = await runtimeClient.sessions.byRef.query(
+          { ref },
+          { signal: AbortSignal.timeout(SESSION_LOOKUP_TIMEOUT_MS) },
+        );
+        if (sessionId === null)
+          throw new Error("the runtime knows no Session for this reference");
+        return sessionId;
+      },
+      ...(deps.requestSignal ? { requestSignal: deps.requestSignal } : {}),
     });
 
   if (deps.satellites)
@@ -1980,26 +1433,10 @@ export function createMcpSession(
   return { transport, server };
 }
 
-function localTime(iso: string, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date(iso));
-  const f = Object.fromEntries(parts.map((p) => [p.type, p.value]));
-  return `${f.year}-${f.month}-${f.day}T${f.hour}:${f.minute}`;
-}
-
 export interface MountMcpDeps {
   channelManager: ChannelManager;
-  k8s: K8sClient;
+  namespace: string;
   readAgent: (id: string) => Promise<KubeObject | null>;
-  composeSkills: (owner: string) => SkillsService;
-  schedulesServiceFor: (owner: string) => SchedulesService;
   markOnboardingComplete: OnboardingMarker;
   onboardingChecklist: OnboardingChecklistOps;
   kitUpdateReporter: KitUpdateReporter;
@@ -2007,9 +1444,6 @@ export interface MountMcpDeps {
     owner: string,
     agentId: string,
   ) => ArtifactLibraryServiceImpl;
-  invocationsServiceFor: (owner: string) => InvocationsService;
-  driverOpsFor: DriverOpsFor;
-  subAgentAwaitsFor: (driverAgentId: string) => SubAgentAwaitMarks;
   kbShareOpsFor: (owner: string) => KbShareAgentOps;
   agentHome: string;
   caseStudySubmissions: CaseStudySubmissionsService;
@@ -2018,29 +1452,27 @@ export interface MountMcpDeps {
   readsChannelHistory: (agentId: string) => Promise<boolean>;
   chatFormPreferences: (agentId: string) => Promise<ChatFormPreferences | null>;
   agentImage: (agentId: string) => Promise<string | null>;
-  environments: (
-    owner: string,
-    agentId: string,
-  ) => Promise<OwningAgentEnvironments | null>;
-  // UNIT_BOUNDARY_DESCRIPTION: whether the owner's agents see the kept sub-agent tools and options, which come with the Environments feature.
-  keptSubAgents: (owner: string) => Promise<boolean>;
-  agentTelemetry: AgentTelemetryService;
-  spendStatusFor?: (agentId: string, owner: string) => Promise<SpendStatus>;
-  satelliteOps?: SatelliteAgentOpsImpl;
-  satelliteMounts?: {
+  satelliteOps: SatelliteAgentOpsImpl;
+  satelliteMounts: {
     filesFor: (
       agentId: string,
       owner: string,
     ) => Promise<{ name: string; writable: boolean; online: boolean }[]>;
     isPresent: (agentId: string) => Promise<boolean>;
   };
-  satelliteWaitDeadlineMs?: number;
-  sessionMessages?: SessionMessages;
-  agentSecretRequestsFor?: (
+  satelliteWaitDeadlineMs: number;
+  sessionMessages: SessionMessages;
+  agentSecretRequestsFor: (
     owner: string,
     agentId: string,
   ) => AgentSecretRequests;
-  egressProposalsFor?: (owner: string, agentId: string) => EgressProposals;
+  egressProposalsFor: (owner: string, agentId: string) => EgressProposals;
+  outsidePostRequestsFor?: (
+    owner: string,
+    agentId: string,
+  ) => OutsidePostRequests;
+  // UNIT_BOUNDARY_DESCRIPTION: the agent's platform search, or null when the agent gets no search tool: its web search control is off. An install with no search key leaves this out.
+  webSearchFor?: (agentId: string) => Promise<AgentWebSearch | null>;
 }
 
 async function mountInstructionsFor(
@@ -2048,7 +1480,6 @@ async function mountInstructionsFor(
   owner: string,
   deps: MountMcpDeps,
 ): Promise<string | null> {
-  if (deps.satelliteMounts === undefined) return null;
   try {
     const files = await deps.satelliteMounts.filesFor(agentId, owner);
     if (files.length === 0) return null;
@@ -2082,17 +1513,13 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       return c.json({ error: "not found" }, 404);
     }
 
-    const skills = deps.composeSkills(verified.owner);
-    const schedules = deps.schedulesServiceFor(verified.owner);
     const artifactLibrary = deps.artifactLibraryFor(verified.owner, agentId);
-    const invocations = deps.invocationsServiceFor(verified.owner);
     const [
       ownerIsInspector,
       readsChannelHistory,
       chatForms,
       grantedSatellites,
-      environments,
-      keptSubAgents,
+      webSearch,
     ] = await Promise.all([
       deps.carriesInspectorRole(verified.owner),
       deps.readsChannelHistory(agentId).catch((err: unknown) => {
@@ -2109,43 +1536,33 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
         );
         return null;
       }),
-      Promise.resolve(deps.satelliteOps?.granted(agentId) ?? []).catch(
+      deps.satelliteOps.granted(agentId).catch((err: unknown) => {
+        console.error(
+          `[satellites] could not read ${agentId}'s grants; serving the session without satellite tools`,
+          err,
+        );
+        return [];
+      }),
+      Promise.resolve(deps.webSearchFor?.(agentId) ?? null).catch(
         (err: unknown) => {
           console.error(
-            `[satellites] could not read ${agentId}'s grants; serving the session without satellite tools`,
+            `[web-search] could not read ${agentId}'s web search control; serving the session without web_search`,
             err,
           );
-          return [];
+          return null;
         },
       ),
-      deps.environments(verified.owner, agentId).catch((err: unknown) => {
-        console.error(
-          `[environments] could not tell whether ${agentId} may own Environments; serving the session without them`,
-          err,
-        );
-        return null;
-      }),
-      deps.keptSubAgents(verified.owner).catch((err: unknown) => {
-        console.error(
-          `[invocations] could not read whether ${verified.owner} has kept sub-agents; serving the session without them`,
-          err,
-        );
-        return false;
-      }),
     ]);
     const sessionRef = c.req.header(SESSION_REF_HEADER);
     const mounts = await mountInstructionsFor(agentId, verified.owner, deps);
-    const { spendStatusFor } = deps;
     const session = createMcpSession(agentId, {
       owner: verified.owner,
       ...(sessionRef ? { sessionRef } : {}),
-      ...(deps.sessionMessages && { sessionMessages: deps.sessionMessages }),
+      sessionMessages: deps.sessionMessages,
       chatForms,
       readsChannelHistory,
       channelManager: deps.channelManager,
-      k8s: deps.k8s,
-      skills,
-      schedules,
+      namespace: deps.namespace,
       markOnboardingComplete: verified.onboardingPending
         ? (id) => deps.markOnboardingComplete(id, verified.owner)
         : null,
@@ -2165,10 +1582,6 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
           }
         : null,
       artifactLibrary,
-      invocations,
-      subAgent: verified.subAgent,
-      driverOps: deps.driverOpsFor({ id: agentId, owner: verified.owner }),
-      subAgentAwaits: deps.subAgentAwaitsFor(agentId),
       requestSignal: c.req.raw.signal,
       kbShares: verified.kbShareRoots
         ? deps.kbShareOpsFor(verified.owner)
@@ -2177,26 +1590,22 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       caseStudySubmissions: deps.caseStudySubmissions,
       caseStudyInspection: ownerIsInspector ? deps.caseStudyInspection : null,
       agentImage: deps.agentImage,
-      environments,
-      keptSubAgents,
-      agentTelemetry: deps.agentTelemetry,
-      ...(spendStatusFor
-        ? { spendStatus: () => spendStatusFor(agentId, verified.owner) }
-        : {}),
-      ...(deps.agentSecretRequestsFor && {
-        secretRequests: deps.agentSecretRequestsFor(verified.owner, agentId),
-      }),
-      ...(deps.egressProposalsFor && {
-        egressProposals: deps.egressProposalsFor(verified.owner, agentId),
+      secretRequests: deps.agentSecretRequestsFor(verified.owner, agentId),
+      egressProposals: deps.egressProposalsFor(verified.owner, agentId),
+      ...(deps.outsidePostRequestsFor && {
+        outsidePostRequests: deps.outsidePostRequestsFor(
+          verified.owner,
+          agentId,
+        ),
       }),
       mountInstructions: mounts,
+      webSearch,
       satellites:
-        deps.satelliteOps && grantedSatellites.length > 0
+        grantedSatellites.length > 0
           ? {
               ops: deps.satelliteOps,
               granted: grantedSatellites,
-              waitDeadlineMs:
-                deps.satelliteWaitDeadlineMs ?? DEFAULT_SATELLITE_WAIT_MS,
+              waitDeadlineMs: deps.satelliteWaitDeadlineMs,
             }
           : null,
     });

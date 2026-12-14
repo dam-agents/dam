@@ -1,12 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  asc,
-  avatarImages,
-  type Db,
-  inArray,
-  loginTestimonials,
-  sql,
-} from "db";
+import { asc, type Db, loginTestimonials, sql } from "db";
 
 export interface StoredTestimonial {
   name: string;
@@ -22,7 +15,6 @@ export interface TestimonialsRepository {
     rows: readonly Omit<StoredTestimonial, "updatedAt">[],
     updatedBy: string,
   ): Promise<void>;
-  storedPhotos(ids: readonly string[]): Promise<Set<string>>;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the login testimonials in Postgres, read in their position order. A replace deletes the list and writes the new one in one transaction, so a reader sees the old list or the new one, never a mix. Replaces take one transaction-scoped advisory lock, so two saves at once run one after the other and the later one wins whole, instead of the second failing on the position index.
@@ -60,14 +52,6 @@ export function createTestimonialsRepository(db: Db): TestimonialsRepository {
           })),
         );
       });
-    },
-    async storedPhotos(ids) {
-      if (ids.length === 0) return new Set();
-      const rows = await db
-        .select({ id: avatarImages.id })
-        .from(avatarImages)
-        .where(inArray(avatarImages.id, [...ids]));
-      return new Set(rows.map((row) => row.id));
     },
   };
 }

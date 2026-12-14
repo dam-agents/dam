@@ -7,8 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AgentView } from "../../types.js";
 
 const fake = vi.hoisted(() => ({
-  gate: { on: true, known: true },
-  state: { data: { agentId: "assistant-1", ready: true } },
+  state: { data: { agentId: "assistant-1", ready: true } } as {
+    data: { agentId: string; ready: boolean } | null;
+  },
   agents: [] as unknown[],
   emitToast: vi.fn(),
   appendNewSessionDraft: vi.fn(),
@@ -30,7 +31,6 @@ vi.mock("../../store.js", () => ({
     }),
 }));
 vi.mock("../../modules/assistants/api/assistant-state.js", () => ({
-  useAssistantGate: () => fake.gate,
   useAssistantState: () => fake.state,
 }));
 vi.mock("../../modules/agents/api/queries.js", () => ({
@@ -65,7 +65,6 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  fake.gate = { on: true, known: true };
   fake.state = { data: { agentId: "assistant-1", ready: true } };
   fake.agents = [];
 });
@@ -118,7 +117,7 @@ it("offers the assistant on a crash notice with no timeout", () => {
 });
 
 it("leaves the notice as it was with no assistant", () => {
-  fake.gate = { on: false, known: true };
+  fake.state = { data: null };
   crash();
 
   expect(fake.emitToast).toHaveBeenCalledTimes(1);

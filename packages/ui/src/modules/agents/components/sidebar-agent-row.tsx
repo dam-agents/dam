@@ -8,14 +8,16 @@ import { cn } from "@/lib/utils";
 import type { AgentView } from "../../../types.js";
 import { useAutoWakeOnSidebarOpen } from "../hooks/use-auto-wake-on-sidebar-open.js";
 import { useOrderDrag } from "../hooks/use-order-drag.js";
-import { isSharedAgent } from "../lib/agent-editors.js";
+import { editorsOf, isSharedAgent } from "../lib/agent-editors.js";
 import type { OrderDrop } from "../lib/sidebar-order.js";
 import { AgentAvatar } from "./avatar/agent-avatar.js";
 import { OrderDropIndicator } from "./order-drop-indicator.js";
+import { RestrictedAgentIcon } from "./restricted-agent-icon.js";
 import { SharedAgentIcon } from "./shared-agent-icon.js";
 
 interface Props {
   agent: AgentView;
+  orderScope: string;
   viewing: boolean;
   selected: boolean;
   current: boolean;
@@ -28,20 +30,13 @@ interface Props {
   onSelect: () => void;
   onOpenPeople: () => void;
   actions: ReactNode;
-  actionCount: 2 | 3;
+  subAgents?: ReactNode;
 }
 
 const ACTIONS_PADDING = {
-  2: {
-    shown: "pr-[60px]",
-    revealed:
-      "group-hover/agent:pr-[60px] group-focus-within/agent:pr-[60px] group-has-[[data-state=open]]/agent:pr-[60px]",
-  },
-  3: {
-    shown: "pr-[86px]",
-    revealed:
-      "group-hover/agent:pr-[86px] group-focus-within/agent:pr-[86px] group-has-[[data-state=open]]/agent:pr-[86px]",
-  },
+  shown: "pr-[34px]",
+  revealed:
+    "group-hover/agent:pr-[34px] group-focus-within/agent:pr-[34px] group-has-[[data-state=open]]/agent:pr-[34px]",
 } as const;
 
 const HOVER_REVEAL =
@@ -53,6 +48,7 @@ const HIDDEN_WHEN_REVEALED =
 
 export function SidebarAgentRow({
   agent,
+  orderScope,
   viewing,
   selected,
   current,
@@ -65,12 +61,11 @@ export function SidebarAgentRow({
   onSelect,
   onOpenPeople,
   actions,
-  actionCount,
+  subAgents,
 }: Props) {
   useAutoWakeOnSidebarOpen(agent, viewing);
-  const padding = ACTIONS_PADDING[actionCount];
   const drag = useOrderDrag({
-    scope: "agents",
+    scope: orderScope,
     id: agent.id,
     ready: orderReady,
     onMove,
@@ -95,7 +90,7 @@ export function SidebarAgentRow({
           data-agent-id={agent.id}
           className={cn(
             "flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg pr-2 pl-3 text-left select-none",
-            selected ? padding.shown : padding.revealed,
+            selected ? ACTIONS_PADDING.shown : ACTIONS_PADDING.revealed,
             selected
               ? "text-foreground"
               : "text-foreground/90 hover:text-foreground",
@@ -114,9 +109,10 @@ export function SidebarAgentRow({
             >
               {agent.name}
             </span>
+            {agent.restricted && <RestrictedAgentIcon />}
             {isSharedAgent(agent) && (
               <SharedAgentIcon
-                editors={agent.access.editors}
+                editors={editorsOf(agent.access)}
                 onOpen={onOpenPeople}
               />
             )}
@@ -179,6 +175,7 @@ export function SidebarAgentRow({
         </div>
         <OrderDropIndicator at={drag.indicator} />
       </div>
+      {subAgents}
     </li>
   );
 }

@@ -60,6 +60,7 @@ export function ApiKeysList() {
             key={k.id}
             apiKey={k}
             onRevoke={revoke}
+            onRemove={(id) => revokeApiKey.mutate({ id })}
             revoking={
               revokeApiKey.isPending && revokeApiKey.variables?.id === k.id
             }

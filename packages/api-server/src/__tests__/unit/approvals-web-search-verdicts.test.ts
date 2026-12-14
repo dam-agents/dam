@@ -1,55 +1,37 @@
 // TEST_OVERVIEW: the owner's verdicts on a held web search. Allow once and deny answer only the held search. Always allow and always deny write the agent's one web search rule, never an egress rule and never anything about the query, and they still write it when the hold already expired, so the agent's next search is answered by the rule. When two permanent answers race, only the one that settles the search writes the rule. Allowing a whole host has no meaning for a search, so it changes nothing.
 import { describe, expect, it } from "vitest";
 import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
-import type { ApprovalsRepository } from "../../modules/approvals/infrastructure/approvals-repository.js";
-import { createApprovalsService } from "../../modules/approvals/services/approvals-service.js";
+import {
+  allowMethods,
+  makeFakeApprovalsRepo,
+  makePendingApprovalRow,
+  makeTestApprovalsService,
+} from "../helpers/approvals-fakes.js";
 
 function searchRow(status: PendingApprovalRow["status"]): PendingApprovalRow {
-  return {
+  return makePendingApprovalRow({
     id: "search-1",
     type: "web_search",
-    agentId: "agent-1",
-    ownerSub: "owner-1",
-    sessionId: null,
     payload: { kind: "web_search", query: "dam news", key: "query:k" },
-    createdAt: new Date(),
-    expiresAt: new Date(Date.now() + 60_000),
-    resolvedAt: null,
-    verdict: null,
-    decidedBy: null,
     status,
-    deliveredAt: null,
-  };
+  });
 }
 
 function makeService(seed: PendingApprovalRow) {
-  const rows = [seed];
+  const fake = makeFakeApprovalsRepo();
+  fake.setInitial(seed);
   const webSearchRules: {
     agentId: string;
     verdict: string;
     decidedBy: string;
   }[] = [];
   const egressRules: unknown[] = [];
-  const settle =
-    (from: PendingApprovalRow["status"]) =>
-    async (id: string, verdict: string, decidedBy: string) => {
-      const row = rows.find((r) => r.id === id && r.status === from);
-      if (!row) return false;
-      row.status = "resolved";
-      row.verdict = verdict as PendingApprovalRow["verdict"];
-      row.decidedBy = decidedBy;
-      return true;
-    };
-  const repo = {
-    getPending: async (id: string) => {
-      const row = rows.find((r) => r.id === id);
-      return row ? { ...row } : null;
-    },
-    resolvePending: settle("pending"),
-    resolveExpired: settle("expired"),
-  } as unknown as ApprovalsRepository;
-  const service = createApprovalsService({
-    repo,
+  const service = makeTestApprovalsService({
+    repo: allowMethods(fake.repo, [
+      "getPending",
+      "resolvePending",
+      "resolveExpired",
+    ]),
     webSearchRuleWriter: {
       write: async (input) => void webSearchRules.push(input),
     },
@@ -59,17 +41,47 @@ function makeService(seed: PendingApprovalRow) {
         throw new Error("a web search verdict writes no egress rule");
       },
     },
-    wrapperFrameSender: { send: async () => {} },
-    isAgentOwnedBy: async () => true,
-    ownerSub: "owner-1",
-    actor: "owner-1",
-    actorEmail: null,
-    agentBinding: "*",
   });
-  return { rows, service, webSearchRules, egressRules };
+  return { rows: fake.rows, service, webSearchRules, egressRules };
 }
 
 describe("verdicts on a held web search", () => {
+  // TEST_SCENARIO: a search whose query was flagged as holding personal data or a secret takes the once answers only. Always allow and always deny change nothing and write no rule, while it waits and after it expired, so one click on such a search can never decide every later search.
+  it("writes no rule from a flagged search", async () => {
+    const flagged = (status: PendingApprovalRow["status"]) =>
+      makePendingApprovalRow({
+        id: "search-1",
+        type: "web_search",
+        payload: {
+          kind: "web_search",
+          query: "who is jana@example.com",
+          key: "query:k",
+          flagged: {
+            kinds: ["email"],
+            spans: [{ kind: "email", start: 7, end: 23 }],
+          },
+        },
+        status,
+      });
+    for (const status of ["pending", "expired"] as const) {
+      const w = makeService(flagged(status));
+      expect((await w.service.approvePermanent("search-1")).outcome).toBe(
+        "not_actionable",
+      );
+      expect((await w.service.denyForever("search-1")).outcome).toBe(
+        "not_actionable",
+      );
+      expect(w.webSearchRules).toEqual([]);
+      expect(w.rows[0]!.status).toBe(status);
+    }
+
+    const once = makeService(flagged("pending"));
+    expect((await once.service.approveOnce("search-1")).outcome).toBe(
+      "applied",
+    );
+    expect(once.rows[0]!.verdict).toBe("allow_once");
+  });
+
   // TEST_SCENARIO: allow once and deny answer the one held search and write no rule.
   it("answers once without a rule", async () => {
     const allowed = makeService(searchRow("pending"));

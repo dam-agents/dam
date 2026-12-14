@@ -1,0 +1,26 @@
+#!/usr/bin/env node
+//MISE description="Every box of a diagram, and every arrow across a zone border, names code that exists, and every page shows a picture that exists"
+/* UNIT_BOUNDARY_DESCRIPTION: A reference can point at any file of the repository, so this check
+has no list of inputs to key a cache on and runs every time; it reads a few files and takes well
+under a second. */
+import { codeProblems } from "../../lib/diagram/code.mjs";
+import { embedProblems } from "../../lib/diagram/embeds.mjs";
+import { loadDiagrams, REPO_ROOT } from "../../lib/diagram/files.mjs";
+import { isSequence, sequenceCodeThings } from "../../lib/diagram/sequence.mjs";
+
+let references = 0;
+const diagrams = loadDiagrams();
+const shown = embedProblems(REPO_ROOT, diagrams.map((diagram) => diagram.name));
+const problems = [...shown.problems];
+for (const diagram of diagrams) {
+  const found = diagram.problems.length ? diagram.problems : codeProblems(diagram.spec, REPO_ROOT);
+  for (const problem of found) problems.push(`docs/diagrams/${diagram.file}: ${problem}`);
+  if (!diagram.spec || diagram.problems.length) continue;
+  const things = isSequence(diagram.spec) ? sequenceCodeThings(diagram.spec).map((entry) => entry.thing) : [...Object.values(diagram.spec.nodes), ...(diagram.spec.edges ?? [])];
+  for (const thing of things) references += thing.code === undefined ? 0 : [thing.code].flat().length;
+}
+if (problems.length) {
+  process.stderr.write(`❌ ${problems.join("\n❌ ")}\n`);
+  process.exit(1);
+}
+process.stdout.write(`✅ check:diagram-code: ${references} code references resolve, and ${shown.embeds} embedded pictures exist.\n`);

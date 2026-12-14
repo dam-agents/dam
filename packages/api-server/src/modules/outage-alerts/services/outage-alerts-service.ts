@@ -33,6 +33,7 @@ import type { FailedWorkStore } from "../infrastructure/redis-failed-work.js";
 export interface AgentFacts {
   ownerSub: string;
   name: string;
+  disabled: boolean;
 }
 
 type EvaluatedOutage = ProviderStatusEvaluated["outages"][number];
@@ -124,7 +125,7 @@ export function createOutageAlertsService(deps: {
   const describe = async (agentId: string) => {
     try {
       const facts = await deps.describeAgent(agentId);
-      return facts;
+      return facts && !facts.disabled ? facts : null;
     } catch (err) {
       log().warn(
         { agentId, reason: formatError(err) },

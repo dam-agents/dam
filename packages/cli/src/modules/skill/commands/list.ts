@@ -2,23 +2,24 @@ import { Command } from "commander";
 import type { LocalSkill, SkillsState } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
-import type { SkillsService } from "../services/skills-service.js";
 
 const INSTALLED_HEADER = ["SOURCE", "NAME", "VERSION"];
 const STANDALONE_HEADER = ["NAME", "PUBLISHED"];
 
-export function buildListCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createSkillsService: (host: string) => SkillsService;
-}): Command {
+export function buildListCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("list")
     .description("List the skills on an Agent — installed and standalone")
     .argument("<agent>", "Agent Ref — name or 'agent-…' ID")
@@ -42,10 +43,10 @@ export function buildListCommand(deps: {
         host,
       );
 
-      const svc = deps.createSkillsService(host);
+      const trpc = deps.buildTrpc(host);
       const [stateRes, sourcesRes] = await Promise.all([
-        svc.state(agent.id),
-        svc.listSources(agent.id),
+        trpcCall(() => trpc.skills.state.query({ agentId: agent.id })),
+        trpcCall(() => trpc.skills.sources.list.query({ agentId: agent.id })),
       ]);
       exitOnServiceError(stateRes, host);
       exitOnServiceError(sourcesRes, host);

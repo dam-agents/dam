@@ -16,7 +16,11 @@ import {
 import { AgentStoppedError } from "../domain/agent-stopped.js";
 import { getLogger } from "../../../core/logger.js";
 import type { AgentChangeSubscription } from "./agent-state-cache.js";
-import { READY_REASON_HIBERNATED, STOP_REQUESTED_KEY } from "./labels.js";
+import {
+  DISABLED_KEY,
+  READY_REASON_HIBERNATED,
+  STOP_REQUESTED_KEY,
+} from "./labels.js";
 
 export interface AgentWakeOptions {
   onWaking?: () => void;
@@ -86,7 +90,10 @@ export function createAgentWake(deps: {
         });
       }
       if (current.metadata?.annotations?.[STOP_REQUESTED_KEY]) {
-        throw new AgentStoppedError(id);
+        throw new AgentStoppedError(
+          id,
+          !!current.metadata.annotations[DISABLED_KEY],
+        );
       }
       if (await deps.isReady(id)) {
         if (!waitOnly) await deps.bumpLastActivity(id);
@@ -114,7 +121,10 @@ export function createAgentWake(deps: {
           const obj = await deps.readCached(id);
           if (!obj) return false;
           if (obj.metadata?.annotations?.[STOP_REQUESTED_KEY]) {
-            throw new AgentStoppedError(id);
+            throw new AgentStoppedError(
+              id,
+              !!obj.metadata.annotations[DISABLED_KEY],
+            );
           }
           const infra = parseInfraAgent(obj);
           if (waitOnly && infra.hibernated && !infra.wakeRequested) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Show cluster and pod status (--watch refreshes every 2s)"
 #MISE raw=true
-#USAGE flag "--environment <name>" help="Show this agent's Environment of that name instead of this host's cluster"
+#USAGE flag "--environment <name>" help="Show this agent's App of that name instead of this host's cluster"
 #USAGE flag "--name <name>" help="Show this install instead of this worktree's"
 #USAGE flag "-w --watch" help="Refresh every 2s"
 set -eo pipefail
@@ -9,7 +9,7 @@ set -eo pipefail
 
 STATUS_CMD="
 if [ \"$CLUSTER_TARGET\" = environment ]; then
-  echo '=== Environment $CLUSTER_ENVIRONMENT: k3s service ==='
+  echo '=== App $CLUSTER_ENVIRONMENT: k3s service ==='
   env_k3s status || true
 elif [ -n \"${IS_SANDBOX:-}\" ]; then
   echo '=== k3s service ==='

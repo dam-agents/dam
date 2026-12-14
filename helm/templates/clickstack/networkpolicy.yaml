@@ -1,0 +1,42 @@
+{{- if .Values.clickstack.enabled }}
+{{- /*
+The stores (ClickHouse, its Keeper, MongoDB) admit only pods of the release
+namespace and the operators that run them. Nothing else in the cluster needs
+them: the collector, the api-server and HyperDX run here, and agents reach
+telemetry only through the collector. No port list, so ambient's HBONE (15008)
+passes alongside the plain ports. In ambient mode istio-cni rewrites the source
+of kubelet probes to 169.254.7.127 on the node, where the CNI's own exemption
+for node traffic no longer applies, so that address is admitted too; without it
+the probes fail and the stores restart. See docs/architecture/observability.md.
+*/ -}}
+{{- $fullname := include "platform.clickstack.fullname" . }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "platform.fullname" . }}-clickstack-stores-ingress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: clickstack-stores
+spec:
+  podSelector:
+    matchExpressions:
+      # The operators label the store pods only by `app`, after the custom resource.
+      - key: app
+        operator: In
+        values:
+          - {{ $fullname }}-clickhouse-clickhouse
+          - {{ $fullname }}-keeper-keeper
+          - {{ $fullname }}-mongodb-svc
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.clickstack.operatorNamespace | quote }}
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+{{- end }}

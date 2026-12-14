@@ -90,3 +90,11 @@ it("picks the last line that holds text", () => {
   expect(latestThoughtLine("a\n  b  \n\n  \n")).toBe("b");
   expect(latestThoughtLine("")).toBe("");
 });
+
+// TEST_SCENARIO: a thought about a Python package mentions a dunder file in bare text.
+it("keeps underscores in a thought", () => {
+  render("Write __init__.py and call Path(__file__).", true);
+  expect(container.textContent).toContain("__init__.py");
+  expect(container.textContent).toContain("Path(__file__)");
+  expect(container.querySelector("strong")).toBeNull();
+});

@@ -127,11 +127,7 @@ export function createSatelliteWorkerOps(deps: WorkerOpsDeps) {
 
       for (;;) {
         const satellite = await deps.repo.get(owner, input.satellite);
-        if (
-          satellite === null ||
-          (input.incarnation !== undefined &&
-            satellite.incarnation !== input.incarnation)
-        )
+        if (satellite === null || satellite.incarnation !== input.incarnation)
           throw new TRPCError({
             code: "NOT_FOUND",
             message: "unknown satellite",
@@ -196,11 +192,7 @@ export function createSatelliteWorkerOps(deps: WorkerOpsDeps) {
 
     async heartbeat(owner: string, input: HeartbeatInput): Promise<void> {
       const satellite = await deps.repo.get(owner, input.satellite);
-      if (
-        satellite === null ||
-        (input.incarnation !== undefined &&
-          satellite.incarnation !== input.incarnation)
-      )
+      if (satellite === null || satellite.incarnation !== input.incarnation)
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "unknown satellite",

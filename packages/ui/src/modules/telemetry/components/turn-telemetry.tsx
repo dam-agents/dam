@@ -6,10 +6,10 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { formatDurationMs } from "@/lib/format-time";
 import { cn } from "@/lib/utils";
 
-import { formatTokens } from "../../metrics/lib/format.js";
 import { useCallCosts } from "../../spend/api/queries.js";
 import { amountsLabel } from "../../spend/lib/amounts-label.js";
 import { turnLineHelp } from "../../spend/lib/copy.js";
+import { formatTokens } from "../../spend/lib/format.js";
 import { useTurn } from "../api/queries.js";
 import { callCostOf, routerCallIdsOf } from "../lib/call-costs.js";
 import { RecordDetail, SpanDetail } from "./record-detail.js";
@@ -26,13 +26,14 @@ function summaryBits(turn: TurnSummary, cost: string | null): string[] {
   return bits;
 }
 
-type Props = {
+interface Props {
   agentId: string;
+  sessionId: string;
   turn: TurnSummary;
   spend?: readonly SpendAmount[] | undefined;
   className?: string;
   triggerClassName?: string;
-} & ({ sessionId: string } | { invocationId: string });
+}
 
 export function TurnTelemetry({
   agentId,
@@ -40,7 +41,7 @@ export function TurnTelemetry({
   spend,
   className,
   triggerClassName,
-  ...scope
+  sessionId,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -48,7 +49,7 @@ export function TurnTelemetry({
 
   const detail = useTurn(
     agentId,
-    scope,
+    sessionId,
     open ? turn.startedAt : null,
     open ? turn.endedAt : null,
     turn.promptId,

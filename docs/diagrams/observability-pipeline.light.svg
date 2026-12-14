@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 928 457" width="928" height="457" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">Where telemetry flows</title><desc id="d">A harness exports OTLP through its gateway, which stamps the agent's id on the way. The api-server and the controller export their own telemetry straight to the collector, which also scrapes the VM runners. The collector writes everything into the telemetry store, which the exploration UI reads. With monitoring on, the cluster's Prometheus scrapes the VM pool series from the collector.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#52514e" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="928" height="457" rx="14" fill="#f9f9f7"/>
+<rect x="24" y="24" width="203" height="98" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="36" y="16" width="164.43" height="16" fill="#f9f9f7"/>
+<text x="43" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">MACHINE · UNTRUSTED</text>
+<rect x="275" y="24" width="182" height="98" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="287" y="16" width="109.72" height="16" fill="#f9f9f7"/>
+<text x="294" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">GATEWAY POD</text>
+<rect x="525" y="24" width="379" height="281" rx="14" fill="none" stroke="#b4b3a8" stroke-dasharray="5 4"/>
+<rect x="537" y="16" width="158.07" height="16" fill="#f9f9f7"/>
+<text x="544" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#5c5b57">TELEMETRY BACKEND</text>
+<path d="M211 77 L291 77" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="251" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">OTLP</text>
+<path d="M441 77 L541 77" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="491" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">stamped</text>
+<path d="M441 171.5 L541 171.5" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="483" y="163.5" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">OTLP</text>
+<path d="M541 260 L441 260" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="483" y="252" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">scrape</text>
+<path d="M691 77 L735 77" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="713" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">write</text>
+<path d="M811.5 134 L811.5 106" fill="none" stroke="#52514e" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="821.5" y="124" font-size="12" font-weight="600" fill="#0b0b0b">read</text>
+<path d="M616 331 L616 289" fill="none" stroke="#52514e" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<text x="626" y="322" font-size="12" font-weight="600" fill="#0b0b0b">pool series</text>
+<rect x="40" y="48" width="171" height="58" rx="10" fill="#fff4ec" stroke="#eb6834" stroke-width="1.25"/>
+<text x="56" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">Harness</text>
+<text x="56" y="92" font-size="12" fill="#5c5b57">Exports OTLP</text>
+<rect x="291" y="48" width="150" height="58" rx="10" fill="#edf9f3" stroke="#1baf7a" stroke-width="1.25"/>
+<text x="307" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">gateway</text>
+<text x="307" y="92" font-size="12" fill="#5c5b57">Stamps agent id</text>
+<rect x="291" y="134" width="150" height="75" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="307" y="159" font-size="14.5" font-weight="600" fill="#0b0b0b">Services</text>
+<text x="307" y="178" font-size="12" fill="#5c5b57">api-server</text>
+<text x="307" y="195" font-size="12" fill="#5c5b57">controller</text>
+<rect x="291" y="231" width="150" height="58" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="307" y="256" font-size="14.5" font-weight="600" fill="#0b0b0b">VM runner</text>
+<text x="307" y="275" font-size="12" fill="#5c5b57">Scrape port</text>
+<rect x="541" y="48" width="150" height="241" rx="10" fill="#edf4fc" stroke="#2a78d6" stroke-width="1.25"/>
+<text x="557" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">Collector</text>
+<text x="557" y="92" font-size="12" fill="#5c5b57">Platform-owned</text>
+<text x="557" y="109" font-size="12" fill="#5c5b57">Drops self-set ids</text>
+<rect x="735" y="48" width="153" height="58" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="751" y="73" font-size="14.5" font-weight="600" fill="#0b0b0b">Telemetry store</text>
+<text x="751" y="92" font-size="12" fill="#5c5b57">ClickHouse</text>
+<rect x="735" y="134" width="153" height="75" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="751" y="159" font-size="14.5" font-weight="600" fill="#0b0b0b">Exploration UI</text>
+<text x="751" y="178" font-size="12" fill="#5c5b57">HyperDX</text>
+<rect x="541" y="331" width="150" height="58" rx="10" fill="#fcfcfb" stroke="#c9c8bf" stroke-width="1.25"/>
+<text x="557" y="356" font-size="14.5" font-weight="600" fill="#0b0b0b">Prometheus</text>
+<text x="557" y="375" font-size="12" fill="#5c5b57">Optional</text>
+<path d="M24 413 H904" stroke="#d7d7cf"/>
+<rect x="24" y="427" width="9" height="9" rx="2" fill="#eb6834"/>
+<text x="40" y="436" font-size="11.5" fill="#5c5b57">Agent's own</text>
+<rect x="137.76" y="427" width="9" height="9" rx="2" fill="#1baf7a"/>
+<text x="153.76" y="436" font-size="11.5" fill="#5c5b57">Gateway</text>
+<rect x="232.58" y="427" width="9" height="9" rx="2" fill="#2a78d6"/>
+<text x="248.58" y="436" font-size="11.5" fill="#5c5b57">Platform</text>
+</svg>

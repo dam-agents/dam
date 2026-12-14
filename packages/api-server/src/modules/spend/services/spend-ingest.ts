@@ -14,6 +14,9 @@ import {
   mapAmounts,
   utcDay,
   NO_SESSION,
+  PLATFORM_SEARCH_CONNECTION,
+  PLATFORM_SEARCH_MODEL,
+  PLATFORM_SEARCH_PROVIDER,
   UNKNOWN_CONNECTION,
   UNKNOWN_MODEL,
   type CallAmounts,
@@ -26,6 +29,7 @@ import type { CallMeta, CallStates } from "../infrastructure/call-states.js";
 import type { DayCounters } from "../infrastructure/day-counters.js";
 import type { PriceMetrics } from "../infrastructure/price-metrics.js";
 import { createCountDay } from "./count-day.js";
+import type { AgentPayers } from "./spend-service.js";
 import type { SpendLedger } from "../infrastructure/spend-ledger.js";
 
 export interface AgentOwners {
@@ -51,9 +55,19 @@ export interface PriceRequests {
   requestRead(connectionId: string): void;
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: one search the platform's own search tool ran on the install's search key. `payer` is the agent whose owner pays, as for a model call, and `agentId` the agent that searched.
+export interface PlatformSearchRecord {
+  readonly searchId: string;
+  readonly agentId: string;
+  readonly payer: string;
+  readonly sessionId: string | null;
+  readonly at: Date;
+}
+
 export interface SpendIngest {
   callStarted(call: StartedCall): Promise<void>;
   record(record: CallRecord): Promise<void>;
+  recordPlatformSearch(search: PlatformSearchRecord): Promise<void>;
   settleUnrecordedCalls(): Promise<void>;
   bookStampedCalls(): Promise<void>;
 }
@@ -64,6 +78,14 @@ const STAMPED_BOOKING_WINDOW_MS = 2 * 24 * 60 * 60 * 1000;
 const STAMPED_BOOKING_BATCH = 200;
 const REFERENCE_DAYS = 7;
 const PROXY_COST_TOLERANCE = 0.05;
+
+const stampsOf = (
+  call: Pick<CallMeta, "sessionId" | "harness" | "routerCallId"> | null,
+) => ({
+  sessionId: call?.sessionId ?? null,
+  harness: call?.harness ?? null,
+  routerCallId: call?.routerCallId ?? null,
+});
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the stamp comes from the agent's machine, so a
@@ -94,9 +116,11 @@ export function createSpendIngest(deps: {
   ledger: SpendLedger;
   counters: DayCounters;
   owners: AgentOwners;
+  payers: AgentPayers;
   sessions: SessionOwnership;
   metrics: PriceMetrics;
   prices: PriceRequests;
+  platformSearchMicros: number;
 }): SpendIngest {
   const log = () => getLogger();
 
@@ -199,6 +223,9 @@ export function createSpendIngest(deps: {
     row: SpendRow,
     amounts: CallAmounts,
     detail: {
+      readonly sessionId: string | null;
+      readonly harness: string | null;
+      readonly routerCallId: string | null;
       readonly reasons: readonly EstimateReason[];
       readonly referenceCost: boolean;
       readonly dialect?: string;
@@ -226,8 +253,8 @@ export function createSpendIngest(deps: {
       "spend.call_estimated",
     );
 
-  const ownerOf = async (record: CallRecord) =>
-    (await deps.owners.ownerOf(record.payer)) ??
+  const ownerOf = async (record: CallRecord, payer: string) =>
+    (await deps.owners.ownerOf(payer)) ??
     (await deps.calls.read(record.callId))?.meta?.ownerSub ??
     (await deps.owners.ownerOf(record.agentId));
 
@@ -261,6 +288,7 @@ export function createSpendIngest(deps: {
       });
       if (settled)
         logEstimate(callId, state.row, amounts, {
+          ...stampsOf(state.meta),
           reasons,
           referenceCost: false,
         });
@@ -301,6 +329,7 @@ export function createSpendIngest(deps: {
     });
     if (settled)
       logEstimate(callId, row, estimate, {
+        ...stampsOf(state.meta),
         reasons: ["record-missing", "usage-missing"],
         referenceCost: true,
       });
@@ -351,11 +380,56 @@ export function createSpendIngest(deps: {
         );
     },
 
+    /* UNIT_BOUNDARY_DESCRIPTION: books one platform search: one web search at the install's price per search, in dollars, under the platform search's own Connection, provider and model names. It goes through the same settle step as a model call, so the day's totals, the limits' counters and the call list all see it. A search is not a model call, so nothing here reads a price book or a usage report, and nothing asks whether the owner is over a limit: a platform search is recorded, not limited. */
+    async recordPlatformSearch(search) {
+      const ownerSub =
+        (await deps.owners.ownerOf(search.payer)) ??
+        (await deps.owners.ownerOf(search.agentId));
+      if (!ownerSub) {
+        log().warn(
+          { callId: search.searchId, payer: search.payer },
+          "spend.record_without_owner",
+        );
+        return;
+      }
+      const row: SpendRow = {
+        day: utcDay(search.at),
+        payer: search.payer,
+        ownerSub,
+        connectionId: PLATFORM_SEARCH_CONNECTION,
+        model: PLATFORM_SEARCH_MODEL,
+        sessionId: await checkedSession(
+          deps.sessions,
+          search.agentId,
+          search.sessionId,
+        ),
+        callingAgentId: search.agentId,
+        provider: PLATFORM_SEARCH_PROVIDER,
+        unit: "usd",
+      };
+      const amounts = mapAmounts((field) =>
+        field === "costMicros"
+          ? deps.platformSearchMicros
+          : field === "webSearches" || field === "calls"
+            ? 1
+            : 0,
+      );
+      await settle(search.searchId, row, amounts, true, {
+        startedAt: search.at,
+        sessionId: search.sessionId,
+        priceSource: "override",
+        priceModel: PLATFORM_SEARCH_MODEL,
+        estimateReasons: [],
+      });
+    },
+
+    /* UNIT_BOUNDARY_DESCRIPTION: the payer of a recorded call is decided here from the calling Agent alone, by the api-server's own record of who pays for that Agent, so the ledger books a sub-agent's call to its parent whatever the record says. */
     async record(record) {
+      const payer = await deps.payers.payerOf(record.agentId);
       if (record.final)
         emit({
           type: EventType.GatewayCallEnded,
-          payer: record.payer,
+          payer,
           providers: record.providers,
           status: record.status,
           refusedByGate: record.refusedByGate,
@@ -379,17 +453,17 @@ export function createSpendIngest(deps: {
         await deps.calls.forget(record.callId, record.agentId || null);
         return;
       }
-      const ownerSub = await ownerOf(record);
+      const ownerSub = await ownerOf(record, payer);
       if (!ownerSub) {
         log().warn(
-          { callId: record.callId, payer: record.payer },
+          { callId: record.callId, payer },
           "spend.record_without_owner",
         );
         return;
       }
       const row: SpendRow = {
         day: utcDay(record.startedAt),
-        payer: record.payer,
+        payer,
         ownerSub,
         connectionId: record.connectionId ?? UNKNOWN_CONNECTION,
         model: measure.model,
@@ -436,6 +510,7 @@ export function createSpendIngest(deps: {
       }
       if (settled && measure.estimateReasons.length > 0)
         logEstimate(record.callId, row, amounts, {
+          ...stampsOf(record),
           reasons: measure.estimateReasons,
           referenceCost: measure.needsReferenceCost,
           dialect: record.dialect,

@@ -1,14 +1,12 @@
 import { Command } from "commander";
 import { agentCreateInputSchema, PROVIDER_TEMPLATE_IDS } from "api-server-api";
-import { CONNECTION_ID_PREFIX } from "../../connection/index.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
+import { CONNECTION_ID_PREFIX } from "../../connection/domain/connection-ref.js";
 import {
   defaultProviderLine,
   startsOnLines,
   type AgentView,
 } from "../domain/agent-view.js";
 import { parseSettingFlags } from "../../shared/setting-flags.js";
-import type { TemplateService } from "../../template/index.js";
 import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import {
   classifyTrpcError,
@@ -16,7 +14,11 @@ import {
   trpcErrorCode,
 } from "../../shared/trpc/classify.js";
 import { parseOrExit } from "../../shared/parse-or-exit.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
+import { listTemplates } from "../../template/commands/list.js";
 import { parseTimeout } from "../../shared/parse-timeout.js";
 import type { AgentService } from "../services/agent-service.js";
 import {
@@ -27,11 +29,15 @@ import {
   errorReason,
   parseEnvFlag,
   validateAgentName,
+  unanswered,
 } from "./create-helpers.js";
 import { waitForRunningOrExit } from "./wait-or-exit.js";
 import { runCreateFromKit } from "./create-from-kit.js";
-import { KIT_REF_HELP, type KitService } from "../../kit/index.js";
-import type { AvatarUploader } from "../infrastructure/avatar-upload-client.js";
+import {
+  flagsRefusedWithParent,
+  runCreateSubAgent,
+} from "./create-sub-agent.js";
+import { KIT_REF_HELP } from "../../kit/commands/show.js";
 import {
   addAvatarOptions,
   avatarFromFlagsOrExit,
@@ -47,6 +53,7 @@ const DEFAULT_TIMEOUT_SECONDS = 120;
 
 interface CreateOpts extends AvatarOpts {
   server?: string;
+  parent?: string;
   kit?: string;
   commit?: string;
   connection: string[];
@@ -64,19 +71,15 @@ interface CreateOpts extends AvatarOpts {
   json?: boolean;
 }
 
-export function buildCreateCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createTemplateService: (host: string) => TemplateService;
-  createTrpcClient: (host: string) => TrpcClient;
-  createAvatarUploader: (host: string) => AvatarUploader;
-  createKitService: (host: string) => KitService;
-}): Command {
+export function buildCreateCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   const collect = (val: string, prev: string[]) => [...prev, val];
   const cmd = new Command("create")
     .description(
-      "Create a new Agent on the active host, from a template or from a starter kit",
+      "Create a new Agent on the active host, from a template or from a starter kit, or a sub-agent of an Agent",
     )
     .argument(
       "<name>",
@@ -85,6 +88,10 @@ export function buildCreateCommand(deps: {
     .option(
       "--server <url>",
       "override the configured server URL for this call",
+    )
+    .option(
+      "--parent <ref>",
+      "make a sub-agent of this Agent, by name or 'agent-…' ID: it runs on its parent's template and starts with one model provider its parent holds; goes with --description, the avatar flags, --harness, --model, --wait, --timeout and --json only",
     )
     .option(
       "--template <id>",
@@ -165,6 +172,7 @@ export function buildCreateCommand(deps: {
         '  dam agent create my-agent --template default --provider conn-123 --description "Coding helper"',
         "  dam agent create my-agent --avatar spark",
         "  dam agent create researcher --kit spotlights --connection github --json",
+        '  dam agent create tester --parent builder --description "Runs the tests" --wait',
         "",
       ].join("\n"),
     )
@@ -198,6 +206,17 @@ async function runCreate(
       process.stderr.write("error: agent name cannot be empty\n");
     }
     process.exit(EXIT_INVALID_INPUT);
+  }
+
+  if (opts.parent !== undefined) {
+    const refused = flagsRefusedWithParent(opts);
+    if (refused.length > 0) {
+      process.stderr.write(
+        `error: ${refused.join(", ")} cannot go with --parent: a sub-agent runs on its parent's template and starts with a model provider its parent holds, and nothing else
+`,
+      );
+      process.exit(EXIT_INVALID_INPUT);
+    }
   }
 
   const template = opts.template;
@@ -272,6 +291,14 @@ async function runCreate(
 
   const host = await resolveActiveHost(deps, opts.server);
 
+  if (opts.parent !== undefined)
+    return runCreateSubAgent(
+      name,
+      { ...opts, parent: opts.parent },
+      { host, timeoutSeconds },
+      deps,
+    );
+
   if (opts.kit !== undefined)
     return runCreateFromKit(
       name,
@@ -280,7 +307,8 @@ async function runCreate(
       deps,
     );
 
-  const tmplResult = await deps.createTemplateService(host).list();
+  const trpc = deps.buildTrpc(host);
+  const tmplResult = await listTemplates(trpc);
   exitOnServiceError(tmplResult, host);
   if (
     template !== undefined &&
@@ -291,8 +319,6 @@ async function runCreate(
     );
     process.exit(EXIT_INVALID_INPUT);
   }
-
-  const trpc = deps.createTrpcClient(host);
   let providerConnectionId = opts.provider;
   if (
     providerConnectionId !== undefined &&
@@ -314,7 +340,7 @@ async function runCreate(
     if (matches.length !== 1) {
       process.stderr.write(
         matches.length === 0
-          ? `error: no model-provider connection matches '${opts.provider}'; run \`dam connection list\` to choose a provider, or \`dam agent create-interactive\` to add one\n`
+          ? `error: no model-provider connection matches '${opts.provider}'; run \`dam connection list\` to choose a provider, or \`dam connection connect\` to add one\n`
           : `error: multiple model-provider connections are named '${opts.provider}'; pass a connection id from \`dam connection list\`\n`,
       );
       process.exit(EXIT_INVALID_INPUT);
@@ -323,7 +349,6 @@ async function runCreate(
   }
   const avatar = await avatarFromFlagsOrExit(opts, {
     agentService: deps.createAgentService(host),
-    uploader: deps.createAvatarUploader(host),
     host,
   });
   const createInput = await parseOrExit(agentCreateInputSchema, {
@@ -357,7 +382,7 @@ async function runCreate(
       process.exit(EXIT_RUNTIME_FAILURE);
     }
     const classified = classifyTrpcError(e);
-    if (!classified.ok && classified.error.kind === "auth-required") {
+    if (!classified.ok && unanswered(classified.error)) {
       printServiceError(classified.error, host);
       process.exit(EXIT_RUNTIME_FAILURE);
     }

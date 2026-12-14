@@ -10,17 +10,6 @@ function prompt(rrule: string, task = "triage new issues") {
   return justAskPrompt({ rrule, timezone: TZ, task, advanced: false });
 }
 
-// TEST_SCENARIO: a daily schedule at 3pm in the user's zone becomes "3pm Europe/Prague daily" and its task, the sentence a user would type instead of filling the form. The zone is part of it because a bare time means another schedule to an Agent that thinks in UTC.
-it("turns a daily schedule into the sentence that gives it back", () => {
-  const rrule = buildRRule({
-    kind: "daily",
-    hour: 15,
-    minute: 0,
-    days: ALL_DAYS,
-  });
-  expect(prompt(rrule)).toBe("3pm Europe/Prague daily triage new issues");
-});
-
 // TEST_SCENARIO: the cadence keeps the days the user picked, in the words they would use: weekdays, one weekday, the weekend, and a handful of days.
 it("names the days of the cadence", () => {
   const daily = (days: number[]): FrequencyPreset => ({

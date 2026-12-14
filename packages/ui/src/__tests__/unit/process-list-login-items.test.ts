@@ -10,17 +10,18 @@ const runtime = vi.hoisted(() => ({ list: {} as unknown }));
 
 vi.mock("../../query-client.js", () => ({ queryClient: {} }));
 vi.mock("@tanstack/react-query", () => ({
+  keepPreviousData: undefined,
   useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+  useQuery: vi.fn(),
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 vi.mock("../../modules/agents/agent-trpc.js", () => ({
   agentTrpc: () => ({
     processes: { list: { query: async () => runtime.list } },
   }),
-  agentTrpcHttp: vi.fn(),
 }));
 vi.mock("../../modules/agents/api/queries.js", () => ({
-  agentLacksLiveUpdates: () => false,
+  useIsAgentOperable: () => true,
 }));
 vi.mock("../../modules/processes/hooks/use-toggle-process-output.js", () => ({
   useToggleProcessOutput: () => vi.fn(),
@@ -38,7 +39,7 @@ vi.mock("../../store.js", () => ({
 const { ProcessList } =
   await import("../../modules/processes/components/process-list.js");
 const { fetchProcessList } =
-  await import("../../modules/processes/api/client.js");
+  await import("../../modules/processes/api/queries.js");
 
 function render(list: ProcessListData) {
   return renderToStaticMarkup(

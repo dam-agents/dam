@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
+import { AUTH_ERROR_HINT } from "api-server-api";
+import { PROVIDER_LISTING_FAILED_REASON } from "agent-runtime-api";
 
 import {
   choicesOrInvalid,
@@ -20,10 +22,14 @@ import {
  * must reconnect, re-load the session, and finish from the pod's run-result
  * record — printing only the text it has not already printed. `get` reads the
  * record without running anything. Prompt-source resolution takes exactly one
- * of flag and file.
+ * of flag and file. Every outcome names the Agent the run went to, by its
+ * id and name, for the Agent link `dam run` prints.
  */
 
 type Frame = Record<string, unknown> & { method?: string; id?: number };
+
+const AGENT = { agentId: "agent-1", agentName: "Builder" };
+const RUN_AGENT = { id: "agent-1", name: "Builder" };
 
 interface FakeRelay {
   host: string;
@@ -91,7 +97,7 @@ function serviceFor(relay: FakeRelay): {
   const errors: string[] = [];
   const service = createRunService({
     bootstrap: () =>
-      Promise.resolve(ok({ host: relay.host, token: "t", agentId: "agent-1" })),
+      Promise.resolve(ok({ host: relay.host, token: "t", ...AGENT })),
     out: (text) => out.push(text),
     errOut: (text) => errors.push(text),
     reconnectBackoffMs: [10],
@@ -152,6 +158,7 @@ describe("run service", () => {
 
     expect(result).toEqual(
       ok({
+        agent: RUN_AGENT,
         kind: "completed",
         sessionId: "sess-1",
         stopReason: "end_turn",
@@ -203,6 +210,7 @@ describe("run service", () => {
 
     expect(result).toEqual(
       ok({
+        agent: RUN_AGENT,
         kind: "completed",
         sessionId: "sess-1",
         stopReason: "cancelled",
@@ -240,6 +248,7 @@ describe("run service", () => {
 
     expect(result).toEqual(
       ok({
+        agent: RUN_AGENT,
         kind: "completed",
         sessionId: "sess-1",
         stopReason: "end_turn",
@@ -419,7 +428,9 @@ describe("run service", () => {
       timeoutSeconds: 10,
     });
 
-    expect(result).toEqual(ok({ kind: "async-started", sessionId: "sess-1" }));
+    expect(result).toEqual(
+      ok({ agent: RUN_AGENT, kind: "async-started", sessionId: "sess-1" }),
+    );
     expect(printed()).toBe("");
   });
 
@@ -454,6 +465,7 @@ describe("run service", () => {
 
     expect(result).toEqual(
       ok({
+        agent: RUN_AGENT,
         kind: "completed",
         sessionId: "sess-1",
         stopReason: "end_turn",
@@ -558,9 +570,7 @@ describe("run service", () => {
     };
     const service = createRunService({
       bootstrap: () =>
-        Promise.resolve(
-          ok({ host: relay!.host, token: "t", agentId: "agent-1" }),
-        ),
+        Promise.resolve(ok({ host: relay!.host, token: "t", ...AGENT })),
       out: () => {},
       errOut: () => {},
       whyNotStarted: async () => "your VM agents' memory is full",
@@ -691,6 +701,75 @@ describe("run service: session choices", () => {
       !result.ok && "reason" in result.error ? result.error.reason : "";
     expect(reason).toContain("no model provider that serves this session");
     expect(reason).toContain("dam agent update <agent> --provider");
+  });
+
+  /**
+   * TEST_SCENARIO: A provider rejected its key, and the copy already says
+   * where to replace it; the CLI adds the command that checks it.
+   */
+  it("names the key check after a rejected-key refusal", async () => {
+    relay = startRelay((ws, frame) => {
+      if (frame.method === "session/new")
+        ws.send(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: frame.id,
+            error: {
+              code: -32001,
+              message: AUTH_ERROR_HINT,
+              data: { platform: { reason: PROVIDER_LISTING_FAILED_REASON } },
+            },
+          }),
+        );
+    });
+    const { service } = serviceFor(relay);
+
+    const result = await service.run({
+      agentRef: "agent-1",
+      prompt: "go",
+      timeoutSeconds: 10,
+    });
+
+    expect(result.ok).toBe(false);
+    const reason =
+      !result.ok && "reason" in result.error ? result.error.reason : "";
+    expect(reason).toContain("dam connection test <connection>");
+  });
+
+  /**
+   * TEST_SCENARIO: A provider could not be reached, which says nothing about
+   * the key; the CLI adds no key check that would send its owner after a key
+   * that may be fine.
+   */
+  it("adds no key check when the provider could not be reached", async () => {
+    relay = startRelay((ws, frame) => {
+      if (frame.method === "session/new")
+        ws.send(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: frame.id,
+            error: {
+              code: -32001,
+              message:
+                "IBM LiteLLM could not be reached to list its models, so the agent can't answer. Try again in a few minutes.",
+              data: { platform: { reason: PROVIDER_LISTING_FAILED_REASON } },
+            },
+          }),
+        );
+    });
+    const { service } = serviceFor(relay);
+
+    const result = await service.run({
+      agentRef: "agent-1",
+      prompt: "go",
+      timeoutSeconds: 10,
+    });
+
+    expect(result.ok).toBe(false);
+    const reason =
+      !result.ok && "reason" in result.error ? result.error.reason : "";
+    expect(reason).toContain("could not be reached");
+    expect(reason).not.toContain("dam connection test");
   });
 });
 

@@ -11,7 +11,6 @@ import type {
   starterKitEntryPublisherSchema,
   starterKitEgressRuleSchema,
   onboardingStepSchema,
-  starterKitResourcesSchema,
   starterKitScheduleOverrideSchema,
   starterKitScheduleSchema,
   starterKitSchema,
@@ -29,7 +28,6 @@ export type StarterKitScheduleOverride = z.infer<
 >;
 export type OnboardingStep = z.infer<typeof onboardingStepSchema>;
 export type StarterKitEgressRule = z.infer<typeof starterKitEgressRuleSchema>;
-export type StarterKitResources = z.infer<typeof starterKitResourcesSchema>;
 export type StarterKit = z.infer<typeof starterKitSchema>;
 
 export type ResolvedStarterKit = Omit<StarterKit, "seed" | "avatar"> & {
@@ -57,6 +55,12 @@ export interface StarterKitView extends ResolvedStarterKit {
   skillsInKit: ResolvedSkill[];
   publisher?: StarterKitPublisher;
   link?: { url: string };
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: the digest of the kit this view shows, seed
+   * commit included, so an apply can name the resolution a person looked at
+   * instead of whatever the catalog or the repository holds at apply time.
+   */
+  reviewedDigest?: string;
 }
 
 export interface StarterKitApplyResult {
@@ -115,8 +119,14 @@ export interface KitUpdateChanges {
   totalCommits: number | null;
 }
 
+export interface FeaturedKitAddress {
+  catalog: string;
+  id: string;
+}
+
 export interface StarterKitsService {
   list: () => Promise<StarterKitView[]>;
+  featured: () => Promise<FeaturedKitAddress[]>;
   get: (catalog: string, id: string) => Promise<StarterKitView | null>;
   inspect: (url: string) => Promise<StarterKitView>;
   apply: (input: StarterKitApplyInput) => Promise<StarterKitApplyResult>;

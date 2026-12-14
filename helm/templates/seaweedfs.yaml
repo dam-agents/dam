@@ -45,8 +45,19 @@ spec:
     spec:
       enableServiceLinks: false
       {{- include "platform.imagePullSecrets" . | nindent 6 }}
+      # Nothing here needs a privilege the kubelet grants by default: the
+      # runtime's filter, no capability, no escalation.
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: seaweedfs
+          # Not every capability: the image's entrypoint starts as root, takes
+          # the volume for its own user and then becomes that user, which needs
+          # SETUID and SETGID. The other stores run as their own user already
+          # and drop the lot.
+          securityContext:
+            allowPrivilegeEscalation: false
           image: {{ .Values.seaweedfs.image }}
           # All-in-one server; volume files capped at 1 GiB. The disk, not
           # the slot count, bounds the store: -volume.minFreeSpace marks

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Db } from "db";
+import type { AgentResource } from "api-server-api";
 import type { Redis } from "ioredis";
 import { createRemoteJWKSet } from "jose";
 
@@ -8,17 +9,30 @@ import type { ChannelTurnAttendance } from "../../core/turn-attendance.js";
 import { createRedisTtlStore } from "../../core/ttl-store.js";
 import type { SpendHoldReason } from "../spend/index.js";
 import type { ArtifactService } from "../artifacts/services/artifact-service.js";
-import { RELAY_TOKEN_TTL_MS, type RelayGrant } from "./domain/relay-grant.js";
 import {
+  RELAY_TOKEN_TTL_MS,
   RENDER_TOKEN_TTL_MS,
+  type RelayGrant,
   type RenderGrant,
-} from "./domain/render-grant.js";
+} from "./domain/share-grant.js";
 import {
   SHARE_LOGIN_TTL_MS,
   SHARE_SESSION_TTL_MS,
 } from "./domain/share-session.js";
 import type { AgentApiClient } from "./infrastructure/agent-api-client.js";
 import { createArtifactLibraryRepository } from "./infrastructure/artifact-library-repository.js";
+import { createPageDataRepository } from "./infrastructure/page-data-repository.js";
+import { scanPageScripts } from "./infrastructure/page-script-scanner.js";
+import {
+  createPageDataReader,
+  createPageDataService,
+  type PageDataReader,
+  type PageDataService,
+} from "./services/page-data-service.js";
+import {
+  createArtifactSnapshotSweeper,
+  type ArtifactSnapshotSweeper,
+} from "./services/snapshot-sweeper.js";
 import {
   createArtifactPromptChoices,
   createArtifactPromptPair,
@@ -47,12 +61,10 @@ import {
 } from "./services/expiry-sweeper.js";
 import {
   createRelayTokenService,
-  type RelayTokenService,
-} from "./services/relay-token-service.js";
-import {
   createRenderTokenService,
+  type RelayTokenService,
   type RenderTokenService,
-} from "./services/render-token-service.js";
+} from "./services/grant-token-service.js";
 import {
   createShareAuthService,
   type ShareAuthService,
@@ -74,6 +86,7 @@ export interface ComposeArtifactLibraryForOwnerOpts {
   agentApi: AgentApiClient;
   prompts: ViewerPromptDelivery;
   validateChoice?: ArtifactLibraryDeps["validateChoice"];
+  agentState?: ArtifactLibraryDeps["agentState"];
 }
 
 export type ArtifactLibraryFor = (
@@ -103,19 +116,62 @@ export function composeArtifactLibraryForOwner(
       ensureReady: opts.ensureReady,
       agentApi: opts.agentApi,
       prompts: opts.prompts,
+      pageData: composePageData({
+        db: opts.db,
+        artifacts: opts.artifacts,
+        owner: opts.owner,
+      }),
+      scanPage: scanPageScripts,
+      ...(opts.agentState ? { agentState: opts.agentState } : {}),
       promptChoices: createArtifactPromptChoices(opts.db),
       ...(opts.validateChoice ? { validateChoice: opts.validateChoice } : {}),
     }),
   };
 }
 
+export function composePageData(opts: {
+  db: Db;
+  artifacts: ArtifactService;
+  owner: string;
+}): PageDataService {
+  return createPageDataService({
+    repo: createPageDataRepository(opts.db),
+    artifacts: opts.artifacts,
+    owner: opts.owner,
+  });
+}
+
+export function composePageDataReader(opts: {
+  db: Db;
+  artifacts: ArtifactService;
+}): PageDataReader {
+  return createPageDataReader({
+    repo: createPageDataRepository(opts.db),
+    artifacts: opts.artifacts,
+  });
+}
+
+export function composeArtifactSnapshotSweeper(opts: {
+  db: Db;
+  artifacts: ArtifactService;
+  batchSize: number;
+}): ArtifactSnapshotSweeper {
+  return createArtifactSnapshotSweeper({
+    repo: createPageDataRepository(opts.db),
+    artifacts: opts.artifacts,
+    batchSize: opts.batchSize,
+  });
+}
+
 export function composeShareViewer(opts: {
   db: Db;
   artifacts: ArtifactService;
+  agentResource: (agentId: string) => Promise<AgentResource | null>;
 }): ShareViewerService {
   return createShareViewerService({
     repo: createArtifactLibraryRepository(opts.db),
     artifacts: opts.artifacts,
+    agentResource: opts.agentResource,
   });
 }
 

@@ -1,25 +1,24 @@
 import { Command } from "commander";
 import { gatewayRestartImpact } from "api-server-api";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import {
   printServiceError,
   exitOnServiceError,
 } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { confirm, exitCancelled } from "../../shared/prompt.js";
+import { getEgressRule } from "../domain/errors.js";
 import { gatewayRestartNotice } from "../domain/restart-notice.js";
-import type { EgressService } from "../services/egress-service.js";
 
-export function buildRevokeCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createEgressService: (host: string) => EgressService;
-}): Command {
+export function buildRevokeCommand(deps: TrpcCommandDeps): Command {
   return new Command("revoke")
     .description(
       "Delete a network access rule. Idempotent — unknown IDs exit 0.",
@@ -42,24 +41,18 @@ export function buildRevokeCommand(deps: {
       ) => {
         const host = await resolveActiveHost(deps, opts.server);
 
-        const egress = deps.createEgressService(host);
-        const current = await egress.get(id);
-        if (!current.ok) {
-          const failure = current.error;
-          if (failure.kind === "rule-lookup-unsupported") {
-            if (!opts.yes) {
-              process.stderr.write(
-                "error: this server is too old to report whether revoking restarts the network gateway; re-run with --yes to revoke anyway\n",
-              );
-              process.exit(EXIT_INVALID_INPUT);
-            }
-          } else if (failure.kind !== "rule-not-found") {
-            printServiceError(failure, host);
-            process.exit(EXIT_RUNTIME_FAILURE);
-          }
+        const trpc = deps.buildTrpc(host);
+        const current = await getEgressRule(trpc, id);
+        if (!current.ok && current.error.kind !== "rule-not-found") {
+          printServiceError(current.error, host);
+          process.exit(EXIT_RUNTIME_FAILURE);
         }
         if (current.ok && !opts.yes) {
-          const siblings = await egress.listForAgent(current.value.agentId);
+          const siblings = await trpcCall(() =>
+            trpc.egressRules.listForAgent.query({
+              agentId: current.value.agentId,
+            }),
+          );
           if (!siblings.ok) {
             process.stderr.write(
               "error: could not read the sandbox's rules to tell whether revoking restarts the network gateway; re-run with --yes to revoke anyway\n",
@@ -82,7 +75,9 @@ export function buildRevokeCommand(deps: {
           }
         }
 
-        const result = await egress.revoke(id);
+        const result = await trpcCall(async () => {
+          await trpc.egressRules.revoke.mutate({ id });
+        });
         exitOnServiceError(result, host);
 
         if (opts.json) {

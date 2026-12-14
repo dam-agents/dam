@@ -18,6 +18,8 @@ export interface AssistantRow {
   state: AssistantState;
   used: boolean;
   resetAt: Date | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the person closed or finished the welcome since their last onboarding reset. */
+  welcomed: boolean;
   firstResult: {
     kind: FirstResultKind;
     ref: string | null;
@@ -50,8 +52,10 @@ export interface AssistantsRepository {
   ): Promise<boolean>;
   usageOf(agentId: string): Promise<AssistantUsage | null>;
   markUsed(agentId: string): Promise<void>;
-  /** UNIT_BOUNDARY_DESCRIPTION: starts the person's onboarding over: unused again, and every Session that began before now stops counting as a use. */
+  /** UNIT_BOUNDARY_DESCRIPTION: starts the person's onboarding over: unused again, the welcome unseen again, and every Session that began before now stops counting as a use. */
   resetUsed(owner: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: records that the person closed or finished the welcome. The first time stands, and a person with no record gets nothing written. */
+  markWelcomed(owner: string): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: the first result as the per-owner transaction sees it, and the writes that transaction makes. The read takes the row's own lock, so a reset and a report cannot interleave inside it. */
   firstResultIn(tx: DbTx, owner: string): Promise<AssistantRow | null>;
   /** UNIT_BOUNDARY_DESCRIPTION: records the person's first result if none is recorded yet, and answers whether this call is the one that wrote it. */
@@ -78,6 +82,7 @@ const COLUMNS = {
   firstResultAt: dambledoreProvisioned.firstResultAt,
   firstResultCompletedAt: dambledoreProvisioned.firstResultCompletedAt,
   epoch: dambledoreProvisioned.onboardingEpoch,
+  welcomedAt: dambledoreProvisioned.welcomedAt,
 };
 
 const isFirstResultKind = (value: string): value is FirstResultKind =>
@@ -94,6 +99,7 @@ type SelectedRow = {
   firstResultAt: Date | null;
   firstResultCompletedAt: Date | null;
   epoch: number;
+  welcomedAt: Date | null;
 };
 
 function toRow(row: SelectedRow): AssistantRow {
@@ -103,6 +109,7 @@ function toRow(row: SelectedRow): AssistantRow {
     state: row.state === "ready" ? "ready" : "creating",
     used: row.usedAt !== null,
     resetAt: row.resetAt,
+    welcomed: row.welcomedAt !== null,
     epoch: row.epoch,
     firstResult:
       row.firstResultKind !== null &&
@@ -164,6 +171,7 @@ export function createAssistantsRepository(db: Db): AssistantsRepository {
           agentId: toAgentId,
           state: "creating",
           usedAt: null,
+          welcomedAt: null,
           resetAt: sql`now()`,
         })
         .where(
@@ -205,8 +213,20 @@ export function createAssistantsRepository(db: Db): AssistantsRepository {
     async resetUsed(owner) {
       await db
         .update(dambledoreProvisioned)
-        .set({ usedAt: null, resetAt: sql`now()` })
+        .set({ usedAt: null, welcomedAt: null, resetAt: sql`now()` })
         .where(eq(dambledoreProvisioned.owner, owner));
+    },
+
+    async markWelcomed(owner) {
+      await db
+        .update(dambledoreProvisioned)
+        .set({ welcomedAt: sql`now()` })
+        .where(
+          and(
+            eq(dambledoreProvisioned.owner, owner),
+            isNull(dambledoreProvisioned.welcomedAt),
+          ),
+        );
     },
 
     async firstResultIn(tx, owner) {

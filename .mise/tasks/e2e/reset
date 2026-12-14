@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Wipe the e2e cluster's data without reinstalling it"
 #MISE env={ LIMA_INSTANCE = "platform-k3s-test", DAM_INSTALL = "default", E2E_LANE = "1" }
-#USAGE flag "--environment <name>" help="Wipe the lane's data in this agent's Environment of that name"
+#USAGE flag "--environment <name>" help="Wipe the lane's data in this agent's App of that name"
 # Drops and recreates the platform DB, deletes the anchors (and what they own:
 # StatefulSets, pods, PVCs), the VM runners and the store marker, and clears
 # stored Playwright auth; the cluster keeps running.
@@ -61,6 +61,6 @@ kubectl wait --for=condition=Available deployment/platform-apiserver --timeout=3
 # (terms acceptance lived in the platform DB we just dropped; a fresh browser
 # context with no cookie makes Keycloak prompt for credentials again).
 echo "Clearing stored Playwright auth..."
-rm -f packages/e2e/playwright/.auth/*.json
+rm -f packages/e2e/integration/.auth/*.json
 
 echo "e2e data reset complete."

@@ -7,32 +7,17 @@ import {
 } from "../../modules/schedules/forms/cron-form-schema.js";
 import { nextCronRuns } from "../../modules/schedules/lib/cron-conversion.js";
 import { scheduleLock } from "../../modules/schedules/lib/schedule-lock.js";
-import type { Schedule } from "../../types.js";
+import { schedule } from "./support/schedule.js";
 
-const cronSchedule: Schedule = {
-  id: "s",
+const cronSchedule = schedule({
   name: "Weekday digest",
-  agentId: "agent-1",
   type: "cron",
   cron: "30 7 * * 1-5",
   rrule: null,
   timezone: null,
-  quietHours: [],
   task: "Post the digest",
-  precheck: null,
-  enabled: true,
   sessionMode: "continuous",
-  createdBy: "user",
-  status: null,
-  at: null,
-  inSession: null,
-  harness: null,
-  model: null,
-  settings: null,
-  profile: null,
-  migrationNote: null,
-  sessionTitle: null,
-};
+});
 
 function cronIssues(cron: string): string[] {
   const result = cronFormSchema.safeParse({

@@ -68,7 +68,7 @@ function recoveryWorld(
       }
       const sessionId = resumeSessionId ?? `fresh-${String(++minted)}`;
       if (!resumeSessionId) sessionMetadata.set(sessionId, platformMeta ?? {});
-      return Promise.resolve({ sessionId, openedOn: null });
+      return Promise.resolve({ sessionId });
     },
   };
   return {
@@ -264,7 +264,7 @@ describe("interrupted-turn recovery", () => {
         sessionMetadata.set(sessionId, platformMeta ?? {});
         sessionMetadata.markUnstored(sessionId);
         booted.record(sessionId, prompt);
-        return Promise.resolve({ sessionId, openedOn: null });
+        return Promise.resolve({ sessionId });
       },
     };
 
@@ -377,7 +377,7 @@ describe("interrupted-turn recovery", () => {
             ),
           );
         fresh.push(task);
-        return Promise.resolve({ sessionId: "fresh-1", openedOn: null });
+        return Promise.resolve({ sessionId: "fresh-1" });
       },
     };
     const booted = createActiveTurnStore(backend);

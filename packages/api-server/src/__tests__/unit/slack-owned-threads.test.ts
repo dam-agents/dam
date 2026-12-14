@@ -1,24 +1,15 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect } from "vitest";
-import type { AgentsService } from "api-server-api";
 import type { ContentBlock } from "@agentclientprotocol/sdk";
-import {
-  createSlackWorker,
-  type SlackWorker,
-} from "../../modules/channels/infrastructure/slack.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
 import { createMemorySlackOwnedThreads } from "../../modules/channels/infrastructure/slack-owned-threads-repository.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import type {
-  AcpClient,
-  AcpSessionInfo,
-  SendPromptOpts,
-} from "../../core/acp-client.js";
+import { EventType } from "../../events.js";
+import type { AcpSessionInfo, SendPromptOpts } from "../../core/acp-client.js";
 import { configureLogger } from "../../core/logger.js";
 import type { SlackMessage } from "../../modules/channels/infrastructure/slack-gateway.js";
 import { agentContextBlock } from "../../modules/channels/infrastructure/agent-footer.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
+import {
+  SLACK_HARNESS_OWNER as OWNER,
+  slackWorkerHarness,
+} from "../helpers/slack-worker.js";
 
 /**
  * TEST_OVERVIEW: A Session owns the Slack threads it starts. A reply in such a
@@ -29,9 +20,9 @@ import { noArtifacts } from "../helpers/artifact-links.js";
  * whose Session is gone falls back to the road it would have taken unowned.
  */
 
-const OWNER = "kc|owner-1";
 const HOME = "C-HOME";
 const OTHER = "C-OTHER";
+const DM = "D-U0PERSON";
 const ASKER = "agent-asker";
 const PEER = "agent-peer";
 const WEB_SESSION = "web-1";
@@ -65,55 +56,17 @@ function harness(
     peer?: boolean;
     ambient?: boolean;
     connected?: () => boolean;
+    bound?: () => string[];
+    dmBlocked?: () => boolean;
+    ensureReady?: () => Promise<void>;
     sessions?: string[];
     onPrompt?: (prompt: Prompt) => Promise<void> | void;
   } = {},
 ) {
-  const gw = createFakeSlackGateway();
-  gw.setChannels([
-    { id: HOME, name: "home", botIsMember: true },
-    { id: OTHER, name: "other", botIsMember: true },
-  ]);
-  gw.setThreadedHistory([]);
   const ownedThreads = createMemorySlackOwnedThreads();
   const prompts: Prompt[] = [];
   const created: AcpSessionInfo[] = [];
   const sessions = new Set(opts.sessions ?? [WEB_SESSION]);
-
-  const makeAcp = (agent: string): AcpClient => ({
-    steer: async () => "unsupported" as const,
-    listSessions: async () => [
-      ...[...sessions].map((sessionId) => ({ sessionId })),
-      ...created,
-    ],
-    sendPrompt: async (prompt, sendOpts: SendPromptOpts) => {
-      const resumed =
-        "resumeSessionId" in sendOpts ? sendOpts.resumeSessionId : null;
-      if ("platformMeta" in sendOpts && sendOpts.platformMeta)
-        created.push({
-          sessionId: `slack-${created.length + 1}`,
-          platform: sendOpts.platformMeta,
-        });
-      const record = {
-        agent,
-        text: textOf(prompt),
-        resumed,
-        surface: sendOpts.surface,
-      };
-      prompts.push(record);
-      await opts.onPrompt?.(record);
-      return "answer";
-    },
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  });
-
-  const names: Record<string, string> = { [ASKER]: "Asker", [PEER]: "Peer" };
-  const agents = {
-    ensureReady: async () => {},
-    get: async (id: string) => (names[id] ? { id, name: names[id] } : null),
-  } as unknown as AgentsService;
-
   const bindings = [
     {
       instanceName: ASKER,
@@ -126,45 +79,63 @@ function harness(
       : []),
   ];
 
-  const worker: SlackWorker = createSlackWorker({
-    makeAcpClient: makeAcp,
-    createGateway: () => gw,
-    agents: () => agents,
-    identityLinks: { resolve: async () => null } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () => bindings,
-      resolveSlackChannelsByInstance: async () =>
-        (opts.connected?.() ?? true)
-          ? [
-              { id: HOME, teamId: "" },
-              { id: OTHER, teamId: "" },
-            ]
-          : [],
-    } as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
-    },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: () => {},
+  const { gw, events, worker } = slackWorkerHarness({
+    channels: [
+      { id: HOME, name: "home", botIsMember: true },
+      { id: OTHER, name: "other", botIsMember: true },
+    ],
+    agentNames: { [ASKER]: "Asker", [PEER]: "Peer" },
+    linkedSlackUsers: ["U0PERSON"],
+    ensureReady: opts.ensureReady,
     ownedThreads,
+    ...(opts.dmBlocked
+      ? {
+          dmBridges: {
+            blocks: async () => opts.dmBlocked!(),
+            releaseInChat: async () => "none" as const,
+            closedFor: async () => [],
+            pendingInChat: async () => [],
+          },
+        }
+      : {}),
+    makeAcp: (base, agent) => ({
+      ...base,
+      listSessions: async () => [
+        ...[...sessions].map((sessionId) => ({ sessionId })),
+        ...created,
+      ],
+      sendPrompt: async (prompt, sendOpts: SendPromptOpts) => {
+        const resumed =
+          "resumeSessionId" in sendOpts ? sendOpts.resumeSessionId : null;
+        if ("platformMeta" in sendOpts && sendOpts.platformMeta)
+          created.push({
+            sessionId: `slack-${created.length + 1}`,
+            platform: sendOpts.platformMeta,
+          });
+        const record = {
+          agent,
+          text: textOf(prompt),
+          resumed,
+          surface: sendOpts.surface,
+        };
+        prompts.push(record);
+        await opts.onPrompt?.(record);
+        return "answer";
+      },
+    }),
+    deps: {
+      channelRegistry: {
+        resolveSlackBindings: async (slackChannelId: string) =>
+          slackChannelId === DM ? [] : bindings,
+        resolveSlackChannelsByInstance: async () =>
+          (
+            opts.bound?.() ??
+            ((opts.connected?.() ?? true) ? [HOME, OTHER] : [])
+          ).map((id) => ({ id, teamId: "" })),
+      } as never,
+    },
   });
+  gw.setThreadedHistory([]);
 
   const history: SlackMessage[] = [];
 
@@ -175,17 +146,19 @@ function harness(
     created,
     sessions,
     ownedThreads,
+    events,
     async start() {
       await worker.start(ASKER);
     },
     async startThread(
       text = "Which region do we deploy to?",
       sessionId = WEB_SESSION,
+      channel = OTHER,
     ) {
       await worker.start(ASKER);
       const started = await worker.startThread(ASKER, {
         sessionId,
-        conversationId: OTHER,
+        conversationId: channel,
         text,
       });
       if ("error" in started) throw new Error(started.error);
@@ -225,6 +198,30 @@ function harness(
         text,
         channelType: "channel",
         ...(sender ? { sender } : {}),
+      });
+    },
+    async ownThread(channel: string, threadTs: string) {
+      await worker.start(ASKER);
+      await ownedThreads.own({
+        channelId: channel,
+        threadTs,
+        teamId: "",
+        agentId: ASKER,
+        sessionId: WEB_SESSION,
+        firstLine: "Deploying now.",
+      });
+      return { conversationId: channel, threadTs };
+    },
+    async replyInDirectThread(threadTs: string, ts: string, text: string) {
+      history.push({ ts, text, threadTs, user: "U-PERSON" });
+      gw.setThreadedHistory([...history]);
+      await gw.fireDirectMessage({
+        user: "U-PERSON",
+        channel: DM,
+        ts,
+        threadTs,
+        text,
+        channelType: "direct_message",
       });
     },
     async mentionInThread(threadTs: string, ts: string, text: string) {
@@ -272,6 +269,11 @@ describe("a reply under a thread a session started", () => {
     expect(turn!.text).toContain(
       "it is not a message from the person you work with in this session",
     );
+    /* TEST_SCENARIO: AC-50 — a session started outside Slack is told the web
+     * app's pages here too, so a reply in a thread can still send the person to
+     * the page where a request is done. */
+    expect(turn!.text).toContain("http://ui/settings/connections");
+    expect(turn!.text).toContain("http://ui/settings/api-keys");
     expect(h.created).toEqual([]);
   });
 
@@ -591,6 +593,46 @@ describe("a reply under a thread a session started", () => {
     expect(h.prompts).toEqual([]);
   });
 
+  // TEST_SCENARIO: the Agent still holds another channel, but the channel the thread is in was unbound, so a reply there reaches nothing.
+  it("drops an owned thread's reply once its own channel is unbound", async () => {
+    let bound = [HOME, OTHER];
+    const h = harness({ bound: () => bound });
+    const started = await h.startThread();
+    bound = [HOME];
+
+    await h.replyInThread(
+      started.threadTs,
+      after(started.threadTs, 18),
+      "still there?",
+    );
+
+    for (let i = 0; i < 40; i++) await tick();
+    expect(h.prompts).toEqual([]);
+    expect(
+      h.events.filter((e) => e.type === EventType.ChannelTurnRelayed),
+    ).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the channel is unbound while the reply waits its turn, so the last check before the prompt drops it rather than reaching the Agent.
+  it("drops an owned thread's reply unbound before its turn runs", async () => {
+    let armed = false;
+    let answers = 0;
+    const h = harness({
+      bound: () => (armed && answers++ > 0 ? [HOME] : [HOME, OTHER]),
+    });
+    const started = await h.startThread();
+    armed = true;
+
+    await h.replyInThread(
+      started.threadTs,
+      after(started.threadTs, 19),
+      "one more thing",
+    );
+
+    for (let i = 0; i < 40; i++) await tick();
+    expect(h.prompts).toEqual([]);
+  });
+
   // TEST_SCENARIO: an ambient binding does not read an owned thread a second time through the read-along road.
   it("keeps an ambient binding from reading an owned thread twice", async () => {
     const h = harness({ ambient: true });
@@ -606,6 +648,92 @@ describe("a reply under a thread a session started", () => {
     for (let i = 0; i < 20; i++) await tick();
     expect(h.prompts).toHaveLength(1);
     expect(h.prompts[0]!.resumed).toBe(WEB_SESSION);
+  });
+
+  /**
+   * TEST_SCENARIO: a thread can be started in a direct message that was never
+   * bound, so the DM has no row among the Agent's channels. A reply there is
+   * still the owning Session's, as long as the DM Bridge has not closed the
+   * conversation.
+   */
+  it("takes a reply in an owned direct message that has no binding", async () => {
+    const h = harness({ dmBlocked: () => false });
+    const started = await h.ownThread(DM, "4000.000000");
+
+    await h.replyInDirectThread(
+      started.threadTs,
+      after(started.threadTs, 17),
+      "thank you",
+    );
+
+    expect(await settled(() => h.prompts.length === 1)).toBe(true);
+    const [turn] = h.prompts;
+    expect(turn).toMatchObject({ agent: ASKER, resumed: WEB_SESSION });
+    expect(turn!.text).toContain("thank you");
+    expect(turn!.text).toContain(`chatId="${DM}"`);
+  });
+
+  /**
+   * TEST_SCENARIO: a reply in an owned direct message waits while the Agent
+   * wakes, and the thread is forgotten meanwhile by the owner's disconnect.
+   * The batch's last check finds the thread gone, so the waiting text never
+   * reaches the Session.
+   */
+  it("drops a waiting reply whose direct-message thread was forgotten", async () => {
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const h = harness({
+      dmBlocked: () => false,
+      ensureReady: () => gate,
+    });
+    const started = await h.ownThread(DM, "4200.000000");
+    await h.replyInDirectThread(
+      started.threadTs,
+      after(started.threadTs, 19),
+      "still there?",
+    );
+    for (let i = 0; i < 20; i++) await tick();
+    await h.ownedThreads.forgetChat(ASKER, DM, "");
+    open();
+
+    for (let i = 0; i < 40; i++) await tick();
+    expect(h.prompts).toEqual([]);
+  });
+
+  /**
+   * TEST_SCENARIO: the thread moves to another Session while a reply waits in
+   * this one's queue, so this Session delivers nothing. The reply still counts
+   * as unread for the Session that now owns the thread.
+   */
+  it("leaves the reply unread for the session that takes the thread", async () => {
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const h = harness({ dmBlocked: () => false, ensureReady: () => gate });
+    const started = await h.ownThread(DM, "4300.000000");
+    await h.replyInDirectThread(
+      started.threadTs,
+      after(started.threadTs, 20),
+      "still there?",
+    );
+    for (let i = 0; i < 20; i++) await tick();
+    await h.ownedThreads.own({
+      channelId: DM,
+      threadTs: started.threadTs,
+      teamId: "",
+      agentId: ASKER,
+      sessionId: "slack-2",
+      firstLine: "Elsewhere.",
+    });
+    open();
+
+    for (let i = 0; i < 40; i++) await tick();
+    expect(h.prompts).toEqual([]);
+    const owned = await h.ownedThreads.find(DM, started.threadTs);
+    expect(owned?.deliveredUpTo).toBe(started.threadTs);
   });
 
   // TEST_SCENARIO: read_thread reads a thread the session owns, though no history ever offered it.

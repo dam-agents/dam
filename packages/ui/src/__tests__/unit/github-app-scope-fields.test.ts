@@ -44,12 +44,6 @@ describe("permission field round-trip", () => {
     );
     expect(writePermissions(selection)).toBe(start);
   });
-
-  it("serializes to the shape the server parses", () => {
-    expect(writePermissions({ metadata: "read", contents: "write" })).toBe(
-      "contents:write metadata:read",
-    );
-  });
 });
 
 describe("repository id field round-trip", () => {

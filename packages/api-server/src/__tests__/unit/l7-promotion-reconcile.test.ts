@@ -14,7 +14,7 @@ type ScanRule = ReturnType<typeof rule>;
 
 function harness(opts: {
   rules: ScanRule[];
-  agents: Array<{ agentId: string; current: string[]; environmentOf?: string }>;
+  agents: Array<{ agentId: string; current: string[] }>;
 }) {
   const sets: Array<{ agentId: string; hosts: readonly string[] }> = [];
   return {
@@ -119,17 +119,50 @@ describe("reconcileL7Promotions", () => {
     expect(sets).toEqual([]);
   });
 
-  // TEST_SCENARIO: an Environment has no rules of its own; its gateway inspects the hosts its Owning Agent's path-scoped rules promote, so those rules apply to it too.
-  it("projects the Owning Agent's promoted hosts onto its Environments", async () => {
+  // TEST_SCENARIO: an Environment is decided by its own rules alone, so its gateway inspects the hosts its own path-scoped rules promote, and a host only its parent's rules promote is taken off it.
+  it("projects an Environment's own promoted hosts, never its parent's", async () => {
     const h = harness({
-      rules: [rule("owning", "api.example.com")],
+      rules: [
+        rule("parent", "api.example.com"),
+        rule("env", "own.example.com"),
+      ],
       agents: [
-        { agentId: "owning", current: ["api.example.com"] },
-        { agentId: "env", current: [], environmentOf: "owning" },
+        { agentId: "parent", current: ["api.example.com"] },
+        { agentId: "env", current: ["api.example.com"] },
       ],
     });
 
     await h.run();
-    expect(h.sets).toEqual([{ agentId: "env", hosts: ["api.example.com"] }]);
+    expect(h.sets).toEqual([{ agentId: "env", hosts: ["own.example.com"] }]);
+  });
+  // TEST_SCENARIO: every Agent holds the platform's rule for the Environments domain, on the Environments port. Its gateway serves that domain through the Agent Key chain on any port, so the rule promotes nothing, and a gateway that still inspects the domain is taken off it once. A port rule of the Agent's own still promotes its host.
+  it("never promotes the platform's Environments rule, whatever its port", async () => {
+    const platform = {
+      agentId: "a",
+      host: "*.env.localhost",
+      port: 4444,
+      method: "*",
+      pathPattern: "*",
+      source: "platform:environments",
+    };
+    const own = {
+      ...platform,
+      agentId: "b",
+      host: "api.example.com",
+      source: "manual",
+    };
+    const h = harness({
+      rules: [platform, own],
+      agents: [
+        { agentId: "a", current: ["*.env.localhost"] },
+        { agentId: "b", current: [] },
+      ],
+    });
+    const res = await h.run();
+    expect(h.sets).toEqual([
+      { agentId: "a", hosts: [] },
+      { agentId: "b", hosts: ["api.example.com"] },
+    ]);
+    expect(res.drifted).toBe(2);
   });
 });

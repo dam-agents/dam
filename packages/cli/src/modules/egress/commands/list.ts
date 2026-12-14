@@ -2,20 +2,21 @@ import { Command } from "commander";
 import { formatEgressRuleSource } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
-import type { EgressService } from "../services/egress-service.js";
 
-export function buildListCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createEgressService: (host: string) => EgressService;
-}): Command {
+export function buildListCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("list")
     .description("List network access rules for an Agent")
     .argument("<agent>", "Agent Ref — name or 'agent-…' ID")
@@ -37,9 +38,11 @@ export function buildListCommand(deps: {
         host,
       );
 
-      const result = await deps
-        .createEgressService(host)
-        .listForAgent(agent.id);
+      const result = await trpcCall(() =>
+        deps
+          .buildTrpc(host)
+          .egressRules.listForAgent.query({ agentId: agent.id }),
+      );
       exitOnServiceError(result, host);
 
       if (opts.json) {

@@ -35,7 +35,10 @@ import { formatTimestamp, timeAgo } from "@/lib/format-time";
 import { cn } from "@/lib/utils";
 
 import { useAgent } from "../../agents/api/queries.js";
-import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
+import {
+  AgentAvatar,
+  avatarMood,
+} from "../../agents/components/avatar/agent-avatar.js";
 import { onboardingBadge } from "../../agents/utils/agent-kind.js";
 import { SessionRepositoryBadges } from "../../changes/components/session-repository-badges.js";
 import { badgeRepositories } from "../../changes/lib/pull-request-links.js";
@@ -63,7 +66,7 @@ const NO_WORK: readonly BackgroundWorkItemView[] = Object.freeze([]);
 
 interface Props {
   session: SessionView;
-  agent?: { name: string; avatar: string | null };
+  agent?: { name: string; avatar: string | null; disabled?: boolean };
   active: boolean;
   working: boolean;
   needsApproval: boolean;
@@ -265,6 +268,7 @@ export function SessionRow({
                     name={listedAgent.name}
                     avatar={listedAgent.avatar}
                     size={12}
+                    mood={avatarMood(undefined, listedAgent)}
                     className="mr-1 inline-block align-[-2px]"
                   />
                   {listedAgent.name}
@@ -443,14 +447,7 @@ function SessionIndicators({
           <Pen size={16} />
         </span>
       ) : unread ? (
-        <IndicatorBox>
-          <span
-            data-testid="session-unread-dot"
-            role="img"
-            aria-label="Unread"
-            className="size-2 rounded-full bg-accent"
-          />
-        </IndicatorBox>
+        <span className="sr-only">(unread)</span>
       ) : null}
       {messenger && !working && (
         <ConnectionIcon

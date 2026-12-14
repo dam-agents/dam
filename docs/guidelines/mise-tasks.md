@@ -16,7 +16,7 @@ Its tasks are addressed by path:
 | Same task in every package            | `//...:<task>`                           | `mise run '//...:test'`                      |
 | Repo-level task                       | bare name, or `//:<task>` from a package | `mise run check`, `mise run cluster:install` |
 
-Repo-level tasks (aggregators and their `check:*` leaves, `release:*`, `cluster:*`, `e2e*`, `skills:*`) live in [`.mise/config.toml`](../../.mise/config.toml) when they are one-liners, under [`.mise/tasks/`](../../.mise/tasks/) when they have a script body (the `cluster:*` operations included).
+Repo-level tasks (aggregators and their `check:*` leaves, `release:*`, `cluster:*`, `e2e*`, `secrets:*`, `skills:*`) live in [`.mise/config.toml`](../../.mise/config.toml) when they are one-liners, under [`.mise/tasks/`](../../.mise/tasks/) when they have a script body (the `cluster:*` operations included).
 Documentation checks are their own config root, `//docs:*`.
 The aggregators fan out: `check` = the root's own `check:*` leaves + `//...:check` (`//...` covers every package root but never the root itself), and `fix` runs `fix:comment-types` and `fix:markdown` first (the first rewrites sources the formatters then format, the second skill files the manifest then hashes), then `fix:skill-manifest`, `fix:skills-lock`, `//docs:fix` and `//packages/...:fix`, each named, so a new root `fix:*` leaf or config root outside `packages/` joins that list (a `run` step, unlike `depends`, would reach the root `fix` itself through `//...`).
 `mise run e2e` is an alias of the file task `e2e:run`, since a file and a directory cannot share the name `e2e`.
@@ -31,7 +31,7 @@ Arguments pass through verbatim after the first `--` (`mise run image:resolve --
 A task that takes flags or positionals declares them in `#USAGE` lines instead of parsing `"$@"` by hand (`#USAGE flag "--force"`, `#USAGE arg "<tar>..." var=#true`); mise parses them and hands the script `$usage_<name>` variables, and a repeatable one arrives shell-quoted for `eval "xs=($usage_x)"`.
 A hidden helper that other scripts call by path rather than through a nested `mise run` (about 0.4 s each) uses the `#!/usr/bin/env -S usage bash` shebang, so its `#USAGE` lines parse without mise (`image:pack`, `image:pull`, `image:name-layout`).
 Sandbox fields are not accepted in file headers; a script that must be sandboxed gets a TOML task with `file = ...` instead.
-Scripts that are not tasks live outside `.mise/tasks/`: [`.mise/lib/cluster.sh`](../../.mise/lib/cluster.sh), which every `cluster:*` and `e2e:*` task sources to resolve the cluster it acts on (`LIMA_INSTANCE`, `IS_SANDBOX`, or with `--environment <name>` one of the agent's Environments through [`.mise/lib/cluster-environment.sh`](../../.mise/lib/cluster-environment.sh)) and the install on it (`--name`, `DAM_INSTALL`, or the worktree's branch); the `e2e:*` tasks pin `LIMA_INSTANCE=platform-k3s-test` and the default install in their `env`, and go into an Environment only when one of them is given `--environment` ([the `cluster-ops` skill's Where and which](../../.agents/skills/cluster-ops/SKILL.md#where-and-which) has the tables).
+Scripts that are not tasks live outside `.mise/tasks/`: [`.mise/lib/cluster.sh`](../../.mise/lib/cluster.sh), which every `cluster:*` and `e2e:*` task sources to resolve the cluster it acts on (`LIMA_INSTANCE`, `IS_SANDBOX`, or with `--environment <name>` one of the agent's Apps through [`.mise/lib/cluster-environment.sh`](../../.mise/lib/cluster-environment.sh)) and the install on it (`--name`, `DAM_INSTALL`, or the worktree's branch); the `e2e:*` tasks pin `LIMA_INSTANCE=platform-k3s-test` and the default install in their `env`, and go into an App only when one of them is given `--environment` ([the `cluster-ops` skill's Where and which](../../.agents/skills/cluster-ops/SKILL.md#where-and-which) has the tables).
 [`.mise/lib/lima-build.sh`](../../.mise/lib/lima-build.sh) is sourced by the image tasks that need a Linux host of the image's arch (the agents' and the VM runner's): off Linux they build in the dev cluster's Lima VM.
 
 ## Naming and descriptions
@@ -49,7 +49,7 @@ Scripts that are not tasks live outside `.mise/tasks/`: [`.mise/lib/cluster.sh`]
 pnpm itself is a mise tool (`pnpm = "…"` in `.mise/config.toml`, the single pin), so `package.json` carries no `packageManager` field and a `corepack enable` shim on the machine must be removed (`corepack disable`) or it shadows the pinned version.
 
 Project dependencies are not tasks.
-Each config root declares `[deps]` providers: built-in ones (`pnpm` at the root, `go` in the controller, `uv` in the Python driver SDK) and custom ones for anything that only prepares the ground for tasks (chart dependencies in `helm/`, the keycloakify `kc.gen.tsx` codegen); with `auto = true` they run before any `mise run` or `mise x` when their inputs changed or their outputs are missing, across every config root.
+Each config root declares `[deps]` providers: built-in ones (`pnpm` at the root, `go` in the controller) and custom ones for anything that only prepares the ground for tasks (chart dependencies in `helm/`, the keycloakify `kc.gen.tsx` codegen); with `auto = true` they run before any `mise run` or `mise x` when their inputs changed or their outputs are missing, across every config root.
 Nothing needs to call them explicitly before a `mise run`; `mise deps --monorepo` installs them all without running a task (a provider whose script CI also needs runs it by path, like the chart's [`helm/.mise/deps`](../../helm/.mise/deps): `mise deps`, `mise run` and `mise x` all install every tool of the toolset first, which costs a job that needs one tool a minute and more), and `mise run --no-deps <task>` skips them.
 `mise deps --monorepo` installs every provider, so something only a few tasks need and expensive to fetch (Playwright's Chromium) stays a task those tasks depend on.
 No task depends on an install step, which is also what keeps cached tasks cacheable (a dependency without a cache key would make its dependents uncacheable).
@@ -61,17 +61,19 @@ A TypeScript package takes its whole standard set (`check`, `fix`, and the `chec
 
 ```toml
 [task_config]
-includes = ["{{vars.repo_root}}/.mise/ts-package.toml", ".mise/tasks"]
+includes = ["../../.mise/ts-package.toml", ".mise/tasks"]
 
 [tasks.test]
 extends = "ts:test"
 ```
 
 `includes` replaces the default task sources, so it names the package's own `.mise/tasks` too.
+Its paths are relative to the package, and name no var and no root config's env: `mise prune` loads a package's config without the root config, so `{{env.PLATFORM_REPO_ROOT}}` is undefined there and mise warns.
 A task the package's config defines replaces the included one of the same name, so an override still `extends` its template.
 
 Local fields override the template's `run`, `depends`, and `sources` wholesale; `env` and `tools` merge.
-Templates render in the extending package, so `{{config_root}}` is that package and `{{vars.repo_root}}` is the repo root.
+Templates render in the extending package, so `{{config_root}}` is that package and `{{env.PLATFORM_REPO_ROOT}}` is the repo root.
+A path never goes in `[vars]`: every var enters every task's cache key, so a var naming the checkout keys two copies of one commit apart.
 Add a template when a third package needs the same task; override a field instead of copying the template when one package differs.
 
 Templates: `ts:check:{tsc,lint,format}`, `ts:fix:{lint,format}`, `ts:test`.
@@ -96,7 +98,7 @@ Rules that keep hits honest:
 
 Inspect with `mise run --task-cache-explain <task>`; bypass with `mise run --task-cache off <task>`.
 Flags go before the task name.
-CI restores the artifact directory between runs, and a main push saves only the artifacts that run read or wrote, since nothing else ever evicts one; there is no remote cache yet (`task.cache.remote_url` is the upgrade path).
+CI restores the artifact directory between runs: a main push saves only the artifacts that run read or wrote, since nothing else ever evicts one, and a pull request saves the same pruned set under a key its next push restores first; there is no remote cache yet (`task.cache.remote_url` is the upgrade path).
 
 ## Sandboxing
 

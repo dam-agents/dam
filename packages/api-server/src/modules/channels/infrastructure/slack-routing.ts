@@ -101,6 +101,24 @@ export function matchRosterName(
   return { matches, name: wanted };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the name a mention opens with when it is one of
+ * `names`, the longest when several fit. The worker asks it with the names of
+ * the post-only Agents of a conversation: such an Agent is not in the roster,
+ * so a mention that names it would otherwise go to the default Agent with
+ * nobody told why. */
+export function openingName(text: string, names: string[]): string | null {
+  const body = normalize(stripLeadingMentions(text));
+  return names
+    .filter((name) => startsWithName(body, normalize(name)))
+    .reduce<string | null>(
+      (longest, name) =>
+        longest === null || normalize(name).length > normalize(longest).length
+          ? name
+          : longest,
+      null,
+    );
+}
+
 export function routeMention(
   text: string,
   roster: RosterEntry[],

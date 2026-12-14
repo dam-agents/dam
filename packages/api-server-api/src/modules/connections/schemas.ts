@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { RESERVED_MCP_SERVER_NAMES, resourceNameSchema } from "../shared.js";
-import { grantToolAccess, toolMode } from "./types.js";
+import { grantScope, grantToolAccess, toolMode } from "./types.js";
 
 const GATEWAY_HOST =
   /^(?:\*\.)?[a-zA-Z0-9](?:[-a-zA-Z0-9]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[-a-zA-Z0-9]{0,61}[a-zA-Z0-9])?)*$/;
@@ -15,14 +15,27 @@ export const connectionHostSchema = z
   .refine((raw) => {
     const trimmed = raw.trim();
     try {
-      return isGatewayHostname(
-        new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`)
-          .hostname,
+      const url = new URL(
+        trimmed.includes("://") ? trimmed : `https://${trimmed}`,
+      );
+      return (
+        url.username === "" &&
+        url.password === "" &&
+        isGatewayHostname(url.hostname)
       );
     } catch {
       return false;
     }
-  }, "host must be a DNS hostname or a *.wildcard such as *.example.com, optionally with https:// and a port");
+  }, "host must be a DNS hostname or a *.wildcard such as *.example.com, optionally with https:// and a port, and no embedded credentials");
+
+const hasUrlCredentials = (raw: string): boolean => {
+  try {
+    const url = new URL(raw);
+    return url.username !== "" || url.password !== "";
+  } catch {
+    return false;
+  }
+};
 
 const connectionUrlSchema = z
   .string()
@@ -30,6 +43,10 @@ const connectionUrlSchema = z
   .refine(
     (url) => URL.canParse(url) && isGatewayHostname(new URL(url).hostname),
     "URL host must be a DNS hostname",
+  )
+  .refine(
+    (url) => !hasUrlCredentials(url),
+    "URL must not contain embedded credentials",
   );
 
 export const connectionHeaderNameSchema = z
@@ -80,6 +97,10 @@ export const connectionUpdateInputSchema = z.union([
 ]);
 export type ConnectionUpdateInput = z.infer<typeof connectionUpdateInputSchema>;
 
+export const connectionFinishOAuthInputSchema = z.object({
+  ticket: z.string().min(1),
+});
+
 export const connectionStartOAuthInputSchema = z.object({
   connectionId: z.string().min(1),
   returnTo: z
@@ -93,7 +114,13 @@ export const connectionStartOAuthInputSchema = z.object({
 });
 
 export const connectionDiscoverMcpInputSchema = z.object({
-  url: z.string().url(),
+  url: z
+    .string()
+    .url()
+    .refine(
+      (url) => !hasUrlCredentials(url),
+      "URL must not contain embedded credentials",
+    ),
 });
 
 export const connectionProbeClusterCaInputSchema = z.object({
@@ -181,7 +208,14 @@ const clientCredentialsCreateInput = z.object({
   ...commonFields,
   authKind: z.literal("client-credentials"),
   host: connectionHostSchema.optional(),
-  issuerUrl: z.string().url().optional(),
+  issuerUrl: z
+    .string()
+    .url()
+    .refine(
+      (url) => !hasUrlCredentials(url),
+      "URL must not contain embedded credentials",
+    )
+    .optional(),
   clientId: z.string().min(1).optional(),
   clientSecret: z.string().min(1).optional(),
   scopes: z.string().optional(),
@@ -219,34 +253,31 @@ export const connectionProbeGitHubAppForConnectionInputSchema = z.object({
   connectionId: z.string().min(1),
 });
 
-export const connectionUpdateGitHubAppScopeInputSchema = z.object({
-  id: z.string().min(1),
-  repositories: z.string().optional(),
-  repositoryIds: z.string().optional(),
-  permissions: z.string().optional(),
-  fullAccess: z.boolean().optional(),
-});
-
-export const connectionCreateFromParentInputSchema = z.object({
-  parentId: z.string().min(1),
-  name: connectionNameSchema,
-  fullAccess: z.boolean().optional(),
-  targetId: z.number().int().positive().optional(),
-  repositories: z.string().optional(),
-  repositoryIds: z.string().optional(),
-  permissions: z.string().optional(),
-});
-
 export const connectionProbeGitHubUserTokenInputSchema = z.object({
   connectionId: z.string().min(1),
 });
 
-export const connectionUpdateGitHubUserTokenScopeInputSchema = z.object({
-  id: z.string().min(1),
-  targetId: z.number().int().positive().optional(),
-  repositoryIds: z.string().optional(),
-  permissions: z.string().optional(),
-  fullAccess: z.boolean().optional(),
+export const connectionSetGrantScopeInputSchema = z.object({
+  agentId: z.string().min(1),
+  connectionId: z.string().min(1),
+  scope: grantScope.nullable(),
+});
+
+/* UNIT_BOUNDARY_DESCRIPTION: a Slack channel id, which is what a channel limit stores and what Slack names a conversation by. */
+export const SLACK_CHANNEL_ID_RE = /^[CG][A-Z0-9]{2,30}$/;
+
+export const connectionSetGrantChannelsInputSchema = z.strictObject({
+  agentId: z.string().min(1),
+  connectionId: z.string().min(1),
+  channels: z
+    .array(z.string().regex(SLACK_CHANNEL_ID_RE))
+    .min(1)
+    .max(100)
+    .nullable(),
+});
+
+export const connectionListSlackChannelsInputSchema = z.object({
+  connectionId: z.string().min(1),
 });
 
 export const connectionSetToolModeInputSchema = z.object({

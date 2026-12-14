@@ -8,12 +8,12 @@ import { TextSkeleton } from "@/components/ui/text-skeleton";
 import { useNow } from "@/hooks/use-now";
 import { cn } from "@/lib/utils";
 
+import { useStore } from "../../../store.js";
 import {
   useAnyCoveredSpend,
   useSpendBreakdown,
   useSpendMetering,
 } from "../api/queries.js";
-import { useShowPlanUse } from "../hooks/use-spend-preferences.js";
 import {
   API_SPEND_TITLE,
   apiSpendHelp,
@@ -56,7 +56,7 @@ export function SpendWidget() {
   const range = rangeOf(period, today);
   const { data: metering } = useSpendMetering();
   const query = useSpendBreakdown(range);
-  const showPlanUse = useShowPlanUse();
+  const showPlanUse = useStore((s) => s.showPlanUse);
   const covered = useAnyCoveredSpend(rangeOfPeriods(HOME_PERIODS, today));
   const data = query.data;
   const totals = unitTotals(data?.totals ?? []);

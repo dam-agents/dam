@@ -1,5 +1,7 @@
 import { Command } from "commander";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { printServiceError } from "../../shared/trpc/print.js";
+import { mapWakeError } from "../domain/errors.js";
 import {
   EXIT_AGENT_NOT_REACHABLE,
   EXIT_INVALID_INPUT,
@@ -47,18 +49,22 @@ export function buildUninstallCommand(deps: SkillCommandDeps): Command {
         }
         const name = opts.name;
 
-        const { host, agentId, svc, source } = await resolveSkillTarget(
+        const { host, agentId, trpc, source } = await resolveSkillTarget(
           deps,
           ref,
           opts.source,
           opts.server,
         );
 
-        const uninstallRes = await svc.uninstall({
-          agentId,
-          source: source.gitUrl,
-          name,
-        });
+        const uninstallRes = await trpcCall(
+          () =>
+            trpc.skills.uninstall.mutate({
+              agentId,
+              source: source.gitUrl,
+              name,
+            }),
+          mapWakeError,
+        );
         if (!uninstallRes.ok) {
           if (uninstallRes.error.kind === "agent-not-reachable") {
             process.stderr.write(`error: ${uninstallRes.error.reason}\n`);

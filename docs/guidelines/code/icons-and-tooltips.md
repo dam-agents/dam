@@ -16,6 +16,7 @@ Icons come from `@carbon/icons-react`.
 | Close a modal, panel, tab or search                         | `Close`                                        |
 | Composer's + menu (attach, skills, schedules, connections)  | `Add`                                          |
 | New session, discuss with agent                             | `AddComment`                                   |
+| New session on a group header of the left nav tree          | `Add`                                          |
 | Generic add or new                                          | `Add`                                          |
 | Create agent                                                | `Add`                                          |
 | Create agent from a starter kit                             | `DataEnrichmentAdd`                            |
@@ -23,7 +24,7 @@ Icons come from `@carbon/icons-react`.
 | Channels destination                                        | `LogoSlack`                                    |
 | Skills destination                                          | `ToolsAlt`                                     |
 | Schedules destination                                       | `EventSchedule`                                |
-| External link, open in new tab                              | `Launch` (only for a link that leaves the app) |
+| Open in new tab, in the app or outside it                   | `Launch` (any new-tab link, in the app or not) |
 | Back                                                        | `ArrowLeft`                                    |
 | Restart agent                                               | `Restart`                                      |
 | Retry, update, reload                                       | `Renew`                                        |
@@ -39,7 +40,7 @@ Icons come from `@carbon/icons-react`.
 | How-to explainer popover                                    | `Help`                                         |
 
 `TextCreation` and `NewTab` are not used.
-A button that opens something inside the app carries no `Launch` icon.
+A button that opens something inside the app in the same tab carries no `Launch` icon.
 
 ## Tooltips
 

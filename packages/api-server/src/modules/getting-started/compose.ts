@@ -6,13 +6,16 @@ import type { Db, DbTx } from "db";
 import type { Unlock } from "./domain/unlocks.js";
 import { createGettingStartedRepository } from "./infrastructure/getting-started-repository.js";
 import { startUnlockAvatarsSaga } from "./sagas/unlock-avatars.js";
-import { createEnrollment, type OwnedAgentIds } from "./services/enrollment.js";
 import {
   recordProvisionedAgent,
   recordTaskSeenIn,
   resetChecklistIn,
 } from "./services/first-agent.js";
-import { createGettingStartedService } from "./services/getting-started-service.js";
+import {
+  createGettingStartedService,
+  createReadOrEnroll,
+  type OwnedAgentIds,
+} from "./services/getting-started-service.js";
 import { createUnlockRecorder } from "./services/unlock-recorder.js";
 
 export interface GettingStartedModule {
@@ -41,20 +44,22 @@ export function composeGettingStartedModule(deps: {
   ownedAgentIds: OwnedAgentIds;
 }): GettingStartedModule {
   const repo = createGettingStartedRepository(deps.db);
-  const enrollment = createEnrollment({
+  const readOrEnroll = createReadOrEnroll({
     repo,
     ownedAgentIds: deps.ownedAgentIds,
   });
   const recorder = createUnlockRecorder({
     repo,
-    enrollment,
+    readOrEnroll,
     random: Math.random,
   });
   let sub: Subscription | null = null;
   return {
     forOwner: (owner) =>
-      createGettingStartedService({ repo, enrollment, owner }),
-    ensureEnrolled: (owner) => enrollment.ensure(owner),
+      createGettingStartedService({ repo, readOrEnroll, owner }),
+    ensureEnrolled: async (owner) => {
+      await readOrEnroll(owner);
+    },
     recordProvisionedAgent: (owner, agent) =>
       recordProvisionedAgent({ recorder }, owner, agent),
     recordTaskSeenIn: (tx, owner, task) =>

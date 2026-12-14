@@ -1,44 +1,13 @@
-import type { BrowserSnapshot, TabState } from "agent-runtime-api";
-
-const BLANK_URLS = new Set([
-  "",
-  "about:blank",
-  "chrome://newtab/",
-  "chrome://new-tab-page/",
-  "chrome://new-tab-page-third-party/",
-]);
-
-export const READABLE_TAB_WIDTH = 176;
-export const SHRUNK_TAB_WIDTH = 64;
-export const TAB_GAP = 4;
-
-export function tabWidths(
-  barWidth: number,
-  count: number,
-  activeIndex: number,
-): number[] {
-  const room = barWidth - TAB_GAP * (count - 1);
-  const even = Math.max(Math.floor(room / count), 0);
-  const all = (width: number) => Array.from({ length: count }, () => width);
-  if (even >= READABLE_TAB_WIDTH || count === 1) return all(even);
-  if (activeIndex < 0 || activeIndex >= count)
-    return all(Math.max(even, SHRUNK_TAB_WIDTH));
-  const active = Math.min(READABLE_TAB_WIDTH, room);
-  const inactive = Math.max(
-    SHRUNK_TAB_WIDTH,
-    Math.floor((room - active) / (count - 1)),
-  );
-  return all(inactive).map((w, i) => (i === activeIndex ? active : w));
-}
-
-export function showsTabBar(tabs: TabState[] | undefined): tabs is TabState[] {
-  return (tabs?.length ?? 0) > 1;
-}
+import {
+  type BrowserSnapshot,
+  isBlankAddress,
+  type TabState,
+} from "agent-runtime-api";
 
 export function tabLabel(tab: TabState): string {
   if (tab.title && tab.title !== tab.url && tab.title !== "about:blank")
     return tab.title;
-  return BLANK_URLS.has(tab.url) ? "New tab" : tab.url;
+  return isBlankAddress(tab.url) ? "New tab" : tab.url;
 }
 
 export function selectTabLocally(
@@ -72,4 +41,41 @@ export function closeTabLocally(
   if (snapshot.activeTab !== id) return closed;
   const next = tabs[at + 1] ?? tabs[at - 1];
   return next ? selectTabLocally(closed, next.id) : closed;
+}
+
+export type ShowPlan =
+  | { kind: "select"; tab: string; reload: boolean }
+  | { kind: "navigate" }
+  | { kind: "new-tab" };
+
+const hrefOf = (url: string) => {
+  try {
+    return new URL(url).href;
+  } catch {
+    return url;
+  }
+};
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: where the panel shows an address it is asked to
+ * open: in the tab that already shows it, brought to the front (and reloaded
+ * when asked); else in the tab in front while that one is blank; else in a new
+ * tab, so a page the person or the agent left open is never overwritten. A
+ * runtime too old to report tabs loads it in the tab in front, as before.
+ */
+export function planShow(
+  snapshot: Pick<BrowserSnapshot, "tabs" | "activeTab" | "page">,
+  url: string,
+  reload: boolean,
+): ShowPlan {
+  if (!snapshot.tabs) return { kind: "navigate" };
+  const href = hrefOf(url);
+  const shown = snapshot.tabs.find((t) => t.id === snapshot.activeTab);
+  const showing = [
+    ...(shown ? [shown] : []),
+    ...snapshot.tabs.filter((t) => t !== shown),
+  ].find((t) => hrefOf(t.url) === href);
+  if (showing) return { kind: "select", tab: showing.id, reload };
+  const front = shown?.url ?? snapshot.page?.url ?? "";
+  return isBlankAddress(front) ? { kind: "navigate" } : { kind: "new-tab" };
 }

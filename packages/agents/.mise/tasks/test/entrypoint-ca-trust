@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that the entrypoint builds the CA bundle under /run on every boot and rebuilds Chromium's store only when the platform CA set changes"
 //MISE sources=["base/rootfs/usr/local/bin/agent-entrypoint", "base/rootfs/usr/local/bin/platform-ca-bundle", ".mise/tasks/test/entrypoint-ca-trust"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

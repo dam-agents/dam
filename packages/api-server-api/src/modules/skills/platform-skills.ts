@@ -1,7 +1,7 @@
 import type { LocalSkill } from "./types.js";
 
 export type PlatformFeatureId =
-  "schedules" | "invocations" | "connections" | "chat-forms" | "spend";
+  "schedules" | "connections" | "chat-forms" | "spend";
 
 export interface PlatformSkillFeature {
   id: PlatformFeatureId;
@@ -11,7 +11,6 @@ export interface PlatformSkillFeature {
 export const PLATFORM_SKILLS: ReadonlyMap<string, PlatformSkillFeature> =
   new Map([
     ["platform-schedules", { id: "schedules", label: "Schedules" }],
-    ["spawn-subagent", { id: "invocations", label: "Sub-agents" }],
     ["platform-models", { id: "connections", label: "Model providers" }],
     ["platform-github", { id: "connections", label: "GitHub accounts" }],
     ["platform-s3", { id: "connections", label: "Object Storage" }],

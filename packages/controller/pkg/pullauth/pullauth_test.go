@@ -35,7 +35,7 @@ func TestEverySecretReachesTheFetchInTheOrderAPodListsThem(t *testing.T) {
 		dockerSecret("install-default", `{"auths":{"ghcr.io":{"auth":"ZGVmYXVsdA=="},"quay.io":{"auth":"cXVheQ=="}}}`),
 	)
 
-	docs, err := Resolve(t.Context(), client.CoreV1().Secrets("agents"), []string{"agent-pull", "install-default", "agent-pull"})
+	docs, err := Resolve(t.Context(), client.CoreV1().Secrets("agents"), "agent-pull", nil, []string{"install-default", "agent-pull"})
 	require.NoError(t, err)
 
 	require.Len(t, docs, 2, "one document per Secret, each named once")
@@ -51,13 +51,40 @@ func TestAMissingOrMalformedSecretIsSkippedLikeTheKubeletSkipsIt(t *testing.T) {
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "opaque", Namespace: "agents"}, Data: map[string][]byte{"token": []byte("x")}},
 	)
 
-	docs, err := Resolve(t.Context(), client.CoreV1().Secrets("agents"), []string{"", "gone", "broken", "opaque"})
+	docs, err := Resolve(t.Context(), client.CoreV1().Secrets("agents"), "", nil, []string{"", "gone", "broken", "opaque"})
 	require.NoError(t, err)
 	assert.Empty(t, docs, "nothing named a registry, so there is nothing to hand the fetch")
 
-	docs, err = Resolve(t.Context(), client.CoreV1().Secrets("agents"), nil)
+	docs, err = Resolve(t.Context(), client.CoreV1().Secrets("agents"), "", nil, nil)
 	require.NoError(t, err)
 	assert.Empty(t, docs)
+}
+
+// TEST_SCENARIO: the Agent's own Secret is used only when the check accepts it, and the check runs on the document that is handed on. A Secret the check refuses is skipped like a malformed one, so the install's default for the same registry still fetches, and the reconcile does not fail.
+func TestARefusedAgentSecretLeavesTheDefaultToFetch(t *testing.T) {
+	client := fake.NewSimpleClientset(
+		dockerSecret("foreign", `{"auths":{"registry.example.com":{"auth":"Zm9yZWlnbg=="}}}`),
+		dockerSecret("install-default", `{"auths":{"registry.example.com":{"auth":"ZGVmYXVsdA=="}}}`),
+	)
+
+	docs, err := Resolve(t.Context(), client.CoreV1().Secrets("agents"), "foreign", func(*corev1.Secret) bool { return false }, []string{"install-default"})
+	require.NoError(t, err)
+	require.Len(t, docs, 1)
+	assert.Equal(t, "ZGVmYXVsdA==", authsIn(t, docs[0])["registry.example.com"]["auth"])
+}
+
+// TEST_SCENARIO: the install may list its own Secret as a default while an Agent names the same one. A refusal of the Agent's reference may not take the install's fallback away, so the Secret still fetches at its place among the defaults.
+func TestARefusedAgentSecretStillCountsAsAnInstallDefault(t *testing.T) {
+	client := fake.NewSimpleClientset(
+		dockerSecret("shared", `{"auths":{"registry.example.com":{"auth":"c2hhcmVk"}}}`),
+		dockerSecret("first", `{"auths":{"registry.example.com":{"auth":"Zmlyc3Q="}}}`),
+	)
+
+	docs, err := Resolve(t.Context(), client.CoreV1().Secrets("agents"), "shared", func(*corev1.Secret) bool { return false }, []string{"first", "shared"})
+	require.NoError(t, err)
+	require.Len(t, docs, 2)
+	assert.Equal(t, "Zmlyc3Q=", authsIn(t, docs[0])["registry.example.com"]["auth"], "the default listed before it keeps its place")
+	assert.Equal(t, "c2hhcmVk", authsIn(t, docs[1])["registry.example.com"]["auth"], "and the same Secret still fetches where the install listed it")
 }
 
 // TEST_SCENARIO: a pull Secret may still be the legacy kubernetes.io/dockercfg shape, which the kubelet also reads. That shape is the bare registry map, with no auths wrapper around it. It must reach the fetch as the same credential, or an Agent that pulls fine on the container backend fails on the vm backend.
@@ -68,7 +95,7 @@ func TestALegacyDockercfgSecretIsReadAsTheSameCredential(t *testing.T) {
 		Data:       map[string][]byte{corev1.DockerConfigKey: []byte(`{"registry.example.com":{"auth":"bGVnYWN5"}}`)},
 	})
 
-	docs, err := Resolve(t.Context(), client.CoreV1().Secrets("agents"), []string{"legacy"})
+	docs, err := Resolve(t.Context(), client.CoreV1().Secrets("agents"), "legacy", nil, nil)
 	require.NoError(t, err)
 	require.Len(t, docs, 1)
 	assert.Equal(t, "bGVnYWN5", authsIn(t, docs[0])["registry.example.com"]["auth"], "handed on in the auths shape crane reads")

@@ -1,34 +1,24 @@
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { TRPCClientError } from "@trpc/client";
 import { Command } from "commander";
 import type { FileReadResult } from "agent-runtime-api";
-import type { TokenProvider } from "../../auth/index.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import type { AgentService } from "../../agent/index.js";
 import type { AgentView } from "../../agent/domain/agent-view.js";
-import {
-  exitOnAgentCallError,
-  resolveAgentOrExit,
-} from "../../agent/commands/errors.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import { exitOnAgentCallError } from "../../agent/commands/errors.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
-import { serverDetail } from "../../shared/trpc/print.js";
-import { createAgentTrpcClient } from "../../shared/trpc/trpc-client.js";
+import { trpcErrorCode } from "../../shared/trpc/classify.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
+import {
+  openAgentFilesClient,
+  payloadTooLargeMessage,
+  type FileCommandDeps,
+} from "./shared.js";
 
-export interface FileGetDeps {
-  tokenProvider: TokenProvider;
-  configService: ConfigService;
-  compatService: CompatService;
-  createAgentService: (host: string) => AgentService;
-}
-
-export function buildFileGetCommand(deps: FileGetDeps): Command {
+export function buildFileGetCommand(deps: FileCommandDeps): Command {
   return new Command("get")
     .description("Fetch a single file from an Agent's workspace")
     .argument("<ref>", "Agent Ref — name or 'agent-…' ID")
@@ -57,10 +47,11 @@ export function buildFileGetCommand(deps: FileGetDeps): Command {
           overwrite?: boolean;
         },
       ) => {
-        const host = await resolveActiveHost(deps, opts.server);
-
-        const svc = deps.createAgentService(host);
-        const agent = await resolveAgentOrExit(svc, ref, host);
+        const { host, svc, agent, trpc } = await openAgentFilesClient(
+          deps,
+          ref,
+          opts.server,
+        );
 
         let localPath: string | undefined;
         if (!opts.stdout) {
@@ -80,12 +71,6 @@ export function buildFileGetCommand(deps: FileGetDeps): Command {
             process.exit(EXIT_INVALID_INPUT);
           }
         }
-
-        const trpc = createAgentTrpcClient({
-          host,
-          agentId: agent.id,
-          tokenProvider: deps.tokenProvider,
-        });
 
         let result: FileReadResult;
         try {
@@ -156,21 +141,13 @@ async function printTrpcReadError(
   agent: AgentView,
   host: string,
 ): Promise<void> {
-  const code =
-    e instanceof TRPCClientError
-      ? (e.data?.code as string | undefined)
-      : undefined;
+  const code = trpcErrorCode(e);
   if (code === "NOT_FOUND") {
     process.stderr.write(`error: not found: ${path}\n`);
     return;
   }
   if (code === "PAYLOAD_TOO_LARGE") {
-    const detail = serverDetail(e);
-    process.stderr.write(
-      `error: ${path} exceeds the server's per-file cap` +
-        (detail ? ` (${detail})` : "") +
-        `. Streaming transfer for individual large files isn't implemented yet.\n`,
-    );
+    process.stderr.write(payloadTooLargeMessage(path, e));
     return;
   }
   return exitOnAgentCallError(e, svc, agent, host);

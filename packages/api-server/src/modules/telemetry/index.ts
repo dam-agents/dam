@@ -1,16 +1,20 @@
-export { composeTelemetryReader } from "./compose.js";
 export { createTelemetryRoutes } from "./routes.js";
 export { attachLogsToSpans, type UnattachedLog } from "./domain/attach-logs.js";
 export {
+  createDisabledMetricsService,
   createDisabledTelemetryService,
+  createMetricsService,
   createTelemetryService,
-  ownedTelemetryScope,
   scopeOwnedAgentIds,
-  type OwnedAgent,
+  type MetricsReader,
   type TelemetryReader,
+  type TelemetryWindow,
 } from "./services/telemetry-service.js";
 export {
   createClickhouseTelemetryReader,
+  ownedAgentLogs,
+  ownedAgentSpans,
+  ownedApiRequests,
   ownedLogs,
   ownedSpans,
   toIsoUtc,

@@ -17,7 +17,7 @@ function lockedCopy(
     .with("new", () => ({
       note: "Couldn’t list this installation’s repositories, so they can’t be chosen here",
       saving:
-        "the connection reaches every repository the installation can reach, with the permissions you choose below.",
+        "the agent reaches every repository the installation can reach, with the permissions you choose below.",
     }))
     .with("edit", () => ({
       note: installation.repositoriesUnavailable

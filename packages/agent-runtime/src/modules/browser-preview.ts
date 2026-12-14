@@ -11,6 +11,7 @@ import { describeFailure, runOnce } from "../core/run-once.js";
 import {
   type BrowserAction,
   type BrowserDomainError,
+  type BrowserInUse,
   type BrowserService,
   type BrowserSnapshot,
   type BrowserState,
@@ -33,6 +34,7 @@ import {
   startDisplaySupervisor,
   type DisplaySupervisor,
 } from "./browser-display.js";
+import { createInUseWatch, readPageOpen } from "./browser-in-use.js";
 
 export const BROWSER_SESSION = "default";
 
@@ -228,7 +230,8 @@ export function createCommandQueue(run: BrowserCommand): {
  * connection that drops is a browser gone. The panel's tabs are the browser's
  * own, by target id: a tab the panel selects comes to the front at once, and
  * agent-browser is then told to select it too (`tab <target id>`, in its
- * queue), so the agent's next command acts on the tab the user sees; a tab the
+ * queue), and the call answers once it has, so the agent's next command acts
+ * on the tab the user sees and not on the one before; a tab the
  * agent brings to the front reaches the panel through the watcher, which
  * closes with the last panel, as it asks every tab for its visibility. Its display socket (attachDisplay)
  * is relayed to the display's stream server, held with what its client sent
@@ -239,7 +242,9 @@ export function createCommandQueue(run: BrowserCommand): {
  * against the same Chromium, not counted as a failure. Only an outright
  * failure, or a minute without an answer, stops it (its daemon, its Chromium
  * and the profile's singleton locks) and launches it again, since killing a
- * busy browser loses the user's page. Everything is refused, before anything
+ * busy browser loses the user's page. Whether a page is open is read apart
+ * from all this (browser-in-use), from the running browser's own tab list, so
+ * asking it launches nothing and holds no viewer. Everything is refused, before anything
  * starts, on an agent that does not require named connections — the panel's
  * user would otherwise browse with the agent's injected credentials — and on
  * an image without the display stack.
@@ -257,6 +262,8 @@ export function createBrowserPreview(deps: {
   displayStreamUrl?: string;
   displayRetryMs?: number;
   watch?: WatchPages;
+  readPageOpen?: () => Promise<boolean>;
+  inUsePollMs?: number;
   log: (msg: string) => void;
 }): BrowserPreview {
   const commands = createCommandQueue(deps.run);
@@ -277,6 +284,11 @@ export function createBrowserPreview(deps: {
   const displayStreamUrl = deps.displayStreamUrl ?? DISPLAY_STREAM_URL;
   const displayRetryMs = deps.displayRetryMs ?? DISPLAY_RETRY_MS;
   const watch = deps.watch ?? watchPages;
+  const inUseWatch = createInUseWatch({
+    read: deps.readPageOpen ?? (() => readPageOpen(deps.profileDir)),
+    pollMs: deps.inUsePollMs,
+    log: deps.log,
+  });
 
   const viewers = new Set<(snapshot: BrowserSnapshot) => void>();
   let state: BrowserState = "starting";
@@ -534,11 +546,30 @@ export function createBrowserPreview(deps: {
     }
   };
 
-  function selectForAgent(tab: string | null) {
-    if (!tab) return;
-    exec(["tab", tab]).catch((e: Error) =>
-      deps.log(`tab ${tab}: ${e.message.split("\n")[0]}`),
-    );
+  /* UNIT_BOUNDARY_DESCRIPTION: agent-browser is told the tab the panel brought to the front, so the agent's next command acts on it. Its `tab` command is slow and brings its tab to the front when it ends, so only the latest select is passed on: one a newer select replaced is never run, and when a newer select arrives while one runs, the tab the panel shows is brought back at once over CDP before agent-browser is told the new one. A select answers once agent-browser holds the latest tab. */
+  let agentTabWanted: string | null = null;
+  let agentTabSync: Promise<void> | null = null;
+  function selectForAgent(tab: string | null): Promise<void> {
+    if (!tab) return Promise.resolve();
+    agentTabWanted = tab;
+    agentTabSync ??= (async () => {
+      let told: string | null = null;
+      while (agentTabWanted && agentTabWanted !== told) {
+        const next: string = agentTabWanted;
+        await exec(["tab", next]).catch((e: Error) =>
+          deps.log(`tab ${next}: ${e.message.split("\n")[0]}`),
+        );
+        told = next;
+        const wanted = agentTabWanted;
+        if (wanted !== next && page)
+          await page
+            .select(wanted)
+            .catch((e: Error) => deps.log(`tab ${wanted}: ${e.message}`));
+      }
+    })().finally(() => {
+      agentTabSync = null;
+    });
+    return agentTabSync;
   }
 
   async function navigate(
@@ -583,14 +614,14 @@ export function createBrowserPreview(deps: {
   const selectTab = (tab: string) =>
     onPage("select tab", async (target) => {
       await target.select(tab);
-      selectForAgent(tab);
+      await selectForAgent(tab);
     });
 
   async function newTab(): Promise<Result<string, BrowserDomainError>> {
     let opened: string | null = null;
     const done = await onPage("new tab", async (target) => {
       opened = await target.open();
-      selectForAgent(opened);
+      await selectForAgent(opened);
     });
     if (!done.ok) return done;
     return opened
@@ -600,7 +631,7 @@ export function createBrowserPreview(deps: {
 
   const closeTab = (tab: string) =>
     onPage("close tab", async (target) => {
-      selectForAgent(await target.closeTab(tab));
+      await selectForAgent(await target.closeTab(tab));
     });
 
   function addViewer(viewer: (snapshot: BrowserSnapshot) => void) {
@@ -736,8 +767,17 @@ export function createBrowserPreview(deps: {
     dial();
   }
 
+  function inUse(
+    signal?: AbortSignal,
+  ): Result<AsyncIterable<BrowserInUse>, BrowserDomainError> {
+    const refused = refusal();
+    if (refused) return err(refused);
+    return ok(inUseWatch.watch(signal));
+  }
+
   return {
     watch: watchBrowser,
+    inUse,
     navigate,
     act,
     selectTab,
@@ -747,6 +787,7 @@ export function createBrowserPreview(deps: {
     viewers: () => viewers.size,
     close() {
       closed = true;
+      inUseWatch.close();
       if (retryTimer) clearTimeout(retryTimer);
       stopTimers();
       page?.close();
@@ -766,9 +807,9 @@ export interface ComposedBrowser {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The browser half of the runtime, wired from the
  * agent's home and env alone: the agent-browser command, the preview it drives,
- * and the one display process whose start is idempotent because four surfaces
- * ask for it — the first browser tool call, the display WebSocket, the SSH
- * attach and a timer that starts it on an idle agent.
+ * and the one display process whose start is idempotent because three surfaces
+ * ask for it — the first browser tool call, the display WebSocket and a timer
+ * that starts it on an idle agent.
  */
 export function composeBrowser(deps: {
   homeDir: string;

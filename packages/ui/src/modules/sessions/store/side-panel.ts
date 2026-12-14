@@ -1,15 +1,21 @@
 import type { StateCreator } from "zustand";
 
 import type { PlatformStore } from "../../../store.js";
-import { type Dock, dockKey, dockTab } from "../lib/dock.js";
-import type { SidePanelTab } from "../lib/side-panel.js";
+import { rememberedDock } from "../lib/agent-panels.js";
+import { type Dock, dockKey } from "../lib/dock.js";
 
 export interface SidePanelSlice {
-  sidePanelTab: SidePanelTab | null;
+  approvalsOpen: boolean;
+  artifactPanelOpen: boolean;
   sidePanelMaximized: string | null;
   dock: Dock | null;
-  setSidePanelTab: (tab: SidePanelTab | null) => void;
+  dockDirty: boolean;
+  dockEdit: boolean;
+  setApprovalsOpen: (open: boolean) => void;
+  setArtifactPanelOpen: (open: boolean) => void;
   setSidePanelMaximized: (view: string | null) => void;
+  setDockDirty: (dirty: boolean) => void;
+  setDockEdit: (edit: boolean) => void;
   setDock: (dock: Dock | null, opts?: { edit?: boolean }) => void;
 }
 
@@ -18,32 +24,52 @@ export const createSidePanelSlice: StateCreator<
   [],
   [],
   SidePanelSlice
-> = (set) => ({
-  sidePanelTab: null,
+> = (set, get) => ({
+  approvalsOpen: false,
+  artifactPanelOpen: false,
   sidePanelMaximized: null,
   dock: null,
-  setSidePanelTab: (tab) =>
+  dockDirty: false,
+  dockEdit: false,
+  setApprovalsOpen: (approvalsOpen) =>
+    set((state) =>
+      approvalsOpen
+        ? { approvalsOpen: true, artifactPanelOpen: false }
+        : state.approvalsOpen
+          ? { approvalsOpen: false, sidePanelMaximized: null }
+          : state,
+    ),
+  setArtifactPanelOpen: (artifactPanelOpen) =>
     set(
-      tab === null
-        ? { sidePanelTab: null, sidePanelMaximized: null }
-        : { sidePanelTab: tab },
+      artifactPanelOpen
+        ? { artifactPanelOpen: true, approvalsOpen: false }
+        : { artifactPanelOpen: false, sidePanelMaximized: null },
     ),
   setSidePanelMaximized: (view) => set({ sidePanelMaximized: view }),
-  setDock: (dock, opts) =>
-    set((state) => ({
-      dock,
-      sidePanelTab: dock ? dockTab[dock.kind] : state.sidePanelTab,
-      sidePanelMaximized:
-        dockKey(dock) === dockKey(state.dock) ? state.sidePanelMaximized : null,
-      openFileDirty: false,
-      openFileEdit: dock?.kind === "file" ? (opts?.edit ?? false) : false,
-      openArtifactDirty:
-        dock?.kind === "artifact" &&
-        state.dock?.kind === "artifact" &&
-        dock.id === state.dock.id
-          ? state.openArtifactDirty
-          : false,
-      openArtifactEdit:
-        dock?.kind === "artifact" ? (opts?.edit ?? false) : false,
-    })),
+  setDockDirty: (dockDirty) => set({ dockDirty }),
+  setDockEdit: (dockEdit) => set({ dockEdit }),
+  /* UNIT_BOUNDARY_DESCRIPTION: what the docked slot shows is what the Agent's chat remembers for next time: an Agent's own panel, opened by the person or by a fresh browser link, or nothing once an item or an empty slot takes its place. Leaving a chat empties the slot without this setter, so it forgets nothing. */
+  setDock: (dock, opts) => {
+    const agentId =
+      dock && "agentId" in dock
+        ? dock.agentId
+        : get().view === "chat"
+          ? get().selectedAgent
+          : null;
+    if (agentId) get().rememberAgentDock(agentId, rememberedDock(dock));
+    set((state) => {
+      const sameDock = dockKey(dock) === dockKey(state.dock);
+      return {
+        dock,
+        approvalsOpen: dock ? false : state.approvalsOpen,
+        artifactPanelOpen: dock ? dock.kind === "artifact" : false,
+        sidePanelMaximized: sameDock ? state.sidePanelMaximized : null,
+        dockDirty: sameDock && dock !== null ? state.dockDirty : false,
+        dockEdit:
+          dock?.kind === "file" || dock?.kind === "artifact"
+            ? (opts?.edit ?? false)
+            : false,
+      };
+    });
+  },
 });

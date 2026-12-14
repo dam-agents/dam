@@ -53,7 +53,7 @@ export function FeedDefaultModelCard({
           ? null
           : {
               title:
-                "Hides this from Approvals. The agent's schedules and channel turns still won't run.",
+                "Hides this from Notifications. The agent's schedules and channel turns still won't run.",
               onDismiss,
             }
       }

@@ -30,7 +30,7 @@ export function GithubUserTokenScopeFields({
       <fieldset className="flex flex-col gap-2">
         <legend className="text-sm font-medium">Account</legend>
         <p className="text-sm text-muted-foreground">
-          The connection reaches one account. Your own access on each repository
+          The agent reaches one account. Your own access on each repository
           still applies — the token never does more than you can.
         </p>
         {installations.length === 0 ? (

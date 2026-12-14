@@ -1,0 +1,71 @@
+{
+  "title": "Reading kits and applying one",
+  "desc": "A refresh job reads every kit catalog from git, resolves each kit to a commit and stores the result. When the owner applies a kit, the api-server checks the required connections, creates the Agent with its grants, schedules and channels, and queues the definition seed, the install command and the initialization session for the agent-runtime, which then follows the kit's onboarding.",
+  "numbered": true,
+  "participants": [
+    { "id": "owner", "title": "Owner", "text": "Kit modal or CLI", "external": true },
+    {
+      "id": "api",
+      "title": "api-server",
+      "text": "starter kits",
+      "kind": "control",
+      "code": "packages/api-server/src/modules/starter-kits/services/starter-kits-service.ts#export function createStarterKitsService("
+    },
+    {
+      "id": "rt",
+      "title": "agent-runtime",
+      "text": "the new agent",
+      "kind": "workspace",
+      "code": "packages/agent-runtime"
+    },
+    { "id": "git", "title": "Kit catalogs", "text": "git repositories", "external": true }
+  ],
+  "messages": [
+    {
+      "frame": [
+        {
+          "label": "Catalog refresh, on a schedule",
+          "messages": [
+            {
+              "from": "api",
+              "to": "git",
+              "label": "read catalogs and kits",
+              "code": "packages/api-server/src/modules/starter-kits/infrastructure/catalog-refresh.ts#export function createCatalogRefresh("
+            },
+            { "from": "git", "to": "api", "label": "kit.yaml at a commit", "dashed": true },
+            { "from": "api", "to": "api", "label": "store the resolution" }
+          ]
+        }
+      ]
+    },
+    {
+      "frame": [
+        {
+          "label": "Apply",
+          "messages": [
+            { "from": "owner", "to": "api", "label": "apply kit" },
+            {
+              "from": "api",
+              "to": "api",
+              "label": "check required connections",
+              "code": "packages/api-server/src/modules/starter-kits/domain/requirements.ts#export function unmetRequiredConnections("
+            },
+            { "from": "api", "to": "api", "label": "create Agent, schedules, channels" },
+            {
+              "from": "api",
+              "to": "rt",
+              "label": "seed, install, first session",
+              "sub": "runtime channel",
+              "code": "packages/api-server/src/modules/runtime-delivery/infrastructure/agent-runtime-client.ts#async applyState("
+            }
+          ]
+        }
+      ]
+    },
+    { "note": ["follows ONBOARDING.md,", "asks the owner"], "over": "rt" }
+  ],
+  "legend": [
+    { "kind": "control", "label": "Control plane" },
+    { "kind": "workspace", "label": "Agent workspace" }
+  ]
+}

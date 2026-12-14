@@ -8,9 +8,17 @@ type OtlpAttribute = { key: string; value: { stringValue: string } };
 
 const SCOPE = "pi-platform-telemetry";
 const EXPORT_TIMEOUT_MS = 5000;
+const ERROR_MAX_LENGTH = 500;
+
+interface TurnState {
+	calls: number;
+	stopReason?: string;
+	lastMessage?: string;
+	answered?: boolean;
+}
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: Pi exports no telemetry of its own, so this extension writes one OTLP log record per model call, with the token and cost attributes the platform reads from Claude Code's records, under the event name pi.api_request. Each user prompt also gets a pi.user_prompt record and a prompt.id that the call records carry, which is how the platform groups records into Turns. Prompt text and replies are never exported.
+ * UNIT_BOUNDARY_DESCRIPTION: Pi exports no telemetry of its own, so this extension writes one OTLP log record per model call, with the token and cost attributes the platform reads from Claude Code's records, under the event name pi.api_request. Each user prompt also gets a pi.user_prompt record and a prompt.id that the call records carry, which is how the platform groups records into Turns. Each call record carries the model's stop reason, and a pi.turn_end record says how the Turn ended: the last message, whether it answered with text, and whether it was aborted. Prompt text and replies are never exported.
  */
 export default function register(pi: ExtensionAPI): void {
 	const url = logsUrl();
@@ -18,9 +26,11 @@ export default function register(pi: ExtensionAPI): void {
 	const emit = exporter(url, toOtlp(resourceAttributes()));
 	let promptId: string | undefined;
 	let requestStartedAt: number | undefined;
+	let turn: TurnState | undefined;
 
 	pi.on("before_agent_start", (event, ctx) => {
 		promptId = crypto.randomUUID();
+		turn = { calls: 0 };
 		emit("user_prompt", {
 			"session.id": ctx.sessionManager.getSessionId(),
 			"prompt.id": promptId,
@@ -34,11 +44,18 @@ export default function register(pi: ExtensionAPI): void {
 
 	pi.on("message_end", (event, ctx) => {
 		const message = event.message;
+		if (turn && "role" in message) turn.lastMessage = message.role;
 		if (message.role !== "assistant") return;
 		const { usage } = message;
 		const startedAt = requestStartedAt;
 		requestStartedAt = undefined;
-		if (usage.totalTokens === 0 && usage.cost.total === 0) return;
+		if (turn) {
+			turn.calls += 1;
+			turn.stopReason = message.stopReason;
+			turn.answered = message.content.some((part) => part.type === "text" && part.text.trim() !== "");
+		}
+		const failed = message.stopReason === "error" || message.stopReason === "aborted";
+		if (usage.totalTokens === 0 && usage.cost.total === 0 && !failed) return;
 		emit("api_request", {
 			"session.id": ctx.sessionManager.getSessionId(),
 			...(promptId ? { "prompt.id": promptId } : {}),
@@ -52,6 +69,24 @@ export default function register(pi: ExtensionAPI): void {
 			cost_usd: usage.cost.total,
 			cost_usd_micros: Math.round(usage.cost.total * 1e6),
 			duration_ms: startedAt === undefined ? 0 : Date.now() - startedAt,
+			stop_reason: message.stopReason,
+			...(message.rawStopReason ? { raw_stop_reason: message.rawStopReason } : {}),
+			...(message.errorMessage ? { error: message.errorMessage.slice(0, ERROR_MAX_LENGTH) } : {}),
+		});
+	});
+
+	pi.on("agent_settled", (event, ctx) => {
+		const ended = turn;
+		turn = undefined;
+		if (!ended) return;
+		emit("turn_end", {
+			"session.id": ctx.sessionManager.getSessionId(),
+			...(promptId ? { "prompt.id": promptId } : {}),
+			calls: ended.calls,
+			stop_reason: ended.stopReason ?? "none",
+			last_message: ended.lastMessage ?? "none",
+			answered: String(ended.answered ?? false),
+			aborted: String(event.aborted),
 		});
 	});
 

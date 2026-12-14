@@ -26,9 +26,6 @@ elif [ -f "$H/.bob/db/bob.db" ]; then
   echo "HARNESS=bob"
   echo "STORE=$H/.bob/db/bob.db"
   echo "FORMAT=sqlite"
-  if [ -f "$H/.bob/platform-shim-sessions.json" ]; then
-    echo "SESSION_MAP=$H/.bob/platform-shim-sessions.json"
-  fi
 elif [ -d "$H/.pi/agent" ]; then
   echo "HARNESS=pi"
   echo "FORMAT=jsonl-per-session"

@@ -3,13 +3,15 @@ import type { ApprovalListOptions, ApprovalStatus } from "api-server-api";
 import { describeApprovalPayload } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { renderFittedTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
-import type { ApprovalService } from "../services/approval-service.js";
 
 type StatusFlag = ApprovalStatus | "all";
 
@@ -29,12 +31,11 @@ function formatRelative(iso: string, now: Date): string {
   return diffMs >= 0 ? `in ${value}` : `${value} ago`;
 }
 
-export function buildListCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createApprovalService: (host: string) => ApprovalService;
-}): Command {
+export function buildListCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("list")
     .description(
       "List the HITL approval inbox — requests your Agents are waiting on",
@@ -93,17 +94,24 @@ export function buildListCommand(deps: {
           ...(limit === undefined ? {} : { limit }),
         };
 
-        const service = deps.createApprovalService(host);
+        const trpc = deps.buildTrpc(host);
         let result;
         if (ref === undefined) {
-          result = await service.listForOwner(listOpts);
+          result = await trpcCall(() =>
+            trpc.approvals.listForOwner.query(listOpts),
+          );
         } else {
           const agent = await resolveAgentOrExit(
             deps.createAgentService(host),
             ref,
             host,
           );
-          result = await service.listForInstance(agent.id, listOpts);
+          result = await trpcCall(() =>
+            trpc.approvals.listForInstance.query({
+              agentId: agent.id,
+              ...listOpts,
+            }),
+          );
         }
         exitOnServiceError(result, host);
 

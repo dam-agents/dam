@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { contribution } from "agent-runtime-api";
+import { DEFAULT_KEY_SWITCH_IDS } from "../access/key-switches.js";
 import { secretRef, type SecretRef } from "../secret-store/types.js";
 import type { ProviderPresetType } from "./providers.js";
 import type { OwnerModelCatalogView } from "../model-catalog/types.js";
@@ -27,6 +28,14 @@ export const githubUserTokenScope = z.object({
 });
 export type GitHubUserTokenScope = z.infer<typeof githubUserTokenScope>;
 
+// UNIT_BOUNDARY_DESCRIPTION: a credential a Connection made from its own for a scope its grants hold, recorded with the Connection: the platform's for one Agent, a GitHub sign-in's or installation's for every grant with the same scope. `key` is what a scoped grant names, `valueRef` the Secret holding the value, `inputs` what it holds, such as the API key's id and the Agent it belongs to. It belongs to its Connection and is never a Connection of its own.
+export const derivedCredential = z.object({
+  key: z.string().min(1),
+  valueRef: secretRef,
+  inputs: z.record(z.string(), z.string()),
+});
+export type DerivedCredential = z.infer<typeof derivedCredential>;
+
 export const oauthAuth = z.object({
   kind: z.literal("oauth"),
   clientId: z.string(),
@@ -48,6 +57,7 @@ export const oauthAuth = z.object({
   appSlug: z.string().min(1).optional(),
   githubUserTokenScope: githubUserTokenScope.optional(),
   fullAccess: z.literal(true).optional(),
+  derived: z.array(derivedCredential).optional(),
 });
 
 export const clientCredentialsAuth = z.object({
@@ -83,6 +93,7 @@ export const githubAppAuth = z.object({
   permissions: z.record(z.string(), z.string()).optional(),
   repositoryIds: z.array(z.number().int()).nonempty().optional(),
   fullAccess: z.literal(true).optional(),
+  derived: z.array(derivedCredential).optional(),
 });
 
 export const headerAuth = z.object({
@@ -90,6 +101,7 @@ export const headerAuth = z.object({
   valueRef: secretRef,
   headerName: z.string().min(1),
   valueFormat: z.string().min(1),
+  derived: z.array(derivedCredential).optional(),
 });
 
 export const sigv4Auth = z.object({
@@ -138,6 +150,61 @@ export const grantToolAccess = z.object({
   overrides: z.record(z.string(), toolRule),
 });
 export type GrantToolAccess = z.infer<typeof grantToolAccess>;
+
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on the platform Connection, kept on its grant. Its derived credential is an API key that belongs to the Agent. Reach `own` is the Agent itself. `switches` is the one list of what the owner granted that key, by switch id, as an OAuth grant lists its scopes: the key holds every read of its `agent` and `parentAgent` roles and the permissions of these switches. A grant written with no list gets the default switches, every one but making sub-agents and Apps; a switch added later reaches no grant until its owner grants it. The service refuses an id no switch has.
+export const platformGrantScope = z.strictObject({
+  kind: z.literal("platform"),
+  reach: z.literal("own"),
+  switches: z
+    .array(z.string().min(1))
+    .max(64)
+    .default(() => [...DEFAULT_KEY_SWITCH_IDS]),
+});
+
+/* UNIT_BOUNDARY_DESCRIPTION: the scope a new grant of the platform Connection held as the Agent itself is written with: the default switches, every one but making sub-agents and Apps. */
+export function platformOwnScope(): {
+  kind: "platform";
+  reach: "own";
+  switches: string[];
+} {
+  return {
+    kind: "platform",
+    reach: "own",
+    switches: [...DEFAULT_KEY_SWITCH_IDS],
+  };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on a Connection, kept on its grant, in the shape of the Connection's kind. A grant with none uses the Connection's own credential. MCP tool access is the scope of an MCP grant and keeps its own field.
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on its grant of a GitHub sign-in: the account, repositories and permissions its token reaches, the same scope a connection made from the sign-in holds. A grant of the sign-in with no scope reaches all the sign-in does. Either way the grant's token is one GitHub derives for that scope, shared by every grant with the same scope; the sign-in's own tokens never reach an Agent.
+export const githubSignInGrantScope = z.strictObject({
+  kind: z.literal("github-sign-in"),
+  scope: githubUserTokenScope,
+});
+
+// UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on its grant of a GitHub App installation: the repositories and permissions its token reaches, the same scope a connection made from the installation holds. A grant with no scope reaches the whole installation, and a scope names at least one repository or permission, so an empty one never stands for the whole installation. Either way the grant's token is an installation token minted for that scope with the App's key, shared by every grant with the same scope; the key never reaches an Agent.
+export const githubInstallationGrantScope = z.strictObject({
+  kind: z.literal("github-installation"),
+  scope: z
+    .strictObject({
+      repositories: z.array(z.string().min(1)).nonempty().optional(),
+      repositoryIds: z.array(z.number().int()).nonempty().optional(),
+      permissions: z.record(z.string(), z.string()).optional(),
+    })
+    .refine(
+      (scope) =>
+        scope.repositories !== undefined ||
+        scope.repositoryIds !== undefined ||
+        Object.keys(scope.permissions ?? {}).length > 0,
+      "a scope names at least one repository or permission; a grant with no scope reaches the whole installation",
+    ),
+});
+
+export const grantScope = z.discriminatedUnion("kind", [
+  platformGrantScope,
+  githubSignInGrantScope,
+  githubInstallationGrantScope,
+]);
+export type GrantScope = z.infer<typeof grantScope>;
 
 // UNIT_BOUNDARY_DESCRIPTION: the tool mode an MCP Connection stores, with the tools the api-server last read from its server. `tools` is null until the first read succeeded, and `listError` says why the last read failed.
 export const connectionToolAccessRecord = z.object({
@@ -323,6 +390,11 @@ export const agentConnections = z.object({
       grantedAt: z.string(),
       preferred: z.boolean(),
       toolAccess: grantToolAccess.optional(),
+      /* UNIT_BOUNDARY_DESCRIPTION: the Slack channel ids the owner let this Agent read through the grant. Absent when the grant has no channel limit, which lets the grant's tool access decide alone. */
+      channels: z.array(z.string()).optional(),
+      scope: grantScope.optional(),
+      /* UNIT_BOUNDARY_DESCRIPTION: GitHub refused to renew the token this grant names for its scope, so the Agent's access through it has run out or soon will; the owner changes the scope or repairs the account. Absent while the token renews. */
+      tokenRefused: z.literal(true).optional(),
       connection: connectionView.optional(),
     }),
   ),
@@ -376,6 +448,18 @@ export interface ProviderBalance {
   resetsAt: string | null;
 }
 
+export interface SlackChannelChoice {
+  id: string;
+  name: string;
+  isPrivate: boolean;
+  memberCount?: number;
+}
+
+export interface SlackChannelChoices {
+  channels: SlackChannelChoice[];
+  truncated?: true;
+}
+
 export interface ConnectionsService {
   listTemplates(): Promise<ConnectionTemplateView[]>;
 
@@ -399,10 +483,7 @@ export interface ConnectionsService {
 
   recheckProviderKeys(): Promise<ProviderKeyRecheck[]>;
 
-  validateGrantSet(
-    connectionIds: string[],
-    opts?: { platform?: boolean },
-  ): Promise<void>;
+  validateGrantSet(connectionIds: string[]): Promise<void>;
 
   createFromTemplate(
     input: ConnectionCreateInput & { id?: string },
@@ -410,8 +491,8 @@ export interface ConnectionsService {
     platform?: { rememberedInputs: Record<string, string> },
   ): Promise<string>;
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the Connection that lets an Agent drive this install as its owner, one per owner: minted with its key on first use, else the one the owner already holds; null where the install's own URL is not one a gateway can reach and inject on. A person's own call is refused while the install does not offer them that Connection; the platform's own provisioning carries `platform`. */
-  ensureDamConnection(opts?: { platform?: boolean }): Promise<string | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Connection that lets an Agent drive this install as its owner, one per owner: minted with its key on first use, else the one the owner already holds; null where the install's own URL is not one a gateway can reach and inject on. */
+  ensureDamConnection(): Promise<string | null>;
 
   /* UNIT_BOUNDARY_DESCRIPTION: mints a fresh key into that Connection, on the owner's word, keeping the Connection, its grants and every Agent's env as they are: the old key stops working at once, so this is also how a key the owner revoked in Settings is replaced. */
   rotateDamConnection(id: string): Promise<void>;
@@ -434,24 +515,6 @@ export interface ConnectionsService {
     connectionId: string;
   }): Promise<GitHubAppInstallationProbe>;
 
-  updateGitHubAppScope(input: {
-    id: string;
-    repositories?: string;
-    repositoryIds?: string;
-    permissions?: string;
-    fullAccess?: boolean;
-  }): Promise<void>;
-
-  createFromParent(input: {
-    parentId: string;
-    name: string;
-    fullAccess?: boolean;
-    targetId?: number;
-    repositories?: string;
-    repositoryIds?: string;
-    permissions?: string;
-  }): Promise<string>;
-
   probeGitHubUserTokenForConnection(input: {
     connectionId: string;
   }): Promise<GitHubUserTokenProbe>;
@@ -460,14 +523,6 @@ export interface ConnectionsService {
   listGitHubAppInstallations(input: {
     connectionId: string;
   }): Promise<GitHubAppInstallations>;
-
-  updateGitHubUserTokenScope(input: {
-    id: string;
-    targetId?: number;
-    repositoryIds?: string;
-    permissions?: string;
-    fullAccess?: boolean;
-  }): Promise<void>;
 
   /** UNIT_BOUNDARY_DESCRIPTION: sets the tool mode of an MCP Connection, one of the modes it offers. The gateway reads the mode on every tool call, so it holds from the next call with no restart. */
   setToolMode(input: { id: string; mode: ToolMode }): Promise<void>;
@@ -478,6 +533,25 @@ export interface ConnectionsService {
     connectionId: string;
     access: GrantToolAccess;
   }): Promise<void>;
+
+  /** UNIT_BOUNDARY_DESCRIPTION: sets an Agent's own scope on its grant of a Connection, or clears it with null so the grant uses the Connection's own credential again. An Agent that does not hold the Connection is granted it with that scope in one step, so it never holds the Connection without it. Only a signed-in owner sets it, never a key, so an Agent cannot change its own scope. For the platform Connection a scope gives the Agent an API key of its own, and clearing it revokes that key. */
+  setGrantScope(input: {
+    agentId: string;
+    connectionId: string;
+    scope: GrantScope | null;
+  }): Promise<void>;
+
+  /** UNIT_BOUNDARY_DESCRIPTION: sets the Slack channels an Agent may read through its grant of a Slack Account, or clears the limit with null so the grant's tool access decides alone. Only the Connection's owner sets it, signed in, and only on a Connection that accepts a channel limit. The gateway reads it on every tool call, so it holds from the Agent's next call with no restart. */
+  setGrantChannels(input: {
+    agentId: string;
+    connectionId: string;
+    channels: string[] | null;
+  }): Promise<void>;
+
+  /** UNIT_BOUNDARY_DESCRIPTION: the Slack channels the owner of a Slack Account can pick a limit from, read with the Connection's own user token. */
+  listSlackChannels(input: {
+    connectionId: string;
+  }): Promise<SlackChannelChoices>;
 
   /** UNIT_BOUNDARY_DESCRIPTION: reads the tool list of an MCP Connection's server again, with the Connection's own credential, and returns its tool access. A list that came back replaces the stored tools and `listedAt`; a failure keeps the old tools and says why in `listError`. Only an MCP Connection with a credential has a list to read. */
   refreshTools(input: { id: string }): Promise<ConnectionToolAccess>;
@@ -490,6 +564,9 @@ export interface ConnectionsService {
     opts?: { returnTo?: string; popup?: boolean },
   ): Promise<{ authUrl: string }>;
 
+  /** UNIT_BOUNDARY_DESCRIPTION: finishes the sign-in this person started, and only theirs. The ticket names the flow the provider just answered, and only the browser the provider returned to holds it; the caller's own credential must be the account that started the flow, so a link handed to someone else writes nothing. Single use. */
+  finishOAuth(ticket: string): Promise<{ connectionId: string }>;
+
   update(
     id: string,
     credential: ConnectionCredentialUpdate,
@@ -501,16 +578,39 @@ export interface ConnectionsService {
   deleteConnection(id: string): Promise<void>;
 
   getAgentConnections(agentId: string): Promise<AgentConnections>;
+  /** UNIT_BOUNDARY_DESCRIPTION: sets the Connections an Agent holds. With `scopes`, a Connection it names is held with that scope, new or held. A set never takes a scope away: a grant it does not name a scope for keeps the scope it has. A grant of the platform Connection that the set adds is held as the Agent itself, unless `asOwner` names it, which only the platform's own provisioning of the assistant's Agent passes; no API caller can, and it is ignored for an Agent that took its connections from another. */
   setAgentConnections(
     agentId: string,
     connectionIds: string[],
-    opts?: { platform?: boolean },
+    opts?: {
+      scopes?: ReadonlyMap<string, GrantScope>;
+      asOwner?: ReadonlySet<string>;
+    },
   ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: writes a new Agent's first grants before the Agent is written, with every check a grant set makes and the credential of each scoped or account grant, so the Agent's first record already holds them and its gateway is built once. Only the create calls it, for the id it has just made for this owner, which is why it asks no one who owns that Agent; nothing is projected onto an Agent that does not exist yet, so the create sets the same Connections once the Agent exists, which writes nothing new and projects them. Answers the Connections granted and their derived credentials, in the order asked, for the Agent's first spec. */
+  grantNewAgent(
+    agentId: string,
+    connectionIds: string[],
+    opts?: {
+      scopes?: ReadonlyMap<string, GrantScope>;
+      asOwner?: ReadonlySet<string>;
+    },
+  ): Promise<{
+    grantedConnectionIds: string[];
+    derivedCredentials: { connectionId: string; key: string }[];
+  }>;
+  /** UNIT_BOUNDARY_DESCRIPTION: takes back what `grantNewAgent` wrote, for a create that did not write its Agent: every grant, and each credential no other grant names. */
+  ungrantNewAgent(agentId: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the scopes a child created from an Agent carries on its grants, by Connection, for the Connections asked about: the scope of each scoped grant of the Agent, so the child is held to what its parent reaches. The DAM Connection is always there with the child's own scope, also when the Agent holds it as its owner: owner access never passes to a child. A grant of any other Connection with no scope is absent. */
+  childScopesOf(
+    agentId: string,
+    connectionIds: readonly string[],
+  ): Promise<Map<string, GrantScope>>;
 
   updateAgentConnections(
     agentId: string,
     change: { grant: string[]; revoke: string[] },
-    opts?: { platform?: boolean },
+    opts?: { scopes?: ReadonlyMap<string, GrantScope> },
   ): Promise<void>;
   setPreferredConnection(agentId: string, connectionId: string): Promise<void>;
 }

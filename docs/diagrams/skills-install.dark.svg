@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 791 537" width="791" height="537" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">Installing a skill from a private source</title><desc id="d">The owner installs a skill. The api-server records the Installed Skill Ref and pushes the agent's desired state. The agent-runtime fetches the skill's archive through its gateway, which adds the owner's GitHub token, then writes the skill into every Skill Path and reports the state applied.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="791" height="537" rx="14" fill="#0d0d0d"/>
+<path d="M72.49 82 V485" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M203.8 82 V485" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M370.43 82 V485" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M584.9 82 V485" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M723.81 82 V485" stroke="#484843" stroke-dasharray="3 4"/>
+<rect x="24" y="24" width="96.98" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="40" y="49" font-size="14.5" font-weight="600" fill="#f0efec">Owner</text>
+<text x="40" y="68" font-size="12" fill="#b5b4aa">Skills page</text>
+<rect x="148.98" y="24" width="109.63" height="58" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="164.98" y="49" font-size="14.5" font-weight="600" fill="#f0efec">api-server</text>
+<text x="164.98" y="68" font-size="12" fill="#b5b4aa">skills</text>
+<rect x="300.29" y="24" width="140.27" height="58" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
+<text x="316.29" y="49" font-size="14.5" font-weight="600" fill="#f0efec">agent-runtime</text>
+<text x="316.29" y="68" font-size="12" fill="#b5b4aa">skill installer</text>
+<rect x="536.86" y="24" width="96.08" height="58" rx="10" fill="#192d25" stroke="#199e70" stroke-width="1.25"/>
+<text x="552.86" y="51" font-size="14.5" font-weight="600" fill="#f0efec">gateway</text>
+<rect x="680.74" y="24" width="86.13" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="696.74" y="51" font-size="14.5" font-weight="600" fill="#f0efec">GitHub</text>
+<path d="M72.49 122 H202.8" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="104.46" cy="110" r="9" fill="#c3c2b7"/><text x="104.46" y="113.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">1</text>
+<text x="150.14" y="114" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">install skill</text>
+<path d="M203.8 156 h30 v16 h-28" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="252.8" cy="160" r="9" fill="#c3c2b7"/><text x="252.8" y="163.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">2</text>
+<text x="269.8" y="164" font-size="12" font-weight="600" fill="#f0efec">record the ref</text>
+<path d="M203.8 206 H369.43" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="247.1" cy="194" r="9" fill="#c3c2b7"/><text x="247.1" y="197.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">3</text>
+<text x="299.11" y="198" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">desired state</text>
+<text x="287.11" y="221" font-size="11" text-anchor="middle" fill="#b5b4aa">runtime channel</text>
+<path d="M370.43 255 H583.9" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="437.65" cy="243" r="9" fill="#c3c2b7"/><text x="437.65" y="246.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">4</text>
+<text x="489.66" y="247" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">fetch archive</text>
+<text x="477.66" y="270" font-size="11" text-anchor="middle" fill="#b5b4aa">placeholder</text>
+<path d="M584.9 304 H722.81" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="614.34" cy="292" r="9" fill="#c3c2b7"/><text x="614.34" y="295.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">5</text>
+<text x="666.35" y="296" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">fetch archive</text>
+<text x="654.35" y="319" font-size="11" text-anchor="middle" fill="#b5b4aa">real token</text>
+<path d="M723.81 353 H585.9" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="630.34" cy="341" r="9" fill="#c3c2b7"/><text x="630.34" y="344.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">6</text>
+<text x="666.35" y="345" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">archive</text>
+<path d="M584.9 387 H371.43" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="453.65" cy="375" r="9" fill="#c3c2b7"/><text x="453.65" y="378.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">7</text>
+<text x="489.66" y="379" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">archive</text>
+<path d="M370.43 421 h30 v16 h-28" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="419.43" cy="425" r="9" fill="#c3c2b7"/><text x="419.43" y="428.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">8</text>
+<text x="436.43" y="429" font-size="12" font-weight="600" fill="#f0efec">write every Skill Path</text>
+<path d="M370.43 471 H204.8" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="247.44" cy="459" r="9" fill="#c3c2b7"/><text x="247.44" y="462.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">9</text>
+<text x="299.11" y="463" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">state applied</text>
+<path d="M24 493 H767" stroke="#484843"/>
+<rect x="24" y="507" width="9" height="9" rx="2" fill="#3987e5"/>
+<text x="40" y="516" font-size="11.5" fill="#b5b4aa">Control plane</text>
+<rect x="144.6" y="507" width="9" height="9" rx="2" fill="#d95926"/>
+<text x="160.6" y="516" font-size="11.5" fill="#b5b4aa">Agent workspace</text>
+<rect x="287.39" y="507" width="9" height="9" rx="2" fill="#199e70"/>
+<text x="303.39" y="516" font-size="11.5" fill="#b5b4aa">Credential boundary</text>
+</svg>

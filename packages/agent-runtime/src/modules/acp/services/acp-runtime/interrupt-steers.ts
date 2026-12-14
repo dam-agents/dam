@@ -44,6 +44,7 @@ export interface InterruptSteers {
     batch: PromptSubmission[],
   ): Promise<SteerOutcome>;
   onClientCancel(sessionId: string): void;
+  clientCancelled(sessionId: string): boolean;
   onTurnStarted(sessionId: string): void;
   consumePromptAnswer(
     sessionId: string,
@@ -243,6 +244,10 @@ export function createInterruptSteers(
 
     onClientCancel(sessionId) {
       cancelledByClient.add(sessionId);
+    },
+
+    clientCancelled(sessionId) {
+      return cancelledByClient.has(sessionId);
     },
 
     onTurnStarted(sessionId) {

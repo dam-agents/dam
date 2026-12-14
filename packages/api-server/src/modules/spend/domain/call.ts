@@ -14,7 +14,9 @@ export type ApiDialect =
   | "openai-responses"
   | "openai-embeddings"
   | "bedrock-invoke"
-  | "bedrock-converse";
+  | "bedrock-converse"
+  /* UNIT_BOUNDARY_DESCRIPTION: a request on a paid provider's host whose path the gateway does not know. It is metered rather than passed as free: the record says so, and the check refuses it like any other call at a limit. */
+  | "unrecognized";
 
 export interface RawUsage {
   readonly inputTokens?: number;
@@ -35,7 +37,6 @@ export interface RawUsage {
 export interface CallRecord {
   readonly callId: string;
   readonly agentId: string;
-  readonly payer: string;
   readonly connectionId: string | null;
   readonly providers: readonly string[];
   readonly sessionId: string | null;
@@ -106,9 +107,11 @@ export function measureCall(record: CallRecord, book: PriceBook): CallMeasure {
       estimateReasons: [],
       amounts: callAmounts(usage, 0, false, false, record.durationMs),
     };
+  /* UNIT_BOUNDARY_DESCRIPTION: a reply the meter could not read as text is counted by its bytes only where those bytes are tokens of the answer. An unrecognized path is no such shape: its reply may be an image, audio or a vector, so its missing counts stay missing and its cost comes from an estimate. */
   const outputShort =
     record.final &&
     record.dialect !== "openai-embeddings" &&
+    record.dialect !== "unrecognized" &&
     (!record.complete || record.usage.outputTokens === undefined);
   const metered: NormalizedUsage = outputShort
     ? {

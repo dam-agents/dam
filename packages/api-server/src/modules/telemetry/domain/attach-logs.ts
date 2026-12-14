@@ -8,7 +8,6 @@ export interface UnattachedLog {
   severity: string;
   service: string;
   agentId: string;
-  invocationId: string | null;
   attributes: Record<string, string>;
 }
 

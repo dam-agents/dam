@@ -7,8 +7,10 @@ import {
 import type {
   EventReportInput,
   ContributionKind,
+  HelloResult,
   HarnessConfigCurrent,
   HarnessConfigService,
+  OnceOriginSession,
   Plugin,
   RuntimeChannelService,
   SessionDefaultsEventPayload,
@@ -32,11 +34,7 @@ import {
   createTriggerStateStore,
   type TriggerStateStore,
 } from "./infrastructure/trigger-state-store.js";
-import {
-  createTriggerPlugin,
-  type InvocationSessions,
-} from "./drivers/trigger-plugin.js";
-import { createInvocationCancelPlugin } from "./drivers/invocation-cancel-plugin.js";
+import { createTriggerPlugin } from "./drivers/trigger-plugin.js";
 import { createSessionMessagePlugin } from "./drivers/session-message-plugin.js";
 import { createPrecheckRunner } from "./infrastructure/precheck-runner.js";
 import { createKitSeedPlugin } from "./drivers/kit-seed-plugin.js";
@@ -44,9 +42,9 @@ import { createGitRunner } from "../git/protocol-client.js";
 import { createWorkspaceSeedPlugin } from "./drivers/workspace-seed-plugin.js";
 import { createWorkspaceCommandPlugin } from "./drivers/workspace-command-plugin.js";
 import { createAgentInstructionsPlugin } from "./drivers/agent-instructions-plugin.js";
+import { createConnectionCredentialChangedPlugin } from "./drivers/connection-credential-changed-plugin.js";
 import {
   createInitializationPlugin,
-  createSubAgentOutcomePlugin,
   createSatelliteOutcomePlugin,
 } from "./drivers/session-event-plugins.js";
 import {
@@ -68,16 +66,14 @@ import {
 } from "./drivers/harness-config-plugin.js";
 import { createModelDiscovery } from "./infrastructure/model-discovery.js";
 import { catalogChoices } from "./domain/catalog-choices.js";
+import { helloUntilAnswered } from "./services/hello-until-answered.js";
 import type { ModelCatalog } from "../model-catalog/index.js";
 import { servedModels } from "../model-router/index.js";
 import {
   createSessionDirectoryReporter,
   type SessionDirectoryReporter,
 } from "./session-directory-report.js";
-import type {
-  TriggerSessionDriver,
-  SubAgentSessionStore,
-} from "../acp/index.js";
+import type { TriggerSessionDriver } from "../acp/index.js";
 
 const SESSION_DIRECTORY_DEBOUNCE_MS = 1_000;
 
@@ -91,7 +87,7 @@ export interface RuntimeChannelComposition {
   writeModelWindows(): Promise<void>;
   sessionDirectory: SessionDirectoryReporter;
   triggerStateStore: TriggerStateStore;
-  helloOnBoot(opts: { agentRuntimeVersion: string }): Promise<void>;
+  helloOnBoot(opts: { agentRuntimeVersion: string }): Promise<HelloResult>;
 }
 
 export interface ComposeRuntimeChannelOpts {
@@ -103,14 +99,9 @@ export interface ComposeRuntimeChannelOpts {
   stateBackend: DocumentStoreBackend;
   harnessClient: HarnessClient;
   triggerDriver: TriggerSessionDriver;
-  invocationSessions?: InvocationSessions;
-  invocationCancel: {
-    cancelRun: (run: string) => Promise<{ ended: boolean; sessionId?: string }>;
-  };
-  subAgentSessions: SubAgentSessionStore;
   onSessionDefaults: (defaults: SessionDefaultsEventPayload) => void;
   onStartupItems: (payload: StartupItemsEventPayload) => Promise<void>;
-  findSessionByRef?: (ref: string) => string | undefined;
+  findOriginSession?: (origin: OnceOriginSession) => string | undefined;
   recordContinuation?: (sessionId: string, scheduleId: string) => void;
   readSessions: () => readonly SessionDirectoryEntry[];
   plugins: readonly Plugin[];
@@ -193,16 +184,13 @@ export async function composeRuntimeChannel(
       }),
       log,
       reporter,
-      ...(opts.findSessionByRef
-        ? { findSessionByRef: opts.findSessionByRef }
+      ...(opts.findOriginSession
+        ? { findOriginSession: opts.findOriginSession }
         : {}),
       ...(opts.recordContinuation
         ? { recordContinuation: opts.recordContinuation }
         : {}),
       ...(opts.catalog ? { catalogListed: () => opts.catalog!.listed() } : {}),
-      ...(opts.invocationSessions
-        ? { invocationSessions: opts.invocationSessions }
-        : {}),
     }),
   );
   const spawnEnv = () => mergedSpawnEnv(opts.envReader);
@@ -229,6 +217,13 @@ export async function composeRuntimeChannel(
     ),
   );
   registry.register(
+    createConnectionCredentialChangedPlugin({
+      refresh: (connectionId) =>
+        opts.catalog?.refreshForCredentialChange(connectionId) ??
+        Promise.resolve(),
+    }),
+  );
+  registry.register(
     eventPlugin("startup-items", "startup-items", async (payload) =>
       opts.onStartupItems(startupItemsEventPayload.parse(payload)),
     ),
@@ -237,16 +232,7 @@ export async function composeRuntimeChannel(
     createSatelliteOutcomePlugin({ driver: opts.triggerDriver }),
   );
   registry.register(
-    createSubAgentOutcomePlugin({
-      driver: opts.triggerDriver,
-      sessions: opts.subAgentSessions,
-    }),
-  );
-  registry.register(
     createSessionMessagePlugin({ driver: opts.triggerDriver, reporter, log }),
-  );
-  registry.register(
-    createInvocationCancelPlugin({ ...opts.invocationCancel, reporter, log }),
   );
 
   const discoverModels = createModelDiscovery({ log });
@@ -296,6 +282,7 @@ export async function composeRuntimeChannel(
     });
   const eventBindings = {
     ...eventDrivers(resolved),
+    "connection-credential-changed": { impl: "connection-credential-changed" },
     ...(harnessConfigs.size > 0 && {
       "harness-config": { impl: "harness-config" },
     }),
@@ -445,33 +432,33 @@ export async function composeRuntimeChannel(
         liveUpdates: true,
         modelRouter: opts.modelRouter === true,
       };
-      // UNIT_BOUNDARY_DESCRIPTION: the first retry comes fast because the usual first failure is a wake's own: the agent's gateway starts beside the guest and is often still coming up when the runtime first says hello, and a 1 s wait put that whole second on the agent's wake.
-      for (let delay = 100; ; delay = Math.min(delay * 2, 30_000)) {
-        const harnessConfigCurrent = await harnessConfigPlugin?.readCurrent({
-          discover: false,
-        });
-        const harnessConfigCurrentByHarness = await harnessConfigByHarness();
-        const local = stateStore.read();
-        log(
-          `[runtime] hello → local v=${local.lastAppliedVersion} hash=${(local.lastAppliedHash ?? "<none>").slice(0, 8)} capabilities={contributions:${contributionKinds.join("|")}, events:${eventKinds.join("|")}}`,
-        );
-        try {
-          await harnessClient.runtime.v1.hello.mutate({
-            lastAppliedVersion: local.lastAppliedVersion || undefined,
-            lastAppliedHash: local.lastAppliedHash ?? undefined,
-            protocolVersion: "v1",
-            agentRuntimeVersion,
-            capabilities,
-            harnessConfigCurrent,
-            harnessConfigCurrentByHarness,
+      const hello = await helloUntilAnswered({
+        log,
+        attempt: async (signal) => {
+          const harnessConfigCurrent = await harnessConfigPlugin?.readCurrent({
+            discover: false,
           });
-          sessionDirectory.report();
-          return;
-        } catch (err) {
-          log(`[runtime] hello failed: ${(err as Error).message}`);
-        }
-        await new Promise((r) => setTimeout(r, delay));
-      }
+          const harnessConfigCurrentByHarness = await harnessConfigByHarness();
+          const local = stateStore.read();
+          log(
+            `[runtime] hello → local v=${local.lastAppliedVersion} hash=${(local.lastAppliedHash ?? "<none>").slice(0, 8)} capabilities={contributions:${contributionKinds.join("|")}, events:${eventKinds.join("|")}}`,
+          );
+          return await harnessClient.runtime.v1.hello.mutate(
+            {
+              lastAppliedVersion: local.lastAppliedVersion || undefined,
+              lastAppliedHash: local.lastAppliedHash ?? undefined,
+              protocolVersion: "v1",
+              agentRuntimeVersion,
+              capabilities,
+              harnessConfigCurrent,
+              harnessConfigCurrentByHarness,
+            },
+            { signal },
+          );
+        },
+      });
+      sessionDirectory.report();
+      return hello;
     },
   };
 }

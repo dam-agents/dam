@@ -2,58 +2,53 @@
 import type { FeatureMode, Schedule, SchedulesService } from "api-server-api";
 import { describe, expect, it, vi } from "vitest";
 
-import { securityCheckSchedule } from "../../modules/assistant-schedules/domain/security-check.js";
+import {
+  composeSecurityCheckTask,
+  weeklyRuleFor,
+} from "../../modules/assistant-schedules/domain/security-check.js";
 import type {
   AssistantScheduleRow,
   AssistantSchedulesRepository,
 } from "../../modules/assistant-schedules/infrastructure/assistant-schedules-repository.js";
-import { createAssistantSchedule } from "../../modules/assistant-schedules/services/assistant-schedule-service.js";
+import { createSecurityChecks } from "../../modules/assistant-schedules/services/assistant-schedule-service.js";
 
 const OWNER = "owner-1";
-const KIND = securityCheckSchedule.kind;
 const NOW = new Date("2026-11-17T09:00:00.000Z");
 const LATER = new Date("2026-11-17T09:30:00.000Z");
 
 function memoryRepo(): AssistantSchedulesRepository & {
-  row: (kind?: string) => AssistantScheduleRow | null;
+  row: () => AssistantScheduleRow | null;
   failNextSave: () => void;
 } {
-  const stored = new Map<string, AssistantScheduleRow>();
+  let stored: AssistantScheduleRow | null = null;
   let saveFails = false;
   return {
-    row: (kind = KIND) => stored.get(kind) ?? null,
+    row: () => stored,
     failNextSave: () => {
       saveFails = true;
     },
-    find: async (_owner, kind) => stored.get(kind) ?? null,
-    save: async (_owner, kind, schedule) => {
+    find: async () => stored,
+    save: async (_owner, schedule) => {
       if (saveFails) {
         saveFails = false;
         throw new Error("database unavailable");
       }
-      stored.set(kind, { ...schedule, items: [], reportedAt: null });
+      stored = { ...schedule, items: [], reportedAt: null };
     },
-    setLevel: async (_owner, kind, level) => {
-      const row = stored.get(kind);
-      if (row !== undefined) stored.set(kind, { ...row, level });
+    setLevel: async (_owner, level) => {
+      if (stored !== null) stored = { ...stored, level };
     },
-    report: async (_owner, kind, items, when) => {
-      const row = stored.get(kind);
-      if (row === undefined) return null;
-      const next = {
-        ...row,
+    report: async (_owner, items, when) => {
+      if (stored === null) return null;
+      stored = {
+        ...stored,
         items: [...items],
-        reportedAt: when.keepTime ? (row.reportedAt ?? when.at) : when.at,
+        reportedAt: when.keepTime ? (stored.reportedAt ?? when.at) : when.at,
       };
-      stored.set(kind, next);
-      return next;
+      return stored;
     },
-    delete: async (_owner, kind) => {
-      stored.delete(kind);
-    },
-    listAgentIds: async () => [...stored.values()].map((row) => row.agentId),
-    deleteForAgent: async () => {
-      stored.clear();
+    delete: async () => {
+      stored = null;
     },
   };
 }
@@ -127,31 +122,26 @@ function world(
     schedules.delete(id);
   });
   const repo = memoryRepo();
-  const scheduleFor = (
-    definition = securityCheckSchedule,
-  ): ReturnType<typeof createAssistantSchedule> =>
-    createAssistantSchedule({
-      definition,
-      owner: OWNER,
-      repo,
-      assistantName: "Ada",
-      mode: opts.mode ?? "user",
-      enabled: async () => opts.enabled ?? true,
-      assistantAgentId: async () =>
-        state.assistant === undefined ? "agent-ada" : state.assistant,
-      ownsAgent: async () => opts.owned ?? true,
-      schedules: {
-        get: async (id) => schedules.get(id) ?? null,
-        createRRule,
-        updateRRule,
-        delete: deleteSchedule,
-      },
-      lock,
-      now: () => state.now,
-    });
+  const checks = createSecurityChecks({
+    owner: OWNER,
+    repo,
+    assistantName: "Ada",
+    mode: opts.mode ?? "user",
+    enabled: async () => opts.enabled ?? true,
+    assistantAgentId: async () =>
+      state.assistant === undefined ? "agent-ada" : state.assistant,
+    ownsAgent: async () => opts.owned ?? true,
+    schedules: {
+      get: async (id) => schedules.get(id) ?? null,
+      createRRule,
+      updateRRule,
+      delete: deleteSchedule,
+    },
+    lock,
+    now: () => state.now,
+  });
   return {
-    checks: scheduleFor(),
-    scheduleFor,
+    checks,
     state,
     lockCalls,
     repo,
@@ -171,7 +161,7 @@ describe("turning the security check on", () => {
     expect(w.createRRule.mock.calls[0]?.[0]).toMatchObject({
       name: "Security advisory",
       agentId: "agent-ada",
-      rrule: securityCheckSchedule.rule(OWNER),
+      rrule: weeklyRuleFor(OWNER),
       timezone: "UTC",
       sessionMode: "fresh",
       sessionTitle: "Security advisory",
@@ -204,7 +194,7 @@ describe("turning the security check on", () => {
   it("leaves a schedule that still stands alone", async () => {
     const w = world();
     await w.checks.enable();
-    await w.checks.report(["bot: shared sign-in"]);
+    await w.checks.report({ problems: ["bot: shared sign-in"] });
     await w.checks.enable();
     expect(w.createRRule).toHaveBeenCalledTimes(1);
     expect(w.repo.row()?.items).toEqual(["bot: shared sign-in"]);
@@ -214,7 +204,7 @@ describe("turning the security check on", () => {
   it("makes the schedule again after the owner deleted it", async () => {
     const w = world();
     await w.checks.enable();
-    await w.checks.report(["bot: shared sign-in"]);
+    await w.checks.report({ problems: ["bot: shared sign-in"] });
     w.schedules.clear();
     await w.checks.enable();
     expect(w.createRRule).toHaveBeenCalledTimes(2);
@@ -243,18 +233,12 @@ describe("turning the security check on", () => {
 
   // TEST_SCENARIO: the minute of the week comes from the owner, so one person's check keeps its time and the rule is a weekly one the Schedule accepts.
   it("derives a stable weekly rule from the owner", () => {
-    expect(securityCheckSchedule.rule(OWNER)).toBe(
-      securityCheckSchedule.rule(OWNER),
-    );
-    expect(securityCheckSchedule.rule(OWNER)).toMatch(
+    expect(weeklyRuleFor(OWNER)).toBe(weeklyRuleFor(OWNER));
+    expect(weeklyRuleFor(OWNER)).toMatch(
       /^FREQ=WEEKLY;BYDAY=(MO|TU|WE|TH|FR|SA|SU);BYHOUR=([01]?\d|2[0-3]);BYMINUTE=[0-5]?\d$/,
     );
     expect(
-      new Set(
-        ["a", "b", "c", "d", "e", "f"].map((owner) =>
-          securityCheckSchedule.rule(owner),
-        ),
-      ).size,
+      new Set(["a", "b", "c", "d", "e", "f"].map((o) => weeklyRuleFor(o))).size,
     ).toBeGreaterThan(1);
   });
 });
@@ -294,7 +278,7 @@ describe("the check where nobody flipped a switch", () => {
   it("follows the assistant when it is made again", async () => {
     const w = world();
     await w.checks.ensure();
-    await w.checks.report(["bot: shared sign-in"]);
+    await w.checks.report({ problems: ["bot: shared sign-in"] });
     w.schedules.clear();
     w.state.assistant = "agent-ada-2";
     await w.checks.ensure();
@@ -341,11 +325,11 @@ describe("a schedule made by an earlier release", () => {
       name: "My Monday check",
       rrule: "FREQ=WEEKLY;BYDAY=MO;BYHOUR=8;BYMINUTE=0",
       timezone: "Europe/Prague",
-      task: securityCheckSchedule.task("standard"),
+      task: composeSecurityCheckTask("standard"),
       sessionMode: "fresh",
     });
     expect(w.schedules.get("schedule-1")?.spec.task).toBe(
-      securityCheckSchedule.task("standard"),
+      composeSecurityCheckTask("standard"),
     );
   });
 
@@ -410,7 +394,7 @@ describe("a schedule made by an earlier release", () => {
     madeEarlier(on);
     const off = world({ mode: "off" });
     off.schedules.set("schedule-1", on.schedules.get("schedule-1") as Schedule);
-    await off.repo.save(OWNER, KIND, {
+    await off.repo.save(OWNER, {
       agentId: "agent-ada",
       scheduleId: "schedule-1",
       level: null,
@@ -441,7 +425,7 @@ describe("the level of the check", () => {
   it("lets the check ask agents at the top level", async () => {
     const w = world();
     await w.checks.enable();
-    await w.checks.enable("deep");
+    await w.checks.setLevel("deep");
     expect(w.createRRule).toHaveBeenCalledTimes(1);
     expect(await w.checks.level()).toBe("deep");
     expect(taskOf(w)).toContain(ASKS_AGENTS);
@@ -457,8 +441,8 @@ describe("the level of the check", () => {
   // TEST_SCENARIO: the owner lowers the check from the top level, so the next run asks no Agent again.
   it("stops asking agents when the level is lowered", async () => {
     const w = world();
-    await w.checks.enable("deep");
-    await w.checks.enable("standard");
+    await w.checks.setLevel("deep");
+    await w.checks.setLevel("standard");
     expect(await w.checks.level()).toBe("standard");
     expect(taskOf(w)).not.toContain(ASKS_AGENTS);
   });
@@ -473,7 +457,7 @@ describe("the level of the check", () => {
       ...schedule,
       spec: { ...schedule.spec, settings: { effort: "low", cacheTtl: "1h" } },
     });
-    await w.checks.enable("deep");
+    await w.checks.setLevel("deep");
     expect(w.updateRRule.mock.calls[0]?.[0].settings).toBeUndefined();
     expect(w.schedules.get("schedule-1")?.spec.settings).toEqual({
       effort: "low",
@@ -484,9 +468,10 @@ describe("the level of the check", () => {
   // TEST_SCENARIO: an earlier release stored an effort as the level. Such a record is the standard check: it shows as that and its task asks no Agent.
   it("reads an effort level of an earlier release as the standard check", async () => {
     const w = world();
-    await w.checks.enable("high");
-    expect(w.repo.row()?.level).toBe("high");
-    expect(taskOf(w)).toBe(securityCheckSchedule.task("standard"));
+    await w.checks.enable();
+    await w.repo.setLevel(OWNER, "high");
+    expect(await w.checks.level()).toBe("standard");
+    expect(taskOf(w)).toBe(composeSecurityCheckTask("standard"));
     expect(taskOf(w)).not.toContain(ASKS_AGENTS);
   });
 
@@ -494,14 +479,14 @@ describe("the level of the check", () => {
   it("keeps an owner who chose no check without one", async () => {
     const w = world({ mode: "on" });
     await w.checks.ensure();
-    await w.checks.report(["bot: shared sign-in"]);
-    await w.checks.stop();
+    await w.checks.report({ problems: ["bot: shared sign-in"] });
+    await w.checks.setLevel("off");
     expect(w.deleteSchedule).toHaveBeenCalledWith("schedule-1");
-    expect(await w.checks.level()).toBeNull();
+    expect(await w.checks.level()).toBe("off");
     expect(await w.checks.current()).toBeNull();
     await w.checks.ensure();
     expect(w.createRRule).toHaveBeenCalledTimes(1);
-    await w.checks.enable("standard");
+    await w.checks.setLevel("standard");
     expect(w.createRRule).toHaveBeenCalledTimes(2);
     expect(await w.checks.level()).toBe("standard");
   });
@@ -509,9 +494,9 @@ describe("the level of the check", () => {
   // TEST_SCENARIO: the owner deleted the Schedule with the controls every Schedule has, so no check runs and the level says so.
   it("has no level once the owner deleted the schedule", async () => {
     const w = world();
-    await w.checks.enable("deep");
+    await w.checks.setLevel("deep");
     w.schedules.delete("schedule-1");
-    expect(await w.checks.level()).toBeNull();
+    expect(await w.checks.level()).toBe("off");
   });
 
   // TEST_SCENARIO: a release before the level let every check ask Agents, and its record names no level. The refresh gives that Schedule the task that asks none, since its owner never chose the top level.
@@ -522,20 +507,20 @@ describe("the level of the check", () => {
     const schedule = w.schedules.get("schedule-1");
     if (row === null || schedule?.spec.type !== "rrule")
       throw new Error("no schedule made");
-    await w.repo.save(OWNER, KIND, { ...row, level: null });
+    await w.repo.save(OWNER, { ...row, level: null });
     w.schedules.set(schedule.id, {
       ...schedule,
-      spec: { ...schedule.spec, task: securityCheckSchedule.task("deep") },
+      spec: { ...schedule.spec, task: composeSecurityCheckTask("deep") },
     });
     await w.checks.refresh();
-    expect(taskOf(w)).toBe(securityCheckSchedule.task("standard"));
+    expect(taskOf(w)).toBe(composeSecurityCheckTask("standard"));
     expect(taskOf(w)).not.toContain(ASKS_AGENTS);
   });
 
   // TEST_SCENARIO: the owner chose the top level, so a refresh after a release keeps the task that asks Agents.
   it("keeps the top level across a release", async () => {
     const w = world();
-    await w.checks.enable("deep");
+    await w.checks.setLevel("deep");
     const schedule = w.schedules.get("schedule-1");
     if (schedule?.spec.type !== "rrule") throw new Error("no schedule made");
     w.schedules.set(schedule.id, {
@@ -543,28 +528,7 @@ describe("the level of the check", () => {
       spec: { ...schedule.spec, task: "the procedure of an earlier release" },
     });
     await w.checks.refresh();
-    expect(taskOf(w)).toBe(securityCheckSchedule.task("deep"));
-  });
-});
-
-describe("another kind of assistant schedule", () => {
-  // TEST_SCENARIO: a second default Schedule shares the store with the security check; each kind keeps its own Schedule and its own alert, so turning one off leaves the other as it was.
-  it("keeps its own schedule and alert beside the security check", async () => {
-    const w = world();
-    const digest = w.scheduleFor({
-      ...securityCheckSchedule,
-      kind: "digest",
-      name: "Weekly digest",
-    });
-    await w.checks.enable();
-    await digest.enable();
-    await w.checks.report(["bot: shared sign-in"]);
-    await digest.report(["3 runs failed"]);
-    expect(w.repo.row()?.items).toEqual(["bot: shared sign-in"]);
-    expect(w.repo.row("digest")?.items).toEqual(["3 runs failed"]);
-    await digest.disable();
-    expect(w.repo.row("digest")).toBeNull();
-    expect(w.repo.row()?.scheduleId).toBe("schedule-1");
+    expect(taskOf(w)).toBe(composeSecurityCheckTask("deep"));
   });
 });
 
@@ -573,7 +537,7 @@ describe("turning the security check off", () => {
   it("deletes the schedule and the last report", async () => {
     const w = world();
     await w.checks.enable();
-    await w.checks.report(["bot: shared sign-in"]);
+    await w.checks.report({ problems: ["bot: shared sign-in"] });
     await w.checks.disable();
     expect(w.deleteSchedule).toHaveBeenCalledWith("schedule-1");
     expect(w.repo.row()).toBeNull();
@@ -595,15 +559,14 @@ describe("the assistant's report", () => {
   it("keeps the last report and shows it", async () => {
     const w = world();
     await w.checks.enable();
-    await w.checks.report(["old"]);
-    const reported = await w.checks.report([
-      "bot: shared sign-in",
-      "ci: full access",
-    ]);
+    await w.checks.report({ problems: ["old"] });
+    const reported = await w.checks.report({
+      problems: ["bot: shared sign-in", "ci: full access"],
+    });
     const expected = {
       agentId: "agent-ada",
       scheduleId: "schedule-1",
-      items: ["bot: shared sign-in", "ci: full access"],
+      problems: ["bot: shared sign-in", "ci: full access"],
       reportedAt: NOW.toISOString(),
     };
     expect(reported).toEqual(expected);
@@ -614,33 +577,38 @@ describe("the assistant's report", () => {
   it("keeps the report's time on an update, and moves it on a new check", async () => {
     const w = world();
     await w.checks.enable();
-    await w.checks.report(["bot: shared sign-in", "ci: full access"]);
+    await w.checks.report({
+      problems: ["bot: shared sign-in", "ci: full access"],
+    });
     w.state.now = LATER;
-    const updated = await w.checks.report(["ci: full access"], {
+    const updated = await w.checks.report({
+      problems: ["ci: full access"],
       update: true,
     });
     expect(updated).toMatchObject({
-      items: ["ci: full access"],
+      problems: ["ci: full access"],
       reportedAt: NOW.toISOString(),
     });
-    expect(await w.checks.report(["ci: full access"])).toMatchObject({
-      reportedAt: LATER.toISOString(),
-    });
+    expect(
+      await w.checks.report({ problems: ["ci: full access"] }),
+    ).toMatchObject({ reportedAt: LATER.toISOString() });
   });
 
   // TEST_SCENARIO: a report with no problem says the setup is fine, so it is recorded and the earlier alert goes.
   it("clears the alert when a check finds nothing", async () => {
     const w = world();
     await w.checks.enable();
-    await w.checks.report(["bot: shared sign-in"]);
-    expect(await w.checks.report([])).toMatchObject({ items: [] });
+    await w.checks.report({ problems: ["bot: shared sign-in"] });
+    expect(await w.checks.report({ problems: [] })).toMatchObject({
+      problems: [],
+    });
     expect(await w.checks.current()).toBeNull();
   });
 
   // TEST_SCENARIO: a person who never turned the check on has no record, so a report an agent sends anyway is answered with nothing recorded and no alert appears.
   it("records nothing for a person without a check", async () => {
     const w = world();
-    expect(await w.checks.report(["x"])).toBeNull();
+    expect(await w.checks.report({ problems: ["x"] })).toBeNull();
     expect(await w.checks.current()).toBeNull();
   });
 
@@ -648,7 +616,7 @@ describe("the assistant's report", () => {
   it("keeps and shows nothing while the feature is off", async () => {
     const off = world({ enabled: false });
     await off.checks.enable();
-    expect(await off.checks.report(["x"])).toBeNull();
+    expect(await off.checks.report({ problems: ["x"] })).toBeNull();
     expect(await off.checks.current()).toBeNull();
   });
 
@@ -656,7 +624,7 @@ describe("the assistant's report", () => {
   it("shows nothing once the owner deleted the schedule", async () => {
     const w = world();
     await w.checks.enable();
-    await w.checks.report(["bot: shared sign-in"]);
+    await w.checks.report({ problems: ["bot: shared sign-in"] });
     w.schedules.clear();
     expect(await w.checks.current()).toBeNull();
   });
@@ -665,7 +633,7 @@ describe("the assistant's report", () => {
   it("shows nothing for an agent the owner no longer has", async () => {
     const w = world({ owned: false });
     await w.checks.enable();
-    await w.checks.report(["bot: shared sign-in"]);
+    await w.checks.report({ problems: ["bot: shared sign-in"] });
     expect(await w.checks.current()).toBeNull();
   });
 });

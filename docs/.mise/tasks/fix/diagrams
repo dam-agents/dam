@@ -1,0 +1,71 @@
+#!/usr/bin/env node
+//MISE description="Draw the pictures of docs/diagrams from their specs (`-- --check` only verifies)"
+/* UNIT_BOUNDARY_DESCRIPTION: A picture is a projection of its spec, never drawn or edited by hand:
+change docs/diagrams/<name>.json, run this, commit the spec and both pictures. A spec that cannot
+be drawn, or a picture wider than a doc page, stops the run before it writes anything.
+`-- --worst-case <dir>` writes, into a directory of your own, pictures whose every text is
+stretched to the width the layout kept for it: what a reader with a wider system font sees. */
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { DIAGRAM_DIR, loadDiagrams, pictures } from "../../lib/diagram/files.mjs";
+
+function drawAll(options) {
+  const files = new Map();
+  const problems = [];
+  for (const diagram of loadDiagrams()) {
+    const found = [...diagram.problems];
+    if (!found.length) {
+      const drawn = pictures(diagram, options);
+      found.push(...drawn.problems);
+      if (!found.length) for (const picture of drawn.pictures) files.set(picture.file, picture.svg);
+    }
+    for (const problem of found) problems.push(`docs/diagrams/${diagram.file}: ${problem}`);
+  }
+  return { files, problems };
+}
+
+export function run({ check, worstCaseDir }) {
+  const { files, problems } = drawAll({ worstCase: Boolean(worstCaseDir) });
+  if (problems.length) {
+    process.stderr.write(`❌ ${problems.join("\n❌ ")}\n`);
+    process.exit(1);
+  }
+
+  if (worstCaseDir) {
+    mkdirSync(worstCaseDir, { recursive: true });
+    for (const [file, svg] of files) writeFileSync(join(worstCaseDir, file), svg);
+    process.stdout.write(`✅ Wrote ${files.size} worst-case pictures to ${worstCaseDir}\n`);
+    return;
+  }
+
+  const committed = readdirSync(DIAGRAM_DIR).filter((file) => file.endsWith(".svg"));
+  const stale = committed.filter((file) => !files.has(file));
+  const changed = [...files].filter(([file, svg]) => !existsSync(join(DIAGRAM_DIR, file)) || readFileSync(join(DIAGRAM_DIR, file), "utf8") !== svg).map(([file]) => file);
+
+  if (check) {
+    if (stale.length || changed.length) {
+      for (const file of changed) process.stderr.write(`❌ docs/diagrams/${file} does not match its spec\n`);
+      for (const file of stale) process.stderr.write(`❌ docs/diagrams/${file} has no spec\n`);
+      process.stderr.write("Run: mise run //docs:fix:diagrams\n");
+      process.exit(1);
+    }
+    process.stdout.write(`✅ ${files.size} pictures match their specs.\n`);
+    return;
+  }
+
+  for (const file of stale) rmSync(join(DIAGRAM_DIR, file));
+  for (const file of changed) writeFileSync(join(DIAGRAM_DIR, file), files.get(file));
+  process.stdout.write(`✅ docs/diagrams: ${changed.length} written, ${stale.length} removed, ${files.size - changed.length} unchanged\n`);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const at = process.argv.indexOf("--worst-case");
+  const worstCaseDir = at === -1 ? null : process.argv[at + 1];
+  if (at !== -1 && (!worstCaseDir || worstCaseDir.startsWith("--"))) {
+    process.stderr.write("❌ --worst-case needs a directory to write into, outside docs/diagrams\n");
+    process.exit(1);
+  }
+  run({ check: process.argv.includes("--check"), worstCaseDir: worstCaseDir && resolve(worstCaseDir) });
+}

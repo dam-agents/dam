@@ -361,10 +361,17 @@ export function createKitApplyToAgent(deps: KitApplyToAgentDeps) {
     if (kit.seed) await seedOrRefuse(agent, kitSeedPayload(kit.seed));
 
     if (grants.length > 0)
-      await deps.connections.updateAgentConnections(agent.id, {
-        grant: grants,
-        revoke: [],
-      });
+      await deps.connections.updateAgentConnections(
+        agent.id,
+        { grant: grants, revoke: [] },
+        {
+          scopes: new Map(
+            Object.entries(input.connectionScopes ?? {}).filter(([id]) =>
+              grants.includes(id),
+            ),
+          ),
+        },
+      );
     if (env !== null || kit.requireConnectionAddress !== undefined)
       await deps.agents.update({
         id: agent.id,

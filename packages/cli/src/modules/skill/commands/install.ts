@@ -1,5 +1,8 @@
 import { Command } from "commander";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { printServiceError } from "../../shared/trpc/print.js";
+import { mapWakeError } from "../domain/errors.js";
+import { scanCatalog } from "./catalog.js";
 import {
   EXIT_AGENT_NOT_REACHABLE,
   EXIT_INVALID_INPUT,
@@ -49,14 +52,14 @@ export function buildInstallCommand(deps: SkillCommandDeps): Command {
         }
         const name = opts.name;
 
-        const { host, agentId, svc, source } = await resolveSkillTarget(
+        const { host, agentId, trpc, source } = await resolveSkillTarget(
           deps,
           ref,
           opts.source,
           opts.server,
         );
 
-        const catalogRes = await svc.catalog(source.id, agentId);
+        const catalogRes = await scanCatalog(trpc, source.id, agentId);
         if (!catalogRes.ok) {
           const e = catalogRes.error;
           switch (e.kind) {
@@ -90,14 +93,18 @@ export function buildInstallCommand(deps: SkillCommandDeps): Command {
           process.exit(EXIT_INVALID_INPUT);
         }
 
-        const installRes = await svc.install({
-          agentId,
-          source: source.gitUrl,
-          name,
-          version: scanned.version,
-          contentHash: scanned.contentHash,
-          ...(source.path !== undefined ? { path: source.path } : {}),
-        });
+        const installRes = await trpcCall(
+          () =>
+            trpc.skills.install.mutate({
+              agentId,
+              source: source.gitUrl,
+              name,
+              version: scanned.version,
+              contentHash: scanned.contentHash,
+              ...(source.path !== undefined ? { path: source.path } : {}),
+            }),
+          mapWakeError,
+        );
         if (!installRes.ok) {
           if (installRes.error.kind === "agent-not-reachable") {
             process.stderr.write(`error: ${installRes.error.reason}\n`);

@@ -8,6 +8,12 @@ const CONTROL_OR_BREAK = /[\x00-\x1f\x7f-\x9f]/g;
  * the cursor or rewrite a line the user is asked to check. Tab and newline
  * stay when `lines` is set, for text that has lines.
  */
-export function printable(text: string, opts?: { lines?: boolean }): string {
-  return text.replace(opts?.lines ? CONTROL : CONTROL_OR_BREAK, "");
+export function printable(
+  text: string,
+  opts?: { lines?: boolean; replacement?: string },
+): string {
+  return text.replace(
+    opts?.lines ? CONTROL : CONTROL_OR_BREAK,
+    opts?.replacement ?? "",
+  );
 }

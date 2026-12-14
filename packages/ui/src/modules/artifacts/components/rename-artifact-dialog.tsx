@@ -3,12 +3,7 @@ import { ARTIFACT_TITLE_MAX_LENGTH, isArtifactIcon } from "api-server-api";
 import { useState } from "react";
 
 import { FormField } from "@/components/form-field";
-import {
-  DialogActions,
-  DialogBody,
-  DialogHeader,
-  Modal,
-} from "@/components/modal";
+import { isRenameSubmitKey, RenameDialog } from "@/components/rename-dialog";
 import { Input } from "@/components/ui/input";
 
 import { useUpdateArtifact } from "../api/mutations.js";
@@ -52,27 +47,18 @@ export function RenameArtifactDialog({ artifact, onClose }: Props) {
     );
   };
 
-  const onEnter = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.nativeEvent.isComposing) save();
-  };
-
   return (
-    <Modal onClose={pending ? undefined : onClose}>
-      <DialogHeader
-        onClose={onClose}
-        closeDisabled={pending}
-        title="Rename artifact"
-      />
-      <DialogBody>
-        <FormField label="Title">
-          <Input
-            value={title}
-            autoFocus
-            maxLength={ARTIFACT_TITLE_MAX_LENGTH}
-            onChange={(e) => setTitle(e.target.value)}
-            onKeyDown={onEnter}
-          />
-        </FormField>
+    <RenameDialog
+      title="Rename artifact"
+      fieldLabel="Title"
+      value={title}
+      onChange={setTitle}
+      onSubmit={save}
+      onClose={onClose}
+      pending={pending}
+      disabled={!title.trim() || !iconValid}
+      inputProps={{ maxLength: ARTIFACT_TITLE_MAX_LENGTH, autoFocus: true }}
+      extraFields={
         <FormField
           label="Icon"
           hint="One emoji. It marks the artifact in the list and in its browser tab."
@@ -84,19 +70,12 @@ export function RenameArtifactDialog({ artifact, onClose }: Props) {
             placeholder="📄"
             className="w-20 text-center text-base"
             onChange={(e) => setIcon(e.target.value)}
-            onKeyDown={onEnter}
+            onKeyDown={(e) => {
+              if (isRenameSubmitKey(e)) save();
+            }}
           />
         </FormField>
-      </DialogBody>
-      <DialogActions
-        onCancel={onClose}
-        cancelDisabled={pending}
-        label="Save"
-        pendingLabel="Saving…"
-        pending={pending}
-        disabled={!title.trim() || !iconValid}
-        onSubmit={save}
-      />
-    </Modal>
+      }
+    />
   );
 }

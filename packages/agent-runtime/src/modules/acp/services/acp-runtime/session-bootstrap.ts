@@ -7,14 +7,19 @@ import type { ClientChannel } from "../../infrastructure/client-channel.js";
 import type { HistoryProvider } from "../../infrastructure/history-provider.js";
 import type { Sender } from "agent-runtime-api";
 import type {
-  PlatformContinuedFrom,
   PlatformSenderEntry,
   PlatformUndeliveredPrompt,
   PlatformVerdict,
   QueuedPrompt,
   SessionSteering,
 } from "api-server-api";
-import type { ReplayClip, SessionTranscript } from "./session-transcript.js";
+import type {
+  LineAddress,
+  ReplayClip,
+  SessionTranscript,
+} from "./session-transcript.js";
+import type { ReplayLogs } from "../../infrastructure/replay-log-store.js";
+import type { PlatformCatchUpMeta } from "api-server-api";
 
 type WaiterKind = "load" | "resume";
 
@@ -31,9 +36,20 @@ interface Waiter {
   originalId: JsonRpcId;
   tail: boolean;
   loadToken?: string;
+  since?: LineAddress;
+}
+
+const SINCE_READ_BYTES = 16 * 1024 * 1024;
+
+type HistorySource = "memory" | "file" | "provider" | "harness";
+
+interface ServedHistory {
+  source: HistorySource;
+  readMs: number;
 }
 
 interface BootstrapState {
+  startedAt: number;
   waiters: Waiter[];
   fills: ((loaded: boolean) => void)[];
   adjustLines?: (lines: string[]) => string[];
@@ -52,7 +68,7 @@ export interface SessionBootstrap {
     channel: ClientChannel,
     originalId: JsonRpcId,
     sessionId: string,
-    opts?: { tail?: boolean; loadToken?: string },
+    opts?: { tail?: boolean; loadToken?: string; since?: LineAddress },
   ): void;
   requestPage(
     channel: ClientChannel,
@@ -88,6 +104,7 @@ export interface SessionBootstrapDeps {
   loadTimeoutMs: number;
   log(msg: string): void;
   historyProvider?: HistoryProvider;
+  historyPageFrames: number;
   onProviderServed(sessionId: string): void;
   harnessLoadOrphaned(sessionId: string): boolean;
   turnInFlight(sessionId: string): boolean;
@@ -102,8 +119,10 @@ export interface SessionBootstrapDeps {
   runStartsOf(sessionId: string): string[];
   attributionOf(sessionId: string): Attribution;
   turnSenderOf(sessionId: string): Sender | undefined;
-  continuedFromOf(sessionId: string): PlatformContinuedFrom | null;
   onLoadOrphaned(sessionId: string, outboundId: number): void;
+  onFillStarted?(sessionId: string): void;
+  files?: ReplayLogs;
+  onFillEnded?(sessionId: string, filled: boolean): void;
   mcpServersFor(sessionId: string): unknown[];
 }
 
@@ -130,9 +149,12 @@ export interface SessionBootstrapDeps {
  * load the session again. A client's session/resume never reaches the harness
  * at all: the runtime answers it here, which hides harnesses that cannot
  * resume. requestPage serves older transcript ranges for a load that carries a
- * replayBefore cursor; the cursor names one transcript generation, so a cursor
- * minted before a restart or rebuild is refused rather than bootstrapped or
- * served from a renumbered log.
+ * replayBefore cursor; the cursor names one transcript generation, or a
+ * position in the Session's Replay Log, so a cursor minted before a rebuild is
+ * refused rather than bootstrapped or served from a renumbered log. The
+ * waiters of a fill are answered once its lines reached the Replay Log, or
+ * after a second at most, so the cursor they get names a position in the file
+ * and still pages after the runtime forgets the idle Session.
  * A failed load of a Session the harness never stored settles it: the prompt
  * its cut first turn kept becomes undelivered, a Session that holds no prompt
  * is retired, and the error carries `data.platform.unstored` with the
@@ -142,10 +164,35 @@ export interface SessionBootstrapDeps {
  * process at all, the response is synthesized with placeholder metadata, and
  * the session is reported provider-served so the runtime knows the harness
  * itself has not loaded it yet. Any provider failure falls back to the
- * harness load.
+ * harness load. A fill that starts for a tail load asks a provider that reads
+ * windows, the Session's Replay Log, for the newest part of the history alone,
+ * so a cold open does not read what it does not show; its log then continues
+ * before its first entry in that log, and a page past the log's start is read
+ * from it. A Session with no Replay Log answers no window, and is read whole.
+ * A fill for anything else — a whole load, the runtime's own fill — reads the
+ * whole history, as one that keeps the conversation must, and a whole load
+ * of a log filled that way first replays the history before it.
  * fill runs the same cold fill for the runtime itself, with no client
  * waiting: it reports whether the transcript now holds the session.
  */
+const WRITTEN_WAIT_MS = 1_000;
+
+function onceWritten(written: Promise<void> | null, then: () => void): void {
+  if (written === null) {
+    then();
+    return;
+  }
+  let answered = false;
+  const answer = () => {
+    if (answered) return;
+    answered = true;
+    clearTimeout(timer);
+    then();
+  };
+  const timer = setTimeout(answer, WRITTEN_WAIT_MS);
+  written.then(answer, answer);
+}
+
 export function createSessionBootstrap(
   deps: SessionBootstrapDeps,
 ): SessionBootstrap {
@@ -159,11 +206,13 @@ export function createSessionBootstrap(
     superseded: string[],
     runStarts: string[],
     queue: QueuedPrompt[],
-    continuedFrom: PlatformContinuedFrom | null,
     attribution: Attribution,
     capabilities: SessionCapabilities,
+    history: ServedHistory | null = null,
+    catchUp: PlatformCatchUpMeta = {},
   ): unknown {
-    const extras: Record<string, unknown> = { ...capabilities };
+    const extras: Record<string, unknown> = { ...capabilities, ...catchUp };
+    if (history !== null) extras.history = history;
     if (clip.clipped)
       extras.clipped = clip.older !== undefined ? { older: clip.older } : {};
     if (turn !== null) extras.turn = turn;
@@ -171,7 +220,6 @@ export function createSessionBootstrap(
     if (superseded.length > 0) extras.superseded = superseded;
     if (runStarts.length > 0) extras.runStarts = runStarts;
     if (queue.length > 0) extras.queue = queue;
-    if (continuedFrom !== null) extras.continuedFrom = continuedFrom;
     if (attribution.senders.length > 0) extras.senders = attribution.senders;
     if (attribution.verdicts.length > 0) extras.verdicts = attribution.verdicts;
     if (Object.keys(extras).length === 0) return value;
@@ -215,6 +263,9 @@ export function createSessionBootstrap(
     sessionId: string,
     tail: boolean,
     loadToken?: string,
+    olderSent = false,
+    served: ServedHistory = { source: "memory", readMs: 0 },
+    since?: LineAddress,
   ): void {
     const metadata = deps.transcript.metadataOf(sessionId);
     if (!metadata.cached) {
@@ -223,13 +274,43 @@ export function createSessionBootstrap(
       );
     }
     let clip: ReplayClip = { clipped: false };
+    let catchUp: PlatformCatchUpMeta = {};
+    const fromTail = (fallback: PlatformCatchUpMeta) => {
+      clip = deps.transcript.catchUp(channel, sessionId, {
+        tail: since !== undefined ? true : tail,
+        replayFor: loadToken,
+      });
+      if (olderSent) clip = { clipped: false };
+      deps.engage(channel, sessionId);
+      const address = deps.transcript.lastAddress(sessionId);
+      catchUp = { ...fallback, ...(address && { address }) };
+    };
+    let later: number | null = null;
     match(kind)
       .with("load", () => {
-        clip = deps.transcript.catchUp(channel, sessionId, {
-          tail,
+        if (since === undefined) {
+          fromTail({});
+          return;
+        }
+        const result = deps.transcript.catchUpSince(channel, sessionId, since, {
           replayFor: loadToken,
         });
-        deps.engage(channel, sessionId);
+        if (result.kind === "replayed") {
+          deps.engage(channel, sessionId);
+          catchUp = result.address ? { address: result.address } : {};
+          return;
+        }
+        if (
+          result.kind === "before" &&
+          result.firstPosition !== null &&
+          deps.files
+        ) {
+          later = result.firstPosition;
+          return;
+        }
+        fromTail(
+          result.kind === "epoch" ? { epochChanged: true } : { gap: true },
+        );
       })
       .with("resume", () => {
         deps.engage(channel, sessionId);
@@ -238,6 +319,117 @@ export function createSessionBootstrap(
       .exhaustive((unexpected) => {
         deps.log(`unexpected waiter kind: ${String(unexpected)}`);
       });
+    if (later !== null && since !== undefined && deps.files) {
+      catchUpFromFile(
+        channel,
+        originalId,
+        sessionId,
+        since,
+        later,
+        loadToken,
+        served,
+        deps.files,
+      );
+      return;
+    }
+    answerLoad(kind, channel, originalId, sessionId, clip, served, catchUp);
+  }
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a load whose `since` is older than the
+   * Session's memory reaches back: the lines after the address are read
+   * forward from the Replay Log up to where memory starts, sent, and memory
+   * follows, so the client gets exactly what follows its last line. A read
+   * that fails, that finds another epoch, or that would pass 16 MB answers
+   * with the newest tail instead and says `gap`, since that tail does not
+   * continue the client's copy; so does one whose memory lost its oldest
+   * lines while the file was read. A Session that left memory meanwhile is
+   * loaded again and then caught up the same way.
+   */
+  function catchUpFromFile(
+    channel: ClientChannel,
+    originalId: JsonRpcId,
+    sessionId: string,
+    since: LineAddress,
+    until: number,
+    loadToken: string | undefined,
+    served: ServedHistory,
+    files: ReplayLogs,
+  ): void {
+    void files
+      .readAfter(sessionId, since.position, {
+        maxLines: Number.MAX_SAFE_INTEGER,
+        maxBytes: SINCE_READ_BYTES,
+        until,
+      })
+      .catch(() => null)
+      .then((read) => {
+        if (!channel.isOpen()) return;
+        if (!deps.transcript.metadataOf(sessionId).cached) {
+          park(sessionId, {
+            kind: "load",
+            channel,
+            originalId,
+            tail: true,
+            loadToken,
+            since,
+          });
+          return;
+        }
+        const bytes = (read?.lines ?? []).reduce(
+          (sum, { line }) => sum + Buffer.byteLength(line) + 1,
+          0,
+        );
+        const start = deps.transcript.firstPosition(sessionId);
+        if (
+          read === null ||
+          read.epoch !== since.epoch ||
+          bytes >= SINCE_READ_BYTES ||
+          start === null ||
+          start > until
+        ) {
+          const clip = deps.transcript.catchUp(channel, sessionId, {
+            tail: true,
+            replayFor: loadToken,
+          });
+          deps.engage(channel, sessionId);
+          const address = deps.transcript.lastAddress(sessionId);
+          answerLoad("load", channel, originalId, sessionId, clip, served, {
+            gap: true,
+            ...(address && { address }),
+          });
+          return;
+        }
+        deps.transcript.replayFileLines(channel, read.epoch, read.lines, {
+          replayFor: loadToken,
+        });
+        const address = deps.transcript.catchUpAll(channel, sessionId, {
+          replayFor: loadToken,
+        });
+        deps.engage(channel, sessionId);
+        answerLoad(
+          "load",
+          channel,
+          originalId,
+          sessionId,
+          { clipped: false },
+          served,
+          address ? { address } : {},
+        );
+      });
+  }
+
+  function answerLoad(
+    kind: WaiterKind,
+    channel: ClientChannel,
+    originalId: JsonRpcId,
+    sessionId: string,
+    clip: ReplayClip,
+    served: ServedHistory,
+    catchUp: PlatformCatchUpMeta,
+  ): void {
+    const metadata = deps.transcript.metadataOf(sessionId);
+    if (!metadata.cached) return;
     const response = JSON.stringify({
       jsonrpc: "2.0",
       id: originalId,
@@ -249,9 +441,10 @@ export function createSessionBootstrap(
         kind === "load" ? deps.supersededFor(sessionId) : [],
         kind === "load" ? deps.runStartsOf(sessionId) : [],
         kind === "load" ? deps.queueOf(sessionId) : [],
-        kind === "load" ? deps.continuedFromOf(sessionId) : null,
         kind === "load" ? deps.attributionOf(sessionId) : NO_ATTRIBUTION,
         deps.capabilities(),
+        kind === "load" ? served : null,
+        kind === "load" ? catchUp : {},
       ),
     });
     if (channel.isOpen()) channel.send(rewriteAuthError(response));
@@ -276,6 +469,7 @@ export function createSessionBootstrap(
   }
 
   function startHarnessLoad(sessionId: string, state: BootstrapState): void {
+    deps.transcript.fillSource(sessionId, "whole");
     if (deps.harnessLoadOrphaned(sessionId)) {
       deps.log(
         `not loading ${sessionId} from the harness yet: an earlier load is still unanswered`,
@@ -299,37 +493,54 @@ export function createSessionBootstrap(
     deps.sendToAgent(rewriteCwd(loadFrame, deps.workingDir));
   }
 
-  function serveFromProvider(sessionId: string, lines: string[]): void {
+  function serveFromProvider(
+    sessionId: string,
+    lines: string[],
+    older: string | null = null,
+  ): void {
     const boot = bootstrapBySession.get(sessionId);
     if (!boot) return;
     const served = boot.adjustLines ? boot.adjustLines(lines) : lines;
     for (const line of served) deps.transcript.appendReplay(sessionId, line);
+    if (older !== null) deps.transcript.continuesBefore(sessionId, older);
     deps.transcript.cacheMetadata(
       sessionId,
       { sessionId, modes: null, configOptions: null },
       { synthetic: true },
     );
     deps.onProviderServed(sessionId);
+    const written = deps.transcript.settle(sessionId);
     clearTimeout(boot.deadline);
     bootstrapBySession.delete(sessionId);
+    const history: ServedHistory = {
+      source: deps.transcript.servedFromFile(sessionId) ? "file" : "provider",
+      readMs: Date.now() - boot.startedAt,
+    };
+    deps.onFillEnded?.(sessionId, true);
     for (const done of boot.fills) done(true);
-    for (const waiter of boot.waiters) {
-      if (!waiter.channel.isOpen()) continue;
-      respondFromLog(
-        waiter.kind,
-        waiter.channel,
-        waiter.originalId,
-        sessionId,
-        waiter.tail,
-        waiter.loadToken,
-      );
-    }
+    onceWritten(written, () => {
+      for (const waiter of boot.waiters) {
+        if (!waiter.channel.isOpen()) continue;
+        respondFromLog(
+          waiter.kind,
+          waiter.channel,
+          waiter.originalId,
+          sessionId,
+          waiter.tail,
+          waiter.loadToken,
+          false,
+          history,
+          waiter.since,
+        );
+      }
+    });
   }
 
   function expireFill(sessionId: string, state: BootstrapState): void {
     if (bootstrapBySession.get(sessionId) !== state) return;
     bootstrapBySession.delete(sessionId);
     deps.log(`cold fill of ${sessionId} timed out`);
+    deps.onFillEnded?.(sessionId, false);
     for (const done of state.fills) done(false);
     for (const waiter of state.waiters) {
       if (!waiter.channel.isOpen()) continue;
@@ -365,6 +576,7 @@ export function createSessionBootstrap(
       return;
     }
     const state: BootstrapState = {
+      startedAt: Date.now(),
       waiters: waiter === null ? [] : [waiter],
       fills: fill === undefined ? [] : [fill],
       adjustLines,
@@ -376,19 +588,145 @@ export function createSessionBootstrap(
       ),
     };
     bootstrapBySession.set(sessionId, state);
+    deps.onFillStarted?.(sessionId);
     const provider = deps.historyProvider;
     if (!provider) {
       startHarnessLoad(sessionId, state);
       return;
     }
-    void provider.fetch(sessionId).then((lines) => {
-      if (bootstrapBySession.get(sessionId) !== state) return;
-      if (lines === null) {
-        startHarnessLoad(sessionId, state);
+    const whole = () =>
+      provider.fetch(sessionId).then((lines) => {
+        if (bootstrapBySession.get(sessionId) !== state) return;
+        if (lines === null) {
+          startHarnessLoad(sessionId, state);
+          return;
+        }
+        serveFromProvider(sessionId, lines);
+      });
+    const window = provider.window?.bind(provider);
+    if (
+      !window ||
+      waiter?.kind !== "load" ||
+      !waiter.tail ||
+      fill !== undefined ||
+      adjustLines !== undefined
+    ) {
+      void whole();
+      return;
+    }
+    void window(sessionId, { frames: deps.historyPageFrames }).then(
+      (newest) => {
+        if (bootstrapBySession.get(sessionId) !== state) return;
+        if (newest === null || !tailAlone(state)) {
+          void whole();
+          return;
+        }
+        serveFromProvider(sessionId, newest.lines, newest.older);
+      },
+    );
+  }
+
+  function tailAlone(state: BootstrapState): boolean {
+    return (
+      state.fills.length === 0 &&
+      state.adjustLines === undefined &&
+      state.waiters.every((w) => w.kind === "resume" || w.tail)
+    );
+  }
+
+  function loadWithOlder(
+    channel: ClientChannel,
+    originalId: JsonRpcId,
+    sessionId: string,
+    before: string,
+    loadToken: string | undefined,
+  ): void {
+    void deps.historyProvider!.window!(sessionId, {
+      frames: Number.MAX_SAFE_INTEGER,
+      before,
+    }).then((older) => {
+      if (!channel.isOpen()) return;
+      if (older !== null)
+        deps.transcript.replayLines(channel, older.lines, {
+          replayFor: loadToken,
+        });
+      respondFromLog(
+        "load",
+        channel,
+        originalId,
+        sessionId,
+        false,
+        loadToken,
+        older !== null,
+      );
+    });
+  }
+
+  function pageFromHistory(
+    channel: ClientChannel,
+    originalId: JsonRpcId,
+    sessionId: string,
+    metadata: unknown,
+    before: string,
+    loadToken: string | undefined,
+  ): void {
+    void deps.historyProvider!.window!(sessionId, {
+      frames: deps.historyPageFrames,
+      before,
+    }).then((page) => {
+      if (!channel.isOpen()) return;
+      if (page === null) {
+        channel.send(expiredPage(originalId));
         return;
       }
-      serveFromProvider(sessionId, lines);
+      deps.transcript.replayLines(channel, page.lines, {
+        replayFor: loadToken,
+      });
+      const older =
+        page.older === null
+          ? null
+          : deps.transcript.historyCursor(sessionId, page.older);
+      channel.send(
+        rewriteAuthError(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: originalId,
+            result: withReplayMeta(
+              metadata,
+              older === null ? { clipped: false } : { clipped: true, older },
+              null,
+              [],
+              [],
+              [],
+              [],
+              NO_ATTRIBUTION,
+              deps.capabilities(),
+            ),
+          }),
+        ),
+      );
     });
+  }
+
+  function expiredPage(originalId: JsonRpcId): string {
+    return JSON.stringify({
+      jsonrpc: "2.0",
+      id: originalId,
+      error: {
+        code: -32602,
+        message: "replay window expired; load the session again",
+      },
+    });
+  }
+
+  function afterDroppedWrites(sessionId: string, then: () => void): void {
+    if (!deps.transcript.holdsDropped(sessionId)) {
+      then();
+      return;
+    }
+    void Promise.resolve(deps.transcript.settle(sessionId))
+      .catch(() => {})
+      .then(then);
   }
 
   return {
@@ -402,63 +740,99 @@ export function createSessionBootstrap(
     },
 
     requestLoad(channel, originalId, sessionId, opts) {
-      const tail = opts?.tail ?? false;
-      if (deps.transcript.metadataOf(sessionId).cached) {
-        respondFromLog(
-          "load",
+      afterDroppedWrites(sessionId, () => {
+        const tail = opts?.tail ?? false;
+        const since = opts?.since;
+        const before =
+          tail || since !== undefined
+            ? null
+            : deps.transcript.historyStart(sessionId);
+        if (
+          before !== null &&
+          deps.historyProvider?.window &&
+          deps.transcript.metadataOf(sessionId).cached
+        ) {
+          loadWithOlder(
+            channel,
+            originalId,
+            sessionId,
+            before,
+            opts?.loadToken,
+          );
+          return;
+        }
+        if (deps.transcript.metadataOf(sessionId).cached) {
+          respondFromLog(
+            "load",
+            channel,
+            originalId,
+            sessionId,
+            tail,
+            opts?.loadToken,
+            false,
+            undefined,
+            since,
+          );
+          return;
+        }
+        park(sessionId, {
+          kind: "load",
           channel,
           originalId,
-          sessionId,
           tail,
-          opts?.loadToken,
-        );
-        return;
-      }
-      park(sessionId, {
-        kind: "load",
-        channel,
-        originalId,
-        tail,
-        loadToken: opts?.loadToken,
+          loadToken: opts?.loadToken,
+          ...(since !== undefined && { since }),
+        });
       });
     },
 
     requestPage(channel, originalId, sessionId, cursor, opts) {
-      const metadata = deps.transcript.metadataOf(sessionId);
-      if (metadata.cached) {
-        const page = deps.transcript.replayPage(channel, sessionId, cursor, {
-          replayFor: opts?.loadToken,
-        });
-        if (page.ok) {
-          const response = JSON.stringify({
-            jsonrpc: "2.0",
-            id: originalId,
-            result: withReplayMeta(
-              metadata.value,
-              page.clip,
-              null,
-              [],
-              [],
-              [],
-              [],
-              null,
-              NO_ATTRIBUTION,
-              deps.capabilities(),
-            ),
-          });
-          if (channel.isOpen()) channel.send(rewriteAuthError(response));
+      afterDroppedWrites(sessionId, () => {
+        const metadata = deps.transcript.metadataOf(sessionId);
+        const before = metadata.cached
+          ? deps.transcript.historyBefore(sessionId, cursor)
+          : null;
+        if (
+          metadata.cached &&
+          before !== null &&
+          deps.historyProvider?.window
+        ) {
+          pageFromHistory(
+            channel,
+            originalId,
+            sessionId,
+            metadata.value,
+            before,
+            opts?.loadToken,
+          );
           return;
         }
-      }
-      const error = JSON.stringify({
-        jsonrpc: "2.0",
-        id: originalId,
-        error: {
-          code: -32602,
-          message: "replay window expired; load the session again",
-        },
+        if (metadata.cached) {
+          const page = deps.transcript.replayPage(channel, sessionId, cursor, {
+            replayFor: opts?.loadToken,
+          });
+          if (page.ok) {
+            const response = JSON.stringify({
+              jsonrpc: "2.0",
+              id: originalId,
+              result: withReplayMeta(
+                metadata.value,
+                page.clip,
+                null,
+                [],
+                [],
+                [],
+                [],
+                NO_ATTRIBUTION,
+                deps.capabilities(),
+              ),
+            });
+            if (channel.isOpen()) channel.send(rewriteAuthError(response));
+            return;
+          }
+        }
+        if (channel.isOpen()) channel.send(expiredPage(originalId));
       });
-      if (channel.isOpen()) channel.send(error);
     },
 
     fill(sessionId, done, adjustLines) {
@@ -476,26 +850,40 @@ export function createSessionBootstrap(
       bootstrapBySession.delete(sessionId);
       const loadFailed = !deps.transcript.metadataOf(sessionId).cached;
       const failure = loadFailed ? withUnstoredData(sessionId, frame) : frame;
+      deps.onFillEnded?.(sessionId, !loadFailed);
       for (const done of boot.fills) done(!loadFailed);
-      for (const waiter of boot.waiters) {
-        if (!waiter.channel.isOpen()) continue;
-        if (loadFailed) {
+      if (loadFailed) {
+        for (const waiter of boot.waiters) {
+          if (!waiter.channel.isOpen()) continue;
           const out = JSON.stringify({
             ...(failure as object),
             id: waiter.originalId,
           });
           waiter.channel.send(rewriteAuthError(out));
-          continue;
         }
-        respondFromLog(
-          waiter.kind,
-          waiter.channel,
-          waiter.originalId,
-          sessionId,
-          waiter.tail,
-          waiter.loadToken,
-        );
+        return;
       }
+      const history: ServedHistory = {
+        source: "harness",
+        readMs: Date.now() - boot.startedAt,
+      };
+      const written = deps.transcript.settle(sessionId);
+      onceWritten(written, () => {
+        for (const waiter of boot.waiters) {
+          if (!waiter.channel.isOpen()) continue;
+          respondFromLog(
+            waiter.kind,
+            waiter.channel,
+            waiter.originalId,
+            sessionId,
+            waiter.tail,
+            waiter.loadToken,
+            false,
+            history,
+            waiter.since,
+          );
+        }
+      });
     },
 
     harnessLoadFreed(sessionId) {
@@ -514,8 +902,9 @@ export function createSessionBootstrap(
     },
 
     clear() {
-      for (const state of bootstrapBySession.values()) {
+      for (const [sessionId, state] of bootstrapBySession) {
         clearTimeout(state.deadline);
+        deps.onFillEnded?.(sessionId, false);
         for (const done of state.fills) done(false);
       }
       bootstrapBySession.clear();

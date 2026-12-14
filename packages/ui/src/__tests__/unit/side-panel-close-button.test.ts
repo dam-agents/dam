@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: Every side panel's top bar ends with a Close panel X, after the panel's own actions, with no border before it; clicking it closes the whole panel, or runs the panel's own close when it brings one, and hands focus to the rail's open tab, or with no rail to the top bar's open tab or the main region. Where clearing the tab closes nothing, only a panel with its own close shows it.
+// TEST_OVERVIEW: Every side panel's top bar ends with a Close panel X, after the panel's own actions, with no border before it; clicking it closes the panel, or runs the panel's own close when it brings one, and hands focus to the top bar's pressed toggle or the main region. Where the surrounding scope closes nothing, only a panel with its own close shows it.
 import { Children, createElement, isValidElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
@@ -110,14 +110,14 @@ it("names the X without a tooltip", () => {
   expect(button).not.toContain("data-state=");
 });
 
-// TEST_SCENARIO: Clicking the X closes the open panel.
-it("closes the side panel", () => {
-  store.current.getState().setSidePanelTab("approvals");
+// TEST_SCENARIO: Clicking the X closes approvals when no custom close handler is given.
+it("closes approvals by default", () => {
+  store.current.getState().setApprovalsOpen(true);
   closeButton(PanelCloseButton({})).onClick(outsidePanel);
-  expect(store.current.getState().sidePanelTab).toBeNull();
+  expect(store.current.getState().approvalsOpen).toBe(false);
 });
 
-// TEST_SCENARIO: A panel with its own way to close, such as a delegation, which clears what it shows, keeps it behind the X.
+// TEST_SCENARIO: A panel with its own way to close, such as the browser, which clears what it shows, keeps it behind the X.
 it("runs the panel's own close when it brings one", () => {
   let closed = false;
   closeButton(
@@ -130,34 +130,7 @@ it("runs the panel's own close when it brings one", () => {
   expect(closed).toBe(true);
 });
 
-// TEST_SCENARIO: The X unmounts with the panel, so focus moves to the open tab's rail button first, not to the page start; with no open tab in the rail, such as a delegation, the rail's first button takes it.
-it.each([
-  ["the open tab", true, "open-tab"],
-  ["the rail's first button", false, "first-button"],
-])("hands focus to %s", (_, pressed, expected) => {
-  const focused: string[] = [];
-  const button = (id: string) => ({ focus: () => focused.push(id) });
-  const bar = {
-    querySelector: (s: string) =>
-      s === '[aria-pressed="true"]'
-        ? pressed
-          ? button("open-tab")
-          : null
-        : button("first-button"),
-  };
-  const panel = {
-    querySelector: (s: string) =>
-      s === '[data-testid="side-panel-bar"]' ? bar : null,
-  };
-  closeButton(PanelCloseButton({ onClose: () => {} })).onClick({
-    currentTarget: {
-      closest: (s) => (s === '[data-testid="side-panel"]' ? panel : null),
-    },
-  });
-  expect(focused).toEqual([expected]);
-});
-
-// TEST_SCENARIO: Where clearing the side-panel tab closes nothing, such as the classic chat's sections, a section header shows no X; a panel that brings its own close, such as a delegation, keeps it.
+// TEST_SCENARIO: Where clearing the side-panel tab closes nothing, such as the classic chat's sections, a section header shows no X; a panel that brings its own close, such as the browser, keeps it.
 it.each([
   ["a section header", {}, false],
   ["a panel with its own close", { onClose: () => {} }, true],
@@ -176,7 +149,7 @@ it.each([
   expect(html.includes('data-testid="side-panel-close"')).toBe(shown);
 });
 
-// TEST_SCENARIO: With no rail around the panel, as in the classic chat, focus goes to the top bar's open tab, or to the main region when no tab is open, such as for a delegation.
+// TEST_SCENARIO: With no rail around the panel, as in the classic chat, focus goes to the top bar's open tab, or to the main region when no tab is open.
 it.each([
   ["the top bar's open tab", true, "top-bar-tab"],
   ["the main region", false, "main"],

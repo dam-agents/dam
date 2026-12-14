@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 //MISE description="Test that Claude Code's launch env points at the Model Router when the runtime says a provider serves it, leaves Bedrock alone and forces a session's subagent model"
 //MISE sources=["claude-code/rootfs/usr/local/lib/model-gateway.sh", "nous/rootfs/usr/local/lib/model-gateway.d/nous.sh", ".mise/tasks/test/claude-router-env"]
+//MISE cache.enabled=true
 //MISE outputs=[]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

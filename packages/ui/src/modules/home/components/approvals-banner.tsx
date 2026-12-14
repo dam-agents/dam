@@ -1,13 +1,15 @@
 import { ChevronRight, Warning } from "@carbon/icons-react";
 
-import { useOpenSidePanel } from "../../sessions/hooks/use-open-side-panel.js";
+import { isMobile } from "../../../lib/breakpoints.js";
+import { useStore } from "../../../store.js";
 import { useDefaultModelNotices } from "../hooks/use-default-model-notices.js";
 import { useWaitingApprovals } from "../hooks/use-waiting-approvals.js";
 import { approvalsBannerCopy } from "../lib/approval-copy.js";
 import { defaultModelStopsRuns } from "../lib/default-model-copy.js";
 
 export function ApprovalsBanner() {
-  const openSidePanel = useOpenSidePanel();
+  const setApprovalsOpen = useStore((s) => s.setApprovalsOpen);
+  const setMobileScreen = useStore((s) => s.setMobileScreen);
   const approvals = useWaitingApprovals();
   const notices = useDefaultModelNotices().all.filter(defaultModelStopsRuns);
   if (approvals.length === 0 && notices.length === 0) return null;
@@ -32,7 +34,10 @@ export function ApprovalsBanner() {
   return (
     <button
       type="button"
-      onClick={() => openSidePanel("approvals")}
+      onClick={() => {
+        setApprovalsOpen(true);
+        if (isMobile()) setMobileScreen("files");
+      }}
       data-testid="approvals-banner"
       className="mb-6 flex w-full items-center gap-3 rounded-lg border border-warning/30 bg-warning/5 px-4 py-3 text-left transition-colors hover:bg-warning/10 dark:border-warning/20 dark:bg-warning/10 dark:hover:bg-warning/15"
     >

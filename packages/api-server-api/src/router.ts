@@ -18,7 +18,6 @@ import { egressRulesRouter } from "./modules/egress-rules/router.js";
 import { webSearchRouter } from "./modules/web-search/router.js";
 import { environmentsRouter } from "./modules/environments/router.js";
 import { eventsRouter } from "./modules/events/router.js";
-import { invocationsRouter } from "./modules/invocations/router.js";
 import { kbSharesRouter } from "./modules/kb-shares/router.js";
 import { operatorRouter } from "./modules/operator/router.js";
 import { profilesRouter } from "./modules/profiles/router.js";
@@ -31,6 +30,7 @@ import { gettingStartedRouter } from "./modules/getting-started/router.js";
 import { harnessConfigRouter } from "./modules/harness-config/router.js";
 import { schedulesRouter } from "./modules/schedules/router.js";
 import { sidebarOrderRouter } from "./modules/sidebar-order/router.js";
+import { ownerActivityRouter } from "./modules/owner-activity/router.js";
 import { sessionPinsRouter } from "./modules/session-pins/router.js";
 import { skillsRouter } from "./modules/skills/router.js";
 import { spendRouter } from "./modules/spend/router.js";
@@ -55,8 +55,7 @@ export const appRouter = t.router({
   securityChecks: securityChecksRouter,
   egressRules: egressRulesRouter,
   webSearch: webSearchRouter,
-  invocations: invocationsRouter,
-  environments: environmentsRouter,
+  apps: environmentsRouter,
   starterKits: starterKitsRouter,
   kbShares: kbSharesRouter,
   artifactLibrary: artifactLibraryRouter,
@@ -66,6 +65,7 @@ export const appRouter = t.router({
   files: filesRouter,
   gettingStarted: gettingStartedRouter,
   sidebarOrder: sidebarOrderRouter,
+  ownerActivity: ownerActivityRouter,
   sessionPins: sessionPinsRouter,
   links: linksRouter,
   metrics: metricsRouter,

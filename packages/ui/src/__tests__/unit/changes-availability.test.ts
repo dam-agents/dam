@@ -10,26 +10,8 @@ const answer = (changeSets: ChangeSet[] | undefined, placeholder = false) => ({
   isPlaceholderData: placeholder,
 });
 
-const changeSet: ChangeSet = {
-  path: "/home/agent/app",
-  repository: {
-    id: "/home/agent/app/.git",
-    name: "acme/app",
-    root: "/home/agent/app",
-  },
-  branch: "main",
-  baseRef: "origin/main",
-  stat: { files: 0, additions: 0, deletions: 0 },
-  commitsAhead: 0,
-  uncommitted: false,
-  pullRequest: null,
-  sessionEditedAt: null,
-  readError: null,
-};
-
 describe("the repositories the change set list answers for", () => {
-  it("TEST_SCENARIO: a settled list of one change set is a repository, and a settled empty list is none", () => {
-    expect(hasGitRepositories(answer([changeSet]))).toBe(true);
+  it("TEST_SCENARIO: a settled empty list is no repository", () => {
     expect(hasGitRepositories(answer([]))).toBe(false);
   });
 

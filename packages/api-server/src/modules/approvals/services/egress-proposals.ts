@@ -4,6 +4,7 @@ import type { EgressProposalInput } from "api-server-api";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
 import type { PendingApprovalRow } from "../domain/types.js";
 import type { EgressRuleMatcher } from "./ext-authz-gate.js";
+import { auditPath } from "../../../core/audit-path.js";
 import { securityLog } from "../../../core/security-log.js";
 import { emit, EventType } from "../../../events.js";
 
@@ -134,7 +135,7 @@ export function createEgressProposals(deps: {
           host: input.host,
           port: input.port ?? null,
           method: input.method,
-          path: input.path,
+          ...auditPath(input.path),
         },
       });
       emit({
@@ -148,12 +149,9 @@ export function createEgressProposals(deps: {
 
     async status(id) {
       const row = await deps.repo.getPending(id);
-      const askedFor =
-        row?.payload.kind === "egress_proposal" &&
-        row.payload.forAgentId === deps.agentId;
       if (
         !row ||
-        (row.agentId !== deps.agentId && !askedFor) ||
+        row.agentId !== deps.agentId ||
         row.type !== "egress_proposal"
       ) {
         throw new TRPCError({ code: "NOT_FOUND", message: "no such proposal" });

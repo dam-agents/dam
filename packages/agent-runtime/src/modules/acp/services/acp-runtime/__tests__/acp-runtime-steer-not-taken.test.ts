@@ -168,6 +168,9 @@ describe("acp-runtime: a channel's steer that does not join its turn", () => {
     world.harness().replyTo("initialize", {
       _meta: { steering: { supported: true } },
     });
+    await settle();
+    world.harness().replyToSession("session/load", SESSION, {});
+    await settle();
     world.harness().emit(
       update({
         sessionUpdate: "tool_call",

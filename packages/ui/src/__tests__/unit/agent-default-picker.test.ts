@@ -104,6 +104,7 @@ vi.mock("../../modules/agents/api/harness-config.js", () => ({
       modelRouter: true,
     },
   }),
+  useResolvedHarnessConfig: () => ({ hasRun: true }),
 }));
 
 vi.mock("../../modules/agents/api/queries.js", () => ({
@@ -142,7 +143,7 @@ beforeEach(() => {
   state.access = {
     role: "owner",
     editors: [],
-    permissions: ["view", "settings"],
+    permissions: ["agents:read", "harnessConfig:manage"],
   };
   state.saved = {
     chat: opus,
@@ -329,7 +330,7 @@ describe("the values a page stores and the pair a run shows", () => {
     state.access = {
       role: "editor",
       editors: [],
-      permissions: ["view", "settings"],
+      permissions: ["agents:read", "harnessConfig:manage"],
     };
     mount("channel");
     expect(disabledFieldset()).toBe(false);
@@ -346,7 +347,11 @@ describe("the values a page stores and the pair a run shows", () => {
 
   /** TEST_SCENARIO: a person without the agent's settings permission sees the picker read-only, since the server would refuse their save. */
   it("disables the picker without settings", () => {
-    state.access = { role: "editor", editors: [], permissions: ["view"] };
+    state.access = {
+      role: "editor",
+      editors: [],
+      permissions: ["agents:read"],
+    };
     mount("chat");
     expect(disabledFieldset()).toBe(true);
   });

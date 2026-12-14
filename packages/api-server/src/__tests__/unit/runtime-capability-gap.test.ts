@@ -13,7 +13,7 @@ import type {
 import type { StateQueue } from "../../modules/runtime-delivery/infrastructure/state-queue.js";
 import type { HarnessConfigSnapshotWriter } from "../../modules/runtime-delivery/services/snapshot-writer.js";
 import type { StateBuilder } from "../../modules/runtime-delivery/services/state-builder.js";
-import type { Tx } from "../../core/unit-of-work.js";
+import type { DbTx } from "db";
 import { outboxRow } from "../helpers/outbox-row.js";
 
 const AGENT = "agent-1";
@@ -57,7 +57,7 @@ async function runHello(
         enqueued.push({ agentId, ...opts });
       },
     } as unknown as StateQueue,
-    uow: async (fn) => fn({} as Tx),
+    uow: async (fn) => fn({} as DbTx),
     resolveOwner: async () => null,
     log: () => {},
   });

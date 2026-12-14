@@ -45,41 +45,6 @@ export function findActiveShareByAgent(db: Db) {
   };
 }
 
-export function insertShare(db: Db) {
-  return async (row: {
-    id: string;
-    agentId: string;
-    owner: string;
-    secret: string;
-    publicName: string | null;
-    roots: readonly string[];
-  }): Promise<KbShareRow> => {
-    const [inserted] = await db
-      .insert(kbShares)
-      .values({
-        id: row.id,
-        agentId: row.agentId,
-        owner: row.owner,
-        secret: row.secret,
-        publicName: row.publicName,
-        roots: row.roots as string[],
-      })
-      .returning();
-    return toRow(inserted!);
-  };
-}
-
-export function updateSharePublicName(db: Db) {
-  return async (agentId: string, publicName: string): Promise<boolean> => {
-    const result = await db
-      .update(kbShares)
-      .set({ publicName, updatedAt: new Date() })
-      .where(activeByAgent(agentId))
-      .returning({ id: kbShares.id });
-    return result.length > 0;
-  };
-}
-
 export function updateShareRoots(db: Db) {
   return async (
     agentId: string,

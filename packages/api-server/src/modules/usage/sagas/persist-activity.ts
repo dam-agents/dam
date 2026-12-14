@@ -28,7 +28,6 @@ import {
   type SkillSetDeleted,
   type SkillSourceChanged,
   type StarterKitApplied,
-  type InvocationSpawned,
   type FeatureFlagChanged,
   type HarnessConfigChanged,
   type ApiKeyChanged,
@@ -330,15 +329,6 @@ export function startPersistActivitySaga(
     },
   }));
 
-  persist<InvocationSpawned>(EventType.InvocationSpawned, (event) => ({
-    type: "invocation_spawned",
-    actorSub: event.ownerSub,
-    agentId: event.driverAgentId,
-    surface: "mcp",
-    outcome: "success",
-    payload: { targetAgentId: event.targetAgentId },
-  }));
-
   persist<FeatureFlagChanged>(EventType.FeatureFlagChanged, (event) => ({
     type: "feature_flag_changed",
     actorSub: event.actorSub,
@@ -375,7 +365,10 @@ export function startPersistActivitySaga(
     agentId: null,
     surface: "ui",
     outcome: "success",
-    payload: { choice: event.choice },
+    payload: {
+      choice: event.choice,
+      ...(event.restricted ? { restricted: true } : {}),
+    },
   }));
 
   persist<SlackConnected>(EventType.SlackConnected, (event) => {

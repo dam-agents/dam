@@ -44,6 +44,9 @@ const header = (req: IncomingMessage, name: string): string | null => {
   return first?.trim() || null;
 };
 
+export const requestClassOf = (req: IncomingMessage): string | null =>
+  header(req, REQUEST_CLASS_HEADER);
+
 const SIDE_CLASSES = new Set([
   "auxiliary",
   "subagent",

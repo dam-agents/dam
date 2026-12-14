@@ -4,7 +4,7 @@ import type { AvatarCharacter } from "api-server-api/avatar/svg";
 import { emit, EventType } from "../../../events.js";
 import { chooseUnlock } from "../domain/unlocks.js";
 import type { GettingStartedRepository } from "../infrastructure/getting-started-repository.js";
-import type { Enrollment } from "./enrollment.js";
+import type { ReadOrEnroll } from "./getting-started-service.js";
 
 export interface UnlockRecorder {
   /**
@@ -22,12 +22,12 @@ export interface UnlockRecorder {
 
 export function createUnlockRecorder(deps: {
   repo: GettingStartedRepository;
-  enrollment: Enrollment;
+  readOrEnroll: ReadOrEnroll;
   random: () => number;
 }): UnlockRecorder {
   return {
     async record(owner, task, created, opts) {
-      await deps.enrollment.ensure(owner, created?.agentId);
+      await deps.readOrEnroll(owner, created?.agentId);
       const unlock = await deps.repo.unlock(
         owner,
         task,

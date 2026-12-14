@@ -3,6 +3,7 @@ package reconciler
 import (
 	"fmt"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -13,6 +14,7 @@ import (
 var (
 	AgentsGVR      = apiv1.GroupVersion.WithResource("agents")
 	UserBudgetsGVR = apiv1.GroupVersion.WithResource("userbudgets")
+	secretsGVR     = corev1.SchemeGroupVersion.WithResource("secrets")
 
 	agentGVK = apiv1.GroupVersion.WithKind("Agent")
 )

@@ -1,9 +1,9 @@
 ---
 name: platform-artifacts
 description: >
-  Write interactive HTML artifacts: buttons that send prompts to the open chat,
-  and pages that share state with the agent (content both the page and the
-  agent read and change) through a small HTTP server the agent runs.
+  Write interactive HTML artifacts: pages that show content the platform keeps
+  for them (page data), buttons that send prompts to the open chat, and live
+  state shared with the agent through a small HTTP server the agent runs.
   Use when a page must act or keep state with the agent, such as a dashboard
   whose buttons ask the agent to do something; a page with no reason to talk to
   the agent stays plain and does not need this skill.
@@ -13,12 +13,59 @@ Publish with `create_artifact({ ..., interactive: true })`.
 Give every artifact an `icon`, as you give it a title, without being asked: exactly one emoji (`"📊"`) that tells it apart from the other artifacts you published, even ones on the same subject.
 It marks the artifact in the library and is the favicon of its browser tab.
 Only HTML supports prompt buttons and shared state.
-The artifact can never be public.
-The owner can share it with named people in the app's Share dialog; you cannot.
-Those people use the page as the owner does: its requests reach your server, and its buttons send you prompts, under the owner's authority.
+The owner can share it with named people in the app's Share dialog, or make it public there; you cannot do either.
+Named people who sign in use the live page as the owner does: its requests reach your server, and its buttons send you prompts, under the owner's authority.
+Anyone else with a public link gets a snapshot of the page instead ([Live page and snapshot](#live-page-and-snapshot)).
 A viewer's prompt arrives in a Session of its own, named after the viewer and the page, and it tells you who sent it.
 The viewer sees only the page, never your reply, so show them a result through the data the page reads from you, or a new version of the artifact.
 Omit `interactive` for ordinary pages.
+
+**Build every interactive page to work as a public snapshot from the start**, whether or not anyone mentions sharing: the owner can make it public at any time, without asking you.
+
+- What the page shows comes from page data; live extras from your server only add to it.
+- Controls that need you, such as prompts, saves or a live refresh, are hidden or explained when `platform.live` is false.
+- Page data holds nothing you would not show everyone who may get the link.
+  Personal details, such as phone numbers, emails or addresses, go into page data only when the owner said the page may show them to anyone.
+  Otherwise keep them behind your server, so only the live page shows them, and tell the owner.
+
+## What the page shows: page data
+
+Everything the page shows when it opens comes from its HTML or from its **page data**, never only from your server.
+Page data is named pieces that the platform keeps for the page: text, JSON, Markdown, images or any other file, each with a name like a file path (`sections/intro.md`, `data/costs.json`, `img/arch.png`).
+The platform serves them while you sleep, and a public snapshot of the page includes them, so the page opens complete without you.
+
+Publish pieces with the page, in `create_artifact` or `update_artifact` (`data: [{ name, content }]`), or on their own with `set_artifact_data`:
+
+```
+set_artifact_data({ id, pieces: [
+  { name: "sections/intro.md", content: "# Release 4.2\n…" },
+  { name: "data/costs.json", content: "{\"total\": 1234}" },
+  { name: "img/arch.png", upload_ref: "<from create_artifact_upload_url>" },
+] })
+```
+
+Writing pieces does not publish a new version: it replaces the pieces you name and keeps the others.
+`delete_artifact_data` removes pieces by name or by prefix, and `list_artifact_data` shows what is there.
+One call is one change, so write pieces that belong together in one call.
+A piece holds at most 10 MB, a page at most 50 MB in at most 1,000 pieces; a page that needs more is an App, not an artifact.
+
+The page reads pieces with:
+
+```js
+const intro = await platform.data.get("sections/intro.md");   // text
+const costs = await platform.data.json("data/costs.json");    // parsed JSON
+img.src = await platform.data.url("img/arch.png");             // an address for <img>, <a download> and the like
+const chapters = await platform.data.list("chapters/");       // names that start with the prefix
+```
+
+A read of a missing piece rejects with reason `not-found`.
+To keep a page fresh while it is open, read the pieces again from time to time; that never wakes you.
+When you want something your server serves live to also appear in the snapshot, write it as page data too.
+
+Page data is not private to the page: when the owner makes the page public, anyone with the link can read every piece, including pieces the page never shows.
+Write into page data only what you would show everyone who may see the page, and keep secrets, other people's data and anything per person behind your server.
+
+## Prompts
 
 The platform injects `platform.sendPrompt(text)` into the page.
 Call it from a button click or a form handler that prevents the default submission:
@@ -40,7 +87,7 @@ The key is 1 to 64 letters, digits, dots, underscores or hyphens, and the call t
 It splits only the caller's own Sessions for this page, the owner's or each viewer's, and always opens one of its own, also in your chat, unattended as above.
 The agent replies in chat and may publish a new artifact version normally.
 The function returns no answer or delivery receipt; do not await a result or claim the task is complete.
-Never show a busy state, such as "Refreshing…", that waits for the prompt to end, since nothing tells the page; to show progress, keep it in your Artifact API and have the page read it with `platform.request`.
+Never show a busy state, such as "Refreshing…", that waits for the prompt to end, since nothing tells the page; to show progress, write it as page data or keep it in your Artifact API, and have the page read it again.
 
 Buttons do not send prompts from historical versions, nor from library previews or another agent's chat unless they pass `{ newSession: true }`.
 Keep the page readable without this capability.
@@ -124,8 +171,9 @@ Only `content-type` and the caller headers above pass through: the platform drop
 
 ### Where it works
 
-The same rules as `sendPrompt`: in the owner's docked preview beside a chat with the publishing agent, and on the page shared with named people, on the latest version, with the feature enabled.
-In the app elsewhere, the call rejects with `timeout` after 3 minutes.
+On the latest version, with the feature enabled: wherever the owner opens the page in the app, and on the page shared with named people.
+In the app that is docked beside any chat, in the Artifacts library, and on the page that Open in new tab opens; unlike `sendPrompt` into the chat, it needs no chat with the publishing agent.
+On a past version, the call rejects with `timeout` after 3 minutes.
 The wait is that long because waking a hibernated agent can take up to 2 minutes.
 Show a loading state while you wait.
 
@@ -133,11 +181,55 @@ Show a loading state while you wait.
 
 - On `app-not-listening`, show a clear state such as "Server is starting" or "Ask the agent to start the server", with a retry button.
   Do not show a blank page.
-- Consider putting a snapshot of the current state in the HTML when you publish, so the page is still useful for reading when the server is down or the page is opened elsewhere.
+- Show what the page has from page data first, and add what your server serves on top, so the page is useful when the server is down.
 - Show errors inside the page, not only in the console.
+
+### Storage in the browser
+
+`localStorage` and `sessionStorage` keep a reader's own small things, such as ticked items or a chosen tab, and never reach you.
+They stay in the reader's own browser, per page: in views where the page has no storage of its own, such as the owner's preview in the app and a page shared with named people, the platform keeps them in the browser for the page.
+Another browser or device starts empty, so never let the page depend on them: show the content first and treat what storage remembers as a bonus.
+Anything that must last, or that you must see, belongs in page data or behind your server.
 
 ### No browser dialogs
 
 The frame is sandboxed without modals.
 `confirm()`, `alert()` and `prompt()` are blocked silently, and `confirm()` returns `false`, so a button guarded by it does nothing.
 Confirm destructive actions inline instead, for example a button that asks "Click again to delete" on the first click.
+
+## Live page and snapshot
+
+Every interactive page is shown in two ways.
+The owner and the named people who sign in get the **live page**: page data, your server and prompts all work.
+Anyone else who opens a public link gets the **snapshot**: the page's HTML and its page data as they were at the last update, with no connection to you.
+The platform takes the snapshot by itself whenever you publish a version or write page data, and when the owner shares; you never take one.
+
+In the snapshot:
+
+- `platform.live` is `false` (it is `true` on the live page), so the page can hide controls that need you.
+- `platform.data` reads work, from the snapshot.
+- `platform.request` rejects at once with reason `snapshot`, and `platform.sendPrompt` throws.
+  When a person clicked, the platform shows a short notice that the page is a snapshot.
+- `platform.whoami()` resolves with `{ role: "public", email: null, sub: null }`.
+
+So handle every refusal: put a `catch` on every `request` and every `sendPrompt` that shows a message in the page, and never let a refused save become a page error or a blank page.
+The live page keeps everything it can do today: it may still load extras from your server when it opens or on a timer; in the snapshot those parts stay empty.
+
+## The check at publish
+
+When you publish a version of an interactive page, the platform reads its scripts and refuses the version when its snapshot would not work.
+It refuses a page that:
+
+- reads page data whose name is not published (publish the piece in the same call, or fix the name);
+- loads from your server when it opens and reads no page data at all, because its snapshot would be empty;
+- reaches the bridge in a way the check cannot follow;
+- has a script that cannot be read.
+
+The refusal names each line and how to fix it; fix the page and publish again.
+A refused publish changes nothing: the previous version and its snapshot stay as they were.
+If you cannot fix it, tell the owner what is wrong.
+A publish that goes through can still carry `page_check_warnings`, for example a call to your server while the page opens: read them, and move the page's main content into page data when they apply to it.
+
+Call the bridge only as `platform.…` directly: `platform.request(...)`, `platform.sendPrompt(...)`, `platform.whoami()`, `platform.data.get(...)`.
+Never store it under another name, look it up by a computed name (`window["plat" + "form"]`), pass it to a function or wrap it in your own helper object: the check cannot see such calls and refuses the page.
+Checking it first with `typeof platform !== "undefined"` or `if (platform.live)` is fine.

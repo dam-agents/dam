@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 #MISE description="Build the theme JAR (tsc + vite build + keycloakify build)"
-#MISE sources=["src/**/*", "public/**/*", "!public/keycloakify-dev-resources/**", "vite.config.ts", "package.json"]
+# Tailwind's content scan reads every file under this package that .gitignore
+# leaves, so the root globs here are inputs, not stray files.
+#MISE sources=["src/**/*", "public/**/*", "!public/keycloakify-dev-resources/**", "*.html", "*.ts", "*.js", ".prettierignore", ".mise/**/*", "tsconfig.json", "../dev-config/package.json", "../dev-config/tsconfig.base.json", "package.json", "../../pnpm-lock.yaml"]
 #MISE outputs=["dist/jar/**/*"]
 #MISE cache.enabled=true
+# vite build inlines NODE_ENV: a development bundle differs from a production one.
+#MISE cache.env=["NODE_ENV"]
 set -eo pipefail
 export XDG_CACHE_HOME="$PWD/node_modules/.cache"
 export KEYCLOAKIFY_USE_DEFAULT_MAVEN_REPO=true

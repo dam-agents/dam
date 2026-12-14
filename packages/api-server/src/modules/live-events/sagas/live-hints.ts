@@ -38,12 +38,11 @@ export function hintFor(event: DomainEvent): {
       };
     case EventType.ApprovalRequested:
     case EventType.ApprovalResolved:
+    case EventType.ApprovalRouteRaised:
+    case EventType.ApprovalWaitChanged:
       return {
         ownerSub: event.ownerSub,
-        hint: {
-          topic: "approvals",
-          agentId: event.forAgentId ?? event.agentId,
-        },
+        hint: { topic: "approvals", agentId: event.agentId },
       };
     case EventType.ScheduleFired:
     case EventType.ScheduleCreated:
@@ -130,7 +129,6 @@ export function hintFor(event: DomainEvent): {
     case EventType.SkillSetDeleted:
     case EventType.SkillSourceChanged:
     case EventType.StarterKitApplied:
-    case EventType.InvocationSpawned:
     case EventType.FeatureFlagChanged:
     case EventType.ApiKeyChanged:
     case EventType.EntryPointChosen:

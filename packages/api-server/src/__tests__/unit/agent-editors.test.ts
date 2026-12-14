@@ -1,22 +1,23 @@
-// TEST_OVERVIEW: An Agent's owner names Agent Editors by email on its Editor List. An editor finds the Agent through their verified email, listed apart from their own agents and marked with who owns it; anyone else does not find it at all. Only the owner changes the list, the owner's own email cannot go on it, and an editor can take themselves off. Each change tells the people it adds or removes.
+// TEST_OVERVIEW: An Agent's owner names Agent Editors by email on its Editor List. An editor finds the Agent through their verified email, listed apart from their own agents and marked with who owns it; anyone else does not find it at all. Only the owner changes the list, the owner's own email cannot go on it, and an editor can take themselves off. Each change tells the people it adds or removes. An Agent that acts as its owner on the platform is never shared: a list that names anyone is refused under the Agent's grant lock, a name already on its list makes nobody its editor, and its owner reads who the release took off it.
 import { afterEach, describe, expect, it } from "vitest";
-import { AGENT_PERMISSIONS } from "api-server-api";
+import {
+  ALL_PERMISSIONS,
+  grants,
+  ROLES,
+  type Authenticated,
+  type RemovedAgentEditor,
+} from "api-server-api";
 import type { Subscription } from "rxjs";
-import { createAgentsService } from "../../modules/agents/services/agents-service.js";
 import { parseInfraAgent } from "../../modules/agents/infrastructure/agent-mappers.js";
 import type { AgentEditorsRepository } from "../../modules/agents/infrastructure/agent-editors-repository.js";
 import { events$, EventType, type DomainEvent } from "../../events.js";
-
-type AgentsDeps = Parameters<typeof createAgentsService>[0];
-
-function unused<T extends object>(fields: Partial<T> = {}): T {
-  return new Proxy(fields, {
-    get(target, key) {
-      if (key in target) return Reflect.get(target, key);
-      throw new Error(`Unexpected dependency: ${String(key)}`);
-    },
-  }) as T;
-}
+import {
+  memoryParents,
+  stubAgentsService,
+  unused,
+  type AgentsDeps,
+} from "../helpers/agents-service-stub.js";
+import { signedIn } from "../helpers/caller-context.js";
 
 const infra = (id: string, owner: string) =>
   parseInfraAgent({
@@ -30,21 +31,13 @@ const AGENTS = [
   infra("bob-bot", "bob"),
 ];
 
-const OWNS = [...AGENT_PERMISSIONS];
+const OWNS = ALL_PERMISSIONS.filter((p) => p !== "install:manage");
 
-const EDITS = [
-  "view",
-  "settings",
-  "envVars",
-  "lifecycle",
-  "spendLimits",
-  "egressRules",
-  "skills",
-  "schedules",
-  "chatForms",
-  "environments",
-  "sessions",
-];
+/* UNIT_BOUNDARY_DESCRIPTION: what an editor is told they may do on a sub-agent of a Shared Agent: every permission the editor role includes, a read included in a manage it lists. */
+const EDITS_BELOW = ALL_PERMISSIONS.filter((p) => grants(ROLES.editor, p));
+
+/* UNIT_BOUNDARY_DESCRIPTION: what an editor is told they may do on a Shared Agent itself: the same, without renaming and deleting it. Those are decided on what holds the Agent, its account, where only the owner has a role. */
+const EDITS = EDITS_BELOW.filter((p) => p !== "agents:manage");
 
 const EMAILS: Record<string, string> = {
   alice: "alice@example.com",
@@ -53,6 +46,7 @@ const EMAILS: Record<string, string> = {
 
 function inMemoryEditors(
   initial: Record<string, string[]>,
+  removed: Record<string, RemovedAgentEditor[]> = {},
 ): AgentEditorsRepository {
   const lists = new Map(Object.entries(initial));
   const listOf = (id: string) => [...(lists.get(id) ?? [])];
@@ -80,18 +74,29 @@ function inMemoryEditors(
     },
     deleteForAgent: async () => [],
     listAgentIds: async () => [...lists.keys()],
+    listRemoved: async (id) => removed[id] ?? [],
   };
 }
 
 function serviceFor(
-  caller: { sub: string; editorEmail: string | null },
+  caller: Authenticated,
   editors: AgentEditorsRepository,
+  parents: Record<string, string> = {},
+  grants: {
+    actingAsOwner?: readonly string[];
+    grantLock?: AgentsDeps["grantLock"];
+  } = {},
 ) {
-  return createAgentsService({
-    owner: caller.sub,
-    actor: caller.sub,
-    editorEmail: caller.editorEmail,
+  const sub = caller.principal.id;
+  return stubAgentsService(undefined, {
+    owner: sub,
+    actor: sub,
+    viewer: caller,
     editors,
+    actingAsOwner: async (ids) =>
+      new Set(ids.filter((id) => grants.actingAsOwner?.includes(id))),
+    ...(grants.grantLock ? { grantLock: grants.grantLock } : {}),
+    parents: memoryParents(parents),
     resolveUserEmail: async (sub) => EMAILS[sub] ?? null,
     repo: unused<AgentsDeps["repo"]>({
       list: async (owner) => AGENTS.filter((a) => a.owner === owner),
@@ -111,30 +116,13 @@ function serviceFor(
       },
       statusMany: async () => new Map(),
     }),
-    registrySecretPort: unused(),
-    secretRefs: unused(),
-    agentDefaultLimits: { cpu: "1", memory: "1Gi" },
-    agentIdleTimeoutMinutes: 5,
-    cleanupHooks: [],
-    readTemplateSpec: async () => null,
     runtimeMutator: unused(),
-    agentServiceStatus: unused(),
-    listChannelsByOwner: async () => new Map(),
-    listChannelsByAgent: async () => [],
-    deleteChannelByType: async () => {},
-    deleteSlackChannelByAgent: async () => false,
-    deleteChannelsByAgentIds: async () => {},
-    unitOfWork: unused(),
-    channelsTxRepo: unused(),
-    resolveSlackWorkspace: async () => ({ kind: "unknown" }),
-    findSlackBindings: async () => [],
-    onboardingChecklists: { readMany: async () => new Map() },
-  });
+  }).agents;
 }
 
-const ALICE = { sub: "alice", editorEmail: "alice@example.com" };
-const BOB = { sub: "bob", editorEmail: "bob@example.com" };
-const CAROL = { sub: "carol", editorEmail: "carol@example.com" };
+const ALICE = signedIn("alice", { email: "alice@example.com" });
+const BOB = signedIn("bob", { email: "bob@example.com" });
+const CAROL = signedIn("carol", { email: "carol@example.com" });
 
 let subscription: Subscription | undefined;
 afterEach(() => subscription?.unsubscribe());
@@ -185,13 +173,65 @@ describe("listing agents with their access", () => {
     ]);
   });
 
-  // TEST_SCENARIO: An email matches only when it is verified. A person signed in with an unverified email, or through an API key, has no editor email and finds nothing shared.
+  // TEST_SCENARIO: alice-other is a sub-agent of alice-bot, which Bob edits. Bob finds both: the Shared Agent without the right to rename or delete it, and its sub-agent, marked with its parent, with that right, since an editor of an Agent manages its sub-agents. Carol, who edits neither, finds none.
+  it("adds the sub-agents of a shared agent, which its editor may rename and delete", async () => {
+    const editors = inMemoryEditors({ "alice-bot": ["bob@example.com"] });
+    const parents = { "alice-other": "alice-bot" };
+
+    const all = await serviceFor(BOB, editors, parents).listWithAccess("all");
+    expect(all.map((l) => [l.agent.id, l.parentId, l.access])).toEqual([
+      ["bob-bot", null, { role: "owner", editors: [], permissions: OWNS }],
+      [
+        "alice-bot",
+        null,
+        {
+          role: "editor",
+          ownerEmail: "alice@example.com",
+          editors: ["bob@example.com"],
+          permissions: EDITS,
+        },
+      ],
+      [
+        "alice-other",
+        "alice-bot",
+        {
+          role: "editor",
+          ownerEmail: "alice@example.com",
+          editors: [],
+          permissions: EDITS_BELOW,
+        },
+      ],
+    ]);
+    expect(EDITS_BELOW).toContain("agents:manage");
+    expect(EDITS).not.toContain("agents:manage");
+
+    const carols = await serviceFor(CAROL, editors, parents).listWithAccess(
+      "all",
+    );
+    expect(carols).toEqual([]);
+  });
+
+  // TEST_SCENARIO: The owner sees which of their agents is a sub-agent of which, and may do everything on each.
+  it("marks the owner's sub-agents with their parent", async () => {
+    const all = await serviceFor(ALICE, inMemoryEditors({}), {
+      "alice-other": "alice-bot",
+    }).listWithAccess("all");
+    expect(all.map((l) => [l.agent.id, l.parentId, l.access])).toEqual([
+      ["alice-bot", null, { role: "owner", editors: [], permissions: OWNS }],
+      [
+        "alice-other",
+        "alice-bot",
+        { role: "owner", editors: [], permissions: OWNS },
+      ],
+    ]);
+  });
+
+  // TEST_SCENARIO: An email matches only when it is verified. A person signed in with an unverified email has no editor email and finds nothing shared.
   it("shares nothing with a caller who has no verified email", async () => {
     const editors = inMemoryEditors({ "alice-bot": ["bob@example.com"] });
-    const all = await serviceFor(
-      { sub: "bob", editorEmail: null },
-      editors,
-    ).listWithAccess("all");
+    const all = await serviceFor(signedIn("bob"), editors).listWithAccess(
+      "all",
+    );
     expect(all.map((l) => l.agent.id)).toEqual(["bob-bot"]);
   });
 });
@@ -291,5 +331,108 @@ describe("leaving a shared agent", () => {
       error: { type: "NotAnEditor" },
     });
     expect(await editors.list("alice-bot")).toEqual(["bob@example.com"]);
+  });
+});
+
+describe("an Agent that acts as its owner", () => {
+  /* UNIT_BOUNDARY_DESCRIPTION: a grant lock that records which Agents' locks are held, so a test sees what a write reads under it. */
+  function recordingLock() {
+    const held = new Set<string>();
+    const lock: AgentsDeps["grantLock"] = async (agentId, fn) => {
+      held.add(agentId);
+      try {
+        return await fn();
+      } finally {
+        held.delete(agentId);
+      }
+    };
+    return { held, lock };
+  }
+
+  // TEST_SCENARIO: alice-bot holds the platform Connection as Alice. Alice names Bob on its Editor List. The list is refused and stays empty, nobody is told of a change, and the refusal was read under alice-bot's grant lock, where a grant that makes it act as its owner is checked too.
+  it("refuses a list that names anyone, under the Agent's grant lock", async () => {
+    const seen = recordEvents();
+    const editors = inMemoryEditors({});
+    const { held, lock } = recordingLock();
+    const readUnder: boolean[] = [];
+    const svc = stubAgentsService(undefined, {
+      owner: "alice",
+      actor: "alice",
+      viewer: ALICE,
+      editors,
+      resolveUserEmail: async (sub) => EMAILS[sub] ?? null,
+      actingAsOwner: async (ids) => {
+        readUnder.push(held.has("alice-bot"));
+        return new Set(ids.filter((id) => id === "alice-bot"));
+      },
+      grantLock: lock,
+      repo: unused<AgentsDeps["repo"]>({
+        isOwnedBy: async (id, owner) =>
+          AGENTS.some((a) => a.id === id && a.owner === owner),
+      }),
+    }).agents;
+
+    expect(await svc.setEditors("alice-bot", ["bob@example.com"])).toEqual({
+      ok: false,
+      error: { type: "ActsAsOwner" },
+    });
+    expect(await editors.list("alice-bot")).toEqual([]);
+    expect(readUnder).toEqual([true]);
+    expect(
+      seen.filter((e) => e.type === EventType.AgentEditorsChanged),
+    ).toEqual([]);
+  });
+
+  // TEST_SCENARIO: Taking every editor off is always allowed, also on an Agent that acts as its owner and still lists one, as a write the checks missed could leave it. An Agent that acts as itself is shared as before.
+  it("always lets the owner empty the list, and shares an Agent that acts as itself", async () => {
+    const editors = inMemoryEditors({ "alice-bot": ["bob@example.com"] });
+    const acting = { actingAsOwner: ["alice-bot"] };
+
+    expect(
+      await serviceFor(ALICE, editors, {}, acting).setEditors("alice-bot", []),
+    ).toEqual({ ok: true, value: [] });
+    expect(
+      await serviceFor(ALICE, editors, {}, acting).setEditors("alice-other", [
+        "carol@example.com",
+      ]),
+    ).toEqual({ ok: true, value: ["carol@example.com"] });
+  });
+
+  // TEST_SCENARIO: alice-bot acts as Alice and its stored list still names Bob. Bob does not find it, in the list or by its id, and does not find its sub-agent through it either: the access decision makes nobody an editor of such an Agent.
+  it("makes nobody on its list an editor", async () => {
+    const editors = inMemoryEditors({ "alice-bot": ["bob@example.com"] });
+    const parents = { "alice-other": "alice-bot" };
+    const acting = { actingAsOwner: ["alice-bot"] };
+
+    const all = await serviceFor(BOB, editors, parents, acting).listWithAccess(
+      "all",
+    );
+    expect(all.map((l) => l.agent.id)).toEqual(["bob-bot"]);
+    expect(
+      await serviceFor(BOB, editors, parents, acting).getWithAccess(
+        "alice-bot",
+      ),
+    ).toBeNull();
+    expect(
+      await serviceFor(BOB, editors, parents, acting).getWithAccess(
+        "alice-other",
+      ),
+    ).toBeNull();
+  });
+
+  // TEST_SCENARIO: The release took Bob off alice-bot. Alice reads who was taken off and when; Bob, who no longer edits it, reads nothing.
+  it("tells its owner who the release took off it", async () => {
+    const removed = {
+      "alice-bot": [
+        { email: "bob@example.com", removedAt: "2026-12-01T00:00:00.000Z" },
+      ],
+    };
+    const editors = inMemoryEditors({}, removed);
+    expect(
+      await serviceFor(ALICE, editors).removedEditors("alice-bot"),
+    ).toEqual(removed["alice-bot"]);
+    expect(await serviceFor(BOB, editors).removedEditors("alice-bot")).toBe(
+      null,
+    );
   });
 });

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 914 411" width="914" height="411" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">Where Provider Status comes from</title><desc id="d">Each agent's gateway sends a record of every model call to the api-server, which counts the calls and the failed calls per provider in a short window. A periodic job reads that window and the providers' public status pages, decides which providers are degraded, and writes one snapshot. The screens and the CLI read the snapshot, and the outage alerts tell an owner whose unattended work failed in an outage.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="914" height="411" rx="14" fill="#0d0d0d"/>
+<rect x="24" y="24" width="182" height="115" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="36" y="16" width="109.72" height="16" fill="#0d0d0d"/>
+<text x="43" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">GATEWAY POD</text>
+<rect x="294" y="24" width="376" height="319" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="306" y="16" width="92.53" height="16" fill="#0d0d0d"/>
+<text x="313" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">API-SERVER</text>
+<path d="M190 85.5 L310 85.5" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="250" y="77.5" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">call records</text>
+<path d="M385 123 L385 151" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="395" y="141" font-size="12" font-weight="600" fill="#f0efec">read</text>
+<path d="M190 188.5 L310 188.5" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="242" y="180.5" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">no key</text>
+<path d="M385 226 L385 252" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="395" y="243" font-size="12" font-weight="600" fill="#f0efec">writes</text>
+<path d="M460 188.5 L504 188.5" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="482" y="180.5" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">state</text>
+<path d="M310 289.5 L190 289.5" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="242" y="281.5" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">status query</text>
+<path d="M654 188.5 L740 188.5" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="705" y="180.5" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">message</text>
+<rect x="40" y="48" width="150" height="75" rx="10" fill="#192d25" stroke="#199e70" stroke-width="1.25"/>
+<text x="56" y="73" font-size="14.5" font-weight="600" fill="#f0efec">gateway</text>
+<text x="56" y="92" font-size="12" fill="#b5b4aa">Meters each call</text>
+<rect x="310" y="48" width="150" height="75" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="326" y="73" font-size="14.5" font-weight="600" fill="#f0efec">Call window</text>
+<text x="326" y="92" font-size="12" fill="#b5b4aa">Calls and failures</text>
+<text x="326" y="109" font-size="12" fill="#b5b4aa">per provider</text>
+<rect x="310" y="151" width="150" height="75" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="326" y="176" font-size="14.5" font-weight="600" fill="#f0efec">Status job</text>
+<text x="326" y="195" font-size="12" fill="#b5b4aa">Decides who</text>
+<text x="326" y="212" font-size="12" fill="#b5b4aa">is degraded</text>
+<rect x="40" y="151" width="150" height="75" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="56" y="176" font-size="14.5" font-weight="600" fill="#f0efec">Public sources</text>
+<text x="56" y="195" font-size="12" fill="#b5b4aa">Status pages,</text>
+<text x="56" y="212" font-size="12" fill="#b5b4aa">proxy readiness</text>
+<rect x="40" y="252" width="150" height="75" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="56" y="277" font-size="14.5" font-weight="600" fill="#f0efec">Screens, CLI</text>
+<text x="56" y="296" font-size="12" fill="#b5b4aa">Name the outage</text>
+<text x="56" y="313" font-size="12" fill="#b5b4aa">where it is met</text>
+<rect x="310" y="252" width="150" height="75" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="326" y="277" font-size="14.5" font-weight="600" fill="#f0efec">Snapshot</text>
+<text x="326" y="296" font-size="12" fill="#b5b4aa">One status for all</text>
+<rect x="504" y="151" width="150" height="75" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="520" y="176" font-size="14.5" font-weight="600" fill="#f0efec">Outage alerts</text>
+<text x="520" y="195" font-size="12" fill="#b5b4aa">Unattended work</text>
+<text x="520" y="212" font-size="12" fill="#b5b4aa">that failed</text>
+<rect x="740" y="151" width="150" height="75" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="756" y="176" font-size="14.5" font-weight="600" fill="#f0efec">Owner</text>
+<text x="756" y="195" font-size="12" fill="#b5b4aa">Slack or Telegram</text>
+<path d="M24 367 H890" stroke="#484843"/>
+<rect x="24" y="381" width="9" height="9" rx="2" fill="#3987e5"/>
+<text x="40" y="390" font-size="11.5" fill="#b5b4aa">Platform services</text>
+<rect x="166.76" y="381" width="9" height="9" rx="2" fill="#199e70"/>
+<text x="182.76" y="390" font-size="11.5" fill="#b5b4aa">Credential boundary</text>
+</svg>

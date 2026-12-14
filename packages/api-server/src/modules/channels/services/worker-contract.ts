@@ -21,6 +21,11 @@ export interface PostMessageOptions {
    *  an alert to its owner — and only a post the Agent made itself is one it
    *  may change later. */
   byAgent?: boolean;
+  /** UNIT_BOUNDARY_DESCRIPTION: set only by the platform, when the Agent's
+   *  owner approved this one post into a Slack conversation the Agent is not
+   *  connected to. The post then goes to that conversation, with a line that
+   *  says the owner approved it. An Agent's own tools never set it. */
+  approvedOutside?: { conversationId: string; teamId: string };
   attachment?: ChannelAttachment;
   card?: ChannelCard;
   unfurlLinks?: boolean;
@@ -69,7 +74,20 @@ export const sendResultSchema = z.union([
    *  which is the only evidence that nothing was posted. A plain `error` is a
    *  call whose answer nobody saw — a throw, a timeout, a lost RPC reply — and a
    *  caller that must not repeat a message reads the two differently. */
-  z.object({ error: z.string(), refused: z.string().optional() }),
+  z.object({
+    error: z.string(),
+    refused: z.string().optional(),
+    /* UNIT_BOUNDARY_DESCRIPTION: the post was meant for a Slack conversation
+     *  the Agent is not connected to, where the bot is a member. Nothing was
+     *  posted; the caller may ask the Agent's owner to approve this one post. */
+    outside: z
+      .object({
+        conversationId: z.string(),
+        teamId: z.string(),
+        label: z.string().optional(),
+      })
+      .optional(),
+  }),
 ]);
 export type ChannelSendResult = z.infer<typeof sendResultSchema>;
 

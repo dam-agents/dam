@@ -24,43 +24,61 @@ import (
 	"github.com/dam-agents/dam/packages/controller/pkg/vmrunner"
 )
 
-// TEST_SCENARIO: a private image on the vm backend is fetched by the runner, not by the kubelet, so the pull Secrets a pod would list have to reach the runner. They are the Agent's own imagePullSecretRef first and the install default after it, one document each, so the runner can fall back from a stale Agent credential to the default for the same registry as the kubelet would. They travel on the machine spec and nowhere else: not in the guest's environment.
-func TestAVMAgentsPullSecretsReachTheRunnerInPodOrder(t *testing.T) {
-	agent := vmAgentCR()
-	agent.Spec.ImagePullSecretRef = "my-agent-pull"
-	r, node, _ := setupVMReconciler(t, agent)
-	r.config.AgentBase.ImagePullSecrets = []string{"install-pull"}
-	for name, body := range map[string]string{
-		"my-agent-pull": `{"auths":{"quay.io":{"auth":"YWdlbnQ="}}}`,
-		"install-pull":  `{"auths":{"quay.io":{"auth":"ZGVmYXVsdA=="}}}`,
+// TEST_SCENARIO: every owner's Agents, their runners and their credentials share one namespace, so an imagePullSecretRef can name a Secret another owner holds. A Secret with no owner label is the install's own — the chart renders one per harness template — and one carrying the Agent's owner label is what the api-server writes for a private-registry credential; both are used first. A Secret carrying another owner's label is not: the machine fetches with the install's default instead, and a stop still reaches the runner.
+func TestAVMAgentUsesOnlyItsOwnersPullSecret(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		labels  map[string]string
+		refused bool
+	}{
+		{"install declared, no owner label", nil, false},
+		{"the Agent's owner label", map[string]string{envoyOwnerLabel: testOwner}, false},
+		{"another owner's label", map[string]string{envoyOwnerLabel: "owner-2"}, true},
+		{"an empty owner label", map[string]string{envoyOwnerLabel: ""}, true},
 	} {
-		_, err := r.client.CoreV1().Secrets("test-agents").Create(context.Background(), &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "test-agents"},
-			Type:       corev1.SecretTypeDockerConfigJson,
-			Data:       map[string][]byte{corev1.DockerConfigJsonKey: []byte(body)},
-		}, metav1.CreateOptions{})
-		require.NoError(t, err)
+		t.Run(tc.name, func(t *testing.T) {
+			agent := vmAgentCR()
+			agent.Spec.ImagePullSecretRef = "agent-pull"
+			r, node, _ := setupVMReconciler(t, agent)
+			r.config.AgentBase.ImagePullSecrets = []string{"install-pull"}
+			for _, pull := range []struct {
+				name   string
+				labels map[string]string
+				auth   string
+			}{
+				{"agent-pull", tc.labels, "YWdlbnQ="},
+				{"install-pull", nil, "ZGVmYXVsdA=="},
+			} {
+				body := `{"auths":{"registry.example.com":{"auth":"` + pull.auth + `"}}}`
+				_, err := r.client.CoreV1().Secrets("test-agents").Create(context.Background(), &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: pull.name, Namespace: "test-agents", Labels: pull.labels},
+					Type:       corev1.SecretTypeDockerConfigJson,
+					Data:       map[string][]byte{corev1.DockerConfigJsonKey: []byte(body)},
+				}, metav1.CreateOptions{})
+				require.NoError(t, err)
+			}
+
+			require.NoError(t, r.Reconcile(context.Background(), agent))
+
+			spec := node.spec("my-agent")
+			for k, v := range spec.Env {
+				assert.NotContains(t, v, "YWdlbnQ=", "the credential is not in the guest's environment (%s)", k)
+			}
+			if !tc.refused {
+				require.Len(t, spec.PullAuths, 2)
+				assert.Contains(t, spec.PullAuths[0], "YWdlbnQ=", "the Agent's own Secret is tried first")
+				assert.Contains(t, spec.PullAuths[1], "ZGVmYXVsdA==")
+				return
+			}
+			require.Len(t, spec.PullAuths, 1, "only the install's default reaches the runner")
+			assert.Contains(t, spec.PullAuths[0], "ZGVmYXVsdA==")
+			assert.NotContains(t, spec.PullAuths[0], "YWdlbnQ=")
+
+			agent.Annotations[annStopRequested] = time.Now().UTC().Format(time.RFC3339)
+			require.NoError(t, r.Reconcile(context.Background(), agent))
+			assert.False(t, node.spec("my-agent").Running, "a Secret left out does not keep the machine from stopping")
+		})
 	}
-
-	require.NoError(t, r.Reconcile(context.Background(), agent))
-
-	spec := node.spec("my-agent")
-	require.Len(t, spec.PullAuths, 2)
-	assert.Contains(t, spec.PullAuths[0], "YWdlbnQ=", "the Agent's own Secret is tried first")
-	assert.Contains(t, spec.PullAuths[1], "ZGVmYXVsdA==", "and the default for the same registry is kept to fall back to")
-	for k, v := range spec.Env {
-		assert.NotContains(t, v, "YWdlbnQ=", "the credential is not in the guest's environment (%s)", k)
-	}
-}
-
-// TEST_SCENARIO: an Agent with no pull Secret, on an install with no default, fetches anonymously. That was the only behaviour before, and it must stay the same, with no empty credential document on the wire.
-func TestAVMAgentWithNoPullSecretFetchesAnonymously(t *testing.T) {
-	agent := vmAgentCR()
-	r, node, _ := setupVMReconciler(t, agent)
-
-	require.NoError(t, r.Reconcile(context.Background(), agent))
-
-	assert.Empty(t, node.spec("my-agent").PullAuths)
 }
 
 // TEST_SCENARIO: a vm agent wakes: the node gets a running machine with the install's vCPUs, sized from the install's machine memory where the runner has no memory limit, and its mounts, wired to its gateway alone and carrying the restart revision; the cluster gets an agent Service that selects the owner's runner and maps the agent port onto the one this machine publishes there, and no agent StatefulSet; the Agent reads not-ready until the guest answers, and since no pod event will come the reconciler watches the machine itself.
@@ -73,6 +91,7 @@ func TestVMBackendRunsAMachineOnTheSandboxNode(t *testing.T) {
 	spec := node.spec("my-agent")
 	assert.True(t, spec.Running)
 	assert.Equal(t, "quay.io/example/claude-code-vm:1", spec.Image)
+	assert.Empty(t, spec.PullAuths)
 	assert.Equal(t, 4, spec.CPUs)
 	assert.Equal(t, 2048, spec.MemoryMiB)
 	assert.Equal(t, 100, spec.StorageGiB, "a new machine is created at the owner's pool")
@@ -91,8 +110,8 @@ func TestVMBackendRunsAMachineOnTheSandboxNode(t *testing.T) {
 	_, err = r.client.AppsV1().StatefulSets("test-agents").Get(ctx, GatewayName("my-agent"), metav1.GetOptions{})
 	require.NoError(t, err, "the paired gateway is unchanged")
 
-	svc, err := r.client.CoreV1().Services("test-agents").Get(ctx, "my-agent", metav1.GetOptions{})
-	require.NoError(t, err)
+	svc := getService(t, r, "my-agent")
+	assert.Equal(t, "agent", svc.Labels["agent-platform.ai/role"])
 	assert.Equal(t, vmRunnerSelector(testOwner), svc.Spec.Selector, "the agent Service selects the owner's runner")
 	assert.NotEqual(t, corev1.ClusterIPNone, svc.Spec.ClusterIP, "a headless Service would hand back the pod address without remapping the port")
 	assert.Equal(t, intstr.FromInt(31000), svc.Spec.Ports[0].TargetPort, "the agent port maps onto the one this machine publishes on the runner")
@@ -220,6 +239,14 @@ func TestAHostRunnerReachesTheGatewayOnItsOwnLoopback(t *testing.T) {
 	assert.Equal(t, int32(31000), *slice.Ports[0].Port)
 	assert.Equal(t, intstr.FromInt(31000), svc.Spec.Ports[0].TargetPort)
 
+	r.client.(*fake.Clientset).ClearActions()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	for _, a := range r.client.(*fake.Clientset).Actions() {
+		if a.GetResource().Resource == "endpointslices" {
+			assert.NotEqual(t, "update", a.GetVerb(), "unchanged host runner EndpointSlice is not rewritten")
+		}
+	}
+
 	r.Delete(ctx, "my-agent", AgentOwner(agent.Labels), deleteAgentCR(t, r, "my-agent"))
 	assert.Equal(t, []string{"my-agent"}, node.deleted)
 }
@@ -271,44 +298,17 @@ func TestVMBackendRefusesADiskSizeItCannotParse(t *testing.T) {
 	assert.Empty(t, node.specs, "no machine is created from a spec the controller could not size")
 }
 
-// TEST_SCENARIO: a machine has one disk, so the Agent's own storage size is the whole of it. The container backend's mounts cannot say that — each is a volume with a size of its own — so summing them bought a number no single path was held to, and rounding each up to a GiB first paid for that rounding once per mount. Here two persisted mounts of 4Gi each are one 10Gi disk.
-func TestVMBackendSizesOneDiskRatherThanSummingMounts(t *testing.T) {
-	agent := vmAgentCR()
-	agent.Spec.Mounts = []apiv1.Mount{
-		{Path: "/home/agent", Persist: true, Size: "4Gi"},
-		{Path: "/home/agent/work", Persist: true, Size: "4Gi"},
-	}
-	r, node, _ := setupVMReconciler(t, agent)
-	node.holdsOnAnOlderRelease("my-agent")
-	require.NoError(t, r.Reconcile(context.Background(), agent))
-
-	assert.Equal(t, 10, node.spec("my-agent").StorageGiB, "the Agent's storage size, not 4+4")
-}
-
-// TEST_SCENARIO: a vm agent has no disk size of its own. A machine its runner does not hold yet is created at the owner's whole storage pool, whatever release the runner is, since every release creates a disk at the size it is asked for; booting at the chart's legacy size would leave it there until its next start.
-func TestANewMachineIsCreatedAtTheOwnersPool(t *testing.T) {
+// TEST_SCENARIO: an existing machine with a smaller disk is sent the owner's whole storage pool directly on reconcile, without probing the runner's status first.
+func TestAnExistingMachineTakesTheOwnersPoolWithoutProbing(t *testing.T) {
 	agent := vmAgentCR()
 	r, node, _ := setupVMReconciler(t, agent)
-	require.NoError(t, r.Reconcile(context.Background(), agent))
-	assert.Equal(t, 100, node.spec("my-agent").StorageGiB, "the owner's pool, runner.storage")
-}
-
-// TEST_SCENARIO: an existing machine whose runner reports no disk size may be on an older release, which would reboot a running machine to grow it, so it keeps the Agent's own size. Once the runner reports the machine's disk, which only a runner that grows a disk at the next start does, the machine is asked for the owner's pool.
-func TestAnExistingMachineTakesThePoolOnceTheRunnerReportsDisks(t *testing.T) {
-	agent := vmAgentCR()
-	r, node, _ := setupVMReconciler(t, agent)
-	node.holdsOnAnOlderRelease("my-agent")
-	ctx := context.Background()
-	require.NoError(t, r.Reconcile(ctx, agent))
-	assert.Equal(t, 10, node.spec("my-agent").StorageGiB, "no disk reported: the Agent's own size")
-
 	node.set("my-agent", vmrunner.MachineStatus{State: vmrunner.StateRunning, Ready: true, Port: 31000, DiskGiB: 10})
-	require.NoError(t, r.Reconcile(ctx, agent))
-	require.NoError(t, r.Reconcile(ctx, agent))
+	require.NoError(t, r.Reconcile(context.Background(), agent))
 	assert.Equal(t, 100, node.spec("my-agent").StorageGiB, "the owner's pool, runner.storage")
+	assert.Zero(t, node.statusReads, "no status probe is needed before sizing the disk to the pool")
 }
 
-// TEST_SCENARIO: the api-server reads an owner's runner with what the usage Secret holds: the runner's URL, the CA its certificate chains to, and a usage capability. It must never hold the token, which drives every route of the machine API, nor the runner's TLS key.
+// TEST_SCENARIO: the api-server reaches an owner's runner with what the usage Secret holds: the runner's URL, the CA its certificate chains to, a usage capability and a ticket key. It must never hold the token, which drives every route of the machine API, nor the runner's TLS key.
 func TestTheUsageSecretHoldsACapabilityAndNeverTheToken(t *testing.T) {
 	agent := vmAgentCR()
 	r, _, _ := setupVMReconciler(t, agent)
@@ -324,10 +324,273 @@ func TestTheUsageSecretHoldsACapabilityAndNeverTheToken(t *testing.T) {
 	assert.Equal(t, testOwner, usage.Labels[envoyOwnerLabel])
 	assert.Equal(t, vmrunner.MintUsageCapability(string(token.Data["token"])), string(usage.Data["capability"]))
 	assert.Equal(t, fmt.Sprintf("https://%s:%d", r.runnerHost(testOwner), vmRunnerPort), string(usage.Data["url"]))
-	assert.ElementsMatch(t, []string{"url", "ca.crt", "capability"}, slices.Collect(maps.Keys(usage.Data)))
+	assert.Equal(t, vmrunner.MintTicketKey(string(token.Data["token"])), string(usage.Data["ticketKey"]))
+	assert.ElementsMatch(t, []string{"url", "ca.crt", "capability", "ticketKey"}, slices.Collect(maps.Keys(usage.Data)))
 	for _, v := range usage.Data {
 		assert.NotContains(t, string(v), string(token.Data["token"]))
 	}
+}
+
+// TEST_SCENARIO: the controller remembers what it last wrote to the usage Secret without keeping any of the credential: the token by its Secret's identity and version. A reconcile with the same token writes nothing, and a token written again — a new version — puts its new capability and its new ticket key in the usage Secret, and nothing remembered holds the capability.
+func TestARotatedTokenRewritesTheUsageCapability(t *testing.T) {
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	ctx := context.Background()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	secrets := r.client.CoreV1().Secrets(r.config.Namespace)
+	r.client.(*fake.Clientset).ClearActions()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	for _, a := range r.client.(*fake.Clientset).Actions() {
+		if a.GetResource().Resource == "secrets" && (a.GetVerb() == "update" || a.GetVerb() == "create") {
+			t.Fatalf("an unchanged token rewrote a Secret: %v", a)
+		}
+	}
+
+	token, err := secrets.Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
+	token.Data["token"], token.ResourceVersion = []byte("rotated-token"), "2"
+	_, err = secrets.Update(ctx, token, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	r.runnerMu.Lock()
+	delete(r.runners, testOwner)
+	r.runnerMu.Unlock()
+	// UNIT_BOUNDARY_DESCRIPTION: the fake runner accepts only the first token, so the machine's ensure is refused after the usage Secret was written.
+	_ = r.Reconcile(ctx, agent)
+
+	usage, err := secrets.Get(ctx, r.runnerUsageName(testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, vmrunner.MintUsageCapability("rotated-token"), string(usage.Data["capability"]))
+	assert.Equal(t, vmrunner.MintTicketKey("rotated-token"), string(usage.Data["ticketKey"]))
+	last, ok := r.usageSecrets.Load(testOwner)
+	require.True(t, ok)
+	assert.NotContains(t, fmt.Sprintf("%+v", last), string(usage.Data["capability"]), "what is remembered holds no capability")
+	assert.NotContains(t, fmt.Sprintf("%+v", last), "rotated-token", "what is remembered holds no token")
+}
+
+// TEST_SCENARIO: a usage Secret written before the runner's labels is still the runner's, by the label the api-server selects it by. A write that changes its data stamps the rest of the runner's labels with it, so the platform's capability never sits in a Secret a secretRef would accept.
+func TestTheUsageSecretTakesTheRunnersLabelsWithItsData(t *testing.T) {
+	r, _, _ := setupVMReconciler(t, vmAgentCR())
+	ctx := context.Background()
+	secrets := r.client.CoreV1().Secrets(r.config.Namespace)
+	name := r.runnerUsageName(testOwner)
+	_, err := secrets.Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: map[string]string{
+			envoyOwnerLabel:    testOwner,
+			vmRunnerUsageLabel: "true",
+		}},
+		Data: map[string][]byte{"capability": []byte("stale")},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	labels := vmRunnerLabels(testOwner, r.config.ReleaseName)
+	labels[vmRunnerUsageLabel] = "true"
+	require.NoError(t, r.writeRunnerUsageSecret(ctx, name, r.config.Namespace, labels, map[string][]byte{
+		"url":        []byte("https://runner:31000"),
+		"ca.crt":     []byte("ca"),
+		"capability": []byte("cap"),
+	}, nil))
+
+	again, err := secrets.Get(ctx, name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, vmRunnerComponent, again.Labels["app.kubernetes.io/component"])
+	assert.Equal(t, "cap", string(again.Data["capability"]))
+}
+
+// TEST_SCENARIO: a Secret that a person created under the usage Secret's name is theirs: the controller neither takes its data nor stamps it with the runner's labels, and it reports the name it could not take.
+func TestAUsageNameAnotherSecretHoldsIsLeftAlone(t *testing.T) {
+	r, _, _ := setupVMReconciler(t, vmAgentCR())
+	ctx := context.Background()
+	secrets := r.client.CoreV1().Secrets(r.config.Namespace)
+	name := r.runnerUsageName(testOwner)
+	_, err := secrets.Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: map[string]string{envoyOwnerLabel: testOwner}},
+		Data:       map[string][]byte{"mine": []byte("keep")},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	labels := vmRunnerLabels(testOwner, r.config.ReleaseName)
+	labels[vmRunnerUsageLabel] = "true"
+	require.Error(t, r.writeRunnerUsageSecret(ctx, name, r.config.Namespace, labels, map[string][]byte{"capability": []byte("cap")}, nil))
+
+	again, err := secrets.Get(ctx, name, metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "keep", string(again.Data["mine"]))
+	assert.Empty(t, again.Labels["app.kubernetes.io/component"])
+}
+
+// TEST_SCENARIO: a Secret may appear under the usage Secret's name between the controller's read and its create. When that Secret does not carry the runner's marker, the controller refuses it and leaves the digest uncached so later reconciles keep checking; when it carries the marker and matches, the controller caches the digest and proceeds, and when it carries stale data or misses runner labels, the controller repairs it before caching.
+func TestAUsageSecretAppearingBeforeCreateIsCheckedBeforeCaching(t *testing.T) {
+	ctx := context.Background()
+	token := &corev1.Secret{Data: map[string][]byte{"token": []byte("tok")}}
+	tls := &corev1.Secret{Data: map[string][]byte{"ca.crt": []byte("ca")}}
+	injectRace := func(t *testing.T, cs *fake.Clientset, winner *corev1.Secret) *bool {
+		t.Helper()
+		raced := false
+		cs.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			if raced {
+				return false, nil, nil
+			}
+			sec, ok := action.(k8stesting.CreateAction).GetObject().(*corev1.Secret)
+			if !ok || sec.Name != winner.Name {
+				return false, nil, nil
+			}
+			raced = true
+			require.NoError(t, cs.Tracker().Add(winner))
+			return false, nil, nil
+		})
+		return &raced
+	}
+
+	t.Run("not owned by the runner", func(t *testing.T) {
+		r, _, _ := setupVMReconciler(t, vmAgentCR())
+		name := r.runnerUsageName(testOwner)
+		raced := injectRace(t, r.client.(*fake.Clientset), &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: map[string]string{envoyOwnerLabel: testOwner}},
+			Data:       map[string][]byte{"mine": []byte("keep")},
+		})
+
+		require.Error(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil))
+		assert.True(t, *raced)
+		_, cached := r.usageSecrets.Load(testOwner)
+		assert.False(t, cached, "a foreign Secret must not be cached as written")
+		require.Error(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil), "later reconciles must keep checking instead of hitting the cache")
+
+		again, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, "keep", string(again.Data["mine"]))
+		assert.Empty(t, again.Labels["app.kubernetes.io/component"])
+	})
+
+	t.Run("owned and matching", func(t *testing.T) {
+		r, _, _ := setupVMReconciler(t, vmAgentCR())
+		name := r.runnerUsageName(testOwner)
+		labels := vmRunnerLabels(testOwner, r.config.ReleaseName)
+		labels[vmRunnerUsageLabel] = "true"
+		raced := injectRace(t, r.client.(*fake.Clientset), &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: labels},
+			Data: map[string][]byte{
+				"url":        fmt.Appendf(nil, "https://%s:%d", r.runnerHost(testOwner), r.runnerPort()),
+				"ca.crt":     []byte("ca"),
+				"capability": []byte(vmrunner.MintUsageCapability("tok")),
+			},
+		})
+
+		require.NoError(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil))
+		assert.True(t, *raced)
+		_, cached := r.usageSecrets.Load(testOwner)
+		assert.True(t, cached)
+	})
+
+	t.Run("owned with stale data and missing runner labels", func(t *testing.T) {
+		r, _, _ := setupVMReconciler(t, vmAgentCR())
+		name := r.runnerUsageName(testOwner)
+		raced := injectRace(t, r.client.(*fake.Clientset), &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.config.Namespace, Labels: map[string]string{
+				envoyOwnerLabel:    testOwner,
+				vmRunnerUsageLabel: "true",
+			}},
+			Data: map[string][]byte{"capability": []byte("stale")},
+		})
+
+		require.NoError(t, r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil))
+		assert.True(t, *raced)
+		_, cached := r.usageSecrets.Load(testOwner)
+		assert.True(t, cached)
+
+		again, err := r.client.CoreV1().Secrets(r.config.Namespace).Get(ctx, name, metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, vmRunnerComponent, again.Labels["app.kubernetes.io/component"])
+		assert.Equal(t, vmrunner.MintUsageCapability("tok"), string(again.Data["capability"]))
+	})
+
+	t.Run("terminating winner", func(t *testing.T) {
+		r, _, _ := setupVMReconciler(t, vmAgentCR())
+		name := r.runnerUsageName(testOwner)
+		labels := vmRunnerLabels(testOwner, r.config.ReleaseName)
+		labels[vmRunnerUsageLabel] = "true"
+		now := metav1.Now()
+		raced := injectRace(t, r.client.(*fake.Clientset), &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              name,
+				Namespace:         r.config.Namespace,
+				Labels:            labels,
+				DeletionTimestamp: &now,
+			},
+			Data: map[string][]byte{
+				"url":        fmt.Appendf(nil, "https://%s:%d", r.runnerHost(testOwner), r.runnerPort()),
+				"ca.crt":     []byte("ca"),
+				"capability": []byte(vmrunner.MintUsageCapability("tok")),
+			},
+		})
+
+		err := r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil)
+		assert.True(t, *raced)
+		require.ErrorIs(t, err, errRunnerTerminating)
+		_, cached := r.usageSecrets.Load(testOwner)
+		assert.False(t, cached, "a terminating usage Secret must not be cached")
+	})
+
+	t.Run("already terminating on read", func(t *testing.T) {
+		r, _, _ := setupVMReconciler(t, vmAgentCR())
+		name := r.runnerUsageName(testOwner)
+		labels := vmRunnerLabels(testOwner, r.config.ReleaseName)
+		labels[vmRunnerUsageLabel] = "true"
+		now := metav1.Now()
+		_, err := r.client.CoreV1().Secrets(r.config.Namespace).Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              name,
+				Namespace:         r.config.Namespace,
+				Labels:            labels,
+				DeletionTimestamp: &now,
+			},
+			Data: map[string][]byte{
+				"url":        fmt.Appendf(nil, "https://%s:%d", r.runnerHost(testOwner), r.runnerPort()),
+				"ca.crt":     []byte("ca"),
+				"capability": []byte(vmrunner.MintUsageCapability("tok")),
+			},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+
+		err = r.applyRunnerUsageSecret(ctx, testOwner, token, tls, nil)
+		require.ErrorIs(t, err, errRunnerTerminating)
+		_, cached := r.usageSecrets.Load(testOwner)
+		assert.False(t, cached, "a terminating usage Secret must not be cached")
+	})
+}
+
+// TEST_SCENARIO: a runner token Secret that appears between the controller's read and its create while already being deleted must not be adopted; the controller reports errRunnerTerminating so the next reconcile creates a fresh token once deletion completes.
+func TestARunnerTokenSecretTerminatingBeforeCreateIsNotAdopted(t *testing.T) {
+	ctx := context.Background()
+	r, _, _ := setupVMReconciler(t, vmAgentCR())
+	name := r.runnerName(testOwner)
+	require.NoError(t, r.client.CoreV1().Secrets(r.config.Namespace).Delete(ctx, name, metav1.DeleteOptions{}))
+	cs := r.client.(*fake.Clientset)
+	now := metav1.Now()
+	raced := false
+	cs.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if raced {
+			return false, nil, nil
+		}
+		sec, ok := action.(k8stesting.CreateAction).GetObject().(*corev1.Secret)
+		if !ok || sec.Name != name {
+			return false, nil, nil
+		}
+		raced = true
+		require.NoError(t, cs.Tracker().Add(&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              name,
+				Namespace:         r.config.Namespace,
+				Labels:            vmRunnerLabels(testOwner, r.config.ReleaseName),
+				DeletionTimestamp: &now,
+			},
+			Data: map[string][]byte{"token": []byte("dying")},
+		}))
+		return false, nil, nil
+	})
+
+	_, err := r.ensureRunnerToken(ctx, testOwner, nil)
+	assert.True(t, raced)
+	require.ErrorIs(t, err, errRunnerTerminating)
 }
 
 // TEST_SCENARIO: the default template's mounts — HOME persisted, /tmp not — are what every shipped template and starter kit declares, and they are exactly what a machine already does: HOME on the disk, everything else discarded with the root at the next stop. So the common case reconciles with nothing to decide.
@@ -338,10 +601,9 @@ func TestVMBackendAcceptsTheDefaultMounts(t *testing.T) {
 		{Path: "/tmp", Persist: false},
 	}
 	r, node, _ := setupVMReconciler(t, agent)
-	node.holdsOnAnOlderRelease("my-agent")
 	require.NoError(t, r.Reconcile(context.Background(), agent))
 
-	assert.Equal(t, 10, node.spec("my-agent").StorageGiB)
+	assert.Equal(t, 100, node.spec("my-agent").StorageGiB)
 }
 
 // TEST_SCENARIO: a machine keeps HOME and nothing else, so a mount asking to persist a path outside it cannot be honoured. Dropping it silently is the failure this backend exists to stop being possible — the agent would run, look healthy, and lose that path the first time it stopped — so the reconcile fails and says where the path would have to move.
@@ -359,13 +621,17 @@ func TestVMBackendRefusesAPersistedMountOutsideHome(t *testing.T) {
 	assert.Empty(t, node.specs, "no machine is created that would discard a path its Agent asked to keep")
 }
 
-// TEST_SCENARIO: a mount's own size wins over the Agent's storageSize on the container backend, so a spec that asks for 50Gi there must not quietly get the chart's default here. The machine has one disk, so the largest thing any persisted mount asks for is what it is sized to — the one field of Mount this backend could still drop without saying so.
+// TEST_SCENARIO: when the owner's storage pool cannot be read, a mount's own size wins over the Agent's storageSize in the fallback, so a spec that asks for 50Gi there must not quietly get the chart's default here. The machine has one disk, so the largest thing any persisted mount asks for is what it is sized to — the one field of Mount this backend could still drop without saying so.
 func TestTheMachineDiskIsNoSmallerThanAnyMountAsksFor(t *testing.T) {
 	disk := func(configure func(*apiv1.AgentSpec)) int {
 		agent := vmAgentCR()
 		configure(&agent.Spec)
 		r, node, _ := setupVMReconciler(t, agent)
-		node.holdsOnAnOlderRelease("my-agent")
+		_, err := r.client.CoreV1().PersistentVolumeClaims("test-agents").Create(context.Background(), &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Name: r.runnerName(testOwner), Namespace: "test-agents", Labels: vmRunnerLabels(testOwner, r.config.ReleaseName)},
+		}, metav1.CreateOptions{})
+		require.NoError(t, err)
+		r.config.VM.Runner.Storage = ""
 		require.NoError(t, r.Reconcile(context.Background(), agent))
 		return node.spec("my-agent").StorageGiB
 	}
@@ -390,6 +656,13 @@ func TestTheMachineDiskIsNoSmallerThanAnyMountAsksFor(t *testing.T) {
 			{Path: "/home/agent/work", Persist: true, Size: "30Gi"},
 		}
 	}), "nested mounts share the one disk, so it is the largest of them and not their sum")
+
+	assert.Equal(t, 10, disk(func(spec *apiv1.AgentSpec) {
+		spec.Mounts = []apiv1.Mount{
+			{Path: "/home/agent", Persist: true, Size: "4Gi"},
+			{Path: "/home/agent/work", Persist: true, Size: "4Gi"},
+		}
+	}), "the Agent's storage size, not 4+4")
 
 	assert.Equal(t, 10, disk(func(spec *apiv1.AgentSpec) {
 		spec.Mounts = []apiv1.Mount{

@@ -10,7 +10,6 @@ import type { GitHosts } from "./git-hosts.js";
 export interface CatalogSource {
   readonly locator: string;
   readText(relPath: string): Promise<string | null>;
-  readBytes(relPath: string, maxBytes: number): Promise<Buffer | null>;
 }
 
 const MAX_FILE_BYTES = 256 * 1024;
@@ -31,7 +30,6 @@ export function createLocalCatalogSource(dir: string): CatalogSource {
   }
   return {
     locator: root,
-    readBytes,
     readText: async (relPath) =>
       (await readBytes(relPath, MAX_FILE_BYTES))?.toString("utf8") ?? null,
   };
@@ -70,7 +68,6 @@ export function createGitCatalogSource(
   };
   return {
     locator: `${repo.gitUrl}#${ref}${prefix.length ? `:${prefix.join("/")}` : ""}`,
-    readBytes,
     readText: async (relPath) =>
       (await readBytes(relPath, MAX_FILE_BYTES))?.toString("utf8") ?? null,
   };

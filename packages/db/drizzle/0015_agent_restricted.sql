@@ -1,0 +1,1 @@
+ALTER TABLE "control"."agents" ADD COLUMN "restricted" boolean DEFAULT false NOT NULL;

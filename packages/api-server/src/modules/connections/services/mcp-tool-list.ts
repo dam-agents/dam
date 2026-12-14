@@ -15,12 +15,8 @@ import {
   type McpToolLister,
   type McpToolListOutcome,
 } from "../domain/tool-access.js";
-import { withoutParentScope } from "../domain/github-parent.js";
 import { connectionRefreshLockKey } from "./oauth-refresh.js";
-import { refreshOAuthAccessToken, type OAuthAuth } from "./oauth-token.js";
-import { mintUnderLock, renewedAuth } from "./credential-writer.js";
-
-const EXPIRY_SKEW_SECONDS = 60;
+import { oauthAccessToken, type OAuthAuth } from "./oauth-token.js";
 
 export interface McpToolList {
   read(conn: Connection): Promise<ConnectionToolAccessRecord | null>;
@@ -46,37 +42,19 @@ export function createMcpToolList(deps: {
     conn: Connection,
     auth: OAuthAuth,
   ): Promise<string | null> {
-    const expiring =
-      auth.expiresAt !== undefined &&
-      auth.expiresAt <= now() / 1000 + EXPIRY_SKEW_SECONDS;
-    if (expiring && auth.refreshTokenRef) {
-      await mintUnderLock(
-        conn,
-        auth,
-        {
-          repo: deps.repo,
-          secretStore: deps.secretStore,
-          connectionLock: deps.connectionLock,
-          lockKey: connectionRefreshLockKey(conn.id),
-        },
-        async (fresh, freshAuth) => {
-          const next = await refreshOAuthAccessToken({
-            conn: fresh,
-            auth: freshAuth,
-            engine: deps.engine,
-            githubAppEngine: deps.githubAppEngine,
-            templates: deps.templates,
-            secretStore: deps.secretStore,
-            children: deps.repo,
-          });
-          return renewedAuth(
-            withoutParentScope(fresh, freshAuth),
-            next.expiresAt,
-          );
-        },
-      );
-    }
-    return deps.secretStore.getField(auth.accessTokenRef);
+    return oauthAccessToken({
+      conn,
+      auth,
+      repo: deps.repo,
+      secretStore: deps.secretStore,
+      connectionLock: deps.connectionLock,
+      lockKey: connectionRefreshLockKey(conn.id),
+      engine: deps.engine,
+      githubAppEngine: deps.githubAppEngine,
+      templates: deps.templates,
+      children: deps.repo,
+      now,
+    });
   }
 
   async function credentialOf(conn: Connection): Promise<string | null> {

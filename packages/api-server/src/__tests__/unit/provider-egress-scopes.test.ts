@@ -120,8 +120,8 @@ describe("scopeCovers", () => {
 });
 
 describe("scopeCovers reads a path pattern as the rule matcher does", () => {
-  // TEST_SCENARIO: the rule matcher compares paths with SQL LIKE, where `_` is one character; a scope that kept `_` literal would miss a path a rule of the same pattern matches, and the override would stay silent.
-  it("treats `_` as one character, as LIKE does", () => {
+  // TEST_SCENARIO: a rule matches a path with `*` as its only wildcard; a scope that read `_` or `%` as one would pass a request through the provider's host where a rule of the same pattern says nothing about it.
+  it("keeps `_` literal", () => {
     const scope = { host: "api.example", pathPattern: "/v1_/*" };
     expect(
       scopeCovers(scope, {
@@ -129,17 +129,17 @@ describe("scopeCovers reads a path pattern as the rule matcher does", () => {
         host: "api.example",
         path: "/v1x/messages",
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       scopeCovers(scope, {
         ...request,
         host: "api.example",
-        path: "/v1/messages",
+        path: "/v1_/messages",
       }),
-    ).toBe(false);
+    ).toBe(true);
   });
 
-  it("treats `%` as any run, as LIKE does", () => {
+  it("keeps `%` literal", () => {
     const scope = { host: "api.example", pathPattern: "/v1/%/count" };
     expect(
       scopeCovers(scope, {
@@ -147,16 +147,13 @@ describe("scopeCovers reads a path pattern as the rule matcher does", () => {
         host: "api.example",
         path: "/v1/messages/count",
       }),
-    ).toBe(true);
-  });
-
-  it("keeps a backslash-escaped `_` literal, as LIKE does", () => {
-    const scope = { host: "api.example", pathPattern: "/a\\_b" };
-    expect(
-      scopeCovers(scope, { ...request, host: "api.example", path: "/a_b" }),
-    ).toBe(true);
-    expect(
-      scopeCovers(scope, { ...request, host: "api.example", path: "/axb" }),
     ).toBe(false);
+    expect(
+      scopeCovers(scope, {
+        ...request,
+        host: "api.example",
+        path: "/v1/%/count",
+      }),
+    ).toBe(true);
   });
 });

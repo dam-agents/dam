@@ -197,12 +197,14 @@ export function fakeRedisBus(): RedisBus & {
 } {
   const listeners = new Map<string, Set<(payload: string) => void>>();
   const seen = new Map<string, string[]>();
+  const publish = async (channel: string, payload: string) => {
+    seen.set(channel, [...(seen.get(channel) ?? []), payload]);
+    for (const listener of [...(listeners.get(channel) ?? [])])
+      listener(payload);
+  };
   return {
-    async publish(channel, payload) {
-      seen.set(channel, [...(seen.get(channel) ?? []), payload]);
-      for (const listener of [...(listeners.get(channel) ?? [])])
-        listener(payload);
-    },
+    publish,
+    publishNow: publish,
     subscribe(channel, listener) {
       const set = listeners.get(channel) ?? new Set();
       set.add(listener);

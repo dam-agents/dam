@@ -4,6 +4,7 @@ import type {
   EntryPointChoice,
   FirstResultKind,
   GettingStartedTask,
+  OwnerRoute,
   ProviderOutageReason,
   SpendLimitScope,
   SpendUnit,
@@ -45,6 +46,8 @@ export enum EventType {
   ContributionGapChanged = "ContributionGapChanged",
   ApprovalRequested = "ApprovalRequested",
   ApprovalResolved = "ApprovalResolved",
+  ApprovalRouteRaised = "ApprovalRouteRaised",
+  ApprovalWaitChanged = "ApprovalWaitChanged",
   SpendLimitsChanged = "SpendLimitsChanged",
   SpendWorkStopped = "SpendWorkStopped",
   GatewayCallEnded = "GatewayCallEnded",
@@ -68,7 +71,6 @@ export enum EventType {
   SkillSetDeleted = "SkillSetDeleted",
   SkillSourceChanged = "SkillSourceChanged",
   StarterKitApplied = "StarterKitApplied",
-  InvocationSpawned = "InvocationSpawned",
   FeatureFlagChanged = "FeatureFlagChanged",
   ApiKeyChanged = "ApiKeyChanged",
   EntryPointChosen = "EntryPointChosen",
@@ -265,8 +267,26 @@ export type ApprovalRequested = {
   approvalId: string;
   agentId: string;
   ownerSub: string;
-  // UNIT_BOUNDARY_DESCRIPTION: the parent a scoped child's prompt surfaces on, when the request came from such a child.
-  forAgentId?: string;
+  ownerRoute?: OwnerRoute;
+};
+
+// UNIT_BOUNDARY_DESCRIPTION: a waiting request got a higher route and a new expiry: a request of an addressed Slack turn joined it, which moved it to the `turn` route, or a harness prompt that a viewer's client recorded with no route got the route that the runtime's report or the Slack relay named.
+export type ApprovalRouteRaised = {
+  type: EventType.ApprovalRouteRaised;
+  approvalId: string;
+  agentId: string;
+  ownerSub: string;
+  ownerRoute: OwnerRoute;
+};
+
+// UNIT_BOUNDARY_DESCRIPTION: whether any held request still waits for a routed approval's answer. `waiting: false` comes when the last wait ended without a verdict (its client went away, or a "Don't wait" release); `waiting: true` when a request waits on it again. A verdict or an expiry sends `ApprovalResolved` instead.
+export type ApprovalWaitChanged = {
+  type: EventType.ApprovalWaitChanged;
+  approvalId: string;
+  agentId: string;
+  ownerSub: string;
+  ownerRoute: OwnerRoute;
+  waiting: boolean;
 };
 
 export type ApprovalResolved = {
@@ -275,7 +295,7 @@ export type ApprovalResolved = {
   agentId: string;
   ownerSub: string;
   resolution: ApprovalResolution;
-  forAgentId?: string;
+  ownerRoute?: OwnerRoute;
 };
 
 export type SpendLimitsChanged = {
@@ -505,13 +525,6 @@ export type StarterKitApplied = {
   version: string;
 };
 
-export type InvocationSpawned = {
-  type: EventType.InvocationSpawned;
-  targetAgentId: string;
-  driverAgentId: string;
-  ownerSub: string;
-};
-
 export type FeatureFlagChanged = {
   type: EventType.FeatureFlagChanged;
   actorSub: string;
@@ -522,7 +535,7 @@ export type FeatureFlagChanged = {
 
 export type ApiKeyChanged = {
   type: EventType.ApiKeyChanged;
-  action: "created" | "revoked";
+  action: "created" | "revoked" | "switched";
   actorSub: string;
   surface: string;
 };
@@ -531,6 +544,7 @@ export type EntryPointChosen = {
   type: EventType.EntryPointChosen;
   actorSub: string;
   choice: EntryPointChoice;
+  restricted?: boolean;
 };
 
 export type KbSharePublished = {
@@ -652,6 +666,8 @@ export type DomainEvent =
   | ContributionGapChanged
   | ApprovalRequested
   | ApprovalResolved
+  | ApprovalRouteRaised
+  | ApprovalWaitChanged
   | SpendLimitsChanged
   | SpendWorkStopped
   | GatewayCallEnded
@@ -676,7 +692,6 @@ export type DomainEvent =
   | SkillSetDeleted
   | SkillSourceChanged
   | StarterKitApplied
-  | InvocationSpawned
   | FeatureFlagChanged
   | ApiKeyChanged
   | EntryPointChosen

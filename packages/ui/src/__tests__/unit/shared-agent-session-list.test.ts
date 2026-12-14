@@ -1,7 +1,7 @@
 // TEST_OVERVIEW: A Shared Agent's session list, as its sidebar shows it to an Agent Editor. Terminal sessions are hidden from anyone without the terminal permission, so an editor never sees the owner's terminals. Editors have no unread state, so no session reads as unread to them, even one the owner has not seen. The owner's own list keeps both.
 import {
-  AGENT_PERMISSIONS,
-  type AgentPermission,
+  type Permission,
+  ROLES,
   SESSION_CATEGORIES,
   SessionMode,
   SessionType,
@@ -92,8 +92,8 @@ const EDITOR = {
   ownerEmail: "jordan@example.com",
   editors: ["alex@example.com"],
 };
-const without = (...left: AgentPermission[]) =>
-  AGENT_PERMISSIONS.filter((p) => !left.includes(p));
+const without = (...left: Permission[]) =>
+  ROLES.owner.filter((p) => !left.includes(p));
 
 function list(access: object): ReturnType<typeof UseAgentSessionList> {
   fake.agent = { id: "a-1", access };
@@ -114,13 +114,18 @@ describe("a Shared Agent's session list", () => {
   // TEST_SCENARIO: an editor holds no terminal permission, so the owner's terminal session is not in their list, while the chat is.
   it("hides terminal sessions from an editor", () => {
     expect(
-      ids(list({ ...EDITOR, permissions: without("terminal", "channels") })),
+      ids(
+        list({
+          ...EDITOR,
+          permissions: without("terminal:manage", "channels:manage"),
+        }),
+      ),
     ).toEqual(["chat-1"]);
   });
 
   // TEST_SCENARIO: the owner holds every permission and keeps their terminal sessions.
   it("keeps terminal sessions for the owner", () => {
-    expect(ids(list({ ...OWNER, permissions: AGENT_PERMISSIONS }))).toEqual([
+    expect(ids(list({ ...OWNER, permissions: ROLES.owner }))).toEqual([
       "chat-1",
       "term-1",
     ]);
@@ -128,11 +133,11 @@ describe("a Shared Agent's session list", () => {
 
   // TEST_SCENARIO: a chat updated after the owner last saw it reads as unread to the owner, and never to an editor.
   it("shows the unread mark only to the owner", () => {
-    const owner = list({ ...OWNER, permissions: AGENT_PERMISSIONS });
+    const owner = list({ ...OWNER, permissions: ROLES.owner });
     expect(owner.rowState(owner.sessions[0]!).unread).toBe(true);
     const editor = list({
       ...EDITOR,
-      permissions: without("terminal", "channels"),
+      permissions: without("terminal:manage", "channels:manage"),
     });
     expect(editor.rowState(editor.sessions[0]!).unread).toBe(false);
   });

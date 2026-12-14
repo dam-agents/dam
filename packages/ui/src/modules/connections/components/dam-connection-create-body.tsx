@@ -43,8 +43,7 @@ export function DamConnectionCreateBody({
       <p className="text-sm text-muted-foreground">
         {connectionName} is this install's own connection. The platform makes
         its key and keeps it, so there is nothing to type here: an agent granted
-        this connection acts as you on this install, and whoever can drive that
-        agent acts as you too.
+        this connection acts as itself on this install, with a key of its own.
       </p>
       {unavailable && (
         <p className="text-sm text-danger" role="alert">

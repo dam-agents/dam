@@ -6,11 +6,20 @@ import {
   detectTimezone,
   hasVisibleOccurrence,
 } from "api-server-api";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
+import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import { describeScheduleError } from "../domain/errors.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
+import {
+  getSchedule,
+  scheduleInvalidMessage,
+  type ScheduleView,
+} from "./get.js";
 import { profileOrExit } from "./profile-ref.js";
 import {
   buildPresetFromFlags,
@@ -23,10 +32,6 @@ import {
   recurringFlagsGiven,
 } from "../domain/once-flags.js";
 import { parseSettingFlags } from "../../shared/setting-flags.js";
-import type {
-  ScheduleService,
-  ScheduleView,
-} from "../services/schedule-service.js";
 
 interface UpdateOpts {
   at?: string;
@@ -52,15 +57,7 @@ interface UpdateOpts {
   json?: boolean;
 }
 
-export function buildUpdateCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createScheduleService: (host: string) => ScheduleService;
-  findProfile: (
-    host: string,
-    ref: string,
-  ) => Promise<{ id: string; name: string } | null>;
-}): Command {
+export function buildUpdateCommand(deps: TrpcCommandDeps): Command {
   return new Command("update")
     .description(
       "Update an RRULE schedule (read-merge-write). Partial — pass only the fields to change. Legacy cron schedules are read-only.",
@@ -161,14 +158,14 @@ export function buildUpdateCommand(deps: {
       }
 
       const host = await resolveActiveHost(deps, opts.server);
-      const svc = deps.createScheduleService(host);
+      const trpc = deps.buildTrpc(host);
 
-      const current = await svc.get(id);
+      const current = await getSchedule(trpc, id);
       exitOnServiceError(current, host, describeScheduleError);
       const view = current.value;
       if (view.type === "once") {
         await updateOnce(
-          svc,
+          trpc,
           host,
           view,
           opts,
@@ -233,17 +230,31 @@ export function buildUpdateCommand(deps: {
 
       const sessionMode = opts.sessionMode ?? view.sessionMode;
       const profileId = await profileOrExit(deps, host, opts.profile);
-      const result = await svc.updateRRule({
-        id,
-        name: opts.name ?? view.name,
-        rrule,
-        timezone,
-        quietHours,
-        task: opts.task ?? view.task ?? "",
-        ...(sessionMode ? { sessionMode } : {}),
-        precheck: opts.precheckNone ? null : (opts.precheck ?? view.precheck),
-        ...choicesOrExit(opts, view, true, profileId),
-      });
+      const result = await trpcCall(
+        () =>
+          trpc.schedules.updateRRule.mutate({
+            id,
+            name: opts.name ?? view.name,
+            rrule,
+            timezone,
+            quietHours,
+            task: opts.task ?? view.task ?? "",
+            ...(sessionMode ? { sessionMode } : {}),
+            precheck: opts.precheckNone
+              ? null
+              : (opts.precheck ?? view.precheck),
+            ...choicesOrExit(opts, view, true, profileId),
+          }),
+        (e, code) => {
+          if (code === "NOT_FOUND") return { kind: "schedule-not-found", id };
+          if (code === "BAD_REQUEST")
+            return {
+              kind: "invalid-input",
+              message: scheduleInvalidMessage(e),
+            };
+          return undefined;
+        },
+      );
       exitOnServiceError(result, host, describeScheduleError);
       noteDetach(view, result.value);
 
@@ -259,7 +270,7 @@ export function buildUpdateCommand(deps: {
 }
 
 async function updateOnce(
-  svc: ScheduleService,
+  trpc: TrpcClient,
   host: string,
   view: ScheduleView,
   opts: UpdateOpts,
@@ -283,14 +294,24 @@ async function updateOnce(
     process.stderr.write(`error: ${(e as Error).message}\n`);
     process.exit(EXIT_INVALID_INPUT);
   }
-  const result = await svc.updateOnce({
-    id: view.id,
-    name: opts.name ?? view.name,
-    task: opts.task ?? view.task ?? "",
-    at,
-    timezone,
-    ...choicesOrExit(opts, view, false, profileId),
-  });
+  const result = await trpcCall(
+    () =>
+      trpc.schedules.updateOnce.mutate({
+        id: view.id,
+        name: opts.name ?? view.name,
+        task: opts.task ?? view.task ?? "",
+        at,
+        timezone,
+        ...choicesOrExit(opts, view, false, profileId),
+      }),
+    (e, code) => {
+      if (code === "NOT_FOUND")
+        return { kind: "schedule-not-found", id: view.id };
+      if (code === "BAD_REQUEST")
+        return { kind: "invalid-input", message: scheduleInvalidMessage(e) };
+      return undefined;
+    },
+  );
   exitOnServiceError(result, host, describeScheduleError);
   noteDetach(view, result.value);
   if (opts.json) {

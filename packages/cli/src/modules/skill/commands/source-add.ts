@@ -2,23 +2,21 @@ import { isCancel, text } from "@clack/prompts";
 import { Command } from "commander";
 import { normalizeGitUrl } from "agent-runtime-api";
 import { skillCreateSourceFieldsSchema } from "api-server-api";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { printServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import {
   EXIT_INVALID_INPUT,
   EXIT_RUNTIME_FAILURE,
   EXIT_SUCCESS,
 } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { exitCancelled } from "../../shared/prompt.js";
 import { deriveSourceName } from "../domain/source-name.js";
-import type { SkillsService } from "../services/skills-service.js";
 
-export function buildSourceAddCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createSkillsService: (host: string) => SkillsService;
-}): Command {
+export function buildSourceAddCommand(deps: TrpcCommandDeps): Command {
   return new Command("add")
     .description("Register a skill source from a git URL")
     .argument("<git-url>", "git URL of the skill source repository")
@@ -95,9 +93,16 @@ export function buildSourceAddCommand(deps: {
 
         const host = await resolveActiveHost(deps, opts.server);
 
-        const result = await deps
-          .createSkillsService(host)
-          .addSource({ name, gitUrl: normalized.gitUrl, path });
+        const result = await trpcCall(
+          () =>
+            deps.buildTrpc(host).skills.sources.create.mutate({
+              name,
+              gitUrl: normalized.gitUrl,
+              path,
+            }),
+          (_e, code) =>
+            code === "CONFLICT" ? { kind: "source-exists" } : undefined,
+        );
         if (!result.ok) {
           if (result.error.kind === "source-exists") {
             process.stderr.write(

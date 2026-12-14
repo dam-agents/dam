@@ -11,6 +11,7 @@ import (
 
 const (
 	envoyLeafSecretSuffix = "-envoy-tls"
+	labelEnvoyLeaf        = "agent-platform.ai/envoy-leaf"
 )
 
 type Certificate struct {
@@ -47,30 +48,21 @@ func EnvoyLeafSecretName(instanceName string) string {
 	return instanceName + envoyLeafSecretSuffix
 }
 
-func BuildEnvoyLeafCertificate(instanceName string, cfg *config.Config, ownerRef metav1.OwnerReference, secrets []corev1.Secret, l7Hosts []string) *Certificate {
-	var hosts []string
-	for _, c := range chainsFromSecrets(secrets, l7Hosts) {
-		hosts = append(hosts, c.Host)
-	}
-	if cfg.TelemetryEnabled() && !slices.Contains(hosts, cfg.TelemetryCollectorHost) {
-		hosts = append(hosts, cfg.TelemetryCollectorHost)
-	}
-	slices.Sort(hosts)
-	if len(hosts) == 0 {
-		hosts = []string{instanceName + ".mitm-placeholder.invalid"}
-	}
-	cert := &Certificate{
+func buildCertificate(name, namespace, issuer string, labels map[string]string, ownerRefs []metav1.OwnerReference, dnsNames, usages []string) *Certificate {
+	return &Certificate{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:            EnvoyLeafSecretName(instanceName),
-			Namespace:       cfg.Namespace,
-			Labels:          map[string]string{LabelAgent: instanceName},
-			OwnerReferences: []metav1.OwnerReference{ownerRef},
+			Name:            name,
+			Namespace:       namespace,
+			Labels:          labels,
+			OwnerReferences: ownerRefs,
 		},
 		Spec: CertificateSpec{
-			SecretName: EnvoyLeafSecretName(instanceName),
-			DNSNames:   hosts,
+			SecretName:     name,
+			SecretTemplate: &CertificateSecretTemplate{Labels: labels},
+			DNSNames:       dnsNames,
+			Usages:         usages,
 			IssuerRef: IssuerReference{
-				Name:  cfg.EnvoyMitmCAIssuer,
+				Name:  issuer,
 				Kind:  "ClusterIssuer",
 				Group: "cert-manager.io",
 			},
@@ -80,5 +72,29 @@ func BuildEnvoyLeafCertificate(instanceName string, cfg *config.Config, ownerRef
 			},
 		},
 	}
-	return cert
+}
+
+func leafCertificateHosts(placeholderPrefix string, cfg *config.Config, chainSets ...[]envoyHostChain) []string {
+	var hosts []string
+	for _, chains := range chainSets {
+		for _, c := range chains {
+			if !slices.Contains(hosts, c.Host) {
+				hosts = append(hosts, c.Host)
+			}
+		}
+	}
+	if cfg.TelemetryEnabled() && !slices.Contains(hosts, cfg.TelemetryCollectorHost) {
+		hosts = append(hosts, cfg.TelemetryCollectorHost)
+	}
+	slices.Sort(hosts)
+	if len(hosts) == 0 {
+		hosts = []string{placeholderPrefix + ".mitm-placeholder.invalid"}
+	}
+	return hosts
+}
+
+func BuildEnvoyLeafCertificate(instanceName string, cfg *config.Config, ownerRef metav1.OwnerReference, secrets []corev1.Secret, l7Hosts []string) *Certificate {
+	hosts := leafCertificateHosts(instanceName, cfg, chainsFromSecrets(secrets, l7Hosts))
+	labels := map[string]string{LabelAgent: instanceName, labelEnvoyLeaf: instanceName}
+	return buildCertificate(EnvoyLeafSecretName(instanceName), cfg.Namespace, cfg.EnvoyMitmCAIssuer, labels, []metav1.OwnerReference{ownerRef}, hosts, nil)
 }

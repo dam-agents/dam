@@ -39,11 +39,9 @@ export function useTurns(
   });
 }
 
-export type TurnScope = { sessionId: string } | { invocationId: string };
-
 export function useTurn(
   agentId: string | null,
-  scope: TurnScope,
+  sessionId: string,
   from: string | null,
   to: string | null,
   promptId: string | null,
@@ -57,7 +55,7 @@ export function useTurn(
       agentId && from && to
         ? {
             agentId,
-            ...scope,
+            sessionId,
             from,
             to,
             ...(promptId === null ? {} : { promptId }),

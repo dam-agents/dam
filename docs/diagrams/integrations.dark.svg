@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 904 651" width="904" height="651" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">How DAM connects to the outside</title><desc id="d">There are two doors. People and tools reach the api-server: the browser, the CLI and satellites call in, and the api-server opens the connections to Slack and Telegram itself, so nothing outside calls into the install. An agent reaches outside services only through its gateway, which adds the real credential the way each service expects it: a header, a query parameter, or a request signature. The api-server also calls out directly, to refresh OAuth tokens and check provider keys.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="904" height="651" rx="14" fill="#0d0d0d"/>
+<rect x="24" y="24" width="188" height="258" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="36" y="16" width="144.64" height="16" fill="#0d0d0d"/>
+<text x="43" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">PEOPLE AND TOOLS</text>
+<rect x="309" y="24" width="226" height="258" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="321" y="16" width="84.28" height="16" fill="#0d0d0d"/>
+<text x="328" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">PLATFORM</text>
+<rect x="24" y="308" width="188" height="275" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="36" y="300" width="99.37" height="16" fill="#0d0d0d"/>
+<text x="43" y="311.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">RUNNER POD</text>
+<rect x="309" y="308" width="226" height="275" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="321" y="300" width="109.72" height="16" fill="#0d0d0d"/>
+<text x="328" y="311.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">GATEWAY POD</text>
+<rect x="649" y="24" width="231" height="559" rx="14" fill="none" stroke="#5d5c56" stroke-dasharray="5 4"/>
+<rect x="661" y="16" width="78.06" height="16" fill="#0d0d0d"/>
+<text x="668" y="27.5" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">INTERNET</text>
+<path d="M196 77 L325 77" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="260.5" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">HTTPS</text>
+<path d="M196 157 L325 157" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="260.5" y="149" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">HTTPS</text>
+<path d="M196 237 L325 237" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="260.5" y="229" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">polls for jobs</text>
+<path d="M519 77 L665 77" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="592" y="69" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">refresh, check</text>
+<path d="M519 157 L665 157" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="592" y="149" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">opens the link</text>
+<path d="M462 332 L462 266" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="472" y="299" font-size="12" font-weight="600" fill="#f0efec">check</text>
+<path d="M196 449.5 L325 449.5" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="260.5" y="441.5" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">all egress</text>
+<path d="M519 361 L665 361" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="592" y="353" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">API key header</text>
+<path d="M519 449.5 L665 449.5" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="592" y="441.5" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">header or query</text>
+<path d="M519 538 L665 538" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<text x="592" y="530" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">re-signed</text>
+<rect x="40" y="48" width="156" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="56" y="73" font-size="14.5" font-weight="600" fill="#f0efec">Browser</text>
+<text x="56" y="92" font-size="12" fill="#b5b4aa">The web UI</text>
+<rect x="40" y="128" width="156" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="56" y="153" font-size="14.5" font-weight="600" fill="#f0efec">CLI and scripts</text>
+<text x="56" y="172" font-size="12" fill="#b5b4aa">Sign-in or API key</text>
+<rect x="40" y="208" width="156" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="56" y="233" font-size="14.5" font-weight="600" fill="#f0efec">Satellites</text>
+<text x="56" y="252" font-size="12" fill="#b5b4aa">Your own computers</text>
+<rect x="325" y="48" width="194" height="218" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="341" y="73" font-size="14.5" font-weight="600" fill="#f0efec">api-server</text>
+<text x="341" y="92" font-size="12" fill="#b5b4aa">The only door in</text>
+<text x="341" y="109" font-size="12" fill="#b5b4aa">Opens its own</text>
+<text x="341" y="126" font-size="12" fill="#b5b4aa">chat connections</text>
+<text x="341" y="143" font-size="12" fill="#b5b4aa">Refreshes tokens</text>
+<rect x="665" y="48" width="199" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="681" y="73" font-size="14.5" font-weight="600" fill="#f0efec">Token endpoints</text>
+<text x="681" y="92" font-size="12" fill="#b5b4aa">OAuth, provider checks</text>
+<rect x="665" y="128" width="199" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="681" y="153" font-size="14.5" font-weight="600" fill="#f0efec">Slack, Telegram</text>
+<text x="681" y="172" font-size="12" fill="#b5b4aa">Where people chat</text>
+<rect x="40" y="412" width="156" height="75" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
+<text x="56" y="437" font-size="14.5" font-weight="600" fill="#f0efec">Agent machine</text>
+<text x="56" y="456" font-size="12" fill="#b5b4aa">Holds placeholders,</text>
+<text x="56" y="473" font-size="12" fill="#b5b4aa">never a credential</text>
+<rect x="325" y="332" width="194" height="235" rx="10" fill="#192d25" stroke="#199e70" stroke-width="1.25"/>
+<text x="341" y="357" font-size="14.5" font-weight="600" fill="#f0efec">gateway</text>
+<text x="341" y="376" font-size="12" fill="#b5b4aa">The only door out</text>
+<text x="341" y="393" font-size="12" fill="#b5b4aa">Adds the credential</text>
+<text x="341" y="410" font-size="12" fill="#b5b4aa">each service expects</text>
+<rect x="341" y="424" width="162" height="28" rx="7" fill="#1a1a19" stroke="#484843"/>
+<g fill="none" stroke="#b5b4aa" stroke-width="1.3" stroke-linecap="round"><circle cx="355" cy="438" r="3.6"/><path d="M358.6 438 h8 m-2.4 0 v3.2"/></g>
+<text x="374" y="442" font-size="11.5" fill="#f0efec">The owner's Secrets</text>
+<rect x="665" y="332" width="199" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="681" y="357" font-size="14.5" font-weight="600" fill="#f0efec">Model providers</text>
+<text x="681" y="376" font-size="12" fill="#b5b4aa">Anthropic, OpenAI, Bedrock</text>
+<rect x="665" y="412" width="199" height="75" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="681" y="437" font-size="14.5" font-weight="600" fill="#f0efec">GitHub, MCP servers</text>
+<text x="681" y="456" font-size="12" fill="#b5b4aa">And other HTTPS APIs</text>
+<rect x="665" y="509" width="199" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="681" y="534" font-size="14.5" font-weight="600" fill="#f0efec">S3 storage</text>
+<text x="681" y="553" font-size="12" fill="#b5b4aa">Any S3-compatible bucket</text>
+<path d="M24 607 H880" stroke="#484843"/>
+<rect x="24" y="621" width="9" height="9" rx="2" fill="#3987e5"/>
+<text x="40" y="630" font-size="11.5" fill="#b5b4aa">Platform services</text>
+<rect x="166.76" y="621" width="9" height="9" rx="2" fill="#199e70"/>
+<text x="182.76" y="630" font-size="11.5" fill="#b5b4aa">Holds the owner's Secrets</text>
+<rect x="359.97" y="621" width="9" height="9" rx="2" fill="#d95926"/>
+<text x="375.97" y="630" font-size="11.5" fill="#b5b4aa">Agent workspace</text>
+</svg>

@@ -46,12 +46,12 @@ export function createAuthMiddleware(
       return c.json(body, status);
     }
 
-    const { user, roles } = admitted.principal;
-    c.set("user", user);
+    const { caller, roles } = admitted.principal;
+    c.set("caller", caller);
     c.set("roles", roles);
     c.set("surface", clientSurface(admitted.principal, attribution));
     emitUserAuthenticated(admitted.principal, attribution);
-    if (user.keyId === undefined) return next();
+    if (caller.credential.kind === "session") return next();
     await next();
 
     const body = c.res.body;

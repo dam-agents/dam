@@ -18,7 +18,6 @@ const h = vi.hoisted(() => ({ awake: new Set<string>() }));
 
 vi.mock("../../modules/agents/api/queries.js", () => ({
   untilAgentOperable: async () => {},
-  useAgentLacksLiveUpdates: () => false,
   useOperableAgentIds: () => h.awake,
 }));
 vi.mock("../../query-client.js", () => ({ queryClient: {} }));

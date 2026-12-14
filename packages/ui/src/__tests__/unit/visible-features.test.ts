@@ -11,40 +11,37 @@ import {
 describe("the features Settings offers", () => {
   // TEST_SCENARIO: nothing is offered until the install has answered.
   test("offers nothing before the install answers", () => {
-    expect(isFeatureOffered("custom-avatars", undefined)).toBe(false);
+    expect(isFeatureOffered("hermes", undefined)).toBe(false);
     expect(offeredFeatures("experimental", undefined)).toEqual([]);
   });
 
   // TEST_SCENARIO: a feature the install pins on or off is hidden; one left to each user, or omitted, is offered.
   test("hides a feature the install pins", () => {
     const install = (mode?: "off" | "user" | "on") => ({
-      features: mode ? { "custom-avatars": mode } : {},
+      features: mode ? { hermes: mode } : {},
     });
-    expect(isFeatureOffered("custom-avatars", install())).toBe(true);
-    expect(isFeatureOffered("custom-avatars", install("user"))).toBe(true);
-    expect(isFeatureOffered("custom-avatars", install("on"))).toBe(false);
-    expect(isFeatureOffered("custom-avatars", install("off"))).toBe(false);
+    expect(isFeatureOffered("hermes", install())).toBe(true);
+    expect(isFeatureOffered("hermes", install("user"))).toBe(true);
+    expect(isFeatureOffered("hermes", install("on"))).toBe(false);
+    expect(isFeatureOffered("hermes", install("off"))).toBe(false);
   });
 
-  // TEST_SCENARIO: an install turned every experimental feature off. Experimental features then offers nothing, so its tab hides, while the internal features stay each person's own to switch.
+  // TEST_SCENARIO: an install turned every experimental feature off. Experimental features then offers nothing, so its tab hides, while the internal features stay each person's own to switch. An install that leaves the experimental features to each person offers them, Apps among them.
   test("splits the switches by level", () => {
     const install = {
       features: {
-        "custom-avatars": "off",
-        dambledore: "off",
-        environments: "user",
+        "slack-owner-requests": "off",
+        apps: "off",
         hermes: "user",
       },
     } as const;
     expect(offeredFeatures("experimental", install)).toEqual([]);
-    expect(offeredFeatures("internal", install)).toContain("environments");
-    expect(offeredFeatures("internal", install)).not.toContain(
-      "custom-avatars",
-    );
+    expect(offeredFeatures("internal", install)).toContain("hermes");
+    expect(offeredFeatures("internal", install)).not.toContain("apps");
     expect(
       offeredFeatures("experimental", {
-        features: { "custom-avatars": "user" },
+        features: { "slack-owner-requests": "user", apps: "user" },
       }),
-    ).toContain("custom-avatars");
+    ).toEqual(["apps", "slack-owner-requests"]);
   });
 });

@@ -9,26 +9,18 @@ import {
   useMemo,
   useState,
 } from "react";
-import { match } from "ts-pattern";
 
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState, LoadFailed } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
-import { Tabs } from "@/components/ui/tabs";
 import { formatBytes } from "@/lib/format-size";
 import { cn } from "@/lib/utils";
 
 import { useStore } from "../../../store.js";
-import {
-  useEnvironmentsEnabled,
-  useListedEnvironments,
-} from "../../environments/api/queries.js";
+import { useListedEnvironments } from "../../environments/api/queries.js";
 import { EnvironmentsGroup } from "../../environments/components/environments-group.js";
 import { visibleEnvironments } from "../../environments/lib/environment-list.js";
-import { useKeptSubAgents } from "../../invocations/api/queries.js";
-import { KeptSubAgentsGroup } from "../../invocations/components/kept-sub-agents-group.js";
-import { visibleKeptTree } from "../../invocations/lib/kept-tree.js";
 import { SidebarSection } from "../../sessions/components/sidebar-section.js";
 import { useDeleteFolder } from "../api/mutations.js";
 import { useArtifactFolders, useArtifacts } from "../api/queries.js";
@@ -53,15 +45,7 @@ import { UploadArtifactDialog } from "./upload-artifact-dialog.js";
 
 const ALL_SCOPE = "__all__";
 const ENVIRONMENTS_KEY = "__environments__";
-const KEPT_SUB_AGENTS_KEY = "__kept_sub_agents__";
 const UPLOAD_HIGHLIGHT_MS = 3000;
-
-type ArtifactScope = "agent" | "all";
-
-const SCOPE_TABS = [
-  { value: "agent", label: "This agent" },
-  { value: "all", label: "All" },
-] as const;
 
 export function ChatArtifactsPanel({
   agentId,
@@ -80,13 +64,8 @@ export function ChatArtifactsPanel({
   style?: CSSProperties;
   ref?: Ref<HTMLDivElement>;
 }) {
-  const [scope, setScope] = useState<ArtifactScope>("agent");
-  const scopeAgentId = match(scope)
-    .with("agent", () => agentId)
-    .with("all", () => null)
-    .exhaustive();
   const artifactsQuery = useArtifacts(
-    open ? (scopeAgentId ? { agentId: scopeAgentId } : {}) : null,
+    open ? (agentId ? { agentId } : {}) : null,
   );
   const foldersQuery = useArtifactFolders(open);
   const { data: artifacts = [] } = artifactsQuery;
@@ -109,10 +88,10 @@ export function ChatArtifactsPanel({
   const environments = useMemo(
     () =>
       visibleEnvironments(listedEnvironments.data, {
-        agentId: scopeAgentId,
+        agentId,
         term,
       }),
-    [listedEnvironments.data, scopeAgentId, term],
+    [listedEnvironments.data, agentId, term],
   );
   const openArtifactId = useStore((s) =>
     s.dock?.kind === "artifact" ? s.dock.id : null,
@@ -121,19 +100,7 @@ export function ChatArtifactsPanel({
 
   const openRow = (id: string) =>
     openArtifact(id === openArtifactId ? null : id);
-  const keptShown = useEnvironmentsEnabled();
-  const keptQuery = useKeptSubAgents(open && keptShown ? scopeAgentId : null);
-  const kept = useMemo(
-    () =>
-      visibleKeptTree(
-        keptQuery.data?.subAgents ?? [],
-        listedEnvironments.data,
-        term,
-      ),
-    [keptQuery.data, listedEnvironments.data, term],
-  );
-  const keptAsked = open && keptShown && scopeAgentId !== null;
-  const collapseScope = scopeAgentId ?? ALL_SCOPE;
+  const collapseScope = agentId ?? ALL_SCOPE;
   const folderCollapse = useStore(
     (s) => s.artifactFolderCollapse[collapseScope],
   );
@@ -166,23 +133,20 @@ export function ChatArtifactsPanel({
   );
   const groups = useMemo(() => {
     const all = groupArtifactsByFolder(shown, folders, {
-      omitEmptyFolders: scopeAgentId !== null && !dragInProgress,
+      omitEmptyFolders: agentId !== null && !dragInProgress,
       keepFolderIds: keptFolders.ids,
     });
     return term ? all.filter((g) => g.artifacts.length > 0) : all;
-  }, [shown, folders, term, scopeAgentId, dragInProgress, keptFolders.ids]);
+  }, [shown, folders, term, agentId, dragInProgress, keptFolders.ids]);
   const libraryFailed = artifactsQuery.isError || foldersQuery.isError;
-  const keptFailed = keptAsked && keptQuery.isError && !keptQuery.data;
   const failed =
-    libraryFailed ||
-    ((listedEnvironments.failed || keptFailed) && groups.length === 0);
+    libraryFailed || (listedEnvironments.failed && groups.length === 0);
   const loading =
     open &&
     !failed &&
     (artifactsQuery.isPending ||
       foldersQuery.isPending ||
-      listedEnvironments.loading ||
-      (keptAsked && keptQuery.isPending));
+      listedEnvironments.loading);
   const rootDrop = useFolderDropTarget(null, dropCallbacks);
   const folderNames = useMemo(() => folderDisplayNames(folders), [folders]);
   const [renameTarget, setRenameTarget] = useState<LibraryArtifact | null>(
@@ -216,7 +180,7 @@ export function ChatArtifactsPanel({
       highlighted={artifact.id === highlightId}
       onClick={() => void openRow(artifact.id)}
       drag={dropCallbacks}
-      showCreator={scopeAgentId === null}
+      showCreator={agentId === null}
       onEdit={(a) => void openArtifact(a.id, { edit: true })}
       onRename={setRenameTarget}
       onMove={setMoveTarget}
@@ -260,17 +224,6 @@ export function ChatArtifactsPanel({
       }
     >
       <div className="flex shrink-0 flex-col gap-2 border-b border-border px-3 py-2">
-        {agentId && (
-          <Tabs
-            tabs={SCOPE_TABS}
-            value={scope}
-            onValueChange={setScope}
-            variant="pill"
-            size="sm"
-            ariaLabel="Artifacts to list"
-            className="shrink-0"
-          />
-        )}
         <Input
           type="search"
           size="sm"
@@ -287,13 +240,9 @@ export function ChatArtifactsPanel({
             void artifactsQuery.refetch();
             void foldersQuery.refetch();
             listedEnvironments.refetch();
-            if (keptAsked) void keptQuery.refetch();
           }}
         />
-      ) : loading ||
-        (groups.length === 0 &&
-          environments.length === 0 &&
-          kept.subAgents.length === 0) ? (
+      ) : loading || (groups.length === 0 && environments.length === 0) ? (
         <EmptyState bordered={false}>
           {loading
             ? "Loading…"
@@ -314,28 +263,13 @@ export function ChatArtifactsPanel({
           {environments.length > 0 && (
             <EnvironmentsGroup
               environments={environments}
-              showAgent={scopeAgentId === null}
+              showAgent={agentId === null}
               collapsed={folderCollapse?.[ENVIRONMENTS_KEY] ?? false}
               onToggle={() =>
                 setFolderCollapsed(
                   collapseScope,
                   ENVIRONMENTS_KEY,
                   !(folderCollapse?.[ENVIRONMENTS_KEY] ?? false),
-                )
-              }
-            />
-          )}
-          {scopeAgentId && kept.subAgents.length > 0 && (
-            <KeptSubAgentsGroup
-              driverAgentId={scopeAgentId}
-              subAgents={kept.subAgents}
-              environments={kept.environments}
-              collapsed={folderCollapse?.[KEPT_SUB_AGENTS_KEY] ?? false}
-              onToggle={() =>
-                setFolderCollapsed(
-                  collapseScope,
-                  KEPT_SUB_AGENTS_KEY,
-                  !(folderCollapse?.[KEPT_SUB_AGENTS_KEY] ?? false),
                 )
               }
             />
@@ -429,16 +363,12 @@ export function ChatArtifactsPanel({
       {uploading && (
         <UploadArtifactDialog
           folders={folders}
+          agentId={agentId}
           onClose={() => setUploading(false)}
           onUploaded={(artifact) => {
-            if (artifact.agentId !== scopeAgentId) setScope("all");
             setSearch("");
             if (artifact.folderId)
-              setFolderCollapsed(
-                artifact.agentId === scopeAgentId ? collapseScope : ALL_SCOPE,
-                artifact.folderId,
-                false,
-              );
+              setFolderCollapsed(collapseScope, artifact.folderId, false);
             setHighlightId(artifact.id);
           }}
         />

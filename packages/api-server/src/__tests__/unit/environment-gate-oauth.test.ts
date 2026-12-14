@@ -21,6 +21,7 @@ import {
 } from "../../modules/environments/gate/bearer.js";
 import { createEnvironmentGate } from "../../modules/environments/gate/environment-gate.js";
 import { createEnvironmentSignIn } from "../../modules/environments/services/environment-signin.js";
+import { environmentResourceFor } from "../helpers/environment-roles.js";
 
 const DOMAIN = "env.test";
 const ISSUER = "http://keycloak.test/realms/platform";
@@ -112,10 +113,9 @@ async function world(
       `http://share.test/e/${address}?next=${encodeURIComponent(next)}`,
     signOutUrl: () => "http://share.test/out",
     repo: { getByHost: async (h) => (h === record.host ? record : null) },
-    agentMembers: async () => [],
-    environmentMembers: async () => lists.members,
-    editorsOf: async () => [],
-    memberAgents: async () => [],
+    environmentResource: environmentResourceFor(OWNER, {
+      members: { ofEnvironment: async () => lists.members },
+    }),
     agentOfKey: async () => null,
     recordAgentVisit: async () => {},
     signIn: createEnvironmentSignIn({
@@ -221,7 +221,7 @@ describe("an OAuth client at an Environment address", () => {
         authorization_servers: [ISSUER],
         scopes_supported: ["environments", "offline_access"],
         bearer_methods_supported: ["header"],
-        resource_name: "Test Environment",
+        resource_name: "Test App",
       });
     }
     expect(seen).toHaveLength(0);

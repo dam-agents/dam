@@ -1,0 +1,19 @@
+# check:secrets reads this file. .gitleaksignore beside it lists the findings
+# of the history as it was when the check was added: each one was reviewed and
+# is no credential.
+[extend]
+useDefault = true
+
+# The model price catalogs key each entry by a model name, which the generic
+# rule reads as a key of high entropy. No other rule is switched off for them.
+[[allowlists]]
+description = "Model names in the model price catalogs"
+targetRules = ["generic-api-key"]
+paths = ['''(^|/)model-prices\.json$''']
+
+# The baseline of check:secrets-baseline names each finding by a SHA-1 hash,
+# never by its value.
+[[allowlists]]
+description = "Hashes in the detect-secrets baseline"
+targetRules = ["generic-api-key"]
+paths = ['''^\.secrets\.baseline$''']

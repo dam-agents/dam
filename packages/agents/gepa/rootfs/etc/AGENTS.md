@@ -109,7 +109,7 @@ So at the **start of each turn**, check any run you care about: if its `run.pid`
 GEPA detects the existing state in `run_dir`, restores it, and continues only up to the original budget — the budget is a **total**, not a per-invocation count, so never inflate it on resume (and remove a leftover `gepa.stop` sentinel first if you stopped the run deliberately).
 A run that's reached its budget is done; raising the budget is a new, re-gated decision, not a resume.
 
-If a run lives outside the background-work contract (launched detached, or the report was refused), an open terminal or SSH session pins the sandbox awake until it finishes.
+If a run lives outside the background-work contract (launched detached, or the report was refused), an open terminal pins the sandbox awake until it finishes.
 
 ## Hard guardrails
 

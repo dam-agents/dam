@@ -1,0 +1,73 @@
+{
+  "title": "Where a grant's Contributions go",
+  "desc": "Granting a Connection to an Agent produces Contributions on two rails. The egress kinds become egress rules that the gateway checks on every request, and the gateway adds the credential there. The other kinds go to the machine over the runtime channel as part of the agent's desired state.",
+  "zones": [
+    { "label": "Platform", "col": [0, 1], "row": [0, 1] },
+    { "label": "Gateway pod", "col": 2, "row": 0 },
+    { "label": "Machine", "col": 2, "row": 1 }
+  ],
+  "nodes": {
+    "grant": {
+      "col": 0,
+      "row": [0, 1],
+      "kind": "control",
+      "title": "Grant",
+      "text": ["One Connection", "on one Agent"],
+      "code": "packages/api-server/src/modules/connections/services/contribution-fanout.ts#export function createContributionFanOut("
+    },
+    "rules": {
+      "col": 1,
+      "row": 0,
+      "kind": "control",
+      "title": "Egress rules",
+      "text": "Hosts it may reach",
+      "code": "packages/api-server/src/modules/egress-rules"
+    },
+    "channel": {
+      "col": 1,
+      "row": 1,
+      "kind": "control",
+      "title": "Runtime channel",
+      "text": "Desired state",
+      "code": "packages/api-server/src/modules/runtime-delivery/services/state-builder.ts#export function createStateBuilder("
+    },
+    "gateway": {
+      "col": 2,
+      "row": 0,
+      "kind": "boundary",
+      "title": "gateway",
+      "text": "Adds the credential",
+      "code": "packages/controller/pkg/reconciler/gateway.go#func BuildGatewayStatefulSet("
+    },
+    "machine": {
+      "col": 2,
+      "row": 1,
+      "kind": "workspace",
+      "title": "agent-runtime",
+      "text": "Placeholders only",
+      "code": "packages/agent-runtime"
+    }
+  },
+  "edges": [
+    { "from": "grant", "to": "rules", "label": "egress kinds" },
+    { "from": "grant", "to": "channel", "label": "env, file,", "sub": "MCP entry, skill" },
+    {
+      "from": "gateway",
+      "to": "rules",
+      "label": "check",
+      "sub": "every request",
+      "code": "packages/api-server/src/apps/ext-authz/grpc.ts#export async function startExtAuthzGrpcApp"
+    },
+    {
+      "from": "channel",
+      "to": "machine",
+      "label": "push",
+      "code": "packages/api-server/src/modules/runtime-delivery/infrastructure/agent-runtime-client.ts#async applyState("
+    }
+  ],
+  "legend": [
+    { "kind": "control", "label": "Control plane" },
+    { "kind": "boundary", "label": "Credential boundary" },
+    { "kind": "workspace", "label": "Agent workspace" }
+  ]
+}

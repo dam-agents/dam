@@ -14,6 +14,7 @@ export type RpcOutcome =
 export interface RunConnection {
   request(method: string, params: unknown): Promise<RpcOutcome>;
   notify(method: string, params: unknown): void;
+  respond(id: number | string, result: unknown): void;
   closed: Promise<void>;
   close(): void;
 }
@@ -33,15 +34,15 @@ const CLIENT_ANSWERED_REQUESTS: Record<string, unknown> = {
 };
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: A raw JSON-RPC connection to an agent's ACP relay
- * for headless runs (`dam run`). The SDK's client connection hides frame
- * `_meta` and the `platform/*` extension methods this verb depends on, so this
- * speaks frames directly: it matches responses to request ids, hands every
- * notification to the caller, and answers the agent's own requests the way the
- * session-list client does — filesystem reads answer empty, and a
- * `session/request_permission` is never answered (the platform mirrors it into
- * the approvals queue, where a human or `dam approval` resolves it) but is
- * reported so the caller can say why the run is stalled.
+ * UNIT_BOUNDARY_DESCRIPTION: The raw JSON-RPC connection to an agent's ACP
+ * relay used by `dam run`, `dam session`, and `dam chat`. Speaking frames
+ * directly keeps frame `_meta` and `platform/*` extension methods intact: it
+ * matches responses to request ids, hands every notification to the caller,
+ * and answers filesystem requests empty. It hands
+ * `session/request_permission` to the caller and never answers it on its own:
+ * the platform mirrors it into the approvals queue, where a human or
+ * `dam approval` resolves it, so a headless run only says why it is stalled
+ * and `dam chat` asks the person at the keyboard.
  */
 export async function connectRun(
   deps: RunConnectionDeps,
@@ -84,11 +85,27 @@ export async function connectRun(
       const settle = typeof f.id === "number" ? pending.get(f.id) : undefined;
       if (settle === undefined) return;
       pending.delete(f.id as number);
-      settle(
-        "error" in f && f.error !== undefined
-          ? { ok: false, error: f.error as JsonRpcError }
-          : { ok: true, result: f.result },
-      );
+      const hasResult = "result" in f;
+      const hasError = "error" in f;
+      const malformed: RpcOutcome = {
+        ok: false,
+        error: { code: -32603, message: "malformed JSON-RPC response" },
+      };
+      if (f.jsonrpc !== "2.0" || hasResult === hasError) {
+        settle(malformed);
+      } else if (hasError) {
+        const e = f.error as Record<string, unknown> | null;
+        settle(
+          typeof e === "object" &&
+            e !== null &&
+            Number.isInteger(e.code) &&
+            typeof e.message === "string"
+            ? { ok: false, error: f.error as JsonRpcError }
+            : malformed,
+        );
+      } else {
+        settle({ ok: true, result: f.result });
+      }
       return;
     }
 
@@ -140,6 +157,11 @@ export async function connectRun(
       ws.send(JSON.stringify({ jsonrpc: "2.0", method, params }));
     },
 
+    respond(id, result) {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
+    },
+
     closed,
 
     close() {
@@ -150,4 +172,15 @@ export async function connectRun(
         ws.close();
     },
   };
+}
+
+export function initializeAcp(
+  conn: RunConnection,
+  clientName: string,
+): Promise<RpcOutcome> {
+  return conn.request("initialize", {
+    protocolVersion: 1,
+    clientCapabilities: {},
+    clientInfo: { name: clientName, version: "1.0.0" },
+  });
 }

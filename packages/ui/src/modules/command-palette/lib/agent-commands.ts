@@ -7,7 +7,6 @@ import {
   Exit,
   Globe,
   Restart,
-  Terminal,
   Tools,
   TrashCan,
 } from "@carbon/icons-react";
@@ -50,7 +49,7 @@ export function agentCommands(
   const session = inChat ? input.openSession : null;
 
   return [
-    ...(may("sessions")
+    ...(may("sessions:manage")
       ? [
           of({
             id: "new-session",
@@ -81,15 +80,8 @@ export function agentCommands(
             ),
         ]
       : []),
-    ...(may("terminal")
+    ...(may("sessions:manage")
       ? [
-          of({
-            id: "new-terminal",
-            label: "new terminal session",
-            icon: Terminal,
-            prior: PRIOR.terminal,
-            run: () => act.newTerminal(agent.id),
-          }),
           of({
             id: "copy-cli",
             label: "copy CLI chat command",
@@ -97,14 +89,6 @@ export function agentCommands(
             prior: PRIOR.copy,
             run: () =>
               act.copy(`${input.brandShort} chat ${ref}`, "CLI chat command"),
-          }),
-          of({
-            id: "copy-ssh",
-            label: "copy SSH command",
-            icon: Copy,
-            prior: PRIOR.copy,
-            run: () =>
-              act.copy(`${input.brandShort} ssh connect ${ref}`, "SSH command"),
           }),
         ]
       : []),
@@ -168,7 +152,7 @@ export function agentCommands(
           }),
         ]
       : []),
-    ...(may("settings")
+    ...(may("agents:manage")
       ? [
           of({
             id: "rename",
@@ -184,7 +168,7 @@ export function agentCommands(
           }),
         ]
       : []),
-    ...(may("lifecycle")
+    ...(may("lifecycle:manage")
       ? [
           ...(agent.state === "running" && !settling
             ? [
@@ -199,7 +183,7 @@ export function agentCommands(
             : []),
         ]
       : []),
-    ...(may("delete")
+    ...(may("agents:manage")
       ? [
           of({
             id: "delete",

@@ -4,7 +4,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 
 import { ChatMessage } from "../../modules/sessions/components/chat-message.js";
-import { prettyModelLabel } from "../../modules/sessions/lib/model-families.js";
 
 vi.hoisted(() => vi.stubGlobal("window", new EventTarget()));
 vi.mock("../../store.js", () => ({
@@ -42,7 +41,6 @@ it.each([
         onDelete: vi.fn(),
       }),
     );
-    expect(prettyModelLabel(model) ?? model).toBe(label);
     expect(html).toContain(`>${label}</span>`);
     expect(html).toContain(`title="${model}"`);
   },

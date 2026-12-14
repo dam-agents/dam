@@ -38,8 +38,8 @@ export function SkillsQuickPanel({
 }) {
   const agent = useAgent(agentId);
   const { operable, comingUp } = useOperableState(agentId);
-  const changes = !!agent && holds(agent.access, "skills");
-  const addsSources = !!agent && holds(agent.access, "skillSources");
+  const changes = !!agent && holds(agent.access, "skills:manage");
+  const addsSources = !!agent && holds(agent.access, "skills:manage");
 
   return (
     <PlusMenuPanelFrame

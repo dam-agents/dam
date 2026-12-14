@@ -1,18 +1,7 @@
-import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { describe, it, expect } from "vitest";
-import type { AgentsService } from "api-server-api";
-import { createSlackWorker } from "../../modules/channels/infrastructure/slack.js";
-import { createFakeSlackGateway } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
-import { stubTurnAttendance } from "../helpers/turn-attendance.js";
-import { stubWorkspaceFiles } from "../helpers/workspace-files.js";
-import type { AcpClient } from "../../core/acp-client.js";
 import { configureLogger } from "../../core/logger.js";
-import {
-  EventType,
-  type ChannelTurnRelayed,
-  type DomainEvent,
-} from "../../events.js";
-import { noArtifacts } from "../helpers/artifact-links.js";
+import { EventType, type ChannelTurnRelayed } from "../../events.js";
+import { slackWorkerHarness } from "../helpers/slack-worker.js";
 
 /**
  * TEST_OVERVIEW: A message posted outside a thread and a reply in its thread
@@ -23,8 +12,6 @@ import { noArtifacts } from "../helpers/artifact-links.js";
  * and the thread's turn is told what the cancelled one already did. A
  * read-along turn not started yet leaves the opener out instead.
  */
-
-const OWNER = "kc|owner-1";
 
 configureLogger({ level: "error", write: () => {} });
 
@@ -37,72 +24,30 @@ type Turn = {
 };
 
 function harness() {
-  const gw = createFakeSlackGateway();
-  const events: DomainEvent[] = [];
   const turns: Turn[] = [];
   let tool: string | null = null;
 
-  const acp: AcpClient = {
-    steer: async () => "unsupported" as const,
-    listSessions: async () => [],
-    sendPrompt: (prompt, o) => {
-      const text = String(prompt);
-      if (text.includes("<turn-undelivered>")) return Promise.resolve("");
-      o.onSession?.(`sess-${turns.length}`);
-      if (tool) o.onUpdate?.({ kind: "tool", title: tool });
-      return new Promise<string>((resolve) => {
-        const finish = (answer = "") => resolve(answer);
-        o.signal?.addEventListener("abort", () => finish(), { once: true });
-        turns.push({
-          prompt: text,
-          aborted: () => o.signal?.aborted === true,
-          finish,
+  const { gw, events, worker } = slackWorkerHarness({
+    ambient: true,
+    agentNames: {},
+    makeAcp: (base) => ({
+      ...base,
+      sendPrompt: (prompt, o) => {
+        const text = String(prompt);
+        if (text.includes("<turn-undelivered>")) return Promise.resolve("");
+        o.onSession?.(`sess-${turns.length}`);
+        if (tool) o.onUpdate?.({ kind: "tool", title: tool });
+        return new Promise<string>((resolve) => {
+          const finish = (answer = "") => resolve(answer);
+          o.signal?.addEventListener("abort", () => finish(), { once: true });
+          turns.push({
+            prompt: text,
+            aborted: () => o.signal?.aborted === true,
+            finish,
+          });
         });
-      });
-    },
-    triggerSession: () => Promise.reject(new Error("unused")),
-    turnStatus: async () => "unknown" as const,
-  };
-
-  const worker = createSlackWorker({
-    makeAcpClient: () => acp,
-    createGateway: () => gw,
-    agents: () => ({ ensureReady: async () => {} }) as unknown as AgentsService,
-    identityLinks: { resolve: async () => null } as never,
-    oauthConfig: { authUrl: "http://kc", clientId: "c" } as never,
-    pendingOAuthFlows: createMemoryTtlStore(600_000),
-    getInstanceOwner: async () => OWNER,
-    ownerDisplayName: async () => null,
-    channelRegistry: {
-      resolveSlackBindings: async () => [
-        {
-          instanceName: "agent-1",
-          owner: OWNER,
-          ambient: true,
-          isDefault: true,
-        },
-      ],
-      resolveSlackChannelsByInstance: async () => [{ id: "C1", teamId: "" }],
-    } as never,
-    unbindSlackChannel: async () => {},
-    setSlackChannelAmbient: async () => {},
-    setSlackChannelHistory: async () => {},
-    agentsFor: () => ({}) as never,
-    ignoredApps: {
-      list: async () => [],
-      ignore: async () => true,
-      unignore: async () => true,
-    },
-    setSlackDefault: async () => true,
-    brand: { name: "DAM", short: "dam" },
-    isTermsAccepted: async () => true,
-    uiBaseUrl: "http://ui",
-    linkArtifacts: noArtifacts,
-    attendance: stubTurnAttendance(),
-    workspaceFiles: stubWorkspaceFiles(),
-    listWorkspaces: async () => [],
-    emit: (e) => events.push(e),
-    settleMs: 0,
+      },
+    }),
   });
 
   return {

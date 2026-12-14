@@ -210,17 +210,7 @@ a {
 
 /* The Slack illustrations' typing dots and message fade-in
    (slack-dm-illustration.tsx, slack-team-illustration.tsx). */
-@keyframes dmDots {
-  0%,
-  60%,
-  100% {
-    transform: translateY(0);
-  }
-  30% {
-    transform: translateY(-3px);
-  }
-}
-@keyframes slkDots {
+@keyframes typingDots {
   0%,
   60%,
   100% {

@@ -1,37 +1,25 @@
-import {
-  AGENT_SCOPES,
-  CREDENTIAL_SCOPES,
-  SATELLITE_SCOPES,
-  type Scope,
-} from "api-server-api";
+import type { Permission } from "api-server-api";
 import { useState } from "react";
 
 import { FormField } from "@/components/form-field";
 import { Callout } from "@/components/ui/callout";
-import { CheckboxItem } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { SectionLabel } from "@/components/ui/section-label";
+import { useToggleSet } from "@/hooks/use-toggle-set";
 
 import {
   DialogActions,
   DialogBody,
   DialogHeader,
 } from "../../../../components/modal.js";
+import { useAgentsList } from "../../../agents/api/queries.js";
 import { useCreateApiKey } from "../../api/mutations.js";
-import { AgentBindingField, type BindingMode } from "./agent-binding-field.js";
+import { KEY_OFFERS } from "../../lib/key-offers.js";
+import { sentFrom, tickedIn } from "../../lib/permission-rows.js";
+import { PermissionGrid } from "./permission-grid.js";
 
-const SCOPE_GROUPS = [
-  { label: "Agents", scopes: AGENT_SCOPES },
-  { label: "Credentials", scopes: CREDENTIAL_SCOPES },
-  { label: "Satellites", scopes: SATELLITE_SCOPES },
-] as const;
-
-type GroupedScope = (typeof SCOPE_GROUPS)[number]["scopes"][number];
-const everyScopeHasAGroup: Record<Exclude<Scope, GroupedScope>, never> = {};
-void everyScopeHasAGroup;
-
-const hasAgentScope = (scopes: Set<Scope>): boolean =>
-  AGENT_SCOPES.some((s) => scopes.has(s));
+type ActsAs = "me" | "agent";
 
 interface Props {
   onCreated: (plaintext: string) => void;
@@ -39,58 +27,45 @@ interface Props {
 }
 
 export function CreateApiKeyForm({ onCreated, onCancel }: Props) {
+  const agents = useAgentsList();
   const [name, setName] = useState("");
-  const [selectedScopes, setSelectedScopes] = useState<Set<Scope>>(
-    new Set<Scope>(["agents:read"]),
-  );
-  const [bindingMode, setBindingMode] = useState<BindingMode>("all");
-  const [selectedAgentIds, setSelectedAgentIds] = useState<Set<string>>(
-    new Set<string>(),
-  );
+  const [actsAs, setActsAs] = useState<ActsAs>("me");
+  const [agentId, setAgentId] = useState<string | null>(null);
+  const itself = useToggleSet<Permission>(() => ["agents:read"]);
+  const subAgents = useToggleSet<Permission>();
   const createApiKey = useCreateApiKey();
 
-  const manageSelected = selectedScopes.has("agents:manage");
-  const serveSelected = selectedScopes.has("satellites:serve");
-  const lockedToAll = manageSelected || serveSelected;
-  const showBinding = hasAgentScope(selectedScopes) || serveSelected;
+  const forAgent = actsAs === "agent";
+  const itselfTicked = tickedIn(
+    itself.selected,
+    forAgent ? KEY_OFFERS.itself : KEY_OFFERS.user,
+  );
+  const subAgentsTicked = tickedIn(
+    subAgents.selected,
+    forAgent ? KEY_OFFERS.subAgents : [],
+  );
+  const scopes = sentFrom(itselfTicked);
+  const subAgentScopes = sentFrom(subAgentsTicked);
 
-  function toggleScope(scope: Scope) {
-    const next = new Set(selectedScopes);
-    if (next.has(scope)) next.delete(scope);
-    else next.add(scope);
-    setSelectedScopes(next);
-  }
-
-  function toggleAgent(agentId: string) {
-    const next = new Set(selectedAgentIds);
-    if (next.has(agentId)) next.delete(agentId);
-    else next.add(agentId);
-    setSelectedAgentIds(next);
-  }
-
-  const bindsToSpecificAgents =
-    showBinding && !lockedToAll && bindingMode === "specific";
+  const submitDisabled =
+    !name.trim() ||
+    scopes.length === 0 ||
+    (forAgent && agentId === null) ||
+    createApiKey.isPending;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim() || selectedScopes.size === 0) return;
+    if (submitDisabled) return;
     const result = await createApiKey.mutateAsync({
       name: name.trim(),
-      scopes: Array.from(selectedScopes),
-      agentIds: bindsToSpecificAgents ? Array.from(selectedAgentIds) : "*",
+      scopes,
+      ...(forAgent && agentId !== null ? { agentId, subAgentScopes } : {}),
     });
     onCreated(result.plaintext);
   }
 
-  const submitDisabled =
-    !name.trim() ||
-    selectedScopes.size === 0 ||
-    (bindsToSpecificAgents && selectedAgentIds.size === 0) ||
-    createApiKey.isPending;
-
   return (
     <form onSubmit={handleSubmit} className="contents">
-      {}
       <DialogHeader
         title="New API key"
         onClose={onCancel}
@@ -111,45 +86,93 @@ export function CreateApiKeyForm({ onCreated, onCancel }: Props) {
         </div>
 
         <div className="mb-4">
-          <SectionLabel className="mb-1 block">Scopes</SectionLabel>
-          <p className="text-sm text-muted-foreground mb-2">
-            Pick the narrowest scope that satisfies your use case. An
-            exfiltrated key with only <code>agents:read</code> cannot change
-            anything or run an agent.
-          </p>
-          <Callout className="space-y-4">
-            {SCOPE_GROUPS.map((group) => (
-              <div key={group.label}>
-                <SectionLabel className="mb-1.5 block">
-                  {group.label}
-                </SectionLabel>
-                <div className="space-y-2">
-                  {group.scopes.map((scope) => (
-                    <ScopeOption
-                      key={scope}
-                      scope={scope}
-                      checked={selectedScopes.has(scope)}
-                      onToggle={() => toggleScope(scope)}
+          <SectionLabel className="mb-1 block">Acts as</SectionLabel>
+          <RadioGroup
+            aria-label="Acts as"
+            value={actsAs}
+            onValueChange={(value) =>
+              setActsAs(value === "agent" ? "agent" : "me")
+            }
+          >
+            <RadioGroupItem
+              value="me"
+              label="Me"
+              description="It acts as you, on your account and every agent you own, with the permissions you pick. It never does what only you, signed in, may do."
+              className="rounded-lg p-2 enabled:cursor-pointer enabled:hover:bg-muted/40"
+            />
+            <RadioGroupItem
+              value="agent"
+              label="One of my agents"
+              description="It acts as that agent, with the permissions you pick on it and on its sub-agents. It never reaches your account or your other agents."
+              className="rounded-lg p-2 enabled:cursor-pointer enabled:hover:bg-muted/40"
+            />
+          </RadioGroup>
+
+          {forAgent && (
+            <div className="mt-2 ml-6">
+              {agents.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  You have no agents yet. Create one first, or choose “Me”.
+                </p>
+              ) : (
+                <RadioGroup
+                  aria-label="Agent"
+                  value={agentId ?? ""}
+                  onValueChange={setAgentId}
+                >
+                  {agents.map((agent) => (
+                    <RadioGroupItem
+                      key={agent.id}
+                      value={agent.id}
+                      label={agent.name}
+                      className="rounded-lg p-1.5 enabled:cursor-pointer enabled:hover:bg-muted/40"
                     />
                   ))}
-                </div>
-              </div>
-            ))}
-          </Callout>
+                </RadioGroup>
+              )}
+            </div>
+          )}
         </div>
 
-        {showBinding && (
-          <AgentBindingField
-            mode={bindingMode}
-            selectedAgentIds={selectedAgentIds}
-            onModeChange={setBindingMode}
-            onToggleAgent={toggleAgent}
-            lockedToAll={lockedToAll}
-            lockedReason={
-              manageSelected ? "manage" : serveSelected ? "serve" : null
-            }
-          />
-        )}
+        <div className="mb-4">
+          <SectionLabel className="mb-1 block">Permissions</SectionLabel>
+          <p className="text-sm text-muted-foreground mb-2">
+            Pick the fewest permissions that do the job. Managing a thing
+            includes reading it.
+          </p>
+          <Callout>
+            <PermissionGrid
+              columns={
+                forAgent
+                  ? [
+                      {
+                        key: "itself",
+                        label: "This agent",
+                        offered: KEY_OFFERS.itself,
+                        held: itselfTicked,
+                        onToggle: itself.toggle,
+                      },
+                      {
+                        key: "sub-agents",
+                        label: "Its sub-agents",
+                        offered: KEY_OFFERS.subAgents,
+                        held: subAgentsTicked,
+                        onToggle: subAgents.toggle,
+                      },
+                    ]
+                  : [
+                      {
+                        key: "me",
+                        label: "Holds",
+                        offered: KEY_OFFERS.user,
+                        held: itselfTicked,
+                        onToggle: itself.toggle,
+                      },
+                    ]
+              }
+            />
+          </Callout>
+        </div>
       </DialogBody>
       <DialogActions
         onCancel={onCancel}
@@ -161,41 +184,4 @@ export function CreateApiKeyForm({ onCreated, onCancel }: Props) {
       />
     </form>
   );
-}
-
-interface ScopeOptionProps {
-  scope: Scope;
-  checked: boolean;
-  onToggle: () => void;
-}
-
-function ScopeOption({ scope, checked, onToggle }: ScopeOptionProps) {
-  return (
-    <CheckboxItem
-      id={`api-key-scope-${scope}`}
-      label={scope}
-      labelClassName="font-mono font-semibold"
-      description={scopeDescription(scope)}
-      checked={checked}
-      onCheckedChange={onToggle}
-      className="rounded-lg p-2 hover:bg-muted/40"
-    />
-  );
-}
-
-function scopeDescription(scope: Scope): string {
-  switch (scope) {
-    case "agents:read":
-      return "Read-only: list and inspect agents, schedules, skills, and config. No changes, no run.";
-    case "agents:operate":
-      return "Run agents: respond to approvals and upload workspace files. Running can change agent state.";
-    case "agents:manage":
-      return "Full agent config and lifecycle: create/delete, schedules, skills, egress, channels, credential assignment. Unrestricted keys only.";
-    case "credentials:read":
-      return "List connections and secrets.";
-    case "credentials:manage":
-      return "Create, update, and delete connections and secrets.";
-    case "satellites:serve":
-      return "Run a satellite: claim tool calls for a machine outside the platform and report their outcomes. Cannot operate agents, and cannot be bound to one — a satellite serves every agent granted to it.";
-  }
 }

@@ -1,6 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { createElement, Fragment, type PropsWithChildren } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
 
+import { ContextMenuContent } from "../../components/ui/context-menu.js";
 import { halfRowHeight } from "../../components/ui/dropdown-menu.js";
+
+vi.mock("@radix-ui/react-context-menu", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  Portal: ({ children }: PropsWithChildren) =>
+    createElement(Fragment, null, children),
+  Content: ({ className }: { className: string }) =>
+    createElement("div", { className }),
+}));
 
 const rows = (tops: number[], height: number) =>
   tops.map((top) => ({ top, height }));
@@ -56,5 +67,15 @@ describe("halfRowHeight", () => {
     expect(
       halfRowHeight({ available: 50, height: 400 }, rows([4, 64, 124], 60)),
     ).toBe(34);
+  });
+});
+
+describe("ContextMenuContent", () => {
+  it("caps its height at the space Radix reports and scrolls past it", () => {
+    const html = renderToStaticMarkup(createElement(ContextMenuContent));
+    expect(html).toContain(
+      "max-h-[var(--radix-context-menu-content-available-height)]",
+    );
+    expect(html).toContain("overflow-y-auto");
   });
 });

@@ -1,7 +1,7 @@
 {
   "repo": "https://github.com/dam-agents/code-guardian",
   "ref": "main",
-  "commit": "51f1aa2d0339e058eaa1737b39a2c02cf1ac8476",
+  "commit": "a6e4e7d31eea3158c261e61c178b50a4aeab6089",
   "skills": {
     "pr-open": {
       "SKILL.md": "42f554aae68d5d512027c37fb3bd47fafd88cb97"

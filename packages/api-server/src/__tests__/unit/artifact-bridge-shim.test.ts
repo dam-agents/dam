@@ -6,12 +6,13 @@ import {
   ARTIFACT_REQUEST_TIMEOUT_MS,
   ARTIFACT_REQUEST_TYPE,
   ARTIFACT_RESPONSE_TYPE,
+  ARTIFACT_DATA_TYPE,
 } from "api-server-api";
 
 import {
   ARTIFACT_BRIDGE_SHIM_BODY,
-  ARTIFACT_SHARED_BRIDGE_SHIM_BODY,
-  SHARED_BRIDGE_REFUSAL,
+  ARTIFACT_SNAPSHOT_BRIDGE_SHIM_BODY,
+  SNAPSHOT_BRIDGE_REFUSAL,
 } from "../../modules/artifact-library/viewer/bridge-shim.js";
 import { ARTIFACT_SIZE_REPORTER } from "../../modules/artifact-library/viewer/print-size.js";
 import { renderHtmlInner } from "../../modules/artifact-library/viewer/renderer.js";
@@ -34,6 +35,7 @@ function page() {
   runInNewContext(ARTIFACT_BRIDGE_SHIM_BODY, {
     window,
     setTimeout,
+    performance,
     clearTimeout,
   });
   const deliver = (data: unknown, source: unknown = parent) => {
@@ -118,11 +120,13 @@ describe("artifact prompt buttons", () => {
     },
   );
 
-  it("exposes only the prompt, request and whoami functions", () => {
+  it("exposes the prompt, request, whoami and page data functions", () => {
     expect(Object.keys(page().platform)).toEqual([
       "sendPrompt",
       "request",
       "whoami",
+      "data",
+      "live",
     ]);
   });
 });
@@ -250,66 +254,83 @@ describe("artifact API requests", () => {
   });
 });
 
-function sharedPage() {
+function snapshotPage(clicked = true) {
   const postMessage = vi.fn();
-  const shown: { textContent: string }[] = [];
+  const shown: { textContent: string; remove: () => void }[] = [];
   const window = {
     parent: { postMessage },
-    platform: undefined as unknown as PageApi,
+    platform: undefined as unknown as PageApi & {
+      whoami(): Promise<unknown>;
+      live: boolean;
+      data: { get(name: string): Promise<string> };
+    },
     addEventListener: vi.fn(),
   };
   const document = {
-    body: { append: (node: { textContent: string }) => shown.push(node) },
+    body: {
+      append: (node: { textContent: string; remove: () => void }) =>
+        shown.includes(node) || shown.push(node),
+    },
     createElement: () => ({
       setAttribute: vi.fn(),
       style: {},
       textContent: "",
+      remove: vi.fn(),
     }),
   };
-  runInNewContext(ARTIFACT_SHARED_BRIDGE_SHIM_BODY, {
+  runInNewContext(ARTIFACT_SNAPSHOT_BRIDGE_SHIM_BODY, {
     window,
     document,
+    navigator: { userActivation: { isActive: clicked } },
     setTimeout,
+    performance,
     clearTimeout,
+    Math,
+    Object,
   });
   return { platform: window.platform, postMessage, shown };
 }
 
-describe("artifact bridge on a public interactive page", () => {
+describe("artifact bridge on a page's public snapshot", () => {
   /**
-   * TEST_SCENARIO: A visitor opens a public interactive page, which the
-   * sharing rules forbid but an old row could still be, and clicks its
-   * buttons. Nothing reaches the host, so the visitor can never make the
-   * owner's agent act. The calls fail at once, with no 3-minute wait, and the
-   * page shows one notice that says why.
+   * TEST_SCENARIO: A visitor opens the public snapshot of an interactive page
+   * and clicks its buttons. Nothing reaches the agent, so the visitor can
+   * never make the owner's agent act. The calls fail at once, with no
+   * 3-minute wait, and the page shows a notice that says why.
    */
   it("refuses a prompt at once and tells the viewer why", () => {
-    const { platform, postMessage, shown } = sharedPage();
+    const { platform, postMessage, shown } = snapshotPage();
     expect(() => platform.sendPrompt("Refresh this dashboard.")).toThrow(
-      SHARED_BRIDGE_REFUSAL,
+      SNAPSHOT_BRIDGE_REFUSAL,
     );
     expect(postMessage).not.toHaveBeenCalled();
     expect(shown.map((node) => node.textContent)).toEqual([
-      SHARED_BRIDGE_REFUSAL,
+      SNAPSHOT_BRIDGE_REFUSAL,
     ]);
   });
 
-  it("rejects a request at once with not-allowed", async () => {
+  /**
+   * TEST_SCENARIO: The page asks the agent for live extras while it loads,
+   * with no person's click behind it. In the snapshot that fails quietly:
+   * the page's own content comes from page data, so no notice is shown.
+   */
+  it("rejects a request at once with snapshot, quietly while loading", async () => {
     vi.useFakeTimers();
     try {
-      const { platform, postMessage } = sharedPage();
+      const { platform, postMessage, shown } = snapshotPage(false);
       await expect(
         platform.request({ method: "GET", path: "/state" }),
-      ).rejects.toMatchObject({ reason: "not-allowed" });
+      ).rejects.toMatchObject({ reason: "snapshot" });
       expect(vi.getTimerCount()).toBe(0);
       expect(postMessage).not.toHaveBeenCalled();
+      expect(shown).toHaveLength(0);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("shows its notice only once", async () => {
-    const { platform, shown } = sharedPage();
+  it("shows one notice for several refused clicks", async () => {
+    const { platform, shown } = snapshotPage();
     expect(() => platform.sendPrompt("one")).toThrow();
     await expect(
       platform.request({ method: "GET", path: "/" }),
@@ -317,11 +338,42 @@ describe("artifact bridge on a public interactive page", () => {
     expect(shown).toHaveLength(1);
   });
 
+  it("answers who is asking without asking the host, as the public", async () => {
+    const { platform, postMessage } = snapshotPage();
+    await expect(platform.whoami()).resolves.toEqual({
+      role: "public",
+      email: null,
+      sub: null,
+    });
+    expect(platform.live).toBe(false);
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  /**
+   * TEST_SCENARIO: The snapshot's page reads its content from page data. The
+   * read goes to the share page, which answers from the snapshot, so the
+   * page shows the content it had when the snapshot was taken.
+   */
+  it("sends page data reads to the share page", () => {
+    const { platform, postMessage } = snapshotPage();
+    void platform.data.get("sections/intro.md");
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: ARTIFACT_DATA_TYPE,
+        op: "get",
+        name: "sections/intro.md",
+      }),
+      "*",
+    );
+  });
+
   it("keeps the same API shape as the owner's page", () => {
-    expect(Object.keys(sharedPage().platform)).toEqual([
+    expect(Object.keys(snapshotPage().platform)).toEqual([
       "sendPrompt",
       "request",
       "whoami",
+      "data",
+      "live",
     ]);
   });
 });
@@ -348,9 +400,9 @@ describe("artifact preview rendering", () => {
     expect(rendered.match(/<base /g)).toHaveLength(1);
   });
 
-  it("gives a shared page the refusing API, never the owner's", () => {
-    const rendered = renderHtmlInner("<button>Refresh</button>", "shared");
-    expect(rendered).toContain(SHARED_BRIDGE_REFUSAL);
+  it("gives a snapshot the refusing API, never the owner's", () => {
+    const rendered = renderHtmlInner("<button>Refresh</button>", "snapshot");
+    expect(rendered).toContain(SNAPSHOT_BRIDGE_REFUSAL);
     expect(rendered).not.toContain(ARTIFACT_REQUEST_TYPE);
     expect(rendered).not.toContain(ARTIFACT_PROMPT_TYPE);
   });

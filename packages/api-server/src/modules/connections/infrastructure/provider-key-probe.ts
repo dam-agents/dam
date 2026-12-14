@@ -12,6 +12,8 @@ import type {
 } from "../domain/provider-key-probe.js";
 import { getLogger } from "../../../core/logger.js";
 import { stripControlChars } from "./github-identity.js";
+import { outboundFetch } from "./outbound-fetch.js";
+import { RefusedTarget } from "./refused-target.js";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -84,6 +86,18 @@ const organizationHeader =
   (res) =>
     organizationOf(res, header);
 
+class AccountLookupError extends Error {}
+
+async function parseJson<T>(res: Response, schema: z.ZodType<T>): Promise<T> {
+  const raw = await res.json().catch(() => null);
+  if (raw === null)
+    throw new AccountLookupError("the response was not valid JSON");
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success)
+    throw new AccountLookupError("the response had an unexpected shape");
+  return parsed.data;
+}
+
 const anthropicOAuthAccount: ProviderAccountLookup = async (res, key, get) => {
   const organization = await organizationOf(res, "anthropic-organization-id");
   const profile = await get("https://api.anthropic.com/api/oauth/profile", {
@@ -93,9 +107,11 @@ const anthropicOAuthAccount: ProviderAccountLookup = async (res, key, get) => {
   if (!profile.ok) {
     await profile.body?.cancel();
     if (organization) return organization;
-    throw new Error(`the profile route answered HTTP ${profile.status}`);
+    throw new AccountLookupError(
+      `the profile route answered HTTP ${profile.status}`,
+    );
   }
-  const parsed = anthropicProfileSchema.parse(await profile.json());
+  const parsed = await parseJson(profile, anthropicProfileSchema);
   return (
     accountName(parsed.account?.email, parsed.organization?.name) ??
     organization
@@ -109,17 +125,19 @@ const liteLlmAccount =
     const info = await get(`https://${host}/key/info`, bearer(key));
     if (!info.ok) {
       await info.body?.cancel();
-      throw new Error(`the key info route answered HTTP ${info.status}`);
+      throw new AccountLookupError(
+        `the key info route answered HTTP ${info.status}`,
+      );
     }
-    const parsed = liteLlmKeyOwnerSchema.parse(await info.json());
+    const parsed = await parseJson(info, liteLlmKeyOwnerSchema);
     return accountName(parsed.info.user_id, null);
   };
 
 const bobAccount: ProviderAccountLookup = async (res) =>
-  accountName(bobProfileOwnerSchema.parse(await res.json()).user_id, null);
+  accountName((await parseJson(res, bobProfileOwnerSchema)).user_id, null);
 
 const bedrockAccount: ProviderAccountLookup = async (res) => {
-  const arn = bedrockProfilesSchema.parse(await res.json())
+  const arn = (await parseJson(res, bedrockProfilesSchema))
     .inferenceProfileSummaries?.[0]?.inferenceProfileArn;
   const id = arn?.split(":")[4];
   return id && AWS_ACCOUNT_ID.test(id) ? `AWS account ${id}` : undefined;
@@ -186,7 +204,7 @@ export function createProviderKeyProbe(
 ): ProviderKeyProbe {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const get: Get = (url, headers) =>
-    fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+    outboundFetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
   async function accountOf(
     templateId: string,
     lookup: ProviderAccountLookup | undefined,
@@ -200,11 +218,14 @@ export function createProviderKeyProbe(
     try {
       return await lookup(res, key, get);
     } catch (err) {
+      const error =
+        err instanceof AccountLookupError || err instanceof RefusedTarget
+          ? err.message
+          : err instanceof Error && err.name === "TimeoutError"
+            ? "the account lookup timed out"
+            : "the account lookup failed";
       getLogger().warn(
-        {
-          templateId,
-          error: err instanceof Error ? err.message : String(err),
-        },
+        { templateId, error },
         "provider key check: the key passed, but its account lookup failed",
       );
       return undefined;
@@ -244,10 +265,16 @@ export function createProviderKeyProbe(
           detail: `HTTP ${res.status}`,
         };
       } catch (err) {
+        if (err instanceof RefusedTarget) {
+          return { ok: false, reason: "unverified", detail: err.message };
+        }
         return {
           ok: false,
           reason: "unverified",
-          detail: err instanceof Error ? err.message : String(err),
+          detail:
+            err instanceof Error && err.name === "TimeoutError"
+              ? "the provider did not answer in time"
+              : "the provider could not be reached",
         };
       }
     },

@@ -63,6 +63,7 @@ export const controlAgents = control.table(
       .notNull()
       .default([]),
     sweepable: boolean("sweepable").notNull().default(false),
+    restricted: boolean("restricted").notNull().default(false),
     lifetimeMs: bigint("lifetime_ms", { mode: "number" }),
     kind: text("kind"),
     kbTemplateId: text("kb_template_id"),
@@ -146,6 +147,7 @@ export const controlAgentSignals = control.table(
     stopRequestToken: text("stop_request_token"),
     stopRequestedAt: timestamp("stop_requested_at", { withTimezone: true }),
     disabledAt: timestamp("disabled_at", { withTimezone: true }),
+    disabledBy: text("disabled_by"),
     rollRev: text("roll_rev").notNull().default(""),
     reclaimedAt: timestamp("reclaimed_at", { withTimezone: true }),
     reclaimedActivityToken: uuid("reclaimed_activity_token"),

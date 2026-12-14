@@ -3,19 +3,20 @@ import { formatEgressRuleInline, gatewayRestartImpact } from "api-server-api";
 import { gatewayRestartNotice } from "../domain/restart-notice.js";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 import { confirm, exitCancelled } from "../../shared/prompt.js";
-import type { EgressService } from "../services/egress-service.js";
 
-export function buildCreateCommand(deps: {
-  compatService: CompatService;
-  configService: ConfigService;
-  createAgentService: (host: string) => AgentService;
-  createEgressService: (host: string) => EgressService;
-}): Command {
+export function buildCreateCommand(
+  deps: TrpcCommandDeps & {
+    createAgentService: (host: string) => AgentService;
+  },
+): Command {
   return new Command("create")
     .description("Add a network access rule to an Agent")
     .argument("<agent>", "Agent Ref — name or 'agent-…' ID")
@@ -60,9 +61,11 @@ export function buildCreateCommand(deps: {
           host,
         );
 
-        const egress = deps.createEgressService(host);
+        const trpc = deps.buildTrpc(host);
         if (!opts.yes) {
-          const existing = await egress.listForAgent(agent.id);
+          const existing = await trpcCall(() =>
+            trpc.egressRules.listForAgent.query({ agentId: agent.id }),
+          );
           exitOnServiceError(existing, host);
           const impact = gatewayRestartImpact({
             current: existing.value,
@@ -87,13 +90,15 @@ export function buildCreateCommand(deps: {
           }
         }
 
-        const result = await egress.create({
-          agentId: agent.id,
-          host: opts.host,
-          method: opts.method,
-          pathPattern: opts.path,
-          verdict: opts.verdict,
-        });
+        const result = await trpcCall(() =>
+          trpc.egressRules.create.mutate({
+            agentId: agent.id,
+            host: opts.host,
+            method: opts.method,
+            pathPattern: opts.path,
+            verdict: opts.verdict,
+          }),
+        );
         exitOnServiceError(result, host);
 
         if (opts.json) {

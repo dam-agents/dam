@@ -8,6 +8,7 @@ import type { PrCoordinates } from "../domain/pr-url.js";
 import { parsePrUrl } from "../domain/pr-url.js";
 
 const MAX_READS_PER_TICK = 10;
+const TICK_BUDGET_MS = 5 * 60_000;
 
 export interface PrStateResolver {
   tick(): Promise<number>;
@@ -24,6 +25,7 @@ export function createPrStateResolver(deps: ResolverDeps): PrStateResolver {
   return {
     async tick() {
       const now = new Date();
+      const deadline = performance.now() + TICK_BUDGET_MS;
       const candidates = await deps.agentSkills.listPrStateCandidates(
         now,
         MAX_READS_PER_TICK + 1,
@@ -39,6 +41,10 @@ export function createPrStateResolver(deps: ResolverDeps): PrStateResolver {
       for (const candidate of groupByPrUrl(
         candidates.slice(0, MAX_READS_PER_TICK),
       )) {
+        if (performance.now() >= deadline) {
+          deps.log("tick budget spent; the rest waits for the next tick");
+          return resolved;
+        }
         const coords = parsePrUrl(candidate.prUrl);
         if (!coords) {
           await deps.agentSkills.touchPrState(candidate.prUrl, now);
@@ -66,7 +72,13 @@ export function createPrStateResolver(deps: ResolverDeps): PrStateResolver {
           return resolved;
         }
         if (result.reason === "not-found") {
-          resolved += await resolveThroughPods(deps, candidate, coords, now);
+          resolved += await resolveThroughPods(
+            deps,
+            candidate,
+            coords,
+            now,
+            deadline,
+          );
           continue;
         }
         await deps.agentSkills.touchPrState(candidate.prUrl, now);
@@ -81,8 +93,10 @@ async function resolveThroughPods(
   candidate: { prUrl: string; agentIds: string[] },
   coords: PrCoordinates,
   now: Date,
+  deadline: number,
 ): Promise<number> {
   for (const agentId of candidate.agentIds) {
+    if (performance.now() >= deadline) return 0;
     const result = await deps.agentReader.read(agentId, coords);
     if (result.kind === "state") {
       await deps.agentSkills.setPrState(candidate.prUrl, {

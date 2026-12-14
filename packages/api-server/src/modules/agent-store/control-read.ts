@@ -25,11 +25,10 @@ const signalOf = (agentId: string): AgentRows["signals"] => ({
   lastActivityAt: null,
   lastActivityToken: null,
   sessionPinned: false,
-  invocationPinned: false,
-  invocationPinVersion: 0,
   stopRequestToken: null,
   stopRequestedAt: null,
   disabledAt: null,
+  disabledBy: null,
   rollRev: "",
   reclaimedAt: null,
   reclaimedActivityToken: null,
@@ -100,6 +99,7 @@ export async function readAgentRows(
         .select({
           agentId: connectionGrants.agentId,
           connectionId: connectionGrants.connectionId,
+          derivedKey: connectionGrants.derivedKey,
         })
         .from(connectionGrants)
         .where(inArray(connectionGrants.agentId, agentIds)),
@@ -133,6 +133,19 @@ export async function readAgentRows(
     grants: (grantsBy.get(agent.id) ?? [])
       .map((row) => row.connectionId)
       .sort(),
+    derived: (grantsBy.get(agent.id) ?? [])
+      .flatMap((row) =>
+        row.derivedKey === null
+          ? []
+          : [{ connectionId: row.connectionId, key: row.derivedKey }],
+      )
+      .sort((a, b) =>
+        a.connectionId < b.connectionId
+          ? -1
+          : a.connectionId > b.connectionId
+            ? 1
+            : 0,
+      ),
   }));
 }
 

@@ -9,7 +9,7 @@
  */
 import { Hono } from "hono";
 import { generateKeyPair, SignJWT } from "jose";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import {
@@ -433,5 +433,142 @@ describe("Keycloak share identity", () => {
       codeVerifier: "v1",
     });
     expect(wrongAudience.ok).toBe(false);
+  });
+
+  /**
+   * TEST_SCENARIO: A failing or malformed token response from Keycloak carries
+   * provider text that must never surface in the returned error result.
+   */
+  it("keeps provider response text out of token exchange errors", async () => {
+    const marker = "KC_SHARE_SECRET_MARKER_812";
+    const failingProvider = createKeycloakShareIdentity(cfg, {
+      idTokenKey: () => Promise.reject(new Error("unused")),
+      fetch: async () => new Response(`bad token ${marker}`, { status: 400 }),
+    });
+    const failed = await failingProvider.redeemCode({
+      code: "c1",
+      codeVerifier: "v1",
+    });
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.error).toContain("400");
+      expect(failed.error).not.toContain(marker);
+    }
+
+    const malformedProvider = createKeycloakShareIdentity(cfg, {
+      idTokenKey: () => Promise.reject(new Error("unused")),
+      fetch: async () =>
+        new Response("S3CR3T81 not-json", {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    const malformed = await malformedProvider.redeemCode({
+      code: "c1",
+      codeVerifier: "v1",
+    });
+    expect(malformed).toEqual({
+      ok: false,
+      error: "token response has no id_token",
+    });
+
+    const validShapeJwt = [
+      Buffer.from(JSON.stringify({ alg: "RS256" })).toString("base64url"),
+      Buffer.from(JSON.stringify({ sub: "u1" })).toString("base64url"),
+      "c2ln",
+    ].join(".");
+    const arbitraryCodeProvider = createKeycloakShareIdentity(cfg, {
+      idTokenKey: () =>
+        Promise.reject(
+          Object.assign(new Error("provider failure"), {
+            code: "CUSTOM_SECRET_CODE_812",
+          }),
+        ),
+      fetch: async () =>
+        new Response(JSON.stringify({ id_token: validShapeJwt }), {
+          status: 200,
+        }),
+    });
+    const arbitrary = await arbitraryCodeProvider.redeemCode({
+      code: "c1",
+      codeVerifier: "v1",
+    });
+    expect(arbitrary).toEqual({
+      ok: false,
+      error: "id_token verification failed",
+    });
+  });
+
+  /**
+   * TEST_SCENARIO: A transport failure from fetch (which in Node can quote a
+   * credential-bearing configured Keycloak URL) must be caught in redeemCode
+   * so /auth/callback returns its normal 400 failure page and nothing logged
+   * to Hono's default error logger contains the URL or credentials.
+   */
+  it("handles fetch transport rejection on /auth/callback without logging the Keycloak URL", async () => {
+    const kcUrl = "http://kc-user:kc-secret-pw@keycloak.internal:8080";
+    const provider = createKeycloakShareIdentity(
+      { ...cfg, keycloakUrl: kcUrl },
+      {
+        idTokenKey: () => Promise.reject(new Error("unused")),
+        fetch: async () => {
+          throw new TypeError(`fetch failed for ${kcUrl}/realms/platform`);
+        },
+      },
+    );
+
+    const direct = await provider.redeemCode({
+      code: "c1",
+      codeVerifier: "v1",
+    });
+    expect(direct).toEqual({
+      ok: false,
+      error: "token exchange could not reach Keycloak",
+    });
+
+    const pending = createMemoryTtlStore<PendingLogin>(SHARE_LOGIN_TTL_MS);
+    const sessions = createMemoryTtlStore<ShareSession>(SHARE_SESSION_TTL_MS);
+    const auth = createShareAuthService({
+      provider,
+      pending,
+      sessions,
+      shareBaseUrl: SHARE,
+      now: () => 1_000,
+    });
+    const host = createShareHostApp({
+      viewer: new Hono().all("*", (c) => c.text("viewer", 200)),
+      kbMcp: new Hono(),
+      auth: createShareAuthRoutes({
+        auth,
+        brandName: "Acme",
+        sessionCookie: shareSessionCookie(SHARE),
+      }),
+      brandIcon: createBrandIconRoutes(),
+      environments: null,
+    });
+
+    const errorLogs: string[] = [];
+    const errorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation((...args: unknown[]) => {
+        errorLogs.push(args.map(String).join(" "));
+      });
+    try {
+      const login = await host.fetch(
+        new Request(`${SHARE}/auth/login?next=%2Fa%2Fxyz`),
+      );
+      const state = new URL(login.headers.get("location")!).searchParams.get(
+        "state",
+      )!;
+      const res = await host.fetch(
+        new Request(`${SHARE}/auth/callback?state=${state}&code=c1`),
+      );
+      expect(res.status).toBe(400);
+      expect(res.headers.get("set-cookie")).toBeNull();
+      expect(errorLogs.join("\n")).not.toContain("kc-secret-pw");
+      expect(errorLogs.join("\n")).not.toContain("keycloak.internal");
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

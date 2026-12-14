@@ -3,6 +3,13 @@ name: CodeQL (actions)
 on:
   push:
     branches: [main]
+    # GitHub filters on the first 3,000 files of a push, so a larger push can
+    # skip a language; the Monday schedule covers it.
+    paths:
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - ".github/workflows/codeql-analyze.yml"
+      - ".github/workflows/codeql-actions.yml"
   pull_request:
     branches: [main]
     paths:

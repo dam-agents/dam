@@ -67,7 +67,7 @@ The hosted deployment includes IBM internal model endpoints and integrations not
 - **Persistent workspaces:** Files, memory, and context survive beyond individual sessions.
 - **Any harness, any model:** Claude Code, Codex, Pi Agent, Bob, GitHub Copilot, and other ACP-compatible runtimes.
 - **Built for teams:** Shared agents accessible through Slack, Telegram, web UI, and CLI.
-- **Automate and coordinate:** Scheduled workflows and subagents that can split work across harnesses and models.
+- **Automate and coordinate:** Scheduled workflows and sub-agents that can split work across harnesses and models.
 - **Understand costs:** Usage, budgets, and activity visibility by user, agent, harness, and model.
 
 ## What you can build
@@ -84,7 +84,7 @@ The hosted deployment includes IBM internal model endpoints and integrations not
 | Harnesses and models  | Pluggable agent runtimes and inference endpoints                              |
 | Security              | MicroVM isolation, credential injection, network controls, optional approvals |
 | Workspaces and memory | Persistent files and context                                                  |
-| Orchestration         | Schedules, subagents, and multi-agent workflows                               |
+| Orchestration         | Schedules, sub-agents, and multi-agent workflows                              |
 | Channels              | Slack, Telegram, web UI, and CLI                                              |
 | Skills and artifacts  | Reusable workflows and shareable results                                      |
 | Cost visibility       | Usage, budgets, and activity history                                          |
@@ -144,7 +144,7 @@ The install's **name** comes from the worktree's branch, so `mise run cluster:in
 Each install answers on a port of its own — the first free one of 4400–4499, which one Lima port-forward rule carries to this host — and the repository's own checkout is the default install at [localhost:4444](http://localhost:4444), so nothing changes for a single checkout.
 On a Mac each install also runs its own VM runner, so agents boot in every install.
 
-A sandbox host and an Environment hold one install, the default one; `cluster:install -- --environment <name>` installs into an Environment and refuses a name.
+A sandbox host and an App hold one install, the default one; `cluster:install -- --environment <name>` installs into an App and refuses a name.
 The [cluster-ops skill's Where and which](.agents/skills/cluster-ops/SKILL.md#where-and-which) has the name rule and what each target gets.
 
 ```sh
@@ -174,6 +174,7 @@ Two installs do not serialise against each other: install the default install be
 `cargo` in this repository runs through [mr boxington](https://mr-boxington.jdx.dev/), which keeps compiled crates in a content-addressed store and restores what another checkout or worktree already built.
 A second checkout builds the VM runner in about half the time, and CI shares the same cache through GitHub Actions.
 The tool and the `cargo` wrapper are declared in [`.mise/config.toml`](.mise/config.toml), so they are active in this repository alone and nothing changes in your global mise or editor configuration.
+The wrapper also gives `cargo` a fixed `SOURCE_DATE_EPOCH`: CI sets it to each commit's time, and the `cc` crate tells Cargo to rerun a C build script when it changes, so those crates would miss the cache on every commit.
 
 The store collects as it fills, up to 60 GiB.
 Set a different budget with `MBX_GC_MAX_TOTAL_SIZE` in a `mise.local.toml`, run one command without the cache with `MBX_DISABLE=1 cargo …`, and read what the cache saved with `mbx stats`.

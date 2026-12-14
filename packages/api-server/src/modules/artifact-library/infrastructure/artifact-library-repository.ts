@@ -20,6 +20,8 @@ import {
   libraryArtifacts as artifactsTable,
   libraryArtifactVersions as versionsTable,
   libraryArtifactViewers as viewersTable,
+  libraryArtifactPieces as piecesTable,
+  libraryArtifactSnapshots as snapshotsTable,
 } from "db";
 
 export interface ArtifactRow {
@@ -45,6 +47,18 @@ export interface ArtifactRow {
   updatedAt: Date;
 }
 
+function snapshotPieceRefs(pieces: unknown): string[] {
+  if (!Array.isArray(pieces)) return [];
+  return pieces.flatMap((p: unknown) =>
+    p &&
+    typeof p === "object" &&
+    "storageRef" in p &&
+    typeof p.storageRef === "string"
+      ? [p.storageRef]
+      : [],
+  );
+}
+
 export interface FolderRow {
   id: string;
   owner: string;
@@ -52,22 +66,6 @@ export interface FolderRow {
   slug: string;
   createdAt: Date;
   updatedAt: Date;
-}
-
-const TOUCH_LIMIT_DEFAULT = 200;
-const TOUCH_LIMIT_MAX = 200;
-
-function clampTouchLimit(limit: number | undefined): number {
-  if (limit === undefined) return TOUCH_LIMIT_DEFAULT;
-  return Math.min(Math.max(1, Math.trunc(limit)), TOUCH_LIMIT_MAX);
-}
-
-export interface TouchRow {
-  artifactId: string;
-  version: number;
-  agentId: string;
-  sessionId: string;
-  touchedAt: Date;
 }
 
 export interface VersionRow {
@@ -139,7 +137,11 @@ export interface ArtifactLibraryRepository {
   deleteArtifactWithVersions(
     id: string,
     owner: string,
-  ): Promise<{ artifact: ArtifactRow; versions: VersionRow[] } | null>;
+  ): Promise<{
+    artifact: ArtifactRow;
+    versions: VersionRow[];
+    dataRefs: string[];
+  } | null>;
   incrementViewCount(id: string): Promise<void>;
   attributeVersion(row: {
     artifactId: string;
@@ -147,12 +149,6 @@ export interface ArtifactLibraryRepository {
     owner: string;
     sessionId: string;
   }): Promise<boolean>;
-  listTouches(query: {
-    owner: string;
-    agentId: string;
-    sessionIds: readonly string[];
-    limit?: number;
-  }): Promise<(TouchRow & { fileName: string })[]>;
 
   advanceVersion(
     id: string,
@@ -227,6 +223,27 @@ async function lockFolderFor(
     )
     .limit(1);
   return other ? { outcome: "holds-others" } : null;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whose an artifact is, read by its id alone, for the enforcement point's question which resource a call on it acts on: the account it is in, and the Agent it belongs to, or none for an artifact of the owner's own. Null for an artifact that does not exist. Nothing else of the artifact is read. */
+export function createArtifactOwnerLookup(db: Db): {
+  getById(
+    id: string,
+  ): Promise<{ owner: string; agentId: string | null } | null>;
+} {
+  return {
+    async getById(id) {
+      const [row] = await db
+        .select({
+          owner: artifactsTable.owner,
+          agentId: artifactsTable.agentId,
+        })
+        .from(artifactsTable)
+        .where(eq(artifactsTable.id, id))
+        .limit(1);
+      return row ?? null;
+    },
+  };
 }
 
 export function createArtifactLibraryRepository(
@@ -381,11 +398,26 @@ export function createArtifactLibraryRepository(
           .delete(versionsTable)
           .where(eq(versionsTable.artifactId, id))
           .returning();
+        const pieces = await tx
+          .delete(piecesTable)
+          .where(eq(piecesTable.artifactId, id))
+          .returning({ storageRef: piecesTable.storageRef });
+        const snapshots = await tx
+          .delete(snapshotsTable)
+          .where(eq(snapshotsTable.artifactId, id))
+          .returning({ pieces: snapshotsTable.pieces });
         const [artifact] = await tx
           .delete(artifactsTable)
           .where(eq(artifactsTable.id, id))
           .returning(artifactColumns);
-        return { artifact: artifact!, versions };
+        return {
+          artifact: artifact!,
+          versions,
+          dataRefs: [
+            ...pieces.map((p) => p.storageRef),
+            ...snapshots.flatMap((s) => snapshotPieceRefs(s.pieces)),
+          ],
+        };
       });
     },
 
@@ -424,46 +456,6 @@ export function createArtifactLibraryRepository(
         )
         .returning({ artifactId: versionsTable.artifactId });
       return updated.length > 0;
-    },
-
-    async listTouches({ owner, agentId, sessionIds, limit }) {
-      if (sessionIds.length === 0) return [];
-      const rows = await db
-        .select({
-          artifactId: versionsTable.artifactId,
-          version: versionsTable.version,
-          sessionId: versionsTable.sessionId,
-          touchedAt: versionsTable.createdAt,
-          fileName: artifactsTable.fileName,
-        })
-        .from(versionsTable)
-        .innerJoin(
-          artifactsTable,
-          eq(artifactsTable.id, versionsTable.artifactId),
-        )
-        .where(
-          and(
-            eq(artifactsTable.owner, owner),
-            eq(artifactsTable.agentId, agentId),
-            inArray(versionsTable.sessionId, [...sessionIds]),
-          ),
-        )
-        .orderBy(desc(versionsTable.createdAt))
-        .limit(clampTouchLimit(limit));
-      return rows.flatMap((row) =>
-        row.sessionId === null
-          ? []
-          : [
-              {
-                artifactId: row.artifactId,
-                version: row.version,
-                agentId,
-                sessionId: row.sessionId,
-                touchedAt: row.touchedAt,
-                fileName: row.fileName,
-              },
-            ],
-      );
     },
 
     async advanceVersion(id, owner, expectedVersion, patch, author) {

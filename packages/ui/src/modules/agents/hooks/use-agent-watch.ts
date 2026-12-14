@@ -3,10 +3,7 @@ import { useEffect, useEffectEvent } from "react";
 
 import { watchWithRetry } from "../../../lib/watch-retry.js";
 import { agentTrpc } from "../agent-trpc.js";
-import {
-  useAgentLacksLiveUpdates,
-  useIsAgentOperable,
-} from "../api/queries.js";
+import { useIsAgentOperable } from "../api/queries.js";
 
 type AgentTrpcClient = ReturnType<typeof agentTrpc>;
 
@@ -15,12 +12,10 @@ interface Subscription {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: whether the Agent can be watched at all: it runs, its runtime knows how to push, and nothing has marked it unreachable. Watches that need a reachable runtime gate their channel with it; the session watch needs only a running one.
+ * UNIT_BOUNDARY_DESCRIPTION: whether the Agent can be watched at all: it runs and nothing has marked it unreachable. Watches that need a reachable runtime gate their channel with it; the session watch needs only a running one.
  */
 export function useAgentLiveUpdates(agentId: string | null): boolean {
-  const operable = useIsAgentOperable(agentId);
-  const compat = useAgentLacksLiveUpdates(agentId);
-  return operable && !compat;
+  return useIsAgentOperable(agentId);
 }
 
 /**

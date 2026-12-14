@@ -2,18 +2,18 @@ import { Command } from "commander";
 import type { SlackDmStatusView } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { errorMessage } from "../../shared/error-message.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { describeChannelError } from "../domain/errors.js";
-import type { CompatService, ConfigService } from "../../cli/index.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
-import { resolveActiveHost } from "../../shared/preflight.js";
-import type { ChannelService } from "../services/channel-service.js";
+import {
+  resolveActiveHost,
+  type TrpcCommandDeps,
+} from "../../shared/preflight.js";
 
-interface SlackDmCommandDeps {
-  compatService: CompatService;
-  configService: ConfigService;
+interface SlackDmCommandDeps extends TrpcCommandDeps {
   createAgentService: (host: string) => AgentService;
-  createChannelService: (host: string) => ChannelService;
 }
 
 const REASONS: Record<string, string> = {
@@ -57,8 +57,9 @@ export function buildSlackDmStatusCommand(deps: SlackDmCommandDeps): Command {
     )
     .action(async (opts: { server?: string; json?: boolean }) => {
       const host = await resolveActiveHost(deps, opts.server);
-      const svc = deps.createChannelService(host);
-      const res = await svc.slackDmStatus();
+      const res = await trpcCall(() =>
+        deps.buildTrpc(host).channels.slackDmStatus.query(),
+      );
       exitOnServiceError(res, host);
       process.stdout.write(
         opts.json
@@ -108,8 +109,23 @@ export function buildSlackDmConnectCommand(deps: SlackDmCommandDeps): Command {
           ref,
           host,
         );
-        const svc = deps.createChannelService(host);
-        const res = await svc.slackDmConnect(agent.id, opts.purpose);
+        const res = await trpcCall(
+          () =>
+            deps.buildTrpc(host).channels.slackDmConnect.mutate({
+              agentId: agent.id,
+              ...(opts.purpose === undefined ? {} : { purpose: opts.purpose }),
+            }),
+          (e, code) => {
+            const message = errorMessage(e);
+            if (code === "CONFLICT")
+              return { kind: "channel-conflict", message };
+            if (code === "PRECONDITION_FAILED" || code === "NOT_FOUND")
+              return { kind: "channel-precondition", message };
+            if (code === "BAD_REQUEST")
+              return { kind: "invalid-input", message };
+            return undefined;
+          },
+        );
         exitOnServiceError(res, host, describeChannelError);
 
         if (opts.json) {
@@ -169,8 +185,11 @@ export function buildSlackDmDisconnectCommand(
         ref,
         host,
       );
-      const svc = deps.createChannelService(host);
-      const res = await svc.slackDmDisconnect(agent.id);
+      const res = await trpcCall(() =>
+        deps
+          .buildTrpc(host)
+          .channels.slackDmDisconnect.mutate({ agentId: agent.id }),
+      );
       exitOnServiceError(res, host);
 
       if (opts.json) {

@@ -20,12 +20,8 @@ git pull
 set +x
 
 current_version=$(yq -r '.version' helm/Chart.yaml)
-# The next candidate keeps the spelling this branch already carries: `-rc.N`
-# on a branch cut after the spelling rule, `-rcN` on an older one. Rewriting
-# the spelling here would move a semver-tracking consumer backwards, because
-# `rc.10` sorts below `rc9` at the same core version.
 if ! next_version=$(next_rc_version "$current_version"); then
-  echo "ERROR: Current version must be an RC version (X.Y.Z-rc.N, or the legacy X.Y.Z-rcN)"
+  echo "ERROR: Current version must be an RC version (X.Y.Z-rc.N)"
   echo "Current version: $current_version"
   exit 1
 fi

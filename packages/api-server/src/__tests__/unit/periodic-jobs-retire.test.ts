@@ -3,6 +3,7 @@
 // TEST_OVERVIEW: retire() deletes that queue at api-server start, active jobs
 // TEST_OVERVIEW: included, and does not start a worker or a scheduler for it.
 import { describe, it, expect, vi } from "vitest";
+import type { Redis } from "ioredis";
 
 const { queues } = vi.hoisted(() => ({
   queues: [] as {
@@ -38,7 +39,11 @@ describe("periodic jobs: retire", () => {
    * runs does not block the delete, and the queue connection is closed.
    */
   it("obliterates the old job's queue and closes it", async () => {
-    const jobs = createPeriodicJobs({ connection: {}, log: () => {} });
+    const jobs = createPeriodicJobs({
+      connection: {},
+      redis: {} as Redis,
+      log: () => {},
+    });
     await jobs.retire("retired-image-migration");
     await jobs.close();
 

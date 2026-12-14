@@ -7,7 +7,7 @@ import { OverlayFrame } from "./overlay-frame.js";
  * UNIT_BOUNDARY_DESCRIPTION: Covers the chat surface while the visitor is sent
  * to the agent's Public Agent Page. The redirect is a full navigation started
  * from an effect, and the browser keeps painting this route until it lands, so
- * without this the header, composer and terminal of an agent nobody here can
+ * without this the header and composer of an agent nobody here can
  * read stay interactive for as long as the navigation takes. The button is the
  * way out if the navigation never lands at all.
  */

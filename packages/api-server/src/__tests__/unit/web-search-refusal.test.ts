@@ -104,14 +104,14 @@ describe("a refused web search", () => {
     expect(refusal.body).toContain("egress gateway");
   });
 
-  // TEST_SCENARIO: an owner who denies one search, or does not answer one in time, has not turned web search off. The text says so and names no setting, because an agent that read the settings hint told its owner to turn web search on. Only a refusal by the rule, or by a sub-agent's network, points to the Network settings.
+  // TEST_SCENARIO: an owner who denies one search, or does not answer one in time, has not turned web search off. The text says so and names no setting, because an agent that read the settings hint told its owner to turn web search on. Only a refusal by the rule, or one no person attends, points to the Network settings.
   it("says search is still on after one refused search", () => {
     for (const reason of ["denied", "expired"] as const) {
       const text = webSearchRefusalText(reason);
       expect(text).toContain("not turned off");
       expect(text).not.toContain("Network settings");
     }
-    for (const reason of ["rule", "child", "unattended"] as const) {
+    for (const reason of ["rule", "unattended"] as const) {
       const text = webSearchRefusalText(reason);
       expect(text).toContain("Network settings");
       expect(text).not.toContain("not turned off");

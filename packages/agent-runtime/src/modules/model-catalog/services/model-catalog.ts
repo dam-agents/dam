@@ -17,6 +17,7 @@ import {
   type CatalogEntry,
   type CatalogProvider,
   type DiscoveredModel,
+  type ListingFailure,
   type ModelDiscovery,
   type PriceTable,
   type ProviderListingStatus,
@@ -30,11 +31,20 @@ import type {
 } from "agent-runtime-api";
 import { openJsonFile } from "../../../core/document-store.js";
 import type { ModelRouterBinding } from "../../runtime-channel/manifest.js";
+import {
+  bareModelName,
+  failedBareListingFor,
+  failedListingFor,
+} from "../domain/listing-failure.js";
 import type { RuntimeEnvState } from "../../runtime-channel/infrastructure/env-state-store.js";
 
 const REFRESH_MS = 30 * 60_000;
 const RETRY_INITIAL_MS = 2_000;
 const RETRY_MAX_MS = 5 * 60_000;
+const SPAWN_WAIT_RETRY_MS = 1_000;
+const NUDGE_WINDOW_MS = 2_000;
+/* UNIT_BOUNDARY_DESCRIPTION: how long after a Connection is granted, or gets a new key, a listing it is refused is read as a key the agent's gateway does not hold yet. A grant rolls the gateway, and the old pod sends the new Connection's placeholder upstream as it is, so the provider answers 401 until the new pod serves; a replaced key reaches a running gateway seconds after the event. */
+const KEY_SETTLE_MS = 30_000;
 const CACHE_MAX_BYTES = 8 * 1024 * 1024;
 
 interface NativeListing {
@@ -119,9 +129,18 @@ export interface ModelCatalog {
   forHarness(harness: string): CatalogEntry[];
   resolve(name: string, harness?: string): CatalogEntry | null;
   view(harness: string): HarnessCatalogView;
+  /* UNIT_BOUNDARY_DESCRIPTION: why the provider behind a model failed its last listing and does not hold that model, so a turn on it cannot run; with no model, or a bare one, only a sole provider that could serve the harness. Null when the model is served, nothing is known, another provider could serve it, or the provider is merely unreachable while this boot is still listing. A key the gateway does not hold yet is named as such, so a turn can wait for it rather than be refused. */
+  listingFailureOf(
+    harness: string,
+    model: string | null,
+  ): { displayName: string; failure: ListingFailure } | null;
   listed(): Promise<void>;
   settled(): Promise<void>;
   refresh(): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: lists again after a Connection's key was replaced. The env does not change, since it holds only placeholders, and the gateway takes the key seconds later, so a spawn wait that gave up on that Connection waits for it again, and a refusal meanwhile does not judge the new key. */
+  refreshForCredentialChange(connectionId: string): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: brings the next listing of a failed provider forward, without opening the spawn wait and without multiplying listings when refusals come in a burst: one nudge per window, and the retry delay starts over. */
+  retrySoon(): void;
   refreshForEnvChange(): Promise<void>;
   onChange(listener: () => void): () => void;
   start(): void;
@@ -138,6 +157,7 @@ export interface ModelCatalogDeps {
   cachePath?: string;
   refreshMs?: number;
   retryMs?: { initial: number; max: number };
+  spawnWaitMs: number;
   now?: () => Date;
 }
 
@@ -150,7 +170,10 @@ export function modelCatalogCachePath(agentHome: string): string {
  * per granted provider Connection, which the Model Router routes by, the
  * harness catalogs and the picker are rendered from, and spend is priced by.
  * A listing that fails keeps the Connection's last good list, so a provider
- * outage hides nothing that was known. The list the agent last routed on is
+ * outage hides nothing that was known, and keeps in memory why it failed (a
+ * key the provider rejects, or will not let list) until a listing succeeds;
+ * the disk document keeps no reason, so a restored catalog knows none. The list
+ * the agent last routed on is
  * kept on its home volume as a versioned document whose schema restates these
  * types, so a cache another shape wrote is dropped rather than trusted, and a
  * boot whose env rail is already there restores it for the Connections the env
@@ -161,7 +184,17 @@ export function modelCatalogCachePath(agentHome: string): string {
  * provider's status — never a listing time, so a rebuild that finds the
  * restored catalog unchanged notifies nobody. A rebuild an env change starts
  * holds the harness that change recycles until it lands, so one boot settles
- * into one harness.
+ * into one harness. A refresh from outside also holds the next spawn until
+ * every granted Connection has a list, from this boot or kept, for at most the
+ * spawn wait. Meanwhile it retries a failed listing every second. A harness
+ * that starts without the list is recycled when the list lands, and that
+ * recycle drops every client connected to it. A Connection a spawn wait gave
+ * up on holds no later spawn until its own env changes, so a key that never
+ * lists costs one wait, not one on every env change. A Connection an env change
+ * granted or changed, or whose key was replaced, is refused by its provider
+ * until the gateway holds its key, so for a while after that a 401 or 403 is
+ * kept as a key still pending and retried every second, and only a refusal
+ * after that while names the key.
  */
 export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
   const now = deps.now ?? (() => new Date());
@@ -177,6 +210,9 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
   let timer: ReturnType<typeof setInterval> | null = null;
   let retry: ReturnType<typeof setTimeout> | null = null;
   let retryDelay = retryMs.initial;
+  const layerPrints = new Map<string, string>();
+  const keyChangedAt = new Map<string, number>();
+  let envSeen = false;
   const cache =
     deps.cachePath === undefined
       ? null
@@ -223,6 +259,48 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     };
   };
 
+  const keySettling = (connectionId: string): boolean => {
+    const at = keyChangedAt.get(connectionId);
+    return at !== undefined && now().getTime() - at < KEY_SETTLE_MS;
+  };
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: a 401 or 403 is a rejected key only once the
+   * gateway has had the time to take the Connection's key; before that it is
+   * the gateway still sending the placeholder, and the key is not judged.
+   */
+  const failureOf = (
+    connectionId: string,
+    httpStatus: number | undefined,
+  ): ListingFailure =>
+    httpStatus === 401 || httpStatus === 403
+      ? keySettling(connectionId)
+        ? { kind: "key-pending" }
+        : { kind: "rejected-key", httpStatus }
+      : { kind: "unreachable" };
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: notes the Connections an env change granted or
+   * changed, which the gateway takes only after it rolls. The first env of a
+   * boot changes nothing: the gateway that boot reaches already holds what
+   * that env grants.
+   */
+  const noteLayers = (state: RuntimeEnvState): void => {
+    const ids = new Set(state.providers.map((l) => l.id));
+    for (const id of layerPrints.keys())
+      if (!ids.has(id)) {
+        layerPrints.delete(id);
+        keyChangedAt.delete(id);
+      }
+    for (const layer of state.providers) {
+      const print = JSON.stringify([layer.template ?? null, layer.env]);
+      if (envSeen && layerPrints.get(layer.id) !== print)
+        keyChangedAt.set(layer.id, now().getTime());
+      layerPrints.set(layer.id, print);
+    }
+    envSeen = true;
+  };
+
   const listProvider = async (
     layer: RuntimeEnvState["providers"][number],
     previous: CatalogProvider | undefined,
@@ -237,13 +315,16 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     };
     const outcome = await deps.discover(listing.spec, env);
     if (outcome.status !== "observed") {
+      const httpStatus =
+        "httpStatus" in outcome ? outcome.httpStatus : undefined;
       deps.log(
-        `[model-catalog] ${alias} (${layer.id}): listing ${outcome.status}${previous?.entries.length ? `; keeping ${previous.entries.length} known model(s)` : ""}`,
+        `[model-catalog] ${alias} (${layer.id}): listing ${outcome.status}${httpStatus === undefined ? "" : ` (HTTP ${httpStatus})`}${previous?.entries.length ? `; keeping ${previous.entries.length} known model(s)` : ""}`,
       );
       return {
         ...base,
         status: "unavailable",
         listedAt: previous?.listedAt ?? null,
+        listingFailure: failureOf(layer.id, httpStatus),
         entries: previous?.entries ?? [],
       };
     }
@@ -335,10 +416,15 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     markListed = resolve;
   });
   let spawnGate: Promise<void> | null = null;
+  let spawnWait: { done: Promise<void>; close: () => void } | null = null;
+  /** UNIT_BOUNDARY_DESCRIPTION: the Connections a spawn wait ran out on, each with the env it had then. */
+  const gaveUp = new Map<string, string>();
 
   const cacheDocument = (): CatalogCache => ({
     version: 1,
-    providers,
+    providers: providers.map(
+      ({ listingFailure: _failure, ...kept }): CatalogProvider => kept,
+    ),
     native: Object.fromEntries(native),
   });
 
@@ -373,9 +459,10 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
 
   /**
    * UNIT_BOUNDARY_DESCRIPTION: what a reader of the catalog sees, pending
-   * Connections included, because a listener recycles every idle harness: a
-   * first listing that fails changes a pending Connection into the same
-   * unavailable one with no models, and must not take the processes down.
+   * Connections included. The reason a listing failed is in it, so a waiter
+   * hears the first 401 a provider answers even though the status and models
+   * it sees are the same as an unlisted one; a harness reads only models, so
+   * nothing recycles on a failure that leaves them as they were.
    */
   const fingerprint = (): string =>
     JSON.stringify(
@@ -384,6 +471,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
         return [
           p.connectionId,
           p.status,
+          p.listingFailure ?? null,
           p.entries.map((e) => [e.name, e.metadata.contextWindow]),
           listing ? [listing.status, listing.ids] : null,
         ];
@@ -393,6 +481,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
   const rebuild = async (): Promise<void> => {
     if (!deps.envReady()) return;
     const state = deps.envState();
+    noteLayers(state);
     const known = new Map(providers.map((p) => [p.connectionId, p]));
     const [next, nextNative] = await Promise.all([
       Promise.all(
@@ -414,14 +503,77 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     );
     markListed();
     if (before !== fingerprint()) for (const listener of listeners) listener();
+    const unlisted = new Set(unlistedConnections());
+    for (const id of gaveUp.keys()) if (!unlisted.has(id)) gaveUp.delete(id);
+    if (!someConnectionAwaited()) closeSpawnWait();
     scheduleRetry();
     writeCache();
+  };
+
+  const unlistedConnections = (): string[] => {
+    if (!deps.envReady()) return [];
+    const unlisted = new Set(
+      withPending()
+        .filter((p) => p.status === "unavailable" && p.entries.length === 0)
+        .map((p) => p.connectionId),
+    );
+    for (const layer of deps.envState().providers) {
+      if (!nativeListingOf(layer.template ?? "")) continue;
+      const listing = native.get(layer.id);
+      if (!listing || (listing.failed && listing.ids.length === 0))
+        unlisted.add(layer.id);
+    }
+    return [...unlisted];
+  };
+
+  const layerPrint = (id: string): string => {
+    const layer = deps.envState().providers.find((l) => l.id === id);
+    return JSON.stringify([layer?.template ?? null, layer?.env ?? null]);
+  };
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: whether a Connection the spawn waits for has no
+   * list yet. One a wait already gave up on, with the env it has now, is not
+   * waited for again: a key that never lists would otherwise hold every
+   * harness an env change recycles for the whole wait.
+   */
+  const someConnectionAwaited = (): boolean =>
+    unlistedConnections().some((id) => gaveUp.get(id) !== layerPrint(id));
+
+  const giveUpSpawnWait = (): void => {
+    for (const id of unlistedConnections()) gaveUp.set(id, layerPrint(id));
+    closeSpawnWait();
+  };
+
+  const openSpawnWait = (): void => {
+    if (spawnWait || !someConnectionAwaited()) return;
+    let release = (): void => {};
+    const done = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const limit = setTimeout(giveUpSpawnWait, deps.spawnWaitMs);
+    limit.unref?.();
+    spawnWait = {
+      done,
+      close: () => {
+        clearTimeout(limit);
+        release();
+      },
+    };
+  };
+
+  const closeSpawnWait = (): void => {
+    spawnWait?.close();
+    spawnWait = null;
   };
 
   const scheduleRetry = (): void => {
     const unavailable =
       providers.some((p) => p.status === "unavailable") ||
       [...native.values()].some((l) => l.failed);
+    const fast =
+      spawnWait !== null ||
+      providers.some((p) => p.listingFailure?.kind === "key-pending");
     if (retry) {
       clearTimeout(retry);
       retry = null;
@@ -430,12 +582,15 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
       retryDelay = retryMs.initial;
       return;
     }
-    retry = setTimeout(() => {
-      retry = null;
-      void run();
-    }, retryDelay);
+    retry = setTimeout(
+      () => {
+        retry = null;
+        void run();
+      },
+      fast ? SPAWN_WAIT_RETRY_MS : retryDelay,
+    );
     retry.unref?.();
-    retryDelay = Math.min(retryDelay * 2, retryMs.max);
+    if (!fast) retryDelay = Math.min(retryDelay * 2, retryMs.max);
   };
 
   /**
@@ -445,17 +600,38 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
    */
   const refresh = (): Promise<void> => {
     retryDelay = retryMs.initial;
+    openSpawnWait();
     return run();
   };
 
+  const refreshForCredentialChange = (connectionId: string): Promise<void> => {
+    gaveUp.delete(connectionId);
+    keyChangedAt.set(connectionId, now().getTime());
+    return refresh();
+  };
+
   const refreshForEnvChange = (): Promise<void> => {
-    retryDelay = retryMs.initial;
-    const started = run();
+    const started = refresh();
     const gate = started.finally(() => {
       if (spawnGate === gate) spawnGate = null;
     });
     spawnGate = gate;
     return started;
+  };
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: the listing a refusal nudges, at most once per
+   * window, so a person retrying a refused send cannot turn the retry loop
+   * into a flood of listings against a provider that already said no.
+   */
+  let nudgedAt: number | null = null;
+
+  const retrySoon = (): void => {
+    const at = now().getTime();
+    if (nudgedAt !== null && at - nudgedAt < NUDGE_WINDOW_MS) return;
+    nudgedAt = at;
+    retryDelay = retryMs.initial;
+    void run();
   };
 
   const run = (): Promise<void> => {
@@ -527,7 +703,7 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     listed: () => firstListing,
     settled: async () => {
       await firstListing;
-      while (spawnGate) await spawnGate;
+      while (spawnWait || spawnGate) await (spawnWait?.done ?? spawnGate);
     },
     entries,
     forHarness: (harness) =>
@@ -549,6 +725,34 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
         ) ??
         null
       );
+    },
+    listingFailureOf: (harness, model) => {
+      const known = withPending();
+      const binding = deps.harnesses[harness];
+      const parsed =
+        model === null
+          ? null
+          : parseQualifiedModel(model, { claudePrefix: true });
+      const eligible =
+        binding === undefined
+          ? []
+          : known.filter((p) => servesHarness(p, harness, binding));
+      const failed =
+        parsed !== null
+          ? failedListingFor(known, parsed.alias, parsed.upstreamId)
+          : eligible.length === 1
+            ? model === null
+              ? (eligible[0] ?? null)
+              : failedBareListingFor(eligible[0], bareModelName(model, binding))
+            : null;
+      const failure = failed?.listingFailure;
+      if (failure === undefined) return null;
+      if (
+        failure.kind === "unreachable" &&
+        (spawnWait !== null || spawnGate !== null)
+      )
+        return null;
+      return { displayName: failed!.displayName, failure };
     },
     view: (harness): HarnessCatalogView => {
       const binding = deps.harnesses[harness];
@@ -603,6 +807,8 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
       };
     },
     refresh,
+    refreshForCredentialChange,
+    retrySoon,
     refreshForEnvChange,
     onChange: (listener) => {
       listeners.add(listener);
@@ -619,6 +825,8 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
       timer = null;
       if (retry) clearTimeout(retry);
       retry = null;
+      nudgedAt = null;
+      closeSpawnWait();
     },
   };
 }

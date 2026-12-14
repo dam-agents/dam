@@ -3,6 +3,10 @@ name: CodeQL (go)
 on:
   push:
     branches: [main]
+    paths:
+      - "packages/controller/**"
+      - ".github/workflows/codeql-analyze.yml"
+      - ".github/workflows/codeql-go.yml"
   pull_request:
     branches: [main]
     paths:

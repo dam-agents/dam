@@ -21,6 +21,8 @@ import type {
   ViewerPromptOutcome,
 } from "../../modules/artifact-library/services/share-bridge-service.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
+import { pageDataStub } from "./page-data-stub.js";
+import { scanPageScripts } from "../../modules/artifact-library/infrastructure/page-script-scanner.js";
 
 type AppAnswer = { status: number; contentType: string | null; body: string };
 
@@ -170,6 +172,8 @@ export function createArtifactApiWorld() {
 
   function library(caller: Caller) {
     return createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
       repo: ownerScopedRepo(rows),
       artifacts: new Proxy({} as ArtifactService, {
         get: (_target, method: string) => () => unused(`artifacts.${method}`),

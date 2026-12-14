@@ -42,10 +42,6 @@ export interface HarnessConfigStatus {
   harnesses: HarnessCapability[] | null;
 }
 
-export interface HarnessConfigSettled {
-  settled: boolean;
-}
-
 export type HarnessConfigSnapshot = z.infer<typeof harnessConfigSnapshotSchema>;
 
 export type HarnessConfigSnapshotPatch = Partial<
@@ -59,7 +55,6 @@ export type HarnessConfigSnapshotResult = z.infer<
 export interface HarnessConfigService {
   apply(agentId: string, change: HarnessConfigChange): Promise<void>;
   status(agentId: string): Promise<HarnessConfigStatus>;
-  settled(agentId: string): Promise<HarnessConfigSettled>;
   snapshot(
     agentId: string,
     harness?: string,

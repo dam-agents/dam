@@ -1,6 +1,27 @@
-import { formatError } from "../../../core/format-error.js";
-
 const SOCKET_RECONNECT_DELAYS_MS = [1_000, 5_000, 15_000, 30_000, 60_000];
+
+const AUTH_REFUSALS = new Set([
+  "invalid_auth",
+  "not_authed",
+  "token_revoked",
+  "token_expired",
+  "account_inactive",
+]);
+
+/* UNIT_BOUNDARY_DESCRIPTION: a refused reconnect is either Slack turning the
+ * app token down, which an operator fixes by setting a new one, or a failure
+ * that passes, which needs nobody. The refusal's code is named only when it is
+ * one of those, and a transport failure by its HTTP status; anything else the
+ * error holds is its own text. */
+export function socketRefusalSummary(err: unknown): string {
+  const data = (err as { data?: { error?: unknown } } | null)?.data;
+  const code = typeof data?.error === "string" ? data.error : undefined;
+  if (code !== undefined && AUTH_REFUSALS.has(code)) return ` (${code})`;
+  const status = (err as { statusCode?: unknown } | null)?.statusCode;
+  return typeof status === "number" && status >= 400 && status < 600
+    ? ` (status ${status})`
+    : "";
+}
 
 export interface ReconnectableSocket {
   on(event: "disconnected", listener: () => void): unknown;
@@ -52,7 +73,7 @@ export function keepSocketModeConnected(
       if (stopped) return;
       const delayMs = schedule();
       process.stderr.write(
-        `[slack] Socket Mode reconnect failed, retrying in ${delayMs / 1000}s: ${formatError(err ?? "the socket closed before Slack's hello")}\n`,
+        `[slack] Socket Mode reconnect failed, retrying in ${delayMs / 1000}s${socketRefusalSummary(err)}\n`,
       );
     } finally {
       reconnecting = false;

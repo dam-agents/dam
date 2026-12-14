@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 872 753" width="872" height="753" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">How a change reaches a running agent</title><desc id="d">The api-server commits a change, the bumped version and the agent's outbox row in one Postgres transaction, then enqueues the agent. A delivery worker reads the agent's desired state and pending events and sends them with applyState. agent-runtime reconciles the Contributions, runs the events in order, and answers with the outcome, which the worker records. When agent-runtime boots or wakes it calls hello with its applied cursor, and the api-server enqueues a delivery if the agent is behind. A sweep every minute re-enqueues the agents that are running and behind.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="872" height="753" rx="14" fill="#0d0d0d"/>
+<path d="M88.81 82 V701" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M252.96 82 V701" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M404.95 82 V701" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M572.8 82 V701" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M746.52 82 V701" stroke="#484843" stroke-dasharray="3 4"/>
+<rect x="34" y="24" width="109.63" height="58" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="50" y="51" font-size="14.5" font-weight="600" fill="#f0efec">api-server</text>
+<rect x="193.25" y="24" width="119.41" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="209.25" y="49" font-size="14.5" font-weight="600" fill="#f0efec">Postgres</text>
+<text x="209.25" y="68" font-size="12" fill="#b5b4aa">outbox, events</text>
+<rect x="340.66" y="24" width="128.56" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="356.66" y="51" font-size="14.5" font-weight="600" fill="#f0efec">Redis queue</text>
+<rect x="497.23" y="24" width="151.15" height="58" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="513.23" y="51" font-size="14.5" font-weight="600" fill="#f0efec">delivery worker</text>
+<rect x="676.38" y="24" width="140.27" height="58" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
+<text x="692.38" y="51" font-size="14.5" font-weight="600" fill="#f0efec">agent-runtime</text>
+<rect x="24" y="102" width="823.62" height="339" rx="8" fill="none" stroke="#5d5c56"/>
+<text x="36" y="120" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">A CHANGE</text>
+<rect x="24" y="455" width="823.62" height="232" rx="8" fill="none" stroke="#5d5c56"/>
+<text x="36" y="473" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">BOOT OR WAKE</text>
+<path d="M24 572 H847.62" stroke="#5d5c56" stroke-dasharray="4 4"/>
+<text x="36" y="590" font-size="10" font-weight="600" letter-spacing="0.9" fill="#b5b4aa">EVERY MINUTE</text>
+<path d="M88.81 152 H251.96" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="123.88" cy="140" r="9" fill="#c3c2b7"/><text x="123.88" y="143.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">1</text>
+<text x="182.89" y="144" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">commit change</text>
+<text x="170.89" y="167" font-size="11" text-anchor="middle" fill="#b5b4aa">with version, outbox row</text>
+<path d="M88.81 201 H403.95" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="219.21" cy="189" r="9" fill="#c3c2b7"/><text x="219.21" y="192.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">2</text>
+<text x="258.88" y="193" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">enqueue</text>
+<path d="M404.95 235 H571.8" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="476.88" cy="223" r="9" fill="#c3c2b7"/><text x="476.88" y="226.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">3</text>
+<text x="500.88" y="227" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">job</text>
+<path d="M572.8 269 H253.96" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="345.19" cy="257" r="9" fill="#c3c2b7"/><text x="345.19" y="260.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">4</text>
+<text x="424.88" y="261" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">reads state and events</text>
+<path d="M572.8 303 H745.52" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="626.32" cy="291" r="9" fill="#c3c2b7"/><text x="626.32" y="294.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">5</text>
+<text x="671.66" y="295" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">applyState</text>
+<path d="M746.52 337 h30 v16 h-28" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="795.52" cy="341" r="9" fill="#c3c2b7"/><text x="795.52" y="344.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">6</text>
+<text x="812.52" y="345" font-size="12" font-weight="600" fill="#f0efec">apply</text>
+<path d="M746.52 387 H573.8" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="631.66" cy="375" r="9" fill="#c3c2b7"/><text x="631.66" y="378.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">7</text>
+<text x="671.66" y="379" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">outcome</text>
+<path d="M572.8 421 H253.96" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="364.54" cy="409" r="9" fill="#c3c2b7"/><text x="364.54" y="412.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">8</text>
+<text x="424.88" y="413" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">record outcome</text>
+<path d="M746.52 505 H89.81" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="400.66" cy="493" r="9" fill="#c3c2b7"/><text x="400.66" y="496.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">9</text>
+<text x="429.67" y="497" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">hello</text>
+<text x="417.67" y="520" font-size="11" text-anchor="middle" fill="#b5b4aa">cursor, capabilities</text>
+<path d="M88.81 554 H403.95" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="192.54" cy="542" r="9" fill="#c3c2b7"/><text x="192.54" y="545.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">10</text>
+<text x="258.88" y="546" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">enqueue if behind</text>
+<path d="M88.81 618 H251.96" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="132.55" cy="606" r="9" fill="#c3c2b7"/><text x="132.55" y="609.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">11</text>
+<text x="182.89" y="610" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">rows behind</text>
+<path d="M88.81 652 H403.95" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="211.54" cy="640" r="9" fill="#c3c2b7"/><text x="211.54" y="643.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">12</text>
+<text x="258.88" y="644" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">re-enqueue</text>
+<text x="246.88" y="667" font-size="11" text-anchor="middle" fill="#b5b4aa">running agents only</text>
+<path d="M24 709 H848" stroke="#484843"/>
+<rect x="24" y="723" width="9" height="9" rx="2" fill="#3987e5"/>
+<text x="40" y="732" font-size="11.5" fill="#b5b4aa">Platform services</text>
+<rect x="166.76" y="723" width="9" height="9" rx="2" fill="#d95926"/>
+<text x="182.76" y="732" font-size="11.5" fill="#b5b4aa">Agent workspace</text>
+</svg>

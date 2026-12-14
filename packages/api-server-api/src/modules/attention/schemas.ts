@@ -25,7 +25,6 @@ export const attentionDismissInputSchema = z.object({
           "approval",
           "default-model",
           "outage-alert",
-          "owner-question",
           "security-check",
         ]),
         id: z.string().trim().min(1).max(512),

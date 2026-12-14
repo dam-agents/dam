@@ -110,7 +110,7 @@ One non-obvious catch — `-i` counts the iterations *this invocation* runs, not
 A run that's reached its budget is done; going further is a new, re-gated decision, not a resume.
 (Lower `checkpoint_interval` if a short run needs to leave a resumable checkpoint.)
 
-If a run lives outside the background-work contract (launched detached, or the report was refused), an open terminal or SSH session pins the sandbox awake until it finishes.
+If a run lives outside the background-work contract (launched detached, or the report was refused), an open terminal pins the sandbox awake until it finishes.
 
 ## Hard guardrails
 

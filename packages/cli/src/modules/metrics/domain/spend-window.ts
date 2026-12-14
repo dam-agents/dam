@@ -105,3 +105,8 @@ export function callCostText(
 
 export const NO_CALL_TELEMETRY =
   "Recent calls are not available: this deployment does not collect agent telemetry.";
+
+export const UNKNOWN_MODEL = "unknown";
+
+export const UNKNOWN_MODEL_NOTE =
+  "unknown: the provider named no model, because the call ended before any reply, its record never arrived, or a spend limit or the spend ceiling refused it.";

@@ -1,4 +1,5 @@
 import type {
+  AgentAccess,
   AgentDefaultProvider,
   AgentStart,
   AgentState,
@@ -15,6 +16,7 @@ export interface AgentView {
   avatar?: string | null;
   env?: EnvVar[];
   state: AgentState;
+  disabled?: boolean;
   error?: string;
   overBudgetMessage?: string;
   podTerminationReason?: string;
@@ -24,7 +26,13 @@ export interface AgentView {
   starterKit?: string | null;
   defaultProvider?: AgentDefaultProvider;
   startsOn?: AgentStart;
-  access?: { editors: readonly string[] };
+  access?: AgentAccess;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent this one is a sub-agent of; null or absent for an Agent its account holds. */
+  parentId?: string | null;
+}
+
+export function displayState(agent: AgentView): string {
+  return agent.disabled ? "disabled" : agent.state;
 }
 
 const HARNESS_ORDER = "the first of yours its harness runs on";

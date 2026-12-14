@@ -3,7 +3,13 @@ import { match } from "ts-pattern";
 
 import type { ArtifactKind } from "api-server-api";
 import { effectiveContentType } from "../domain/artifact-kind.js";
-import type { RenderTokenService } from "../services/render-token-service.js";
+import type { RenderTokenService } from "../services/grant-token-service.js";
+import type { PageDataReader } from "../services/page-data-service.js";
+import {
+  snapshotPieceAddresses,
+  type PageAgentState,
+} from "../domain/page-data.js";
+import type { ArtifactRow } from "../infrastructure/artifact-library-repository.js";
 import type {
   SharedResolution,
   ShareViewerService,
@@ -13,6 +19,7 @@ import {
   denied,
   isRestricted,
   namesCurrentVersion,
+  parseVersion,
   PRIVATE_NO_STORE,
   type Authorized,
 } from "./authorize.js";
@@ -28,7 +35,12 @@ const RENDER_MAX_BYTES = 10 * 1024 * 1024;
 
 export interface ContentAppDeps {
   viewer: ShareViewerService;
-  renderTokens: Pick<RenderTokenService, "redeem">;
+  renderTokens: Pick<RenderTokenService, "verify">;
+  pageData: Pick<
+    PageDataReader,
+    "snapshot" | "snapshotNow" | "snapshotPieceBytes"
+  >;
+  agentState: (agentId: string) => Promise<PageAgentState>;
   shareBaseUrl: string;
 }
 
@@ -44,7 +56,7 @@ export function createContentApp(deps: ContentAppDeps): Hono {
     c.header("X-Robots-Tag", X_ROBOTS_TAG);
     c.header(
       "Content-Security-Policy",
-      c.req.path.endsWith("/raw")
+      c.req.path.endsWith("/raw") || /^\/a\/[^/]+\/p\//.test(c.req.path)
         ? `sandbox; frame-ancestors ${shareOrigin}`
         : `frame-ancestors ${shareOrigin}`,
     );
@@ -60,15 +72,58 @@ export function createContentApp(deps: ContentAppDeps): Hono {
       .with({ state: "ok" }, (r) => allowed(r.artifact))
       .with({ state: "restricted" }, async (r) => {
         c.header("Cache-Control", PRIVATE_NO_STORE);
-        const token = c.req.query("t");
-        const valid =
-          token !== undefined &&
-          (await renderTokens.redeem(token, r.artifact.id, r.artifact.version));
+        const valid = await renderTokens.verify(c.req.query("t"), {
+          artifactId: r.artifact.id,
+          version: r.artifact.version,
+        });
         return valid
           ? allowed(r.artifact)
           : denied(c.text("unauthorized", 401));
       })
       .exhaustive();
+  }
+
+  async function renderSnapshot(c: Context, artifact: ArtifactRow) {
+    c.header("Cache-Control", PRIVATE_NO_STORE);
+    const snapshot =
+      (await deps.pageData.snapshot(artifact)) ??
+      (await deps.pageData.snapshotNow(artifact));
+    if (!snapshot) return c.text("not found", 404);
+    const asked = parseVersion(c.req.query("v"));
+    if (asked !== undefined && asked !== snapshot.version)
+      return c.text("not found", 404);
+    const blob = await viewer.content(
+      {
+        ...artifact,
+        storageRef: snapshot.storageRef,
+        version: snapshot.version,
+      },
+      RENDER_MAX_BYTES,
+    );
+    if (!blob) return c.text("not found", 404);
+    return c.html(
+      renderTextKindInner("html", blob.content.toString("utf8"), {
+        title: artifact.title,
+        icon: artifact.icon,
+        fileName: artifact.fileName,
+        bridge: "snapshot",
+        ...(isRestricted(artifact)
+          ? {}
+          : {
+              snapshotPieces: snapshotPieceAddresses(
+                artifact.slug,
+                snapshot.pieces,
+              ),
+            }),
+      }),
+    );
+  }
+
+  async function holdsLiveToken(c: Context, artifact: ArtifactRow) {
+    return renderTokens.verify(c.req.query("t"), {
+      artifactId: artifact.id,
+      version: artifact.version,
+    });
   }
 
   app.get("/a/:slug", async (c) => {
@@ -77,6 +132,14 @@ export function createContentApp(deps: ContentAppDeps): Hono {
     if (!authorized.ok) return authorized.response;
 
     const artifact = authorized.artifact;
+    if (artifact.interactive && artifact.kind === "html") {
+      const agentLive =
+        artifact.agentId !== null &&
+        (await deps.agentState(artifact.agentId)) === "live";
+      const liveViewer =
+        isRestricted(artifact) || (await holdsLiveToken(c, artifact));
+      if (!agentLive || !liveViewer) return renderSnapshot(c, artifact);
+    }
     if (!namesCurrentVersion(artifact, c.req.query("v")))
       return c.text("not found", 404);
 
@@ -102,13 +165,7 @@ export function createContentApp(deps: ContentAppDeps): Hono {
               title: artifact.title,
               icon: artifact.icon,
               fileName: artifact.fileName,
-              ...(artifact.interactive
-                ? {
-                    bridge: isRestricted(artifact)
-                      ? ("owner" as const)
-                      : ("shared" as const),
-                  }
-                : {}),
+              ...(artifact.interactive ? { bridge: "owner" as const } : {}),
             })
           : downloadInner(),
       );
@@ -120,6 +177,28 @@ export function createContentApp(deps: ContentAppDeps): Hono {
     )
       return c.html(renderImageInner(rawUrl, artifact.title));
     return c.html(downloadInner());
+  });
+
+  app.get("/a/:slug/p/:addressId/*", async (c) => {
+    const resolution = await viewer.resolveArtifact(c.req.param("slug"));
+    if (
+      resolution.state !== "ok" ||
+      !resolution.artifact.interactive ||
+      resolution.artifact.kind !== "html"
+    )
+      return c.text("not found", 404);
+    const snapshot = await deps.pageData.snapshot(resolution.artifact);
+    const piece = snapshot
+      ? await deps.pageData.snapshotPieceBytes(
+          snapshot,
+          c.req.param("addressId"),
+        )
+      : null;
+    if (!piece) return c.text("not found", 404);
+    return c.body(new Uint8Array(piece.content), 200, {
+      "Content-Type": piece.contentType,
+      "Cache-Control": "public, max-age=31536000, immutable",
+    });
   });
 
   app.get(ROBOTS_TXT_ROUTE, robotsTxt);

@@ -16,18 +16,17 @@ function makeFakeRedis(opts?: { failScan?: boolean }) {
       keys.delete(key);
       return 1;
     }),
-    scan: vi.fn(async (cursor: string, _m: string, pattern: string) => {
-      if (opts?.failScan) throw new Error("redis down");
-      if (!pattern.endsWith("*") || pattern.slice(0, -1).includes("*"))
-        throw new Error(`fake redis: unsupported scan pattern ${pattern}`);
-      const prefix = pattern.slice(0, -1);
-      const all = [...keys];
-      const i = Number(cursor);
-      const next = i + 1 >= all.length ? "0" : String(i + 1);
-      const page =
-        all[i] !== undefined && all[i]!.startsWith(prefix) ? [all[i]!] : [];
-      return [next, page] as [string, string[]];
-    }),
+    scanStream: vi.fn(({ match: pattern }: { match: string }) =>
+      (async function* () {
+        if (opts?.failScan) throw new Error("redis down");
+        if (!pattern.endsWith("*") || pattern.slice(0, -1).includes("*"))
+          throw new Error(`fake redis: unsupported scan pattern ${pattern}`);
+        const prefix = pattern.slice(0, -1);
+        for (const key of keys) {
+          yield key.startsWith(prefix) ? [key] : [];
+        }
+      })(),
+    ),
   };
   return { redis: redis as unknown as Redis, keys, spies: redis };
 }
@@ -41,7 +40,10 @@ describe("turn attendance", () => {
     const { redis, keys } = makeFakeRedis();
     const attendance = createTurnAttendance(redis);
 
-    const release = attendance.openChannelTurn("agent-1");
+    const release = attendance.openChannelTurn("agent-1", {
+      channel: "slack",
+      addressed: false,
+    });
     await flush();
     expect(
       [...keys].some((k) => k.startsWith("channel-turn:agent:agent-1:")),
@@ -57,8 +59,14 @@ describe("turn attendance", () => {
     const { redis, keys } = makeFakeRedis();
     const attendance = createTurnAttendance(redis);
 
-    const first = attendance.openChannelTurn("agent-1");
-    const second = attendance.openChannelTurn("agent-1");
+    const first = attendance.openChannelTurn("agent-1", {
+      channel: "slack",
+      addressed: false,
+    });
+    const second = attendance.openChannelTurn("agent-1", {
+      channel: "slack",
+      addressed: false,
+    });
     await flush();
 
     first();
@@ -75,8 +83,14 @@ describe("turn attendance", () => {
     const { redis, keys } = makeFakeRedis();
     const attendance = createTurnAttendance(redis);
 
-    const first = attendance.openChannelTurn("agent-1");
-    const second = attendance.openChannelTurn("agent-1");
+    const first = attendance.openChannelTurn("agent-1", {
+      channel: "slack",
+      addressed: false,
+    });
+    const second = attendance.openChannelTurn("agent-1", {
+      channel: "slack",
+      addressed: false,
+    });
     await flush();
 
     first();
@@ -106,9 +120,12 @@ describe("turn attendance", () => {
     const { redis, spies } = makeFakeRedis();
     const attendance = createTurnAttendance(redis);
 
-    attendance.openChannelTurn("agent-1");
+    attendance.openChannelTurn("agent-1", {
+      channel: "slack",
+      addressed: false,
+    });
     expect(await attendance.hasOpenChannelTurn("agent-1")).toBe(true);
-    expect(spies.scan).not.toHaveBeenCalled();
+    expect(spies.scanStream).not.toHaveBeenCalled();
     attendance.close();
   });
 

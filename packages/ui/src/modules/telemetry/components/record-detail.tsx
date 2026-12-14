@@ -138,9 +138,6 @@ export function SpanDetail({
             ...(span.traceId === "" ? {} : { "trace.id": span.traceId }),
             "span.kind": span.kind,
             "started.at": span.startedAt,
-            ...(span.invocationId === null
-              ? {}
-              : { "platform.invocation.id": span.invocationId }),
           }}
         />
       </div>

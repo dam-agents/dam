@@ -1,6 +1,5 @@
 import { useCallback } from "react";
 
-import { useDockDraftGuard } from "../../../hooks/use-dock-draft-guard.js";
 import { useStore } from "../../../store.js";
 
 export function useToggleProcessOutput() {
@@ -9,7 +8,7 @@ export function useToggleProcessOutput() {
   );
   const fromDockedList = useStore((s) => s.dock?.kind === "processes");
   const setDock = useStore((s) => s.setDock);
-  const confirmDiscard = useDockDraftGuard();
+  const confirmDiscard = useStore((s) => s.confirmDockDiscard);
 
   return useCallback(
     async (key: string | null) => {

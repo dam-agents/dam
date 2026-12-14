@@ -6,22 +6,23 @@ import { Button } from "@/components/ui/button";
 import type { AgentView } from "../../../types.js";
 import { ChatFormSettings } from "../../a2ui/components/chat-form-settings.js";
 import { EnvTab } from "../../agents/components/configure-agent/env-tab.js";
+import { SubAgentParentNotice } from "../../agents/components/sub-agent-parent-notice.js";
 import { holds, isLockedSection } from "../../agents/lib/agent-permissions.js";
 import type { AgentDisplay } from "../../agents/utils/agent-resolver.js";
+import { SecurityCheckLevelSetting } from "../../assistants/components/security-check-level-setting.js";
 import { AgentEgressEditor } from "../../egress-rules/components/agent-egress-editor.js";
+import { WebSearchControlCard } from "../../egress-rules/components/web-search-control-card.js";
 import {
   useEnvironments,
   useEnvironmentsEnabled,
 } from "../../environments/api/queries.js";
 import { AgentEnvironmentsSection } from "../../environments/components/agent-environment-members.js";
 import { environmentsShown } from "../../environments/lib/environments-tab.js";
-import { SandboxUsageSection } from "../../metrics/components/sandbox-usage-section.js";
 import type { SandboxSection } from "../../platform/lib/routes.js";
 import { useProcesses } from "../../processes/api/queries.js";
 import { useApplyPendingRestartWithConfirm } from "../../processes/components/pending-restart-banner.js";
 import { SchedulesPanel } from "../../schedules/components/schedules-panel.js";
-import { SecurityCheckLevelSetting } from "../../security-checks/components/security-check-level-setting.js";
-import { WebSearchControlCard } from "../../web-search/components/web-search-control-card.js";
+import { SandboxUsageSection } from "../../spend/components/sandbox-usage-section.js";
 import { useSectionSummaries } from "../hooks/use-section-summaries.js";
 import {
   AgentDescriptionSection,
@@ -49,7 +50,7 @@ const SECTIONS_WITH_ACTIONS: ReadonlySet<SandboxSection> = new Set([
   "browser",
   "environment",
   "schedules",
-  "environments",
+  "apps",
 ]);
 
 interface Props {
@@ -84,7 +85,7 @@ export function AgentConfiguration({
   });
   const sections = SECTIONS.filter(
     (e) =>
-      (agentHasEnvironments || e.section !== "environments") &&
+      (agentHasEnvironments || e.section !== "apps") &&
       (agent.requireConnectionAddress === true || e.section !== "browser"),
   );
   const locked = new Set(
@@ -116,9 +117,12 @@ export function AgentConfiguration({
   const content = (
     <>
       {section === "setup" && (
-        <div className="mb-6" data-testid="agent-general-identity">
-          <SandboxIdentity agent={agent} />
-        </div>
+        <>
+          <div className="mb-6" data-testid="agent-general-identity">
+            <SandboxIdentity agent={agent} />
+          </div>
+          <SubAgentParentNotice agent={agent} />
+        </>
       )}
       {!SECTIONS_WITH_ACTIONS.has(section) && header()}
       <SectionBody
@@ -171,7 +175,9 @@ function SectionBody({
     .with("setup", () => (
       <>
         <AgentDescriptionSection agent={agent} />
-        {holds(agent.access, "sessions") && <AgentUsageActions agent={agent} />}
+        {holds(agent.access, "sessions:manage") && (
+          <AgentUsageActions agent={agent} />
+        )}
         <AgentModelSettingsSection agentId={agent.id} />
         <SecurityCheckLevelSetting agentId={agent.id} />
         <AgentManagementActions agent={agent} display={display} />
@@ -208,7 +214,7 @@ function SectionBody({
         onResumeSession={onOpenSession}
       />
     ))
-    .with("environments", () => (
+    .with("apps", () => (
       <AgentEnvironmentsSection agentId={agent.id} header={header} />
     ))
     .with("usage", () => <SandboxUsageSection agentId={agent.id} />)

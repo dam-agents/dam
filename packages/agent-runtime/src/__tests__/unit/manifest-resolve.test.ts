@@ -1,3 +1,4 @@
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -16,36 +17,27 @@ const mk = (drivers: Record<string, unknown>) =>
   runtimeManifestSchema.parse({ manifestVersion: 1, drivers });
 
 describe("resolveDrivers", () => {
+  const expectedContribution = ["env", "file", "mcp-entry", "skill-ref"];
+  const expectedEvent = [
+    "agent-instructions",
+    "harness-config",
+    "initialization",
+    "kit-seed",
+    "satellite-outcome",
+    "schedule-reset",
+    "session-defaults",
+    "session-message",
+    "startup-items",
+    "trigger",
+    "workspace-command",
+    "workspace-seed",
+  ];
+
   it("activates every built-in by default when nothing is declared", () => {
-    const r = resolveDrivers(mk({}));
-    expect(Object.keys(r).sort()).toEqual([
-      "agent-instructions",
-      "env",
-      "file",
-      "initialization",
-      "invocation-cancel",
-      "invocation-script",
-      "kit-seed",
-      "mcp-entry",
-      "satellite-outcome",
-      "schedule-reset",
-      "session-defaults",
-      "session-message",
-      "skill-ref",
-      "startup-items",
-      "sub-agent-outcome",
-      "trigger",
-      "workspace-command",
-      "workspace-seed",
-    ]);
-    expect(r["mcp-entry"]).toMatchObject({
-      impl: "mcp-entry",
-      path: "$HOME/.mcp.json",
-    });
-    expect(r["skill-ref"]).toMatchObject({
-      impl: "skill-install",
-      paths: ["$HOME/.agents/skills"],
-    });
+    const expectedDefault = [...expectedContribution, ...expectedEvent]
+      .filter((k) => k !== "harness-config")
+      .sort();
+    expect(Object.keys(resolveDrivers(mk({}))).sort()).toEqual(expectedDefault);
   });
 
   it("defaults impl to the kind name when omitted", () => {
@@ -79,45 +71,26 @@ describe("resolveDrivers", () => {
     const r = resolveDrivers(
       mk({ "harness-config": { file: "/f", keys: { mode: "m" } } }),
     );
-    expect(Object.keys(contributionDrivers(r)).sort()).toEqual([
-      "env",
-      "file",
-      "mcp-entry",
-      "skill-ref",
-    ]);
-    expect(Object.keys(eventDrivers(r)).sort()).toEqual([
-      "agent-instructions",
-      "harness-config",
-      "initialization",
-      "invocation-cancel",
-      "invocation-script",
-      "kit-seed",
-      "satellite-outcome",
-      "schedule-reset",
-      "session-defaults",
-      "session-message",
-      "startup-items",
-      "sub-agent-outcome",
-      "trigger",
-      "workspace-command",
-      "workspace-seed",
-    ]);
+    expect(Object.keys(contributionDrivers(r)).sort()).toEqual(
+      expectedContribution,
+    );
+    expect(Object.keys(eventDrivers(r)).sort()).toEqual(expectedEvent);
   });
 
   it("treats an explicit full driver set (an older manifest) identically", () => {
-    const legacy = resolveDrivers(
-      mk({
-        env: { impl: "env" },
-        file: { impl: "file" },
-        "mcp-entry": {
-          impl: "mcp-entry",
-          path: "$HOME/.mcp.json",
-          keyPath: "mcpServers",
-        },
-        "skill-ref": { impl: "skill-install", paths: ["$HOME/.agents/skills"] },
-      }),
-    );
-    expect(legacy).toEqual(resolveDrivers(mk({})));
+    const explicit = {
+      env: { impl: "env" },
+      file: { impl: "file" },
+      "mcp-entry": {
+        impl: "mcp-entry",
+        path: "$HOME/.mcp.json",
+        keyPath: "mcpServers",
+      },
+      "skill-ref": { impl: "skill-install", paths: ["$HOME/.agents/skills"] },
+    };
+    const defaults = resolveDrivers(mk({}));
+    expect(resolveDrivers(mk(explicit))).toEqual(defaults);
+    expect(defaults).toMatchObject(explicit);
   });
 });
 
@@ -172,7 +145,6 @@ describe("shipped agent manifests resolve", () => {
       bob: "$HOME/.bob/settings/settings.json",
       "claude-code": "$HOME/.claude/settings.json",
       hermes: "$HOME/.hermes/platform-settings.json",
-      "k-search": undefined,
       "pi-agent": "$HOME/.pi/agent/settings.json",
     };
     for (const [agent, file] of Object.entries(expected)) {
@@ -186,17 +158,27 @@ describe("shipped agent manifests resolve", () => {
   });
 
   /**
-   * TEST_SCENARIO: Each shipped harness names the variable it sets on its
-   * shell commands, so git's trace can name the Session behind a commit; a
-   * harness that sets none, Bob, declares none.
+   * TEST_SCENARIO: Every shipped harness names the variable its shell
+   * commands carry the Session's id in, so git's trace, the Model Router
+   * and a command such as `dam` find the Session on every harness. Claude
+   * Code, Codex and Pi set their own; Bob's patch, Copilot's hook and
+   * Hermes's launcher set PLATFORM_SESSION_ID. Only the base manifest, which
+   * runs no harness, declares none.
    */
   it("every shipped manifest names its Session variable", () => {
     const expected: Record<string, string | undefined> = {
-      bob: undefined,
+      base: undefined,
+      bob: "PLATFORM_SESSION_ID",
       "claude-code": "CLAUDE_CODE_SESSION_ID",
       codex: "CODEX_THREAD_ID",
+      copilot: "PLATFORM_SESSION_ID",
+      hermes: "PLATFORM_SESSION_ID",
       "pi-agent": "PI_SESSION_ID",
     };
+    const shipped = readdirSync(agentsDir).filter((agent) =>
+      existsSync(join(agentsDir, agent, "rootfs/app/runtime-manifest.yaml")),
+    );
+    expect(shipped.sort()).toEqual(Object.keys(expected).sort());
     for (const [agent, name] of Object.entries(expected)) {
       const manifest = loadManifest(
         join(agentsDir, agent, "rootfs/app/runtime-manifest.yaml"),

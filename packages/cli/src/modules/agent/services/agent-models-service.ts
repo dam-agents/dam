@@ -1,120 +1,10 @@
-import {
-  type ConnectionView,
-  type DefaultKind,
-  harnessCatalogOf,
-  type HarnessConfigStatus,
-  type ProfileWithUsage,
-  type SessionDefaultsView,
-  type SessionPair,
-} from "api-server-api";
-import type { HarnessCatalogView, ToolApproval } from "agent-runtime-api";
-import type { Result } from "../../../result.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
 import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
-import type { AuthRequiredError, TransportError } from "../domain/errors.js";
 import {
   defaultHarnessOf,
   modelProviders,
   type AgentModelsView,
 } from "../domain/agent-models.js";
-
-type ModelsResult<T> = Result<T, TransportError | AuthRequiredError>;
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: what the agent's Providers page reads and
- * changes, as the CLI reaches it: the provider Connections granted to the
- * agent, the harnesses its runtime carries, its saved Session Pair defaults
- * (chat, channel, scheduled) and the models its providers list for a
- * harness. Each call is one api-server procedure, so the
- * server keeps every rule about which pair is valid.
- */
-export interface AgentModelsService {
-  grantedConnectionIds(agentId: string): Promise<ModelsResult<string[]>>;
-  connections(): Promise<ModelsResult<readonly ConnectionView[]>>;
-  status(agentId: string): Promise<ModelsResult<HarnessConfigStatus>>;
-  savedDefaults(agentId: string): Promise<ModelsResult<SessionDefaultsView>>;
-  updateProviders(
-    agentId: string,
-    change: { grant: string[]; revoke: string[] },
-  ): Promise<ModelsResult<void>>;
-  rememberDefault(
-    agentId: string,
-    kind: DefaultKind,
-    pair: SessionPair,
-    references?: { profileId?: string | null },
-  ): Promise<ModelsResult<void>>;
-  profiles(): Promise<ModelsResult<readonly ProfileWithUsage[]>>;
-  clearDefault(
-    agentId: string,
-    kind: Exclude<DefaultKind, "chat">,
-  ): Promise<ModelsResult<void>>;
-  setToolApproval(
-    agentId: string,
-    toolApproval: ToolApproval | null,
-  ): Promise<ModelsResult<void>>;
-  catalog(
-    agentId: string,
-    harness: string,
-  ): Promise<ModelsResult<HarnessCatalogView>>;
-}
-
-export function createAgentModelsService(deps: {
-  trpc: TrpcClient;
-}): AgentModelsService {
-  return {
-    grantedConnectionIds: (agentId) =>
-      trpcCall(async () =>
-        (
-          await deps.trpc.connections.getAgentConnections.query({ agentId })
-        ).connections.map((c) => c.connectionId),
-      ),
-    connections: () => trpcCall(() => deps.trpc.connections.list.query()),
-    status: (agentId) =>
-      trpcCall(() => deps.trpc.harnessConfig.status.query({ agentId })),
-    savedDefaults: (agentId) =>
-      trpcCall(() =>
-        deps.trpc.harnessConfig.sessionDefaults.query({ agentId }),
-      ),
-    updateProviders: (agentId, change) =>
-      trpcCall(async () => {
-        await deps.trpc.connections.updateAgentConnections.mutate({
-          agentId,
-          ...change,
-        });
-      }),
-    rememberDefault: (agentId, kind, pair, references) =>
-      trpcCall(async () => {
-        await deps.trpc.harnessConfig.rememberSessionPair.mutate({
-          agentId,
-          kind,
-          ...pair,
-          ...(references !== undefined && { profileId: references.profileId }),
-        });
-      }),
-    profiles: () => trpcCall(() => deps.trpc.profiles.list.query()),
-    clearDefault: (agentId, kind) =>
-      trpcCall(async () => {
-        await deps.trpc.harnessConfig.clearSessionDefault.mutate({
-          agentId,
-          kind,
-        });
-      }),
-    setToolApproval: (agentId, toolApproval) =>
-      trpcCall(async () => {
-        await deps.trpc.harnessConfig.setToolApproval.mutate({
-          agentId,
-          toolApproval,
-        });
-      }),
-    catalog: (agentId, harness) =>
-      trpcCall(async () =>
-        harnessCatalogOf(
-          await deps.trpc.connections.agentCatalog.query({ agentId }),
-          harness,
-        ),
-      ),
-  };
-}
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: a part that cannot be read, such as the
@@ -125,14 +15,18 @@ export function createAgentModelsService(deps: {
  * default is the fallback when none is saved or the defaults cannot be read.
  */
 export async function readAgentModels(
-  svc: AgentModelsService,
+  trpc: TrpcClient,
   agentId: string,
 ): Promise<AgentModelsView> {
   const [granted, connections, status, defaults] = await Promise.all([
-    svc.grantedConnectionIds(agentId),
-    svc.connections(),
-    svc.status(agentId),
-    svc.savedDefaults(agentId),
+    trpcCall(async () =>
+      (
+        await trpc.connections.getAgentConnections.query({ agentId })
+      ).connections.map((c) => c.connectionId),
+    ),
+    trpcCall(() => trpc.connections.list.query()),
+    trpcCall(() => trpc.harnessConfig.status.query({ agentId })),
+    trpcCall(() => trpc.harnessConfig.sessionDefaults.query({ agentId })),
   ]);
   const providersFailed = !granted.ok
     ? granted.error
