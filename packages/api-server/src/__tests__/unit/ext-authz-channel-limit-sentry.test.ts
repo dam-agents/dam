@@ -101,6 +101,7 @@ async function check(
         limiting: (r) => toolAccessFor(grants, templateOf, r, opts),
         held: () => heldToolAccess(grants, templateOf, opts),
         granted: (id) => grants.some((grant) => grant.connection.id === id),
+        sentry,
       }),
     },
     decisions: opaDecisionsOf(opa, () => ({

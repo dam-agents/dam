@@ -121,6 +121,7 @@ function world(
           toolAccessFor([grant], templateOf, request, opts),
         held: () => heldToolAccess([grant], templateOf, opts),
         granted: (id) => id === grant.connection.id,
+        sentry: opts.everyGrant === true,
       }),
     },
     decisions: {

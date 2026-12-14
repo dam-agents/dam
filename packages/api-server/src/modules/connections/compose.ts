@@ -347,7 +347,7 @@ export function createProviderEgressScopes(db: Db): {
   };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which grant limits the tool calls of a request of an Agent to a host, and the rule of each tool. Any MCP Connection with a Secret can limit its own MCP host, so it reads the Agent's granted Connections with each grant's tool access once for each request, with no cache, and the owner's change holds from the next request. For an Agent with Sentry on every grant limits, since the company security policy's rules may decide any of its calls. The one read answers every host the check looks up, and whether the Agent holds a limiting grant on any host, for a request whose real host the gateway did not say.
+// UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which grant limits the tool calls of a request of an Agent to a host, and the rule of each tool. Any MCP Connection with a Secret can limit its own MCP host, so it reads the Agent's granted Connections with each grant's tool access once for each request, with no cache, and the owner's change holds from the next request. For an Agent with Sentry on every grant limits, since the company security policy's rules may decide any of its calls. The one read answers every host the check looks up, and whether the Agent holds a limiting grant on any host, for a request whose real host the gateway did not say. `sentry` says the Agent has Sentry on, so the gate checks a request on every host it names.
 export function createToolAccessConnections(
   db: Db,
   templates: Pick<ConnectionTemplateRegistry, "get">,
@@ -360,6 +360,7 @@ export function createToolAccessConnections(
     }): ToolAccessLimit | null;
     held(): LimitingConnection | null;
     granted(connectionId: string): boolean;
+    sentry: boolean;
   }>;
 } {
   const repo = createConnectionsRepository(db);
@@ -376,6 +377,7 @@ export function createToolAccessConnections(
         held: () => heldToolAccess(granted, templateOf, { everyGrant }),
         granted: (connectionId) =>
           granted.some((grant) => grant.connection.id === connectionId),
+        sentry: everyGrant,
       };
     },
   };

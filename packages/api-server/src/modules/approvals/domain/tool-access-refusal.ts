@@ -259,6 +259,20 @@ export function batchedToolCalls(
   return jsonRpcErrors(message, input.ids, true);
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call that needs approval on two hosts at once, the TLS server name's and the Host header's, for an agent with Sentry on: one approval answers one Connection's ask, so the call is not held and not sent.
+export function twoHostsAsk(
+  first: ToolAccessLimit,
+  second: ToolAccessLimit,
+  input: { tool: string; id: JsonRpcId | undefined },
+): ToolAccessRefusal {
+  const message = `Refused by the platform's egress gateway, not by ${first.host}: the call of "${shown(input.tool)}" names two hosts, ${first.host} and ${second.host}, and needs approval for this agent on the Connection "${first.connectionName}" and on the Connection "${second.connectionName}". One approval answers one Connection, so the call was not sent. Send it with the same host as its server name and its Host header.`;
+  return jsonRpcErrors(
+    message,
+    input.id === undefined ? [] : [input.id],
+    false,
+  );
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call that names no tool, on a Connection that limits the tool calls of this agent: the gateway cannot tell the tool's rule, and nobody could tell what they approve, so it is not held and not sent.
 export function unnamedToolCall(
   limit: ToolAccessLimit,

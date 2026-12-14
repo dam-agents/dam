@@ -52,6 +52,8 @@ The rules reach the policy's data with the tool rules, under `company`.
 The Agents that have Sentry on are under `sentry_agents`.
 A write of the rules, or a change of an Agent's Sentry switch, pushes a new data version.
 A grant limited to some channels that the policy cannot place refuses the calls of an Agent with Sentry on ([tool-access](tool-access.md#at-the-gateway)).
+A request of such an Agent is checked on every host it names, the TLS server name and the Host header, and the strictest outcome stands.
+A TLS request of such an Agent without a server name is refused with a retry while the Agent holds a grant.
 
 ### In the tool access dialog
 
