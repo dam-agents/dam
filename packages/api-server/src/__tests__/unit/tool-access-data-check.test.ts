@@ -622,6 +622,22 @@ describe("Sentry's data check at the gate", () => {
     expect(w.ruleReads).toEqual([]);
   });
 
+  // TEST_SCENARIO: the check answers with a redirect to another address. The question is not sent there: the call is refused with a retry, as for any answer that is not a verdict.
+  it("never follows a redirect of the check to another address", async () => {
+    const elsewhere = await startFakeCheck();
+    try {
+      check.answer({ redirect: `${elsewhere.url}/v1/data-check` });
+      const w = world(opa, { checkUrl: check.url });
+      expect(messageOf(await w.send("add_issue_comment", COMMENT))).toContain(
+        "could not be checked against the company security policy",
+      );
+      expect(check.asked).toHaveLength(1);
+      expect(elsewhere.asked).toEqual([]);
+    } finally {
+      await elsewhere.stop();
+    }
+  });
+
   // TEST_SCENARIO: the request names two hosts, the TLS server name and another Host header, each with a grant of its own. The second grant blocks the tool, so the call is refused, and the check is asked about neither host.
   it("never asks the check when the policy refuses the call on another host", async () => {
     const w = world(opa, {

@@ -38,7 +38,7 @@ export function sentryAgentOf(deps: {
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: Sentry's data check over HTTP: one POST of a tool call's question to the check's address (Helm `apiServer.sentry.dataCheck`), with the install's data check token as a bearer, answered with the verdict. Every failure is an undecided verdict, never an allow: no token, the check unreachable, no answer within the timeout, an error status, or an answer that is not a verdict. The timeout covers the check's own wait for its verdict. */
+/* UNIT_BOUNDARY_DESCRIPTION: Sentry's data check over HTTP: one POST of a tool call's question to the check's address (Helm `apiServer.sentry.dataCheck`), with the install's data check token as a bearer, answered with the verdict. Every failure is an undecided verdict, never an allow: no token, the check unreachable, no answer within the timeout, an error status, a redirect, or an answer that is not a verdict. A redirect is never followed, so the question goes to the check's own address only and only that address answers. The timeout covers the check's own wait for its verdict. */
 export function createSentryDataCheck(opts: {
   url: string;
   token: string | undefined;
@@ -61,6 +61,7 @@ export function createSentryDataCheck(opts: {
             authorization: `Bearer ${opts.token}`,
           },
           body: JSON.stringify(query),
+          redirect: "error",
           signal: AbortSignal.timeout(opts.timeoutMs),
         });
       } catch (error) {

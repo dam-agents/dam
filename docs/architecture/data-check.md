@@ -36,6 +36,7 @@ The check fails closed, and refuses the call with a retry.
 That happens on an answer that is undecided, an error status, or an answer that is not a verdict.
 It also happens on no answer within the timeout (Helm `apiServer.sentry.dataCheck.timeoutSeconds`, 6 seconds).
 So does a check that cannot be reached, an Agent that cannot be read, or an install with no token.
+The question goes to the check's own address only: a redirect is not followed and refuses the call.
 
 ## Guarantees
 
