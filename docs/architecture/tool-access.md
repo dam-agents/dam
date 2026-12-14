@@ -96,28 +96,7 @@ The input also names the people the Agent acts for ([call-attribution](call-attr
 
 ### The company security policy
 
-An Operator writes the **company security policy** once, in plain language, on the Operator page, which an install with Sentry shows.
-Each save replaces the text and counts up its version, and the policy needs no Agent or gateway restart.
-Sentry reads each new version through the Sentry API (`GET /internal/sentry/company-policy`) and splits it into **company rules** about who may do what.
-A company rule is data: the policy's sentence, the operations it covers (a tool of an MCP host, and one of its operations or every one) or the Agents it covers, either empty for every one, and the realm roles any one of which a person must hold.
-Sentry writes the rules of one version with `PUT /internal/sentry/company-rules`, with the version, and the write replaces every company rule, so a new version's rules replace the old version's.
-A write for a version the policy no longer holds is refused as stale, so Sentry splits the newer one; until it writes, the earlier version's rules still decide, and the Operator page says so.
-The endpoint takes only rules about who may do what: rules about which data may go where are Sentry's own and never reach the database.
-The Operator page lists the rules under the text, read-only.
-The rules are read-only everywhere: no API of the app writes one, and the only way to change them is the policy's text.
-An Agent's tool access dialog shows the company rules that cover it, read-only, beside the Agent's own rules: those of the whole Agent at the top, the others under their tool or operation, each with a lock, who it leaves the call to and the sentence quoted and that it can't be changed there.
-A company rule is mentioned on a row only where it matters, where the row's own mode (its rule, its Default or its tool's rule, the draft's included) would let a call through: a blocked row shows no company line, and its control keeps its plain name.
-On a tool or an operation a company rule covers and that is not blocked, the owner's own control is captioned "Your rule", and under the company rule an "In effect" line takes the two together, such as "In effect: a developer or tester, and you're asked every time".
-The owner's rule on a covered tool or operation stays the owner's to change: the owner can make it stricter than the company rule, in any direction among the stricter modes, and back, such as Allow, then Ask always, then Ask once, then Allow, and every save is taken.
-The check is against the company rule, not against the rule before: no owner rule loosens a company rule, because a company rule is a condition on the person's realm roles, not a mode, and the strictest verdict wins across sources.
-A company rule changes only with the policy's text.
-
-The company rules decide only Agents with Sentry on, and for them every grant on an MCP host is asked about, an allow-all one included.
-Every person the Agent acts for must hold one of the roles of every company rule that covers the call, and nobody at all holds none.
-A rule of one operation also covers the unknown operation of its tool, which could be that operation.
-A company rule never allows: an allow, an ask or a remembered allow of the tool rules that a covering rule is not met for becomes a deny, and a tool rule's own deny keeps its reason.
-The refusal quotes the policy's sentence and names the person, such as `the company security policy says: "Only testers may close issues." and alice does not hold tester`, or says nobody signed in is behind the call, and says only an Operator changes the policy.
-The rules go to the policy's data with the tool rules, under `company`, with the Agents that have Sentry on under `sentry_agents`; a write of the rules or a change of an Agent's Sentry switch pushes a new data version.
+For an Agent with Sentry on, the rules of the company security policy also decide each call, beside the tool rules ([company-security-policy](company-security-policy.md)).
 
 ## Guarantees
 
@@ -126,13 +105,12 @@ The rules go to the policy's data with the tool rules, under `company`, with the
 - The gateway reads which grants limit a request on every request, uncached; an access it cannot read blocks every tool.
 - A call the policy cannot decide is refused with a retry: sidecar unreachable, no decision, or a decision from data older than the last change.
 - Approve once sends at most one call, only while the Agent still holds the Connection.
-- The Sentry API refuses every request without the install's service token, and no ingress routes to its port.
-- Company rules are written by Sentry alone, through the Sentry API, for the policy version an Operator saved, and nobody edits one in the app.
 
 ## Related
 
 - [connections](connections.md): Connections, grants, their MCP servers.
 - [ask-once](ask-once.md): how an ask once rule remembers, follows and forgets its answer.
+- [company-security-policy](company-security-policy.md): the company rules that decide the calls of an Agent with Sentry on.
 - [tool-operations](tool-operations.md): how the operations of a tool are defined, shipped and per Template.
 - [security-and-credentials](security-and-credentials.md): the egress gate running the tool-access step.
 - [slack-owner-requests](slack-owner-requests.md): how a tool-call approval reaches the owner on Slack.
