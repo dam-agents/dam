@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the company security policy and an Agent's own policy grant and restrict operations of an Agent with Sentry on, through the gate's tool-access step and the chart's policy in a real OPA, as the plan's examples say. A company grant opens for developers and testers what the Agent's Default blocks; a restrict never grants; a company restrict refuses what the Agent's policy grants; the Agent's policy narrows a company grant for that Agent only; and an owner's stricter rule stands over a grant. A grant needs every person behind the call to hold one of its roles, and nobody gets none. A refusal by the Agent's policy quotes it as the agent's policy and says only its owner changes it, and no text names how the decision is made.
+// TEST_OVERVIEW: the company security policy and an Agent's own policy grant and restrict operations of an Agent with Sentry on, through the gate's tool-access step and the chart's policy in a real OPA, as the plan's examples say. A company grant opens for developers and testers what the Agent's Default blocks; a restrict never grants; a company restrict refuses what the Agent's policy grants; the Agent's policy narrows a company grant for that Agent only; and an owner's stricter rule stands over a grant. A grant needs every person behind the call to hold one of its roles, and nobody gets none. A remembered allow, and a grant that covers the call too, never lift a restrict a person does not meet, and a call nobody is behind is refused by every restrict that covers it. A refusal by the Agent's policy quotes it as the agent's policy and says only its owner changes it, and no text names how the decision is made.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Connection, GrantToolAccess } from "api-server-api";
 import {
@@ -110,6 +110,7 @@ function gateOf(
   opa: RunningOpa,
   world: {
     access?: GrantToolAccess;
+    answers?: AnsweredGrant["answers"];
     company: TestCompanyRules;
     people: () => readonly ToolAccessPerson[];
   },
@@ -119,6 +120,7 @@ function gateOf(
       connection: CONNECTION,
       channels: null,
       toolAccess: world.access ?? DEFAULTS,
+      ...(world.answers ? { answers: world.answers } : {}),
     },
   ];
   return createToolAccessGate({
@@ -296,5 +298,43 @@ describe("policies that grant and restrict", () => {
       people: () => [],
     });
     expect((await outcomeOf(gate, "issue_write", LABEL)).kind).toBe("refuse");
+  });
+
+  // TEST_SCENARIO: the owner's Ask once rule on labelling remembers an allow, the company grants labelling to developers and testers, and the Agent's policy restricts it to testers: Alice, a developer, is refused by the Agent's policy; Bob labels.
+  it("refuses a remembered allow under a grant when a restrict is not met", async () => {
+    let people: ToolAccessPerson[] = [ALICE];
+    const gate = gateOf(opa, {
+      access: {
+        read: "allow",
+        write: "allow",
+        overrides: {},
+        operations: { issue_write: { label: "ask_once" } },
+      },
+      answers: [
+        {
+          rule: { tool: "issue_write", operation: "label" },
+          verdict: "allow",
+        },
+      ],
+      company: on([COMPANY_GRANTS_LABEL], [AGENT_RESTRICTS_LABEL]),
+      people: () => people,
+    });
+    expect(await refusalOf(gate, "issue_write", LABEL)).toContain(
+      'because the agent\'s policy says: "Only testers label issues from this agent." and alice does not hold tester',
+    );
+    people = [BOB];
+    expect((await outcomeOf(gate, "issue_write", LABEL)).kind).toBe("pass");
+  });
+
+  // TEST_SCENARIO: the Default allows every other tool, the company grants closing to testers and restricts it to testers, and nobody signed in is behind the call: the restrict refuses it and says nobody is behind the call.
+  it("refuses a call nobody is behind under a grant and a restrict", async () => {
+    const gate = gateOf(opa, {
+      access: { read: "allow", write: "allow", overrides: {} },
+      company: on([COMPANY_GRANTS_TESTERS_CLOSE, COMPANY_RESTRICTS_CLOSE]),
+      people: () => [],
+    });
+    expect(await refusalOf(gate, "issue_write", CLOSE)).toContain(
+      "nobody signed in is behind this call",
+    );
   });
 });
