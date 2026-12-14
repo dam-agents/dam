@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the company security policy and an Agent's own policy grant and restrict operations of an Agent with Sentry on, through the gate's tool-access step and the chart's policy in a real OPA, as the plan's examples say. A company grant opens for developers and testers what the Agent's Default blocks; a restrict never grants; a company restrict refuses what the Agent's policy grants; the Agent's policy narrows a company grant for that Agent only; and an owner's stricter rule stands over a grant. A grant needs every person behind the call to hold one of its roles, and nobody gets none. A remembered allow, and a grant that covers the call too, never lift a restrict a person does not meet, and a call nobody is behind is refused by every restrict that covers it. A refusal by the Agent's policy quotes it as the agent's policy and says only its owner changes it, and no text names how the decision is made.
+// TEST_OVERVIEW: the company security policy and an Agent's own policy grant and restrict operations of an Agent with Sentry on, through the gate's tool-access step and the chart's policy in a real OPA, as the plan's examples say. A company grant opens for developers and testers what the description blocks; a restrict never grants; a company restrict refuses what the Agent's policy grants; the Agent's policy narrows a company grant for that Agent only; and an owner's stricter rule stands over a grant. A grant needs every person behind the call to hold one of its roles, and nobody gets none. A remembered allow, and a grant that covers the call too, never lift a restrict a person does not meet, and a call nobody is behind is refused by every restrict that covers it. A refusal by the Agent's policy quotes it as the agent's policy and says only its owner changes it, and no text names how the decision is made.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Connection, GrantToolAccess } from "api-server-api";
 import {
@@ -57,12 +57,25 @@ const BOB: ToolAccessPerson = { username: "bob", roles: ["tester"] };
 
 const CAROL: ToolAccessPerson = { username: "carol", roles: [] };
 
-/* UNIT_BOUNDARY_DESCRIPTION: qa-signoff's tool access: it reads, and its Default blocks every other tool, so it neither labels nor closes an issue. */
-const DEFAULTS: GrantToolAccess = {
+/* UNIT_BOUNDARY_DESCRIPTION: qa-signoff's tool access from its description: it reads and writes, but never labels nor closes an issue. */
+const DESCRIBED: GrantToolAccess = {
   read: "allow",
-  write: "block",
+  write: "allow",
   overrides: {},
+  operations: { issue_write: { label: "block", close: "block" } },
 };
+const DESCRIBED_ORIGINS: AnsweredGrant["origins"] = [
+  {
+    rule: { tool: "issue_write", operation: "label" },
+    origin: "description",
+    reason: "It never relabels issues.",
+  },
+  {
+    rule: { tool: "issue_write", operation: "close" },
+    origin: "description",
+    reason: "It never closes issues.",
+  },
+];
 
 const op = (operation: string) => [
   { host: HOST, tool: "issue_write", operation },
@@ -111,6 +124,7 @@ function gateOf(
   world: {
     access?: GrantToolAccess;
     answers?: AnsweredGrant["answers"];
+    origins?: AnsweredGrant["origins"];
     company: TestCompanyRules;
     people: () => readonly ToolAccessPerson[];
   },
@@ -119,7 +133,8 @@ function gateOf(
     {
       connection: CONNECTION,
       channels: null,
-      toolAccess: world.access ?? DEFAULTS,
+      toolAccess: world.access ?? DESCRIBED,
+      origins: world.origins ?? (world.access ? [] : DESCRIBED_ORIGINS),
       ...(world.answers ? { answers: world.answers } : {}),
     },
   ];
@@ -213,8 +228,8 @@ describe("policies that grant and restrict", () => {
     sentryAgents: ["agent-1"],
   });
 
-  // TEST_SCENARIO: qa-signoff's Default blocks labelling; the company grants it to developers and testers. Alice and Bob label, together too; Carol, with neither role, is refused by the Default.
-  it("opens for its roles what the Agent's Default blocks", async () => {
+  // TEST_SCENARIO: qa-signoff's description blocks labelling; the company grants it to developers and testers. Alice and Bob label, together too; Carol, with neither role, is refused by the description.
+  it("opens for its roles what the description blocks", async () => {
     let people: ToolAccessPerson[] = [ALICE];
     const gate = gateOf(opa, {
       company: on([COMPANY_GRANTS_LABEL]),
@@ -224,21 +239,21 @@ describe("policies that grant and restrict", () => {
     people = [BOB, ALICE];
     expect((await outcomeOf(gate, "issue_write", LABEL)).kind).toBe("pass");
     people = [CAROL];
-    expect(await refusalOf(gate, "issue_write", LABEL)).not.toContain(
-      "company security policy",
+    expect(await refusalOf(gate, "issue_write", LABEL)).toContain(
+      'this agent\'s description, which says: "It never relabels issues."',
     );
     people = [ALICE];
     expect((await outcomeOf(gate, "issue_write", CLOSE)).kind).toBe("refuse");
   });
 
-  // TEST_SCENARIO: the workbench's Default blocks closing, and the company restricts it to testers: Bob is still refused, by the Default, since a restrict never grants.
+  // TEST_SCENARIO: the workbench's description blocks closing, and the company restricts it to testers: Bob is still refused, by the description, since a restrict never grants.
   it("never grants by a restrict", async () => {
     const gate = gateOf(opa, {
       company: on([COMPANY_RESTRICTS_CLOSE]),
       people: () => [BOB],
     });
     const text = await refusalOf(gate, "issue_write", CLOSE);
-    expect(text).toContain('the tool "issue_write" is blocked for this agent');
+    expect(text).toContain("It never closes issues.");
     expect(text).not.toContain("company security policy");
   });
 
@@ -289,10 +304,13 @@ describe("policies that grant and restrict", () => {
     const text = await refusalOf(gate, "issue_write", CLOSE);
     expect(text).toContain('the close operation of the tool "issue_write"');
     expect(text).not.toContain("company security policy");
+    expect(text).toContain(
+      "a setting the Connection's owner chose for this agent",
+    );
     expect((await outcomeOf(gate, "issue_write", LABEL)).kind).toBe("pass");
   });
 
-  // TEST_SCENARIO: nobody signed in is behind the call, as in a scheduled run: the company grant opens nothing, so labelling stays blocked by the Default.
+  // TEST_SCENARIO: nobody signed in is behind the call, as in a scheduled run: the company grant opens nothing, so labelling stays blocked by the description.
   it("grants nothing to nobody", async () => {
     const gate = gateOf(opa, {
       company: on([COMPANY_GRANTS_LABEL]),

@@ -42,7 +42,7 @@ It quotes the sentence, and says it can't be changed there.
 A company rule is mentioned on a row only where it matters.
 That is judged on the row's own mode: its rule, its Default or its tool's rule, the draft's included.
 A restrict matters where a call could get through, by that mode or by a grant that opens the row.
-A grant matters where it opens the row: that mode does not allow, and it is not the row's own rule nor its tool's (the row follows a Default).
+A grant matters where it opens the row, which that mode does not allow and no person set, also by the tool's rule an operation follows.
 A row no rule matters on shows no lock and no company line, and its control keeps its plain name.
 
 A tool or operation that is not blocked shows only a lock beside its control when a company rule covers it.
@@ -58,7 +58,7 @@ The description's words show only in the source line of a tooltip, never on the 
 Where a grant opens the row, the line names it first, with the people it opens the row to.
 Those are narrowed to the people every restrict leaves the call to.
 Then the line names whom the row's own rule still decides.
-An example is "In effect: a developer or tester, allowed by the company security policy; anyone else, blocked by the default for tools that post or change".
+An example is "In effect: a developer or tester, allowed by the company security policy; anyone else, blocked by this agent's description".
 
 A row with a rule of its own, from the description or set by a person, shows the same small lock when no company rule matters.
 That lock is named "Why this rule", so a screen reader tells it from the company's.
@@ -74,7 +74,7 @@ The owner can make it stricter than the company rule, in any direction among the
 Such a sequence is Allow, then Ask always, then Ask once, then Allow, and every save is taken.
 The check is against the company rule, not against the rule before.
 No owner rule loosens a company rule, because a restrict is a condition on the person's realm roles, not a mode.
-A restrict applies after every other source, and a grant never loosens the own rule of a tool or an operation.
+A restrict applies after every other source, and a grant never loosens a rule a person set.
 A company rule changes only with the policy's text.
 
 How the company rules decide a call, with the agent policy's, is under [policy-decisions](policy-decisions.md).

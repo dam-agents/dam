@@ -27,9 +27,9 @@
 # rows without an answer that the call read, whose answer the gate writes when
 # the call asks, and answer, the remembered answer the verdict follows, when
 # it follows one. A grant's rule also carries set_from, where the row that
-# gave its verdict came from: {origin, reason, by}. A rule that a grant of a
-# policy opened carries granted, {policy, rule, text, roles}, where policy is
-# company or agent; a refusal by a restrict of a policy carries company or
+# gave its verdict came from: {origin, reason, by}. A rule that a grant of
+# a policy opened carries granted, {policy, rule, text, roles}, where policy
+# is company or agent; a refusal by a restrict of a policy carries company or
 # agent_policy, {rule, text, person, roles}, below.
 #
 # people are the people the Agent acts for, [{username, roles}], each a
@@ -433,9 +433,9 @@ tool_decision := {
 #   1. every grant, from either policy, that covers the operation opens it
 #      (allow) when every person the Agent acts for holds one of its roles;
 #      nobody at all (people null or empty) gets no grant;
-#   2. the grant's own rule of the operation, or of its tool, where it is
-#      stricter than allow, still stands: a grant of a policy opens only what
-#      a group's Default or the Connection's tool mode gave;
+#   2. the owner's own rule of the operation, or of its tool, where it is
+#      stricter than allow, still stands: a grant never loosens what a person
+#      set, only what the description or a Default gave;
 #   3. every restrict, from either policy, that covers the call refuses it
 #      when any person holds none of its roles, and nobody at all meets none.
 #
@@ -563,32 +563,33 @@ opening_grants(op) := [g |
 	grant_met(g)
 ]
 
+owner_origin(r) if object.get(r, "origin", "user") in {"user", "migrated"}
+
 operation_own_rows(rows, op) := [r |
 	some r in rows
 	r.tool == input.tool
 	r.operation == op
 ]
 
-# The grant's own rows of a tool or an operation that decide an operation of
-# the call: the
-# operation's own row, where it has one; else, the tool's own row; for a call
-# of no operation, the tool's own row and those of its operations. A group's
-# row (a Default) is not one: a grant opens what a Default gave.
-owner_rows(rows, op) := operation_own_rows(rows, op) if {
+# The rows a person set that decide an operation of the call for its owner:
+# the operation's own row, where it has one and a person set it; else, the
+# tool's own row, where a person set it; for a call of no operation, the
+# tool's own row and those of its operations that a person set.
+owner_rows(rows, op) := [r | some r in operation_own_rows(rows, op); owner_origin(r)] if {
 	op != null
 	op != unknown_operation
 	count(operation_own_rows(rows, op)) > 0
-} else := operation_own_rows(rows, null) if {
+} else := [r | some r in operation_own_rows(rows, null); owner_origin(r)] if {
 	op != null
 } else := [r |
 	some r in rows
 	r.tool == input.tool
+	owner_origin(r)
 ]
 
 # A grant's rule of one operation (or of the whole tool, op null) with the
-# policies' grants applied: a grant that opens it lifts it to allow, unless
-# the grant's own rule of the tool or the operation is stricter, which then
-# decides.
+# policies' grants applied: a grant that opens it lifts it to allow, unless a
+# rule a person set is stricter, which then decides.
 policied(rule, rows, op) := rule if {
 	count(opening_grants(op)) == 0
 } else := rule if {

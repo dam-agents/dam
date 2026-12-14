@@ -41,7 +41,7 @@ interface Props {
   operationsOpen?: boolean;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one tool in the tool access dialog with its Allow, Ask always, Ask once or Block control. Its fifth choice, "Default (<its group's rule>)", is selected while the tool has no rule of its own, and choosing it removes the tool's own rule, so it follows its group's Default. Under the control, a rule a person set shows who changed it and when, and the remembered answer of its own Ask once rule. A rule a person set where the description has a rule of its own has "Reset to the description". Where a policy rule covers the tool and matters there (see `rulesThatMatter`: a restrict changes nothing on a blocked row, and a grant opens only a row that follows a Default), a lock beside the control gives the rules that matter and what is in effect in its tooltip, and the control is named "Your rule for <tool>". A tool with its own rule that the tool list does not name is marked as such. A tool that does several things through its arguments expands into its operations, each with its own control, mark, Reset and remembered answer.
+// UNIT_BOUNDARY_DESCRIPTION: one tool in the tool access dialog with its Allow, Ask always, Ask once or Block control. Its fifth choice, "Default (<its group's rule>)", is selected while the tool has no rule of its own, and choosing it removes the tool's own rule, so it follows its group's Default. Under the control, a rule a person set shows who changed it and when, and the remembered answer of its own Ask once rule. A rule a person set where the description has a rule of its own has "Reset to the description". Where a policy rule covers the tool and matters there (see `rulesThatMatter`: a restrict changes nothing on a blocked row, and a grant never opens a rule a person set), a lock beside the control gives the rules that matter and what is in effect in its tooltip, and the control is named "Your rule for <tool>". A tool with its own rule that the tool list does not name is marked as such. A tool that does several things through its arguments expands into its operations, each with its own control, mark, Reset and remembered answer.
 export function ToolRuleRow({
   name,
   listed,
@@ -66,7 +66,8 @@ export function ToolRuleRow({
   operationCompany = () => [],
   operationsOpen = false,
 }: Props) {
-  const shown = rulesThatMatter(company, rule, exception);
+  const byPerson = exception && source.kind === "setting";
+  const shown = rulesThatMatter(company, rule, byPerson);
   const covered = shown.length > 0;
   return (
     <li
@@ -104,7 +105,7 @@ export function ToolRuleRow({
           <CompanyRuleIcon
             rules={shown}
             rule={rule}
-            ownRule={exception}
+            ownRule={byPerson}
             source={source}
             testId={`tool-rule-${name}-company`}
           />
@@ -131,7 +132,7 @@ export function ToolRuleRow({
           markOf={operationMark}
           answerOf={operationAnswer}
           companyOf={operationCompany}
-          toolOwnRule={exception}
+          toolOwnRule={byPerson}
           sourceOf={operationSource}
           openAtOnce={operationsOpen}
         />

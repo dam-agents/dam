@@ -17,8 +17,8 @@ The policy decides each operation of a call in this order, and the strictest out
    Ask always, Ask once and remembered answers apply as on [tool-access](tool-access.md).
 2. Every grant that covers the operation, from the company policy or the agent policy, opens it as allowed.
    It does so when every person the Agent acts for holds one of its roles.
-3. The Agent's own rule of the operation, or of the tool it follows, still stands when it is stricter than the result.
-   A grant opens only what a group's Default or a tool mode gave.
+3. A rule a person set, of the operation or of the tool it follows, still stands when it is stricter than the result.
+   A grant opens only what the description, a Default or a tool mode gave, never what a person chose.
 4. Every restrict, from either policy, that covers the call refuses it when any person the Agent acts for holds none of its roles.
 
 So a restrict always beats a grant.
@@ -54,7 +54,7 @@ A new data version is pushed on a write of either policy's rules, a deleted Agen
 
 ## Guarantees
 
-- A restrict always beats a grant, and a grant never loosens the Agent's own rule of a tool or an operation.
+- A restrict always beats a grant, and a grant never opens what a person's stricter rule keeps.
 - The company rules and the agent policy rules decide only Agents with Sentry on.
 
 ## Related

@@ -476,6 +476,69 @@ describe("company grants in the Tool access dialog", () => {
     );
   });
 
+  const described = (operation: string, reason: string): GrantToolOrigin => ({
+    rule: { tool: "issue_write", operation },
+    origin: "description",
+    reason,
+    setBy: "sentry",
+    setAt: "2026-12-07T10:00:00.000Z",
+  });
+  const blockedLabel: GrantToolAccess = {
+    ...ACCESS,
+    operations: { issue_write: { label: "block" } },
+  };
+
+  // TEST_SCENARIO: qa-signoff's description blocks labelling, and the company grants it to developers and testers: the row shows the lock, the grant's line names whom it opens to, and the In effect line names the grant that opens it, then everyone else's description block.
+  it("names a grant that opens a row the description blocks", () => {
+    world.rules = { version: 5, agentWide: [], tools: [LABEL_GRANT] };
+    open(blockedLabel, [described("label", "It never relabels issues.")]);
+    const label = "tool-operation-issue_write-label";
+    expect(byTestId(`${label}-company`)).not.toBeNull();
+    expect(byTestId(`${label}-why`)).toBeNull();
+    expect(tooltipOf(`${label}-company`)).toBe(
+      "Company policy · developers or testers may · “Developers and testers may label issues.”Agent description · “It never relabels issues.”In effect: a developer or tester, allowed by the company security policy; anyone else, blocked by this agent's description",
+    );
+    expect(radiogroupNamed("Your rule for issue_write label")).not.toBeNull();
+  });
+
+  // TEST_SCENARIO: the owner blocks labelling themselves: a grant never loosens a person's setting, so it changes nothing and the row shows the owner's own explanation, not the grant.
+  it("leaves out a grant where the owner's setting decides", () => {
+    world.rules = { version: 5, agentWide: [], tools: [LABEL_GRANT] };
+    open(blockedLabel);
+    const label = "tool-operation-issue_write-label";
+    expect(byTestId(`${label}-company`)).toBeNull();
+    expect(tooltipOf(`${label}-why`)).toContain(
+      "In effect: blocked by your setting",
+    );
+  });
+
+  // TEST_SCENARIO: a grant to developers and a restrict to developers or testers on the same row the description asks about: a developer is allowed by the grant, and a tester asked by the description.
+  it("names who a grant opens a row to and who the restricts leave to its rule", () => {
+    world.rules = {
+      version: 5,
+      agentWide: [],
+      tools: [
+        { ...LABEL_GRANT, roles: ["developer"] },
+        {
+          tool: "issue_write",
+          operation: null,
+          text: "Only developers and testers write issues.",
+          kind: "restrict" as const,
+          roles: ["developer", "tester"],
+        },
+      ],
+    };
+    open({ ...ACCESS, operations: { issue_write: { label: "ask" } } }, [
+      described("label", "Asks before it relabels."),
+    ]);
+    expect(
+      byTestId("tool-operation-issue_write-label-company-tooltip")!
+        .lastElementChild!.textContent,
+    ).toBe(
+      "In effect: a developer, allowed by the company security policy; a tester, asked every time by this agent's description",
+    );
+  });
+
   // TEST_SCENARIO: a grant of the whole Agent shows once at the top, saying whom it opens the Agent to.
   it("shows an Agent-wide grant at the top", () => {
     world.rules = {
@@ -583,6 +646,35 @@ describe("agent policy rules in the Tool access dialog", () => {
     open({ read: "allow", write: "block", overrides: {} });
     expect(tooltipOf("tool-operation-issue_write-label-company")).toBe(
       "Agent policy · developers may · “Developers may label issues from this agent.”In effect: a developer, allowed by this agent's policy; anyone else, blocked by the default for tools that post or change",
+    );
+  });
+
+  // TEST_SCENARIO: the description blocks labelling, and the Agent's policy grants it to developers: the In effect line names the Agent's policy as what opens the row, and the description's block for anyone else.
+  it("names an agent policy grant that opens a row the description blocks", () => {
+    world.agentRules = {
+      version: 2,
+      agentWide: [],
+      tools: [
+        {
+          tool: "issue_write",
+          operation: "label",
+          text: "Developers may label issues from this agent.",
+          kind: "grant" as const,
+          roles: ["developer"],
+        },
+      ],
+    };
+    open({ ...ACCESS, operations: { issue_write: { label: "block" } } }, [
+      {
+        rule: { tool: "issue_write", operation: "label" },
+        origin: "description",
+        reason: "It never relabels issues.",
+        setBy: "sentry",
+        setAt: "2026-12-07T10:00:00.000Z",
+      },
+    ]);
+    expect(tooltipOf("tool-operation-issue_write-label-company")).toBe(
+      "Agent policy · developers may · “Developers may label issues from this agent.”Agent description · “It never relabels issues.”In effect: a developer, allowed by this agent's policy; anyone else, blocked by this agent's description",
     );
   });
 

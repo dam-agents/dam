@@ -50,7 +50,7 @@ Those of a tool or an operation show in the lock tooltip of each row they cover 
 There they read "Agent policy · only testers · “<its words>”", or "Agent policy · developers may · “<its words>”" for a grant.
 The lock is named "Set by this agent's policy", or "Set by this agent's policy and the company security policy" where rules of both show.
 Where an agent policy's grant opens a row, the "In effect" line names it.
-An example is "In effect: a developer, allowed by this agent's policy; anyone else, blocked by the default for tools that post or change".
+An example is "In effect: a developer, allowed by this agent's policy; anyone else, blocked by this agent's description".
 
 Every mode of a row a policy decides stays the owner's to choose.
 A grant's outcome is allow, which no mode is looser than.

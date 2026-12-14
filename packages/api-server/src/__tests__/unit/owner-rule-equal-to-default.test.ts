@@ -115,6 +115,11 @@ describe("an owner's rule equal to the Default", () => {
       access: own,
     });
     expect((await grant()).toolAccess).toEqual(own);
+    expect(
+      (await grant()).toolOrigins?.find(
+        (o) => "tool" in o.rule && o.rule.tool === "add_issue_comment",
+      ),
+    ).toMatchObject({ origin: "user" });
     expect(await verdict()).toBe(rule === "block" ? "deny" : "ask");
 
     await h.svc.setGrantToolAccess({

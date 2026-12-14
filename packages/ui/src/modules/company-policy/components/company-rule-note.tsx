@@ -140,7 +140,7 @@ function sourceText(source: RuleSource): string {
     .exhaustive();
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: whether a grant of a policy opens a row: some grant covers it, the row's own mode does not allow, and the mode is not the row's own rule nor the own rule of the tool it follows (a grant opens only what a Default gave). */
+/* UNIT_BOUNDARY_DESCRIPTION: whether a grant of a policy opens a row: some grant covers it, the row's own mode does not allow, and the mode is not a rule a person set, the row's own or that of the tool it follows (`ownRule`): a grant opens what a Default or the description gave. */
 function opens(
   rules: readonly Pick<ShownCompanyRule, "kind">[],
   rule: ToolRule,
@@ -216,7 +216,7 @@ function openedLine(
     : "In effect: blocked";
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a call of a covered row gets, the policy rules that matter and the row's own rule taken together, the strictest winning, and what decides the row's own rule (`source`). Where a grant opens the row, see `openedLine`. Otherwise: "In effect: blocked by this agent's description" (its words go on the source line, see `sourceLine`), "In effect: a developer or tester, allowed by your setting", with no person where no company rule is given, "In effect: asked the first time by your setting", "… asked every time by <email>'s setting", "… asked the first time by the default for tools that post or change", "… by issue_write's rule". Every covering restrict must be met, and rules that need the same roles are named once, so two rules for testers give "a tester". The row's rule never loosens a restrict, so a person the restrict names gets the row's rule and anyone else is refused; `ownRule` says whether the row's mode is its own rule or the own rule of the tool it follows, which a grant never loosens. */
+/* UNIT_BOUNDARY_DESCRIPTION: what a call of a covered row gets, the policy rules that matter and the row's own rule taken together, the strictest winning, and what decides the row's own rule (`source`). Where a grant opens the row, see `openedLine`. Otherwise: "In effect: blocked by this agent's description" (its words go on the source line, see `sourceLine`), "In effect: a developer or tester, allowed by your setting", with no person where no company rule is given, "In effect: asked the first time by your setting", "… asked every time by <email>'s setting", "… asked the first time by the default for tools that post or change", "… by issue_write's rule". Every covering restrict must be met, and rules that need the same roles are named once, so two rules for testers give "a tester". The row's rule never loosens a restrict, so a person the restrict names gets the row's rule and anyone else is refused; `ownRule` says whether the row's mode is a rule a person set, its own or that of the tool it follows, which a grant never loosens. */
 export function inEffectLine(
   rules: readonly Pick<ShownCompanyRule, "roles" | "kind" | "policy">[],
   rule: ToolRule,
@@ -281,7 +281,7 @@ export function CompanyRuleNotes({
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: on a tool or an operation a policy rule covers and matters on, the rules as a small lock only, named "Set by the company security policy", "Set by this agent's policy" or both (see `policyLockLabel`). Its tooltip, on hover and on focus, gives each distinct sentence of the rules once, the Agent's own policy's first ("Agent policy · only testers · “<sentence>”", then "Company policy · developers or testers may · “<sentence>”"), then where the row's own rule comes from (`sourceLine`), then, in bold, what is in effect, the rules and the row's own rule taken together, with what decides that rule (see `inEffectLine`); the description's words show only here, never on the row; `ownRule` says whether the row's mode is its own rule or the own rule of the tool it follows, which a grant never loosens. `testId` is the lock's; the tooltip's text takes `<testId>-tooltip`.
+// UNIT_BOUNDARY_DESCRIPTION: on a tool or an operation a policy rule covers and matters on, the rules as a small lock only, named "Set by the company security policy", "Set by this agent's policy" or both (see `policyLockLabel`). Its tooltip, on hover and on focus, gives each distinct sentence of the rules once, the Agent's own policy's first ("Agent policy · only testers · “<sentence>”", then "Company policy · developers or testers may · “<sentence>”"), then where the row's own rule comes from (`sourceLine`), then, in bold, what is in effect, the rules and the row's own rule taken together, with what decides that rule (see `inEffectLine`); the description's words show only here, never on the row; `ownRule` says whether the row's mode is a rule a person set, its own or that of the tool it follows, which a grant never loosens. `testId` is the lock's; the tooltip's text takes `<testId>-tooltip`.
 export function CompanyRuleIcon({
   rules,
   rule,
