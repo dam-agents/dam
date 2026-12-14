@@ -1175,6 +1175,16 @@ test_policies_decide_only_agents_with_sentry_on if {
 	verdict_of(object.union(off, {"grants": {"agent-1": [{"connection": "c1", "rules": defaulting("allow")}]}}), by(ops_call("w_tool", ["label"]), [alice])) == "allow"
 }
 
+# The gate's answer in the question decides whether the policies apply, over
+# the pushed list, in both directions.
+test_the_questions_sentry_answer_decides_over_the_pushed_list if {
+	d := with_policies(two_agents(defaulting("allow")), [], [agent_restricts_label])
+	unlisted := object.union(object.remove(d, ["sentry_agents"]), {"sentry_agents": {}})
+	verdict_of(unlisted, object.union(by(ops_call("w_tool", ["label"]), [alice]), {"sentry": true})) == "deny"
+	verdict_of(d, object.union(by(ops_call("w_tool", ["label"]), [alice]), {"sentry": false})) == "allow"
+	verdict_of(d, by(ops_call("w_tool", ["label"]), [alice])) == "deny"
+}
+
 test_a_rule_with_no_kind_restricts if {
 	d := decided(with_company(allowing, [close_rule]), as_people(ops_call("w_tool", ["close"]), [alice]))
 	d.verdict == "deny"

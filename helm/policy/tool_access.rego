@@ -420,7 +420,16 @@ tool_decision := {
 # an allow or an ask that a restrict refuses is a deny with the restrict's
 # reason, the company's first.
 
-sentry_on if object.get(object.get(tool_access, "sentry_agents", {}), input.agent, false) == true
+# The gate sends its one answer for the request as input.sentry, and that
+# answer decides; the pushed sentry_agents decides only a question without one.
+sentry_answered if is_boolean(input.sentry)
+
+sentry_on if input.sentry == true
+
+sentry_on if {
+	not sentry_answered
+	object.get(object.get(tool_access, "sentry_agents", {}), input.agent, false) == true
+}
 
 company_rules := object.get(object.get(tool_access, "company", {}), "rules", [])
 

@@ -434,7 +434,7 @@ export function companyDataOf(company: TestCompanyRules) {
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the company rules applied on top of a decision of the tool rules, in TypeScript, as the policy applies them, for restricts of the company only: a test that holds a grant or an agent policy rule is decided by the policy in a real OPA, and this throws. On an Agent with Sentry on, a rule covers a call whose Agent it names (or every Agent) and one of whose operations it names (the whole tool covers a call of no operation and every operation; one operation also covers the unknown operation), and every person the Agent acts for must hold one of its roles, nobody at all meeting none. A tool rule's deny and a stale copy stay as they are; an allow or an ask a covering rule is not met for becomes a deny that names the first rule and person, on the deciding grant. */
+/* UNIT_BOUNDARY_DESCRIPTION: the company rules applied on top of a decision of the tool rules, in TypeScript, as the policy applies them, for restricts of the company only: a test that holds a grant or an agent policy rule is decided by the policy in a real OPA, and this throws. On an Agent with Sentry on (the question's answer, else the listed Agents), a rule covers a call whose Agent it names (or every Agent) and one of whose operations it names (the whole tool covers a call of no operation and every operation; one operation also covers the unknown operation), and every person the Agent acts for must hold one of its roles, nobody at all meeting none. A tool rule's deny and a stale copy stay as they are; an allow or an ask a covering rule is not met for becomes a deny that names the first rule and person, on the deciding grant. */
 export function withCompanyRules(
   decision: ReturnType<typeof previousToolAccessDecision>,
   company: TestCompanyRules,
@@ -453,7 +453,8 @@ export function withCompanyRules(
     );
   if (decision.verdict === "deny" || decision.rules.length === 0)
     return decision;
-  if (!company.sentryAgents.includes(input.agent)) return decision;
+  if (!(input.sentry ?? company.sentryAgents.includes(input.agent)))
+    return decision;
   const ops: (string | null)[] =
     input.operations.length > 0 ? [...input.operations] : [null];
   const people = input.people ?? [];

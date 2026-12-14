@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the hosts a request names, for an Agent with Sentry on, at the tool-access gate with the chart's policy in a real OPA. The TLS server name and the Host header can name two hosts, and the request is checked on each, with that host's grants: each host's grants decide there, and the strictest outcome stands. A call that asks on both hosts is refused, since one approval answers one Connection's ask. A TLS request without a server name is refused with the restart's retry while the Agent holds a grant. With Sentry off the same requests are decided as before Sentry.
+// TEST_OVERVIEW: the hosts a request names, for an Agent with Sentry on, at the tool-access gate with the chart's policy in a real OPA. The TLS server name and the Host header can name two hosts, and the request is checked on each, with that host's grants: each host's grants decide there, and the strictest outcome stands. A call that asks on both hosts is refused, since one approval answers one Connection's ask. A TLS request without a server name is refused with the restart's retry while the Agent holds a grant. With Sentry off the same requests are decided as before Sentry. One answer for the switch decides a request: the gate's read, which the policy takes from the question rather than from its pushed data, and a read that fails refuses the request rather than deciding it as with Sentry off.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Connection, GrantToolAccess } from "api-server-api";
 import {
@@ -21,6 +21,7 @@ import {
   type AnsweredGrant,
   type RunningOpa,
 } from "../helpers/opa.js";
+import { createSentryAgents } from "../../modules/agents/services/sentry-agents.js";
 
 const FIRST = "mcp.first.example";
 const SECOND = "mcp.second.example";
@@ -224,5 +225,109 @@ describe("the hosts a request names, for an Agent with Sentry on", () => {
     expect(await check(grants, true, unnamed)).toBe(
       await check(grants, false, unnamed),
     );
+  });
+});
+
+/* UNIT_BOUNDARY_DESCRIPTION: a company restrict on reads of the first host that nobody behind agent-1 meets (it acts for nobody here). */
+const RESTRICT = {
+  id: "r-1",
+  kind: "restrict" as const,
+  text: "Only auditors read the first workspace.",
+  operations: [{ host: FIRST, tool: READ, operation: null }],
+  roles: ["auditor"],
+  agents: [],
+};
+
+/* UNIT_BOUNDARY_DESCRIPTION: the gate of agent-1 holding `grants`, whose switch answer for the request is `sentry`, while the policy's pushed data lists the Agents of `pushed` as having Sentry on, under RESTRICT. */
+function gateAnswering(
+  grants: readonly AnsweredGrant[],
+  sentry: boolean,
+  pushed: readonly string[],
+) {
+  const opts = sentry ? { everyGrant: true } : {};
+  return createToolAccessGate({
+    connections: {
+      forAgent: async () => ({
+        limiting: (r) => toolAccessFor(grants, templateOf, r, opts),
+        held: () => heldToolAccess(grants, templateOf, opts),
+        granted: (id) => grants.some((grant) => grant.connection.id === id),
+        sentry,
+      }),
+    },
+    decisions: opaDecisionsOf(opa, () => ({
+      ...toolAccessDataOfGrants({ "agent-1": grants }, templateOf),
+      ...companyDataOf({ rules: [RESTRICT], sentryAgents: pushed }),
+    })),
+    people: { of: async () => [] },
+  });
+}
+
+describe("one answer for the Sentry switch in a request", () => {
+  // TEST_SCENARIO: agent-1 is a sub-agent with no switch of its own, and the read of its launcher fails. The gate's read of the switch rejects, so the check rejects and the ext_authz server refuses the request; it is not decided as with Sentry off.
+  it("refuses when the read of the launcher fails, rather than deciding as Sentry off", async () => {
+    const switches = new Map([["agent-1", false]]);
+    const sentryAgents = createSentryAgents({
+      enabled: true,
+      agents: {
+        get: async (id) => {
+          if (id === "launcher") throw new Error("the store did not answer");
+          return switches.has(id)
+            ? { spec: { sentry: switches.get(id) } }
+            : null;
+        },
+        list: async () => [],
+      },
+      parents: {
+        parentsOf: async (ids) =>
+          new Map(ids.includes("agent-1") ? [["agent-1", "launcher"]] : []),
+      },
+    });
+    const grants = [open];
+    const gate = createToolAccessGate({
+      connections: {
+        forAgent: async (agentId) => {
+          const sentry = await sentryAgents.has(agentId);
+          const opts = sentry ? { everyGrant: true } : {};
+          return {
+            limiting: (r) => toolAccessFor(grants, templateOf, r, opts),
+            held: () => heldToolAccess(grants, templateOf, opts),
+            granted: (id) => grants.some((grant) => grant.connection.id === id),
+            sentry,
+          };
+        },
+      },
+      decisions: opaDecisionsOf(opa, () => ({
+        ...toolAccessDataOfGrants({ "agent-1": grants }, templateOf),
+        ...companyDataOf({ rules: [RESTRICT], sentryAgents: ["agent-1"] }),
+      })),
+      people: { of: async () => [] },
+    });
+    await expect(
+      gate.check(readOf({ tlsHost: FIRST, host: FIRST })),
+    ).rejects.toThrow("the store did not answer");
+  });
+
+  // TEST_SCENARIO: the gate read Sentry on for agent-1 while the policy's pushed data does not list it yet. The policy decides by the gate's answer: RESTRICT, which nobody behind the call meets, refuses the read, as with the data listing the Agent.
+  it("decides by the gate's answer when the pushed data does not list the Agent", async () => {
+    const names = { tlsHost: FIRST, host: FIRST };
+    const listed = await gateAnswering([open], true, ["agent-1"]).check(
+      readOf(names),
+    );
+    const unlisted = await gateAnswering([open], true, []).check(readOf(names));
+    expect(listed.kind).toBe("refuse");
+    expect(unlisted).toEqual(listed);
+  });
+
+  // TEST_SCENARIO: the gate read Sentry off for agent-1 while the pushed data still lists it. The policy decides by the gate's answer, as for an Agent with Sentry off: B asks, and RESTRICT does not refuse the read.
+  it("decides by the gate's answer when the pushed data still lists the Agent", async () => {
+    const asks = [grantOf("b", FIRST, access("ask"))];
+    const names = { tlsHost: FIRST, host: FIRST };
+    const listed = await gateAnswering(asks, false, ["agent-1"]).check(
+      readOf(names),
+    );
+    expect(listed).toEqual(
+      await gateAnswering(asks, false, []).check(readOf(names)),
+    );
+    expect(listed.kind).toBe("hold");
   });
 });

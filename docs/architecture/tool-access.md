@@ -84,6 +84,7 @@ Each Connection also carries what the database lacks: its MCP host, its Template
 The policy answers allow, ask or deny, with its reason, the rules behind the verdict, and the data version used.
 The database stays the source of truth and says which grants limit a request; the policy says what each call gets.
 A read of an Agent's Sentry switch that fails, its own or its launcher's, refuses the request; it never counts as off.
+Each check of a request reads that switch once and sends the answer with every question; the policy decides by it, not by its pushed list.
 Its table tests run in OPA (`mise run //helm:check:policy`).
 
 The api-server keeps the sidecar's copy in step: it pushes the full data on start and every 30 seconds.

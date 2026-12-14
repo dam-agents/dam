@@ -65,7 +65,7 @@ export interface ToolAccessPerson {
   readonly roles: readonly string[];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the question the tool-access policy answers for one tool call: the Agent, the Connection whose grant decides it or null for every grant on the host, the host the limit was found on, the tool, and the operations the call does as the Connections that decide it read them from its arguments (`ToolAccessRules.operationsOfCall`; none for a tool that does one thing). The people the Agent acts for, or null when nobody is behind the call (a scheduled run, a channel turn without a signed-in Sender). */
+/* UNIT_BOUNDARY_DESCRIPTION: the question the tool-access policy answers for one tool call: the Agent, the Connection whose grant decides it or null for every grant on the host, the host the limit was found on, the tool, and the operations the call does as the Connections that decide it read them from its arguments (`ToolAccessRules.operationsOfCall`; none for a tool that does one thing). The people the Agent acts for, or null when nobody is behind the call (a scheduled run, a channel turn without a signed-in Sender). `sentry` is the gate's one answer for the request whether the Agent has Sentry on; the policy takes it in place of its pushed list, so the gate and the policy never decide one request by two answers. */
 export interface ToolAccessQuery {
   readonly agent: string;
   /* UNIT_BOUNDARY_DESCRIPTION: set for a Restricted Agent, whom nobody may leave an allowance that is remembered: the policy then follows no remembered allow of an Ask once rule and names no rule to remember, so such a rule asks on every call. Left out for every other Agent. */
@@ -75,6 +75,7 @@ export interface ToolAccessQuery {
   readonly tool: string;
   readonly operations: readonly string[];
   readonly people: readonly ToolAccessPerson[] | null;
+  readonly sentry?: boolean;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: whom an Agent acts for in the Session that made a call, from the ACP relay's record of open turns in this process: the Senders the relay itself stamped, never one a client claims. `sessionToken` is the Session token the call carried, or null for none, which acts for nobody, as does a token that does not verify, one of another Agent, or one whose reference the Agent's runtime does not know. */
@@ -622,6 +623,7 @@ export function createToolAccessGate(deps: {
             tool,
             operations,
             people,
+            sentry: limits.sentry === true,
           }),
         );
         if (decided.rule === "undecided") return decided;

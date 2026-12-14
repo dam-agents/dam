@@ -135,6 +135,7 @@ function gateOf(
             everyGrant: world.company.sentryAgents.includes("agent-1"),
           }),
         granted: (connectionId) => connectionId === "conn-a",
+        sentry: world.company.sentryAgents.includes("agent-1"),
       }),
     },
     decisions: opaDecisionsOf(
