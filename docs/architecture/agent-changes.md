@@ -67,6 +67,8 @@ Each harness's runtime manifest names that variable, so a new harness needs no r
 
 agent-runtime sets `PLATFORM_SESSION_ENV_VARS` on every harness process it starts: the names of all these variables, comma-separated, in the order they are read.
 So a command such as `dam` finds its Session the same way on every harness; `dam session current` prints the id it finds.
+`dam session rename` renames that Session when it names none, and `dam session send` names it as the sender ([sessions](sessions.md#messages-between-sessions)).
+An Agent's own key reads its Sessions without using them, so when the chat socket refuses it, `dam session list` asks the API's own list.
 The Model Router reads the same variables to book a model call that a script or a nested run started.
 The id only says where work lands: an agent can put any value in its own commands, so nothing uses it to decide access.
 A command that carries no id, such as one a Hermes or Copilot subagent runs, links to the only Session running a turn, and to nobody when several are.

@@ -40,8 +40,9 @@ A Connection that acts as a person records **whose account** it uses.
 A secret can also be typed on a **secret-entry page**.
 The client receives a short-lived single-use link, and the page runs as that user.
 The page shows every host the secret goes to.
-An agent can ask for this page through its platform MCP server, as its owner.
-Its request reaches only hosts its template presets, and grants the Connection to that agent.
+An agent asks its owner for this page with `dam connection request-secret`, and gets the link and the request's state, never the secret.
+Whoever may prompt the agent may ask too.
+The request reaches only hosts its template presets, and grants the Connection to that agent.
 An agent never starts an OAuth sign-in.
 
 ### Provider Connections

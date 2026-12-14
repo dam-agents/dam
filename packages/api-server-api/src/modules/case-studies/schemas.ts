@@ -23,6 +23,10 @@ export const caseStudyIdInputSchema = z.object({
   id: z.string().min(1),
 });
 
+export const caseStudyAgentInputSchema = z.object({
+  agentId: z.string().min(1),
+});
+
 export const caseStudyContentSchema = z
   .string()
   .min(1)

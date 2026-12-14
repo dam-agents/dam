@@ -1,6 +1,6 @@
 # CLI
 
-Last verified: 2026-12-09
+Last verified: 2026-12-11
 
 The `dam` CLI is the command-line client of a DAM install.
 Users install it from npm on their own machine and point it at an install, and every Agent's image carries the same client for the install it runs on.
@@ -68,7 +68,8 @@ The commands cover what the web UI does, in groups that each belong to a subsyst
 - Sessions, telemetry and [metrics](metrics.md): an Agent's Sessions, their turns and their spend.
 - Files: upload folders into an Agent's workspace, and get, put and list single files.
 - [Connections](connections.md), [channels](channels.md), [skills](skills.md) and [schedules](schedules.md).
-- Network rules and approvals ([security-and-credentials](security-and-credentials.md)), [spend limits](spend-limits.md) and [artifact](artifact-library.md) sharing.
+- Network rules, approvals and proposals ([security-and-credentials](security-and-credentials.md)), [spend limits](spend-limits.md), and [artifacts](artifact-library.md).
+- [Chat forms](chat-forms.md), [case studies](case-studies.md) and [knowledge-base](knowledge-bases.md) shares.
 - Operator tasks, such as each user's [Budget](budgets.md) and Spend Ceiling.
 - The reports the [assistant](assistant.md) makes about a person's onboarding and security check.
 - The [Satellite](satellites.md) worker, which turns this machine into a tool surface an Agent can call.

@@ -24,6 +24,7 @@ import {
   warmMockAgent,
 } from "./people.js";
 import { customHeader, World } from "./world.js";
+import { publishing } from "./scripted.js";
 
 export type { Surface } from "./drivers/driver.js";
 
@@ -951,26 +952,13 @@ export const test = base.extend<
           ...(answer === undefined
             ? []
             : [[mockReplyEnv, world.unique(answer)] as [string, string]]),
-          [
-            mockToolEnv,
-            publishes === undefined
-              ? calls === undefined
-                ? null
-                : JSON.stringify(calls)
-              : JSON.stringify({
-                  name: "create_artifact",
-                  arguments: {
-                    title: world.unique(publishes),
-                    content: `<h1>${world.unique(publishes)}</h1>`,
-                    file_name: "artifact.html",
-                    icon: "📄",
-                  },
-                }),
-          ],
+          [mockToolEnv, calls === undefined ? null : JSON.stringify(calls)],
         ]);
         wanted.set(
           mockShellEnv,
-          (typeof shell === "function" ? shell(id) : shell) ?? null,
+          publishes === undefined
+            ? ((typeof shell === "function" ? shell(id) : shell) ?? null)
+            : publishing(world.unique(publishes)),
         );
         world.agents.set(name, { owner: persona, name: unique, id });
         await setAndVerifyEnv(world, owner, id, wanted);

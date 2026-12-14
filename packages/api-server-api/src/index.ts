@@ -360,6 +360,7 @@ export type {
   StarterKitScheduleOverride,
   StarterKitView,
   StarterKitsService,
+  KitReportsService,
   FeaturedKitAddress,
   ResolvedStarterKit,
   SeedStamp,
@@ -409,8 +410,9 @@ export type {
   ArtifactUpdateInput,
   ArtifactSharingInput,
   FolderUpdateInput,
+  ArtifactUploadTicket,
+  ArtifactDownloadTicket,
   ArtifactLibraryService,
-  ArtifactTouchService,
   ArtifactCallAgentApiInput,
   ArtifactCallAgentApiResult,
   ArtifactSendPromptResult,
@@ -452,6 +454,10 @@ export {
   artifactDataMessageSchema,
   pageDataReadInputSchema,
   pageDataListInputSchema,
+  pageDataPieceInputSchema,
+  pageDataWriteInputSchema,
+  type PageDataPieceInput,
+  type PageDataWrite,
   type ArtifactDataMessage,
   type PageDataPiece,
   type PageDataReadResult,
@@ -485,8 +491,6 @@ export {
   viewerEmailSchema,
   ARTIFACT_TITLE_MAX_LENGTH,
   INLINE_CONTENT_MAX_BYTES,
-  ARTIFACT_TOUCH_MARKER_VERSION,
-  artifactTouchPayloadSchema,
   VIEWER_ALLOWLIST_MAX,
 } from "./modules/artifact-library/schemas.js";
 export {
@@ -686,6 +690,8 @@ export type {
   CaseStudyEditionSummary,
   CaseStudyEdition,
   CaseStudiesService,
+  CaseStudyAgentService,
+  CaseStudySubmissionReceipt,
 } from "./modules/case-studies/types.js";
 export {
   caseStudyStatusSchema,
@@ -748,6 +754,11 @@ export type {
   SecretRequestTicket,
   SecretRequestView,
   SecretRequestsService,
+  AgentSecretConnection,
+  AgentSecretInput,
+  AgentSecretOptions,
+  AgentSecretRequestsService,
+  AgentSecretTemplate,
   SlackChannelChoice,
   SlackChannelChoices,
 } from "./modules/connections/types.js";
@@ -828,7 +839,24 @@ export {
   SECURITY_CHECK_PROBLEM_MAX_LENGTH,
   securityCheckReportInputSchema,
 } from "./modules/security-checks/schemas.js";
-export type { SessionCategory, SessionView } from "./modules/sessions/types.js";
+export type {
+  AgentSessionsListInput,
+  AgentSessionsService,
+  AgentSessionSummary,
+  SessionCategory,
+  SessionMessageQueued,
+  SessionRenameInput,
+  SessionSendMessageInput,
+  SessionView,
+} from "./modules/sessions/types.js";
+export {
+  AGENT_SESSIONS_LIST_DEFAULT,
+  AGENT_SESSIONS_LIST_MAX,
+  SESSION_MESSAGE_MAX_LENGTH,
+  agentSessionsListInputSchema,
+  sessionRenameInputSchema,
+  sessionSendMessageInputSchema,
+} from "./modules/sessions/schemas.js";
 export type { SessionDirectoryService } from "./modules/session-directory/types.js";
 
 export type {
@@ -918,6 +946,10 @@ export {
 } from "./modules/approvals/tool-call-titles.js";
 export { egressProposalInputSchema } from "./modules/approvals/schemas.js";
 export type { EgressProposalInput } from "./modules/approvals/schemas.js";
+export type {
+  EgressProposalState,
+  EgressProposalsService,
+} from "./modules/approvals/types.js";
 export {
   acpNativeRowId,
   answerableOption,

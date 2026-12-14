@@ -104,7 +104,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
       scope: OWN_SCOPE,
     });
     expect(out).toMatch(
-      /^✓ Set dam \(conn-dam\): helper acts as itself, with a key of its own: 2 of 13 switches are off\n {2}On itself:\n {4}off {2}create-sub-agents/,
+      /^✓ Set dam \(conn-dam\): helper acts as itself, with a key of its own: 2 of 15 switches are off\n {2}On itself:\n {4}off {2}create-sub-agents/,
     );
   });
 
@@ -221,7 +221,7 @@ describe("dam connection scope --agent on the platform's own connection", () => 
       connectionId: "conn-dam",
       scope: after,
     });
-    expect(out).toContain("1 of 13 switches are off");
+    expect(out).toContain("1 of 15 switches are off");
     expect(out).toMatch(
       / {4}off {2}sub-agent-schedules +Manage their schedules\n/,
     );

@@ -66,11 +66,14 @@ import {
 } from "../../../modules/telemetry/index.js";
 import { composeSchedulesForOwner } from "../../../modules/schedules/index.js";
 import {
+  composeKitReportsForOwner,
   composeStarterKitsForOwner,
   createKitSeedDelivery,
 } from "../../../modules/starter-kits/index.js";
 import { composeKbSharesForOwner } from "../../../modules/kb-shares/index.js";
 import { composeCaseStudiesForOwner } from "../../../modules/case-studies/index.js";
+import { carriesInspectorRole } from "../../../modules/usage/infrastructure/actor-role-flags.js";
+import { createAgentImageReader } from "../agent-image.js";
 import {
   composeProfileResolverOn,
   composeProfilesForOwner,
@@ -82,13 +85,18 @@ import {
 } from "../../../modules/chat-forms/index.js";
 import { composeSkillsModule } from "../../../modules/skills/compose.js";
 import { composeFilesModule } from "../../../modules/files/files-service.js";
+import { composeAgentSessions } from "../../../modules/agent-sessions/index.js";
 import {
   damKeyPortOf,
+  composeAgentSecretRequestsForOwner,
   composeConnectionsForOwner,
   composeSecretRequestsForOwner,
 } from "../../../modules/connections/compose.js";
 import { oauthCallbackUrl } from "../../../modules/connections/domain/oauth-callback-url.js";
-import { composeApprovalsService } from "../../../modules/approvals/compose.js";
+import {
+  composeApprovalsService,
+  composeEgressProposalsForOwner,
+} from "../../../modules/approvals/compose.js";
 import { composeAttentionService } from "../../../modules/attention/compose.js";
 import { composeCostReviewsForOwner } from "../../../modules/cost-reviews/index.js";
 import { composeSecurityChecksForOwner } from "../../../modules/assistant-schedules/index.js";
@@ -99,6 +107,7 @@ import {
   composeEgressRulesModule,
   createConnectionRulesSyncAdapter,
   composeBoundaryReach,
+  createEgressRuleMatchAdapter,
   createEgressRuleWriterAdapter,
   createKitRulesSeederAdapter,
 } from "../../../modules/egress-rules/compose.js";
@@ -207,6 +216,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     userDirectory,
     wakeAgent,
     artifactLibraryFor,
+    sessionMessages,
   } = boot;
 
   const defaultLimits = {
@@ -215,8 +225,13 @@ export function createApiContextFactory(boot: ApiServerDeps) {
   };
   const readChatFormPreferences = createChatFormPreferencesReader(db);
   const isRegisteredAgentId = ownsRegisteredAgent(db, subPseudonymizer);
+  const inspectorRole = carriesInspectorRole(db, subPseudonymizer);
 
   const agentResource = composeAgentResources({ db, repo: agentsRepo });
+  const agentSessions = composeAgentSessions({
+    namespace: config.namespace,
+    sessionMessages,
+  });
   const egressRulesRepo = createEgressRulesRepository(db);
   const environmentsRepo = createEnvironmentsRepository(db);
   const approvalsRepo = createApprovalsRepository(db);
@@ -308,6 +323,18 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       connections,
       agentName: async (agentId) =>
         (await agentsRepo.get(agentId, owner))?.name ?? null,
+    });
+    const agentSecretRequests = composeAgentSecretRequestsForOwner({
+      ownerId: owner,
+      db,
+      uiBaseUrl: config.uiBaseUrl,
+      stores: connectionsBoot.secretRequestStores,
+      templates: connectionsBoot.templates,
+    });
+    const egressProposals = composeEgressProposalsForOwner({
+      db,
+      ruleMatcher: createEgressRuleMatchAdapter(db),
+      ownerSub: owner,
     });
     const { budgets, storageGate } = composeBudgetsModule({
       k8s: k8sClient,
@@ -526,6 +553,14 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       featured: featuredKits,
       chatFormPreferences: readChatFormPreferences,
     });
+    const kitReports = composeKitReportsForOwner({
+      owner,
+      agents,
+      checklists: onboardingChecklists,
+      markAgentOnboarded: (agentId, at) =>
+        agentsRepo.patchAnnotation(agentId, ANN_STARTER_KIT_ONBOARDED, at),
+      marks: createKitUpdateMarks(agentsRepo),
+    });
     const isAgentOwnedBy = async (agentId: string, ownerSub: string) =>
       (await agentExists(agentId)) && ownerSub === owner;
     const chatFormPreferences = composeChatFormPreferencesForOwner({
@@ -671,7 +706,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         granted: access.agents,
       });
     };
-    const { caseStudies } = composeCaseStudiesForOwner({
+    const { caseStudies, caseStudyAgent } = composeCaseStudiesForOwner({
       db,
       owner: owner,
       listOwnedAgentIds,
@@ -680,6 +715,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         if (!artifact || artifact.binary || artifact.tooLarge) return null;
         return artifact.content;
       },
+      carriesInspectorRole: inspectorRole,
+      agentImage: createAgentImageReader((id) => boot.agentStateCache.get(id)),
     });
     const metrics = telemetryReader
       ? createMetricsService({
@@ -807,6 +844,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       },
       connections,
       secretRequests,
+      agentSecretRequests,
       skills,
       approvals,
       attention,
@@ -824,15 +862,18 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         },
       },
       egressRules,
+      egressProposals,
       webSearch,
       environments: appsGatedByFeature(
         environmentsFor(owner),
         featureOn("apps"),
       ),
       starterKits,
+      kitReports,
       kbShares,
       artifactLibrary,
       caseStudies,
+      caseStudyAgent,
       profiles,
       features,
       chatFormPreferences,
@@ -842,6 +883,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       sessionPins: sessionPins.forOwner(owner, (agentId) =>
         agentsRepo.isOwnedBy(agentId, owner),
       ),
+      agentSessions,
       files,
       harnessConfig,
       links: config.links,

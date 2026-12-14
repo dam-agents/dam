@@ -434,12 +434,12 @@ describe("an Agent's platform connection", () => {
     const dialog = document.querySelector('[role="dialog"]')!;
     expect(dialog.textContent).toContain("Platform access");
     expect(dialog.textContent).toContain("platform · for Standup writer");
-    expect(dialog.querySelectorAll('[role="switch"]')).toHaveLength(13);
+    expect(dialog.querySelectorAll('[role="switch"]')).toHaveLength(15);
     expect(byTestId("platform-key-group-itself-count")!.textContent).toBe(
-      "5/5",
+      "7/7",
     );
     expect(byTestId("grant-platform-key-summary")!.textContent).toBe(
-      "13 of 13 allowed",
+      "15 of 15 allowed",
     );
     expect(switchOf("sub-agent-schedules").getAttribute("aria-checked")).toBe(
       "true",
@@ -477,16 +477,16 @@ describe("an Agent's platform connection", () => {
     render(panel(true, true, platformOwnScope()));
     expect(
       byTestId(`catalog-connection-account-${DAM.id}`)!.textContent,
-    ).toMatch(/· 2 of 13 permissions switched off$/);
+    ).toMatch(/· 2 of 15 permissions switched off$/);
     act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
     for (const id of ["create-sub-agents", "apps"])
       expect(switchOf(id).getAttribute("aria-checked")).toBe("false");
     expect(byTestId("platform-key-group-itself-count")!.textContent).toBe(
-      "3/5",
+      "5/7",
     );
     expect(byTestId("platform-key-group-subAgents-hint")).not.toBeNull();
     expect(byTestId("grant-platform-key-summary")!.textContent).toBe(
-      "11 of 13 allowed",
+      "13 of 15 allowed",
     );
     expect(switchOf("schedules").getAttribute("aria-checked")).toBe("true");
     for (const s of KEY_SWITCHES.filter((s) => s.side === "subAgents")) {
@@ -500,7 +500,7 @@ describe("an Agent's platform connection", () => {
     render(panel(true, true, only("skills", "apps")));
     expect(
       byTestId(`catalog-connection-account-${DAM.id}`)!.textContent,
-    ).toMatch(/· 2 of 13 permissions switched off$/);
+    ).toMatch(/· 2 of 15 permissions switched off$/);
     act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
     expect(switchOf("sub-agent-files").disabled).toBe(false);
     act(() => switchOf("create-sub-agents").click());

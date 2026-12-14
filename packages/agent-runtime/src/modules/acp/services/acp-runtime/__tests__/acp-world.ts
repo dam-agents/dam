@@ -253,7 +253,6 @@ export function createWorld(
     workingDir: "/workspace",
     idleReapDelayMs: IDLE_REAP_DELAY_MS,
     agentRequests: noopAgentRequests,
-    onArtifactTouch: () => {},
     undeliveredPrompts: createInMemoryUndeliveredStore(),
     activeTurns: createActiveTurnStore(memoryDocumentBackend()),
     backgroundWork: createBackgroundWorkRegistry({

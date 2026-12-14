@@ -51,7 +51,7 @@ A unit is `usd` (paid), `usd_list` (covered by a subscription), `bobcoin` or `fr
 ```
 
 - `agent`, `window`: your name and the dates the review covers, as the owner reads them.
-- `interactive`: the same as `create_artifact`'s `interactive`.
+- `interactive`: the same as `--interactive` on `dam artifact create`.
   With it, the page shows the buttons only to the owner, beside your chat; everywhere else, and without it, the page tells the reader to reply in your chat.
 - `headline`, `headlineAmount`: the answer; the amount is drawn bold.
   With nothing to cut, `"headline": "Nothing to cut this week"`, no `headlineAmount`, no `changes` and no `total`.

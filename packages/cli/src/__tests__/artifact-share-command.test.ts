@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: `dam artifact share` lets a person, or their own agent, manage who can open an artifact from a terminal. Without flags it only reads the artifact and prints its level, link and viewers. `--add` adds viewers and makes the artifact restricted, `--remove` takes viewers off and keeps the level, and `--private` closes the link; each change is one sharing write that names only the emails to add or remove, so the server keeps the rest of the list. An email the server would refuse, or `--private` with `--add`, fails before any call.
+// TEST_OVERVIEW: `dam artifact share` lets a person, or their own agent, manage who can open an artifact from a terminal. `--public` opens the link to anyone, and `--expires-in-hours` sets the deletion date, 0 removing it. Without flags it only reads the artifact and prints its level, link and viewers. `--add` adds viewers and makes the artifact restricted, `--remove` takes viewers off and keeps the level, and `--private` closes the link; each change is one sharing write that names only the emails to add or remove, so the server keeps the rest of the list. An email the server would refuse, or `--private` with `--add`, fails before any call.
 import { TRPCClientError } from "@trpc/client";
 import { describe, expect, it, vi } from "vitest";
 import type { LibraryArtifact } from "api-server-api";
@@ -122,6 +122,32 @@ describe("dam artifact share", () => {
       id: "art-1",
       visibility: "private",
     });
+  });
+
+  // TEST_SCENARIO: the user asks for a link anyone can open, or for the artifact to be deleted on a date; --public opens it, and 0 hours removes the date.
+  it("makes the artifact public, and sets or clears its deletion date", async () => {
+    const setSharing = vi.fn(async () => artifact({ visibility: "public" }));
+    await run({ setSharing }, ["art-1", "--public"]);
+    expect(setSharing).toHaveBeenLastCalledWith({
+      id: "art-1",
+      visibility: "public",
+    });
+    await run({ setSharing }, ["art-1", "--expires-in-hours", "48"]);
+    expect(setSharing).toHaveBeenLastCalledWith({
+      id: "art-1",
+      expiresInHours: 48,
+    });
+    await run({ setSharing }, ["art-1", "--expires-in-hours", "0"]);
+    expect(setSharing).toHaveBeenLastCalledWith({
+      id: "art-1",
+      expiresInHours: null,
+    });
+    await run(
+      { setSharing },
+      ["art-1", "--public", "--add", "ada@example.com"],
+      EXIT_INVALID_INPUT,
+    );
+    expect(setSharing).toHaveBeenCalledTimes(3);
   });
 
   // TEST_SCENARIO: input the server would refuse fails before any call, with the flag named.

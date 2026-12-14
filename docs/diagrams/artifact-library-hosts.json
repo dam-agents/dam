@@ -25,8 +25,8 @@
       "row": 0,
       "kind": "workspace",
       "title": "Agent",
-      "text": "Publishes with its tools",
-      "code": "packages/api-server/src/modules/artifact-library/mcp-tools.ts#export function registerArtifactLibraryTools("
+      "text": "Publishes with the CLI",
+      "code": "packages/cli/src/modules/artifact/compose.ts#export function composeArtifactModule("
     },
     "owner": {
       "col": 0,
@@ -99,8 +99,8 @@
     {
       "from": "agent",
       "to": "library",
-      "label": "MCP tools",
-      "code": "packages/api-server/src/modules/artifact-library/mcp-tools.ts#export function registerArtifactLibraryTools("
+      "label": "dam CLI",
+      "code": "packages/api-server-api/src/modules/artifact-library/router.ts#export const artifactLibraryRouter"
     },
     {
       "from": "owner",

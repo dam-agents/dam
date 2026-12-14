@@ -162,6 +162,13 @@
       "when": 1797005559557,
       "tag": "0022_grants_drop_unused_machine_switches",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797010815527,
+      "tag": "0023_key_switches_for_session_messages_and_owner_requests",
+      "breakpoints": true
     }
   ]
 }
