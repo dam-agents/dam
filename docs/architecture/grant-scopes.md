@@ -63,7 +63,10 @@ Clearing the scope, revoking the grant, or deleting the Agent or the Connection 
 ### The switches of the Agent's key
 
 The grant lists what the owner grants that key, as one list of switches, the way an OAuth grant lists its scopes.
-A switch turns on one permission of the `agent` or `parentAgent` role, in plain words: five on the Agent itself and eight on its sub-agents.
+A switch turns on one permission of the `agent` or `parentAgent` role, in plain words: seven on the Agent itself and eight on its sub-agents.
+The skills switch also turns on publishing a skill.
+The sub-agent sessions switch also turns on renaming and messaging their Sessions and asking the owner for their secrets and network rules.
+Whoever may prompt a sub-agent could already have it do those.
 Every permission of the two roles that changes something has a switch; reading has none and is always on.
 The owner changes the list in the Agent's Connections in the web app, or with `dam connection scope <connection> --agent <agent> --switch-off <switch>`.
 In the web app the sub-agent switches are greyed out while "Create and delete sub-agents" is off.
@@ -76,6 +79,8 @@ The grants that existed before the switches list every one but those two, and ke
 "Create and delete sub-agents" stays on a grant whose Agent has a sub-agent other than an App, and "Manage its Apps" on one whose Agent has an App.
 So no Agent lost a sub-agent or an App it used, and its owner can turn the switch off as usual.
 A switch added to the platform later is in no grant until its owner ticks it.
+Two came later with what a platform tool gave every Agent: renaming and messaging its own Sessions, and asking its owner for a secret or a network rule.
+The grants and keys that existed then were given them, so no Agent lost what its tools did.
 The key stores the permissions of the listed switches, under the same id and token, so a change leaves the gateway as it is.
 On each call it holds those and every read of its two roles, and nothing else.
 The service refuses a list that names anything but a switch.

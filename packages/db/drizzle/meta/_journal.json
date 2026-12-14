@@ -166,15 +166,22 @@
     {
       "idx": 23,
       "version": "7",
-      "when": 1797007852458,
-      "tag": "0023_ui_events",
+      "when": 1797010815527,
+      "tag": "0023_key_switches_for_session_messages_and_owner_requests",
       "breakpoints": true
     },
     {
       "idx": 24,
       "version": "7",
-      "when": 1797007853573,
-      "tag": "0024_ui_events_views",
+      "when": 1797261331610,
+      "tag": "0024_ui_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797261332935,
+      "tag": "0025_ui_events_views",
       "breakpoints": true
     }
   ]

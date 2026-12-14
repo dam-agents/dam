@@ -28,21 +28,13 @@ function replica() {
     }),
     namespace: "platform",
     artifactLibraryFor: () => ({}),
-    carriesInspectorRole: async () => false,
     readsChannelHistory: async () => false,
-    chatFormPreferences: async () => null,
-    caseStudySubmissions: {},
-    caseStudyInspection: {},
-    agentImage: async () => null,
     satelliteOps: { granted: async () => [] },
     satelliteMounts: {
       filesFor: async () => [],
       isPresent: async () => false,
     },
     satelliteWaitDeadlineMs: 240_000,
-    sessionMessages: {},
-    agentSecretRequestsFor: () => ({}),
-    egressProposalsFor: () => ({}),
   } as unknown as MountMcpDeps);
   return app;
 }
@@ -100,5 +92,29 @@ describe("per-agent MCP endpoint — stateless across replicas", () => {
 
     expect(names).toContain("reply");
     expect(names.filter((n) => /_environments?$/.test(n))).toEqual([]);
+  });
+
+  // TEST_SCENARIO: an agent lists, renames and messages its sessions with `dam session`, so the endpoint registers none of the session tools it once had.
+  it("lists no session tool", async () => {
+    const { json } = await rpc(replica(), "tools/list");
+    const names = (json.result.tools as { name: string }[]).map((t) => t.name);
+
+    expect(names).toContain("reply");
+    expect(
+      names.filter((n) =>
+        ["list_sessions", "send_session_message", "rename_session"].includes(n),
+      ),
+    ).toEqual([]);
+  });
+
+  // TEST_SCENARIO: an agent asks its owner for a secret with `dam connection request-secret` and proposes a network rule with `dam network propose`, so the endpoint registers neither tool it once had.
+  it("lists no tool that asks the owner", async () => {
+    const { json } = await rpc(replica(), "tools/list");
+    const names = (json.result.tools as { name: string }[]).map((t) => t.name);
+
+    expect(names).toContain("reply");
+    expect(
+      names.filter((n) => ["connection_secret", "egress_proposal"].includes(n)),
+    ).toEqual([]);
   });
 });

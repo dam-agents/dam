@@ -5,6 +5,7 @@ import type {
   approvalListOptionsSchema,
   approvalStatusSchema,
   approvalTypeSchema,
+  EgressProposalInput,
 } from "./schemas.js";
 import type { FlaggedQuery } from "./sensitive-data.js";
 
@@ -69,6 +70,23 @@ export interface SpendLimitPayload {
   day: string;
   amountMicros: number;
   extensions: number;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: where a proposed network rule stands: waiting for the owner, allowed, declined or expired, or never filed because a rule already lets it through. */
+export type EgressProposalState =
+  | {
+      id: string;
+      status: "pending" | "allowed" | "declined" | "expired";
+    }
+  | { status: "already-allowed" };
+
+/* UNIT_BOUNDARY_DESCRIPTION: the network rules proposed for one Agent to its owner, who alone writes a rule by allowing one. */
+export interface EgressProposalsService {
+  propose(
+    agentId: string,
+    input: EgressProposalInput,
+  ): Promise<EgressProposalState>;
+  status(agentId: string, id: string): Promise<EgressProposalState>;
 }
 
 export interface EgressProposalPayload {

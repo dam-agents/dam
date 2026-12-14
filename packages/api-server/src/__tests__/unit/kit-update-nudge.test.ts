@@ -100,7 +100,7 @@ describe("kit update nudge", () => {
     expect(h.sent).toHaveLength(1);
     expect(h.sent[0]?.agentId).toBe("agent-1");
     expect(h.sent[0]?.notice).toBe(true);
-    expect(h.sent[0]?.text).toContain("report_kit_updated");
+    expect(h.sent[0]?.text).toContain(`dam kit report-update ${NEW}`);
     expect(h.sent[0]?.text).toContain(NEW);
   });
 

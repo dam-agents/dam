@@ -33,7 +33,7 @@ When `dam` is missing or refuses you, say you cannot read your measured spend, a
   Errors and tool decisions show here; count them with `jq` rather than reading the file.
 - `dam spend status "$PLATFORM_AGENT_ID"`: your spend limits today and what is left.
 - `dam schedule list "$PLATFORM_AGENT_ID" --json`: your schedules with their model, cadence, precheck, last result and decline count.
-- `list_sessions`, on the `platform-outbound` MCP server: your sessions.
+- `dam session list "$PLATFORM_AGENT_ID" --json`: your sessions, with their title, type and whether a turn runs in each.
 
 On disk: the session index `~/.platform/session-metadata.json` and each harness's own transcripts; how to read them is in `references/transcripts.md` (relative to this file).
 
@@ -86,8 +86,8 @@ An artifact built from the template in `references/` (relative to this file); ne
 
 1. Write `report.json` as `references/report.md` describes.
 2. Run `python3 <this skill's directory>/references/fill-report.py report.json report.html`.
-3. Publish it without sending the page through your context: `create_artifact_upload_url` with `file_name: "report.html"`, `curl -X PUT --data-binary @report.html '<url>'`, then `create_artifact` with the title "<your name> cost review", the `upload_ref` and `type: "html"`.
-   Pass `interactive: true`, and set `"interactive": true` in `report.json`.
+3. Publish it without sending the page through your context: `dam artifact create report.html --title "<your name> cost review" --type html --interactive --json`.
+   Pass `--interactive`, and set `"interactive": true` in `report.json`.
    The template already has the buttons; you do not need the platform-artifacts skill.
 4. If publishing fails, say so in one line and write the report's content in the chat after the reply instead: each change with its evidence, where the money went per unit, and what you could not see.
 

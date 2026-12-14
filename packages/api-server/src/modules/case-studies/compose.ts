@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Db } from "db";
-import type { CaseStudiesService } from "api-server-api";
+import type { CaseStudiesService, CaseStudyAgentService } from "api-server-api";
 import type { ApiVariables } from "../../core/http-context.js";
 import { createCaseStudiesRepository } from "./infrastructure/case-studies-repository.js";
 import { createCaseStudiesService } from "./services/case-studies-service.js";
@@ -8,15 +8,12 @@ import { createCaseStudyInspection } from "./services/inspection-service.js";
 import { createCaseStudyRetentionSweeper } from "./services/retention-sweeper.js";
 import { createCaseStudySubmissions } from "./services/submissions-service.js";
 import { createCaseStudiesRoutes } from "./routes.js";
-import type { CaseStudyInspectionService } from "./services/inspection-service.js";
-import type { CaseStudySubmissionsService } from "./services/submissions-service.js";
+import { createCaseStudyAgent } from "./services/agent-service.js";
 import type { CaseStudyRetentionSweeper } from "./services/retention-sweeper.js";
 
 type AppEnv = { Variables: ApiVariables };
 
 export interface CaseStudiesModule {
-  submissions: CaseStudySubmissionsService;
-  inspection: CaseStudyInspectionService;
   sweeper: CaseStudyRetentionSweeper;
   mount(app: Hono<AppEnv>): void;
 }
@@ -28,10 +25,6 @@ export function composeCaseStudiesModule(deps: {
   graceDays: number;
 }): CaseStudiesModule {
   const repo = createCaseStudiesRepository(deps.db);
-  const submissions = createCaseStudySubmissions({
-    repo,
-    now: () => new Date(),
-  });
   const inspection = createCaseStudyInspection({ repo });
   const sweeper = createCaseStudyRetentionSweeper({
     repo,
@@ -44,8 +37,6 @@ export function composeCaseStudiesModule(deps: {
     : new Hono();
 
   return {
-    submissions,
-    inspection,
     sweeper,
     mount(app) {
       app.route("/", routes);
@@ -58,13 +49,23 @@ export function composeCaseStudiesForOwner(deps: {
   owner: string;
   listOwnedAgentIds: () => Promise<string[]>;
   readArtifactText: (artifactId: string) => Promise<string | null>;
-}): { caseStudies: CaseStudiesService } {
+  carriesInspectorRole: (sub: string) => Promise<boolean>;
+  agentImage: (agentId: string) => Promise<string | null>;
+}): { caseStudies: CaseStudiesService; caseStudyAgent: CaseStudyAgentService } {
   const repo = createCaseStudiesRepository(deps.db);
   return {
     caseStudies: createCaseStudiesService({
       repo,
       owner: deps.owner,
       listOwnedAgentIds: deps.listOwnedAgentIds,
+      readArtifactText: deps.readArtifactText,
+    }),
+    caseStudyAgent: createCaseStudyAgent({
+      owner: deps.owner,
+      submissions: createCaseStudySubmissions({ repo, now: () => new Date() }),
+      inspection: createCaseStudyInspection({ repo }),
+      carriesInspectorRole: deps.carriesInspectorRole,
+      agentImage: deps.agentImage,
       readArtifactText: deps.readArtifactText,
     }),
   };

@@ -5,7 +5,7 @@ import { ROLES } from "./roles.js";
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The switches an owner turns on an Agent's grant
  * of the platform's Connection, each with the plain words a person reads and
- * the permissions it turns on: five on the Agent itself and eight on its
+ * the permissions it turns on: seven on the Agent itself and eight on its
  * sub-agents. A switch names only what its role there includes, so no switch
  * gives a key more than the `agent` and `parentAgent` roles. Every permission
  * of those roles that changes something has a switch; reading is always on
@@ -65,11 +65,32 @@ export const KEY_SWITCHES: readonly KeySwitch[] = [
     permissions: ["apps:manage"],
   },
   {
+    id: "session-messages",
+    side: "itself",
+    label: "Rename and message its own sessions",
+    description:
+      "Rename its sessions and send a message from one of them into another",
+    permissions: ["sessionMessages:manage"],
+  },
+  {
+    id: "owner-requests",
+    side: "itself",
+    label: "Ask its owner for a secret or a network rule",
+    description:
+      "Ask you to type a secret on a platform page, never seen by it, or to allow a network rule",
+    permissions: ["ownerRequests:manage"],
+  },
+  {
     id: "sub-agent-sessions",
     side: "subAgents",
     label: "Talk to them and run work in them",
-    description: "Send them prompts and run work in their sessions",
-    permissions: ["sessions:manage"],
+    description:
+      "Send them prompts, run work in their sessions, and ask you for their secrets and network rules",
+    permissions: [
+      "sessions:manage",
+      "sessionMessages:manage",
+      "ownerRequests:manage",
+    ],
   },
   {
     id: "sub-agent-files",

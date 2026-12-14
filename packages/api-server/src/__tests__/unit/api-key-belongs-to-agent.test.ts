@@ -268,7 +268,11 @@ describe("issuing a key that belongs to an Agent", () => {
       hash: "hash-1",
       holdsRoles: true,
       scopes: ["schedules:manage"],
-      subAgentScopes: ["sessions:manage"],
+      subAgentScopes: [
+        "sessions:manage",
+        "sessionMessages:manage",
+        "ownerRequests:manage",
+      ],
     });
     expect(agentKeyScopesOf(rows[0]!).itself).not.toContain("skills:manage");
     expect(agentKeyScopesOf(rows[0]!).itself).toContain("skills:read");

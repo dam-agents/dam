@@ -1,15 +1,9 @@
 // TEST_OVERVIEW: An artifact carries the icon its Agent picked, one emoji. The
-// TEST_OVERVIEW: library keeps it across versions, the agent's tools take it,
+// TEST_OVERVIEW: library keeps it across versions, the agent's commands take it,
 // TEST_OVERVIEW: and the framed document carries it as its favicon. The share
 // TEST_OVERVIEW: page's tab icon is tested with the share viewer app.
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import {
-  createMcpSession,
-  type McpSessionDeps,
-} from "../../apps/harness-api-server/mcp-endpoint.js";
 import { artifactIconSvg, isArtifactIcon } from "api-server-api";
 import type {
   ArtifactLibraryRepository,
@@ -214,60 +208,5 @@ describe("the library keeps an artifact's icon", () => {
     const rows = [row()];
     const updated = await serviceOver(rows).update("a1", { icon: "🧾" });
     expect(updated.icon).toBe("🧾");
-  });
-});
-
-async function mcpClient() {
-  const artifactLibrary = {
-    create: vi.fn(async (input: { title: string; icon?: string }) => ({
-      ...row({ title: input.title, icon: input.icon ?? null }),
-      createdAt: "2026-11-12T00:00:00.000Z",
-      updatedAt: "2026-11-12T00:00:00.000Z",
-      expiresAt: null,
-      shareUrl: null,
-      viewers: [],
-    })),
-  };
-  const session = createMcpSession("agent-1", {
-    channelManager: {},
-    namespace: "platform",
-    maxArtifactBytes: 10 * 1024 * 1024,
-    artifactLibrary,
-  } as unknown as McpSessionDeps);
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await session.server.connect(serverTransport);
-  const client = new Client({ name: "test", version: "1.0.0" });
-  await client.connect(clientTransport);
-  return { client, artifactLibrary };
-}
-
-describe("the agent's publish tools ask for an icon", () => {
-  // TEST_SCENARIO: The user never asks for an icon; the tool tells the agent to always set one, as it sets the title, and to pick one that tells the artifact from its neighbours.
-  it("tell the agent to always pick an icon, without making it required", async () => {
-    const { client } = await mcpClient();
-    const { tools } = await client.listTools();
-    const create = tools.find((t) => t.name === "create_artifact")!;
-    expect(create.inputSchema.required).not.toContain("icon");
-    expect(create.description).toContain("Always set `icon`");
-    expect(create.description).toContain("tells this artifact apart");
-    const update = tools.find((t) => t.name === "update_artifact")!;
-    expect(update.inputSchema.required).not.toContain("icon");
-    expect(update.description).toContain("`icon` is null");
-  });
-
-  it("passes the icon to the library and returns it", async () => {
-    const { client, artifactLibrary } = await mcpClient();
-    const result = await client.callTool({
-      name: "create_artifact",
-      arguments: { title: "Checklist", icon: "✅", content: "# x" },
-    });
-    expect(result.isError).toBeFalsy();
-    expect(artifactLibrary.create).toHaveBeenCalledWith(
-      expect.objectContaining({ icon: "✅" }),
-      { author: "agent", agentId: "agent-1" },
-    );
-    const text = (result.content as { text: string }[])[0]!.text;
-    expect(JSON.parse(text)).toMatchObject({ icon: "✅" });
   });
 });

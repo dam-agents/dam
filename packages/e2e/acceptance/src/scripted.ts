@@ -19,3 +19,9 @@ export const idOf = (
   scripted: string,
   self: string,
 ) => (named === scripted ? self : world.agent(named).id);
+
+const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+
+/** UNIT_BOUNDARY_DESCRIPTION: what the mock runs on every turn to publish an HTML artifact of this title with the platform's CLI, as an agent does: it writes the page to a file and publishes the file as the agent itself. */
+export const publishing = (title: string) =>
+  `printf '%s' ${quoted(`<h1>${title}</h1>`)} > /tmp/artifact.html && ${onThePlatform(`artifact create /tmp/artifact.html --title ${quoted(title)} --icon 📄 --json`)}`;

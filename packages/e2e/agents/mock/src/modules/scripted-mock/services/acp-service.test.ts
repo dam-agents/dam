@@ -145,10 +145,10 @@ describe("scripted platform tool call", () => {
   it("calls the tool, then reports it completed before the answer", async () => {
     const calls: { name: string; args: Record<string, unknown> }[] = [];
     const harness = mockHarness(
-      { name: "create_artifact", arguments: { title: "Weekly report" } },
+      { name: "post", arguments: { text: "Weekly report" } },
       async (name, args) => {
         calls.push({ name, args });
-        return { text: "created artifact a1", result: { ok: true } };
+        return { text: "posted message m1", result: { ok: true } };
       },
     );
     await harness.request(1, "session/new");
@@ -164,11 +164,9 @@ describe("scripted platform tool call", () => {
     ];
     await harness.request(2, "session/prompt", {
       sessionId,
-      prompt: [{ type: "text", text: "publish the report" }],
+      prompt: [{ type: "text", text: "post the report" }],
     });
-    expect(calls).toEqual([
-      { name: "create_artifact", args: { title: "Weekly report" } },
-    ]);
+    expect(calls).toEqual([{ name: "post", args: { text: "Weekly report" } }]);
     const updates = harness.sent
       .filter((f) => "method" in f && f.method === "session/update")
       .map(
@@ -182,18 +180,15 @@ describe("scripted platform tool call", () => {
     ]);
     expect(updates[1]).toMatchObject({
       status: "completed",
-      content: [{ content: { text: "created artifact a1" } }],
+      content: [{ content: { text: "posted message m1" } }],
     });
   });
 
   // TEST_SCENARIO: a tool call the server refuses is reported as a failed tool_call_update with the server's message, and the turn still ends with its scripted answer, so an example fails on what the tool did not make rather than on a hung turn.
   it("reports a refused call as failed and still answers", async () => {
-    const harness = mockHarness(
-      { name: "create_artifact", arguments: {} },
-      async () => {
-        throw new Error("title is required");
-      },
-    );
+    const harness = mockHarness({ name: "post", arguments: {} }, async () => {
+      throw new Error("text is required");
+    });
     await harness.request(1, "session/new");
     const sessionId = (harness.sent[0] as { result: { sessionId: string } })
       .result.sessionId;
@@ -210,7 +205,7 @@ describe("scripted platform tool call", () => {
       .find((u) => u.sessionUpdate === "tool_call_update");
     expect(failed).toMatchObject({
       status: "failed",
-      content: [{ content: { text: "title is required" } }],
+      content: [{ content: { text: "text is required" } }],
     });
     expect(harness.sent.at(-1)).toMatchObject({
       id: 2,

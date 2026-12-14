@@ -345,6 +345,29 @@ export const secretRequestIdInputSchema = z.object({
   requestId: z.string().min(1).max(128),
 });
 
+const agentIdInput = { agentId: z.string().min(1) };
+
+export const agentSecretOptionsInputSchema = z.object(agentIdInput);
+
+/* UNIT_BOUNDARY_DESCRIPTION: what an Agent's owner is asked to type on the secret page for that Agent: a new secret for one of the Agent's own Connections, or a new Connection made from a template, with the template's inputs that are no secret. The secret itself is never an input. */
+export const agentSecretRequestInputSchema = z.union([
+  z.object({ ...agentIdInput, connectionId: z.string().min(1).max(128) }),
+  z.object({
+    ...agentIdInput,
+    templateId: z.string().min(1).max(128),
+    name: z.string().min(1).max(128),
+    inputs: z
+      .record(z.string().min(1).max(64), z.string().max(4096))
+      .optional(),
+  }),
+]);
+export type AgentSecretRequestInput = z.infer<
+  typeof agentSecretRequestInputSchema
+>;
+
+export const agentSecretRequestStatusInputSchema =
+  secretRequestIdInputSchema.extend(agentIdInput);
+
 export const secretRequestSubmitInputSchema = secretRequestIdInputSchema.extend(
   {
     fields: z.record(z.string().max(64), z.string().min(1).max(65_536)),

@@ -1,17 +1,15 @@
 import { TRPCError } from "@trpc/server";
-import type { CaseStudyEdition, CaseStudySubmitInput } from "api-server-api";
+import type {
+  CaseStudyEdition,
+  CaseStudySubmissionReceipt,
+  CaseStudySubmitInput,
+} from "api-server-api";
 import {
   editionWeekStartOf,
   resolveDraft,
   toEdition,
 } from "../domain/editions.js";
 import type { CaseStudiesRepository } from "../infrastructure/case-studies-repository.js";
-
-export interface CaseStudySubmissionReceipt {
-  id: string;
-  editionWeekStart: string;
-  status: "pending";
-}
 
 export interface CaseStudySubmissionsService {
   submit(
