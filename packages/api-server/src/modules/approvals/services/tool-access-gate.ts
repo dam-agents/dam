@@ -15,6 +15,7 @@ import {
   unheldConnectionRefusal,
   unnamedToolCall,
   unreadableRequestRefusal,
+  unreadOperationRulesRefusal,
   type ToolAccessRefusal,
 } from "../domain/tool-access-refusal.js";
 import type { AgentIdentityResolver } from "./ext-authz-gate.js";
@@ -25,9 +26,13 @@ export interface ToolAccessConnection {
   readonly templateId: string;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the channel limit's own check of one tool call, made before the tool-access policy is asked: refused by a channel-limited grant, named by `connection`; else the own tool rule of a channel-limited grant the policy cannot see on the host, for a read of one of its channels, with its rank, or null. */
+/* UNIT_BOUNDARY_DESCRIPTION: the channel limit's own check of one tool call, made before the tool-access policy is asked: refused by a channel-limited grant, named by `connection`, `by` its channel limit or by rules for single operations of the tool that the policy cannot apply to it on this host; else the own tool rule of a channel-limited grant the policy cannot see on the host, for a read of one of its channels, with its rank, or null. */
 export type ToolAccessChannelStep =
-  | { readonly refused: true; readonly connection: ToolAccessConnection }
+  | {
+      readonly refused: true;
+      readonly by: "channel" | "operation rules";
+      readonly connection: ToolAccessConnection;
+    }
   | {
       readonly refused: false;
       readonly unseen: {
@@ -205,7 +210,7 @@ const CHANNEL_LIMIT_METHODS: ReadonlySet<string> = new Set([
   "tools/call",
 ]);
 
-// UNIT_BOUNDARY_DESCRIPTION: the tool access step of the ext_authz gate, which holds an Agent to the tool access of its grant of an MCP Connection. The tool-access policy in the OPA sidecar decides each tool of the Agent's own grants: allow passes, ask holds the call as a tool-call approval, and deny refuses it at once as a blocked tool. A tool the policy cannot decide (the sidecar unreachable, an answer that is not a decision, a decision from data older than the last change, or one that names no Connection the database shows limiting the request) refuses the whole body with a retry, so the step fails closed. The database still says which grants limit a request; the policy says what each tool call gets. A grant its owner limited to some Slack channels limits more: only a tool call whose channel argument is one of those channel ids gets the grant's rule, every other tool call is refused under the channel limit, before the policy is asked, and so is any JSON-RPC method other than `initialize`, `ping`, `tools/list`, `tools/call` and a notification, while a client's own answer to the server passes. For a request that a grant limits, it reads the whole body the gateway sent. A body with a `tools/call` of a blocked tool is refused, also in a batch. A body of one `tools/call` of a tool that asks is answered with a hold, which the gate files as a tool-call approval; a batch that holds such a call is refused, since one approval answers one call. A call that names no tool is refused, since its rule cannot be told. A body whose tool calls are all allowed passes, also in a batch, and names the Connections whose grants gave those rules, so the gate checks them again before it releases the request. A refusal is an error the agent can read, and it answers every request of a batch, since no part of a refused body is sent. The limit is looked up for the TLS server name as well as for the Host header, so a forged Host does not skip it. A request that the gateway's address step names a Connection for, one this Agent holds no grant of, is refused rather than sent: the gateway may still carry that Connection's credential until it reloads, and spending it is what no grant rules. The grant is the Agent's own, which is the one its gateway mounts the credential from. A gateway that has not yet restarted onto the body check sends no server name, so the Host header alone could hide the Connection's MCP host: while the Agent holds a limiting grant, a TLS request that can carry a body and comes without a server name is refused with the restart's retry. A POST with no body in the check is refused too, even when its headers declare none, because an HTTP/2 request can carry a body without a length header; so is a body read in part or one that is not strict JSON, since a call could hide in it. Every other request passes on to the gate's other checks.
+// UNIT_BOUNDARY_DESCRIPTION: the tool access step of the ext_authz gate, which holds an Agent to the tool access of its grant of an MCP Connection. The tool-access policy in the OPA sidecar decides each tool of the Agent's own grants: allow passes, ask holds the call as a tool-call approval, and deny refuses it at once as a blocked tool. A tool the policy cannot decide (the sidecar unreachable, an answer that is not a decision, a decision from data older than the last change, or one that names no Connection the database shows limiting the request) refuses the whole body with a retry, so the step fails closed. The database still says which grants limit a request; the policy says what each tool call gets. A grant its owner limited to some Slack channels limits more: only a tool call whose channel argument is one of those channel ids gets the grant's rule, every other tool call is refused under the channel limit, before the policy is asked, and so is any JSON-RPC method other than `initialize`, `ping`, `tools/list`, `tools/call` and a notification, while a client's own answer to the server passes. A read of a picked channel on a channel-limited grant the policy cannot see on the host is refused too when the grant has rules for single operations of the tool, since only the policy reads those rules. For a request that a grant limits, it reads the whole body the gateway sent. A body with a `tools/call` of a blocked tool is refused, also in a batch. A body of one `tools/call` of a tool that asks is answered with a hold, which the gate files as a tool-call approval; a batch that holds such a call is refused, since one approval answers one call. A call that names no tool is refused, since its rule cannot be told. A body whose tool calls are all allowed passes, also in a batch, and names the Connections whose grants gave those rules, so the gate checks them again before it releases the request. A refusal is an error the agent can read, and it answers every request of a batch, since no part of a refused body is sent. The limit is looked up for the TLS server name as well as for the Host header, so a forged Host does not skip it. A request that the gateway's address step names a Connection for, one this Agent holds no grant of, is refused rather than sent: the gateway may still carry that Connection's credential until it reloads, and spending it is what no grant rules. The grant is the Agent's own, which is the one its gateway mounts the credential from. A gateway that has not yet restarted onto the body check sends no server name, so the Host header alone could hide the Connection's MCP host: while the Agent holds a limiting grant, a TLS request that can carry a body and comes without a server name is refused with the restart's retry. A POST with no body in the check is refused too, even when its headers declare none, because an HTTP/2 request can carry a body without a length header; so is a body read in part or one that is not strict JSON, since a call could hide in it. Every other request passes on to the gate's other checks.
 export function createToolAccessGate(deps: {
   connections: ToolAccessConnections;
   decisions: ToolAccessDecisions;
@@ -394,9 +399,13 @@ export function createToolAccessGate(deps: {
       ...call,
       step: limit.channelStep(call.name, call.arguments),
     }));
-    const limited = stepped.flatMap((call) =>
-      call.step.refused ? [{ ...call, connection: call.step.connection }] : [],
-    );
+    const refusedBy = (by: "channel" | "operation rules") =>
+      stepped.flatMap((call) =>
+        call.step.refused && call.step.by === by
+          ? [{ ...call, connection: call.step.connection }]
+          : [],
+      );
+    const limited = refusedBy("channel");
     const [firstLimited] = limited;
     if (firstLimited) {
       const refused = limited.map((call) => call.name);
@@ -410,6 +419,27 @@ export function createToolAccessGate(deps: {
         ),
         {
           basis: "channel-limit",
+          tools: refused
+            .slice(0, MAX_LOGGED_TOOLS)
+            .map((name) => name.slice(0, MAX_LOGGED_NAME)),
+        },
+      );
+    }
+
+    const unread = refusedBy("operation rules");
+    const [firstUnread] = unread;
+    if (firstUnread) {
+      const refused = unread.map((call) => call.name);
+      return refuse(
+        input,
+        firstUnread.connection,
+        "tool-access-unread-operation-rules",
+        unreadOperationRulesRefusal(
+          { ...firstUnread.connection, host: found.host },
+          { refused, ids, batch: request.batch },
+        ),
+        {
+          basis: "operation-rules",
           tools: refused
             .slice(0, MAX_LOGGED_TOOLS)
             .map((name) => name.slice(0, MAX_LOGGED_NAME)),

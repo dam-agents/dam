@@ -90,7 +90,8 @@ The tool access screen expands such a tool into its operations, each with a tool
 
 The gateway reads the request body on the Connection's MCP host to find the tool calls ([security-and-credentials](security-and-credentials.md#the-egress-gate)).
 A request naming one Connection gets that grant's rules; any other gets, per tool, the strictest rule among the Agent's grants on the host.
-A grant limited to some Slack channels is checked first, in the api-server, before the policy is asked ([connections](connections.md#channel-limit)). The policy's data holds a Connection only on its own MCP server's host. A limited grant the channel limit places on another host keeps its own tool rule there, read from its rows in the api-server.
+A grant limited to some Slack channels is checked first, before the policy is asked ([connections](connections.md#channel-limit)). The policy's data holds a Connection only on its own MCP server's host.
+Where the channel limit places a limited grant on another host, the api-server applies the grant's own tool rule and refuses a tool it has operation rules for.
 A blocked tool is refused with an error the agent reads.
 When a rule of one operation decided the call, the texts name that operation ("the close operation of the tool "issue_write""), the strictest when the call does several.
 Those texts are the error, the approval card in the app and in Slack, and the refusal of a held call.
