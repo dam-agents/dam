@@ -159,14 +159,16 @@ describe("the access every procedure declares", () => {
     expect(changingReads.map(([path]) => path)).toEqual([]);
   });
 
-  // TEST_SCENARIO: the declaration of every procedure is the one the record lists; any change to what a procedure needs is a changed line of that file.
+  // TEST_SCENARIO: the declaration of every procedure is the one the record lists; any change to what a procedure needs, or to the permission some of its inputs need instead, is a changed line of that file.
   it("declares for each procedure what the record lists", () => {
     const found = Object.fromEntries(
       [...procedures]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([path, { type, access }]) => [
           path,
-          `${type} ${access?.permission} on ${access?.on}`,
+          `${type} ${access?.permission} on ${access?.on}${
+            access?.opens === undefined ? "" : `, or ${access.opens} by input`
+          }`,
         ]),
     );
     if (process.env.RECORD_ACCESS_DECISIONS === "1")

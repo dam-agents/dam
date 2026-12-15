@@ -60,6 +60,8 @@ export function createEgressProposals(deps: {
   ruleMatcher: EgressRuleMatcher;
   agentId: string;
   ownerSub: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the Agent is a Restricted Agent. Nobody can allow a rule for one, so its proposal is refused with the reason and its owner is never shown a rule that can only be declined. */
+  isRestricted?: (agentId: string) => Promise<boolean>;
   now?: () => number;
 }): EgressProposals {
   const now = deps.now ?? (() => Date.now());
@@ -80,6 +82,12 @@ export function createEgressProposals(deps: {
   return {
     async propose(input) {
       if (await alreadyAllowed(input)) return { status: "already-allowed" };
+      if (await deps.isRestricted?.(deps.agentId))
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "this agent is restricted, so nobody can allow a network rule for it and a proposal cannot help. A request to a host outside its organization waits for your owner, who approves that one request by reading it",
+        });
       const id = proposalId(deps.agentId, input);
       const existing = await deps.repo.getPending(id);
       if (existing?.status === "pending") return stateOf(existing);

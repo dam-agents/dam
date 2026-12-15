@@ -909,6 +909,7 @@ export type {
   ApprovalStatus,
   ApprovalVerdict,
   ApprovalPayload,
+  EgressRequestContent,
   OwnerRoute,
   RefusedIn,
   SpendLimitPayload,

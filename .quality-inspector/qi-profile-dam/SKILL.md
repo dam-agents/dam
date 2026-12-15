@@ -81,7 +81,11 @@ Builds published before these accounts were added have only `qa-owner`; there an
 - **Restricted agent**: the internal feature `restricted-agents`, off by default, labelled *Restricted agents* on the Internal features page.
   On, the **+** of the Agents section offers a third choice, *Restricted agent*, and a starter kit's page shows a *Security* section with a *Restricted agent* checkbox, disabled for a kit that needs full web access.
   Either path opens *Create a restricted agent?* first; *Create restricted agent* makes the agent, and it then shows a *Restricted* badge beside its name in the chat and in its settings, and a lock in the left nav, for everyone who can open it and whatever their own switch says.
-  It is a mock: nothing is enforced yet, and no setting turns the mark on or off after the create.
+  No setting turns the mark on or off after the create.
+  Its Network settings list the hosts inside the organization under *Hosts inside your organization, always trusted*, offer no preset and only *Deny* rules, and its web search control reads *Always on for a restricted agent.*
+  A request to an inside host passes without asking; one to any other host waits as a network approval that shows the request's headers and body, with *Allow once* and, in the card's menu, *Deny* only.
+  Such an approval is on Home and, with *Network approvals in the chat* on, above the message box, never on a Slack card; a body of 64 KiB or more is refused at once with status 413 and nothing waits.
+  The inside hosts are an install setting (`apiServer.insideHosts`), empty by default, so on an install that sets none every host is outside.
 - **Sealed artifacts**: the internal feature `sealed-artifacts`, off by default, labelled *Sealed artifacts* on the Internal features page.
   On, every artifact of that account, old versions included, loads nothing from other sites except scripts, styles and fonts from three library hosts, for the owner in the app and for anyone on its share link; the owner's switch decides, never the viewer's.
   An outside image or frame shows as an empty space, and a request, a form post or a jump to another address goes nowhere.
@@ -170,8 +174,11 @@ Builds published before these accounts were added have only `qa-owner`; there an
     An agent reaches it through a **GitHub** connection, made either way a user makes one:
     **Authorize with GitHub** (OAuth, its button *Continue to GitHub*), or a personal access token (Settings → Connections → GitHub → *Connect with a personal access token*, its button *Connect*), whose value is `E2E_SANDBOX_GITHUB_TOKEN` and which may read the repository, write its issues and pull requests, and push and delete branches.
     DAM checks a token when it is saved and shows the test user's login as the connection's account.
-    With OAuth the install's GitHub OAuth App is the sandbox's, so the form needs no client ID; the browser leaves DAM for GitHub's sign-in.
-    Right after the step that sends it there, call `githubSignIn({ screen, browser })` from `suite/lib/sandbox.ts`: it signs in as the test user (password and a fresh authenticator code), gives the App's consent when GitHub asks, and returns once the browser is back on DAM.
+    With OAuth the install's GitHub OAuth App is the sandbox's, so the form needs no client ID; DAM opens GitHub's sign-in in a window of its own, which a test cannot drive.
+    So never tap *Continue to GitHub* yourself: hand that step to `githubSignIn({ screen, browser, start: () => screen.getByRole('button', /^continue to github$/i).first().tap() })` from `suite/lib/sandbox.ts`.
+    It runs the step in a page that opens no window, so DAM signs in in the test's own page, as it does for a browser that blocks pop-ups.
+    It then signs in as the test user (password and a fresh authenticator code), passes GitHub's one-time 2FA checkup when GitHub asks for it (a second code), gives the App's consent when GitHub asks, and returns once the browser is back on DAM.
+    Called without `start` after DAM has opened its window, it stops with that reason; a walk that stops there was written before this rule, and needs `start`.
     Never drive GitHub's pages yourself, never type a GitHub value in a test, and never open another GitHub page: only the sign-in's own pages are reachable.
     Back on DAM, on an agent's own page, DAM asks at once what that agent reaches through the sign-in: the dialog *What <agent> reaches on GitHub*, whose button *Add to agent* stays off until a choice is made.
     Choose **Full access**: an OAuth App's sign-in cannot be narrowed to repositories, and the test user reaches only the sandbox organization.
@@ -180,7 +187,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
     No connection is made from a sign-in any more: the card has no *New connection*, and on Settings → Connections its header says *Used by 1 agent* once an agent holds it.
     An install that had connections made from a sign-in, by an earlier release, lists them under the sign-in's card until DAM turns each into a grant of the sign-in, within the hour; they have no *Edit repositories & permissions* and no *Narrow access*, and can only be removed.
     The connection then shows the test user's login (`sandbox.githubLogin()`) as its account; `sandbox.githubUser()` says whether this instance has the test user.
-    A **second test user** (`github2`), a member of the same organization who may write the same repository, signs in through the same App: `githubSignIn({ screen, browser, who: 'second' })`, its login `sandbox.githubLogin('second')`, its token `E2E_SANDBOX_GITHUB2_TOKEN`, `sandbox.githubUser('second')` whether this instance has it.
+    A **second test user** (`github2`), a member of the same organization who may write the same repository, signs in through the same App: `githubSignIn({ screen, browser, who: 'second', start })`, its login `sandbox.githubLogin('second')`, its token `E2E_SANDBOX_GITHUB2_TOKEN`, `sandbox.githubUser('second')` whether this instance has it.
     GitHub stays signed in, so each test user signs in from a session of its own: the second from another DAM account's session (say `outsider`) than the first, never after the first in the same one.
     Check what the agent did on GitHub through what DAM and Slack show — its reply, its chat.
     The one exception is a pull request: `sandboxPull(id)` finds the newest one of the sandbox repository whose title holds the run's id (its link, title, state and branch), so an AC that the pull request "appears on GitHub" checks that it is `open`.

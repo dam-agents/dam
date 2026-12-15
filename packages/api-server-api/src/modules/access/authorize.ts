@@ -19,10 +19,15 @@ import { ROLES, type Role } from "./roles.js";
  * - `noRole`: the principal holds no role there, which a caller reads as if
  *   the resource did not exist;
  * - `roleLacks`: no role it holds there includes the permission;
- * - `scopeLacks`: a role includes it, but the key's scopes do not name it.
+ * - `scopeLacks`: a role includes it, but the key's scopes do not name it;
+ * - `restricted`: the resource is a Restricted Agent and the permission is
+ *   one that opens, which no role holds there, its owner included.
+ *
+ * The constraint only takes away, and it is read after the roles, so a
+ * caller with no right there is still told so first.
  */
 export type DenialReason =
-  "signedInOnly" | "noRole" | "roleLacks" | "scopeLacks";
+  "signedInOnly" | "noRole" | "roleLacks" | "scopeLacks" | "restricted";
 
 export interface Denial {
   principal: Principal;
@@ -50,6 +55,12 @@ export function authorize(
   if (held.length === 0) return deny("noRole");
   const including = held.filter((role) => grants(ROLES[role], permission));
   if (including.length === 0) return deny("roleLacks");
+  if (
+    PERMISSIONS[permission].opens &&
+    resource.kind === "agent" &&
+    resource.restricted
+  )
+    return deny("restricted");
   const role = including.find((r) => scopesName(credential, r, permission));
   return role === undefined ? deny("scopeLacks") : { allowed: true, role };
 }

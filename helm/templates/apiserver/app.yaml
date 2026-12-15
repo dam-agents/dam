@@ -635,6 +635,12 @@ spec:
             {{- end }}
             - name: TRUSTED_HOSTS_PATH
               value: /etc/platform/trusted-hosts
+            - name: INSIDE_HOSTS_PATH
+              value: /etc/platform/inside-hosts
+            - name: GATEWAY_INTERMEDIATE_CERT_PATH
+              value: /etc/platform/gateway-intermediate/tls.crt
+            - name: GATEWAY_INTERMEDIATE_KEY_PATH
+              value: /etc/platform/gateway-intermediate/tls.key
             # agent templates are mounted from a ConfigMap and loaded
             # once at boot — not read dynamically via the K8s API.
             - name: AGENT_TEMPLATES_PATH
@@ -708,6 +714,13 @@ spec:
             - name: trusted-hosts
               mountPath: /etc/platform/trusted-hosts
               subPath: trusted-hosts
+              readOnly: true
+            - name: trusted-hosts
+              mountPath: /etc/platform/inside-hosts
+              subPath: inside-hosts
+              readOnly: true
+            - name: gateway-intermediate
+              mountPath: /etc/platform/gateway-intermediate
               readOnly: true
             # Whole-ConfigMap mount (no subPath): each `<id>.yaml` data key
             # surfaces as a file the api-server loads at boot.
@@ -803,6 +816,19 @@ spec:
             items:
               - key: trusted-hosts
                 path: trusted-hosts
+              - key: inside-hosts
+                path: inside-hosts
+        # Optional: the api-server starts before cert-manager has issued it,
+        # and signs no gateway certificate until the files are there.
+        - name: gateway-intermediate
+          secret:
+            secretName: {{ include "platform.fullname" . }}-gateway-intermediate
+            optional: true
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
         - name: harness-templates
           configMap:
             name: {{ include "platform.fullname" . }}-harness-templates

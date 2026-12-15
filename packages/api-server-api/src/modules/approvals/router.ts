@@ -39,13 +39,13 @@ export const approvalsRouter = t.router({
   }).mutation(({ ctx, input }) => ctx.approvals.approveOnce(input.id)),
 
   approvePermanent: onAgent({
-    permission: "approvals:manage",
+    permission: "egressAllowances:manage",
     input: approvalApprovePermanentInputSchema,
     agent: (input) => approvalsTarget([input.id]),
   }).mutation(({ ctx, input }) => ctx.approvals.approvePermanent(input.id)),
 
   approveHost: onAgent({
-    permission: "approvals:manage",
+    permission: "egressAllowances:manage",
     input: approvalApproveHostInputSchema,
     agent: (input) => approvalsTarget([input.id]),
   }).mutation(({ ctx, input }) => ctx.approvals.approveHost(input.id)),
