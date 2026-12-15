@@ -2117,6 +2117,7 @@ export async function bootstrap() {
       agentState: pageAgentState,
       sessionHeld: (agentId, sessionId) =>
         sessionDirectory.has(agentId, sessionId),
+      sealed: sealedArtifactsOnFor,
     }).artifactLibrary;
 
   const linkChannelArtifacts: LinkOutboundArtifacts = ({

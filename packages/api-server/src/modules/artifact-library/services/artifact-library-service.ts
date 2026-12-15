@@ -71,7 +71,7 @@ import type {
 } from "../infrastructure/artifact-library-repository.js";
 import type { AgentApiClient } from "../infrastructure/agent-api-client.js";
 import type { ArtifactPromptChoices } from "../infrastructure/artifact-prompt-profile.js";
-import { renderTextKindInner } from "../viewer/renderer.js";
+import { renderSealedShell, renderTextKindInner } from "../viewer/renderer.js";
 import type { PageAgentState } from "../domain/page-data.js";
 import { pieceContentType } from "../domain/page-data.js";
 import {
@@ -139,6 +139,8 @@ export interface ArtifactLibraryDeps {
   scanPage: (html: string) => PageScriptFacts;
   agentState?: (agentId: string) => Promise<PageAgentState>;
   promptChoices?: ArtifactPromptChoices;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner's artifacts are shown as sealed pages, read for the artifact's owner and never for the caller. */
+  sealed: (ownerSub: string) => Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent's runtime reported holding this Session in its session directory; a version is tied only to a Session its own Agent holds, never to one a caller merely names. */
   sessionHeld?: (agentId: string, sessionId: string) => Promise<boolean>;
   validateChoice?: (
@@ -314,6 +316,10 @@ export function createArtifactLibraryService(
   function choiceStore(): ArtifactPromptChoices {
     if (!deps.promptChoices) throw pickedOnlyInApp();
     return deps.promptChoices;
+  }
+
+  async function shownAs(row: ArtifactRow, html: string): Promise<string> {
+    return (await deps.sealed(row.owner)) ? renderSealedShell(html) : html;
   }
 
   async function findArtifact(id: string): Promise<ArtifactRow | null> {
@@ -679,26 +685,32 @@ export function createArtifactLibraryService(
         const snapshot = await pageSnapshot(row);
         const blob = snapshot ? await artifacts.get(snapshot.storageRef) : null;
         if (!blob) return null;
-        return renderTextKindInner("html", blob.content.toString("utf8"), {
-          title: row.title,
-          icon: row.icon,
-          fileName: row.fileName,
-          bridge: "snapshot",
-        });
+        return shownAs(
+          row,
+          renderTextKindInner("html", blob.content.toString("utf8"), {
+            title: row.title,
+            icon: row.icon,
+            fileName: row.fileName,
+            bridge: "snapshot",
+          }),
+        );
       }
       const ref = await refFor(row, version);
       if (!ref || ref.sizeBytes > PREVIEW_MAX_BYTES) return null;
       const blob = await artifacts.get(ref.storageRef);
       if (!blob) return null;
-      return renderTextKindInner(
-        row.kind as Exclude<ArtifactKind, "binary">,
-        blob.content.toString("utf8"),
-        {
-          title: row.title,
-          icon: row.icon,
-          fileName: ref.fileName,
-          ...(row.interactive ? { bridge: "owner" as const } : {}),
-        },
+      return shownAs(
+        row,
+        renderTextKindInner(
+          row.kind as Exclude<ArtifactKind, "binary">,
+          blob.content.toString("utf8"),
+          {
+            title: row.title,
+            icon: row.icon,
+            fileName: ref.fileName,
+            ...(row.interactive ? { bridge: "owner" as const } : {}),
+          },
+        ),
       );
     },
 
@@ -757,12 +769,15 @@ export function createArtifactLibraryService(
       if (row.sizeBytes > PREVIEW_MAX_BYTES) return null;
       const blob = await artifacts.get(row.storageRef);
       if (!blob) return null;
-      return renderTextKindInner("html", blob.content.toString("utf8"), {
-        title: row.title,
-        icon: row.icon,
-        fileName: row.fileName,
-        bridge: "snapshot-check",
-      });
+      return shownAs(
+        row,
+        renderTextKindInner("html", blob.content.toString("utf8"), {
+          title: row.title,
+          icon: row.icon,
+          fileName: row.fileName,
+          bridge: "snapshot-check",
+        }),
+      );
     },
 
     async listVersions(id) {

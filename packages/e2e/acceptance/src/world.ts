@@ -45,6 +45,12 @@ interface SessionRecord {
   id: string;
 }
 
+interface ArtifactRecord {
+  owner: Persona;
+  title: string;
+  id: string;
+}
+
 interface AgentRecord {
   owner: Persona;
   name: string;
@@ -59,8 +65,9 @@ export class World {
   readonly agents = new Map<string, AgentRecord>();
   readonly connections = new Map<string, ConnectionRecord>();
   readonly sessions = new Map<string, SessionRecord>();
+  readonly artifacts = new Map<string, ArtifactRecord>();
   readonly made: {
-    kind: "agent" | "connection" | "session";
+    kind: "agent" | "connection" | "session" | "artifact";
     owner: Persona;
     id: string;
     agentId?: string;
@@ -119,6 +126,13 @@ export class World {
       agentId: this.agent(agent).id,
     });
     this.note({ step: "session opened", ...record });
+  }
+
+  artifact(title: string): ArtifactRecord {
+    const record = this.artifacts.get(title);
+    if (record === undefined)
+      throw new Error(`no Given step made an artifact "${title}"`);
+    return record;
   }
 
   nameOf(name: string): string {

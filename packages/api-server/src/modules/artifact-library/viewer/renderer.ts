@@ -14,6 +14,7 @@ import {
 } from "api-server-api";
 import type { ArtifactApiCaller } from "agent-runtime-api";
 import { extensionOf } from "../domain/artifact-kind.js";
+import { sealPolicy } from "../domain/page-seal.js";
 import {
   ARTIFACT_BRIDGE_SHIM,
   ARTIFACT_SNAPSHOT_BRIDGE_SHIM,
@@ -539,6 +540,35 @@ export function renderTextKindInner(
   if (kind === "markdown")
     return renderMarkdownInner(source, opts.title, opts.icon);
   return renderCodeInner(source, opts.fileName, opts.title, opts.icon);
+}
+
+export const SEALED_FRAME_SANDBOX =
+  "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox";
+
+export const SEALED_SHELL_RELAY_BODY = `
+(() => {
+  const held = document.querySelector("template");
+  const frame = document.importNode(held.content.firstElementChild, true);
+  frame.name = window.name;
+  held.replaceWith(frame);
+  window.addEventListener("message", (event) => {
+    const page = frame.contentWindow;
+    if (!page) return;
+    if (event.source === page) window.parent.postMessage(event.data, "*");
+    else if (event.source === window.parent) page.postMessage(event.data, "*");
+  });
+})();
+`;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the shell of a sealed page in the app. The app shows an artifact as a `srcdoc` frame, which has no response to carry a policy header, so the shell carries the seal policy as its first tag and holds the artifact in an inner `srcdoc` frame that inherits it. The policy on the shell, outside the artifact, is what stops the artifact from sending itself to another address. The inner frame is held in a template until the shell's script gives it the shell's own frame name, which carries the page's kept browser storage. The script then passes every message between the app and the artifact, so the app keeps talking to one frame. */
+export function renderSealedShell(inner: string): string {
+  return `<!doctype html>
+<meta http-equiv="Content-Security-Policy" content="${escapeHtml(sealPolicy({ self: false }))}">
+<style>:root { color-scheme: light dark; } html, body { margin: 0; height: 100%; overflow: hidden; } iframe { display: block; width: 100%; height: 100%; border: 0; }</style>
+<body>
+<template><iframe sandbox="${SEALED_FRAME_SANDBOX}" srcdoc="${escapeHtml(inner)}"></iframe></template>
+<script>${SEALED_SHELL_RELAY_BODY}</script>
+`;
 }
 
 export function renderImageInner(rawUrl: string, title: string): string {

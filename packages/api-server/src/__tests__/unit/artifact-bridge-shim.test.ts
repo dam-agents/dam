@@ -7,6 +7,7 @@ import {
   ARTIFACT_REQUEST_TYPE,
   ARTIFACT_RESPONSE_TYPE,
   ARTIFACT_DATA_TYPE,
+  ARTIFACT_STORAGE_NAME_PREFIX,
 } from "api-server-api";
 
 import {
@@ -15,7 +16,14 @@ import {
   SNAPSHOT_BRIDGE_REFUSAL,
 } from "../../modules/artifact-library/viewer/bridge-shim.js";
 import { ARTIFACT_SIZE_REPORTER } from "../../modules/artifact-library/viewer/print-size.js";
-import { renderHtmlInner } from "../../modules/artifact-library/viewer/renderer.js";
+import {
+  renderHtmlInner,
+  renderSealedShell,
+  SEALED_FRAME_SANDBOX,
+  SEALED_SHELL_RELAY_BODY,
+} from "../../modules/artifact-library/viewer/renderer.js";
+import { sealPolicy } from "../../modules/artifact-library/domain/page-seal.js";
+import { escapeHtml } from "../../core/escape-html.js";
 
 interface PageApi {
   sendPrompt(prompt: unknown, options?: unknown): void;
@@ -411,5 +419,104 @@ describe("artifact preview rendering", () => {
     expect(renderHtmlInner("<button>Refresh</button>", "owner")).toContain(
       "window.platform = (() => {",
     );
+  });
+});
+
+function unescapeAttribute(value: string): string {
+  return value
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
+function shellSrcdoc(shell: string): { value: string; rest: string } {
+  const match = /srcdoc="([^"]*)"/.exec(shell);
+  if (!match) throw new Error("the shell holds no srcdoc frame");
+  return {
+    value: unescapeAttribute(match[1]!),
+    rest: shell.replace(match[0], ""),
+  };
+}
+
+function shell(name = "") {
+  const appPost = vi.fn();
+  const pagePost = vi.fn();
+  const pageWindow = { postMessage: pagePost };
+  const frame = { name: "", contentWindow: pageWindow };
+  const listeners: ((event: { source: unknown; data: unknown }) => void)[] = [];
+  const held = { content: { firstElementChild: {} }, replaceWith: vi.fn() };
+  const window = {
+    name,
+    parent: { postMessage: appPost },
+    addEventListener: (_type: string, listener: (typeof listeners)[number]) =>
+      listeners.push(listener),
+  };
+  const document = {
+    querySelector: () => held,
+    importNode: () => frame,
+  };
+  runInNewContext(SEALED_SHELL_RELAY_BODY, { window, document });
+  const deliver = (source: unknown, data: unknown) => {
+    for (const listener of listeners) listener({ source, data });
+  };
+  return { window, frame, held, pageWindow, appPost, pagePost, deliver };
+}
+
+describe("the shell of a sealed page in the app", () => {
+  // TEST_SCENARIO: the policy must hold before any byte of the artifact is read, so the policy tag is the first thing after the doctype, ahead of the artifact's frame.
+  it("starts with the seal policy right after the doctype", () => {
+    const policyTag = `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(sealPolicy({ self: false }))}">`;
+    expect(
+      renderSealedShell("<p>Report</p>").startsWith(
+        `<!doctype html>\n${policyTag}\n`,
+      ),
+    ).toBe(true);
+  });
+
+  // TEST_SCENARIO: the artifact is the page's whole source, so a quote, an ampersand, a closing frame tag or a script before the head must stay inside the inner frame's srcdoc and never reach the shell's own markup, where it would run outside the frame.
+  it("holds the artifact's source in the inner frame unchanged", () => {
+    const inner = renderHtmlInner(
+      '<script>parent.leak = "a & b"</script></iframe><script>alert(1)</script><head><title>"Q" & A</title></head><p>x</p>',
+      "owner",
+    );
+    const { value, rest } = shellSrcdoc(renderSealedShell(inner));
+    expect(value).toBe(inner);
+    expect(rest.match(/<script>/g)).toHaveLength(1);
+    expect(rest).not.toContain("leak");
+    expect(rest).not.toContain("alert");
+    expect(rest).toContain(`<iframe sandbox="${SEALED_FRAME_SANDBOX}" >`);
+  });
+
+  // TEST_SCENARIO: the app keeps a page's browser storage in the name of the frame it shows; with the shell between them, the artifact still reads it as its own window name.
+  it("passes the app frame's name to the artifact", () => {
+    const kept = `${ARTIFACT_STORAGE_NAME_PREFIX}{"k":"v"}`;
+    const { frame, held } = shell(kept);
+    expect(frame.name).toBe(kept);
+    expect(held.replaceWith).toHaveBeenCalledExactlyOnceWith(frame);
+  });
+
+  // TEST_SCENARIO: the app's hooks answer only the frame they show, which is now the shell; the shell passes every message between the app and the artifact both ways, so prompts, requests, page data, storage, size and the snapshot check keep working.
+  it("passes messages both ways between the app and the artifact", () => {
+    const { window, pageWindow, appPost, pagePost, deliver } = shell();
+    deliver(pageWindow, { type: "artifact-prompt", prompt: "Hi" });
+    expect(appPost).toHaveBeenCalledExactlyOnceWith(
+      { type: "artifact-prompt", prompt: "Hi" },
+      "*",
+    );
+    deliver(window.parent, { type: "artifact-response", id: "1", ok: true });
+    expect(pagePost).toHaveBeenCalledExactlyOnceWith(
+      { type: "artifact-response", id: "1", ok: true },
+      "*",
+    );
+  });
+
+  it("drops a message from any other window", () => {
+    const { appPost, pagePost, deliver } = shell();
+    deliver({}, { type: "artifact-prompt", prompt: "Hi" });
+    deliver(null, { type: "artifact-prompt", prompt: "Hi" });
+    expect(appPost).not.toHaveBeenCalled();
+    expect(pagePost).not.toHaveBeenCalled();
   });
 });

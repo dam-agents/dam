@@ -301,9 +301,22 @@ export interface LiveDriver {
   ): Promise<void>;
 }
 
+/** UNIT_BOUNDARY_DESCRIPTION: the address outside the platform that the examples' artifacts reach for. Nothing serves it: the web UI driver answers every request to it itself and counts it, so an example sees whether a page reached it. */
+export const OTHER_SITE = "https://elsewhere.example";
+
 export interface ArtifactsDriver {
   expectInLibrary(person: Person, title: string): Promise<void>;
   expectPublishedBy(
+    person: Person,
+    title: string,
+    agentName: string,
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a person opens an artifact on its own page in the web UI, and every request the page makes to the other site from then on is counted. */
+  open(person: Person, title: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: waits until the opened artifact has had time to load and to try to leave, and checks that no request of it, nor a move of its frame, reached the other site. */
+  expectNothingReachedOtherSite(person: Person, title: string): Promise<void>;
+  expectShows(person: Person, title: string, text: string): Promise<void>;
+  expectPromptSent(
     person: Person,
     title: string,
     agentName: string,
