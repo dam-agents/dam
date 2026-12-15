@@ -62,7 +62,7 @@ Given(
     setup.artifact(world.agent(agent).owner, title, {
       agent,
       data: [{ name: "status", content: world.unique(shown) }],
-      html: `<h1>${world.unique(title)}</h1><p id="status"></p><script>platform.data.get("status").then((text) => { document.getElementById("status").textContent = text; }); platform.sendPrompt(${JSON.stringify(world.unique(prompt))}, { newSession: true });</script>`,
+      html: `<h1>${world.unique(title)}</h1><p id="status"></p><script>platform.data.get("status").then((text) => { document.getElementById("status").textContent = text; }); platform.sendPrompt(${JSON.stringify(world.unique(prompt)).replaceAll("<", "\\u003c")}, { newSession: true });</script>`,
     }),
 );
 

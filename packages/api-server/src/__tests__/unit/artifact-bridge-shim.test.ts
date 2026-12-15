@@ -489,7 +489,7 @@ describe("the shell of a sealed page in the app", () => {
     );
     const { value, rest } = shellSrcdoc(renderSealedShell(inner));
     expect(value).toBe(inner);
-    expect(rest.match(/<script>/g)).toHaveLength(2);
+    expect(rest.match(/<script>/gi)).toHaveLength(2);
     expect(rest).not.toContain("leak");
     expect(rest).not.toContain("alert");
     expect(rest).toContain(`<iframe sandbox="${SEALED_FRAME_SANDBOX}" >`);
