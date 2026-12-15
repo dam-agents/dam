@@ -76,5 +76,22 @@ export function apiEgress(world: World): EgressDriver {
       test.skip(true, "which approvals a chat shows is the web UI's");
     },
     answerOnceInChat: answerOnce,
+    async expectContent(person, agentName, request, header, body) {
+      const [approval] = await waitingApprovals(
+        person,
+        world.agent(agentName).id,
+        request,
+      );
+      const content =
+        approval?.payload.kind === "ext_authz"
+          ? approval.payload.content
+          : undefined;
+      world.note({ step: "approval content read", agentName, content });
+      expect(content?.headers).toContainEqual([
+        header.name.toLowerCase(),
+        header.value,
+      ]);
+      expect(content?.body).toEqual({ text: body });
+    },
   };
 }

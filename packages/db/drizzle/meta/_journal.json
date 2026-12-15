@@ -169,6 +169,13 @@
       "when": 1797010815527,
       "tag": "0023_key_switches_for_session_messages_and_owner_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797338825921,
+      "tag": "0024_api_key_egress_allowances",
+      "breakpoints": true
     }
   ]
 }

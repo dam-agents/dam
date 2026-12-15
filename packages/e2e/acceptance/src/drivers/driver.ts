@@ -195,6 +195,14 @@ export interface EgressDriver {
     request: EgressRequest,
   ): Promise<void>;
   answerOnceInChat(person: Person, agentName: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the waiting approval of that request shows a header the agent sent and the body, which only an approval of a restricted agent's request carries. */
+  expectContent(
+    person: Person,
+    agentName: string,
+    request: EgressRequest,
+    header: { name: string; value: string },
+    body: string,
+  ): Promise<void>;
 }
 
 export interface AssistantDriver {

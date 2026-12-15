@@ -231,6 +231,10 @@ export const agentsRouter = t.router({
     permission: "egressRules:manage",
     input: agentSetWebSearchControlInputSchema,
     agent: (input) => agentRef(input.id),
+    opens: {
+      permission: "egressAllowances:manage",
+      when: (input) => !input.webSearchControl,
+    },
   }).mutation(({ ctx, input }) => updated(ctx, input)),
 
   // UNIT_BOUNDARY_DESCRIPTION: deleting an Agent is decided on what holds it, its parent or its account, so no Agent deletes itself.

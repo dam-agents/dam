@@ -145,6 +145,7 @@ export function makeFakeApprovalsRepo(): FakeRepo {
       port,
       method,
       path,
+      contentKey,
     }) => {
       return (
         rows.find(
@@ -153,6 +154,7 @@ export function makeFakeApprovalsRepo(): FakeRepo {
             r.status === "pending" &&
             r.type === "ext_authz" &&
             r.payload.kind === "ext_authz" &&
+            r.payload.contentKey === contentKey &&
             r.payload.host === host &&
             r.payload.port === port &&
             r.payload.method === method &&

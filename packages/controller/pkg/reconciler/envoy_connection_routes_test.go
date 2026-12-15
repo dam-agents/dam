@@ -411,7 +411,7 @@ func TestEveryAgentsGatewayRendersTheAddressGate(t *testing.T) {
 	secret.Annotations[envoyInjectionHostsAnn] = `[{"host":"api.anthropic.com","headerName":"Authorization"}]`
 	secret = withHostSDS(secret, "api.anthropic.com")
 
-	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", bootstrapTestCfg, owner, []corev1.Secret{secret}, nil, gatewayChoicesOf(&apiv1.AgentSpec{}))
+	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", bootstrapTestCfg, owner, []corev1.Secret{secret}, nil, gatewayChoicesOf(&apiv1.Agent{}))
 	require.NoError(t, err)
 	assert.Contains(t, cm.Data["envoy.yaml"], "matcher_list", "the injector is gated on the address even when the Agent leaves the setting off")
 }

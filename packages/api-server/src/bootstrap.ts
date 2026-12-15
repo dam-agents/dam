@@ -24,6 +24,7 @@ import {
 } from "db";
 import { type TriggerEventPayload } from "agent-runtime-api";
 import {
+  authorize,
   ChannelType,
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
 } from "api-server-api";
@@ -114,6 +115,10 @@ import {
   createIdleOverrideSweep,
   agentServiceIsIdle,
 } from "./modules/agents/index.js";
+import {
+  createCertificateIssuer,
+  createFileSigningAuthority,
+} from "./modules/gateway-certificates/index.js";
 import {
   composePrStateResolver,
   connectScanCacheBus,
@@ -2176,6 +2181,26 @@ export async function bootstrap() {
     },
   };
 
+  /* UNIT_BOUNDARY_DESCRIPTION: the access decision an API call that opens an Agent's network gets, asked for the person a channel answers as. A linked person presses a button as themselves, so they are decided as a person signed in. */
+  const opensNetwork = async (ownerSub: string, agentId: string) => {
+    const resource = await agentResource(agentId);
+    return (
+      resource !== null &&
+      authorize(
+        {
+          principal: {
+            kind: "user",
+            id: ownerSub,
+            verifiedEmail: null,
+            operator: false,
+          },
+          credential: { kind: "session" },
+        },
+        "egressAllowances:manage",
+        resource,
+      ).allowed
+    );
+  };
   let ownerRequestPorts: OwnerRequestPorts | null = null;
   let heldPrompts: HeldPrompts | null = null;
   const slackOwnerRequestPorts: OwnerRequestPortsForSlack = {
@@ -2196,6 +2221,11 @@ export async function bootstrap() {
             JSON.stringify(release),
           ),
     decide: async ({ requestId, answer, ownerSub, slackUserId, teamId }) => {
+      if (answer === "approve-path" || answer === "approve-host") {
+        const asked = await ownerRequestPorts?.view(requestId);
+        if (asked && !(await opensNetwork(ownerSub, asked.agentId)))
+          return "forbidden";
+      }
       const { service } = composeApprovalsService({
         db,
         ownerSub,
@@ -2500,6 +2530,19 @@ export async function bootstrap() {
   });
 
   const trustedHosts = loadTrustedHosts(config.trustedHostsPath);
+  /* UNIT_BOUNDARY_DESCRIPTION: what the egress gate reads for a Restricted Agent. An Agent counts as restricted when it carries the mark or its parent does, so a sub-agent or an App, which keeps rules of its own, is held to its parent's constraint. The hosts inside the organization are read once, when the server starts. */
+  const restrictedParentOf = storedParentOf(db);
+  const restrictedEgress = {
+    insideHosts: loadTrustedHosts(config.insideHostsPath),
+    isRestricted: async (agentId: string) => {
+      const marked = async (id: string | null) =>
+        id !== null && (await agentsRepo.get(id))?.restricted === true;
+      return (
+        (await marked(agentId)) ||
+        (await marked(await restrictedParentOf(agentId)))
+      );
+    },
+  };
   const presetSeeder = createPresetSeederAdapter(db, trustedHosts);
   let egressIdentity: ReturnType<typeof createEgressIdentityResolver> | null =
     null;
@@ -2540,8 +2583,10 @@ export async function bootstrap() {
       identityOf: (agentId) => agentsRepo.resolveIdentity(agentId),
       environmentName: environmentNameLookup(db),
     })),
-    ruleMatcher: createEgressRuleMatchAdapter(db),
+    ruleMatcher: createEgressRuleMatchAdapter(db, restrictedEgress),
     promotionRulesOf: createPromotionRulesReader(db),
+    opensNetwork,
+    isRestricted: restrictedEgress.isRestricted,
     sessionCategoryOf: async (agentId, sessionId) =>
       (await sessionDirectory.categorize([agentId], [sessionId])).get(
         sessionId,
@@ -3146,6 +3191,8 @@ export async function bootstrap() {
     presetSeeder,
     platformAccess: agentKeys.access,
     trustedHosts,
+    insideHosts: restrictedEgress.insideHosts,
+    restrictedEgress,
     agentCleanupHooks,
     environmentsFor: environments.environmentsFor,
     secretStore,
@@ -3267,6 +3314,14 @@ export async function bootstrap() {
     holdSeconds: config.approvalHoldSeconds,
     gate: extAuthzGate,
     spend: spend.ingest,
+    certificates: createCertificateIssuer({
+      isRestricted: restrictedEgress.isRestricted,
+      authority: createFileSigningAuthority({
+        certPath: config.gatewayIntermediateCertPath,
+        keyPath: config.gatewayIntermediateKeyPath,
+      }),
+      maxNamesPerAgent: GATEWAY_CERTIFICATE_NAMES_PER_AGENT,
+    }),
     releaseName: config.releaseName,
   };
 
@@ -3313,6 +3368,9 @@ export async function bootstrap() {
 
   return { apiServerDeps, harnessDeps, extAuthzDeps, cleanup };
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: how many different host names one Restricted Agent's gateway gets certificates for between two starts of the server. A gateway keeps one stream open per name, and Envoy allows a cluster 1024 concurrent requests by default, so the cap stays well under that. */
+const GATEWAY_CERTIFICATE_NAMES_PER_AGENT = 500;
 
 function loadTrustedHosts(path: string): readonly string[] {
   if (!path) return [];

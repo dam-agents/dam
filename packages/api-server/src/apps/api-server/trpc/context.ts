@@ -180,6 +180,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     presetSeeder,
     platformAccess,
     trustedHosts,
+    insideHosts,
+    restrictedEgress,
     agentCleanupHooks,
     environmentsFor,
     secretStore,
@@ -333,8 +335,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     });
     const egressProposals = composeEgressProposalsForOwner({
       db,
-      ruleMatcher: createEgressRuleMatchAdapter(db),
+      ruleMatcher: createEgressRuleMatchAdapter(db, restrictedEgress),
       ownerSub: owner,
+      isRestricted: restrictedEgress.isRestricted,
     });
     const { budgets, storageGate } = composeBudgetsModule({
       k8s: k8sClient,
@@ -580,6 +583,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       l7Hosts,
       presetSeeder,
       trustedHosts,
+      insideHosts,
       platformAccess,
     });
     const { service: approvals } = composeApprovalsService({

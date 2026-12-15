@@ -67,6 +67,7 @@ interface WorldOptions {
   channelTurn?: boolean;
   scheduled?: boolean;
   outlivesClient?: boolean;
+  restricted?: boolean;
   platformSearch?: boolean;
   namedConnection?: string;
   connections?: readonly string[];
@@ -148,14 +149,17 @@ function world(options: WorldOptions = {}) {
       ...(options.outlivesClient === undefined
         ? {}
         : { allowOnceOutlivesClient: async () => options.outlivesClient! }),
+      ...(options.restricted ? { isRestricted: async () => true } : {}),
     }),
   });
   const call = (
     body: GatewayBody | undefined,
     path = "/v1/messages",
     connectionId = options.namedConnection,
+    signal?: AbortSignal,
   ) =>
     gate.gateRequest({
+      ...(signal ? { signal } : {}),
       agentId: "agent-1",
       host: "llm.example.com",
       port: 443,
@@ -434,7 +438,7 @@ describe("web search control at the gate", () => {
   });
 
   // TEST_SCENARIO: an approve once that no held call took is left over, for example when the harness gave up before the owner answered. For an owner whose approve once outlives the client, the same search sent again uses it up and passes. For any other owner a Messages search does not: it asks again. Only a platform search takes a late approve once for every owner.
-  it("uses a leftover approve once only for an owner whose approve once outlives the client", async () => {
+  it("uses a leftover approve once only for an owner whose approve once outlives the client, and never for a Restricted Agent", async () => {
     const leftover = (w: ReturnType<typeof world>) => {
       w.repo.setInitial({
         id: "approved-earlier",
@@ -468,6 +472,39 @@ describe("web search control at the gate", () => {
     await flushMicrotasks();
     expect(other.repo.inserts).toBe(1);
     expect(other.repo.rows[0]!.deliveredAt).toBeNull();
+
+    const restricted = world({ outlivesClient: true, restricted: true });
+    leftover(restricted);
+    void restricted.call(searchBody("dam agents"));
+    await flushMicrotasks();
+    expect(restricted.repo.inserts).toBe(1);
+    expect(restricted.repo.rows[0]!.deliveredAt).toBeNull();
+  });
+
+  // TEST_SCENARIO: an answer to a Restricted Agent's held search is for the client that waits. When that client stops waiting the approval closes at once, so its owner is not offered an answer nobody would receive. An ordinary Agent's approval stays open for the search sent again.
+  it("closes a Restricted Agent's search approval when its client stops waiting", async () => {
+    const abandoned = async (restricted: boolean) => {
+      const w = world({ restricted });
+      const client = new AbortController();
+      const waiting = w.call(
+        searchBody("dam agents"),
+        undefined,
+        undefined,
+        client.signal,
+      );
+      await flushMicrotasks();
+      expect(w.repo.rows[0]).toMatchObject({ status: "pending" });
+      client.abort();
+      await waiting;
+      return w.repo.rows[0]!;
+    };
+
+    expect(await abandoned(true)).toMatchObject({
+      status: "resolved",
+      verdict: "deny_once",
+      decidedBy: "system:client-gone",
+    });
+    expect(await abandoned(false)).toMatchObject({ status: "pending" });
   });
 
   // TEST_SCENARIO: the search of a holder must carry the grant of the Connection it names. A retry that names a Connection the Agent holds no grant of is refused before it uses up an approve once left over by an earlier answer, so that answer stays for a retry that still holds its Connection.

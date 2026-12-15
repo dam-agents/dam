@@ -49,6 +49,7 @@ function refusedForWritersKey(permission: Permission, on: Target): boolean {
     parent: null,
     editors: [],
     actsAsOwner: false,
+    restricted: false,
   }).allowed;
 }
 

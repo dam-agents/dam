@@ -79,6 +79,8 @@ export class World {
       results: Promise<{ status: number; body: string }>[];
     }
   >();
+  /** UNIT_BOUNDARY_DESCRIPTION: what a request an agent made on a person's word got back, by agent, when the step that made it waited for the answer. */
+  readonly fetched = new Map<string, { status: number; body: string }>();
   /** UNIT_BOUNDARY_DESCRIPTION: what puts a warm agent back as the example found it, run newest first when the example ends. */
   readonly undo: (() => Promise<unknown>)[] = [];
   readonly evidence: Record<string, unknown>[] = [];

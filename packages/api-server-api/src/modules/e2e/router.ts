@@ -60,7 +60,9 @@ export const e2eRouter = t.router({
     .mutation(({ ctx, input }) => {
       return ctx.e2e.performFetch(input.agentId, {
         url: input.url,
+        method: input.method,
         headers: input.headers,
+        body: input.body,
         timeoutMs: input.timeoutMs,
       });
     }),
