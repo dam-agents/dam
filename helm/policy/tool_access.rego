@@ -572,13 +572,15 @@ operation_own_rows(rows, op) := [r |
 ]
 
 # The rows a person set that decide an operation of the call for its owner:
-# the operation's own row, where it has one and a person set it; else, the
-# tool's own row, where a person set it; for a call of no operation, the
-# tool's own row and those of its operations that a person set.
-owner_rows(rows, op) := [r | some r in operation_own_rows(rows, op); owner_origin(r)] if {
+# the operation's own row, where a person set one; else, the tool's own row,
+# where a person set it, also beside a row of the operation that came from
+# the description; for a call of no operation, the tool's own row and those
+# of its operations that a person set.
+owner_rows(rows, op) := own if {
 	op != null
 	op != unknown_operation
-	count(operation_own_rows(rows, op)) > 0
+	own := [r | some r in operation_own_rows(rows, op); owner_origin(r)]
+	count(own) > 0
 } else := [r | some r in operation_own_rows(rows, null); owner_origin(r)] if {
 	op != null
 } else := [r |

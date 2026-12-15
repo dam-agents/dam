@@ -1222,3 +1222,50 @@ test_a_rule_with_no_kind_restricts if {
 	d.verdict == "deny"
 	d.rules[0].source == "company"
 }
+
+# A rule from the description on one operation, beside the rule a person set
+# for the whole tool. A grant opens only what the description gave: the
+# person's rule of the tool still stands for that operation, as it does for
+# the unknown operation, a call of no operation and a call of several.
+person_tool_row(mode) := object.union(row(null, "w_tool", null, mode), {"origin": "user", "reason": null, "updated_by": "ann"})
+
+company_grants_w_tool := granting(company_rule("Developers may use w_tool.", op_of(null), [], ["developer"]))
+
+person_tool_cases := [
+	{"tool": "block", "label": "ask_once", "want": "deny"},
+	{"tool": "block", "label": "ask_always", "want": "deny"},
+	{"tool": "ask_always", "label": "block", "want": "ask"},
+	{"tool": "ask_once", "label": "block", "want": "ask"},
+]
+
+person_tool_failures contains [c, ops, got] if {
+	some c in person_tool_cases
+	rules := array.concat(grant_rows("allow", "allow"), [
+		person_tool_row(c.tool),
+		described_row("w_tool", "label", c.label, "words"),
+	])
+	d := with_policies(two_agents(rules), [company_grants_w_tool], [])
+	some ops in [["label"], ["unknown"], [], ["label", "close"]]
+	got := verdict_of(d, by(ops_call("w_tool", ops), [alice]))
+	got != c.want
+}
+
+test_a_persons_tool_rule_stands_over_a_grant_beside_a_description_rule_of_one_operation if {
+	print(person_tool_failures)
+	count(person_tool_failures) == 0
+}
+
+test_a_persons_tool_rule_that_stands_over_a_grant_is_named if {
+	rules := array.concat(grant_rows("allow", "allow"), [
+		person_tool_row("block"),
+		described_row("w_tool", "label", "ask_once", "It labels issues after asking."),
+	])
+	d := decided(with_policies(two_agents(rules), [company_grants_w_tool], []), by(ops_call("w_tool", ["label"]), [alice]))
+	d.verdict == "deny"
+	d.rules[0].scope == "tool"
+	d.rules[0].set_from == {"origin": "user", "reason": null, "by": "ann"}
+	not d.rules[0].granted
+	without := decided(with_policies(two_agents(rules), [], []), by(ops_call("w_tool", ["label"]), [alice]))
+	without.verdict == "ask"
+	without.rules[0].set_from.origin == "description"
+}
