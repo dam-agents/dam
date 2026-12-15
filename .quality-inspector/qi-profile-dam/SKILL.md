@@ -162,8 +162,11 @@ Builds published before these accounts were added have only `qa-owner`; there an
     An agent reaches it through a **GitHub** connection, made either way a user makes one:
     **Authorize with GitHub** (OAuth, its button *Continue to GitHub*), or a personal access token (Settings → Connections → GitHub → *Connect with a personal access token*, its button *Connect*), whose value is `E2E_SANDBOX_GITHUB_TOKEN` and which may read the repository, write its issues and pull requests, and push and delete branches.
     DAM checks a token when it is saved and shows the test user's login as the connection's account.
-    With OAuth the install's GitHub OAuth App is the sandbox's, so the form needs no client ID; the browser leaves DAM for GitHub's sign-in.
-    Right after the step that sends it there, call `githubSignIn({ screen, browser })` from `suite/lib/sandbox.ts`: it signs in as the test user (password and a fresh authenticator code), gives the App's consent when GitHub asks, and returns once the browser is back on DAM.
+    With OAuth the install's GitHub OAuth App is the sandbox's, so the form needs no client ID; DAM opens GitHub's sign-in in a window of its own, which a test cannot drive.
+    So never tap *Continue to GitHub* yourself: hand that step to `githubSignIn({ screen, browser, start: () => screen.getByRole('button', /^continue to github$/i).first().tap() })` from `suite/lib/sandbox.ts`.
+    It runs the step in a page that opens no window, so DAM signs in in the test's own page, as it does for a browser that blocks pop-ups.
+    It then signs in as the test user (password and a fresh authenticator code), passes GitHub's one-time 2FA checkup when GitHub asks for it (a second code), gives the App's consent when GitHub asks, and returns once the browser is back on DAM.
+    Called without `start` after DAM has opened its window, it stops with that reason; a walk that stops there was written before this rule, and needs `start`.
     Never drive GitHub's pages yourself, never type a GitHub value in a test, and never open another GitHub page: only the sign-in's own pages are reachable.
     Back on DAM, on an agent's own page, DAM asks at once what that agent reaches through the sign-in: the dialog *What <agent> reaches on GitHub*, whose button *Add to agent* stays off until a choice is made.
     Choose **Full access**: an OAuth App's sign-in cannot be narrowed to repositories, and the test user reaches only the sandbox organization.
@@ -172,7 +175,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
     No connection is made from a sign-in any more: the card has no *New connection*, and on Settings → Connections its header says *Used by 1 agent* once an agent holds it.
     An install that had connections made from a sign-in, by an earlier release, lists them under the sign-in's card until DAM turns each into a grant of the sign-in, within the hour; they have no *Edit repositories & permissions* and no *Narrow access*, and can only be removed.
     The connection then shows the test user's login (`sandbox.githubLogin()`) as its account; `sandbox.githubUser()` says whether this instance has the test user.
-    A **second test user** (`github2`), a member of the same organization who may write the same repository, signs in through the same App: `githubSignIn({ screen, browser, who: 'second' })`, its login `sandbox.githubLogin('second')`, its token `E2E_SANDBOX_GITHUB2_TOKEN`, `sandbox.githubUser('second')` whether this instance has it.
+    A **second test user** (`github2`), a member of the same organization who may write the same repository, signs in through the same App: `githubSignIn({ screen, browser, who: 'second', start })`, its login `sandbox.githubLogin('second')`, its token `E2E_SANDBOX_GITHUB2_TOKEN`, `sandbox.githubUser('second')` whether this instance has it.
     GitHub stays signed in, so each test user signs in from a session of its own: the second from another DAM account's session (say `outsider`) than the first, never after the first in the same one.
     Check what the agent did on GitHub through what DAM and Slack show — its reply, its chat.
     The one exception is a pull request: `sandboxPull(id)` finds the newest one of the sandbox repository whose title holds the run's id (its link, title, state and branch), so an AC that the pull request "appears on GitHub" checks that it is `open`.

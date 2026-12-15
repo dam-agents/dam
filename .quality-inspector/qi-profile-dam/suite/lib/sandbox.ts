@@ -9,9 +9,11 @@
  * run's id, and closeSandboxPull closes it and deletes its branch (a branch already gone is no error) —
  * the cleanup a test calls last, after its last criterion, so a failed run keeps both; neither reads the repository's
  * files. githubSignIn finishes DAM's "Authorize with GitHub" on github.com as a sandbox test user
- * (the password, a TOTP code computed per RFC 6238 and never reused, the OAuth App's consent
- * when GitHub asks) and returns once the browser is back on DAM, so a test never names a
- * sandbox host. GitHub keeps a browser signed in and the sign-in's pages have no sign-out, so
+ * (the password, a TOTP code computed per RFC 6238 and never reused, GitHub's one-time 2FA
+ * checkup with a second code, the OAuth App's consent when GitHub asks) and returns once the
+ * browser is back on DAM, so a test never names a sandbox host. DAM opens the sign-in in a
+ * window of its own, which the test cannot drive, so githubSignIn runs the step that starts it
+ * (`start`) in a page that opens no window, and DAM signs in in the test's own page. GitHub keeps a browser signed in and the sign-in's pages have no sign-out, so
  * each test user signs in in a browser of its own: the second from another account's session. The values come from the E2E_SANDBOX_* lines, which the inspector masks in
  * every run artefact; the install's GitHub OAuth App (overlay @sandbox:github), which both test
  * users sign in through, is on only while every E2E_SANDBOX_GITHUB_* line is filled.
@@ -157,18 +159,32 @@ type Scr = {
   getByRole(r: string, n: string | RegExp): Loc;
   getByText(t: string | RegExp): Loc;
 };
-type Brw = { url(): Promise<string>; waitForURL(u: RegExp, o?: { timeout?: number }): Promise<void> };
+type Brw = {
+  url(): Promise<string>;
+  waitForURL(u: RegExp, o?: { timeout?: number }): Promise<void>;
+  evaluate(fn: string): Promise<unknown>;
+  goto(u: string): Promise<void>;
+};
 
 const onGitHub = async (browser: Brw) => /^https:\/\/github\.com\//.test(await browser.url());
 
 export async function githubSignIn(
-  { screen, browser, who = 'first' }: { screen: Scr; browser: Brw; who?: Who },
+  { screen, browser, who = 'first', start }: { screen: Scr; browser: Brw; who?: Who; start?: () => Promise<void> },
   timeout = 60_000,
 ): Promise<void> {
   if (!sandbox.githubUser(who)) throw new Error(`the ${who} GitHub sandbox test user is not set (E2E_SANDBOX_GITHUB${who === 'second' ? '2' : ''}_*)`);
   const app = new RegExp('^' + (env.APP_URL ?? 'http://localhost:4444').replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
+  if (start) {
+    await browser.evaluate('() => { window.open = () => null; return true; }');
+    await start();
+  }
   await browser.waitForURL(/^https:\/\/github\.com\/(login|sessions?)\b/, { timeout }).catch(() => undefined);
-  if (!(await onGitHub(browser))) return;
+  if (!(await onGitHub(browser))) {
+    if (await screen.getByText(/finish in the other window/i).first().isVisible())
+      throw new Error('the GitHub sign-in opened in a separate window, which the test cannot drive: pass the step that starts it as githubSignIn\'s start');
+    return;
+  }
+  const authorizePage = authorizeUrl(await browser.url());
   const login = screen.getByLabel(/username or email/i).first();
   if (await login.isVisible()) {
     await login.fill(sandbox.githubLogin(who));
@@ -183,14 +199,52 @@ export async function githubSignIn(
     if (await verify.isVisible()) await verify.tap();
   });
   const authorize = screen.getByRole('button', /^authorize\b/i).first();
+  const checkupAsked = screen.getByRole('button', /^verify 2fa now$/i).first();
+  let checkedUp = false;
+  for (const until = Date.now() + timeout; Date.now() < until && (await onGitHub(browser)); ) {
+    if (await authorize.isVisible()) break;
+    if (CHECKUP.test(await browser.url()) || (await checkupAsked.isVisible())) {
+      if (checkedUp) throw new Error('GitHub still asks for its 2FA checkup after the checkup took a new authenticator code');
+      checkedUp = true;
+      await passCheckup({ screen, browser, who }, authorizePage, timeout);
+      continue;
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
   if (await onGitHub(browser)) {
-    await authorize.waitFor({ state: 'visible', timeout }).catch(() => undefined);
     for (let i = 0; i < 20 && (await onGitHub(browser)) && (await authorize.isVisible()); i++) {
       await authorize.tap().catch(() => undefined);
       await new Promise((r) => setTimeout(r, 1_000));
     }
   }
-  await browser.waitForURL(app, { timeout });
+  await browser.waitForURL(app, { timeout }).catch(async () => {
+    throw new Error(`the GitHub sign-in did not come back to DAM: it stopped on ${new URL(await browser.url()).pathname}`);
+  });
+}
+
+const CHECKUP = /^https:\/\/github\.com\/settings\/two_factor_checkup\b/;
+
+function authorizeUrl(loginUrl: string): string {
+  const u = new URL(loginUrl);
+  if (u.pathname === '/login/oauth/authorize') return u.href;
+  const back = u.searchParams.get('return_to') ?? '';
+  return back.startsWith('/login/oauth/authorize?') ? new URL(back, u.origin).href : '';
+}
+
+async function passCheckup({ screen, browser, who }: { screen: Scr; browser: Brw; who: Who }, authorizePage: string, timeout: number) {
+  if (!authorizePage) throw new Error('GitHub asks for its 2FA checkup, and the sign-in\'s authorize page is not known to return to');
+  await browser.goto('https://github.com/settings/two_factor_checkup');
+  const code = screen.getByLabel(/verification code|authentication code/i).first();
+  await code.waitFor({ state: 'visible', timeout });
+  await code.fill(await freshCode(who));
+  await code.waitFor({ state: 'hidden', timeout: 10_000 }).catch(async () => {
+    const verify = screen.getByRole('button', /^verify\b/i).first();
+    if (await verify.isVisible()) await verify.tap();
+    await code.waitFor({ state: 'hidden', timeout: 10_000 });
+  }).catch(() => {
+    throw new Error('GitHub did not take the authenticator code of its 2FA checkup');
+  });
+  await browser.goto(authorizePage);
 }
 
 export class SlackNotLinked extends Error {
