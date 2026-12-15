@@ -223,11 +223,11 @@ async function addConnection(page: Page, name: string): Promise<void> {
   });
 }
 
-// TEST_OVERVIEW: the Sentry tier's shared state, made through the UI as the story's people would: the three of them past the Terms, Alice's model provider and her GitHub MCP server Connection with its token, her two agents with their descriptions, Bob as an editor of both, and each agent holding the Connection. Every step leaves what is already there as it is, so the setup runs again on the same install. The agents' Sentry switches and the company security policy are the specs' own.
+// TEST_OVERVIEW: the Sentry tier's shared state, made through the UI as the story's people would: the three of them past the Terms, the `sentry` feature on for the Operator and for Alice, so the company security policy card and the agents' Sentry switches are offered to them, Alice's model provider and her GitHub MCP server Connection with its token, her two agents with their descriptions, Bob as an editor of both, and each agent holding the Connection. Every step leaves what is already there as it is, so the setup runs again on the same install. The agents' Sentry switches and the company security policy are the specs' own.
 test("the story's people, connection and agents", async ({ browser }) => {
   test.setTimeout(20 * 60_000);
 
-  await as(browser, "operator", async () => undefined);
+  await as(browser, "operator", async (page) => setFeatures(page, ["Sentry"]));
   await as(browser, "bob", async (page) =>
     setFeatures(page, ["Network approvals in the chat"]),
   );
@@ -235,6 +235,7 @@ test("the story's people, connection and agents", async ({ browser }) => {
     await setFeatures(page, [
       "Advanced connections",
       "Network approvals in the chat",
+      "Sentry",
     ]);
     if (provider) await connectProvider(page);
     await addGithubMcp(page);

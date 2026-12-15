@@ -10,7 +10,7 @@ The rules are read-only everywhere: only the policy's text changes them.
 
 ### Writing and splitting
 
-An Operator writes the company security policy on the Operator page, which an install with Sentry shows.
+An Operator writes the company security policy on the Operator page, which an install with Sentry shows to an Operator with the `sentry` feature on.
 Each save replaces the text and counts up its version, and the policy needs no Agent or gateway restart.
 Sentry reads each new version through the Sentry API (`GET /internal/sentry/company-policy`) and splits it into company rules about who may do what.
 A company rule is data: the policy's sentence, its kind, what it covers and the realm roles it names.

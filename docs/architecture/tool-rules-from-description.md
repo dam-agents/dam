@@ -11,6 +11,7 @@ The owner sees them in the tool access dialog and can change any of them, and a 
 ### The Sentry switch
 
 An Agent can have **Sentry** on, a switch in its General settings that an install with Sentry shows, under the name the install gives it.
+The switch is offered to a person with the internal feature `sentry` on ([features](features.md#levels)), and an Agent with Sentry on always shows it.
 Such an install sets Helm `sentry.enabled`, or `apiServer.sentry` for a Sentry installed apart.
 Only the Agent's owner turns the switch, and it is off on a new Agent.
 A sub-agent or App has Sentry on while the Agent that launched it has, whether it was made before or after that switch was turned.
