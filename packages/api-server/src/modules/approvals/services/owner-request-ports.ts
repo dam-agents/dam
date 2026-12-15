@@ -43,6 +43,8 @@ export interface OwnerRequestViewData {
     templateId: string | null;
     argumentsValue: unknown;
     argumentsBytes: number;
+    /* UNIT_BOUNDARY_DESCRIPTION: the operation of the call whose rule held it, when a rule of one operation of the tool did. */
+    operation?: string;
   } | null;
   network: {
     method: string;
@@ -121,6 +123,9 @@ function callOf(row: PendingApprovalRow): OwnerRequestViewData["call"] {
     templateId: payload.templateId ?? null,
     argumentsValue: args,
     argumentsBytes: payload.argumentsBytes,
+    ...(payload.operation !== undefined
+      ? { operation: payload.operation }
+      : {}),
   };
 }
 

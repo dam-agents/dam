@@ -1,0 +1,16 @@
+{{/*
+The tool-access policy the api-server's OPA sidecar loads at start: one fixed
+Rego module, reviewed like code, that decides each MCP tool call from the tool
+rules the api-server pushes to it as data. The pod rolls when it changes.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "platform.fullname" . }}-tool-access-policy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: apiserver
+data:
+  tool_access.rego: |
+    {{- .Files.Get "policy/tool_access.rego" | nindent 4 }}

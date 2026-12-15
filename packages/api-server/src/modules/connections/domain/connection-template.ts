@@ -7,6 +7,7 @@ import {
   type ConnectionTemplateInput,
   type ConnectionTemplateView,
   type ToolMode,
+  ToolOperationsDefinition,
 } from "api-server-api";
 import type { CredentialCheckKind } from "./credential-check.js";
 import { applyCallbackAlias } from "./oauth-callback-url.js";
@@ -41,6 +42,8 @@ interface TemplateCommon {
   iconSlug?: string;
   contributions: Contribution[];
   toolAccess?: TemplateToolAccess;
+  /* UNIT_BOUNDARY_DESCRIPTION: the operations of the tools of this Template's MCP server that do several things through their arguments, in the format of `tool-operations.json` (`ToolOperationsDefinition`). A tool named here replaces the shipped definition of the same name for this Template's Connections only; every other tool keeps the shipped one. The registry checks it when it loads the Template. */
+  toolOperations?: ToolOperationsDefinition;
   /* UNIT_BOUNDARY_DESCRIPTION: the tool mode of a new MCP Connection of this Template, and of one that stores none; `allow-all` when absent. */
   defaultToolMode?: ToolMode;
   extras?: Record<string, unknown>;
@@ -124,6 +127,19 @@ export interface ConnectionTemplateRegistry {
   get(id: string): ConnectionTemplate | null;
 }
 
+function assertToolOperationsParse(template: ConnectionTemplate): void {
+  if (template.toolOperations === undefined) return;
+  if (!templateToolAccessOf(template))
+    throw new Error(
+      `connection template "${template.id}" declares tool operations, but it makes no MCP Connection whose tool calls they could read`,
+    );
+  const parsed = ToolOperationsDefinition.safeParse(template.toolOperations);
+  if (!parsed.success)
+    throw new Error(
+      `connection template "${template.id}" declares tool operations the format rejects: ${parsed.error.message}`,
+    );
+}
+
 export function createConnectionTemplateRegistry(
   templates: readonly ConnectionTemplate[],
 ): ConnectionTemplateRegistry {
@@ -132,6 +148,7 @@ export function createConnectionTemplateRegistry(
     if (byId.has(t.id)) {
       throw new Error(`duplicate Connection Template id: ${t.id}`);
     }
+    assertToolOperationsParse(t);
     byId.set(t.id, t);
   }
   return {

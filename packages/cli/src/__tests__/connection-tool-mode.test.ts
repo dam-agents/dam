@@ -1,5 +1,6 @@
 // TEST_OVERVIEW: The CLI shows and changes the tool mode of an MCP connection, such as a Slack Account: allow all, read only or needs approval. `dam connection list` shows the mode in the SCOPE column and carries toolAccess in --json. `dam connection scope --mode` sets the mode with setToolMode and refuses the GitHub scope flags and a mode the connection does not offer. `dam connection tools` prints the tool list grouped into read and write tools, and reads it again on --refresh.
 import type { ConnectionToolAccess } from "api-server-api";
+import { shippedToolOperationsWith } from "api-server-api";
 import type { Command } from "commander";
 import { describe, expect, it, vi } from "vitest";
 import { buildConnectCommand } from "../modules/connection/commands/connect.js";
@@ -28,6 +29,7 @@ const toolAccess = (
   mode: "read-only",
   modes: ALL_MODES,
   defaultMode: "read-only",
+  operations: shippedToolOperationsWith().names,
   tools: null,
   listedAt: null,
   listError: null,

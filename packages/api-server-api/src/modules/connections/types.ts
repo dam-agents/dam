@@ -143,11 +143,12 @@ export type ConnectionTool = z.infer<typeof connectionTool>;
 export const toolRule = z.enum(["allow", "ask", "block"]);
 export type ToolRule = z.infer<typeof toolRule>;
 
-// UNIT_BOUNDARY_DESCRIPTION: the tool access of one Agent on one MCP Connection, kept on the grant. `read` is the rule of the read tools and `write` the rule of every other tool, a tool the stored list does not name included. `overrides` names the tools whose rule differs from their group's.
+// UNIT_BOUNDARY_DESCRIPTION: the tool access of one Agent on one MCP Connection, kept on the grant. `read` is the rule of the read tools and `write` the rule of every other tool, a tool the stored list does not name included. `overrides` names the tools whose rule differs from their group's. `operations` names, for a tool that does several things through its arguments, the operations whose rule differs from their tool's; an operation it leaves out follows its tool's rule. Absent is no rule for any operation.
 export const grantToolAccess = z.object({
   read: toolRule,
   write: toolRule,
   overrides: z.record(z.string(), toolRule),
+  operations: z.record(z.string(), z.record(z.string(), toolRule)).optional(),
 });
 export type GrantToolAccess = z.infer<typeof grantToolAccess>;
 
@@ -206,9 +207,9 @@ export const grantScope = z.discriminatedUnion("kind", [
 ]);
 export type GrantScope = z.infer<typeof grantScope>;
 
-// UNIT_BOUNDARY_DESCRIPTION: the tool mode an MCP Connection stores, with the tools the api-server last read from its server. `tools` is null until the first read succeeded, and `listError` says why the last read failed.
+// UNIT_BOUNDARY_DESCRIPTION: the tool mode an MCP Connection stores, with the tools the api-server last read from its server. `mode` is absent on a Connection that stores none, which takes its Template's default. `tools` is null until the first read succeeded, and `listError` says why the last read failed.
 export const connectionToolAccessRecord = z.object({
-  mode: toolMode,
+  mode: toolMode.optional(),
   tools: z.array(connectionTool).nullable(),
   listedAt: z.string().nullable(),
   listError: z.string().nullable(),
@@ -279,11 +280,13 @@ export interface ProviderKeyRecheck {
   check: ProviderKeyCheck | null;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the tool mode of an MCP Connection as its owner sees it, with the modes it offers: only `allow-all` where the gateway cannot read the Connection's requests. `defaultMode` is its Template's default, `read-only` for a Slack Account, so a client can mark a Connection that allows more than its Template does.
+// UNIT_BOUNDARY_DESCRIPTION: the tool mode of an MCP Connection as its owner sees it, with the modes it offers: only `allow-all` where the gateway cannot read the Connection's requests. `defaultMode` is its Template's default, `read-only` for a Slack Account, so a client can mark a Connection that allows more than its Template does. `operations` are the operations of each tool that does several things through its arguments, as this Connection reads its calls: the shipped ones with its Template's own over them, in the order the tool access screen shows them; a tool it does not name does one thing.
 export const connectionToolAccess = connectionToolAccessRecord.extend({
+  mode: toolMode,
   modes: z.array(toolMode).readonly(),
   defaultMode: toolMode,
   tools: z.array(connectionTool).readonly().nullable(),
+  operations: z.record(z.string(), z.array(z.string()).readonly()),
 });
 export type ConnectionToolAccess = z.infer<typeof connectionToolAccess>;
 

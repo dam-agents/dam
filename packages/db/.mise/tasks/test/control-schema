@@ -46,11 +46,13 @@ UPDATE public.connection_grants SET preferred = true WHERE agent_id = 'agent-abc
 UPDATE public.connection_grants SET granted_at = now() - interval '1 day' WHERE agent_id = 'agent-abc';
 DO $$ BEGIN ASSERT (SELECT generation = 5 FROM control.agents WHERE id = 'agent-abc'), 'a preferred flip or a granted_at touch bumped generation'; END $$;
 
--- a grant's tool access is read by the gate on every request, so the gateway
--- needs no new render when it changes
-UPDATE public.connection_grants SET tool_access = '{"read":"allow","write":"block","overrides":{}}' WHERE agent_id = 'agent-abc';
-UPDATE public.connection_grants SET tool_access = NULL WHERE agent_id = 'agent-abc';
-DO $$ BEGIN ASSERT (SELECT generation = 5 FROM control.agents WHERE id = 'agent-abc'), 'a tool_access write bumped generation'; END $$;
+-- a grant's tool rules are read by the gate on every request, so the gateway
+-- needs no new render when they change
+INSERT INTO public.tool_rules (connection_id, agent_id, tool_group, mode, origin, updated_by)
+VALUES ('conn-1', 'agent-abc', 'read', 'allow', 'user', 'sub-1'), ('conn-1', 'agent-abc', 'other', 'block', 'user', 'sub-1');
+UPDATE public.tool_rules SET mode = 'ask_always' WHERE agent_id = 'agent-abc' AND tool_group = 'other';
+DELETE FROM public.tool_rules WHERE agent_id = 'agent-abc';
+DO $$ BEGIN ASSERT (SELECT generation = 5 FROM control.agents WHERE id = 'agent-abc'), 'a tool rule write bumped generation'; END $$;
 
 -- every write to a versioned row rotates its token
 UPDATE control.agent_signals SET last_activity_at = now() WHERE agent_id = 'agent-abc';

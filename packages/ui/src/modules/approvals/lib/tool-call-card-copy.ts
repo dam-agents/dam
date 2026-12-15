@@ -6,6 +6,7 @@ import {
   targetName,
   type TemplateToolCall,
   templateToolCallOf,
+  toolCallObject,
 } from "api-server-api";
 import { match } from "ts-pattern";
 
@@ -122,10 +123,13 @@ export function toolCallCardCopy(
   const call = templateToolCallOf(payload);
   if (call) return templateCopy(payload, call, context);
   return {
-    title: { verb: "wants to use", object: payload.tool },
+    title: { verb: "wants to use", object: toolCallObject(payload) },
     subtitle: onConnection(payload, context),
     stamps: [],
-    allow: { label: "Allow once", done: `Allowed once: ${payload.tool}` },
+    allow: {
+      label: "Allow once",
+      done: `Allowed once: ${toolCallObject(payload)}`,
+    },
     deny: { label: "Deny", done: `Denied. ${context.agentName} was told.` },
   };
 }

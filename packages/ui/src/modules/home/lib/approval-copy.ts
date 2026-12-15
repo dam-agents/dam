@@ -4,6 +4,7 @@ import {
   type SpendLimitPayload,
   type SpendLimitScope,
   templateToolCallOf,
+  toolCallObject,
   WEB_SEARCH_FOLLOW_UP_QUERIES,
 } from "api-server-api";
 import { match } from "ts-pattern";
@@ -62,7 +63,7 @@ export function approvalHeadline(approval: ApprovalView): string {
       const call = templateToolCallOf(payload);
       return call
         ? `Wants to ${call.action}`
-        : `Wants to use ${payload.tool} on ${payload.connectionName}`;
+        : `Wants to use ${toolCallObject(payload)} on ${payload.connectionName}`;
     })
     .exhaustive();
 }
@@ -93,7 +94,7 @@ export function approvalToolCallSource(approval: ApprovalView): string | null {
   const payload = approval.payload;
   if (payload.kind !== "mcp_tool_call") return null;
   return fromEnvironment(
-    `${payload.connectionName} · ${payload.tool}`,
+    `${payload.connectionName} · ${payload.tool}${payload.operation !== undefined ? ` · ${payload.operation}` : ""}`,
     payload,
   );
 }
@@ -154,7 +155,7 @@ export function approvalDetail(
     return `Slack post to ${payload.targetLabel ?? payload.conversationId}`;
   if (payload.kind === "mcp_tool_call")
     return fromEnvironment(
-      `${payload.tool} on ${payload.connectionName}`,
+      `${toolCallObject(payload)} on ${payload.connectionName}`,
       payload,
     );
   if (payload.kind === "web_search")

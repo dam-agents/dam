@@ -138,7 +138,7 @@ export function createAccountLabelBackfill(deps: {
         ),
       );
     return rows
-      .map(toConnection)
+      .map((row) => toConnection(row))
       .filter((c): c is Connection => c !== null && !attempted.has(c.id));
   }
 
