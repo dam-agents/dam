@@ -10,13 +10,14 @@ const entrySchema = z.object({
   name: z.string().min(1),
   url: z.string().min(1),
   headers: z.record(z.string(), z.string()).optional(),
+  carriesSessionToken: z.boolean().optional(),
 });
 
 const entriesSchema = z.array(entrySchema).catch([]);
 
 const SESSION_HEADERS = new Set([SESSION_REF_HEADER, SESSION_TOKEN_HEADER]);
 
-/* UNIT_BOUNDARY_DESCRIPTION: one MCP entry the mcp-entry driver wrote, as a Session carries it: its name, its URL and its own headers. */
+/* UNIT_BOUNDARY_DESCRIPTION: one MCP entry the mcp-entry driver wrote, as a Session carries it: its name, its URL, its own headers, and whether it carries the Session token. */
 export type SessionMcpEntry = z.infer<typeof entrySchema>;
 
 export interface PlatformMcpEntryStore {
@@ -24,7 +25,7 @@ export interface PlatformMcpEntryStore {
   sessionServers(ref: string, token: string | null): unknown[];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the MCP entries a Session carries in its session/new, session/load and session/resume, so each of its calls names the Session: the platform's own entry first, with the Session's reference as a header after its own, then every other entry the mcp-entry driver wrote last, each a Connection's, with the Session's token in place of the reference. The platform server reads the reference to tell Sessions apart. The gateway's check verifies the token, which the api-server signed for this Agent and reference, to decide a Connection's tool call for the people of that Session, and removes it before the call goes upstream; a Connection's entry never carries the plain reference, and carries no token when the Session has none. */
+/* UNIT_BOUNDARY_DESCRIPTION: the MCP entries a Session carries in its session/new, session/load and session/resume, so each of its calls names the Session: the platform's own entry first, with the Session's reference as a header after its own, then every other entry the mcp-entry driver wrote last, with the Session's token in place of the reference on each entry the api-server marked to carry it: a Connection's entry whose requests the gateway reads. The platform server reads the reference to tell Sessions apart. The gateway's check verifies the token, which the api-server signed for this Agent and reference, to decide a Connection's tool call for the people of that Session, and removes it before the call goes upstream. An entry without the mark carries no token, since nothing would remove it on the way to the server the entry names, and its calls act for nobody; no Connection's entry carries the plain reference, or a token when the Session has none. */
 export function createPlatformMcpEntryStore(
   backend: DocumentStoreBackend,
 ): PlatformMcpEntryStore {
@@ -46,7 +47,7 @@ export function createPlatformMcpEntryStore(
         const session =
           entry.name === PLATFORM_MCP_ENTRY_NAME
             ? [{ name: SESSION_REF_HEADER, value: ref }]
-            : token
+            : token && entry.carriesSessionToken
               ? [{ name: SESSION_TOKEN_HEADER, value: token }]
               : [];
         return {

@@ -101,7 +101,7 @@ describe("mcp-entry plugin", () => {
    * and token reach it only as headers in its own file, each written as the
    * variable each pi process is started with, after the entry's own headers.
    * The platform's entry carries the ref, by which the platform server tells
-   * Sessions apart; a Connection's entry carries the token and never the ref,
+   * Sessions apart; a Connection's entry marked for it carries the token and never the ref,
    * so the gateway's check decides its tool call for the people of the
    * Session the api-server signed it for, then removes it before the call
    * goes upstream. A session header a contribution names itself is replaced.
@@ -125,12 +125,18 @@ describe("mcp-entry plugin", () => {
           url: "http://hs/mcp",
           headers: { "X-A": "1" },
         },
-        entry("linear", "https://mcp.linear.app/mcp"),
+        {
+          kind: "mcp-entry",
+          name: "linear",
+          url: "https://mcp.linear.app/mcp",
+          carriesSessionToken: true,
+        },
         {
           kind: "mcp-entry",
           name: "github",
           url: "https://api.githubcopilot.com/mcp",
           headers: { "X-Platform-Session-Ref": "forged" },
+          carriesSessionToken: true,
         },
       ],
       ctx,
@@ -162,11 +168,16 @@ describe("mcp-entry plugin", () => {
           url: "http://hs/mcp",
           headers: { "X-A": "1" },
         },
-        { name: "linear", url: "https://mcp.linear.app/mcp" },
+        {
+          name: "linear",
+          url: "https://mcp.linear.app/mcp",
+          carriesSessionToken: true,
+        },
         {
           name: "github",
           url: "https://api.githubcopilot.com/mcp",
           headers: { "X-Platform-Session-Ref": "forged" },
+          carriesSessionToken: true,
         },
       ],
     ]);

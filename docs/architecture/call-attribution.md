@@ -1,6 +1,6 @@
 # Call attribution
 
-Last verified: 2026-12-13
+Last verified: 2026-12-15
 
 A tool call is decided for the people the Agent acts for, so a policy rule can depend on the person who asked.
 They are the people of the Session that made the call, not of every open turn of the Agent.
@@ -35,14 +35,20 @@ When the api-server gives none within five seconds, the Session starts without o
 
 ### Where the token goes
 
-Every Connection's entry the runtime writes carries the token.
+A Connection's entry carries the token only when the gateway reads its requests.
+That is an entry with an `https` address on a host the Connection injects its credential into, once the Connection has that credential.
+Only such a host has a chain at the gateway, and only a chain can remove a header.
+The api-server marks those entries when it delivers them to the runtime, and the runtime gives the token to a marked entry only.
+Any other entry carries no token, so its calls act for nobody.
+That is the entry of a Connection with no credential, of an OAuth Connection nobody has signed in to yet, or of one with a plain `http` address.
+Its requests pass the gateway unread, as a TLS tunnel or as plain HTTP, so a token on them would reach the server the Connection names.
 The platform's own entry carries the plain reference, which the platform's own MCP server reads for its tools.
 A harness that takes MCP servers in its `session/new`, `session/load` and `session/resume` gets every entry there with its header.
 A harness whose entries name variables, as Pi's do, gets the reference on the platform's entry of its file.
-It gets the token on every Connection's entry, filled in per Session.
+It gets the token on every marked entry, filled in per Session.
 Bob lets its own file outrank a Session's entries, so its chat process hides from the file every entry the runtime wrote, as it hides the platform's own.
 The gateway's check hands the token to the gate.
-Each Connection's chain removes it, and the reference, before the call goes upstream, so the server the Connection names never sees either.
+The Connection's chain removes it, and the reference, before the call goes upstream, so the server the Connection names never sees either.
 
 ### Checking the token
 
@@ -50,7 +56,7 @@ The gate checks the token's signature and that its Agent is the calling Agent.
 It then asks the Agent's runtime which Session its reference names (`sessions.byRef`), and keeps the answer.
 Some calls act for nobody, and give people null, even while someone's turn is open in another Session:
 
-- a call with no token;
+- a call with no token, as every call of a Connection whose entry carries none;
 - a call with a malformed, altered or wrongly signed token, or one signed for another Agent;
 - a call whose reference the runtime does not know or cannot answer for;
 - a scheduled run's call, or a channel turn's without a signed-in Sender.
@@ -72,6 +78,7 @@ No rule reads the people yet.
 - The people the Agent acts for are the Senders the relay stamped and the realm roles of their verified sign-in, never a Sender the client claims.
 - A Connection's tool call is decided for the people of a Session only when it carries a Session token the api-server signed for the calling Agent.
   Any other call acts for nobody.
+- The runtime puts the Session token only on an entry whose requests go through a chain that removes it, so it never reaches the server a Connection names.
 
 ## Related
 

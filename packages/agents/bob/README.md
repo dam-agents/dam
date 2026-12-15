@@ -44,7 +44,7 @@ The one ACP capability Bob does not implement is `session/set_model` — model s
 
 MCP servers arrive the platform way, as a runtime-channel contribution written to `~/.bob/settings/mcp.json` (see [`runtime-manifest.yaml`](rootfs/app/runtime-manifest.yaml)).
 Bob also registers the servers a `session/new`, `session/load` or `session/resume` carries, into that session's own harness: `type: http` with `url` and `headers`; it rejects SSE and ACP transports.
-The platform uses that for every server it writes, its own and each Connection's, so each chat session calls its own under its session ref and each Connection's under its session token (see [Session ref](#session-ref)).
+The platform uses that for every server it writes, its own and each Connection's, so each chat session calls its own under its session ref and each Connection's whose requests the gateway reads under its session token (see [Session ref](#session-ref)).
 
 ### Session ref
 
@@ -52,7 +52,7 @@ The platform MCP server learns which session calls it from the `x-platform-sessi
 agent-runtime gives every session an opaque ref and adds the platform entry, with that header, to the `mcpServers` of each `session/new`, `session/load` and `session/resume` it sends.
 Bob registers it, but keeps one server per name and lets an entry of `~/.bob/settings/mcp.json` outrank one a session carried, and the mcp-entry driver writes the platform entry there under the same name for the terminal's `bob chat`.
 Left alone, the file's entry wins and every Bob chat session calls the platform tools anonymously: a `start_thread` is refused, as it cannot tell which session the thread belongs to.
-The same holds for each Connection's entry, which a session carries with its session token in the `x-platform-session-token` header instead of the ref, and whose tool calls the gateway decides for the people of the session that token names: a call with no token acts for nobody.
+The same holds for each Connection's entry, which a session carries with its session token in the `x-platform-session-token` header instead of the ref when the gateway reads its requests, and whose tool calls the gateway decides for the people of the session that token names: a call with no token acts for nobody.
 The file's entries carry neither header, since Bob's binding names no variable for them.
 
 So `harness-chat` always preloads [`bob-mcp-file.mjs`](rootfs/usr/local/lib/bob-mcp-file.mjs) into `bob acp`.

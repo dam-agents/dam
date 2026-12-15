@@ -516,7 +516,7 @@ func leafTLSContext(p bootstrapParams) ev {
 	}
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a chain removes before a request goes upstream: the gateway's own Connection marker and the Model Router's stamps, the Session token every Connection's MCP entry of the runtime carries, and the Session reference, which a Connection's entry no longer carries but a call may still claim. The ext_authz check reads the token to decide the call for the people of its Session; the server the Connection names never sees either. The outer listener keeps the reference, since the platform's own MCP server, reached through it, reads it. */
+/* UNIT_BOUNDARY_DESCRIPTION: what a chain removes before a request goes upstream: the gateway's own Connection marker and the Model Router's stamps, the Session token a Connection's MCP entry of the runtime carries, and the Session reference, which a Connection's entry no longer carries but a call may still claim. The ext_authz check reads the token to decide the call for the people of its Session; the server the Connection names never sees either. Only a chain removes them: a request to a host with no chain leaves as a TLS tunnel or as plain http with its headers as the Agent sent them, which is why the runtime puts the token only on an entry whose host has a chain. The outer listener keeps the reference, since the platform's own MCP server, reached through it, reads it. */
 func chainHeadersToRemove(p bootstrapParams) []any {
 	headers := []any{connectionAddressHeader, sessionStampHeader, harnessStampHeader, callStampHeader, sessionRefHeader, sessionTokenHeader}
 	if p.HarnessGuardAgent != "" {
