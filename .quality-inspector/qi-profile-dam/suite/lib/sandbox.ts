@@ -200,10 +200,11 @@ export async function githubSignIn(
   });
   const authorize = screen.getByRole('button', /^authorize\b/i).first();
   const checkupAsked = screen.getByRole('button', /^verify 2fa now$/i).first();
+  const checkupTitle = screen.getByRole('heading', /^verify two-factor authentication$/i).first();
   let checkedUp = false;
   for (const until = Date.now() + timeout; Date.now() < until && (await onGitHub(browser)); ) {
     if (await authorize.isVisible()) break;
-    if (CHECKUP.test(await browser.url()) || (await checkupAsked.isVisible())) {
+    if (CHECKUP.test(await browser.url()) || (await checkupAsked.isVisible()) || (await checkupTitle.isVisible())) {
       if (checkedUp) throw new Error('GitHub still asks for its 2FA checkup after the checkup took a new authenticator code');
       checkedUp = true;
       await passCheckup({ screen, browser, who }, authorizePage, timeout);
@@ -242,7 +243,7 @@ async function passCheckup({ screen, browser, who }: { screen: Scr; browser: Brw
     if (await verify.isVisible()) await verify.tap();
     await code.waitFor({ state: 'hidden', timeout: 10_000 });
   }).catch(() => {
-    throw new Error('GitHub did not take the authenticator code of its 2FA checkup');
+    throw new Error('GitHub did not take the authenticator code of its 2FA checkup, or the network refused the request that sends it');
   });
   await browser.goto(authorizePage);
 }
