@@ -1,0 +1,73 @@
+import { writeFile } from "node:fs/promises";
+import { Command } from "commander";
+import { EXIT_RUNTIME_FAILURE, EXIT_SUCCESS } from "../../shared/exit-codes.js";
+import { resolveActiveHost } from "../../shared/preflight.js";
+import { writeStdoutAndExit } from "../../shared/stdout.js";
+import { trpcCall } from "../../shared/trpc/classify.js";
+import { exitOnServiceError } from "../../shared/trpc/print.js";
+import { positiveInt, type ArtifactCommandDeps } from "./shared.js";
+
+interface DownloadOptions {
+  version?: number;
+  output?: string;
+  server?: string;
+}
+
+export function buildDownloadCommand(deps: ArtifactCommandDeps): Command {
+  return new Command("download")
+    .description(
+      "Save an artifact's bytes, text or binary, any size, to a file in this machine",
+    )
+    .argument("<artifact-id>", "the artifact's id")
+    .option(
+      "--version <n>",
+      "the version to download; the current one otherwise",
+      positiveInt("--version"),
+    )
+    .option(
+      "-o, --output <path>",
+      "where to save it, or - for standard output; the artifact's file name in this folder otherwise",
+    )
+    .option(
+      "--server <url>",
+      "override the configured server URL for this call",
+    )
+    .addHelpText(
+      "after",
+      "\nExamples:\n  dam artifact download 3f2a9c\n  dam artifact download 3f2a9c --version 2 -o old.html\n",
+    )
+    .action(async (id: string, opts: DownloadOptions) => {
+      const host = await resolveActiveHost(deps, opts.server);
+      const trpc = deps.buildTrpc(host);
+      const ticket = await trpcCall(() =>
+        trpc.artifactLibrary.downloadUrl.query({
+          id,
+          ...(opts.version ? { version: opts.version } : {}),
+        }),
+      );
+      exitOnServiceError(ticket, host);
+      let bytes: Uint8Array;
+      try {
+        bytes = await deps.transfer.get(ticket.value.url);
+      } catch (e) {
+        process.stderr.write(
+          `error: downloading ${id} failed: ${(e as Error).message}\n`,
+        );
+        process.exit(EXIT_RUNTIME_FAILURE);
+      }
+      if (opts.output === "-") return writeStdoutAndExit(bytes, EXIT_SUCCESS);
+      const path = opts.output ?? ticket.value.fileName;
+      try {
+        await writeFile(path, bytes);
+      } catch (e) {
+        process.stderr.write(
+          `error: cannot write ${path}: ${(e as Error).message}\n`,
+        );
+        process.exit(EXIT_RUNTIME_FAILURE);
+      }
+      process.stdout.write(
+        `Saved version ${String(ticket.value.version)} of ${id} to ${path} (${String(bytes.byteLength)} bytes).\n`,
+      );
+      process.exit(EXIT_SUCCESS);
+    });
+}

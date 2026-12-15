@@ -1,4 +1,6 @@
 import type { FeaturedKitAddress } from "api-server-api";
+import type { RestrictedEgress } from "../../modules/egress-rules/compose.js";
+import type { SessionMessages } from "../../modules/runtime-delivery/index.js";
 import type { AgentAccess } from "../../modules/agent-keys/index.js";
 import type { CoreV1Api } from "@kubernetes/client-node";
 import type { EnvironmentGate } from "../../modules/environments/index.js";
@@ -30,10 +32,10 @@ import type {
   AgentCleanupHook,
   AgentsRepository,
   ContributionsProgressPort,
-  OnboardingChecklistReader,
   PresetSeeder,
 } from "../../modules/agents/index.js";
 import type { K8sClient } from "../../modules/agents/infrastructure/k8s.js";
+import type { OnboardingChecklistRepository } from "../../modules/starter-kits/index.js";
 import type { AgentStateCache } from "../../modules/agents/infrastructure/agent-state-cache.js";
 import type { KeycloakUserDirectory } from "../../modules/agents/infrastructure/keycloak-user-directory.js";
 import type { PublicAgentPageService } from "../../modules/agents/index.js";
@@ -137,13 +139,15 @@ export interface ApiServerDeps {
   platformAccess: AgentAccess;
   trustedHosts: readonly string[];
   insideHosts: readonly string[];
+  // UNIT_BOUNDARY_DESCRIPTION: what says an Agent is a Restricted Agent, for the rule a proposal is checked against and for its refusal.
+  restrictedEgress: RestrictedEgress;
   agentCleanupHooks: readonly AgentCleanupHook[];
   environmentsFor: (owner: string) => EnvironmentsServiceImpl;
   secretStore: SecretStore;
   runtimeMutator: RuntimeMutator;
   outboxRepo: OutboxRepo;
   contributionsProgress: ContributionsProgressPort;
-  onboardingChecklists: OnboardingChecklistReader;
+  onboardingChecklists: OnboardingChecklistRepository;
   getAgentCapabilities: (agentId: string) => Promise<unknown>;
   schedulesBoot: SchedulesBoot;
   mountTelemetryRoutes: (app: Hono<{ Variables: ApiVariables }>) => void;
@@ -192,4 +196,5 @@ export interface ApiServerDeps {
   sessionPresence: SessionPresence;
   wakeAgent: (agentId: string) => Promise<void>;
   artifactLibraryFor: ArtifactLibraryFor;
+  sessionMessages: SessionMessages;
 }

@@ -38,8 +38,7 @@ Two mechanics, for the whole run:
 
 - **Paths.** This file sits beside `scripts/` and `references/`.
   Resolve those relative to this file, wherever it lies.
-- **Tools.** `submit_case_study`, `get_case_study_baseline`, `list_artifacts`, `create_artifact`, and `update_artifact` live on the `platform-outbound` MCP server.
-  If a schema is not loaded, fetch it with ToolSearch, e.g. `select:mcp__platform-outbound__submit_case_study`.
+- **Commands.** `dam case-study baseline` and `dam case-study submit` act on you; the artifact goes through the `dam artifact` commands.
 
 ## Step 1: Mine your real history
 
@@ -60,16 +59,16 @@ Then work these sources in order.
    Each schedule is part of the job.
 4. **Workspace.** Your standing setup and accumulated state: the mission and rules behind everything the document describes.
    Read CLAUDE.md, AGENTS.md, the READMEs, and the tree; then notes, memory files, logs, ledgers, state files, installed skills.
-5. **Previous edition.** Call `get_case_study_baseline`: your most recent edition before this week, as the owner curated it.
+5. **Previous edition.** Run `dam case-study baseline --json`: your most recent edition before this week, as the owner curated it.
    A claim the owner removed earns no continuity, and the baseline only fills "Since last edition" and the "(also last edition)" tags, never this week's claims.
-   A null edition, or the tool missing: write "first edition".
+   A null edition, or the command failing: write "first edition".
 
 While mining, collect for the document's platform-facing sections:
 
 - **Feature use.** How each platform feature carries the work, and which sit unused, and why.
 - **Platform friction.** Moments someone actually hit in the window: a request that failed, a wall someone worked around, an owner ask the platform could not serve.
   Platform state you merely notice while mining is not friction.
-  The subject is the platform, not the model and not a hard task; what only this run's own production needed (submission, baseline, artifact tools) never counts.
+  The subject is the platform, not the model and not a hard task; what only this run's own production needed (submission, baseline, artifact commands) never counts.
 
 If the window holds no sessions at all (no platform index, nothing in the harness store), reply that there is nothing to summarize and stop.
 Submit nothing.
@@ -100,12 +99,12 @@ No em dashes in paragraphs.
 ## Step 4: Publish and submit
 
 1. Title the document `Agent case study - week of <YYYY-MM-DD>`, the Monday of this week in UTC: `date -u -d "-$(( $(date -u +%u) - 1 )) days" +%F`.
-2. Look it up with `list_artifacts`, passing both `search` (the title) and `mine_only: true`.
-   Found: `update_artifact` with the new content.
-   Not found: `create_artifact`, markdown type, private visibility.
-   If the artifact tools fail, continue.
-3. Call `submit_case_study` with `content` (the full document), `window_start`, `window_end`, and the `artifact_id` from step 2 if you have one.
-4. If `submit_case_study` is unavailable or fails, stop and say so plainly: the draft exists, nothing left the owner's boundary.
+2. Write the document to a file, `case-study.md`, and look it up with `dam artifact list --search "<the title>" --json`, which lists only your own artifacts.
+   Found: `dam artifact update <id> case-study.md --json`.
+   Not found: `dam artifact create case-study.md --title "<the title>" --type markdown --json`, which keeps it private.
+   If the artifact commands fail, continue.
+3. Run `dam case-study submit --file case-study.md --window-start <window_start> --window-end <window_end>`, with `--artifact <id>` from step 2 if you have one.
+4. If `dam case-study submit` fails, stop and say so plainly: the draft exists, nothing left the owner's boundary.
 
 ## Step 5: Reply
 

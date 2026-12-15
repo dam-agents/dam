@@ -1,6 +1,6 @@
 # Interactive pages
 
-Last verified: 2026-12-09
+Last verified: 2026-12-11
 
 An **interactive page** is an HTML [artifact](artifact-library.md) that talks to the Agent that published it.
 It shows content the platform keeps for it, sends the Agent prompts, and shares live state with the Agent's own server.
@@ -33,7 +33,7 @@ Past versions cannot send prompts or requests.
 ### Page data
 
 **Page data** is named pieces, such as text, JSON or images, that the platform keeps beside the page's versions.
-The Agent writes them with its artifact tools, with a version or on their own; writing pieces publishes no new version.
+The Agent writes them with `dam artifact`, with a version or on their own; writing pieces publishes no new version.
 A piece holds at most 10 MB, and a page at most 50 MB in at most 1,000 pieces.
 A page reads pieces by name, so it shows its content whether its Agent runs or not.
 Anyone who may open a page may read all its pieces, so a public page makes its page data public.

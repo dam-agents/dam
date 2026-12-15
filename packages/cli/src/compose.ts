@@ -3,10 +3,16 @@ import { composeAgentModule } from "./modules/agent/compose.js";
 import { buildApproveCommand } from "./modules/approval/commands/approve.js";
 import { buildDenyCommand } from "./modules/approval/commands/deny.js";
 import { buildListCommand as buildApprovalListCommand } from "./modules/approval/commands/list.js";
-import { buildShareCommand as buildArtifactShareCommand } from "./modules/artifact/commands/share.js";
+import { composeArtifactModule } from "./modules/artifact/compose.js";
 import { composeAuthModule } from "./modules/auth/compose.js";
 import { createBrowserOpener } from "./modules/auth/index.js";
 import { buildBudgetCommand } from "./modules/budget/commands/budget.js";
+import {
+  buildBaselineCommand as buildCaseStudyBaselineCommand,
+  buildReleasedCommand as buildCaseStudyReleasedCommand,
+  buildSubmitCommand as buildCaseStudySubmitCommand,
+} from "./modules/case-study/commands/case-study.js";
+import { buildCheckCommand as buildChatFormCheckCommand } from "./modules/chat-form/commands/check.js";
 import { buildAvailableCommand as buildChannelAvailableCommand } from "./modules/channel/commands/available.js";
 import { buildListCommand as buildChannelListCommand } from "./modules/channel/commands/list.js";
 import { buildSlackConnectCommand } from "./modules/channel/commands/slack-connect.js";
@@ -18,7 +24,7 @@ import {
 } from "./modules/channel/commands/slack-dm.js";
 import { buildTelegramBotCommand } from "./modules/channel/commands/telegram-bot.js";
 import {
-  buildSessionsPort,
+  sessionsPortBuilder,
   composeChatModule,
 } from "./modules/chat/compose.js";
 import { composeCliModule } from "./modules/cli/compose.js";
@@ -42,6 +48,15 @@ import { buildPresetCommand as buildEgressPresetCommand } from "./modules/egress
 import { buildRevokeCommand as buildEgressRevokeCommand } from "./modules/egress/commands/revoke.js";
 import { buildTrustedHostsCommand as buildEgressTrustedHostsCommand } from "./modules/egress/commands/trusted-hosts.js";
 import { buildUpdateCommand as buildEgressUpdateCommand } from "./modules/egress/commands/update.js";
+import {
+  buildProposalStatusCommand as buildEgressProposalStatusCommand,
+  buildProposeCommand as buildEgressProposeCommand,
+} from "./modules/egress/commands/propose.js";
+import {
+  buildRequestSecretCommand as buildConnectionRequestSecretCommand,
+  buildSecretOptionsCommand as buildConnectionSecretOptionsCommand,
+  buildSecretStatusCommand as buildConnectionSecretStatusCommand,
+} from "./modules/connection/commands/agent-secret.js";
 import { buildFileGetCommand } from "./modules/file/commands/get.js";
 import { buildFileListCommand } from "./modules/file/commands/list.js";
 import { buildFilePutCommand } from "./modules/file/commands/put.js";
@@ -50,6 +65,17 @@ import { createBundleBuilder } from "./modules/import/infrastructure/bundle-buil
 import { buildApplyCommand as buildKitApplyCommand } from "./modules/kit/commands/apply.js";
 import { buildListCommand as buildKitListCommand } from "./modules/kit/commands/list.js";
 import { buildShowCommand as buildKitShowCommand } from "./modules/kit/commands/show.js";
+import {
+  buildCancelUpdateCommand as buildKitCancelUpdateCommand,
+  buildOnboardingChecklistCommand as buildKitOnboardingChecklistCommand,
+  buildOnboardingCompleteCommand as buildKitOnboardingCompleteCommand,
+  buildOnboardingTickCommand as buildKitOnboardingTickCommand,
+  buildReportUpdateCommand as buildKitReportUpdateCommand,
+} from "./modules/kit/commands/report.js";
+import {
+  buildRefreshCommand as buildKbRefreshCommand,
+  buildStatusCommand as buildKbStatusCommand,
+} from "./modules/kb/commands/kb.js";
 import {
   buildChangesCommand as buildKitChangesCommand,
   buildSkipCommand as buildKitSkipCommand,
@@ -157,6 +183,17 @@ export function compose(): Command {
         buildKitChangesCommand(base),
         buildKitUpdateCommand(base),
         buildKitSkipCommand(base),
+        buildKitReportUpdateCommand(base),
+        buildKitCancelUpdateCommand(base),
+        group(
+          "onboarding",
+          "What an agent made from a kit reports of its onboarding, on itself",
+          [
+            buildKitOnboardingChecklistCommand(base),
+            buildKitOnboardingTickCommand(base),
+            buildKitOnboardingCompleteCommand(base),
+          ],
+        ),
       ],
     ),
     ...composeChatModule(base).commands,
@@ -178,9 +215,26 @@ export function compose(): Command {
       buildFileGetCommand(base),
       buildFilePutCommand(base),
     ]),
-    group("artifact", "See and change who can open your artifacts", [
-      buildArtifactShareCommand(base),
-    ]),
+    composeArtifactModule(base),
+    group(
+      "chat-form",
+      "Check an A2UI chat form the way the agent's web chat renders it",
+      [buildChatFormCheckCommand(base)],
+    ),
+    group(
+      "case-study",
+      "An agent's weekly case study: submit it, read its baseline, and, for an inspector's agent, read the released ones",
+      [
+        buildCaseStudySubmitCommand(base),
+        buildCaseStudyBaselineCommand(base),
+        buildCaseStudyReleasedCommand(base),
+      ],
+    ),
+    group(
+      "kb",
+      "A knowledge base's share: its state, and publishing it again",
+      [buildKbStatusCommand(base), buildKbRefreshCommand(base)],
+    ),
     group(
       "network",
       "Manage per-Agent network access rules (the pre-approvals that let an Agent reach external hosts)",
@@ -193,6 +247,8 @@ export function compose(): Command {
         buildEgressPresetCommand(base),
         buildEgressApplyPresetCommand(base),
         buildEgressTrustedHostsCommand(base),
+        buildEgressProposeCommand(base),
+        buildEgressProposalStatusCommand(base),
       ],
     ),
     group(
@@ -220,6 +276,9 @@ export function compose(): Command {
         buildConnectionGrantCommand(base),
         buildConnectionRevokeCommand(base),
         buildConnectionDefaultCommand(base),
+        buildConnectionSecretOptionsCommand(base),
+        buildConnectionRequestSecretCommand(base),
+        buildConnectionSecretStatusCommand(base),
       ],
     ),
     group(
@@ -280,7 +339,10 @@ export function compose(): Command {
         ),
       ],
     ),
-    buildMetricsCommand({ ...base, createSessionsPort: buildSessionsPort }),
+    buildMetricsCommand({
+      ...base,
+      createSessionsPort: sessionsPortBuilder(buildTrpc),
+    }),
     group("outage", "Read the model provider outages and your outage alerts", [
       buildOutageListCommand(base),
     ]),

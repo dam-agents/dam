@@ -1,41 +1,27 @@
 import type { AgentEnvironmentView } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
-import { resolveAgentOrExit } from "../../agent/commands/errors.js";
+import { agentIdOrCallingAgentOrExit } from "../../agent/commands/calling-agent.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
-import {
-  EXIT_APP_NOT_FOUND,
-  EXIT_INVALID_INPUT,
-} from "../../shared/exit-codes.js";
+import { EXIT_APP_NOT_FOUND } from "../../shared/exit-codes.js";
 import type { TrpcCommandDeps } from "../../shared/preflight.js";
 
 export type AppCommandDeps = TrpcCommandDeps & {
   createAgentService: (host: string) => AgentService;
 };
 
-const AGENT_ID = /^agent-[0-9a-f]+$/;
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: the Agent whose Apps a command acts on: the one
- * `--agent` names, by name or id, or else the Agent the CLI runs in, from
- * PLATFORM_AGENT_ID, which every agent's sandbox sets. A person at their own
- * machine names the Agent.
- */
-export async function owningAgentIdOrExit(
+/* UNIT_BOUNDARY_DESCRIPTION: the Agent whose Apps a command acts on: the one `--agent` names, or else the Agent the CLI runs in. A person at their own machine names the Agent. */
+export function owningAgentIdOrExit(
   deps: AppCommandDeps,
   host: string,
   ref: string | undefined,
 ): Promise<string> {
-  const named = ref ?? process.env.PLATFORM_AGENT_ID;
-  if (!named) {
-    process.stderr.write(
-      "error: name the agent whose Apps these are with --agent <agent>\n",
-    );
-    process.exit(EXIT_INVALID_INPUT);
-  }
-  if (AGENT_ID.test(named)) return named;
-  return (await resolveAgentOrExit(deps.createAgentService(host), named, host))
-    .id;
+  return agentIdOrCallingAgentOrExit(
+    deps.createAgentService,
+    host,
+    ref,
+    "name the agent whose Apps these are with --agent <agent>",
+  );
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: one of the Agent's own Apps by its name, or the command ends with the exit code for an App not found.

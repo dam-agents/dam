@@ -266,7 +266,6 @@ import {
   createClickhouseTelemetryReader,
   createTelemetryRoutes,
 } from "./modules/telemetry/index.js";
-import { carriesInspectorRole } from "./modules/usage/infrastructure/actor-role-flags.js";
 import { composeCaseStudiesModule } from "./modules/case-studies/index.js";
 import { composeAuditModule } from "./modules/audit/index.js";
 import { composeLiveEventsModule } from "./modules/live-events/index.js";
@@ -332,9 +331,7 @@ import {
 import {
   catalogEntryHosts,
   createCatalogSourceFromLocator,
-  createOnboardingChecklist,
   createOnboardingChecklistRepository,
-  createOnboardingMarker,
   createCatalogRefresh,
   createGitCatalogSource,
   createGitHosts,
@@ -343,7 +340,6 @@ import {
   createKitUpdateNudge,
   createSessionListReader,
   createTurnReplyReader,
-  createKitUpdateReporter,
   createLinkedKits,
   createKitSeedOutcome,
   createResolvedCatalogRepository,
@@ -362,7 +358,6 @@ import {
 import { composeAgentKeys } from "./modules/agent-keys/index.js";
 import {
   composeApprovalsSystem,
-  composeEgressProposals,
   composeOutsidePostRequests,
   composeSpendLimitQuestions,
   composeToolApprovalReports,
@@ -403,7 +398,6 @@ import {
 } from "./modules/web-search/compose.js";
 import {
   composeConnectionsAtBoot,
-  composeAgentSecretRequests,
   composeConnectionsForOwner,
   createConnectionGrantsCleanupHook,
   createConnectionNames,
@@ -2117,6 +2111,8 @@ export async function bootstrap() {
       prompts: artifactPrompts,
       validateChoice: opts?.validateChoice,
       agentState: pageAgentState,
+      sessionHeld: (agentId, sessionId) =>
+        sessionDirectory.has(agentId, sessionId),
     }).artifactLibrary;
 
   const linkChannelArtifacts: LinkOutboundArtifacts = ({
@@ -3196,6 +3192,7 @@ export async function bootstrap() {
     platformAccess: agentKeys.access,
     trustedHosts,
     insideHosts: restrictedEgress.insideHosts,
+    restrictedEgress,
     agentCleanupHooks,
     environmentsFor: environments.environmentsFor,
     secretStore,
@@ -3252,33 +3249,11 @@ export async function bootstrap() {
     sessionPresence,
     wakeAgent: wakeAgentFor,
     artifactLibraryFor,
+    sessionMessages: runtimeDelivery.sessionMessages,
   };
-  const onboardingChecklistFor = (owner: string) =>
-    createOnboardingChecklist({
-      agents: harnessAgentsServiceFor(owner),
-      repo: onboardingChecklists,
-      ownerSub: owner,
-    });
   const harnessDeps = {
     toolApprovalsFor: (owner: string) =>
       composeToolApprovalReports(approvalsRelay, owner),
-    agentSecretRequestsFor: (owner: string, agentId: string) =>
-      composeAgentSecretRequests({
-        ownerId: owner,
-        agentId,
-        db,
-        uiBaseUrl: config.uiBaseUrl,
-        stores: connectionsBoot.secretRequestStores,
-        templates: connectionsBoot.templates,
-      }),
-    egressProposalsFor: (owner: string, agentId: string) =>
-      composeEgressProposals({
-        db,
-        ruleMatcher: createEgressRuleMatchAdapter(db, restrictedEgress),
-        agentId,
-        ownerSub: owner,
-        isRestricted: restrictedEgress.isRestricted,
-      }),
     outsidePostRequestsFor: (owner: string, agentId: string) =>
       composeOutsidePostRequests({ db, agentId, ownerSub: owner }),
     ...(webSearchProvider
@@ -3331,33 +3306,8 @@ export async function bootstrap() {
     runtimeHello: runtimeDelivery.hello,
     sessionDirectory,
     artifacts,
-    agentsRepo,
     artifactLibraryFor,
-    agentsServiceFor: harnessAgentsServiceFor,
-    caseStudySubmissions: caseStudies.submissions,
-    caseStudyInspection: caseStudies.inspection,
-    carriesInspectorRole: carriesInspectorRole(db, subPseudonymizer),
     spendCalls: spend.agentSpend,
-    sessionMessages: runtimeDelivery.sessionMessages,
-    markOnboardingComplete: (agentId: string, owner: string) =>
-      createOnboardingMarker({
-        agents: harnessAgentsServiceFor(owner),
-        markAgentOnboarded: (id, at) =>
-          agentsRepo.patchAnnotation(id, ANN_STARTER_KIT_ONBOARDED, at),
-      })(agentId, owner),
-    kitUpdateReporter: createKitUpdateReporter({
-      agentsFor: harnessAgentsServiceFor,
-      marks: createKitUpdateMarks(agentsRepo),
-    }),
-    onboardingChecklist: {
-      set: (
-        agentId: string,
-        owner: string,
-        steps: readonly { id: string; label: string }[],
-      ) => onboardingChecklistFor(owner).set(agentId, steps),
-      complete: (agentId: string, owner: string, id: string) =>
-        onboardingChecklistFor(owner).complete(agentId, id),
-    },
   };
   const extAuthzDeps = {
     port: config.extAuthzPort,

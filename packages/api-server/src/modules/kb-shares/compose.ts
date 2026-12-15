@@ -1,9 +1,5 @@
 import type { Db } from "db";
-import type {
-  AgentsService,
-  KbSharesService,
-  KbShareView,
-} from "api-server-api";
+import type { AgentsService, KbSharesService } from "api-server-api";
 import {
   MAX_FILES,
   PER_FILE_MAX_BYTES,
@@ -133,32 +129,6 @@ export function composeKbSharesForOwner(
   opts: Omit<ComposeShareServiceOpts, "logActor">,
 ): { kbShares: KbSharesService } {
   return { kbShares: composeShareService(opts) };
-}
-
-export interface KbShareAgentOps {
-  share(agentId: string): Promise<KbShareView>;
-  refresh(agentId: string): Promise<KbShareView>;
-  status(agentId: string): Promise<KbShareView | null>;
-}
-
-export function kbShareAgentOps(
-  service: Pick<KbSharesService, "status" | "create" | "refresh">,
-): KbShareAgentOps {
-  return {
-    async share(agentId) {
-      const existing = await service.status(agentId);
-      if (existing) return existing;
-      return service.create({ agentId });
-    },
-    refresh: (agentId) => service.refresh({ agentId }),
-    status: (agentId) => service.status(agentId),
-  };
-}
-
-export function composeKbShareAgentOps(
-  opts: Omit<ComposeShareServiceOpts, "logActor">,
-): KbShareAgentOps {
-  return kbShareAgentOps(composeShareService({ ...opts, logActor: "agent" }));
 }
 
 export function createKbShareResolver(db: Db): (

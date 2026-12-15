@@ -1,6 +1,7 @@
 import type { Db } from "db";
 import type {
   ApprovalsService,
+  EgressProposalsService,
   PromotionRule,
   SessionCategory,
   SpendLimitPayload,
@@ -325,6 +326,21 @@ export function composeEgressProposals(deps: {
     ownerSub: deps.ownerSub,
     ...(deps.isRestricted ? { isRestricted: deps.isRestricted } : {}),
   });
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the network rules proposed through the API for the owner's Agents, each for the one Agent the call names, after the enforcement point decided the call on that Agent. A proposal is an approval only the owner answers. */
+export function composeEgressProposalsForOwner(deps: {
+  db: Db;
+  ruleMatcher: EgressRuleMatcher;
+  ownerSub: string;
+  isRestricted?: (agentId: string) => Promise<boolean>;
+}): EgressProposalsService {
+  const forAgent = (agentId: string) =>
+    composeEgressProposals({ ...deps, agentId });
+  return {
+    propose: (agentId, input) => forAgent(agentId).propose(input),
+    status: (agentId, id) => forAgent(agentId).status(id),
+  };
 }
 
 export function listPendingApprovalAgentIds(db: Db): Promise<string[]> {

@@ -87,6 +87,7 @@ export interface ComposeArtifactLibraryForOwnerOpts {
   prompts: ViewerPromptDelivery;
   validateChoice?: ArtifactLibraryDeps["validateChoice"];
   agentState?: ArtifactLibraryDeps["agentState"];
+  sessionHeld?: ArtifactLibraryDeps["sessionHeld"];
 }
 
 export type ArtifactLibraryFor = (
@@ -125,6 +126,7 @@ export function composeArtifactLibraryForOwner(
       ...(opts.agentState ? { agentState: opts.agentState } : {}),
       promptChoices: createArtifactPromptChoices(opts.db),
       ...(opts.validateChoice ? { validateChoice: opts.validateChoice } : {}),
+      ...(opts.sessionHeld ? { sessionHeld: opts.sessionHeld } : {}),
     }),
   };
 }

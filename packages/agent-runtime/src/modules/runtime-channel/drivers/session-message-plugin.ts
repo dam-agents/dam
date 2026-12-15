@@ -31,8 +31,7 @@ export function sessionMessagePrompt(
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Handles the session-message Event: one of the
- * agent's Sessions sent text into another through the send_session_message
- * tool. The message joins the target Session's turn in flight where the
+ * agent's Sessions sent text into another with `dam session send`. The message joins the target Session's turn in flight where the
  * harness can take it mid-turn, else waits for the turn to end, as a message
  * typed in the chat does. The outcome goes back over the event report; the
  * platform tells the sending Session when it is a failure.

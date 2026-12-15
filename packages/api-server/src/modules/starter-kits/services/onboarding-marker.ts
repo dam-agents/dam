@@ -37,7 +37,7 @@ export function createOnboardingMarker(
       category: "resource",
       actor: owner,
       actorKind: "agent",
-      surface: "mcp",
+      surface: "cli",
       agentId,
       result: "success",
       target: agent.starterKit,

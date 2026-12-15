@@ -225,7 +225,6 @@ function createLeaseWorld(opts: {
         channelFor: scoped.channelFor,
         workingDir: "/workspace",
         idleReapDelayMs: IDLE_REAP_DELAY_MS,
-        onArtifactTouch: () => {},
         undeliveredPrompts: undelivered,
         activeTurns: createActiveTurnStore(memoryDocumentBackend()),
         sessionMetadata: metadata.store,

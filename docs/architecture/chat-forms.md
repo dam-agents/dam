@@ -1,6 +1,6 @@
 # Chat forms
 
-Last verified: 2026-12-10
+Last verified: 2026-12-11
 
 An Agent can put interactive UI into its reply in the web chat, such as a form, a set of choices, a card or a diff.
 The format is [A2UI](https://a2ui.org) 1.0: the Agent describes the UI as data against a component **catalog**, and the chat draws it with the app's own components.
@@ -48,8 +48,9 @@ The runtime sends the Session a new prompt that lists the problems and asks for 
 The chat hides that prompt and shows that the Agent is fixing the form.
 After two failed fixes, the next prompt asks for plain text and announces no capabilities, so the loop ends.
 
-The Agent can also check a reply before it sends it, with the `check_chat_form` tool on its platform MCP server.
-The tool is optional: it only saves the round trip the platform's check would make.
+The Agent can also check a reply before it sends it, with `dam chat-form check`.
+The command reads the Agent's chat form settings through the API and runs the same check on the Agent's own machine.
+It is optional: it only saves the round trip the platform's check would make.
 
 A block the platform's check did not send back, for example because the user already sent another message, shows its errors under it.
 A button forwards them to the Agent, and a second button asks the Agent for plain text instead.
@@ -64,7 +65,7 @@ The owner sets how each Agent may use forms, in its Interactive chat section:
 - **Chat input**: whether the Agent may lock the message box until a short form is answered.
 
 The settings travel inside the capability announcement, so a change applies from the next message, without a new session.
-With forms off, nothing is announced and the check tool is not offered, so the Agent asks in plain text.
+With forms off, nothing is announced and the check command tells the Agent to ask in plain text.
 The check reports a form that goes against a setting, and the chat ignores a lock the owner did not allow.
 
 ### Surfaces across a session

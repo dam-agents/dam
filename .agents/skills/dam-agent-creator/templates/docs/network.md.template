@@ -55,10 +55,10 @@ A viewer may add requests and only the owner dismisses them; the server enforces
 Under `agent_network: dam` (the default; a missing key is `dam`):
 
 1. `python3 "$HOME/scripts/network-server.py" render` writes `work/network.html` with the snapshot inlined.
-2. First time: `create_artifact {title: "Agent network: <agent.name>", content, file_name: "agent-network.html", type: "html", interactive: true, icon: "🕸️"}`.
+2. First time: `dam artifact create work/network.html --title "Agent network: <agent.name>" --file-name agent-network.html --type html --interactive --icon 🕸️ --json`.
    Keep its id in `work/network-publish.json`.
    The page stays private; the owner shares it with named people in the app's Share dialog, never you.
-3. Later: `update_artifact {id, content}` on the kept id, so the link stays the same.
+3. Later: `dam artifact update <id> work/network.html --json` on the kept id, so the link stays the same.
 
 Publish again after a pin, after a manifest publish, and in every audit.
 Under `agent_network: off`, publish nothing, keep the log, and say so in the audit report.

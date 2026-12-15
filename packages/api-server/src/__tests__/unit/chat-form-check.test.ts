@@ -1,17 +1,11 @@
-// TEST_OVERVIEW: check_chat_form validates an agent's chat form the way the web chat replays it, reports forms that go against the agent's chat form preferences, and after the third failed attempt tells the agent to ask in plain text.
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+// TEST_OVERVIEW: the chat form check, which `dam chat-form check` runs, validates an agent's chat form the way the web chat replays it and reports forms that go against the agent's chat form preferences.
 import { describe, expect, it } from "vitest";
 import {
   A2UI_CHAT_EXTENSION_ID,
   A2UI_PLATFORM_CATALOG_ID,
   buildConversation,
   checkChatForm,
-  DEFAULT_CHAT_FORM_PREFERENCES,
-  type ChatFormPreferences,
 } from "api-server-api/chat-forms";
-import { registerChatFormTools } from "../../modules/chat-forms/index.js";
 
 function block(messages: unknown[]): string {
   return `Pick one:\n<a2ui-json>\n${JSON.stringify(messages)}\n</a2ui-json>`;
@@ -70,23 +64,7 @@ const TWO_QUESTIONS_LOCKED = block([
   },
 ]);
 
-async function client(
-  preferences: ChatFormPreferences = DEFAULT_CHAT_FORM_PREFERENCES,
-) {
-  const server = new McpServer({ name: "test", version: "1.0.0" });
-  registerChatFormTools(server, preferences);
-  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverSide);
-  const mcp = new Client({ name: "test", version: "1.0.0" });
-  await mcp.connect(clientSide);
-  return mcp;
-}
-
-function text(result: Awaited<ReturnType<Client["callTool"]>>): string {
-  return (result.content as { text: string }[])[0]?.text ?? "";
-}
-
-describe("check_chat_form", () => {
+describe("the chat form check", () => {
   // TEST_SCENARIO: a surface that locks the composer must render a Button with an event from root, so one no component lists does not count, and an update to a surface an earlier reply created is checked without asking for createSurface.
   it("reports a locked form whose answer button is not rendered and accepts an update to an earlier surface", () => {
     const locked = checkChatForm(LOCKED_WITHOUT_BUTTON);
@@ -109,7 +87,7 @@ describe("check_chat_form", () => {
       problems: [],
     });
   });
-  // TEST_SCENARIO: an object with only a "path" key in an action context or an input value is not a data binding, so the tool reports it and names {"@path": "/x"}, and a real binding passes.
+  // TEST_SCENARIO: an object with only a "path" key in an action context or an input value is not a data binding, so the check reports it and names {"@path": "/x"}, and a real binding passes.
   it("reports a path key written without the @ and names the binding shape", () => {
     const withBindings = (context: unknown, value: unknown) =>
       checkChatForm(
@@ -190,23 +168,15 @@ describe("check_chat_form", () => {
     );
   });
 
-  // TEST_SCENARIO: with one question per form, no recommendations and no input lock, the tool reports each of them on a form the defaults accept.
-  it("reports a form that goes against the agent's chat form preferences", async () => {
+  // TEST_SCENARIO: with one question per form, no recommendations and no input lock, the check reports each of them on a form the defaults accept.
+  it("reports a form that goes against the agent's chat form preferences", () => {
     expect(checkChatForm(TWO_QUESTIONS_LOCKED).ok).toBe(true);
-    const mcp = await client({
+    const { ok, problems } = checkChatForm(TWO_QUESTIONS_LOCKED, {
       forms: "input",
       pacing: "one-at-a-time",
       recommend: "off",
       lockComposer: false,
     });
-    const result = await mcp.callTool({
-      name: "check_chat_form",
-      arguments: { reply: TWO_QUESTIONS_LOCKED, attempt: 1 },
-    });
-    const { ok, problems } = JSON.parse(text(result)) as {
-      ok: boolean;
-      problems: { code: string; message: string }[];
-    };
     expect(ok).toBe(false);
     expect(problems.map((problem) => problem.code)).toEqual([
       "USER_PREFERENCE",
@@ -356,26 +326,5 @@ describe("check_chat_form", () => {
       checkChatForm(["Let me look.", form.slice(form.indexOf("<a2ui-json>"))])
         .ok,
     ).toBe(true);
-  });
-
-  // TEST_SCENARIO: the third failed check tells the agent to ask in plain text, and a fourth attempt is refused.
-  it("sends the agent to plain text after the third failed attempt", async () => {
-    const mcp = await client();
-    const second = await mcp.callTool({
-      name: "check_chat_form",
-      arguments: { reply: LOCKED_WITHOUT_BUTTON, attempt: 2 },
-    });
-    expect(JSON.parse(text(second)).next).toContain("attempt 3");
-    const third = await mcp.callTool({
-      name: "check_chat_form",
-      arguments: { reply: LOCKED_WITHOUT_BUTTON, attempt: 3 },
-    });
-    expect(JSON.parse(text(third)).next).toContain("plain text");
-    const fourth = await mcp.callTool({
-      name: "check_chat_form",
-      arguments: { reply: LOCKED_WITHOUT_BUTTON, attempt: 4 },
-    });
-    expect(fourth.isError).toBe(true);
-    expect(text(fourth)).toContain("plain text");
   });
 });

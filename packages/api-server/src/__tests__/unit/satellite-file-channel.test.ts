@@ -1225,12 +1225,7 @@ describe("what a session is told about its mounts", () => {
       namespace: "platform",
       schedulesServiceFor: () => ({}),
       artifactLibraryFor: () => ({}),
-      carriesInspectorRole: async () => false,
       readsChannelHistory: async () => false,
-      chatFormPreferences: async () => null,
-      caseStudySubmissions: {},
-      caseStudyInspection: {},
-      agentImage: async () => null,
       satelliteOps: { granted: async () => [] },
       satelliteMounts: {
         filesFor: async () => [
@@ -1239,9 +1234,6 @@ describe("what a session is told about its mounts", () => {
         isPresent: async () => present,
       },
       satelliteWaitDeadlineMs: 240_000,
-      sessionMessages: {},
-      agentSecretRequestsFor: () => ({}),
-      egressProposalsFor: () => ({}),
     } as unknown as MountMcpDeps);
 
     const instructions = async () => {
