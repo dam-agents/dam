@@ -1,3 +1,5 @@
+import { SEALED_LIBRARY_HOSTS } from "./page-seal.js";
+
 export interface PageScriptFacts {
   requests: {
     line: number;
@@ -89,9 +91,21 @@ export function checkInteractivePage(
   for (const src of facts.externalScripts)
     warnings.push({
       line: null,
-      message: `loads a script from ${src}; the check cannot read it, and the snapshot runs it from the web.`,
+      message: isSealedLibrary(src)
+        ? `loads a script from ${src}; the check cannot read it, and the snapshot runs it from the web.`
+        : `loads a script from ${src}; a sealed page blocks it. A sealed page loads scripts only from ${SEALED_LIBRARY_HOSTS.join(", ")}: move the script to one of them or put it into the page.`,
     });
   return { blocking, warnings };
+}
+
+function isSealedLibrary(src: string): boolean {
+  let origin: string;
+  try {
+    origin = new URL(src, "https://page.invalid").origin;
+  } catch {
+    return false;
+  }
+  return (SEALED_LIBRARY_HOSTS as readonly string[]).includes(origin);
 }
 
 export function pageCheckMessage(result: PageCheckResult): string {
