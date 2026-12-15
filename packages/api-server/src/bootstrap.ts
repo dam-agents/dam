@@ -1064,6 +1064,13 @@ export async function bootstrap() {
     const stored = await featuresRepo.listEnabled(ownerSub);
     return stored["slack-owner-requests"] === true;
   };
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an owner's artifacts are shown as sealed pages: the install's mode decides, and in `user` the owner's own switch, which is off where nothing is stored. It reads the artifact's owner, never the person who opens it, because a visitor of a share link may have no account. */
+  const sealedArtifactsOnFor = async (ownerSub: string): Promise<boolean> => {
+    const mode = config.featureModes["sealed-artifacts"];
+    if (mode !== "user") return mode === "on";
+    const stored = await featuresRepo.listEnabled(ownerSub);
+    return stored["sealed-artifacts"] === true;
+  };
   const ownerRequestsAvailable = ownerRequestsMode !== "off";
   const resolveAgentName = async (agentId: string) =>
     (await agentsRepo.getLive(agentId, undefined))?.name ?? null;
@@ -2071,6 +2078,7 @@ export async function bootstrap() {
             pageData: pageDataReader,
             agentState: pageAgentState,
             agentFavicon,
+            sealed: sealedArtifactsOnFor,
           }),
           environments:
             signIn === publicShareSignIn ? environmentFrontDoor : null,
@@ -2085,6 +2093,7 @@ export async function bootstrap() {
           pageData: pageDataReader,
           agentState: pageAgentState,
           shareBaseUrl: signIn.set.shareBaseUrl,
+          sealed: sealedArtifactsOnFor,
         }),
       },
     })),

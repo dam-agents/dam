@@ -31,6 +31,7 @@ import {
   type ShareSession,
 } from "../../modules/artifact-library/domain/share-session.js";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
+import { sealPolicy } from "../../modules/artifact-library/domain/page-seal.js";
 import type { AgentFavicon } from "../../modules/artifact-library/infrastructure/agent-favicon.js";
 
 function artifactRow(overrides: Partial<ArtifactRow> = {}): ArtifactRow {
@@ -116,6 +117,7 @@ const unusedBridge: ShareBridgeService = {
 interface PageDeps {
   agentState?: (agentId: string) => Promise<"live" | "disabled" | "deleted">;
   pageData?: ReturnType<typeof pageDataStub>;
+  sealed?: (ownerSub: string) => Promise<boolean>;
 }
 
 function appWith(
@@ -140,6 +142,7 @@ function appWith(
     pageData: page.pageData ?? pageDataStub(),
     agentState: page.agentState ?? (() => Promise.resolve("live" as const)),
     agentFavicon,
+    sealed: page.sealed ?? (() => Promise.resolve(false)),
   });
 }
 
@@ -179,6 +182,7 @@ function contentAppWith(viewer: ShareViewerService, page: PageDeps = {}) {
     pageData: page.pageData ?? snapshotPageData(),
     agentState: page.agentState ?? (() => Promise.resolve("live" as const)),
     shareBaseUrl: "https://share.example.com",
+    sealed: page.sealed ?? (() => Promise.resolve(false)),
   });
 }
 
@@ -1248,5 +1252,177 @@ describe("interactive pages — the public snapshot and the live page", () => {
       pageData: snapshotPageData([{ name: "img/a.png", storageRef: "k1" }]),
     }).request("/a/slug-a/p/0123456789abcdef0123456789abcdef/img/a.png");
     expect(res.status).toBe(404);
+  });
+});
+
+describe("sealed pages on a share link", () => {
+  const SEALED_CONTENT_POLICY = `${sealPolicy({ self: true })}; frame-ancestors https://share.example.com`;
+  const sealedFor =
+    (...owners: string[]) =>
+    (ownerSub: string) =>
+      Promise.resolve(owners.includes(ownerSub));
+  const interactivePublicPage = () =>
+    publicViewer({
+      resolveArtifact: () =>
+        Promise.resolve({
+          state: "ok",
+          artifact: artifactRow({ interactive: true }),
+        } satisfies SharedResolution),
+    });
+
+  /**
+   * TEST_SCENARIO: The owner has sealed artifacts on. The content host sends
+   * the artifact page with the seal policy, so the page loads nothing from
+   * other sites and sends no request out, and only the share page may still
+   * frame it.
+   */
+  it("sends the seal policy with the artifact page of an owner who has it on", async () => {
+    const res = await contentAppWith(publicViewer(), {
+      sealed: sealedFor("o1"),
+    }).request("/a/slug-a?v=1");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Security-Policy")).toBe(
+      SEALED_CONTENT_POLICY,
+    );
+  });
+
+  /**
+   * TEST_SCENARIO: The share page cannot read the artifact's own policy, and a
+   * policy on the artifact page does not stop the page from sending its frame
+   * to another address. The share page of a sealed artifact limits its frame
+   * to the content host, which stops that.
+   */
+  it("limits the share page's frame to the content host", async () => {
+    const res = await appWith(publicViewer(), renderTokens, undefined, {
+      sealed: sealedFor("o1"),
+    }).request("/a/slug-a");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Security-Policy")).toBe(
+      "frame-ancestors 'self'; form-action 'self'; frame-src https://content.example.com",
+    );
+  });
+
+  /**
+   * TEST_SCENARIO: The flag is read from the artifact's owner, never from the
+   * visitor. A visitor of a public link who is not signed in gets the sealed
+   * page and the limited frame when the owner has the feature on, and the
+   * pages of today when the owner has it off.
+   */
+  it("follows the owner's flag for a visitor who is not signed in", async () => {
+    const asked: string[] = [];
+    const ownerOn = (ownerSub: string) => {
+      asked.push(ownerSub);
+      return Promise.resolve(ownerSub === "o1");
+    };
+    const content = await contentAppWith(publicViewer(), {
+      sealed: ownerOn,
+    }).request("/a/slug-a?v=1");
+    const share = await appWith(publicViewer(), renderTokens, undefined, {
+      sealed: ownerOn,
+    }).request("/a/slug-a");
+    expect(asked).toEqual(["o1", "o1"]);
+    expect(content.headers.get("Content-Security-Policy")).toBe(
+      SEALED_CONTENT_POLICY,
+    );
+    expect(share.headers.get("Content-Security-Policy")).toContain(
+      "frame-src https://content.example.com",
+    );
+
+    const otherOwner = publicViewer({
+      resolveArtifact: () =>
+        Promise.resolve({
+          state: "ok",
+          artifact: artifactRow({ owner: "o2" }),
+        } satisfies SharedResolution),
+    });
+    const contentOff = await contentAppWith(otherOwner, {
+      sealed: ownerOn,
+    }).request("/a/slug-a?v=1");
+    const shareOff = await appWith(otherOwner, renderTokens, undefined, {
+      sealed: ownerOn,
+    }).request("/a/slug-a");
+    expect(contentOff.headers.get("Content-Security-Policy")).toBe(
+      "frame-ancestors https://share.example.com",
+    );
+    expect(shareOff.headers.get("Content-Security-Policy")).toBe(
+      "frame-ancestors 'self'; form-action 'self'",
+    );
+  });
+
+  /**
+   * TEST_SCENARIO: A public interactive page shows its snapshot, which reads
+   * its page data from the content host. Sealed, both the snapshot and its
+   * share page carry the seal, and the policy still lets the page read from
+   * its own host.
+   */
+  it("seals a public snapshot and still lets it read its page data", async () => {
+    const content = await contentAppWith(interactivePublicPage(), {
+      sealed: sealedFor("o1"),
+    }).request("/a/slug-a?v=1");
+    expect(await content.text()).toContain(SNAPSHOT_BRIDGE_REFUSAL);
+    expect(content.headers.get("Content-Security-Policy")).toBe(
+      SEALED_CONTENT_POLICY,
+    );
+    expect(content.headers.get("Content-Security-Policy")).toContain(
+      "connect-src 'self'",
+    );
+    const share = await appWith(
+      interactivePublicPage(),
+      renderTokens,
+      undefined,
+      { pageData: snapshotPageData(), sealed: sealedFor("o1") },
+    ).request("/a/slug-a");
+    expect(await share.text()).toContain("Snapshot · as of");
+    expect(share.headers.get("Content-Security-Policy")).toContain(
+      "frame-src https://content.example.com",
+    );
+  });
+
+  it("seals an image artifact and still lets it show its bytes from the same host", async () => {
+    const res = await contentAppWith(
+      publicViewer({
+        resolveArtifact: () =>
+          Promise.resolve({
+            state: "ok",
+            artifact: artifactRow({ kind: "binary", contentType: "image/png" }),
+          } satisfies SharedResolution),
+      }),
+      { sealed: sealedFor("o1") },
+    ).request("/a/slug-a?v=1");
+    expect(await res.text()).toContain('<img src="/a/slug-a/raw?v=1"');
+    expect(res.headers.get("Content-Security-Policy")).toBe(
+      SEALED_CONTENT_POLICY,
+    );
+    expect(res.headers.get("Content-Security-Policy")).toContain(
+      "img-src data: blob: 'self'",
+    );
+  });
+
+  /**
+   * TEST_SCENARIO: The raw bytes and the snapshot pieces already run
+   * sandboxed and never as a page of the artifact, so sealing leaves their
+   * policy as it is on both hosts.
+   */
+  it("leaves the raw bytes and the snapshot pieces as they are", async () => {
+    const content = contentAppWith(interactivePublicPage(), {
+      pageData: snapshotPageData([{ name: "img/a.png", storageRef: "k1" }]),
+      sealed: sealedFor("o1"),
+    });
+    const raw = await content.request("/a/slug-a/raw");
+    expect(raw.headers.get("Content-Security-Policy")).toBe(
+      "sandbox; frame-ancestors https://share.example.com",
+    );
+    const piece = await content.request(
+      "/a/slug-a/p/0123456789abcdef0123456789abcdef/img/a.png",
+    );
+    expect(piece.headers.get("Content-Security-Policy")).toBe(
+      "sandbox; frame-ancestors https://share.example.com",
+    );
+    const shareRaw = await appWith(publicViewer(), renderTokens, undefined, {
+      sealed: sealedFor("o1"),
+    }).request("/a/slug-a/raw");
+    expect(shareRaw.headers.get("Content-Security-Policy")).toBe(
+      "sandbox; frame-ancestors 'self'; form-action 'self'",
+    );
   });
 });

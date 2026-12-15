@@ -25,6 +25,7 @@ import {
 } from "./authorize.js";
 import { createRawHandler, RAW_ROUTE } from "./raw-handler.js";
 import { robotsTxt, ROBOTS_TXT_ROUTE, X_ROBOTS_TAG } from "./robots.js";
+import { sealPolicy } from "../domain/page-seal.js";
 import {
   renderDownloadInner,
   renderImageInner,
@@ -42,12 +43,15 @@ export interface ContentAppDeps {
   >;
   agentState: (agentId: string) => Promise<PageAgentState>;
   shareBaseUrl: string;
+  sealed: (ownerSub: string) => Promise<boolean>;
 }
 
-export function createContentApp(deps: ContentAppDeps): Hono {
+type ContentEnv = { Variables: { sealed: boolean } };
+
+export function createContentApp(deps: ContentAppDeps): Hono<ContentEnv> {
   const { viewer, renderTokens } = deps;
   const shareOrigin = new URL(deps.shareBaseUrl).origin;
-  const app = new Hono();
+  const app = new Hono<ContentEnv>();
 
   app.use("*", async (c, next) => {
     await next();
@@ -58,7 +62,9 @@ export function createContentApp(deps: ContentAppDeps): Hono {
       "Content-Security-Policy",
       c.req.path.endsWith("/raw") || /^\/a\/[^/]+\/p\//.test(c.req.path)
         ? `sandbox; frame-ancestors ${shareOrigin}`
-        : `frame-ancestors ${shareOrigin}`,
+        : c.get("sealed")
+          ? `${sealPolicy({ self: true })}; frame-ancestors ${shareOrigin}`
+          : `frame-ancestors ${shareOrigin}`,
     );
   });
 
@@ -132,6 +138,7 @@ export function createContentApp(deps: ContentAppDeps): Hono {
     if (!authorized.ok) return authorized.response;
 
     const artifact = authorized.artifact;
+    c.set("sealed", await deps.sealed(artifact.owner));
     if (artifact.interactive && artifact.kind === "html") {
       const agentLive =
         artifact.agentId !== null &&

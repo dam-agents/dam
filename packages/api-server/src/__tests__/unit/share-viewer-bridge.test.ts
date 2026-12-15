@@ -190,6 +190,7 @@ function world(overrides: Partial<World> = {}) {
     pageData: pageDataStub(),
     agentState: () => Promise.resolve("live" as const),
     agentFavicon: () => Promise.resolve(null),
+    sealed: () => Promise.resolve(false),
   });
   return { w, app };
 }
