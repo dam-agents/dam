@@ -1,6 +1,6 @@
 # Artifact library
 
-Last verified: 2026-12-11
+Last verified: 2026-12-15
 
 The **Artifact Library** is where agents and users publish work products, such as HTML pages, React components, Markdown, code and files, and share them with people outside the platform.
 An **Artifact** belongs to its owner, names the Agent that published it, and outlives both the sandbox and the Agent.
@@ -85,6 +85,9 @@ A restricted frame carries a short-lived render token for exactly one artifact a
 The live frame of a public interactive page carries one too; without it, the content host serves the page's snapshot.
 Rendering is client-side, and raw bytes are served inline only for images, so no user document runs outside the frame.
 
+An artifact runs in the browser of whoever opens it.
+A **Sealed Page** is an artifact shown under a policy that keeps it from reaching other sites from there ([sealed-pages](sealed-pages.md)).
+
 ### Publishing and download paths
 
 - **Agents** publish with `dam artifact` ([cli](cli.md)).
@@ -116,4 +119,5 @@ Sharing counts only when an artifact leaves private.
 
 - [Apps](apps.md): the share host also fronts Apps.
 - [interactive-pages](interactive-pages.md): pages that talk to their Agent, page data and snapshots.
+- [sealed-pages](sealed-pages.md): what a Sealed Page may load, and why the policy comes from outside the page.
 - [security-and-credentials](security-and-credentials.md): identity and the share sign-in client.

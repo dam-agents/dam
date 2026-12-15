@@ -1,6 +1,6 @@
 # Security and credentials
 
-Last verified: 2026-12-10
+Last verified: 2026-12-15
 
 Three rules carry DAM's security model.
 An agent never holds an upstream credential: the gateway adds it on the wire.
@@ -38,6 +38,7 @@ Each hop has its own gate:
   It calls OAuth and model providers, Slack, Telegram, MCP servers, [platform web search](web-search-control.md#platform-search) and GitHub.
 
 Workspace contents are outside the trust boundary ([persistence](persistence.md#security)).
+An artifact runs in its viewer's browser, outside the egress gate, and a [Sealed Page](sealed-pages.md) is what holds it there.
 
 ## Identity
 

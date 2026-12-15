@@ -82,6 +82,14 @@ Builds published before these accounts were added have only `qa-owner`; there an
   On, the **+** of the Agents section offers a third choice, *Restricted agent*, and a starter kit's page shows a *Security* section with a *Restricted agent* checkbox, disabled for a kit that needs full web access.
   Either path opens *Create a restricted agent?* first; *Create restricted agent* makes the agent, and it then shows a *Restricted* badge beside its name in the chat and in its settings, and a lock in the left nav, for everyone who can open it and whatever their own switch says.
   It is a mock: nothing is enforced yet, and no setting turns the mark on or off after the create.
+- **Sealed artifacts**: the internal feature `sealed-artifacts`, off by default, labelled *Sealed artifacts* on the Internal features page.
+  On, every artifact of that account, old versions included, loads nothing from other sites except scripts, styles and fonts from three library hosts, for the owner in the app and for anyone on its share link; the owner's switch decides, never the viewer's.
+  An outside image or frame shows as an empty space, and a request, a form post or a jump to another address goes nowhere.
+  When the page tried something that was blocked, the artifact panel shows one line above the page: *Some content was blocked because it loads from another site.*, then *Ask the agent to fix it.*, or *Edit the source or upload a fixed file.* for an upload or an artifact whose agent is gone.
+  The line belongs to the version on screen and goes away on another version; a page that needs nothing from outside never shows it, and an image artifact never does.
+  A share link shows its own line in the bar above the page: *Some content on this page was blocked because it loads from another site.*
+  The block happens in the browser before any network, so a test can point a page at any outside address, even with the nested install's closed network.
+  A link that a person clicks still opens its site in a new tab.
 - **DAM connection** — the connection an agent reaches the install through; an account's own, which every new agent holds from its create, acting as itself.
   On the Connections page, and on a card an agent does not hold, its line reads *Agents act as themselves on <brand>*, and adding it to an agent asks no question.
   On an agent's **Connections** its row reads *Acts as itself on <brand>*, or *Acts as you on <brand>* in the warning colour for an agent that was given that before or with the CLI.
