@@ -93,8 +93,8 @@ type AgentsServiceDeps = Parameters<typeof createAgentsService>[0];
 
 export interface AgentsInstallSettings {
   defaultHarness: string;
-  /* UNIT_BOUNDARY_DESCRIPTION: the harnesses offered to a Restricted Agent; absent where the root does not read the shipped manifests. */
-  restrictedHarnesses?: ReadonlySet<string>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the harnesses offered to a Restricted Agent. */
+  restrictedHarnesses: ReadonlySet<string>;
   telemetry: boolean;
   /* UNIT_BOUNDARY_DESCRIPTION: the most sub-agents one Agent may hold on this install. */
   subAgentsMax: number;
@@ -161,9 +161,7 @@ export function composeAgentsModule(deps: {
       agentIdleTimeoutMinutes: deps.agentIdleTimeoutMinutes,
       agentDefaultLimits: deps.agentDefaultLimits,
       defaultHarness: deps.install.defaultHarness,
-      ...(deps.install.restrictedHarnesses && {
-        restrictedHarnesses: deps.install.restrictedHarnesses,
-      }),
+      restrictedHarnesses: deps.install.restrictedHarnesses,
       telemetry: deps.install.telemetry,
       storageGate: deps.storageGate,
       owner: deps.owner,

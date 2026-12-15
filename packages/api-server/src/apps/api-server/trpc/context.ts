@@ -407,7 +407,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       namespace: config.namespace,
       agentIdleTimeoutMinutes: config.agentIdleTimeoutMinutes,
       agentDefaultLimits: defaultLimits,
-      install: agentsInstallSettings(config),
+      install: agentsInstallSettings(config, harnesses),
       storageGate,
       owner: owner,
       actor: actor,

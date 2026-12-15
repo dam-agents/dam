@@ -1714,7 +1714,7 @@ export async function bootstrap() {
     clearDmOptOut: slackDmBridges.clearOptOut,
     cleanupHooks: [],
     readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
-    install: { ...agentsInstallSettings(config), restrictedHarnesses },
+    install: agentsInstallSettings(config, harnessCatalog),
     api,
     resolveSlackWorkspace: (slackChannelId) =>
       resolveSlackWorkspace(slackChannelId),
@@ -3090,7 +3090,7 @@ export async function bootstrap() {
       agentStore: { authority: config.agentStore },
       namespace: config.namespace,
       agentIdleTimeoutMinutes: config.agentIdleTimeoutMinutes,
-      install: agentsInstallSettings(config),
+      install: agentsInstallSettings(config, harnessCatalog),
       agentDefaultLimits: {
         cpu: config.agentDefaultCpuLimit,
         memory: config.agentDefaultMemoryLimit,

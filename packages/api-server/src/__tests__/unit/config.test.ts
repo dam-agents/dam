@@ -215,8 +215,16 @@ describe("agentsInstallSettings — what every agents module is built with", () 
   // TEST_SCENARIO: the chart sets the disk default on the api-server. Every composition root takes the agents module's install facts from this one reading, so an Agent is stamped with the install's disk default rather than none, and holds at most ten sub-agents unless the operator says otherwise.
   it("carries the chart's disk default and the limit of sub-agents", () => {
     process.env.AGENT_DEFAULT_STORAGE_SIZE = "20Gi";
-    expect(agentsInstallSettings(loadConfig())).toEqual({
+    expect(
+      agentsInstallSettings(loadConfig(), {
+        harnesses: [
+          { name: "claude-code", runsRestricted: true },
+          { name: "bob", runsRestricted: false },
+        ],
+      }),
+    ).toEqual({
       defaultHarness: "claude-code",
+      restrictedHarnesses: new Set(["claude-code"]),
       telemetry: false,
       agentDefaultStorageSize: "20Gi",
       subAgentsMax: 10,
@@ -307,7 +315,9 @@ describe("agentsInstallSettings — what every agents module is built with", () 
         },
       },
     });
-    expect(agentsInstallSettings(loadConfig())).toMatchObject({
+    expect(
+      agentsInstallSettings(loadConfig(), { harnesses: [] }),
+    ).toMatchObject({
       defaultHarness: "codex",
       telemetry: true,
     });
