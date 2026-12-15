@@ -7,6 +7,7 @@ import {
   uniqueIndex,
   index,
   primaryKey,
+  foreignKey,
   timestamp,
   date,
   boolean,
@@ -1063,7 +1064,7 @@ export const connections = pgTable(
     inputs: jsonb("inputs").notNull(),
     auth: jsonb("auth").notNull(),
     contributions: jsonb("contributions").notNull(),
-    /* UNIT_BOUNDARY_DESCRIPTION: what the owner lets an Agent do with the tools of an MCP Connection: its tool mode, and the tools the api-server read from the server. Null on a Connection that is not an MCP Connection, and on one made before the column, which takes its Template's default mode. */
+    /* UNIT_BOUNDARY_DESCRIPTION: the tools the api-server last read from an MCP Connection's server, when it read them, and why the last read failed. Null until the first read, and on a Connection that is not an MCP Connection. The tool mode is a tool rule in `tool_rules`. */
     toolAccess: jsonb("tool_access"),
     parentId: text("parent_id").references((): AnyPgColumn => connections.id, {
       onDelete: "cascade",
@@ -1121,7 +1122,6 @@ export const connectionGrants = pgTable(
       .defaultNow()
       .notNull(),
     preferred: boolean("preferred").notNull().default(false),
-    toolAccess: jsonb("tool_access"),
     /* UNIT_BOUNDARY_DESCRIPTION: the Agent's own scope on a GitHub or platform Connection: the repositories and permissions, or the platform's reach. Null: the grant uses the Connection's own credential, as before. */
     scope: jsonb("scope"),
     /* UNIT_BOUNDARY_DESCRIPTION: which derived credential of the Connection matches `scope`, so its gateway sends that one and never the Connection's own. Written with `scope`; null with it. */
@@ -1132,6 +1132,72 @@ export const connectionGrants = pgTable(
   (table) => [
     primaryKey({ columns: [table.connectionId, table.agentId] }),
     index("connection_grants_agent_idx").on(table.agentId),
+  ],
+);
+
+export const toolRuleModeEnum = pgEnum("tool_rule_mode", [
+  "allow",
+  "ask_always",
+  "ask_once",
+  "block",
+]);
+
+export const toolRuleOriginEnum = pgEnum("tool_rule_origin", [
+  "description",
+  "user",
+  "migrated",
+]);
+
+export const toolRuleGroupEnum = pgEnum("tool_rule_group", ["read", "other"]);
+
+/* UNIT_BOUNDARY_DESCRIPTION: what an Agent may do with the tools of an MCP Connection, one rule per row. A row names either a group of tools (`tool_group`: the read tools, or every other tool, a tool the server adds later included) or one tool (`tool`), and later one operation of that tool. A row with an Agent belongs to that Agent's grant and goes with it. A row with no Agent is the Connection's tool mode: the rules of every grant that has no rule of its own, so it names a group and allows the read tools. */
+export const toolRules = pgTable(
+  "tool_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    connectionId: text("connection_id")
+      .notNull()
+      .references(() => connections.id, { onDelete: "cascade" }),
+    agentId: text("agent_id"),
+    toolGroup: toolRuleGroupEnum("tool_group"),
+    tool: text("tool"),
+    operation: text("operation"),
+    mode: toolRuleModeEnum("mode").notNull(),
+    origin: toolRuleOriginEnum("origin").notNull(),
+    reason: text("reason"),
+    updatedBy: text("updated_by").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    unique("tool_rules_scope_key")
+      .on(
+        table.connectionId,
+        table.agentId,
+        table.toolGroup,
+        table.tool,
+        table.operation,
+      )
+      .nullsNotDistinct(),
+    index("tool_rules_agent_idx").on(table.agentId),
+    foreignKey({
+      name: "tool_rules_grant_fk",
+      columns: [table.connectionId, table.agentId],
+      foreignColumns: [connectionGrants.connectionId, connectionGrants.agentId],
+    }).onDelete("cascade"),
+    check(
+      "tool_rules_group_or_tool",
+      sql`(${table.toolGroup} IS NULL) <> (${table.tool} IS NULL)`,
+    ),
+    check(
+      "tool_rules_operation_of_tool",
+      sql`${table.operation} IS NULL OR ${table.tool} IS NOT NULL`,
+    ),
+    check(
+      "tool_rules_connection_mode",
+      sql`${table.agentId} IS NOT NULL OR (${table.toolGroup} IS NOT NULL AND (${table.toolGroup} <> 'read' OR ${table.mode} = 'allow'))`,
+    ),
   ],
 );
 

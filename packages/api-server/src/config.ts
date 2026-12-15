@@ -291,6 +291,8 @@ const configSchema = z.object({
   /* UNIT_BOUNDARY_DESCRIPTION: the api-server's own public Service, as a gateway pod reaches it inside the cluster. The Connection that lets an Agent drive this install names that address over HTTPS, and its gateway chain takes the request there; absent means the install offers no such Connection. */
   apiserverUrl: z.url().optional(),
   extAuthzPort: z.coerce.number().default(4002),
+  /* UNIT_BOUNDARY_DESCRIPTION: the OPA sidecar that decides the tool access of every MCP tool call the egress gate checks, on the pod's loopback. The chart runs it beside the api-server; an api-server that cannot reach it refuses every call a grant limits. */
+  opaUrl: z.url().default("http://127.0.0.1:8181"),
   databaseUrl: z.string(),
   databaseCaCertPath: z.string().optional(),
   /* UNIT_BOUNDARY_DESCRIPTION: the most connections the api-server's pool opens. Two at least, because a lock is a transaction of its own and the work inside it reads the pool: a pool of one would wait on itself. */
@@ -340,6 +342,7 @@ const configSchema = z.object({
   activityTrackingEnabled: z.coerce.boolean().default(false),
   activityHmacKey: z.string().min(1, "ACTIVITY_HMAC_KEY must be set"),
   apiKeyHmacKey: z.string().min(1, "API_KEY_HMAC_KEY must be set"),
+  sessionTokenKey: z.string().min(1, "SESSION_TOKEN_KEY must be set"),
   uiBaseUrl: z.url().default("http://localhost:4444"),
   keycloakUrl: z.url().default("http://platform-keycloak:8080"),
   keycloakExternalUrl: z.url().default("http://keycloak.localhost:4444"),
@@ -543,6 +546,7 @@ export function loadConfig(): Config {
     harnessServerUrl: process.env.PLATFORM_HARNESS_SERVER_URL,
     apiserverUrl: process.env.PLATFORM_APISERVER_URL,
     extAuthzPort: process.env.EXT_AUTHZ_PORT,
+    opaUrl: process.env.OPA_URL,
     databaseUrl: process.env.DATABASE_URL,
     databaseCaCertPath: process.env.DATABASE_CA_CERT_PATH,
     databasePoolMax: process.env.DATABASE_POOL_MAX,
@@ -580,6 +584,7 @@ export function loadConfig(): Config {
     activityTrackingEnabled: process.env.ACTIVITY_TRACKING_ENABLED,
     activityHmacKey: process.env.ACTIVITY_HMAC_KEY,
     apiKeyHmacKey: process.env.API_KEY_HMAC_KEY,
+    sessionTokenKey: process.env.SESSION_TOKEN_KEY,
     uiBaseUrl: process.env.UI_BASE_URL,
     keycloakUrl: process.env.KEYCLOAK_URL,
     keycloakExternalUrl: process.env.KEYCLOAK_EXTERNAL_URL,

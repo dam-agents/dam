@@ -89,6 +89,10 @@ maven = "latest"
 # README.
 "mr-boxington" = "latest"
 nodejs = "26"
+# The policy check (`//helm:check:policy`) and the api-server tests that run
+# the tool-access policy for real. The same release as the chart's OPA sidecar
+# image (apiServer.opa.image in helm/values.yaml): bump them together.
+opa = "1.20.2"
 pinact = "latest"
 # Runs the hooks of .pre-commit-config.yaml on a developer's machine, after
 # `pre-commit install`.

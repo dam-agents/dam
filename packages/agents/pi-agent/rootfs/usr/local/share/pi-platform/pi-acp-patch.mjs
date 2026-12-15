@@ -10,18 +10,20 @@ const UPSTREAM_GAPS =
   "reports a reply cut at the output limit as max_tokens, " +
   "fails a turn whose model request failed (https://github.com/svkozak/pi-acp/issues/135), " +
   "writes no retry notice into the reply, " +
-  "hands each pi the session ref its session/new or session/load carries " +
+  "hands each pi the session ref and token its session/new or session/load carries " +
   "and serves _session/steering, answering promptRequired for a steer that reaches pi after its run settled " +
   "(https://github.com/svkozak/pi-acp/pull/115 does not), " +
   "and restarts pi on a session pi never wrote to its file under the session's own id";
 const HELPERS = `globalThis[Symbol.for("platform.pi-acp-patch")]`;
 const SESSION_REF_HEADER = "x-platform-session-ref";
+const SESSION_TOKEN_HEADER = "x-platform-session-token";
 const STEER_METHOD = "_session/steering";
 const INJECTED = { outcome: "injected" };
 const NO_RUNNING_TURN = { outcome: "promptRequired", reason: "noRunningTurn" };
 const endings = new WeakMap();
 const settledRuns = new WeakSet();
 const sessionRefs = new Map();
+const sessionTokens = new Map();
 const lastRepliesOfTurns = new WeakMap();
 const callArgumentsOfTurns = new WeakMap();
 
@@ -256,10 +258,10 @@ async function replayThinking(agent, sessionId, message) {
   }
 }
 
-function sessionRefOf(mcpServers) {
+function sessionHeaderOf(mcpServers, name) {
   for (const server of Array.isArray(mcpServers) ? mcpServers : []) {
     const header = (Array.isArray(server?.headers) ? server.headers : []).find(
-      (h) => String(h?.name).toLowerCase() === SESSION_REF_HEADER,
+      (h) => String(h?.name).toLowerCase() === name,
     );
     if (typeof header?.value === "string" && header.value) return header.value;
   }
@@ -267,8 +269,10 @@ function sessionRefOf(mcpServers) {
 }
 
 function rememberSessionRef(sessionId, mcpServers) {
-  const ref = sessionRefOf(mcpServers);
+  const ref = sessionHeaderOf(mcpServers, SESSION_REF_HEADER);
   if (ref) sessionRefs.set(sessionId, ref);
+  const token = sessionHeaderOf(mcpServers, SESSION_TOKEN_HEADER);
+  if (token) sessionTokens.set(sessionId, token);
 }
 
 function sessionArgs(sessionPath, sessionId) {
@@ -278,10 +282,17 @@ function sessionArgs(sessionPath, sessionId) {
 }
 
 function piEnv(sessionId, mcpServers) {
-  const ref =
-    sessionRefOf(mcpServers) ??
-    (sessionId === undefined ? undefined : sessionRefs.get(sessionId));
-  return ref ? { ...process.env, PLATFORM_SESSION_REF: ref } : process.env;
+  const known = (header, remembered) =>
+    sessionHeaderOf(mcpServers, header) ??
+    (sessionId === undefined ? undefined : remembered.get(sessionId));
+  const ref = known(SESSION_REF_HEADER, sessionRefs);
+  const token = known(SESSION_TOKEN_HEADER, sessionTokens);
+  if (!ref && !token) return process.env;
+  return {
+    ...process.env,
+    ...(ref && { PLATFORM_SESSION_REF: ref }),
+    ...(token && { PLATFORM_SESSION_TOKEN: token }),
+  };
 }
 
 const edits = [

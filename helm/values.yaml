@@ -1315,9 +1315,16 @@ keycloak:
   # more than one account. Empty by default — the same rule as `testUser`.
   # Each entry: `username`, `password`, optional `firstName`/`lastName`, and
   # `groups` — any of `inspectors`, `slack-installers`, `operators` (ignored
-  # when that role is disabled). The email is `<username>@platform.local`; `requiredRole`,
-  # when set, is granted as for `testUser`.
+  # when that role is disabled), and `realmRoles` — any of `extraRealmRoles`.
+  # The email is `<username>@platform.local`; `requiredRole`, when set, is
+  # granted as for `testUser`.
   extraTestUsers: []
+
+  # -- More realm roles, each `name` and optional `description`, that the
+  # platform gives no meaning of its own. The tool-access policy receives the
+  # realm roles of each person an Agent acts for, so the company's rules can
+  # depend on them (developers and testers, for one).
+  extraRealmRoles: []
 
   # -- Database connection (empty host = use shared local postgres)
   db:
@@ -2012,6 +2019,21 @@ apiServer:
     limits:
       cpu: "2"
       memory: 2Gi
+  # -- The OPA sidecar that decides the tool access of every MCP tool call the
+  # egress gate checks. It runs in the api-server's pod and listens on the
+  # pod's loopback only; the api-server pushes the tool rules to it as data,
+  # and refuses a call it cannot decide. The policy is helm/policy/tool_access.rego,
+  # shipped by the chart. The image is the same OPA release as the `opa` tool
+  # in .mise/config.toml, which runs the policy's tests.
+  opa:
+    image: mirror.gcr.io/openpolicyagent/opa:1.20.2-static@sha256:bb245e9e36be0d0ed486c240b606c56be7aba96014a4a87895fed4ba7a6dfa8d
+    port: 8181
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 128Mi
 
 # -- Where Agents and user budgets are authoritative.
 #

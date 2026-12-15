@@ -280,6 +280,7 @@ describe("the lifetime of a relay socket", () => {
         return {
           ok: true as const,
           caller: ALICE,
+          roles: [],
           surface: "ui",
           mayCall: () => true,
           marksSeen: true,

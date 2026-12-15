@@ -85,10 +85,12 @@ import {
   MAX_TOOL_NAME_LENGTH,
   mcpServerOf,
   normalizedAccess,
+  operationRulesOf,
   readToolsOf,
   startingAccessOf,
   toolModeOf,
   toolModesOf,
+  toolOperationsOf,
   type McpToolLister,
   type ToolAccessTemplate,
 } from "../domain/tool-access.js";
@@ -264,6 +266,7 @@ function loggedAccess(access: GrantToolAccess): Record<string, unknown> {
     read: access.read,
     write: access.write,
     overrides: Object.keys(access.overrides).length,
+    operations: operationRulesOf(access).length,
   };
 }
 
@@ -608,6 +611,7 @@ export function createConnectionsService(deps: {
       tools: conn.toolAccess?.tools ?? null,
       listedAt: conn.toolAccess?.listedAt ?? null,
       listError: conn.toolAccess?.listError ?? null,
+      operations: toolOperationsOf(template).names,
     };
   }
 
@@ -633,14 +637,7 @@ export function createConnectionsService(deps: {
         const fresh = await deps.repo.get(conn.id, deps.ownerId);
         if (!fresh) return null;
         if (mode !== "allow-all") await restampConnectionSecret(fresh);
-        await deps.repo.updateToolAccess(conn.id, {
-          tools: null,
-          listedAt: null,
-          listError: null,
-          ...fresh.toolAccess,
-          mode,
-        });
-        await deps.repo.clearGrantToolAccess(conn.id);
+        await deps.repo.setToolMode(conn.id, mode, deps.ownerId);
         return toolModeOf(fresh, template);
       },
     );
@@ -4322,14 +4319,32 @@ export function createConnectionsService(deps: {
         });
       }
       const template = deps.templates.get(conn.templateId);
+      const operations = toolOperationsOf(template);
+      const unknown = operationRulesOf(input.access).find(
+        ({ tool, operation }) =>
+          !operations.operationsOfTool(tool).includes(operation),
+      );
+      if (unknown !== undefined) {
+        const known = operations.operationsOfTool(unknown.tool);
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            known.length === 0
+              ? `The tool "${unknown.tool.slice(0, MAX_TOOL_NAME_LENGTH)}" has no operations to set a rule for.`
+              : `The tool "${unknown.tool}" has no operation "${unknown.operation.slice(0, MAX_TOOL_NAME_LENGTH)}"; its operations are ${known.join(", ")}.`,
+        });
+      }
       const access = normalizedAccess(
         input.access,
         readToolsOf(conn, template),
       );
-      if (Object.keys(access.overrides).length > MAX_TOOL_ACCESS_OVERRIDES) {
+      if (
+        Object.keys(access.overrides).length + operationRulesOf(access).length >
+        MAX_TOOL_ACCESS_OVERRIDES
+      ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: `The tool access can name at most ${MAX_TOOL_ACCESS_OVERRIDES} tools whose rule differs from their group's.`,
+          message: `The tool access can name at most ${MAX_TOOL_ACCESS_OVERRIDES} tools and operations whose rule differs from their group's or their tool's.`,
         });
       }
       const notGranted = () =>
@@ -4342,7 +4357,14 @@ export function createConnectionsService(deps: {
       );
       if (!held) throw notGranted();
       if (limitsToolCalls(access)) await restampBeforeLimiting(conn.id);
-      if (!(await deps.repo.setGrantToolAccess(conn.id, input.agentId, access)))
+      if (
+        !(await deps.repo.setGrantToolAccess(
+          conn.id,
+          input.agentId,
+          access,
+          deps.ownerId,
+        ))
+      )
         throw notGranted();
       securityLog("info", "connection.grant_access_update", {
         category: "authz-list",

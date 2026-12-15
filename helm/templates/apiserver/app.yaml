@@ -141,7 +141,8 @@ spec:
             "checksum/harness-templates" (include (print $.Template.BasePath "/harness-templates.yaml") . | sha256sum)
             "checksum/starter-kits" (include (print $.Template.BasePath "/starter-kits.yaml") . | sha256sum)
             "checksum/credentials" (include (print $.Template.BasePath "/apiserver/credentials.yaml") . | sha256sum)
-            "checksum/extra-cas" (include (print $.Template.BasePath "/apiserver/extra-cas.yaml") . | sha256sum) }}
+            "checksum/extra-cas" (include (print $.Template.BasePath "/apiserver/extra-cas.yaml") . | sha256sum)
+            "checksum/tool-access-policy" (include (print $.Template.BasePath "/apiserver/tool-access-policy.yaml") . | sha256sum) }}
       {{- if .Values.clickstack.enabled }}
       {{- $_ := set $checksums "checksum/clickstack-secrets" (toJson .Values.clickstack.clickstack.secrets | sha256sum) }}
       {{- end }}
@@ -300,6 +301,9 @@ spec:
               value: {{ include "platform.apiserver.serviceUrl" . | quote }}
             - name: EXT_AUTHZ_PORT
               value: {{ .Values.apiServer.extAuthzPort | quote }}
+            # The OPA sidecar below, on the pod's loopback.
+            - name: OPA_URL
+              value: "http://127.0.0.1:{{ .Values.apiServer.opa.port }}"
             - name: UI_BASE_URL
               value: {{ include "platform.url.ui" . | quote }}
             - name: PLATFORM_APP_VERSION
@@ -396,6 +400,11 @@ spec:
                 secretKeyRef:
                   name: {{ include "platform.fullname" . }}-apiserver-apikeys
                   key: API_KEY_HMAC_KEY
+            - name: SESSION_TOKEN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "platform.fullname" . }}-apiserver-session-tokens
+                  key: SESSION_TOKEN_KEY
             - name: SHARE_BASE_URL
               value: {{ include "platform.url.share" . | quote }}
             - name: CONTENT_BASE_URL
@@ -796,7 +805,41 @@ spec:
           {{- end }}
           resources:
             {{- toYaml .Values.apiServer.resources | nindent 12 }}
+        # Decides the tool access of the MCP tool calls the egress gate checks,
+        # from the tool rules the api-server pushes to it. It listens on the
+        # pod's loopback alone, so only the api-server reaches it and no
+        # NetworkPolicy or mesh rule needs to admit it. It has no probe: a
+        # kubelet probe comes from outside the pod, and the api-server refuses
+        # every call it cannot decide, so a sidecar that is down fails closed.
+        - name: opa
+          image: {{ .Values.apiServer.opa.image | quote }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - run
+            - --server
+            - --addr=127.0.0.1:{{ .Values.apiServer.opa.port }}
+            - --diagnostic-addr=127.0.0.1:{{ add .Values.apiServer.opa.port 1 }}
+            - --skip-version-check
+            - --log-level=error
+            - /etc/platform/tool-access-policy/tool_access.rego
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: tool-access-policy
+              mountPath: /etc/platform/tool-access-policy
+              readOnly: true
+          resources:
+            {{- toYaml .Values.apiServer.opa.resources | nindent 12 }}
       volumes:
+        - name: tool-access-policy
+          configMap:
+            name: {{ include "platform.fullname" . }}-tool-access-policy
         - name: trusted-hosts
           configMap:
             name: {{ include "platform.fullname" . }}-trusted-hosts

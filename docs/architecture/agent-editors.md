@@ -73,6 +73,8 @@ The runtime keeps each Sender, and the person who started the Session, in the Se
 A Sender keeps the email they had at the time, so a person removed later is still named.
 Only a person, or the parent of a [sub-agent](sub-agents.md#who-may-do-what), is a Sender: a prompt the platform makes has none.
 
+The relay also records whom each Agent acts for right now in each of its Sessions, for the tool-access policy ([call-attribution](call-attribution.md)).
+
 The chat marks a change of Sender with a divider that names the person, or "You".
 A parent is named by its name, or "An agent" to a viewer who does not list it.
 A running turn, a queued prompt and a tool call's verdict name their person when it is not the viewer.

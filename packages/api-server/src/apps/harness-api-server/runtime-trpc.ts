@@ -5,6 +5,7 @@ import type {
   KbPublishGate,
   RuntimeDeliveryService,
   SessionDirectoryService,
+  SessionTokenIssuer,
   SpendCallCostReader,
   ToolApprovalReports,
 } from "api-server-api";
@@ -17,6 +18,7 @@ export interface RuntimeTrpcDeps {
   readAgent: (id: string) => Promise<KubeObject | null>;
   hello: RuntimeDeliveryService;
   sessionDirectory: SessionDirectoryService;
+  sessionTokens: SessionTokenIssuer;
   kbPublish: KbPublishGate;
   toolApprovalsFor: (owner: string) => ToolApprovalReports;
   spendCalls: SpendCallCostReader;
@@ -53,6 +55,7 @@ export function mountRuntimeTrpc(app: Hono, deps: RuntimeTrpcDeps): void {
         agentId,
         runtimeDelivery: deps.hello,
         sessionDirectory: deps.sessionDirectory,
+        sessionTokens: deps.sessionTokens,
         kbPublish: deps.kbPublish,
         toolApprovals: deps.toolApprovalsFor(verified.owner),
         spendCalls: deps.spendCalls,

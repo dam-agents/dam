@@ -116,6 +116,24 @@ keycloak:
     enabled: true
     username: dev
     password: dev
+  # Realm roles for the tool-access policy's company rules, and a developer and
+  # a tester who hold them, for trying a rule that depends on who asked.
+  extraRealmRoles:
+    - name: developer
+      description: Develops software; works on issues
+    - name: tester
+      description: Tests software; signs off and closes issues
+  extraTestUsers:
+    - username: alice
+      password: alice
+      firstName: Alice
+      lastName: Mayer
+      realmRoles: [developer]
+    - username: bob
+      password: bob
+      firstName: Bob
+      lastName: Segal
+      realmRoles: [tester]
   extraRedirectUris:
     - "*"
   extraWebOrigins:

@@ -28,6 +28,7 @@ import {
   createPlatformMcpEntryStore,
   type PlatformMcpEntryStore,
 } from "./infrastructure/platform-mcp-entry-store.js";
+import { createSessionTokenCache } from "./infrastructure/session-tokens.js";
 import {
   createUndeliveredPromptStore,
   type UndeliveredPromptStore,
@@ -134,6 +135,8 @@ export interface ComposeAcpOptions {
   leaseIdleMs?: number;
   beforeSpawn?: () => Promise<void>;
   spawnWorkTimeoutMs?: number;
+  /* UNIT_BOUNDARY_DESCRIPTION: asks the api-server for the Session token of one Session reference, over the Agent's own harness route; with none, a Connection's MCP entry carries no token and its calls act for nobody. */
+  issueSessionToken?: (ref: string) => Promise<string>;
   log: (msg: string) => void;
 }
 
@@ -282,6 +285,9 @@ export function composeAcp(opts: ComposeAcpOptions): {
 } {
   const sessionChanges = createSessionChanges();
   const platformMcpEntry = createPlatformMcpEntryStore(opts.stateBackend);
+  const sessionTokens = opts.issueSessionToken
+    ? createSessionTokenCache({ issue: opts.issueSessionToken, log: opts.log })
+    : null;
   let reportTurn: (report: ReportableTurn) => void = () => {};
   let fixChatForm: (sessionId: string, prompt: string) => void = () => {};
   const sessionMetadata = notifyingSessionMetadataStore(
@@ -502,7 +508,14 @@ export function composeAcp(opts: ComposeAcpOptions): {
         ...(opts.spawnWorkTimeoutMs !== undefined && {
           spawnWorkTimeoutMs: opts.spawnWorkTimeoutMs,
         }),
-        sessionMcpServers: (ref) => platformMcpEntry.sessionServers(ref),
+        sessionMcpServers: (ref) =>
+          platformMcpEntry.sessionServers(
+            ref,
+            sessionTokens?.tokenOf(ref) ?? null,
+          ),
+        ...(sessionTokens && {
+          sessionMcpServersPending: (ref: string) => sessionTokens.pending(ref),
+        }),
         onReportableTurnEnded: (report) => reportTurn(report),
         onChatFormFix: (sessionId, prompt) => fixChatForm(sessionId, prompt),
         spawnAgent: () => {

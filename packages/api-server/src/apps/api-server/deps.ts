@@ -1,5 +1,6 @@
 import type { FeaturedKitAddress } from "api-server-api";
 import type { SessionMessages } from "../../modules/runtime-delivery/index.js";
+import type { ActingFor } from "../../modules/tool-policy/domain/acting-for.js";
 import type { AgentAccess } from "../../modules/agent-keys/index.js";
 import type { CoreV1Api } from "@kubernetes/client-node";
 import type { EnvironmentGate } from "../../modules/environments/index.js";
@@ -172,6 +173,7 @@ export interface ApiServerDeps {
   harnessCatalog: HarnessCatalog;
   firePair: FirePair;
   runBoundary: RunBoundary;
+  actingFor: ActingFor;
   starterKitsRepo: StarterKitsRepository;
   kitUpstream: KitUpstream;
   linkedKits: LinkedKits;

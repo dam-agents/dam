@@ -259,6 +259,8 @@ export interface AcpRuntimeDeps {
   activeTurns: ActiveTurnStore;
   runResults?: RunResultStore;
   sessionMcpServers?: (ref: string) => unknown[];
+  /* UNIT_BOUNDARY_DESCRIPTION: a wait until the MCP entries of the Session with this reference are complete, or null when they are: a Connection's entry carries the Session token, which the runtime asks the api-server for. A harness reads the entries once per Session, so the session/new, session/load or session/resume that carries them waits for it, and every frame sent to the harness after it waits behind it, in order. */
+  sessionMcpServersPending?: (ref: string) => Promise<void> | null;
   onReportableTurnEnded?: (report: ReportableTurn) => void;
   onToolActivity?: (activity: ToolActivity) => void;
   agentRequests: AgentRequestObserver;
@@ -367,6 +369,8 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     null;
   let initializeInFlight: number | null = null;
   let framesAwaitingInitialize: unknown[] | null = null;
+  let framesAwaitingServers: { build: () => unknown; ready: boolean }[] | null =
+    null;
   const engagedSessions = new Map<ClientChannel, Set<string>>();
   const nonViewerChannels = new Set<ClientChannel>();
   const unseeingChannels = new Set<ClientChannel>();
@@ -496,6 +500,47 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
    * answer takes away.
    */
   function sendToHarness(frame: unknown): boolean {
+    if (framesAwaitingServers !== null) {
+      framesAwaitingServers.push({ build: () => frame, ready: true });
+      return true;
+    }
+    return deliverToHarness(frame);
+  }
+
+  function sessionServersOf(ref: string): unknown[] {
+    return deps.sessionMcpServers?.(ref) ?? [];
+  }
+
+  function sendToHarnessWithServers(
+    ref: string,
+    build: (mcpServers: unknown[]) => unknown,
+  ): boolean {
+    const pending = deps.sessionMcpServersPending?.(ref) ?? null;
+    if (pending === null && framesAwaitingServers === null)
+      return deliverToHarness(build(sessionServersOf(ref)));
+    const queue = (framesAwaitingServers ??= []);
+    const held = {
+      build: () => build(sessionServersOf(ref)),
+      ready: pending === null,
+    };
+    queue.push(held);
+    void pending?.then(() => {
+      if (framesAwaitingServers !== queue) return;
+      held.ready = true;
+      releaseFramesAwaitingServers();
+    });
+    return true;
+  }
+
+  function releaseFramesAwaitingServers(): void {
+    const queue = framesAwaitingServers;
+    if (queue === null) return;
+    while (queue[0]?.ready) deliverToHarness(queue.shift()!.build());
+    if (framesAwaitingServers === queue && queue.length === 0)
+      framesAwaitingServers = null;
+  }
+
+  function deliverToHarness(frame: unknown): boolean {
     const outgoing = deps.harnessState?.request(frame) ?? frame;
     if (framesAwaitingInitialize !== null) {
       framesAwaitingInitialize.push(outgoing);
@@ -855,7 +900,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       controller.fillEnded(sessionId, filled);
       if (filled) restoreQueue(sessionId);
     },
-    mcpServersFor,
+    sendWithMcpServers,
   });
 
   const idleReapTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -942,8 +987,11 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     deps.sessionMetadata.set(sessionId, { ...current, ref });
   }
 
-  function mcpServersFor(sessionId: string): unknown[] {
-    return deps.sessionMcpServers?.(refFor(sessionId)) ?? [];
+  function sendWithMcpServers(
+    sessionId: string,
+    build: (mcpServers: unknown[]) => unknown,
+  ): void {
+    sendToHarnessWithServers(refFor(sessionId), build);
   }
 
   function reportTurnEnd(
@@ -1091,13 +1139,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       attachSessionId: sessionId,
       rehydrate: true,
     });
-    sendToHarness(
+    sendWithMcpServers(sessionId, (mcpServers) =>
       rewriteCwd(
         {
           jsonrpc: "2.0",
           id: outboundId,
           method,
-          params: { sessionId, cwd: ".", mcpServers: mcpServersFor(sessionId) },
+          params: { sessionId, cwd: ".", mcpServers },
         },
         deps.workingDir,
       ),
@@ -1365,6 +1413,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     initializeWaiters = null;
     initializeInFlight = null;
     framesAwaitingInitialize = null;
+    framesAwaitingServers = null;
     deps.backgroundWork.clear();
     if (reason === "agent-exited") deps.onHarnessExited?.();
   }
@@ -1847,12 +1896,45 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     params: Record<string, unknown>,
     onReply: (frame: unknown) => void,
   ): void {
+    requestFromHarnessVia(
+      (frame) => sendToHarness(frame([])),
+      method,
+      () => params,
+      onReply,
+    );
+  }
+
+  function requestFromHarnessWithServers(
+    method: string,
+    ref: string,
+    paramsWith: (mcpServers: unknown[]) => Record<string, unknown>,
+    onReply: (frame: unknown) => void,
+  ): void {
+    requestFromHarnessVia(
+      (frame) => sendToHarnessWithServers(ref, frame),
+      method,
+      paramsWith,
+      onReply,
+    );
+  }
+
+  function requestFromHarnessVia(
+    send: (frame: (mcpServers: unknown[]) => unknown) => boolean,
+    method: string,
+    paramsWith: (mcpServers: unknown[]) => Record<string, unknown>,
+    onReply: (frame: unknown) => void,
+  ): void {
     const outboundId = nextOutboundId++;
     ownRequests.set(outboundId, onReply);
     if (
-      sendToHarness(
+      send((mcpServers) =>
         rewriteCwd(
-          { jsonrpc: "2.0", id: outboundId, method, params },
+          {
+            jsonrpc: "2.0",
+            id: outboundId,
+            method,
+            params: paramsWith(mcpServers),
+          },
           deps.workingDir,
         ),
       )
@@ -2156,12 +2238,13 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     const oldId = params.sessionId;
     const fresh = cut.kind === "start";
     const ref = params.mode === "rewind" ? refFor(oldId) : randomUUID();
-    requestFromHarness(
+    requestFromHarnessWithServers(
       fresh ? "session/new" : "session/fork",
-      {
+      ref,
+      (mcpServers) => ({
         ...(fresh ? {} : { sessionId: oldId }),
         cwd: ".",
-        mcpServers: deps.sessionMcpServers?.(ref) ?? [],
+        mcpServers,
         ...(!fresh && {
           _meta: {
             jetbrains: {
@@ -2174,7 +2257,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
             },
           },
         }),
-      },
+      }),
       (frame) => {
         const newId = extractResultSessionId(frame);
         if (newId === null) {
@@ -3365,18 +3448,16 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         platformMeta !== null || method === "session/prompt"
           ? stripPlatformMeta(frame)
           : frame;
-      const forwardFrame =
-        platformMeta !== null
-          ? withMcpServers(
-              strippedFrame,
-              deps.sessionMcpServers?.(platformMeta.ref) ?? [],
-            )
-          : strippedFrame;
+      const forwardFrame = (mcpServers: unknown[]) =>
+        rewriteCwd(
+          { ...withMcpServers(strippedFrame, mcpServers), id: outboundId },
+          deps.workingDir,
+        );
 
       const rewritten =
         promptSessionId !== null
           ? promptFrameFor(frame, promptSessionId, outboundId)
-          : rewriteCwd({ ...forwardFrame, id: outboundId }, deps.workingDir);
+          : forwardFrame([]);
       mapOutbound(outboundId, {
         channel,
         originalId: frame.id,
@@ -3483,7 +3564,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         return;
       }
 
-      sendToHarness(rewritten);
+      if (platformMeta !== null)
+        sendToHarnessWithServers(platformMeta.ref, forwardFrame);
+      else sendToHarness(rewritten);
       return;
     }
 

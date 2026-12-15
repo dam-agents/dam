@@ -44,6 +44,8 @@ import {
 import {
   createToolAccessGate,
   type ToolAccessConnections,
+  type ToolAccessDecisions,
+  type ToolAccessPeople,
 } from "./services/tool-access-gate.js";
 import type { ToolCallLabels } from "./services/tool-call-hold.js";
 import {
@@ -128,6 +130,8 @@ interface ComposeApprovalsSystemDeps {
   ruleMatcher: EgressRuleMatcher;
   providerScopes: ProviderScopes;
   toolAccessConnections: ToolAccessConnections;
+  toolAccessDecisions: ToolAccessDecisions;
+  toolAccessPeople: ToolAccessPeople;
   toolCallLabels: ToolCallLabels;
   attendance: EgressAttendance;
   cardReach: OwnerCardReach;
@@ -210,6 +214,8 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     }),
     toolAccess: createToolAccessGate({
       connections: deps.toolAccessConnections,
+      decisions: deps.toolAccessDecisions,
+      people: deps.toolAccessPeople,
     }),
     toolCallLabels: deps.toolCallLabels,
     holdSeconds: deps.holdSeconds,

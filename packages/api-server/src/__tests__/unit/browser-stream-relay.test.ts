@@ -202,6 +202,7 @@ describe("browser stream relay", () => {
     const admitted: RelayAdmission = async () => ({
       ok: true,
       caller: signedIn("u"),
+      roles: [],
       surface: "web",
       mayCall: () => true,
       marksSeen: true,

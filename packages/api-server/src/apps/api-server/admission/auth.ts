@@ -99,11 +99,12 @@ export interface AuthDeps {
   verifyOwnerActive?: (sub: string) => Promise<OwnerActiveState>;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a verified credential proves: the caller, and of a sign-in the client it came through, its realm roles and when it expires. */
+/* UNIT_BOUNDARY_DESCRIPTION: what a verified credential proves: the caller, and of a sign-in the client it came through, its realm roles, its Keycloak username and when it expires. */
 export interface VerifiedPrincipal {
   caller: Authenticated;
   azp: string;
   roles: string[];
+  username?: string;
   expiresAt?: Date;
 }
 
@@ -140,6 +141,10 @@ export function createAuth(config: AuthConfig, deps: AuthDeps = {}) {
       }),
       azp: typeof claims.azp === "string" ? claims.azp : "",
       roles,
+      username:
+        typeof claims.preferred_username === "string"
+          ? claims.preferred_username
+          : payload.sub!,
       expiresAt:
         payload.exp !== undefined ? new Date(payload.exp * 1000) : undefined,
     };

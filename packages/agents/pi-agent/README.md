@@ -55,9 +55,10 @@ Pi names them `mcp__<server>__<tool>` with `-` replaced by `_`, e.g. `mcp__platf
 `pi mcp list` in the terminal connects to each server and lists its tools.
 
 The platform server learns which session calls it from the `x-platform-session-ref` header, which other harnesses get on the entry `session/new`, `session/load` and `session/resume` carry.
-Pi's entry in `mcp.json` names the variable instead, `"x-platform-session-ref": "${PLATFORM_SESSION_REF}"` (the `sessionRef` of the manifest's `mcp-entry` binding), and Pi fills it in when it connects.
-The [pi-acp patch](#pi-acp-patch) starts each session's pi with `PLATFORM_SESSION_REF` set to the ref of that session's `session/new` or `session/load`, and a pi it starts again for a later prompt keeps the session's ref, so two sessions running at once each send their own and a reloaded session sends the one it had.
-A pi that serves no chat session, as in the terminal, starts on the image's blank `PLATFORM_SESSION_REF`: Pi does not connect a server whose header names an unset variable, and the platform reads a blank ref as none.
+Pi's platform entry in `mcp.json` names the variable instead, `"x-platform-session-ref": "${PLATFORM_SESSION_REF}"` (the `sessionRef` of the manifest's `mcp-entry` binding), and Pi fills it in when it connects.
+Each Connection's entry carries the session token in place of the ref, `"x-platform-session-token": "${PLATFORM_SESSION_TOKEN}"` (the binding's `sessionToken`): the gateway checks the token, which the api-server signed for the agent and the session's ref, decides the Connection's tool call for the people of that session, and removes the header before the call goes upstream.
+The [pi-acp patch](#pi-acp-patch) starts each session's pi with `PLATFORM_SESSION_REF` and `PLATFORM_SESSION_TOKEN` set to the ref and token of that session's `session/new` or `session/load`, and a pi it starts again for a later prompt keeps the session's, so two sessions running at once each send their own and a reloaded session sends the ones it had.
+A pi that serves no chat session, as in the terminal, starts on the image's blank `PLATFORM_SESSION_REF` and `PLATFORM_SESSION_TOKEN`: Pi does not connect a server whose header names an unset variable, and the platform reads a blank ref or token as none.
 
 ## Providers and models
 
@@ -256,7 +257,7 @@ It patches fourteen things:
 - A `write` or `edit` step is titled with the file it touched, live and on replay, instead of just the tool's name.
 - A turn whose last model request failed (Pi's `error`) fails with `Model request failed: <Pi's error>`.
 - pi-acp writes no `Retrying (attempt n/3, …)` or `Retry finished, resuming.` text into the reply.
-- Each session's pi starts with `PLATFORM_SESSION_REF` set to the session ref of its `session/new` or `session/load` (see [MCP servers](#mcp-servers)).
+- Each session's pi starts with `PLATFORM_SESSION_REF` and `PLATFORM_SESSION_TOKEN` set to the session ref and token of its `session/new` or `session/load` (see [MCP servers](#mcp-servers)).
   pi-acp advertises no MCP capabilities, so without this a Pi session calls the platform tools anonymously.
 - pi-acp advertises steering in its `initialize` answer and serves `_session/steering` with Pi's `steer` RPC.
   It answers `injected` only when Pi starts the message as a user message of the running run, matched by its text as Pi matches it.

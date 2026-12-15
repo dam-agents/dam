@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type {
   RuntimeDeliveryService,
   SessionDirectoryService,
+  SessionTokenIssuer,
   SpendCallCostReader,
   ToolApprovalReports,
 } from "api-server-api";
@@ -41,6 +42,7 @@ export interface HarnessApiServerAppDeps {
   channelManager: ChannelManager;
   runtimeHello: RuntimeDeliveryService;
   sessionDirectory: SessionDirectoryService;
+  sessionTokens: SessionTokenIssuer;
   artifacts: ArtifactService;
   artifactLibraryFor: ArtifactLibraryFor;
   spendCalls: SpendCallCostReader;
@@ -129,6 +131,7 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     readAgent: (id) => deps.agentStateCache.get(id),
     hello: runtimeHello,
     sessionDirectory,
+    sessionTokens: deps.sessionTokens,
     kbPublish: kbPublishGate,
     toolApprovalsFor: deps.toolApprovalsFor,
     spendCalls: deps.spendCalls,

@@ -4,10 +4,15 @@
  * into $HOME/.bob/settings/mcp.json for the terminal's `bob chat`, so in
  * `bob acp` that file entry would shadow the session's own copy, the one that
  * carries the session ref, and every platform tool call would name no
- * session. Loaded into `bob acp` alone, this preload drops the platform entry
- * from what Bob reads out of that one file and puts it back into what Bob
- * writes to it, so the file stays whole for `bob chat` and the driver and
- * Bob's watch on the file is left alone. It says so once on stderr when it
+ * session. The same holds for every Connection's entry the driver writes,
+ * which a session also carries with its session token, so the gateway can
+ * decide its tool calls for the people of that session. Loaded into `bob acp` alone,
+ * this preload drops the platform entry, and every entry the driver last
+ * wrote (its state file names them), from what Bob reads out of that one
+ * file and puts them back into what Bob writes to it, so the file stays
+ * whole for `bob chat` and the driver, and Bob's watch on the file is left
+ * alone. A Connection's entry the driver writes while a session runs reaches
+ * that session on its next session/load or session/resume. It says so once on stderr when it
  * reads the file and cannot hide the entry, since the symptom would otherwise
  * be only the anonymous calls it exists to prevent, and it leaves
  * NODE_OPTIONS alone until the process reads the file, so a parent that only
@@ -20,6 +25,25 @@ import { dropOwnImport, interceptFile, pathOf } from "./bob-preload-lib.mjs";
 const BOB_VERSION = "2.1.0";
 const PLATFORM_ENTRY = "platform-outbound";
 const target = join(process.env.HOME ?? "", ".bob", "settings", "mcp.json");
+/* UNIT_BOUNDARY_DESCRIPTION: the names the runtime's mcp-entry driver wrote
+ * last, from its state file: every one of them also reaches a chat session
+ * through its session/new, with the session ref. */
+const driverState = join(
+  process.env.HOME ?? "",
+  ".platform",
+  "plugins",
+  "mcp-entry",
+  "mcp-entry-state.json",
+);
+const hiddenNames = (original) => {
+  const names = new Set([PLATFORM_ENTRY]);
+  try {
+    const state = JSON.parse(original.readFileSync(driverState, "utf8"));
+    for (const name of Array.isArray(state?.installed) ? state.installed : [])
+      if (typeof name === "string") names.add(name);
+  } catch {}
+  return names;
+};
 const isTarget = (p) => pathOf(p) === target;
 
 const said = new Set();
@@ -38,7 +62,7 @@ const servers = (text) => {
   return { doc, list };
 };
 
-const withoutPlatformEntry = (text) => {
+const withoutPlatformEntry = (text, original) => {
   try {
     const parsed = servers(text);
     if (!parsed) {
@@ -49,7 +73,7 @@ const withoutPlatformEntry = (text) => {
       sayOnce(`${target} holds no ${PLATFORM_ENTRY} entry to hide`);
       return;
     }
-    delete parsed.list[PLATFORM_ENTRY];
+    for (const name of hiddenNames(original)) delete parsed.list[name];
     return JSON.stringify(parsed.doc, null, 2);
   } catch (error) {
     sayOnce(
@@ -63,9 +87,10 @@ const withPlatformEntry = (text, original) => {
     const parsed = servers(text);
     if (!parsed || PLATFORM_ENTRY in parsed.list) return;
     const onDisk = servers(original.readFileSync(target, "utf8"));
-    const entry = onDisk?.list[PLATFORM_ENTRY];
-    if (entry === undefined) return;
-    parsed.list[PLATFORM_ENTRY] = entry;
+    if (onDisk?.list[PLATFORM_ENTRY] === undefined) return;
+    for (const name of hiddenNames(original))
+      if (!(name in parsed.list) && onDisk.list[name] !== undefined)
+        parsed.list[name] = onDisk.list[name];
     return JSON.stringify(parsed.doc, null, 2);
   } catch {}
 };

@@ -268,6 +268,25 @@ func TestRenderEnvoyBootstrap_ConnectionChainReadsTheAddressFirst(t *testing.T) 
 		"the marker is the gateway's own and never reaches the upstream")
 }
 
+// TEST_SCENARIO: every Connection's MCP entry of the runtime carries the Session's token, which the ext_authz check verifies to decide a tool call for the people of that Session, and the platform's own entry the Session's reference. A Connection's chain removes both before the request goes upstream, so the server the Connection names never learns either, while the outer listener, through which the platform's own MCP server is reached, keeps the reference.
+func TestRenderEnvoyBootstrap_ConnectionChainStripsTheSessionRef(t *testing.T) {
+	got := renderBootstrap(t, "inst-1", bootstrapTestCfg,
+		connectionChain("api.githubcopilot.com",
+			connectionCredential("conn-aaa", "platform-conn-aaa", "Authorization", "api.githubcopilot.com"),
+		),
+	)
+	doc := mustParseBootstrap(t, got)
+	assert.Contains(t, vhostHeadersRemoved(t, doc, "api.githubcopilot.com"), "x-platform-session-ref",
+		"the Session reference never reaches the upstream")
+	assert.Contains(t, vhostHeadersRemoved(t, doc, "api.githubcopilot.com"), "x-platform-session-token",
+		"the Session token is read by the check and never reaches the upstream")
+	names := httpFilterNamesForHost(t, doc, "api.githubcopilot.com")
+	assert.Contains(t, names, "envoy.filters.http.ext_authz",
+		"the check still runs on the chain, before the route removes the header")
+	assert.NotContains(t, outerRouteConfig(t, doc)["request_headers_to_remove"], "x-platform-session-ref",
+		"the platform's own MCP server reads the reference through the outer listener")
+}
+
 func injectorFilters(filters []map[string]any) []map[string]any {
 	var out []map[string]any
 	for _, f := range filters {
