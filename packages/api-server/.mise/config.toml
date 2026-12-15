@@ -12,7 +12,7 @@ run = "pnpm exec prettier --write 'src/**/*.ts' '!src/proto-gen/**'"
 [tasks.test]
 extends = "ts:test"
 run = "pnpm exec vitest run --config vitest.unit.config.ts"
-sources = ["src/**", "{{env.PLATFORM_REPO_ROOT}}/skills/**", "vitest*.config.ts", "tsconfig.json", "{{env.PLATFORM_REPO_ROOT}}/pnpm-lock.yaml", "{{env.PLATFORM_REPO_ROOT}}/packages/vm-runner/contract/vocabulary.json", "{{env.PLATFORM_REPO_ROOT}}/packages/controller/contract/*.json", "{{env.PLATFORM_REPO_ROOT}}/helm/values.yaml", "{{env.PLATFORM_REPO_ROOT}}/helm/starter-kits/**", "{{env.PLATFORM_REPO_ROOT}}/packages/db/drizzle/*.sql"]
+sources = ["src/**", "{{env.PLATFORM_REPO_ROOT}}/skills/**", "vitest*.config.ts", "tsconfig.json", "{{env.PLATFORM_REPO_ROOT}}/pnpm-lock.yaml", "{{env.PLATFORM_REPO_ROOT}}/packages/vm-runner/contract/vocabulary.json", "{{env.PLATFORM_REPO_ROOT}}/packages/controller/contract/*.json", "{{env.PLATFORM_REPO_ROOT}}/helm/values.yaml", "{{env.PLATFORM_REPO_ROOT}}/helm/starter-kits/**", "{{env.PLATFORM_REPO_ROOT}}/helm/policy/tool_access.rego", "{{env.PLATFORM_REPO_ROOT}}/packages/db/drizzle/*.sql"]
 
 [tasks."test:db"]
 description = "Run the suites against a real PostgreSQL"

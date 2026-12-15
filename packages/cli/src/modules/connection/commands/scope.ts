@@ -78,6 +78,8 @@ interface ScopeOpts extends ScopeFlags {
   write?: string;
   tool: string[];
   resetTool: string[];
+  operation: string[];
+  resetOperation: string[];
   asItself?: boolean;
   asOwner?: boolean;
   switchOn: string[];
@@ -157,6 +159,18 @@ export function buildScopeCommand(
       [] as string[],
     )
     .option(
+      "--operation <tool.operation=rule>",
+      "with --agent: give one operation of a tool that does several things its own rule, e.g. issue_write.close=block (repeatable)",
+      collect,
+      [] as string[],
+    )
+    .option(
+      "--reset-operation <tool.operation>",
+      "with --agent: drop an operation's own rule, so it follows its tool's rule again (repeatable)",
+      collect,
+      [] as string[],
+    )
+    .option(
       "--as-itself",
       "with --agent, on the platform's own connection: the agent holds the connection as itself, with a key of its own",
     )
@@ -190,7 +204,7 @@ export function buildScopeCommand(
         "where available lists what it reaches and connections those an earlier release made from it, " +
         'and with --agent { id, name, kind: "grant-scope", agentId, agentName, scope }, null for full access; ' +
         'an MCP connection gives { id, name, kind: "tool-mode", toolAccess }, ' +
-        'with --agent { id, name, kind: "grant-tool-access", agentId, agentName, grantToolAccess: { read, write, overrides } }, ' +
+        'with --agent { id, name, kind: "grant-tool-access", agentId, agentName, grantToolAccess: { read, write, overrides, operations? } }, ' +
         'or on the platform\'s own connection { id, name, kind: "grant-scope", agentId, agentName, scope }, null when the agent acts as you, ' +
         "a connection an earlier release made from a sign-in or installation gives { id, name, kind, scope, parentId, available }",
     )
@@ -210,6 +224,9 @@ export function buildScopeCommand(
         "  dam connection scope slack --agent standup       # show one agent's tool access\n" +
         "  dam connection scope slack --agent standup --write ask \\\n" +
         "      --tool slack_add_reaction=allow              # writes wait, reactions pass\n" +
+        "  dam connection scope github-mcp --agent triage \\\n" +
+        "      --operation issue_write.label=allow \\\n" +
+        "      --operation issue_write.close=block          # relabels, never closes\n" +
         "  dam connection scope dam --agent helper --as-itself # it calls the platform as itself\n" +
         "  dam connection scope dam --agent helper --switch-off sub-agent-schedules\n" +
         "      # it may no longer manage its sub-agents' schedules\n" +
@@ -237,7 +254,11 @@ export function buildScopeCommand(
         "no other agent changes. Each tool has a rule: allow, ask (the call waits\n" +
         "until someone approves it) or block. --read sets the rule of the tools that\n" +
         "read, --write the rule of every other tool, and --tool gives one tool its own\n" +
-        "rule. A flag you leave out keeps that part.\n" +
+        "rule. A tool that does several things through its arguments, such as\n" +
+        "issue_write (close, reopen, assign, label, edit, create), is decided per\n" +
+        "operation: --operation gives one operation its own rule, and an operation\n" +
+        "without one follows its tool's rule. A call that does several operations\n" +
+        "needs each of them allowed. A flag you leave out keeps that part.\n" +
         "\nOn the platform's own connection, --agent shows whether that agent calls the\n" +
         "platform as you or as itself. Every agent holds it as itself unless you chose\n" +
         "otherwise, and `dam connection grant` gives it the same way. --as-itself\n" +
@@ -267,6 +288,8 @@ export function buildScopeCommand(
         write: opts.write,
         tool: opts.tool,
         resetTool: opts.resetTool,
+        operation: opts.operation,
+        resetOperation: opts.resetOperation,
       };
       const change = parseToolAccessFlags(accessFlags);
       if (!change.ok) {
@@ -275,7 +298,7 @@ export function buildScopeCommand(
       }
       if (opts.agent === undefined && hasToolAccessFlags(accessFlags)) {
         process.stderr.write(
-          "error: --read, --write, --tool and --reset-tool set the tool access of one agent; pass --agent <agent>\n",
+          "error: --read, --write, --tool, --operation and their resets set the tool access of one agent; pass --agent <agent>\n",
         );
         process.exit(EXIT_INVALID_INPUT);
       }
@@ -388,7 +411,7 @@ export function buildScopeCommand(
         if (hasScopeFlags(opts) || opts.fullAccess === true) {
           process.stderr.write(
             `error: ${match.name} is an MCP connection: it has tool access, not a scope; ` +
-              "pass only --read, --write, --tool and --reset-tool with --agent\n",
+              "pass only --read, --write, --tool, --operation and their resets with --agent\n",
           );
           process.exit(EXIT_INVALID_INPUT);
         }

@@ -1,0 +1,83 @@
+{
+  "issue_write": {
+    "operations": [
+      {
+        "name": "close",
+        "when": {
+          "all": [
+            { "equals": { "argument": "method", "words": ["update"] } },
+            { "equals": { "argument": "state", "words": ["closed"] } }
+          ]
+        }
+      },
+      {
+        "name": "reopen",
+        "when": {
+          "all": [
+            { "equals": { "argument": "method", "words": ["update"] } },
+            { "equals": { "argument": "state", "words": ["open"] } }
+          ]
+        }
+      },
+      {
+        "name": "assign",
+        "when": {
+          "all": [
+            { "equals": { "argument": "method", "words": ["update"] } },
+            { "present": "assignees" }
+          ]
+        }
+      },
+      {
+        "name": "label",
+        "when": {
+          "all": [
+            { "equals": { "argument": "method", "words": ["update"] } },
+            { "present": "labels" }
+          ]
+        }
+      },
+      {
+        "name": "edit",
+        "when": {
+          "all": [
+            { "equals": { "argument": "method", "words": ["update"] } },
+            {
+              "any": [
+                { "present": "title" },
+                { "present": "body" },
+                { "present": "milestone" },
+                { "present": "type" },
+                { "present": "duplicate_of" },
+                {
+                  "not": {
+                    "any": [
+                      { "present": "state" },
+                      { "present": "assignees" },
+                      { "present": "labels" }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "create",
+        "when": { "equals": { "argument": "method", "words": ["create"] } }
+      }
+    ],
+    "unknown": {
+      "all": [
+        { "equals": { "argument": "method", "words": ["update"] } },
+        { "present": "state" },
+        {
+          "not": {
+            "equals": { "argument": "state", "words": ["open", "closed"] }
+          }
+        }
+      ]
+    }
+  }
+}

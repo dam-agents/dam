@@ -662,6 +662,18 @@ export {
   signingTargetOf,
 } from "./modules/connections/aws-profiles.js";
 
+export {
+  UNKNOWN_OPERATION,
+  operationNamesOf,
+  readToolOperations,
+  shippedToolOperationsWith,
+} from "./modules/connections/tool-operations.js";
+export type {
+  ToolOperationNames,
+  ToolOperations,
+} from "./modules/connections/tool-operations.js";
+export { ToolOperationsDefinition } from "./modules/connections/tool-operations-format.js";
+export type { ToolOperationCondition } from "./modules/connections/tool-operations-format.js";
 export { defaultAccountGroups } from "./modules/connections/default-accounts.js";
 export type {
   DefaultAccountGroup,
@@ -735,6 +747,8 @@ export type {
   ToolMode,
   ToolRule,
   GrantToolAccess,
+  GrantToolAnswer,
+  ToolAnswerRule,
   GrantScope,
   DerivedCredential,
   ConnectionTemplateView,
@@ -858,6 +872,7 @@ export {
   sessionSendMessageInputSchema,
 } from "./modules/sessions/schemas.js";
 export type { SessionDirectoryService } from "./modules/session-directory/types.js";
+export type { SessionTokenIssuer } from "./modules/session-tokens/types.js";
 
 export type {
   LocalSkill,
@@ -921,7 +936,10 @@ export type {
   ApprovalListOptions,
   ApprovalActionOutcome,
 } from "./modules/approvals/types.js";
-export { describeApprovalPayload } from "./modules/approvals/format.js";
+export {
+  describeApprovalPayload,
+  toolCallObject,
+} from "./modules/approvals/format.js";
 export {
   SENSITIVE_DATA_KINDS,
   flaggedQueryLine,

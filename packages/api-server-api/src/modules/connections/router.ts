@@ -13,6 +13,7 @@ import {
   connectionSetGrantChannelsInputSchema,
   connectionSetGrantScopeInputSchema,
   connectionSetGrantToolAccessInputSchema,
+  connectionResetToolAnswerInputSchema,
   connectionSetToolModeInputSchema,
   connectionMoveToHostInputSchema,
   connectionAgentCatalogInputSchema,
@@ -148,6 +149,10 @@ export const connectionsRouter = t.router({
   setGrantToolAccess: onAccount({ permission: "credentials:manage" })
     .input(connectionSetGrantToolAccessInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.setGrantToolAccess(input)),
+
+  resetToolAnswer: onAccount({ permission: "credentials:manage" })
+    .input(connectionResetToolAnswerInputSchema)
+    .mutation(({ ctx, input }) => ctx.connections.resetToolAnswer(input)),
 
   setGrantScope: onAccount({ permission: "grantScopes:manage" })
     .input(connectionSetGrantScopeInputSchema)

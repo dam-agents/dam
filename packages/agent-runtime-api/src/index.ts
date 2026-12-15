@@ -237,6 +237,7 @@ export {
   mergeMode,
   eventReportInput,
   SESSION_REF_HEADER,
+  SESSION_TOKEN_HEADER,
   PLATFORM_MCP_ENTRY_NAME,
   initializationEventPayload,
   sessionDefaultKind,

@@ -464,6 +464,8 @@ const {
   warmHistory,
   replayLogs,
 } = composeAcp({
+  issueSessionToken: async (ref) =>
+    (await harnessClient.sessionTokens.v1.issue.mutate({ ref })).token,
   command: config.PLATFORM_DEV
     ? ["npx", "-y", "@agentclientprotocol/claude-agent-acp"]
     : ["/usr/local/bin/harness-chat"],
@@ -675,7 +677,7 @@ const runtimeChannel = await composeRuntimeChannel({
     }),
     createFilePlugin(),
     createMcpEntryPlugin({
-      onPlatformEntry: (entry) => platformMcpEntry.set(entry),
+      onEntries: (entries) => platformMcpEntry.set(entries),
     }),
     createSkillInstallPlugin({ install: skillsService.install }),
   ],

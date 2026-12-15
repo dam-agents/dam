@@ -16,6 +16,7 @@ import {
   createApprovalsService,
   type ApprovedPostSender,
   type EgressRuleWriter,
+  type ToolAnswerWriter,
   type WebSearchRuleWriter,
   type WrapperFrameSender,
 } from "./services/approvals-service.js";
@@ -44,6 +45,8 @@ import {
 import {
   createToolAccessGate,
   type ToolAccessConnections,
+  type ToolAccessDecisions,
+  type ToolAccessPeople,
 } from "./services/tool-access-gate.js";
 import type { ToolCallLabels } from "./services/tool-call-hold.js";
 import {
@@ -95,6 +98,7 @@ interface ComposeApprovalsServiceDeps {
   isAgentOwnedBy(agentId: string, ownerSub: string): Promise<boolean>;
   egressRuleWriter: EgressRuleWriter;
   webSearchRuleWriter: WebSearchRuleWriter;
+  toolAnswerWriter?: ToolAnswerWriter;
   wrapperFrameSender: WrapperFrameSender;
   approvedPostSender?: ApprovedPostSender;
 }
@@ -107,6 +111,9 @@ export function composeApprovalsService(deps: ComposeApprovalsServiceDeps): {
     repo,
     egressRuleWriter: deps.egressRuleWriter,
     webSearchRuleWriter: deps.webSearchRuleWriter,
+    ...(deps.toolAnswerWriter
+      ? { toolAnswerWriter: deps.toolAnswerWriter }
+      : {}),
     wrapperFrameSender: deps.wrapperFrameSender,
     isAgentOwnedBy: deps.isAgentOwnedBy,
     ownerSub: deps.ownerSub,
@@ -128,6 +135,8 @@ interface ComposeApprovalsSystemDeps {
   ruleMatcher: EgressRuleMatcher;
   providerScopes: ProviderScopes;
   toolAccessConnections: ToolAccessConnections;
+  toolAccessDecisions: ToolAccessDecisions;
+  toolAccessPeople: ToolAccessPeople;
   toolCallLabels: ToolCallLabels;
   attendance: EgressAttendance;
   cardReach: OwnerCardReach;
@@ -210,6 +219,8 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     }),
     toolAccess: createToolAccessGate({
       connections: deps.toolAccessConnections,
+      decisions: deps.toolAccessDecisions,
+      people: deps.toolAccessPeople,
     }),
     toolCallLabels: deps.toolCallLabels,
     holdSeconds: deps.holdSeconds,

@@ -193,6 +193,16 @@ export function useSetGrantToolAccess() {
   });
 }
 
+export function useResetToolAnswer() {
+  return useMutation({
+    ...trpc.connections.resetToolAnswer.mutationOptions(),
+    meta: {
+      invalidates: [trpc.connections.getAgentConnections.queryKey()],
+      suppressErrorToast: true,
+    },
+  });
+}
+
 export function useMoveConnectionToHost() {
   return useMutation({
     ...trpc.connections.moveToHost.mutationOptions(),

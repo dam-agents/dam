@@ -7,13 +7,15 @@ import { TOOL_RULES } from "../lib/grant-tool-access.js";
 
 const RULE_LABEL: Record<ToolRule, string> = {
   allow: "Allow",
-  ask: "Ask",
+  ask: "Ask always",
+  ask_once: "Ask once",
   block: "Block",
 };
 
 const RULE_DOT: Record<ToolRule, string> = {
   allow: "bg-success",
   ask: "bg-warning",
+  ask_once: "bg-warning",
   block: "bg-danger",
 };
 
@@ -25,7 +27,7 @@ interface Props {
   testId?: string;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the Allow, Ask or Block choice for a group of tools or for one tool, as one row of three. A quiet control is a tool that only follows its group, so its choice does not stand out from the group's.
+// UNIT_BOUNDARY_DESCRIPTION: the Allow, Ask always, Ask once or Block choice for a group of tools or for one tool, as one row of four. A quiet control is a tool that only follows its group, so its choice does not stand out from the group's.
 export function ToolRuleControl({
   value,
   onChange,

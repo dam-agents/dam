@@ -16,6 +16,7 @@ import {
   formatToolAccess,
   toolAccessLines,
   type ToolAccessChange,
+  unknownOperationOf,
   unlistedNames,
   writesWithoutAsking,
   writesWithoutAskingNote,
@@ -69,6 +70,13 @@ export async function scopeGrantToolAccess(deps: {
   json: boolean;
 }): Promise<never> {
   const { trpc, host, connection, change, json } = deps;
+  const unknown = change
+    ? unknownOperationOf(change, connection.toolAccess.operations)
+    : null;
+  if (unknown !== null) {
+    process.stderr.write(`error: ${unknown}\n`);
+    process.exit(EXIT_INVALID_INPUT);
+  }
   const { agent, access: current } = await resolveGrantToolAccessOrExit(deps);
   const tools = connection.toolAccess.tools;
 
@@ -107,8 +115,8 @@ export async function scopeGrantToolAccess(deps: {
   }
   if (!change) {
     process.stderr.write(
-      `hint: \`dam connection scope ${connection.name} --agent ${agent.name} --write <allow|ask|block>\` ` +
-        "changes a group, and `--tool <name>=<allow|ask|block>` one tool\n",
+      `hint: \`dam connection scope ${connection.name} --agent ${agent.name} --write <allow|ask|ask_once|block>\` ` +
+        "changes a group, and `--tool <name>=<allow|ask|ask_once|block>` one tool\n",
     );
   }
   return writeStdoutAndExit(

@@ -1,5 +1,5 @@
 // TEST_OVERVIEW: a grant its owner limited to some Slack channels, at the tool-access gate. Only a tool call that reads one of those channels, by its id, gets the grant's rule; every other tool call is refused under the channel limit, and so is every JSON-RPC method other than initialize, ping, tools/list, tools/call and a notification, while a client's answer to the server passes. A channel named rather than identified, an argument that is missing, not a string or a list, a search tool, a write tool and a tool nobody listed are all refused, and so is a direct-message or user id. A batch that holds one such call is refused whole, and a refusal names at most five tools before it counts the rest. A second, unlimited Slack Connection on the same host does not lift the limit, and neither does a header-only Connection there. A call held for approval is refused when the owner takes its channel away while it waits. A picked-channel read that the grant's own rule blocks gets the ordinary refusal, not the channel limit's.
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Connection, GrantToolAccess } from "api-server-api";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
 import {
@@ -21,6 +21,20 @@ import {
   type GrantedConnection,
   type ToolAccessTemplate,
 } from "../../modules/connections/domain/tool-access.js";
+import {
+  opaDecisionsOf,
+  startOpa,
+  toolAccessDataOfGrants,
+  type RunningOpa,
+} from "../helpers/opa.js";
+
+let opa: RunningOpa;
+beforeAll(async () => {
+  opa = await startOpa();
+});
+afterAll(async () => {
+  await opa.stop();
+});
 
 const HOST = "mcp.slack.com";
 const OTHER_HOST = "mcp.other.example";
@@ -110,6 +124,10 @@ function gateFor(
           granted.some((grant) => grant.connection.id === connectionId),
       }),
     },
+    decisions: opaDecisionsOf(opa, () =>
+      toolAccessDataOfGrants({ "agent-1": granted }, templatesFor),
+    ),
+    people: { of: async () => [] },
   });
   const input = (
     body: GatewayBody | undefined,
@@ -631,6 +649,10 @@ describe("a channel limit through the egress gate", () => {
               granted.some((grant) => grant.connection.id === connectionId),
           }),
         },
+        decisions: opaDecisionsOf(opa, () =>
+          toolAccessDataOfGrants({ "agent-1": granted }, templateOf),
+        ),
+        people: { of: async () => [] },
       }),
       toolCallLabels: noToolCallLabels,
     });

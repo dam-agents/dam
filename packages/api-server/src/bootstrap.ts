@@ -405,11 +405,18 @@ import {
   listGitHubParentsGrantedTo,
   createProviderEgressScopes,
   createToolAccessConnections,
+  createToolAccessData,
+  createToolAnswerWriter,
   createToolCallLabels,
   listConnectionGrantAgentIds,
   listConnectionTemplateIds,
   listManagedConnectionOwners,
 } from "./modules/connections/compose.js";
+import { composeToolPolicy } from "./modules/tool-policy/compose.js";
+import { createActingFor } from "./modules/tool-policy/domain/acting-for.js";
+import { createSessionPeople } from "./modules/tool-policy/services/session-people.js";
+import { createSessionTokens } from "./modules/tool-policy/domain/session-token.js";
+import { agentServiceClient } from "./core/agent-service-client.js";
 import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-url.js";
 import { outboundFetch } from "./modules/connections/infrastructure/outbound-fetch.js";
 import { configureOutboundTargets } from "./modules/connections/infrastructure/refused-target.js";
@@ -463,6 +470,9 @@ import {
   createOutcomeDelivery,
   createOutcomeWakeRetry,
 } from "./modules/satellites/index.js";
+
+const ACTING_FOR_TTL_MS = 15 * 60_000;
+const SESSION_REF_LOOKUP_TIMEOUT_MS = 2_000;
 
 export async function bootstrap() {
   const config = loadConfig();
@@ -1309,6 +1319,17 @@ export async function bootstrap() {
         : {}),
     },
   });
+  const toolPolicy = composeToolPolicy({
+    opaUrl: config.opaUrl,
+    data: createToolAccessData(db, connectionsBoot.templates),
+    log: (message) => getLogger().warn(message),
+  });
+  const toolAccessChangesSub = connectionsBoot.toolAccessChanges.subscribe(
+    () => void toolPolicy.sync.changed(),
+  );
+  void toolPolicy.sync.start();
+  const actingFor = createActingFor({ ttlMs: ACTING_FOR_TTL_MS });
+  const sessionTokens = createSessionTokens(config.sessionTokenKey);
   const damKeyFor = (ownerId: string) =>
     damKeyPortOf(apiKeysModule, ownerId, config.brand.name);
   const connectionsServiceFor = (ownerId: string) =>
@@ -1338,6 +1359,7 @@ export async function bootstrap() {
       providerModelCatalog: connectionsBoot.providerModelCatalog,
       damKey: damKeyFor(ownerId),
       mcpToolLister: connectionsBoot.mcpToolLister,
+      toolAccessChanged: () => connectionsBoot.toolAccessChanges.next(),
     });
   await periodicJobs.register("oauth-refresh", 60_000, () =>
     connectionsBoot.refreshLoop.tickOnce(),
@@ -2213,6 +2235,9 @@ export async function bootstrap() {
           }),
         ),
         webSearchRuleWriter: createWebSearchRuleWriter(db),
+        toolAnswerWriter: createToolAnswerWriter(db, () =>
+          connectionsBoot.toolAccessChanges.next(),
+        ),
         wrapperFrameSender,
       });
       try {
@@ -2551,6 +2576,18 @@ export async function bootstrap() {
       db,
       connectionsBoot.templates,
     ),
+    toolAccessDecisions: toolPolicy.decisions,
+    toolAccessPeople: createSessionPeople({
+      actingFor,
+      tokens: sessionTokens,
+      sessionOfRef: async (agentId, ref) =>
+        (
+          await agentServiceClient(agentId, config.namespace, {
+            timeoutMs: SESSION_REF_LOOKUP_TIMEOUT_MS,
+          }).sessions.byRef.query({ ref })
+        ).sessionId,
+      warn: (message) => getLogger().warn(message),
+    }),
     toolCallLabels: createToolCallLabels({ db, secretStore }),
     attendance: turnAttendance,
     cardReach: ownerCardReach,
@@ -3186,6 +3223,7 @@ export async function bootstrap() {
     featuredKits,
     firePair,
     runBoundary,
+    actingFor,
     apiKeysModule,
     satellitesBoot,
     auth,
@@ -3258,6 +3296,7 @@ export async function bootstrap() {
     channelManager,
     runtimeHello: runtimeDelivery.hello,
     sessionDirectory,
+    sessionTokens,
     artifacts,
     artifactLibraryFor,
     spendCalls: spend.agentSpend,
@@ -3274,6 +3313,8 @@ export async function bootstrap() {
   void leaderLease.start();
 
   const cleanup = async (): Promise<void> => {
+    toolAccessChangesSub.unsubscribe();
+    toolPolicy.sync.stop();
     publicAgentProfileSub.unsubscribe();
     agentKeysSub.unsubscribe();
     attachFirstProviderSub.unsubscribe();

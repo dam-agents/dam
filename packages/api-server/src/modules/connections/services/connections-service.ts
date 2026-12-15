@@ -43,6 +43,7 @@ import {
   type DerivedCredential,
   type GrantScope,
   type GrantToolAccess,
+  type GrantToolAnswer,
   type HarnessCatalog,
   type ProviderPresetType,
   type ToolMode,
@@ -50,7 +51,10 @@ import {
   refuseKeySwitches,
 } from "api-server-api";
 import type { SecretStore } from "../../secret-store/index.js";
-import type { ConnectionsRepository } from "../infrastructure/connections-repository.js";
+import type {
+  ConnectionsRepository,
+  GrantToolAnswerRow,
+} from "../infrastructure/connections-repository.js";
 import type { ProviderModelCatalog } from "./provider-model-catalog.js";
 import type {
   ConnectionTemplate,
@@ -85,10 +89,12 @@ import {
   MAX_TOOL_NAME_LENGTH,
   mcpServerOf,
   normalizedAccess,
+  operationRulesOf,
   readToolsOf,
   startingAccessOf,
   toolModeOf,
   toolModesOf,
+  toolOperationsOf,
   type McpToolLister,
   type ToolAccessTemplate,
 } from "../domain/tool-access.js";
@@ -264,6 +270,37 @@ function loggedAccess(access: GrantToolAccess): Record<string, unknown> {
     read: access.read,
     write: access.write,
     overrides: Object.keys(access.overrides).length,
+    operations: operationRulesOf(access).length,
+  };
+}
+
+function shownAnswersOf(
+  answers: readonly GrantToolAnswerRow[],
+  connectionId: string,
+  emails: ReadonlyMap<string, string | null>,
+): GrantToolAnswer[] {
+  return answers.flatMap((answer) => {
+    if (answer.connectionId !== connectionId || !answer.rule) return [];
+    const email = emails.get(answer.answeredBy);
+    return [
+      {
+        rule: answer.rule,
+        verdict: answer.verdict,
+        answeredBy: answer.answeredBy,
+        ...(email ? { answeredByEmail: email } : {}),
+        answeredAt: answer.answeredAt.toISOString(),
+      },
+    ];
+  });
+}
+
+function loggedAnswer(answer: GrantToolAnswerRow): Record<string, unknown> {
+  return {
+    ruleId: answer.ruleId,
+    rule: answer.rule,
+    verdict: answer.verdict,
+    answeredBy: answer.answeredBy,
+    answeredAt: answer.answeredAt.toISOString(),
   };
 }
 
@@ -352,6 +389,8 @@ export function createConnectionsService(deps: {
   isOwnedAgent: (agentId: string) => Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent's Editor List names anyone, read as stored now. A write that makes the Agent act as its owner asks it under the Agent's grant lock, which naming an editor holds too. */
   agentHasEditors: (agentId: string) => Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the email of a signed-in user, by subject, for naming who gave a remembered answer; null when the directory has none. */
+  resolveUserEmail?: (sub: string) => Promise<string | null>;
   resolveKbShare: (
     shareId: string,
     presentedSecret: string | null,
@@ -608,6 +647,7 @@ export function createConnectionsService(deps: {
       tools: conn.toolAccess?.tools ?? null,
       listedAt: conn.toolAccess?.listedAt ?? null,
       listError: conn.toolAccess?.listError ?? null,
+      operations: toolOperationsOf(template).names,
     };
   }
 
@@ -633,14 +673,7 @@ export function createConnectionsService(deps: {
         const fresh = await deps.repo.get(conn.id, deps.ownerId);
         if (!fresh) return null;
         if (mode !== "allow-all") await restampConnectionSecret(fresh);
-        await deps.repo.updateToolAccess(conn.id, {
-          tools: null,
-          listedAt: null,
-          listError: null,
-          ...fresh.toolAccess,
-          mode,
-        });
-        await deps.repo.clearGrantToolAccess(conn.id);
+        await deps.repo.setToolMode(conn.id, mode, deps.ownerId);
         return toolModeOf(fresh, template);
       },
     );
@@ -3488,13 +3521,25 @@ export function createConnectionsService(deps: {
     },
 
     async getAgentConnections(agentId: string): Promise<AgentConnections> {
-      const [grants, library, granted] = await Promise.all([
+      const [grants, library, granted, answers] = await Promise.all([
         deps.repo.listAgentGrants(agentId),
         service.listConnections(),
         deps.repo.listConnectionsForAgent(agentId),
+        deps.repo.listToolAnswers(agentId),
       ]);
       const views = new Map(library.map((view) => [view.id, view]));
       const connections = new Map(granted.map((conn) => [conn.id, conn]));
+      const emails = new Map(
+        await Promise.all(
+          [...new Set(answers.map((answer) => answer.answeredBy))].map(
+            async (sub) =>
+              [
+                sub,
+                (await deps.resolveUserEmail?.(sub).catch(() => null)) ?? null,
+              ] as const,
+          ),
+        ),
+      );
       return {
         agentId,
         connections: grants.map((g) => {
@@ -3515,7 +3560,12 @@ export function createConnectionsService(deps: {
             connectionId: g.connectionId,
             grantedAt: g.grantedAt.toISOString(),
             preferred: g.preferred,
-            ...(toolAccess ? { toolAccess } : {}),
+            ...(toolAccess
+              ? {
+                  toolAccess,
+                  toolAnswers: shownAnswersOf(answers, g.connectionId, emails),
+                }
+              : {}),
             ...(g.channels === null ? {} : { channels: [...g.channels] }),
             ...(g.scope ? { scope: g.scope } : {}),
             ...(conn && tokenRefused(conn, g.derivedKey)
@@ -4298,6 +4348,41 @@ export function createConnectionsService(deps: {
       await setToolMode(conn, input.mode);
     },
 
+    async resetToolAnswer(input) {
+      const conn = await deps.repo.get(input.connectionId, deps.ownerId);
+      if (!conn) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "connection not found",
+        });
+      }
+      const held = (await deps.repo.listAgentGrants(input.agentId)).some(
+        (g) => g.connectionId === conn.id,
+      );
+      if (!held) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "connection is not granted to this agent",
+        });
+      }
+      const reset = await deps.repo.resetToolAnswer(
+        conn.id,
+        input.agentId,
+        input.rule,
+      );
+      if (!reset) return;
+      securityLog("info", "connection.tool_answer_reset", {
+        category: "authz-list",
+        actor: deps.ownerId,
+        actorKind: "user",
+        agentId: input.agentId,
+        target: conn.id,
+        result: "success",
+        reason: "ask-again",
+        detail: loggedAnswer(reset),
+      });
+    },
+
     async setGrantToolAccess(input) {
       const conn = await deps.repo.get(input.connectionId, deps.ownerId);
       if (!conn) {
@@ -4322,14 +4407,32 @@ export function createConnectionsService(deps: {
         });
       }
       const template = deps.templates.get(conn.templateId);
+      const operations = toolOperationsOf(template);
+      const unknown = operationRulesOf(input.access).find(
+        ({ tool, operation }) =>
+          !operations.operationsOfTool(tool).includes(operation),
+      );
+      if (unknown !== undefined) {
+        const known = operations.operationsOfTool(unknown.tool);
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            known.length === 0
+              ? `The tool "${unknown.tool.slice(0, MAX_TOOL_NAME_LENGTH)}" has no operations to set a rule for.`
+              : `The tool "${unknown.tool}" has no operation "${unknown.operation.slice(0, MAX_TOOL_NAME_LENGTH)}"; its operations are ${known.join(", ")}.`,
+        });
+      }
       const access = normalizedAccess(
         input.access,
         readToolsOf(conn, template),
       );
-      if (Object.keys(access.overrides).length > MAX_TOOL_ACCESS_OVERRIDES) {
+      if (
+        Object.keys(access.overrides).length + operationRulesOf(access).length >
+        MAX_TOOL_ACCESS_OVERRIDES
+      ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: `The tool access can name at most ${MAX_TOOL_ACCESS_OVERRIDES} tools whose rule differs from their group's.`,
+          message: `The tool access can name at most ${MAX_TOOL_ACCESS_OVERRIDES} tools and operations whose rule differs from their group's or their tool's.`,
         });
       }
       const notGranted = () =>
@@ -4342,8 +4445,36 @@ export function createConnectionsService(deps: {
       );
       if (!held) throw notGranted();
       if (limitsToolCalls(access)) await restampBeforeLimiting(conn.id);
-      if (!(await deps.repo.setGrantToolAccess(conn.id, input.agentId, access)))
+      const answeredBefore = (
+        await deps.repo.listToolAnswers(input.agentId)
+      ).filter((answer) => answer.connectionId === conn.id);
+      if (
+        !(await deps.repo.setGrantToolAccess(
+          conn.id,
+          input.agentId,
+          access,
+          deps.ownerId,
+        ))
+      )
         throw notGranted();
+      const answeredAfter = new Set(
+        (await deps.repo.listToolAnswers(input.agentId)).map(
+          (answer) => answer.ruleId,
+        ),
+      );
+      for (const cleared of answeredBefore) {
+        if (answeredAfter.has(cleared.ruleId)) continue;
+        securityLog("info", "connection.tool_answer_reset", {
+          category: "authz-list",
+          actor: deps.ownerId,
+          actorKind: "user",
+          agentId: input.agentId,
+          target: conn.id,
+          result: "success",
+          reason: "mode-changed",
+          detail: loggedAnswer(cleared),
+        });
+      }
       securityLog("info", "connection.grant_access_update", {
         category: "authz-list",
         actor: deps.ownerId,

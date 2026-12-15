@@ -7,6 +7,7 @@ import {
   type GrantToolAccess,
   KEY_SWITCHES,
   platformOwnScope,
+  shippedToolOperationsWith,
   type ToolRule,
 } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
@@ -29,6 +30,11 @@ vi.mock("../../modules/connections/components/connection-icon.js", () => ({
   ConnectionIcon: () => null,
 }));
 vi.mock("../../modules/connections/api/mutations.js", () => ({
+  useResetToolAnswer: () => ({
+    isPending: false,
+    error: null,
+    mutate: () => {},
+  }),
   useSetGrantToolAccess: () => ({
     isPending: false,
     error: null,
@@ -81,6 +87,7 @@ const SLACK = {
     mode: "read-only",
     modes: ["allow-all", "read-only", "needs-approval"],
     defaultMode: "read-only",
+    operations: shippedToolOperationsWith().names,
     tools: [
       { name: "slack_read_channel", readOnly: true },
       { name: "slack_send_message", readOnly: false },

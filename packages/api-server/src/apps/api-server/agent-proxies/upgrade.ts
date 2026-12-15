@@ -50,6 +50,8 @@ export type RelayAdmissionResult =
   | {
       ok: true;
       caller: Authenticated;
+      username?: string;
+      roles: readonly string[];
       surface: string;
       mayCall: (path: string) => boolean;
       marksSeen: boolean;
@@ -164,6 +166,8 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
     return {
       ok: true,
       caller,
+      username: admitted.principal.username ?? answering,
+      roles: admitted.principal.roles,
       surface,
       mayCall: (path) => {
         const needs = runtimePermissionOf(path);
@@ -206,6 +210,8 @@ interface UpgradeTarget {
 /* UNIT_BOUNDARY_DESCRIPTION: who a relay carries a socket for: the principal's id, a person's verified email when one signed in, the client surface, which of the runtime's own procedures the caller may call, and whether what it shows marks the owner's sessions seen. */
 export interface RelayActor {
   sub: string;
+  username?: string;
+  roles?: readonly string[];
   email: string | null;
   surface: string;
   mayCall: (path: string) => boolean;
@@ -321,6 +327,8 @@ export function relayRoute(
     relay.handleUpgrade(req, socket, head, agentId, {
       sub: admitted.caller.principal.id,
       email: signedInEmailOf(admitted.caller),
+      username: admitted.username,
+      roles: admitted.roles,
       surface: admitted.surface,
       mayCall: admitted.mayCall,
       marksSeen: admitted.marksSeen,

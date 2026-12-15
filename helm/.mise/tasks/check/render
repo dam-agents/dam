@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="The chart renders, telemetry backend included"
-#MISE sources=["**/*.{yaml,yml,tpl}", "controller-config-keys.json", "charts/*.tgz"]
+#MISE sources=["**/*.{yaml,yml,tpl}", "policy/*.rego", "controller-config-keys.json", "charts/*.tgz"]
 #MISE outputs=[]
 #MISE cache.enabled=true
 # Render with the telemetry backend enabled so its manifests are schema-checked too. The
@@ -83,6 +83,14 @@ for refused in 'virtualization.imageCache.hostPath=' \
     exit 1
   fi
 done
+# A test user's realm role must be one the chart declares, or the realm import
+# would grant a role Keycloak does not have.
+if helm template platform . "${COMMON[@]}" \
+  --set 'keycloak.extraTestUsers[0].username=x,keycloak.extraTestUsers[0].password=x,keycloak.extraTestUsers[0].realmRoles[0]=undeclared' \
+  >/dev/null 2>&1; then
+  echo "a test user with an undeclared realm role rendered" >&2
+  exit 1
+fi
 # A prefix length written with a leading zero is octal to Helm's integer
 # conversion and refused outright by the controller's own parser: `/07` passed
 # the render as prefix 7, and the controller then would not start. (`/08` is no
@@ -655,6 +663,15 @@ for refused in '[{"username":"qa-member"}]' '[{"username":"qa-member","password"
     exit 1
   fi
 done
+# The local install declares the realm roles developer and tester, and a test
+# user who holds each, so a rule of the tool-access policy that depends on who
+# asked can be tried.
+realm=$(helm template platform . -f values-local.yaml "${COMMON[@]}" \
+  --show-only templates/keycloak/realm-configmap.yaml | yq -r '.data["platform-realm.json"]')
+jq -e '([.roles.realm[].name] | index("developer") != null and index("tester") != null)
+  and ([.users[] | select(.username == "alice")][0].realmRoles | index("developer") != null)
+  and ([.users[] | select(.username == "bob")][0].realmRoles | index("tester") != null)' <<<"$realm" >/dev/null ||
+  { echo "values-local.yaml did not render the realm roles developer and tester with alice and bob holding them: $realm" >&2; exit 1; }
 # A person's own OAuth clients sign in to an Environment only on an install
 # that serves Environments: with a domain the realm has the environments
 # scope, its client policy and the anonymous registration policies, and

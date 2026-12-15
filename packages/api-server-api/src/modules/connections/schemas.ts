@@ -1,7 +1,12 @@
 import { z } from "zod";
 
 import { RESERVED_MCP_SERVER_NAMES, resourceNameSchema } from "../shared.js";
-import { grantScope, grantToolAccess, toolMode } from "./types.js";
+import {
+  grantScope,
+  grantToolAccess,
+  toolAnswerRule,
+  toolMode,
+} from "./types.js";
 
 const GATEWAY_HOST =
   /^(?:\*\.)?[a-zA-Z0-9](?:[-a-zA-Z0-9]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[-a-zA-Z0-9]{0,61}[a-zA-Z0-9])?)*$/;
@@ -289,6 +294,12 @@ export const connectionSetGrantToolAccessInputSchema = z.object({
   agentId: z.string().min(1),
   connectionId: z.string().min(1),
   access: grantToolAccess,
+});
+
+export const connectionResetToolAnswerInputSchema = z.object({
+  agentId: z.string().min(1),
+  connectionId: z.string().min(1),
+  rule: toolAnswerRule,
 });
 
 export const connectionMoveToHostInputSchema = z.object({
