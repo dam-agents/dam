@@ -25,6 +25,7 @@ function page(kind: Exclude<ArtifactKind, "binary">): string {
   return renderTextKindInner(kind, "x", {
     title: "Report",
     fileName: "report.ts",
+    sealed: false,
   });
 }
 

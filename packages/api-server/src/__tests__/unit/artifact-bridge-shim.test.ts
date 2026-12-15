@@ -8,6 +8,7 @@ import {
   ARTIFACT_RESPONSE_TYPE,
   ARTIFACT_DATA_TYPE,
   ARTIFACT_STORAGE_NAME_PREFIX,
+  ARTIFACT_BLOCKED_TYPE,
 } from "api-server-api";
 
 import {
@@ -17,8 +18,13 @@ import {
 } from "../../modules/artifact-library/viewer/bridge-shim.js";
 import { ARTIFACT_SIZE_REPORTER } from "../../modules/artifact-library/viewer/print-size.js";
 import {
+  ARTIFACT_BLOCK_REPORTER,
+  ARTIFACT_BLOCK_REPORTER_BODY,
+} from "../../modules/artifact-library/viewer/block-reporter.js";
+import {
   renderHtmlInner,
   renderSealedShell,
+  renderTextKindInner,
   SEALED_FRAME_SANDBOX,
   SEALED_SHELL_RELAY_BODY,
 } from "../../modules/artifact-library/viewer/renderer.js";
@@ -483,7 +489,7 @@ describe("the shell of a sealed page in the app", () => {
     );
     const { value, rest } = shellSrcdoc(renderSealedShell(inner));
     expect(value).toBe(inner);
-    expect(rest.match(/<script>/g)).toHaveLength(1);
+    expect(rest.match(/<script>/g)).toHaveLength(2);
     expect(rest).not.toContain("leak");
     expect(rest).not.toContain("alert");
     expect(rest).toContain(`<iframe sandbox="${SEALED_FRAME_SANDBOX}" >`);
@@ -518,5 +524,67 @@ describe("the shell of a sealed page in the app", () => {
     deliver(null, { type: "artifact-prompt", prompt: "Hi" });
     expect(appPost).not.toHaveBeenCalled();
     expect(pagePost).not.toHaveBeenCalled();
+  });
+});
+
+function reporter() {
+  const postMessage = vi.fn();
+  const listeners: (() => void)[] = [];
+  const window = {
+    parent: { postMessage },
+    addEventListener: (type: string, listener: () => void) => {
+      if (type === "securitypolicyviolation") listeners.push(listener);
+    },
+  };
+  runInNewContext(ARTIFACT_BLOCK_REPORTER_BODY, { window });
+  const block = () => {
+    for (const listener of listeners) listener();
+  };
+  return { postMessage, block };
+}
+
+describe("the block reporter of a sealed page", () => {
+  const TEXT_KINDS = ["html", "jsx", "markdown", "code"] as const;
+  const render = (kind: (typeof TEXT_KINDS)[number], sealed: boolean) =>
+    renderTextKindInner(kind, "<p>x</p>", {
+      title: "T",
+      fileName: "t.txt",
+      sealed,
+    });
+
+  // TEST_SCENARIO: a blocked image or request fires in the artifact's own document, so every text kind of a sealed page carries the reporter, ahead of the artifact's own code.
+  it.each(TEXT_KINDS)("is in a sealed %s page", (kind) => {
+    const html = render(kind, true);
+    expect(html).toContain(ARTIFACT_BLOCK_REPORTER);
+    expect(html.indexOf(ARTIFACT_BLOCK_REPORTER)).toBeLessThan(
+      html.indexOf(ARTIFACT_SIZE_REPORTER),
+    );
+  });
+
+  // TEST_SCENARIO: with the owner's feature off, no page has the reporter, so no notice can show.
+  it.each(TEXT_KINDS)("is not in a %s page that is not sealed", (kind) => {
+    expect(render(kind, false)).not.toContain(ARTIFACT_BLOCKED_TYPE);
+  });
+
+  // TEST_SCENARIO: a blocked attempt to leave fires in the shell, not in the artifact, so the shell runs the reporter too, before it puts the artifact's frame in.
+  it("is in the shell, before the artifact's frame", () => {
+    const html = renderSealedShell("<p>x</p>");
+    expect(html).toContain(`<script>${ARTIFACT_BLOCK_REPORTER_BODY}</script>`);
+    expect(html.indexOf(ARTIFACT_BLOCK_REPORTER_BODY)).toBeLessThan(
+      html.indexOf("<template>"),
+    );
+  });
+
+  // TEST_SCENARIO: the message carries only its type, no address or count that page code could shape, and a page that is blocked many times reports once.
+  it("tells the parent once, with nothing but the type", () => {
+    const { postMessage, block } = reporter();
+    expect(postMessage).not.toHaveBeenCalled();
+    block();
+    block();
+    block();
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+      { type: ARTIFACT_BLOCKED_TYPE },
+      "*",
+    );
   });
 });

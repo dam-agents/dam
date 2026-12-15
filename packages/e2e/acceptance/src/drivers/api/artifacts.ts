@@ -31,6 +31,12 @@ export function apiArtifacts(world: World): ArtifactsDriver {
     async expectShows() {
       test.skip(true, "an artifact's page runs only in a browser");
     },
+    async expectBlockedNotice() {
+      test.skip(true, "an artifact's page runs only in a browser");
+    },
+    async expectNoBlockedNotice() {
+      test.skip(true, "an artifact's page runs only in a browser");
+    },
     async expectPromptSent() {
       test.skip(true, "an artifact's page runs only in a browser");
     },

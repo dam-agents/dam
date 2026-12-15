@@ -697,6 +697,7 @@ describe("the share page relay", () => {
       slug: "slug-a",
       version: 1,
       downloadName: "dashboard.html",
+      sealed: false,
       ...(relay
         ? {
             relay: {

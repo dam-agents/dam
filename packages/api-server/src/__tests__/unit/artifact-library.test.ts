@@ -561,6 +561,7 @@ describe("library service — a sealed owner's preview", () => {
         icon: row.icon,
         fileName: row.fileName,
         bridge: "owner",
+        sealed: false,
       }),
     );
     expect(await service.getSnapshotCheckHtml("a1")).toBe(
@@ -569,6 +570,7 @@ describe("library service — a sealed owner's preview", () => {
         icon: row.icon,
         fileName: row.fileName,
         bridge: "snapshot-check",
+        sealed: false,
       }),
     );
   });
@@ -580,7 +582,12 @@ describe("library service — a sealed owner's preview", () => {
     );
     const row = artifactRow({ interactive: true, agentId: "ag1" });
     const service = serviceWith(row, sealedFor);
-    const opts = { title: row.title, icon: row.icon, fileName: row.fileName };
+    const opts = {
+      title: row.title,
+      icon: row.icon,
+      fileName: row.fileName,
+      sealed: true,
+    };
     expect(await service.getPreviewHtml("a1")).toBe(
       renderSealedShell(
         renderTextKindInner("html", SOURCE, { ...opts, bridge: "owner" }),

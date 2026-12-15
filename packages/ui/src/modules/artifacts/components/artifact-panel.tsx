@@ -34,6 +34,7 @@ import {
   ArtifactShareButton,
 } from "./artifact-bar-actions.js";
 import { ArtifactSourceView } from "./artifact-source-view.js";
+import { BlockedNotice } from "./blocked-notice.js";
 import { DeferredFrame } from "./deferred-frame.js";
 import { MoveArtifactDialog } from "./move-artifact-dialog.js";
 import { RenameArtifactDialog } from "./rename-artifact-dialog.js";
@@ -136,10 +137,13 @@ export function ArtifactPanel({
   const sessionPrompt = useArtifactSessionPrompt(
     canStartArtifactSession(artifact, shownVersion) ? artifact?.id : undefined,
   );
+  const frameKey = `${artifactId}@${shownVersion}${agentGone ? ":snapshot" : ""}`;
+  const [blockedFrame, setBlockedFrame] = useState<string | null>(null);
+  const onBlocked = useCallback(() => setBlockedFrame(frameKey), [frameKey]);
   const frame =
     artifact && preview.data ? (
       <DeferredFrame
-        key={`${artifact.id}@${shownVersion}${agentGone ? ":snapshot" : ""}`}
+        key={frameKey}
         html={preview.data}
         title={artifact.title}
         className="h-full w-full bg-white"
@@ -148,6 +152,7 @@ export function ArtifactPanel({
         onNewSessionPrompt={sessionPrompt}
         agentApiArtifactId={agentApiOpen ? artifact.id : undefined}
         pageDataArtifactId={artifact.interactive ? artifact.id : undefined}
+        onBlocked={onBlocked}
       />
     ) : null;
   const frameFallback = (
@@ -243,8 +248,8 @@ export function ArtifactPanel({
             Artifact not found — it may have been deleted.
           </PanelMessage>
         ) : showFrame ? (
-          agentGone && pageState.data ? (
-            <div className="flex h-full flex-col">
+          <div className="flex h-full flex-col">
+            {agentGone && pageState.data && (
               <p
                 role="status"
                 className="shrink-0 border-b border-border bg-warning-light px-4 py-2 text-xs"
@@ -256,11 +261,10 @@ export function ArtifactPanel({
                 · not live · its agent is {pageState.data.agent}. Everyone, you
                 included, sees this snapshot until the agent is back.
               </p>
-              <div className="min-h-0 flex-1">{frame ?? frameFallback}</div>
-            </div>
-          ) : (
-            (frame ?? frameFallback)
-          )
+            )}
+            {blockedFrame === frameKey && <BlockedNotice artifact={artifact} />}
+            <div className="min-h-0 flex-1">{frame ?? frameFallback}</div>
+          </div>
         ) : (
           <div
             className={

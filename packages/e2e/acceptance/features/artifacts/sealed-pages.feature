@@ -36,6 +36,22 @@ Feature: Sealed artifact pages
       Then Ada sees "all green" on "board"
       And "helper" gets the prompt of "board"
 
+  Rule: The owner of a sealed artifact is told when content was blocked
+
+    @ui
+    Example: Ada is told that her sealed logo page loads an image from another site
+      Given Ada has the sealed artifacts feature turned on
+      And Ada has an artifact "logo page" that shows an image from another site
+      When Ada opens the artifact "logo page"
+      Then Ada is told that content of "logo page" was blocked, and to edit its source or upload a fixed file
+
+    @ui
+    Example: Ada is told nothing about her sealed notes page, which needs nothing from another site
+      Given Ada has the sealed artifacts feature turned on
+      And Ada has an artifact "notes" that needs nothing from another site
+      When Ada opens the artifact "notes"
+      Then Ada is told nothing was blocked on "notes"
+
   # Waits for the steps that make an artifact public and open its share link
   # in a browser; no step of the suite does either yet.
   @skip @wip
@@ -47,3 +63,4 @@ Feature: Sealed artifact pages
       And Ada has made "poster" public
       When Ben opens the share link of "poster" without signing in
       Then nothing from "poster" reaches the other site
+      And Ben is told that content of "poster" was blocked because it loads from another site

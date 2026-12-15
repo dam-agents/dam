@@ -27,6 +27,14 @@ Given(
 );
 
 Given(
+  "{word} has an artifact {string} that needs nothing from another site",
+  async ({ setup, world }, persona: Persona, title: string) =>
+    setup.artifact(persona, title, {
+      html: `<h1>${world.unique(title)}</h1><p>All the content is in the page.</p>`,
+    }),
+);
+
+Given(
   "{word} has an artifact {string} whose script sends a request to another site",
   async ({ setup, world }, persona: Persona, title: string) =>
     setup.artifact(persona, title, {
@@ -95,6 +103,22 @@ Then(
       await person(world.artifact(title).owner),
       title,
     ),
+);
+
+Then(
+  "{word} is told that content of {string} was blocked, and to edit its source or upload a fixed file",
+  async ({ driver, person }, persona: Persona, title: string) =>
+    driver.artifacts.expectBlockedNotice(
+      await person(persona),
+      title,
+      "Some content was blocked because it loads from another site. Edit the source or upload a fixed file.",
+    ),
+);
+
+Then(
+  "{word} is told nothing was blocked on {string}",
+  async ({ driver, person }, persona: Persona, title: string) =>
+    driver.artifacts.expectNoBlockedNotice(await person(persona), title),
 );
 
 Then(

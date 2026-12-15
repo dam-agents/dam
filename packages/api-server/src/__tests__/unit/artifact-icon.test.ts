@@ -57,6 +57,7 @@ describe("the favicon of an artifact's pages", () => {
         title: "T",
         icon: "📋",
         fileName: "t.txt",
+        sealed: false,
       });
       expect(faviconSvg(html)).toContain(">📋</text>");
     },
@@ -67,7 +68,7 @@ describe("the favicon of an artifact's pages", () => {
     const html = renderTextKindInner(
       "html",
       `<html><head><link rel="shortcut icon" href="https://example.com/i.png"></head></html>`,
-      { title: "T", icon: "📋", fileName: "t.html" },
+      { title: "T", icon: "📋", fileName: "t.html", sealed: false },
     );
     expect(faviconHref(html)).toBeNull();
     expect(html).toContain("https://example.com/i.png");

@@ -89,7 +89,11 @@ export function createContentApp(deps: ContentAppDeps): Hono<ContentEnv> {
       .exhaustive();
   }
 
-  async function renderSnapshot(c: Context, artifact: ArtifactRow) {
+  async function renderSnapshot(
+    c: Context,
+    artifact: ArtifactRow,
+    sealed: boolean,
+  ) {
     c.header("Cache-Control", PRIVATE_NO_STORE);
     const snapshot =
       (await deps.pageData.snapshot(artifact)) ??
@@ -113,6 +117,7 @@ export function createContentApp(deps: ContentAppDeps): Hono<ContentEnv> {
         icon: artifact.icon,
         fileName: artifact.fileName,
         bridge: "snapshot",
+        sealed,
         ...(isRestricted(artifact)
           ? {}
           : {
@@ -138,14 +143,15 @@ export function createContentApp(deps: ContentAppDeps): Hono<ContentEnv> {
     if (!authorized.ok) return authorized.response;
 
     const artifact = authorized.artifact;
-    c.set("sealed", await deps.sealed(artifact.owner));
+    const sealed = await deps.sealed(artifact.owner);
+    c.set("sealed", sealed);
     if (artifact.interactive && artifact.kind === "html") {
       const agentLive =
         artifact.agentId !== null &&
         (await deps.agentState(artifact.agentId)) === "live";
       const liveViewer =
         isRestricted(artifact) || (await holdsLiveToken(c, artifact));
-      if (!agentLive || !liveViewer) return renderSnapshot(c, artifact);
+      if (!agentLive || !liveViewer) return renderSnapshot(c, artifact, sealed);
     }
     if (!namesCurrentVersion(artifact, c.req.query("v")))
       return c.text("not found", 404);
@@ -172,6 +178,7 @@ export function createContentApp(deps: ContentAppDeps): Hono<ContentEnv> {
               title: artifact.title,
               icon: artifact.icon,
               fileName: artifact.fileName,
+              sealed,
               ...(artifact.interactive ? { bridge: "owner" as const } : {}),
             })
           : downloadInner(),

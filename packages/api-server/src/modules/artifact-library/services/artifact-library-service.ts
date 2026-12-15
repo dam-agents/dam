@@ -318,8 +318,13 @@ export function createArtifactLibraryService(
     return deps.promptChoices;
   }
 
-  async function shownAs(row: ArtifactRow, html: string): Promise<string> {
-    return (await deps.sealed(row.owner)) ? renderSealedShell(html) : html;
+  async function shownAs(
+    row: ArtifactRow,
+    render: (sealed: boolean) => string,
+  ): Promise<string> {
+    const sealed = await deps.sealed(row.owner);
+    const page = render(sealed);
+    return sealed ? renderSealedShell(page) : page;
   }
 
   async function findArtifact(id: string): Promise<ArtifactRow | null> {
@@ -685,13 +690,13 @@ export function createArtifactLibraryService(
         const snapshot = await pageSnapshot(row);
         const blob = snapshot ? await artifacts.get(snapshot.storageRef) : null;
         if (!blob) return null;
-        return shownAs(
-          row,
+        return shownAs(row, (sealed) =>
           renderTextKindInner("html", blob.content.toString("utf8"), {
             title: row.title,
             icon: row.icon,
             fileName: row.fileName,
             bridge: "snapshot",
+            sealed,
           }),
         );
       }
@@ -699,8 +704,7 @@ export function createArtifactLibraryService(
       if (!ref || ref.sizeBytes > PREVIEW_MAX_BYTES) return null;
       const blob = await artifacts.get(ref.storageRef);
       if (!blob) return null;
-      return shownAs(
-        row,
+      return shownAs(row, (sealed) =>
         renderTextKindInner(
           row.kind as Exclude<ArtifactKind, "binary">,
           blob.content.toString("utf8"),
@@ -708,6 +712,7 @@ export function createArtifactLibraryService(
             title: row.title,
             icon: row.icon,
             fileName: ref.fileName,
+            sealed,
             ...(row.interactive ? { bridge: "owner" as const } : {}),
           },
         ),
@@ -769,13 +774,13 @@ export function createArtifactLibraryService(
       if (row.sizeBytes > PREVIEW_MAX_BYTES) return null;
       const blob = await artifacts.get(row.storageRef);
       if (!blob) return null;
-      return shownAs(
-        row,
+      return shownAs(row, (sealed) =>
         renderTextKindInner("html", blob.content.toString("utf8"), {
           title: row.title,
           icon: row.icon,
           fileName: row.fileName,
           bridge: "snapshot-check",
+          sealed,
         }),
       );
     },

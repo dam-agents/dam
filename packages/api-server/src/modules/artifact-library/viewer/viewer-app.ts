@@ -337,7 +337,8 @@ export function createShareViewerApp(
       (artifact.agentId
         ? await deps.agentFavicon(artifact.agentId, artifact.owner)
         : null);
-    c.set("sealed", await deps.sealed(artifact.owner));
+    const sealed = await deps.sealed(artifact.owner);
+    c.set("sealed", sealed);
     viewer.recordView(artifact);
     return c.html(
       renderWrapper({
@@ -348,6 +349,7 @@ export function createShareViewerApp(
         slug,
         version: snapshot.version,
         downloadName: artifact.fileName,
+        sealed,
         snapshot: {
           takenAt: snapshot.takenAt,
           signInHref:
@@ -434,7 +436,8 @@ export function createShareViewerApp(
         ? await deps.agentFavicon(artifact.agentId, artifact.owner)
         : null);
 
-    c.set("sealed", await deps.sealed(artifact.owner));
+    const sealed = await deps.sealed(artifact.owner);
+    c.set("sealed", sealed);
     viewer.recordView(artifact);
     return c.html(
       renderWrapper({
@@ -445,6 +448,7 @@ export function createShareViewerApp(
         slug,
         version,
         downloadName: artifact.fileName,
+        sealed,
         ...(relay ? { relay } : {}),
         ...(invited && authorized.signIn
           ? {

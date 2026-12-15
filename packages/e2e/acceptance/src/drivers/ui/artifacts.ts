@@ -6,6 +6,8 @@ import { type ArtifactsDriver, OTHER_SITE } from "../driver.js";
 import { openHome, type Pages } from "./pages.js";
 
 const TRIES_TO_LEAVE_MS = 3_000;
+const BLOCKED_LEAD =
+  "Some content was blocked because it loads from another site.";
 
 /** UNIT_BOUNDARY_DESCRIPTION: the text of every frame on a page, the frames inside the artifact's frame included, since a sealed artifact sits one frame deeper than an open one. */
 async function framesText(page: Page): Promise<string> {
@@ -77,6 +79,21 @@ export function uiArtifacts(world: World, pages: Pages): ArtifactsDriver {
       await expect
         .poll(() => framesText(page), { timeout: 30_000 })
         .toContain(world.unique(text));
+    },
+    async expectBlockedNotice(person, _title, text) {
+      const page = await pages.of(person);
+      await expect(
+        page.getByRole("status").filter({ hasText: BLOCKED_LEAD }),
+      ).toHaveText(text, { timeout: 30_000 });
+    },
+    async expectNoBlockedNotice(person, title) {
+      const page = await pages.of(person);
+      const artifact = world.artifact(title);
+      await expect
+        .poll(() => framesText(page), { timeout: 30_000 })
+        .toContain(artifact.title);
+      await page.waitForTimeout(TRIES_TO_LEAVE_MS);
+      await expect(page.getByText(BLOCKED_LEAD)).toHaveCount(0);
     },
     async expectPromptSent(person) {
       const page = await pages.of(person);

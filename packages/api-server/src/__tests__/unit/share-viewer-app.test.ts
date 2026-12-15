@@ -1,4 +1,6 @@
+import { runInNewContext } from "node:vm";
 import { Hono } from "hono";
+import { ARTIFACT_BLOCKED_TYPE } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
 import { createByLinkHostGate } from "../../modules/artifact-library/viewer/by-link-host-gate.js";
@@ -32,6 +34,11 @@ import {
 } from "../../modules/artifact-library/domain/share-session.js";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import { sealPolicy } from "../../modules/artifact-library/domain/page-seal.js";
+import { ARTIFACT_BLOCK_REPORTER } from "../../modules/artifact-library/viewer/block-reporter.js";
+import {
+  SHARE_BLOCKED_NOTICE,
+  SHARE_BLOCKED_NOTICE_BODY,
+} from "../../modules/artifact-library/viewer/renderer.js";
 import type { AgentFavicon } from "../../modules/artifact-library/infrastructure/agent-favicon.js";
 
 function artifactRow(overrides: Partial<ArtifactRow> = {}): ArtifactRow {
@@ -1424,5 +1431,110 @@ describe("sealed pages on a share link", () => {
     expect(shareRaw.headers.get("Content-Security-Policy")).toBe(
       "sandbox; frame-ancestors 'self'; form-action 'self'",
     );
+  });
+});
+
+function shareNotice() {
+  const notice = { hidden: true };
+  const page = {};
+  const frame = { contentWindow: page };
+  const listeners: Record<string, ((event: unknown) => void)[]> = {};
+  const window = {
+    addEventListener: (type: string, listener: (event: unknown) => void) => {
+      (listeners[type] ??= []).push(listener);
+    },
+  };
+  const document = {
+    getElementById: () => notice,
+    querySelector: () => frame,
+  };
+  runInNewContext(SHARE_BLOCKED_NOTICE_BODY, { window, document });
+  const fire = (type: string, event: unknown) => {
+    for (const listener of listeners[type] ?? []) listener(event);
+  };
+  return { notice, page, fire };
+}
+
+describe("the blocked notice on a share link", () => {
+  const sealedFor =
+    (...owners: string[]) =>
+    (ownerSub: string) =>
+      Promise.resolve(owners.includes(ownerSub));
+
+  // TEST_SCENARIO: the share page of a sealed artifact holds the viewer's line in its banner, hidden until the page reports a block; the banner is the share page's own, so the artifact cannot cover or remove it.
+  it("holds the hidden line in the banner of a sealed artifact's share page", async () => {
+    const html = await (
+      await appWith(publicViewer(), renderTokens, undefined, {
+        sealed: sealedFor("o1"),
+      }).request("/a/slug-a")
+    ).text();
+    expect(html).toContain(
+      `<span id="blocked-notice" class="blocked" role="status" hidden>${SHARE_BLOCKED_NOTICE}</span>`,
+    );
+    expect(html).toContain(SHARE_BLOCKED_NOTICE_BODY);
+    expect(html.indexOf("blocked-notice")).toBeLessThan(
+      html.indexOf("<iframe"),
+    );
+  });
+
+  // TEST_SCENARIO: with the owner's feature off, neither the share page nor the artifact page has a reporter or a line.
+  it("has no line and no reporter when the owner has the feature off", async () => {
+    const share = await (
+      await appWith(publicViewer(), renderTokens).request("/a/slug-a")
+    ).text();
+    const content = await (
+      await contentAppWith(publicViewer()).request("/a/slug-a?v=1")
+    ).text();
+    expect(share).not.toContain("blocked-notice");
+    expect(share).not.toContain(ARTIFACT_BLOCKED_TYPE);
+    expect(content).not.toContain(ARTIFACT_BLOCKED_TYPE);
+  });
+
+  // TEST_SCENARIO: a blocked image or request fires in the artifact's own document on the content host, so the sealed artifact page and the sealed snapshot both carry the reporter.
+  it("puts the reporter in the sealed artifact page and the sealed snapshot", async () => {
+    const page = await (
+      await contentAppWith(publicViewer(), {
+        sealed: sealedFor("o1"),
+      }).request("/a/slug-a?v=1")
+    ).text();
+    expect(page).toContain(ARTIFACT_BLOCK_REPORTER);
+    const snapshot = await (
+      await contentAppWith(
+        publicViewer({
+          resolveArtifact: () =>
+            Promise.resolve({
+              state: "ok",
+              artifact: artifactRow({ interactive: true }),
+            } satisfies SharedResolution),
+        }),
+        { sealed: sealedFor("o1") },
+      ).request("/a/slug-a?v=1")
+    ).text();
+    expect(snapshot).toContain(SNAPSHOT_BRIDGE_REFUSAL);
+    expect(snapshot).toContain(ARTIFACT_BLOCK_REPORTER);
+  });
+
+  // TEST_SCENARIO: a blocked attempt to leave fires in the share page itself, and a blocked image fires in the artifact, which reports it; either one shows the line.
+  it("shows the line on its own block or on a report from its frame", () => {
+    const own = shareNotice();
+    own.fire("securitypolicyviolation", {});
+    expect(own.notice.hidden).toBe(false);
+
+    const framed = shareNotice();
+    framed.fire("message", {
+      source: framed.page,
+      data: { type: ARTIFACT_BLOCKED_TYPE },
+    });
+    expect(framed.notice.hidden).toBe(false);
+  });
+
+  // TEST_SCENARIO: only the share page's own frame may show the line; a message from any other window, or another message from the frame, leaves it hidden.
+  it("ignores other windows and other messages", () => {
+    const { notice, page, fire } = shareNotice();
+    fire("message", { source: {}, data: { type: ARTIFACT_BLOCKED_TYPE } });
+    fire("message", { source: null, data: { type: ARTIFACT_BLOCKED_TYPE } });
+    fire("message", { source: page, data: { type: "artifact.size" } });
+    fire("message", { source: page, data: null });
+    expect(notice.hidden).toBe(true);
   });
 });

@@ -316,6 +316,14 @@ export interface ArtifactsDriver {
   /** UNIT_BOUNDARY_DESCRIPTION: waits until the opened artifact has had time to load and to try to leave, and checks that no request of it, nor a move of its frame, reached the other site. */
   expectNothingReachedOtherSite(person: Person, title: string): Promise<void>;
   expectShows(person: Person, title: string, text: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the person sees one line outside the opened artifact that says content was blocked, with the given text. */
+  expectBlockedNotice(
+    person: Person,
+    title: string,
+    text: string,
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: waits until the opened artifact has had time to load, and checks that no line about blocked content shows. */
+  expectNoBlockedNotice(person: Person, title: string): Promise<void>;
   expectPromptSent(
     person: Person,
     title: string,
