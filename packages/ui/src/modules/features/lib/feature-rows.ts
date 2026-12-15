@@ -55,6 +55,11 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
       description:
         "Offer a restricted agent when you create one, on its own or from a starter kit. A restricted agent reaches only hosts inside the organization, and each request to another host waits for its owner, who sees all of it.",
     },
+    "sealed-artifacts": {
+      label: "Sealed artifacts",
+      description:
+        "Your artifacts load nothing from other sites and cannot send data to them. An artifact that needs an outside image or library shows gaps until its agent fixes it.",
+    },
     "slack-owner-requests": {
       label: "Owner requests in Slack",
       description:

@@ -86,6 +86,14 @@ Builds published before these accounts were added have only `qa-owner`; there an
   A request to an inside host passes without asking; one to any other host waits as a network approval that shows the request's headers and body, with *Allow once* and, in the card's menu, *Deny* only.
   Such an approval is on Home and, with *Network approvals in the chat* on, above the message box, never on a Slack card; a body of 64 KiB or more is refused at once with status 413 and nothing waits.
   The inside hosts are an install setting (`apiServer.insideHosts`), empty by default, so on an install that sets none every host is outside.
+- **Sealed artifacts**: the internal feature `sealed-artifacts`, off by default, labelled *Sealed artifacts* on the Internal features page.
+  On, every artifact of that account, old versions included, loads nothing from other sites except scripts, styles and fonts from three library hosts, for the owner in the app and for anyone on its share link; the owner's switch decides, never the viewer's.
+  An outside image or frame shows as an empty space, and a request, a form post or a jump to another address goes nowhere.
+  When the page tried something that was blocked, the artifact panel shows one line above the page: *Some content was blocked because it loads from another site.*, then *Ask the agent to fix it.*, or *Edit the source or upload a fixed file.* for an upload or an artifact whose agent is gone.
+  The line belongs to the version on screen and goes away on another version; a page that needs nothing from outside never shows it, and an image artifact never does.
+  A share link shows its own line in the bar above the page: *Some content on this page was blocked because it loads from another site.*
+  The block happens in the browser before any network, so a test can point a page at any outside address, even with the nested install's closed network.
+  A link that a person clicks still opens its site in a new tab.
 - **DAM connection** — the connection an agent reaches the install through; an account's own, which every new agent holds from its create, acting as itself.
   On the Connections page, and on a card an agent does not hold, its line reads *Agents act as themselves on <brand>*, and adding it to an agent asks no question.
   On an agent's **Connections** its row reads *Acts as itself on <brand>*, or *Acts as you on <brand>* in the warning colour for an agent that was given that before or with the CLI.

@@ -62,7 +62,7 @@ export function iconOf(value: string | undefined): string | undefined {
 export function buildCreateCommand(deps: ArtifactCommandDeps): Command {
   return new Command("create")
     .description(
-      "Publish a file as an artifact: an HTML page, a React component, Markdown, code, text or any binary file. It is private until it is shared",
+      "Publish a file as an artifact: an HTML page, a React component, Markdown, code, text or any binary file. It is private until it is shared. Write a page that loads nothing from other sites, except scripts, styles and fonts from https://cdnjs.cloudflare.com, https://esm.sh and https://cdn.tailwindcss.com: a sealed page blocks everything else",
     )
     .argument("<file>", "the file to publish, one self-contained file")
     .requiredOption("--title <title>", "the artifact's title")

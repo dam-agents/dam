@@ -1,6 +1,6 @@
 # Interactive pages
 
-Last verified: 2026-12-11
+Last verified: 2026-12-15
 
 An **interactive page** is an HTML [artifact](artifact-library.md) that talks to the Agent that published it.
 It shows content the platform keeps for it, sends the Agent prompts, and shares live state with the Agent's own server.
@@ -71,6 +71,14 @@ Calls to the Agent while the page loads only get a warning, because they work li
 When the owner makes a page public, their own browser opens the snapshot and tries its controls.
 The Share dialog then shows what stays empty, before the link is shared.
 
+### On a Sealed Page
+
+A [Sealed Page](sealed-pages.md) blocks the page's own requests to other sites.
+So a sealed interactive page gets its data only through the bridge: from its page data and from its Agent's server.
+The publish check warns about a script from a host other than the allowed library hosts, because a Sealed Page blocks it.
+It is a warning, not a refusal, and it shows whether or not the owner seals artifacts.
+What this leaves open, such as outside addresses inside page data, is listed under [sealed-pages](sealed-pages.md#known-limits).
+
 ### A page's model
 
 The owner picks what a page's Sessions run on with **Set model** in the artifact's menu, from the chat's own picker.
@@ -104,3 +112,4 @@ Every call is in the security log under the viewer, never with its content ([log
 - [agent-lifecycle](agent-lifecycle.md#wake): how a request wakes the Agent.
 - [channel-turns](channel-turns.md): how an unattended page Session is gated.
 - [profiles](profiles.md): the profile a page's model names.
+- [sealed-pages](sealed-pages.md): what a sealed interactive page may load.

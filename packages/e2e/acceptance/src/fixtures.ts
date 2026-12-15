@@ -177,8 +177,19 @@ interface Setup {
   fetch(agent: string, url: string, sent?: SentRequest): Promise<void>;
   flag(
     persona: Persona,
-    feature: "chat-network-approvals" | "restricted-agents",
+    feature:
+      "chat-network-approvals" | "restricted-agents" | "sealed-artifacts",
     enabled?: boolean,
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: an HTML artifact in a person's library, made through the API with the page's source as the example writes it. An artifact of an agent of the example is an interactive page of that agent, with the page data it names. */
+  artifact(
+    persona: Persona,
+    title: string,
+    page: {
+      html: string;
+      agent?: string;
+      data?: { name: string; content: string }[];
+    },
   ): Promise<void>;
   grant(persona: Persona, connection: string, agent: string): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: a new agent of its own, never a warm one, so nothing an earlier example did with it counts, such as its spend that day. A running one is waited for, as a running sub-agent is. */
@@ -981,6 +992,22 @@ export const test = base.extend<
             owner.api.features.setFlag.mutate({ feature, enabled: false }),
           );
       },
+      artifact: async (persona, title, { html, agent, data }) => {
+        const owner = await cast.person(persona);
+        const unique = world.unique(title);
+        const { id } = await owner.api.artifactLibrary.create.mutate({
+          title: unique,
+          content: html,
+          kind: "html",
+          ...(agent === undefined
+            ? {}
+            : { agentId: world.agent(agent).id, interactive: true }),
+          ...(data === undefined ? {} : { data }),
+        });
+        world.artifacts.set(title, { owner: persona, title: unique, id });
+        world.made.push({ kind: "artifact", owner: persona, id });
+        world.note({ step: "artifact made", persona, title: unique, id });
+      },
       runningAgent: async (
         persona,
         name,
@@ -1059,6 +1086,10 @@ export const test = base.extend<
           "platform/deleteSession",
           { sessionId: item.id },
         ).catch(() => {});
+      else if (item.kind === "artifact")
+        await owner.api.artifactLibrary.delete
+          .mutate({ id: item.id })
+          .catch(() => {});
       else
         await owner.api.connections.delete
           .mutate({ id: item.id })
