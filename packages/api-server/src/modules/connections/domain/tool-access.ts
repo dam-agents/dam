@@ -240,6 +240,11 @@ function stricterRule(a: ToolRule, b: ToolRule): ToolRule {
   return STRICTNESS[a] >= STRICTNESS[b] ? a : b;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: whether one rule is looser than another, in the one order the tool access has: allow, then ask and ask once alike, then block. */
+export function isLooserRule(rule: ToolRule, than: ToolRule): boolean {
+  return STRICTNESS[rule] < STRICTNESS[than];
+}
+
 const ACCESS_OF_MODE: Readonly<Record<ToolMode, GrantToolAccess>> = {
   "read-only": { read: "allow", write: "block", overrides: {} },
   "needs-approval": { read: "allow", write: "ask", overrides: {} },
@@ -267,13 +272,15 @@ export function startingAccessOf(
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the group rules a write from an Agent's description sets on its grant of a Connection, and the ones it may replace. The read tools are allowed, as every tool mode allows them; every other tool asks once, or is blocked where the Connection's own tool mode blocks it, so the description never makes a group looser than the Connection: a read-only Connection still blocks a tool that does not read and the description does not name. `starting` is the grant's starting access, which a person's group rule still equal to it is taken to be. */
+/* UNIT_BOUNDARY_DESCRIPTION: the group rules a write from an Agent's description sets on its grant of a Connection, and the ones it may replace. The read tools are allowed, as every tool mode allows them; every other tool asks once, or is blocked where the Connection's own tool mode blocks it, so the description never makes a group looser than the Connection: a read-only Connection still blocks a tool that does not read and the description does not name. `starting` is the grant's starting access, which a person's group rule still equal to it is taken to be. `connection` is what the Connection's tool mode gives each group and `readTools` its read tools, which bound the description's rule of a tool or an operation where no person set a rule above it. */
 export function descriptionGroupsOf(
   connection: Connection,
   template: ToolAccessTemplate | null | undefined,
 ): {
   groups: { read: ToolRule; write: ToolRule };
   starting: { read: ToolRule; write: ToolRule };
+  connection: { read: ToolRule; write: ToolRule };
+  readTools: readonly string[];
 } {
   const mode = accessOfMode(toolModeOf(connection, template));
   const starting = startingAccessOf(connection, template);
@@ -283,6 +290,8 @@ export function descriptionGroupsOf(
       write: mode.write === "block" ? "block" : "ask_once",
     },
     starting: { read: starting.read, write: starting.write },
+    connection: { read: mode.read, write: mode.write },
+    readTools: readToolsOf(connection, template),
   };
 }
 

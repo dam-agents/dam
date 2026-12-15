@@ -76,6 +76,7 @@ Its owner would choose how its calls are read, and so which operation a company 
 ### The rule of an operation
 
 An operation with its own rule takes it, and an operation without one follows its tool's rule.
+A rule from the description is not read where it decides looser than a rule a person set above it ([tool-rules-from-description](tool-rules-from-description.md)).
 The unknown operation has no rule of its own.
 It takes the stricter of its tool's rule and the rule for every other tool, as a tool the server adds later does.
 A call that does several operations takes the strictest of their rules, so each must be allowed: block beats ask, and ask beats allow.

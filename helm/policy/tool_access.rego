@@ -311,7 +311,37 @@ grant_rule(rows, c) := finished(deciding_operation, read) if {
 	read := [r | some o in ruled; some r in o.rows]
 }
 
-subject_rule(c) := object.union(grant_rule(rows, c), {"source": "grant"}) if {
+# The rows of a grant that decide the call: every row but a row from the
+# description, of the tool or of one of its operations, that is looser than
+# what a person set for a wider scope. The api-server writes no such row; one
+# is left where a person set the wider rule later, or where an Ask once row
+# of the description remembers an allow. The call then follows the person's
+# rule.
+standing_rows(rows, c) := [r |
+	some r in rows
+	not outranked(rows, c, r)
+]
+
+outranked(rows, c, r) if {
+	r.tool == input.tool
+	object.get(r, "origin", "user") == "description"
+	some wider in wider_owner_rows(rows, c, r)
+	strictness[row_verdict(wider)] > strictness[row_verdict(r)]
+}
+
+# The rule a person set for the nearest wider scope of a row of the tool: for
+# a row of one operation the tool's own row, else, as for the tool's own row,
+# the row of the tool's group.
+wider_owner_rows(rows, c, r) := tool_rows if {
+	r.operation != null
+	tool_rows := [w | some w in operation_own_rows(rows, null); owner_origin(w)]
+	count(tool_rows) > 0
+} else := [w |
+	some w in group_rows(rows, group_of(c))
+	owner_origin(w)
+]
+
+subject_rule(c) := object.union(grant_rule(standing_rows(rows, c), c), {"source": "grant"}) if {
 	rows := grant_rows(c)
 	count(rows) > 0
 }

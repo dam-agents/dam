@@ -32,6 +32,7 @@ import {
   rowsOfMode,
   scopeOfAnswerRule,
   type DescriptionToolRule,
+  type SkippedDescriptionRule,
   type ToolRuleOrigin,
   type ToolRuleRow,
 } from "./tool-rule-rows.js";
@@ -77,17 +78,13 @@ export interface GrantToolRuleOriginRow {
   readonly updatedAt: Date;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what one write of a grant's rules from its Agent's description did: the rules it wrote anew, the rules whose words it changed in place (mode and remembered answer kept), the rules it left as they were, the description rules it deleted, and the rules it skipped because a person set, or the release before copied, a rule of the same scope, which a description never overrides. `filled` says the grant had no rule of its own, so it followed its Connection's tool mode until the description's Ask once group rules replaced it. */
+/* UNIT_BOUNDARY_DESCRIPTION: what one write of a grant's rules from its Agent's description did: the rules it wrote anew, the rules whose words it changed in place (mode and remembered answer kept), the rules it left as they were, the description rules it deleted, and the rules it skipped: one whose scope holds a rule a person set, or the release before copied, which a description never overrides, and one looser than the rule above it (the nearest rule a person set for a wider scope, its tool's for an operation and then its group's, or the Connection's tool mode where a person set none), which names what it was looser than. `filled` says the grant had no rule of its own, so it followed its Connection's tool mode until the description's Ask once group rules replaced it. */
 export interface DescriptionRulesWrite {
   readonly written: number;
   readonly reworded: number;
   readonly unchanged: number;
   readonly removed: number;
-  readonly skipped: readonly {
-    readonly tool: string;
-    readonly operation: string | null;
-    readonly origin: ToolRuleOrigin;
-  }[];
+  readonly skipped: readonly SkippedDescriptionRule[];
   readonly filled: boolean;
 }
 
@@ -195,7 +192,7 @@ export interface ConnectionsRepository {
     agentId: string,
     channels: readonly string[] | null,
   ): Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: writes the rules of one grant that its Agent's description decides, and answers null when the Agent does not hold the Connection. Only rules whose origin is the description are rewritten: a rule of the same scope that a person set, or that the release before copied, is kept and the description's skipped. A description rule kept with the same mode keeps its remembered answer, and only its words change; one whose mode changes is written again and loses its answer; one the description no longer names is deleted. Both group rules are the description's `groups` unless a person set them to something other than the grant's starting access, so a tool the description does not name asks once, or is blocked where the Connection blocks it. */
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the rules of one grant that its Agent's description decides, and answers null when the Agent does not hold the Connection. Only rules whose origin is the description are rewritten: a rule of the same scope that a person set, or that the release before copied, is kept and the description's skipped. A rule of a tool or an operation looser than the rule above it (the nearest rule a person set for a wider scope, its tool's for an operation and then its group's, or the Connection's tool mode where a person set none) is skipped too; `connection` and `readTools` give the mode's rule for the tool's group. A description rule kept with the same mode keeps its remembered answer, and only its words change; one whose mode changes is written again and loses its answer; one the description no longer names is deleted. Both group rules are the description's `groups` unless a person set them to something other than the grant's starting access, so a tool the description does not name asks once, or is blocked where the Connection blocks it. */
   writeDescriptionToolRules(
     connectionId: string,
     agentId: string,

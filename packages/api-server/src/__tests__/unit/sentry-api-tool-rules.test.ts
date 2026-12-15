@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the in-cluster Sentry API through which Sentry's onboarding fills in an Agent's tool rules from its description, over HTTP, with the Connections service and its store behind it. Every request without the install's service token is refused. The read gives each tool with the description its server gives. A write lands as rules from the description, with the description's words as their reason, which the Agent's Connections show beside the tool access. Both group rules become Ask once from the description, so a tool the description does not name, one the server adds later included, asks once and then follows its remembered answer; a group rule is never looser than the Connection's own tool mode, and a group rule a person set wins unless it still equals the grant's starting access, which the description replaces. A rule a person set is never overridden and keeps its remembered answer, and a description rule that stays the same keeps its own, even when only its words change. Writing again rewrites only rules from the description: a rule the description no longer names goes, and one whose mode changes loses its answer. A person's save of another rule leaves the description's rules theirs. A write for an Agent with Sentry off, for a Connection the Agent does not hold, or with rules the tool access cannot take, is refused with a reason, and each write reaches the security log.
+// TEST_OVERVIEW: the in-cluster Sentry API through which Sentry's onboarding fills in an Agent's tool rules from its description, over HTTP, with the Connections service and its store behind it. Every request without the install's service token is refused. The read gives each tool with the description its server gives. A write lands as rules from the description, with the description's words as their reason, which the Agent's Connections show beside the tool access. Both group rules become Ask once from the description, so a tool the description does not name, one the server adds later included, asks once and then follows its remembered answer; a group rule is never looser than the Connection's own tool mode, and a group rule a person set wins unless it still equals the grant's starting access, which the description replaces. A rule a person set is never overridden and keeps its remembered answer, and a description rule that stays the same keeps its own, even when only its words change. Writing again rewrites only rules from the description: a rule the description no longer names goes, and one whose mode changes loses its answer. A person's save of another rule leaves the description's rules theirs. A rule of a tool or an operation that is looser than the rule above it (the nearest rule a person set for a wider scope, its tool's for an operation and then its group's, or the Connection's tool mode where a person set none) is skipped and reported, so the call is decided as it was before the write, by the chart's policy in a real OPA; one as strict or stricter is written. A write for an Agent with Sentry off, for a Connection the Agent does not hold, or with rules the tool access cannot take, is refused with a reason, and each write reaches the security log.
 import {
   afterAll,
   afterEach,
@@ -458,7 +458,7 @@ describe("the group rules a write from the description sets", () => {
       ).toMatchObject({ origin: "description", reason });
   });
 
-  // TEST_SCENARIO: the owner set the read tools to Ask always and every other tool to Block, both other than the grant's starting access (Allow and Ask always); the description's write keeps both group rules the owner's, and writes only the rules it names.
+  // TEST_SCENARIO: the owner set the read tools to Ask always and every other tool to Block, both other than the grant's starting access (Allow and Ask always); the description's write keeps both group rules the owner's, and writes only the rules it names that are no looser than them: its two Blocks. Its Allow of a read tool and of an operation of another tool are skipped.
   it("keeps an owner's group rules that differ from the starting access", async () => {
     const w = await world();
     await w.h.svc.setGrantToolAccess({
@@ -467,8 +467,21 @@ describe("the group rules a write from the description sets", () => {
       access: { read: "ask", write: "block", overrides: {} },
     });
     expect(await (await w.put({ rules: DESCRIBED })).json()).toMatchObject({
-      written: 4,
-      skipped: [],
+      written: 2,
+      skipped: [
+        {
+          tool: "issue_read",
+          operation: null,
+          origin: "user",
+          looserThan: { scope: "group", mode: "ask_always" },
+        },
+        {
+          tool: "issue_write",
+          operation: "label",
+          origin: "user",
+          looserThan: { scope: "group", mode: "block" },
+        },
+      ],
     });
     const grant = await w.grant();
     expect(grant.toolAccess).toMatchObject({ read: "ask", write: "block" });
@@ -617,5 +630,261 @@ describe("the description's rule under a person's rule", () => {
     expect(await originOf(w, "add_issue_comment")).not.toHaveProperty(
       "described",
     );
+  });
+});
+
+describe("a rule from the description looser than the rule above it", () => {
+  let opa: Awaited<ReturnType<typeof startOpa>>;
+  beforeAll(async () => {
+    opa = await startOpa();
+  });
+  afterAll(async () => {
+    await opa.stop();
+  });
+
+  const allow = (tool: string, operation: string | null = null) => ({
+    tool,
+    operation,
+    mode: "allow",
+    reason: "The description allows it.",
+  });
+
+  const verdictOf = async (
+    w: Awaited<ReturnType<typeof world>>,
+    tool: string,
+    operations: string[] = [],
+  ) => {
+    const grant = await w.grant();
+    const data = toolAccessDataOfGrants(
+      {
+        "agent-1": [
+          {
+            connection: w.h.rows.get(w.id)!,
+            toolAccess: grant.toolAccess ?? null,
+            channels: null,
+            answers: (grant.toolAnswers ?? []).map((answer) => ({
+              rule: answer.rule,
+              verdict: answer.verdict,
+            })),
+            origins: (grant.toolOrigins ?? []).map((o) => ({
+              rule: o.rule,
+              origin: o.origin,
+              ...(o.reason ? { reason: o.reason } : {}),
+            })),
+          },
+        ],
+      },
+      (templateId) => templates.get(templateId),
+    );
+    const decided = await opaDecisionsOf(opa, () => data).decide({
+      agent: "agent-1",
+      connection: w.id,
+      host: "mcp.example.com",
+      tool,
+      operations,
+      people: null,
+    });
+    return decided.kind === "decided" ? decided.verdict : decided.kind;
+  };
+
+  // TEST_SCENARIO: the owner blocked issue_write. The description allows its label operation. The rule is skipped and reported with the owner's rule it was looser than, nothing is stored for the operation, and a label call stays refused.
+  it("skips an operation's rule looser than the owner's rule of its tool", async () => {
+    const w = await world();
+    await w.h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: w.id,
+      access: {
+        read: "allow",
+        write: "ask",
+        overrides: { issue_write: "block" },
+      },
+    });
+    const res = await w.put({ rules: [allow("issue_write", "label")] });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      written: 2,
+      skipped: [
+        {
+          tool: "issue_write",
+          operation: "label",
+          origin: "user",
+          looserThan: { scope: "tool", mode: "block" },
+        },
+      ],
+    });
+    const grant = await w.grant();
+    expect(grant.toolAccess?.overrides).toEqual({ issue_write: "block" });
+    expect(grant.toolAccess?.operations).toBeUndefined();
+    expect(await verdictOf(w, "issue_write", ["label"])).toBe("deny");
+  });
+
+  // TEST_SCENARIO: the owner set every other tool to Block. The description allows add_issue_comment, and the label operation of issue_write. Both are skipped, each naming the owner's group rule, and both calls stay refused.
+  it("skips a tool's and an operation's rule looser than the owner's rule of every other tool", async () => {
+    const w = await world();
+    await w.h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: w.id,
+      access: { read: "allow", write: "block", overrides: {} },
+    });
+    const res = await w.put({
+      rules: [allow("add_issue_comment"), allow("issue_write", "label")],
+    });
+    const looserThan = { scope: "group", mode: "block" };
+    expect(await res.json()).toMatchObject({
+      skipped: [
+        {
+          tool: "add_issue_comment",
+          operation: null,
+          origin: "user",
+          looserThan,
+        },
+        {
+          tool: "issue_write",
+          operation: "label",
+          origin: "user",
+          looserThan,
+        },
+      ],
+    });
+    const grant = await w.grant();
+    expect(grant.toolAccess).toMatchObject({ write: "block", overrides: {} });
+    expect(grant.toolAccess?.operations).toBeUndefined();
+    expect(await verdictOf(w, "add_issue_comment")).toBe("deny");
+    expect(await verdictOf(w, "issue_write", ["label"])).toBe("deny");
+  });
+
+  // TEST_SCENARIO: a read-only Connection, whose grant has no rule of its own. The description allows a tool that writes, and a tool that reads. The first is skipped, naming the Connection's tool mode, and its call stays refused; the second is written.
+  it("skips a rule looser than a read-only Connection's tool mode", async () => {
+    const w = await world();
+    await w.h.svc.setToolMode({ id: w.id, mode: "read-only" });
+    const res = await w.put({
+      rules: [allow("add_issue_comment"), allow("issue_read")],
+    });
+    expect(await res.json()).toMatchObject({
+      written: 3,
+      filled: true,
+      skipped: [
+        {
+          tool: "add_issue_comment",
+          operation: null,
+          origin: null,
+          looserThan: { scope: "connection", mode: "block" },
+        },
+      ],
+    });
+    const grant = await w.grant();
+    expect(grant.toolAccess).toMatchObject({
+      read: "allow",
+      write: "block",
+      overrides: { issue_read: "allow" },
+    });
+    expect(await verdictOf(w, "add_issue_comment")).toBe("deny");
+    expect(await verdictOf(w, "issue_read")).toBe("allow");
+  });
+
+  // TEST_SCENARIO: a needs-approval Connection asks for every tool that does not read. The description's Allow of such a tool is skipped, and its Ask once and its Block are written.
+  it("skips an Allow under a needs-approval Connection, and writes an Ask once and a Block", async () => {
+    const w = await world();
+    await w.h.svc.setToolMode({ id: w.id, mode: "needs-approval" });
+    const res = await w.put({
+      rules: [
+        allow("add_issue_comment"),
+        { ...allow("issue_write", "label"), mode: "ask_once" },
+        { ...allow("issue_write", "close"), mode: "block" },
+      ],
+    });
+    expect(await res.json()).toMatchObject({
+      written: 4,
+      skipped: [
+        {
+          tool: "add_issue_comment",
+          operation: null,
+          origin: null,
+          looserThan: { scope: "connection", mode: "ask_always" },
+        },
+      ],
+    });
+    expect(await verdictOf(w, "add_issue_comment")).toBe("ask");
+    expect(await verdictOf(w, "issue_write", ["close"])).toBe("deny");
+  });
+
+  // TEST_SCENARIO: the owner allowed issue_write and blocked every other tool. The description's rules of its operations follow the nearest rule a person set, the tool's: an Allow and a Block of one operation are both written.
+  it("writes an operation's rule no looser than the owner's rule of its tool", async () => {
+    const w = await world();
+    await w.h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: w.id,
+      access: {
+        read: "allow",
+        write: "block",
+        overrides: { issue_write: "allow" },
+      },
+    });
+    const res = await w.put({
+      rules: [
+        allow("issue_write", "label"),
+        { ...allow("issue_write", "close"), mode: "block" },
+      ],
+    });
+    expect(await res.json()).toMatchObject({ written: 3, skipped: [] });
+    expect((await w.grant()).toolAccess?.operations).toEqual({
+      issue_write: { label: "allow", close: "block" },
+    });
+    expect(await verdictOf(w, "issue_write", ["label"])).toBe("allow");
+    expect(await verdictOf(w, "issue_write", ["close"])).toBe("deny");
+  });
+
+  // TEST_SCENARIO: the description's Allow of the label operation is stored, then the owner blocks the whole tool, in a save that keeps the operation's rule as the dialog showed it. The label call is refused at once, by the policy; the next write of the same description skips the rule and deletes the stored one.
+  it("stops deciding once the owner sets a stricter rule of the tool, and is deleted by the next write", async () => {
+    const w = await world();
+    await w.put({ rules: [allow("issue_write", "label")] });
+    expect(await verdictOf(w, "issue_write", ["label"])).toBe("allow");
+    const access = (await w.grant()).toolAccess!;
+    await w.h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: w.id,
+      access: { ...access, overrides: { issue_write: "block" } },
+    });
+    expect((await w.grant()).toolAccess?.operations).toEqual({
+      issue_write: { label: "allow" },
+    });
+    expect(await verdictOf(w, "issue_write", ["label"])).toBe("deny");
+
+    const res = await w.put({ rules: [allow("issue_write", "label")] });
+    expect(await res.json()).toMatchObject({
+      written: 0,
+      removed: 1,
+      skipped: [
+        {
+          tool: "issue_write",
+          operation: "label",
+          origin: "user",
+          looserThan: { scope: "tool", mode: "block" },
+        },
+      ],
+    });
+    expect((await w.grant()).toolAccess?.operations).toBeUndefined();
+    expect(await verdictOf(w, "issue_write", ["label"])).toBe("deny");
+  });
+
+  // TEST_SCENARIO: the owner set issue_write to Ask always. The description's Ask once of its label operation is as strict in the order of the rules, so it is written and asks. Once it remembers an allow it would be looser than the owner's rule, so the policy stops reading it and the call still asks.
+  it("writes an Ask once under the owner's Ask always, whose remembered allow does not open the call", async () => {
+    const w = await world();
+    await w.h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: w.id,
+      access: {
+        read: "allow",
+        write: "ask",
+        overrides: { issue_write: "ask" },
+      },
+    });
+    const res = await w.put({
+      rules: [{ ...allow("issue_write", "label"), mode: "ask_once" }],
+    });
+    expect(await res.json()).toMatchObject({ written: 3, skipped: [] });
+    expect(await verdictOf(w, "issue_write", ["label"])).toBe("ask");
+    w.remember({ tool: "issue_write", operation: "label" });
+    expect(await verdictOf(w, "issue_write", ["label"])).toBe("ask");
   });
 });

@@ -60,6 +60,12 @@ Turning Sentry off leaves the rules from the description in place; they no longe
 
 A rule a person set always wins.
 A write from the description skips any scope that holds a rule a person set, or one copied from the release before, and never deletes it.
+A write also skips a rule of a tool or an operation that is looser than the rule above it.
+Above an operation is the rule a person set for its tool, else for its group, and above a tool the one for its group.
+Where a person set none, the Connection's tool mode is above.
+Allow is looser than either Ask, and an Ask than Block.
+The answer lists each skipped rule.
+The policy reads no rule from the description that decides looser than the rule a person set above it, not even after a remembered allow.
 A write rewrites only the rules from the description.
 One it keeps with the same mode stays, with its remembered answer, even when only its words change.
 One whose mode changes is written again and loses its answer.

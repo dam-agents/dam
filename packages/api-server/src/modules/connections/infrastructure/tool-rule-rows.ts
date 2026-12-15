@@ -6,6 +6,7 @@ import type {
 } from "api-server-api";
 import {
   accessOfMode,
+  isLooserRule,
   operationRulesOf,
   ruleOfTool,
 } from "../domain/tool-access.js";
@@ -140,7 +141,9 @@ export function modeOfRows(rows: readonly ToolRuleRow[]): ToolMode | undefined {
   return rule === "block" ? "read-only" : "needs-approval";
 }
 
-function sameScope(a: ToolRuleRow, b: ToolRuleRow): boolean {
+type RowScope = Pick<ToolRuleRow, "toolGroup" | "tool" | "operation">;
+
+function sameScope(a: RowScope, b: RowScope): boolean {
   return (
     a.toolGroup === b.toolGroup &&
     a.tool === b.tool &&
@@ -263,7 +266,7 @@ export function personSaveOf<
   return { deleted, inserted: [...saved, ...restored] };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the mode a tool access gives the scope of one row of one tool or one operation, read from the access as the policy reads it: an operation follows its own rule, else its tool's; a tool its own rule, else its group's. Null for a group row, which an access always names. */
+/* UNIT_BOUNDARY_DESCRIPTION: the mode a tool access gives the scope of one row of one tool or one operation, read from the access as the policy reads it, but for a row from the description the policy sets aside: an operation follows its own rule, else its tool's; a tool its own rule, else its group's. Null for a group row, which an access always names. */
 export function effectiveModeOf(
   access: GrantToolAccess,
   readTools: readonly string[],
@@ -291,13 +294,26 @@ export function unnamedToolsReason(mode: ToolRuleMode): string {
   return `Not named by this agent's description: ${then}.`;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the group rules a write from the description sets, and the group rules it may replace: `groups` is what it writes for the read tools (Allow) and every other tool (Ask once, or Block where the Connection's own tool mode blocks them), and `starting` the grant's starting access, which a person's group rule that still equals it is taken to be, so the description replaces it. */
+/* UNIT_BOUNDARY_DESCRIPTION: the group rules a write from the description sets, the group rules it may replace, and what bounds its other rules: `groups` is what it writes for the read tools (Allow) and every other tool (Ask once, or Block where the Connection's own tool mode blocks them), and `starting` the grant's starting access, which a person's group rule that still equals it is taken to be, so the description replaces it. `connection` is what the Connection's tool mode gives each group, and `readTools` the Connection's read tools, which say the group of a tool. */
 export interface DescriptionGroups {
   readonly groups: { readonly read: ToolRule; readonly write: ToolRule };
   readonly starting: { readonly read: ToolRule; readonly write: ToolRule };
+  readonly connection: { readonly read: ToolRule; readonly write: ToolRule };
+  readonly readTools: readonly string[];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: how one grant's stored rows take the rules its Agent's description decides. Beside the description's rules of tools and operations, both group rules, the read tools and every other tool, come from the description as `groups` gives them, so a read tool the description does not name is allowed, and any other asks once, or is blocked where the Connection blocks it. A stored row that is not from the description keeps its scope, and the description's rule of that scope is skipped, so a person's rule always wins; the one exception is a person's group rule that still equals the grant's starting access, which the description replaces. Only skipped rules of a tool or an operation are listed, and each such person's rule notes the description's rule of its scope (`noted`), or forgets it where the description no longer names one, so the owner can reset to it. A stored description row the description keeps with the same mode stays, with its remembered answer, and is reworded when its words changed; every other stored description row is deleted, and every description rule no stored row keeps is inserted. */
+/* UNIT_BOUNDARY_DESCRIPTION: one rule of a tool or an operation that a write from the description skipped. Without `looserThan`, its scope holds a rule a person set, or the release before copied, and `origin` is that rule's. With `looserThan`, the rule was looser than the rule above it, whose mode is `mode`: the rule a person set for its tool (`tool`) or for its group (`group`), with `origin` that rule's, or the Connection's tool mode (`connection`), with `origin` null. */
+export interface SkippedDescriptionRule {
+  readonly tool: string;
+  readonly operation: string | null;
+  readonly origin: ToolRuleOrigin | null;
+  readonly looserThan?: {
+    readonly scope: "tool" | "group" | "connection";
+    readonly mode: ToolRuleMode;
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: how one grant's stored rows take the rules its Agent's description decides. Beside the description's rules of tools and operations, both group rules, the read tools and every other tool, come from the description as `groups` gives them, so a read tool the description does not name is allowed, and any other asks once, or is blocked where the Connection blocks it. A stored row that is not from the description keeps its scope, and the description's rule of that scope is skipped, so a person's rule always wins; the one exception is a person's group rule that still equals the grant's starting access, which the description replaces. The description's rule of a tool or an operation is skipped too where it is looser than the rule above it: for an operation the rule a person set for its tool, else, as for a tool, the rule a person set for its group, else what the Connection's tool mode gives that group. So the description never loosens a rule a person set for a wider scope, nor the Connection's tool mode, and a stored description row whose mode has become looser than one is deleted. Only skipped rules of a tool or an operation are listed, and each such person's rule notes the description's rule of its scope (`noted`), or forgets it where the description no longer names one, so the owner can reset to it. A stored description row the description keeps with the same mode stays, with its remembered answer, and is reworded when its words changed; every other stored description row is deleted, and every description rule no stored row keeps is inserted. */
 export function descriptionRewriteOf<
   R extends ToolRuleRow & {
     readonly id: string;
@@ -319,11 +335,7 @@ export function descriptionRewriteOf<
   readonly reworded: readonly { readonly row: R; readonly reason: string }[];
   readonly unchanged: number;
   readonly inserted: readonly (ToolRuleRow & { readonly reason: string })[];
-  readonly skipped: readonly {
-    readonly tool: string;
-    readonly operation: string | null;
-    readonly origin: ToolRuleOrigin;
-  }[];
+  readonly skipped: readonly SkippedDescriptionRule[];
 } {
   const scoped = [
     ...(["read", "other"] as const).map(
@@ -345,24 +357,57 @@ export function descriptionRewriteOf<
       reason: rule.reason,
     })),
   ];
-  const skipped: {
-    tool: string;
-    operation: string | null;
-    origin: ToolRuleOrigin;
-  }[] = [];
+  const skipped: SkippedDescriptionRule[] = [];
   const replaceable = (old: R) =>
     old.toolGroup !== null &&
     old.mode === MODE_OF_RULE[defaults.starting[groupOfRow(old.toolGroup)]];
   const takes = (old: R) => old.origin === "description" || replaceable(old);
+  const ownedOf = (scope: RowScope) =>
+    stored.find((old) => !takes(old) && sameScope(old, scope));
+  const aboveOf = (
+    tool: string,
+    operation: string | null,
+  ): {
+    scope: "tool" | "group" | "connection";
+    mode: ToolRuleMode;
+    origin: ToolRuleOrigin | null;
+  } => {
+    const onTool =
+      operation === null
+        ? undefined
+        : ownedOf({ toolGroup: null, tool, operation: null });
+    if (onTool)
+      return { scope: "tool", mode: onTool.mode, origin: onTool.origin };
+    const toolGroup = defaults.readTools.includes(tool) ? "read" : "other";
+    const onGroup = ownedOf({ toolGroup, tool: null, operation: null });
+    if (onGroup)
+      return { scope: "group", mode: onGroup.mode, origin: onGroup.origin };
+    return {
+      scope: "connection",
+      mode: MODE_OF_RULE[defaults.connection[groupOfRow(toolGroup)]],
+      origin: null,
+    };
+  };
   const wanted = scoped.filter((row) => {
-    const owned = stored.find((old) => !takes(old) && sameScope(old, row));
-    if (owned && row.tool !== null)
+    const owned = ownedOf(row);
+    if (row.tool === null) return !owned;
+    if (owned) {
       skipped.push({
         tool: row.tool,
         operation: row.operation,
         origin: owned.origin,
       });
-    return !owned;
+      return false;
+    }
+    const { scope, mode, origin } = aboveOf(row.tool, row.operation);
+    if (!isLooserRule(RULE_OF_MODE[row.mode], RULE_OF_MODE[mode])) return true;
+    skipped.push({
+      tool: row.tool,
+      operation: row.operation,
+      origin,
+      looserThan: { scope, mode },
+    });
+    return false;
   });
   const described = stored.filter(takes);
   const kept = (row: ToolRuleRow) =>

@@ -1266,6 +1266,117 @@ test_a_persons_tool_rule_that_stands_over_a_grant_is_named if {
 	d.rules[0].set_from == {"origin": "user", "reason": null, "by": "ann"}
 	not d.rules[0].granted
 	without := decided(with_policies(two_agents(rules), [], []), by(ops_call("w_tool", ["label"]), [alice]))
-	without.verdict == "ask"
-	without.rules[0].set_from.origin == "description"
+	without.verdict == "deny"
+	without.rules[0].set_from.origin == "user"
+}
+
+# A row from the description never decides looser than the rule a person set
+# for the nearest wider scope: the tool's own rule for a row of one operation,
+# else the rule of the tool's group. Such a row is not read, so the call
+# follows the person's rule; one that is as strict or stricter decides as
+# before.
+person_group_rows(read, other) := [object.union(r, {"origin": "user", "reason": null, "updated_by": "ann"}) | some r in grant_rows(read, other)]
+
+description_group_rows(read, other) := [object.union(r, {"origin": "description", "reason": "words", "updated_by": "sentry"}) | some r in grant_rows(read, other)]
+
+looser_description_cases := [
+	{
+		"name": "an operation allowed under a blocked tool",
+		"rows": array.concat(person_group_rows("allow", "allow"), [person_tool_row("block"), described_row("w_tool", "label", "allow", "words")]),
+		"tool": "w_tool", "ops": ["label"], "want": "deny",
+	},
+	{
+		"name": "an operation asked under a blocked tool",
+		"rows": array.concat(person_group_rows("allow", "allow"), [person_tool_row("block"), described_row("w_tool", "label", "ask_once", "words")]),
+		"tool": "w_tool", "ops": ["label"], "want": "deny",
+	},
+	{
+		"name": "an operation allowed under a tool that asks",
+		"rows": array.concat(person_group_rows("allow", "allow"), [person_tool_row("ask_always"), described_row("w_tool", "label", "allow", "words")]),
+		"tool": "w_tool", "ops": ["label"], "want": "ask",
+	},
+	{
+		"name": "a call of no operation of that tool",
+		"rows": array.concat(person_group_rows("allow", "allow"), [person_tool_row("block"), described_row("w_tool", "label", "allow", "words")]),
+		"tool": "w_tool", "ops": [], "want": "deny",
+	},
+	{
+		"name": "a tool allowed where every other tool is blocked",
+		"rows": array.concat(person_group_rows("allow", "block"), [described_row("w_tool", null, "allow", "words")]),
+		"tool": "w_tool", "ops": [], "want": "deny",
+	},
+	{
+		"name": "an operation allowed where every other tool is blocked",
+		"rows": array.concat(person_group_rows("allow", "block"), [described_row("w_tool", "label", "allow", "words")]),
+		"tool": "w_tool", "ops": ["label"], "want": "deny",
+	},
+	{
+		"name": "an operation and its tool, both from the description, where every other tool is blocked",
+		"rows": array.concat(person_group_rows("allow", "block"), [described_row("w_tool", null, "ask_once", "words"), described_row("w_tool", "label", "allow", "words")]),
+		"tool": "w_tool", "ops": ["label"], "want": "deny",
+	},
+	{
+		"name": "a read tool allowed where the read tools ask",
+		"rows": array.concat(person_group_rows("ask_always", "allow"), [described_row("r_tool", null, "allow", "words")]),
+		"tool": "r_tool", "ops": [], "want": "ask",
+	},
+	{
+		"name": "an operation under a tool a person allowed, where every other tool is blocked",
+		"rows": array.concat(person_group_rows("allow", "block"), [person_tool_row("allow"), described_row("w_tool", "label", "allow", "words")]),
+		"tool": "w_tool", "ops": ["label"], "want": "allow",
+	},
+	{
+		"name": "a stricter operation under a tool a person allowed",
+		"rows": array.concat(person_group_rows("allow", "allow"), [person_tool_row("allow"), described_row("w_tool", "label", "block", "words")]),
+		"tool": "w_tool", "ops": ["label"], "want": "deny",
+	},
+	{
+		"name": "a tool allowed where the description blocks every other tool",
+		"rows": array.concat(description_group_rows("allow", "block"), [described_row("w_tool", null, "allow", "words")]),
+		"tool": "w_tool", "ops": [], "want": "allow",
+	},
+]
+
+looser_description_failures contains [c.name, got] if {
+	some c in looser_description_cases
+	got := verdict_of(two_agents(c.rows), ops_call(c.tool, c.ops))
+	got != c.want
+}
+
+test_a_description_rule_never_decides_looser_than_a_persons_wider_rule if {
+	print(looser_description_failures)
+	count(looser_description_failures) == 0
+}
+
+test_a_looser_description_rule_leaves_the_persons_rule_as_the_source if {
+	rules := array.concat(person_group_rows("allow", "allow"), [person_tool_row("block"), described_row("w_tool", "label", "allow", "It labels issues.")])
+	d := decided(two_agents(rules), ops_call("w_tool", ["label"]))
+	d.verdict == "deny"
+	d.rules[0].scope == "tool"
+	d.rules[0].set_from == {"origin": "user", "reason": null, "by": "ann"}
+	granted := decided(with_policies(two_agents(rules), [company_grants_w_tool], []), by(ops_call("w_tool", ["label"]), [alice]))
+	granted.verdict == "deny"
+	not granted.rules[0].granted
+}
+
+# An Ask once rule from the description under a person's Ask always: it asks,
+# and its remembered allow does not open the call.
+test_a_remembered_allow_of_a_description_rule_does_not_open_a_persons_ask if {
+	asks := object.union(op_row("r-label", "w_tool", "label", "ask_once"), {"origin": "description", "reason": "words"})
+	allowed := object.union(answered_op_row("r-label", "w_tool", "label", "ask_once", "allow"), {"origin": "description", "reason": "words"})
+	base := array.concat(person_group_rows("allow", "allow"), [person_tool_row("ask_always")])
+	verdict_of(two_agents(array.concat(base, [asks])), ops_call("w_tool", ["label"])) == "ask"
+	d := decided(two_agents(array.concat(base, [allowed])), ops_call("w_tool", ["label"]))
+	d.verdict == "ask"
+	d.rules[0].mode == "ask_always"
+}
+
+# A grant of a policy still opens the rule a person set for a group, with or
+# without a looser row from the description under it.
+test_a_grant_opens_a_persons_group_rule_under_a_looser_description_rule if {
+	every extra in [[], [described_row("w_tool", "label", "allow", "words")]] {
+		d := with_policies(two_agents(array.concat(person_group_rows("allow", "block"), extra)), [company_grants_label], [])
+		verdict_of(d, by(ops_call("w_tool", ["label"]), [alice])) == "allow"
+		verdict_of(d, by(ops_call("w_tool", ["label"]), [carol])) == "deny"
+	}
 }
