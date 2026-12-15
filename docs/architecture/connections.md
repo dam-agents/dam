@@ -103,22 +103,8 @@ A read that fails keeps the old list and says why.
 
 ### Tool access
 
-**Tool access** is what one Agent may do with the tools of one MCP Connection, and it lives on the grant.
-Each tool has a **tool rule**: allow sends the call, ask holds it for the owner, and block refuses it.
-A grant holds one rule for the read tools, one for every other tool, and any tool with its own rule.
-A tool the server adds later follows the rule for every other tool.
-
-A grant that sets no access follows the Connection's **tool mode**: read only, needs approval, or allow all.
-A new grant starts at the stricter of a safe start and that mode.
-The safe start allows the read tools and asks for the rest.
-Setting the mode clears each grant's own access, so all Agents follow it.
-
-The gateway enforces tool access on the Connection's MCP host ([security-and-credentials](security-and-credentials.md)).
-A blocked tool gets an error the agent can read.
-A tool that asks creates a **tool-call approval**, beside network approvals and in Slack ([slack-owner-requests](slack-owner-requests.md)).
-The owner approves or denies once; nothing is remembered.
-No answer within the hold window refuses the call.
-A custom MCP server with no auth has no Secret: every tool passes.
+**Tool access** is what one Agent may do with the tools of one MCP Connection: each tool is allowed, asks the owner, or is blocked.
+The gateway enforces it on the Connection's MCP host, and a policy in an OPA sidecar of the api-server decides each call ([tool-access](tool-access.md)).
 
 ### Channel limit
 
@@ -138,11 +124,8 @@ Only a person signed in grants a Slack Connection to any Agent ([granting](grant
 - A secret-entry link works only for the user who asked for it, and no reader gets the secret back.
 - An agent's own secret request reaches only hosts its template presets.
 - An unaddressed request where two Connections compete never gets a guessed credential.
-- A new grant never starts looser than its Connection's tool mode.
 - Only the owner sets a grant's tool access or channels, and every change is written to the security log.
 - A channel limit holds through any change of a grant's tool mode or tool access.
-- The gateway reads tool access on every request, with no cache; an access it cannot read blocks every tool.
-- Approve once sends at most one call, and only while the Agent still holds the Connection.
 - Setup and tool-listing requests refuse redirects.
 - Connection setup rejects embedded credentials in MCP URLs, host inputs and discovered OAuth endpoints.
 - Connection setup reaches private or cluster addresses, private S3 and GitHub hosts included, only when `connections.outbound.allowPrivateTargets` is on.
@@ -152,6 +135,7 @@ Only a person signed in grants a Slack Connection to any Agent ([granting](grant
 
 ## Related
 
+- [tool-access](tool-access.md): the tool rules of a grant, and how the gateway and the policy decide a tool call.
 - [connection-presets](connection-presets.md): what each shipped template gives an agent.
 - [grant-scopes](grant-scopes.md): the scope of a grant.
 - [github-connections](github-connections.md): GitHub sign-ins, App installations and several accounts.

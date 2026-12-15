@@ -633,14 +633,7 @@ export function createConnectionsService(deps: {
         const fresh = await deps.repo.get(conn.id, deps.ownerId);
         if (!fresh) return null;
         if (mode !== "allow-all") await restampConnectionSecret(fresh);
-        await deps.repo.updateToolAccess(conn.id, {
-          tools: null,
-          listedAt: null,
-          listError: null,
-          ...fresh.toolAccess,
-          mode,
-        });
-        await deps.repo.clearGrantToolAccess(conn.id);
+        await deps.repo.setToolMode(conn.id, mode, deps.ownerId);
         return toolModeOf(fresh, template);
       },
     );
@@ -4342,7 +4335,14 @@ export function createConnectionsService(deps: {
       );
       if (!held) throw notGranted();
       if (limitsToolCalls(access)) await restampBeforeLimiting(conn.id);
-      if (!(await deps.repo.setGrantToolAccess(conn.id, input.agentId, access)))
+      if (
+        !(await deps.repo.setGrantToolAccess(
+          conn.id,
+          input.agentId,
+          access,
+          deps.ownerId,
+        ))
+      )
         throw notGranted();
       securityLog("info", "connection.grant_access_update", {
         category: "authz-list",

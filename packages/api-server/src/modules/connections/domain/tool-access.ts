@@ -26,17 +26,26 @@ export interface LimitingConnection {
   readonly templateId: string;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what limits the tool calls of one request. The fields name the Connection that a refusal names when it is about no single tool. `channelLimited` says a channel limit is one of those limits, which refuses the reads that are not channel reads. `ruleOf` answers the rule of one tool for its arguments, and the Connection whose grant gave that rule. */
+/* UNIT_BOUNDARY_DESCRIPTION: the channel limit's own check of one tool call, made before the tool-access policy is asked. `refused`: a channel-limited grant refuses the call, which is not a read of one of its channels, and `connection` is that grant. Otherwise `unseen` is the strictest rule, other than allow, that a channel-limited grant the policy cannot see on this host gives a read of one of its channels: the grant's own tool rule, with the Connection the call goes to and the grant's `rank`; null when no such grant gives one. */
+export type ChannelStep =
+  | { readonly refused: true; readonly connection: LimitingConnection }
+  | {
+      readonly refused: false;
+      readonly unseen: {
+        readonly rule: ToolRule;
+        readonly connection: LimitingConnection;
+        readonly rank: number;
+      } | null;
+    };
+
+/* UNIT_BOUNDARY_DESCRIPTION: what limits the tool calls of one request. The fields name the Connection that a refusal names when it is about no single tool. `channelLimited` says a channel limit is one of those limits, which refuses the reads that are not channel reads. `channelStep` is the channel limit's check of one call. The tool-access policy decides the Agent's own tool rules: `deciders` are the Connections the gate asks it about, the one the request names (or null) and each other channel-limited grant of the Agent on the host, each only when the policy sees a grant there. `rank` answers the place of a grant among those that decide the request, which breaks a tie between two equally strict rules, the first one winning. `subject` answers one of the Agent's Connections whose grants decide the request, by id, or null when that Connection is not one of them. `attributed` answers the Connection a call with a rule goes to: a block to the grant that gave it; an ask to the Connection the request names, else that grant; an allow to the Connection the request names, else the one this limit names. */
 export interface ToolAccessLimit extends LimitingConnection {
   readonly channelLimited: boolean;
-  ruleOf(
-    tool: string,
-    args: unknown,
-  ): {
-    readonly rule: ToolRule;
-    readonly connection: LimitingConnection;
-    readonly channelLimit?: true;
-  };
+  channelStep(tool: string, args: unknown): ChannelStep;
+  readonly deciders: readonly (string | null)[];
+  subject(connectionId: string): LimitingConnection | null;
+  attributed(rule: ToolRule, deciding: LimitingConnection): LimitingConnection;
+  rank(connectionId: string): number;
 }
 
 export interface McpServer {
@@ -328,7 +337,7 @@ function grantsOnHost(
   granted: readonly GrantedConnection[],
   templateOf: (templateId: string) => ToolAccessTemplate | null | undefined,
   host: string,
-): (GrantOnHost & { readonly id: string })[] {
+): (GrantOnHost & { readonly id: string; readonly seen: boolean })[] {
   return granted.flatMap((grant) => {
     const template = templateOf(grant.connection.templateId);
     const placed = placedHosts(grant, template);
@@ -336,6 +345,7 @@ function grantsOnHost(
     return [
       {
         id: grant.connection.id,
+        seen: mcpServerOf(grant.connection)?.host === host,
         connection: limitingConnectionOf(grant.connection),
         access: grantAccessOf(grant, template),
         readTools: readToolsOf(grant.connection, template),
@@ -358,7 +368,7 @@ function shownGrant(grants: readonly GrantOnHost[]): GrantOnHost | undefined {
   );
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the tool-access limit that applies to one request an Agent sends to a host, or null when nothing limits it. A granted Connection whose MCP server is on that host limits a request when its grant has a rule other than allow or a channel limit, and every channel-limited grant on the host limits it too, so a second Connection there cannot lift a limit. A channel-limited grant whose stored Connection and Template name no server limits every request, since nothing places it elsewhere. A request that names a limiting Connection gets that grant's rules. Any other request can still leave with a granted credential, because the gateway adds one where nothing contests the host, so each of its tools gets the strictest rule among those grants: block, then ask, then allow. Block comes first because it refuses at once and never asks a person for an approval they did not expect. */
+/* UNIT_BOUNDARY_DESCRIPTION: the tool-access limit that applies to one request an Agent sends to a host, or null when nothing limits it. A granted Connection whose MCP server is on that host limits a request when its grant has a rule other than allow or a channel limit, and every channel-limited grant on the host limits it too, so a second Connection there cannot lift a limit. A channel-limited grant whose stored Connection and Template name no server limits every request, since nothing places it elsewhere. A request that names a limiting Connection gets that grant's rules. Any other request can still leave with a granted credential, because the gateway adds one where nothing contests the host, so it is decided by every grant of the Agent there. The channel limit is checked here, call by call, before anything else; the tool-access policy then gives each tool the strictest rule of the Agent's grants that decide the request. Block comes first because it refuses at once and never asks a person for an approval they did not expect. */
 export function toolAccessFor(
   granted: readonly GrantedConnection[],
   templateOf: (templateId: string) => ToolAccessTemplate | null | undefined,
@@ -389,28 +399,55 @@ export function toolAccessFor(
   const limiting = subjects.filter(limitsCalls);
   const shown = shownGrant(limiting);
   if (!shown) return null;
+  const allowedTo = attributed("allow", shown);
   return {
     ...shown.connection,
     channelLimited: shown.channels !== null,
-    ruleOf(tool, args) {
-      let strictest: {
+    channelStep(tool, args) {
+      let unseen: {
         rule: ToolRule;
         connection: LimitingConnection;
-        channelLimit?: true;
-      } = { rule: "allow", connection: attributed("allow", shown) };
-      for (const grant of subjects) {
-        const decided =
-          grant.channels !== null
-            ? ruleInChannelLimit(grant, tool, args)
-            : { rule: ruleOfTool(grant.access, grant.readTools, tool) };
-        if (STRICTNESS[decided.rule] > STRICTNESS[strictest.rule])
-          strictest = {
+        rank: number;
+      } | null = null;
+      for (const [rank, grant] of subjects.entries()) {
+        if (grant.channels === null) continue;
+        const decided = ruleInChannelLimit(grant, tool, args);
+        if (decided.channelLimit)
+          return { refused: true, connection: grant.connection };
+        if (
+          !grant.seen &&
+          STRICTNESS[decided.rule] > STRICTNESS[unseen?.rule ?? "allow"]
+        )
+          unseen = {
             rule: decided.rule,
             connection: attributed(decided.rule, grant),
-            ...(decided.channelLimit ? { channelLimit: true as const } : {}),
+            rank,
           };
       }
-      return strictest;
+      return { refused: false, unseen };
+    },
+    deciders: named
+      ? [named, ...subjects.filter((grant) => grant.channels !== null)]
+          .filter(
+            (grant, index, all) => grant.seen && all.indexOf(grant) === index,
+          )
+          .map((grant) => grant.id)
+      : subjects.some((grant) => grant.seen)
+        ? [request.connectionId]
+        : [],
+    rank(connectionId) {
+      const rank = subjects.findIndex((grant) => grant.id === connectionId);
+      return rank === -1 ? subjects.length : rank;
+    },
+    subject(connectionId) {
+      return (
+        subjects.find((grant) => grant.id === connectionId)?.connection ?? null
+      );
+    },
+    attributed(rule, deciding) {
+      if (rule === "block") return deciding;
+      if (rule === "ask") return namedConnection ?? deciding;
+      return allowedTo;
     },
   };
 }

@@ -41,6 +41,7 @@ export {
   pendingApprovals,
   connections,
   connectionGrants,
+  toolRules,
   profiles,
   newAgentDefaults,
   agents,
