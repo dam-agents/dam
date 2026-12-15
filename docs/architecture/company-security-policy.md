@@ -11,7 +11,7 @@ The rules are read-only everywhere: only the policy's text changes them.
 
 ### The Sentry switch and the Sentry API
 
-An install turns Sentry on with Helm `apiServer.sentry.enabled`, which shows each Agent's Sentry switch in its General settings.
+An install turns Sentry on with Helm `apiServer.sentry.enabled`, and the [`sentry` feature](features.md#levels) offers each Agent's switch in its General settings.
 Only the Agent's owner turns the switch, and it is off on a new Agent.
 A sub-agent or App has Sentry on while the Agent that launched it has, whether it was made before or after that switch was turned.
 With `apiServer.sentry.enabled` false no Agent has Sentry on, whatever its stored switch says.

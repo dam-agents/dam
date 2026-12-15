@@ -1,19 +1,21 @@
-// TEST_OVERVIEW: the Agent's Sentry switch in its General settings. It shows only on an install that has Sentry, under the name the install gives it, and says what it does: put the agent's tool calls under the company security policy and the agent's own policy, whose rules the person sees read-only beside their own. Its text never names how the rules are decided. A person who may not change the agent's Connections sees it switched off from their hands.
+// TEST_OVERVIEW: the Agent's Sentry switch in its General settings. It shows on an install that has Sentry, under the name the install gives it, to a person who has the `sentry` feature on, and on an Agent that already has Sentry on whatever that feature says, so the switch can always be turned off. It says what it does: put the agent's tool calls under the company security policy and the agent's own policy, whose rules the person sees read-only beside their own. Its text never names how the rules are decided. A person who may not change the agent's Connections sees it switched off from their hands.
 import { type Permission, ROLES } from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentView } from "../../types.js";
 
 const world = vi.hoisted(() => ({
   sentry: undefined as undefined | { name: string; description?: string },
+  feature: true,
 }));
 
 vi.mock("../../modules/features/api/queries.js", () => ({
   useInstallCapabilities: () => ({
     data: { features: {}, telemetryBackend: false, sentry: world.sentry },
   }),
+  useFeatures: () => ({ data: { sentry: world.feature } }),
 }));
 vi.mock("../../modules/sentry/api/mutations.js", () => ({
   useSetSentry: () => ({ mutate: vi.fn(), isPending: false }),
@@ -25,17 +27,22 @@ const { SentryCard } =
 function render(
   sentry: typeof world.sentry,
   permissions: readonly Permission[] = ROLES.owner,
+  on = true,
 ): string {
   world.sentry = sentry;
   const agent = {
     id: "agent-1",
-    sentry: true,
+    sentry: on,
     access: { role: "owner", editors: [], permissions: [...permissions] },
   } as unknown as AgentView;
   return renderToStaticMarkup(createElement(SentryCard, { agent }));
 }
 
 describe("the Sentry card", () => {
+  afterEach(() => {
+    world.feature = true;
+  });
+
   // TEST_SCENARIO: an install without Sentry shows no switch at all.
   it("is absent on an install without Sentry", () => {
     expect(render(undefined)).toBe("");
@@ -70,5 +77,33 @@ describe("the Sentry card", () => {
         ROLES.owner.filter((p) => p !== "credentials:manage"),
       ),
     ).toMatch(/disabled=""/);
+  });
+
+  // TEST_SCENARIO: the install has Sentry, the person has the `sentry` feature off and the agent has Sentry off: the switch is not offered.
+  it("is absent for a person with the feature off", () => {
+    world.feature = false;
+    expect(render({ name: "Sentry" }, ROLES.owner, false)).toBe("");
+  });
+
+  // TEST_SCENARIO: the person has the `sentry` feature on and the agent has Sentry off: the switch is offered, off, for the owner to turn.
+  it("is offered, off, to a person with the feature on", () => {
+    const html = render({ name: "Sentry" }, ROLES.owner, false);
+    expect(html).toContain('data-testid="sentry"');
+    expect(html).toMatch(/aria-checked="false"/);
+    expect(html).not.toMatch(/disabled=""/);
+  });
+
+  // TEST_SCENARIO: the person has the `sentry` feature off, and the agent already has Sentry on: the switch still shows, on, and the owner can turn it off.
+  it("stays on an agent with Sentry on for a person with the feature off", () => {
+    world.feature = false;
+    const html = render({ name: "Sentry" }, ROLES.owner, true);
+    expect(html).toContain('data-testid="sentry"');
+    expect(html).toMatch(/aria-checked="true"/);
+    expect(html).not.toMatch(/disabled=""/);
+  });
+
+  // TEST_SCENARIO: an install without Sentry shows no switch even to a person with the feature on, on an agent whose stored switch is on.
+  it("is absent on an install without Sentry whatever the feature says", () => {
+    expect(render(undefined, ROLES.owner, true)).toBe("");
   });
 });

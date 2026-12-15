@@ -10,6 +10,7 @@ import { holds } from "../../agents/lib/agent-permissions.js";
 import { rulesState } from "../../company-policy/components/company-policy-rules.js";
 import { savedLine } from "../../company-policy/components/company-policy-section.js";
 import { useInstallCapabilities } from "../../features/api/queries.js";
+import { useSentryOffered } from "../../sentry/hooks/use-sentry-offered.js";
 import { useSaveAgentPolicy } from "../api/mutations.js";
 import { useAgentPolicy } from "../api/queries.js";
 
@@ -79,13 +80,15 @@ function AgentPolicyRules({ policy }: { policy: AgentPolicy }) {
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the Agent's own policy in its General settings, under its description, on an install with Sentry. Its owner, who alone may turn the Sentry switch, writes it in plain language and saves it whole; each save is a new version, which Sentry splits into rules for this Agent alone, listed under the text with what each grants or restricts. Anyone else who sees the Agent, such as an editor, sees the text and its rules read-only, and nothing where no policy was saved.
+// UNIT_BOUNDARY_DESCRIPTION: the Agent's own policy in its General settings, under its description. It shows on an install with Sentry, to a person who has the `sentry` feature on, and on an Agent that already has Sentry on whatever that feature says; where it does not show, its policy is not read. Its owner, who alone may turn the Sentry switch, writes it in plain language and saves it whole; each save is a new version, which Sentry splits into rules for this Agent alone, listed under the text with what each grants or restricts. Anyone else who sees the Agent, such as an editor, sees the text and its rules read-only, and nothing where no policy was saved.
 export function AgentPolicySection({ agent }: { agent: AgentView }) {
   const sentry = useInstallCapabilities().data?.sentry;
-  const { data: policy, isError } = useAgentPolicy(agent.id, !!sentry);
+  const offered = useSentryOffered();
+  const shown = !!sentry && (offered || agent.sentry);
+  const { data: policy, isError } = useAgentPolicy(agent.id, shown);
   const save = useSaveAgentPolicy(agent.id);
   const [draft, setDraft] = useState<string | null>(null);
-  if (!sentry) return null;
+  if (!sentry || !shown) return null;
 
   const editable = holds(agent.access, "credentials:manage");
   const saved = policy?.text ?? "";

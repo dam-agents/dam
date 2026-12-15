@@ -32,7 +32,12 @@ The internal features today:
 - the assistant's security check ([assistant](assistant.md#the-security-check));
 - the left nav tree, one group of pinned and recent Sessions for each Agent ([sidebar](sidebar.md#the-tree));
 - Restricted Agents, offered when a person creates an Agent ([restricted-agents](restricted-agents.md));
-- sealed artifacts, which shows the person's artifacts as Sealed Pages ([sealed-pages](sealed-pages.md)).
+- sealed artifacts, which shows the person's artifacts as Sealed Pages ([sealed-pages](sealed-pages.md));
+- Sentry, on an install that has it ([company-security-policy](company-security-policy.md)).
+
+The Sentry feature offers an Agent's Sentry switch, its agent policy and the Operator's company security policy card.
+An Agent that has Sentry on keeps its switch and its policy for everyone who opens its settings, so its owner can always turn it off.
+The feature never decides whether Sentry's rules apply: the Agent's switch does.
 
 ### Life of a feature
 

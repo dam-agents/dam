@@ -178,7 +178,10 @@ interface Setup {
   flag(
     persona: Persona,
     feature:
-      "chat-network-approvals" | "restricted-agents" | "sealed-artifacts",
+      | "chat-network-approvals"
+      | "restricted-agents"
+      | "sealed-artifacts"
+      | "sentry",
     enabled?: boolean,
   ): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: an HTML artifact in a person's library, made through the API with the page's source as the example writes it. An artifact of an agent of the example is an interactive page of that agent, with the page data it names. */

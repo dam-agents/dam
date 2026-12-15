@@ -31,6 +31,7 @@ describe("feature modes", () => {
         "nav-tree": "user",
         "restricted-agents": "user",
         "sealed-artifacts": "user",
+        sentry: "user",
         "slack-owner-requests": "user",
       },
     });
@@ -61,6 +62,7 @@ describe("feature modes", () => {
         "nav-tree": "user",
         "restricted-agents": "user",
         "sealed-artifacts": "user",
+        sentry: "user",
         "slack-owner-requests": "user",
       },
     });

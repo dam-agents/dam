@@ -1,12 +1,14 @@
-// TEST_OVERVIEW: the Operator page's company security policy card shows only on an install with Sentry, names it, shows the saved text with its version and who saved it, and lists the rules split from the text under it: each sentence, what it covers and the roles it needs, and which version's rules apply while a newer save is being split.
+// TEST_OVERVIEW: the Operator page's company security policy card shows on an install with Sentry to an Operator who has the `sentry` feature on, and a card that does not show does not read the policy. It names Sentry, shows the saved text with its version and who saved it, and lists the rules split from the text under it: each sentence, what it covers and the roles it needs, and which version's rules apply while a newer save is being split.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.stubGlobal("window", new EventTarget());
 
 const world = vi.hoisted(() => ({
   sentry: true,
+  feature: true,
+  reads: [] as boolean[],
   policy: {
     text: "Developers and testers may comment on issues. Only testers may close issues.",
     version: 2,
@@ -56,9 +58,13 @@ vi.mock("../../modules/features/api/queries.js", () => ({
       ...(world.sentry ? { sentry: { name: "Sentry" } } : {}),
     },
   }),
+  useFeatures: () => ({ data: { sentry: world.feature } }),
 }));
 vi.mock("../../modules/company-policy/api/queries.js", () => ({
-  useCompanyPolicy: () => ({ data: world.policy, isError: false }),
+  useCompanyPolicy: (enabled = true) => {
+    world.reads.push(enabled);
+    return { data: enabled ? world.policy : undefined, isError: false };
+  },
 }));
 vi.mock("../../modules/company-policy/api/mutations.js", () => ({
   useSaveCompanyPolicy: () => ({ mutate: vi.fn(), isPending: false }),
@@ -67,9 +73,16 @@ vi.mock("../../modules/company-policy/api/mutations.js", () => ({
 const { CompanyPolicySection, savedLine } =
   await import("../../modules/company-policy/components/company-policy-section.js");
 
-const render = () => renderToStaticMarkup(createElement(CompanyPolicySection));
+const render = () => {
+  world.reads = [];
+  return renderToStaticMarkup(createElement(CompanyPolicySection));
+};
 
 describe("the company security policy card", () => {
+  afterEach(() => {
+    world.feature = true;
+  });
+
   // TEST_SCENARIO: an install with Sentry; the card names it and shows the saved text with its version and who saved it.
   it("shows the policy in force", () => {
     world.sentry = true;
@@ -115,6 +128,19 @@ describe("the company security policy card", () => {
     world.sentry = false;
     expect(render()).toBe("");
     world.sentry = true;
+  });
+
+  // TEST_SCENARIO: the install has Sentry and the Operator has the `sentry` feature off: the card is not offered, and the policy is not read.
+  it("is left out, unread, for an Operator with the feature off", () => {
+    world.feature = false;
+    expect(render()).toBe("");
+    expect(world.reads).toEqual([false]);
+  });
+
+  // TEST_SCENARIO: the Operator has the `sentry` feature on: the card shows and the policy is read.
+  it("is offered to an Operator with the feature on", () => {
+    expect(render()).toContain('data-testid="company-policy"');
+    expect(world.reads).toEqual([true]);
   });
 
   // TEST_SCENARIO: before the first save the policy is empty at version 0, so there is no saved line; a save with no email names only the version and time.

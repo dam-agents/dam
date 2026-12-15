@@ -7,6 +7,7 @@ import { SectionHeader } from "@/components/ui/list-section";
 import { Textarea } from "@/components/ui/textarea";
 
 import { useInstallCapabilities } from "../../features/api/queries.js";
+import { useSentryOffered } from "../../sentry/hooks/use-sentry-offered.js";
 import { useSaveCompanyPolicy } from "../api/mutations.js";
 import { useCompanyPolicy } from "../api/queries.js";
 import { CompanyPolicyRules } from "./company-policy-rules.js";
@@ -30,13 +31,15 @@ export function savedLine(policy: {
     : `Version ${String(policy.version)}, saved ${when}.`;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the Operator's card for the company security policy, shown only on an install with Sentry. The text saves whole on Save; the line under it names the version and who saved it, and the rules split from it are listed below, so an Operator can check the policy was understood. A new version applies without restarting any agent or gateway.
+// UNIT_BOUNDARY_DESCRIPTION: the Operator's card for the company security policy, shown on an install with Sentry to an Operator who has the `sentry` feature on; where it does not show, the policy is not read. The feature decides only whether the card is offered: the saved policy's rules apply whatever it says. The text saves whole on Save; the line under it names the version and who saved it, and the rules split from it are listed below, so an Operator can check the policy was understood. A new version applies without restarting any agent or gateway.
 export function CompanyPolicySection() {
   const sentry = useInstallCapabilities().data?.sentry;
-  const { data: policy, isError } = useCompanyPolicy();
+  const offered = useSentryOffered();
+  const shown = !!sentry && offered;
+  const { data: policy, isError } = useCompanyPolicy(shown);
   const save = useSaveCompanyPolicy();
   const [draft, setDraft] = useState<string | null>(null);
-  if (!sentry) return null;
+  if (!sentry || !shown) return null;
 
   const saved = policy?.text ?? "";
   const value = draft ?? saved;

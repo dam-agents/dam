@@ -11,6 +11,7 @@ The rules are read-only everywhere: only the policy's text changes them.
 ### Writing and splitting
 
 The owner writes the policy in the Agent's General settings, under its description, on an install with Sentry.
+The field shows where the Agent's Sentry switch does: to a person with the internal feature `sentry` on, and on an Agent that has Sentry on.
 Only the owner changes it; an editor sees the text and its rules read-only.
 Each save replaces the text and counts up the Agent's version, from 1 at the first save.
 Each save goes to the security log with the Agent, the version and the text's length, never the text.

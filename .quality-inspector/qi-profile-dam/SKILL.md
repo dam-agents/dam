@@ -94,6 +94,10 @@ Builds published before these accounts were added have only `qa-owner`; there an
   A share link shows its own line in the bar above the page: *Some content on this page was blocked because it loads from another site.*
   The block happens in the browser before any network, so a test can point a page at any outside address, even with the nested install's closed network.
   A link that a person clicks still opens its site in a new tab.
+- **Sentry feature**: the internal feature `sentry`, off by default, labelled *Sentry* on the Internal features page.
+  The *Sentry* switch, the *Agent policy* field and the *Company security policy* card described under tool access below all need it: on, on an install with Sentry, an agent's **General** settings offer the switch and the field, and the **Operator** page offers the card.
+  Off, none of the three is offered, except that an agent with Sentry already on keeps its switch and its policy field, so its owner can turn it off.
+  The feature changes only what is offered: an agent with Sentry on is decided by the same rules whatever the switch on the Internal features page says.
 - **DAM connection** — the connection an agent reaches the install through; an account's own, which every new agent holds from its create, acting as itself.
   On the Connections page, and on a card an agent does not hold, its line reads *Agents act as themselves on <brand>*, and adding it to an agent asks no question.
   On an agent's **Connections** its row reads *Acts as itself on <brand>*, or *Acts as you on <brand>* in the warning colour for an agent that was given that before or with the CLI.

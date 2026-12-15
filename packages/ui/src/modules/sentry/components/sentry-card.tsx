@@ -5,14 +5,16 @@ import type { AgentView } from "../../../types.js";
 import { holds } from "../../agents/lib/agent-permissions.js";
 import { useInstallCapabilities } from "../../features/api/queries.js";
 import { useSetSentry } from "../api/mutations.js";
+import { useSentryOffered } from "../hooks/use-sentry-offered.js";
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: the Agent's Sentry switch in its General settings, shown only on an install that has Sentry, under the name the install gives it. On, the rules of the company security policy and of the Agent's own policy decide the Agent's tool calls, and the owner sees them, read-only, in each Connection's tool access, beside the owner's own rules. Only who may set the Agent's tool access may turn it: the owner.
+ * UNIT_BOUNDARY_DESCRIPTION: the Agent's Sentry switch in its General settings, under the name the install gives it. It shows on an install that has Sentry, to a person who has the `sentry` feature on, and on an Agent that already has Sentry on to everyone who sees its settings, so its owner can always turn it off. The feature decides only whether the switch is offered, never whether the rules apply. On, the rules of the company security policy and of the Agent's own policy decide the Agent's tool calls, and the owner sees them, read-only, in each Connection's tool access, beside the owner's own rules. Only who may set the Agent's tool access may turn it: the owner.
  */
 export function SentryCard({ agent }: { agent: AgentView }) {
   const sentry = useInstallCapabilities().data?.sentry;
+  const offered = useSentryOffered();
   const setSentry = useSetSentry();
-  if (!sentry) return null;
+  if (!sentry || !(offered || agent.sentry)) return null;
 
   const editable = holds(agent.access, "credentials:manage");
   const on =
