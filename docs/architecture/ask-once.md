@@ -1,6 +1,6 @@
 # Ask once
 
-Last verified: 2026-12-13
+Last verified: 2026-12-15
 
 An **ask once** tool rule asks the owner on its first call and remembers the answer.
 Later calls follow the remembered answer without asking, until someone resets it.
@@ -31,6 +31,8 @@ Its card says the answer will be remembered, in the app and in Slack.
 The answer releases the held call at once, and every identical call that joined the same approval.
 Approve once lets them all through, since the remembered allow would.
 The approvals service then writes the answer, which reaches the policy like any other change.
+Denying several waiting requests at once is not such an answer.
+It refuses each held call once and stores nothing, as its confirmation says, so the rule asks again on the next call.
 For now anyone who can use the Agent may answer and reset: the owner and its editors, the person asking included.
 
 ### In the policy

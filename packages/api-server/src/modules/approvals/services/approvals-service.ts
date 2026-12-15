@@ -374,12 +374,13 @@ export function createApprovalsService(
       return dismissOne(deps, row);
     },
 
+    // UNIT_BOUNDARY_DESCRIPTION: denies each listed request once and remembers nothing, as its confirmation says: a tool call held for an Ask once rule is refused and its rule gets no answer, so the next call asks again. Only a Deny on the call's own card, which says the answer is remembered, stores one.
     async dismissMany(ids) {
       let applied = 0;
       for (const id of new Set(ids)) {
         const row = await loadOwned(deps, id);
         if (row?.type === "spend_limit") continue;
-        const { outcome } = await dismissOne(deps, row);
+        const { outcome } = await dismissOne(deps, row, { remember: false });
         if (outcome === "applied") applied += 1;
       }
       return { applied };
@@ -390,6 +391,7 @@ export function createApprovalsService(
 async function dismissOne(
   deps: CreateApprovalsServiceDeps,
   row: PendingApprovalRow | null,
+  opts: { remember: boolean } = { remember: true },
 ): Promise<ApprovalActionOutcome> {
   if (!row || row.status !== "pending") return NOT_ACTIONABLE;
   if (row.payload.kind === "egress_proposal") {
@@ -401,7 +403,7 @@ async function dismissOne(
     row.type === "mcp_tool_call" ||
     row.type === "slack_post"
   ) {
-    return resolveOnce(deps, row, "deny_once", "deny");
+    return resolveOnce(deps, row, "deny_once", "deny", opts);
   }
   return resolveAndDeliverAcpNative(deps, row, "deny_once");
 }
@@ -502,17 +504,18 @@ async function resolveOnce(
   row: PendingApprovalRow,
   verdict: "allow_once" | "deny_once",
   decision: "allow" | "deny",
+  opts: { remember: boolean } = { remember: true },
 ): Promise<ApprovalActionOutcome> {
   const casWon = await deps.repo.resolvePending(row.id, verdict, deps.actor);
   if (casWon) emitResolved(row, verdict);
   auditVerdict(deps, row, decision, { verdict, ruleWritten: false });
-  if (casWon) await rememberToolAnswer(deps, row, decision);
+  if (casWon && opts.remember) await rememberToolAnswer(deps, row, decision);
   return casWon
     ? { outcome: "applied", type: row.type, rule: null }
     : NOT_ACTIONABLE;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call held for Ask once rules is remembered as their answer once the approval is answered, after the held calls are released, and each answer written goes to the security log. A failure to write it is logged and leaves the call answered: the rule asks again next time.
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call held for Ask once rules is remembered as their answer once the approval is answered on its own card, after the held calls are released, and each answer written goes to the security log. A deny of several requests at once is not remembered. A failure to write it is logged and leaves the call answered: the rule asks again next time.
 async function rememberToolAnswer(
   deps: CreateApprovalsServiceDeps,
   row: PendingApprovalRow,
