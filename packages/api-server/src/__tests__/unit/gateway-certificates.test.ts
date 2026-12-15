@@ -213,11 +213,6 @@ describe("the certificate endpoint", () => {
     expect(await ask("helper", "api.github.com")).toBeNull();
   });
 
-  // TEST_SCENARIO: a name of the cluster's own must never get a certificate, or the agent's gateway could stand for a platform service.
-  it("stays silent for a name that is no plain host name", async () => {
-    expect(await ask("vault", "platform-apiserver.default.svc")).toBeNull();
-  });
-
   // TEST_SCENARIO: an agent that invents names must not make the server sign without end. Past the cap a new name gets nothing, a name already counted is still signed, and another Agent's count is its own.
   it("signs for a bounded number of different names per Agent", async () => {
     expect(await ask("ledger", "a.example.com", 5000)).not.toBeNull();

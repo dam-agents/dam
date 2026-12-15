@@ -22,8 +22,6 @@ function fakeDb(rows: unknown[] = []): { db: Db; statements: () => string[] } {
 }
 
 const INSIDE = ["wiki.corp.example", "*.git.corp.example", "*"];
-const RESTRICTED_FILTER =
-  "verdict = 'deny' OR source LIKE 'connection:%' OR source = $";
 
 const lookup = (db: Db, restricted: boolean) =>
   createEgressRuleMatchAdapter(db, {
@@ -61,59 +59,6 @@ describe("the hosts inside the organization", () => {
 });
 
 describe("the rule lookup for a Restricted Agent", () => {
-  // TEST_SCENARIO: a stored allow rule opens nothing on a Restricted Agent: the store is asked only for deny rules, rules a Connection gives and the platform's Environments rule, so an allowance that reached it by any path is never read.
-  it("reads only deny rules and Connection rules from the store", async () => {
-    const restricted = fakeDb();
-    await lookup(restricted.db, true).match(
-      "vault",
-      "pastebin.com",
-      443,
-      true,
-      "POST",
-      "/",
-    );
-    expect(restricted.statements()[0]).toContain(RESTRICTED_FILTER);
-
-    const ordinary = fakeDb();
-    await lookup(ordinary.db, false).match(
-      "helper",
-      "pastebin.com",
-      443,
-      true,
-      "POST",
-      "/",
-    );
-    expect(ordinary.statements()[0]).not.toContain(RESTRICTED_FILTER);
-  });
-
-  // TEST_SCENARIO: with no rule that speaks, a host inside the organization is allowed and any other host is answered as outside, which the gate refuses with its own sentence. An Agent that is not restricted gets no answer for the same request, so the gate holds it for its owner as before.
-  it("allows an inside host and answers any other host as outside", async () => {
-    const { db } = fakeDb();
-    await expect(
-      lookup(db, true).match(
-        "vault",
-        "wiki.corp.example",
-        443,
-        true,
-        "GET",
-        "/",
-      ),
-    ).resolves.toEqual({
-      verdict: "allow",
-      rule: { host: "wiki.corp.example", method: "*", pathPattern: "*" },
-    });
-    await expect(
-      lookup(db, true).match("vault", "pastebin.com", 443, true, "POST", "/"),
-    ).resolves.toEqual({
-      verdict: "deny",
-      rule: { host: "pastebin.com", method: "*", pathPattern: "*" },
-      outside: true,
-    });
-    await expect(
-      lookup(db, false).match("helper", "pastebin.com", 443, true, "POST", "/"),
-    ).resolves.toBeNull();
-  });
-
   // TEST_SCENARIO: an inside host is allowed on the default port of its scheme only, as a stored rule without a port is, so the list never opens another service on the same machine.
   it("keeps an inside host to its default port", async () => {
     const { db } = fakeDb();

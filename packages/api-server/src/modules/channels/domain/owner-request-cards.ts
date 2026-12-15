@@ -338,6 +338,8 @@ export function outcomeLine(
         : "Expired: the request was refused";
   if (view.decidedBy === "system:owner-unreachable")
     return "Refused: the card could not reach you";
+  if (view.decidedBy === "system:client-gone")
+    return "Closed: the agent stopped waiting";
   const answer = {
     allow_once: "Allowed once",
     allow: "Always allowed",

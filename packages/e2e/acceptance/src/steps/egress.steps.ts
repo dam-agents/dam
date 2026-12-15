@@ -290,7 +290,7 @@ Then(
   async ({ world }, _persona: Persona, agent: string) => {
     const got = world.fetched.get(agent);
     expect(got, `${agent} made no request`).toBeDefined();
-    expect(got!.status).toBe(403);
+    expect(got!.status).toBe(413);
     expect(got!.body).toContain("cannot be shown whole");
   },
 );

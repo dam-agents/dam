@@ -1245,6 +1245,49 @@ describe("ext-authz gate", () => {
       expect(repo.inserts).toBe(3);
     });
 
+    // TEST_SCENARIO: the client of a waiting request gives up before the owner answers. Its approval is closed at once by the system and marked as delivered, so the owner is offered no answer that nobody would receive.
+    it("closes the approval when its client stops waiting", async () => {
+      const repo = makeFakeRepo();
+      const client = new AbortController();
+      const waiting = gateOver(repo).gateRequest({
+        ...post("name=Ada"),
+        signal: client.signal,
+      });
+      await flushMicrotasks();
+      expect(repo.rows[0]).toMatchObject({ status: "pending" });
+
+      client.abort();
+      expect(await waiting).toBe("deny");
+      expect(repo.rows[0]).toMatchObject({
+        status: "resolved",
+        verdict: "deny_once",
+        decidedBy: "system:client-gone",
+      });
+      expect(repo.rows[0].deliveredAt).not.toBeNull();
+    });
+
+    // TEST_SCENARIO: an allow once that no client received is left over for the same request. The request sent again does not take it: it waits as a new approval and is read again.
+    it("never passes on an answer given earlier", async () => {
+      const repo = makeFakeRepo();
+      const gate = gateOver(repo);
+      void gate.gateRequest(post("name=Ada"));
+      await flushMicrotasks();
+      const first = repo.rows[0];
+      first.status = "resolved";
+      first.verdict = "allow_once";
+      first.resolvedAt = new Date();
+      first.deliveredAt = null;
+
+      let settled = false;
+      void gate.gateRequest(post("name=Ada")).then(() => {
+        settled = true;
+      });
+      await flushMicrotasks();
+
+      expect(settled).toBe(false);
+      expect(first.deliveredAt).toBeNull();
+    });
+
     // TEST_SCENARIO: one approval must never cover what its owner did not read. A request that asks for a protocol upgrade would be followed by a stream nobody is shown. A request that did not come over the chain that hands over the whole request may carry a body the check never got. A header value that is not text, or a path the gateway would cut a prefix from, is not what a person would be shown. A body that fills the gateway's buffer may be the start of a longer one. Each is refused at once and nothing waits.
     it("refuses what it cannot show as it is sent", async () => {
       const repo = makeFakeRepo();
@@ -1271,22 +1314,6 @@ describe("ext-authz gate", () => {
       ).toContain("an upgrade, such as a WebSocket");
       for (const refused of [undecrypted, unreadable, full])
         expect(refused).toMatchObject({ verdict: "refuse", basis: "outside" });
-      expect(repo.inserts).toBe(0);
-    });
-
-    // TEST_SCENARIO: a body the gateway sent in part cannot be shown whole, and an answer to it would cover bytes nobody read, so the request is refused at once with a body that says so and nothing waits.
-    it("refuses a request whose body cannot be shown whole", async () => {
-      const repo = makeFakeRepo();
-      const request = post("x".repeat(100));
-      const decision = await gateOver(repo).gateRequest({
-        ...request,
-        body: { ...request.body, partial: true },
-      });
-
-      expect(decision).toMatchObject({ verdict: "refuse", basis: "outside" });
-      expect(
-        typeof decision === "object" ? decision.response.body : "",
-      ).toContain("cannot be shown whole");
       expect(repo.inserts).toBe(0);
     });
   });

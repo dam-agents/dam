@@ -15,6 +15,7 @@ import { canonicalEgressHost, PLATFORM_REFUSAL_HEADER } from "api-server-api";
 import type { SpendCheck } from "../../spend/index.js";
 import type { SpendLimitQuestions } from "./spend-limit-questions.js";
 import {
+  closeAbandoned,
   type HoldWaiters,
   type TurnReleases,
   waitForVerdict,
@@ -504,18 +505,21 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       const attendee = identity.agentId;
       const nonDefaultPort = port === (tls ? 443 : 80) ? undefined : port;
       const holdMs = deps.holdSeconds * 1000;
-      const usedOnce = await takeAllowOnce(deps, {
-        agentId: identity.agentId,
-        ownerSub: identity.ownerSub,
-        shape: {
-          type: "ext_authz",
-          host,
-          port: nonDefaultPort,
-          method,
-          path,
-          contentKey,
-        },
-      });
+      /* UNIT_BOUNDARY_DESCRIPTION: an answer to a request that waits with its content is for the request that was waiting when it was given. A request sent again never takes an earlier answer: it waits and is read again. */
+      const usedOnce =
+        contentKey === undefined
+          ? await takeAllowOnce(deps, {
+              agentId: identity.agentId,
+              ownerSub: identity.ownerSub,
+              shape: {
+                type: "ext_authz",
+                host,
+                port: nonDefaultPort,
+                method,
+                path,
+              },
+            })
+          : null;
       if (usedOnce) {
         if (await unheldAfterWait("allow")) return unheldConnection();
         securityLog("info", "egress.decision", {
@@ -683,6 +687,12 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         },
       });
       const { verdict, reason } = settledVerdict;
+      if (reason === "hold-abandoned" && contentKey !== undefined)
+        await closeAbandoned(deps, pendingId, {
+          agentId: identity.agentId,
+          ownerSub: identity.ownerSub,
+          route: routed.route,
+        });
       if (settledVerdict.reason === "hold-expired" && settledVerdict.flipped) {
         emit({
           type: EventType.ApprovalResolved,
@@ -804,18 +814,18 @@ function streamRefusal(host: string): DeniedResponse {
       "content-type": "text/plain",
       [PLATFORM_REFUSAL_HEADER]: "egress",
     },
-    body: `Blocked by the egress gateway, not the upstream: this agent is restricted, and ${host} is outside its organization. Its owner approves a request to such a host by reading all of it, and this request asks to change the connection's protocol (an upgrade, such as a WebSocket), so what would follow it cannot be shown. It was not sent.`,
+    body: `Blocked by the egress gateway, not the upstream: this agent is restricted, and ${host} is outside its organization. Its owner approves a request to such a host by reading all of it, and this request asks to change the connection's protocol (an upgrade, such as a WebSocket), so what would follow it cannot be shown. It was not sent. No setting or network rule changes this for a restricted agent.`,
   };
 }
 
 function notShownWholeRefusal(host: string): DeniedResponse {
   return {
-    status: 403,
+    status: 413,
     headers: {
       "content-type": "text/plain",
       [PLATFORM_REFUSAL_HEADER]: "egress",
     },
-    body: `Blocked by the egress gateway, not the upstream: this agent is restricted, and ${host} is outside its organization. Its owner approves such a request by reading all of it, and this request's body is 64 KiB or more, so it cannot be shown whole. It was not sent. Send less in one request.`,
+    body: `Blocked by the egress gateway, not the upstream: this agent is restricted, and ${host} is outside its organization. Its owner approves such a request by reading all of it, and this request's body is 64 KiB or more, so it cannot be shown whole. It was not sent. No setting or network rule changes this for a restricted agent: send less than 64 KiB in one request.`,
   };
 }
 
@@ -826,7 +836,7 @@ function outsideRefusal(host: string): DeniedResponse {
       "content-type": "text/plain",
       [PLATFORM_REFUSAL_HEADER]: "egress",
     },
-    body: `Blocked by the egress gateway, not the upstream: this agent is restricted, and ${host} is outside its organization. Its owner approves a request to such a host one at a time, by reading it, and this request could not be read. It was not sent.`,
+    body: `Blocked by the egress gateway, not the upstream: this agent is restricted, and ${host} is outside its organization. Its owner approves a request to such a host one at a time, by reading it, and this request could not be read. It was not sent. No setting or network rule changes this for a restricted agent.`,
   };
 }
 

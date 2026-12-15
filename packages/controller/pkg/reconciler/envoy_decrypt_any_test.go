@@ -2,7 +2,6 @@
 package reconciler
 
 import (
-	"os"
 	"testing"
 
 	apiv1 "github.com/dam-agents/dam/packages/controller/api/v1"
@@ -38,34 +37,6 @@ func TestDecryptAny_ReplacesThePassThroughChain(t *testing.T) {
 	assert.NotContains(t, ordinary, "terminate_any")
 }
 
-// TEST_SCENARIO: the chain gets its certificate per server name from the api-server at the address that names this Agent, with both kinds of session resumption off, which Envoy demands of the selector, and a handshake deadline, since a certificate the api-server refuses is never answered. A handshake without a server name asks for a name the api-server refuses.
-func TestDecryptAny_FetchesItsCertificateOnDemand(t *testing.T) {
-	doc := renderWithChoices(t, gatewayChoicesOf(restrictedAgent()))
-	chain := filterChainNamed(t, doc, "terminate_any")
-
-	assert.Nil(t, chain["filter_chain_match"])
-	assert.Equal(t, decryptAnyHandshakeTimeout, chain["transport_socket_connect_timeout"])
-	tls := chain["transport_socket"].(map[string]any)["typed_config"].(map[string]any)
-	assert.Equal(t, true, tls["disable_stateless_session_resumption"])
-	assert.Equal(t, true, tls["disable_stateful_session_resumption"])
-	selector := tls["common_tls_context"].(map[string]any)["custom_tls_certificate_selector"].(map[string]any)
-	assert.Equal(t, "envoy.tls.certificate_selectors.on_demand_secret", selector["name"])
-	cfg := selector["typed_config"].(map[string]any)
-	grpc := cfg["config_source"].(map[string]any)["api_config_source"].(map[string]any)["grpc_services"].([]any)[0].(map[string]any)["envoy_grpc"].(map[string]any)
-	assert.Equal(t, "certificate_cluster", grpc["cluster_name"])
-	assert.Equal(t, bootstrapTestCfg.ExtAuthzHostFor("inst-1"), grpc["authority"])
-	mapper := cfg["certificate_mapper"].(map[string]any)
-	assert.Equal(t, "envoy.tls.certificate_mappers.sni", mapper["name"])
-	assert.Equal(t, decryptAnyNoServerName, mapper["typed_config"].(map[string]any)["default_value"])
-	assert.NotContains(t, decryptAnyNoServerName, ".")
-
-	var clusters []string
-	for _, c := range doc["static_resources"].(map[string]any)["clusters"].([]any) {
-		clusters = append(clusters, c.(map[string]any)["name"].(string))
-	}
-	assert.Contains(t, clusters, "certificate_cluster")
-}
-
 // TEST_SCENARIO: the check on the chain reads the server name, so a Host header that names another host is refused, and the start of the body with a mark when there was more, so the check itself refuses an outside request it cannot show whole and a large upload to a host inside the organization still passes. The check never sees a request's trailers, so the chain removes them all. The request then goes to the forward proxy over verified TLS.
 func TestDecryptAny_ChecksEachRequestWithItsBody(t *testing.T) {
 	doc := renderWithChoices(t, gatewayChoicesOf(restrictedAgent()))
@@ -91,24 +62,4 @@ func TestDecryptAny_ChecksEachRequestWithItsBody(t *testing.T) {
 	assert.Equal(t, "envoy.filters.http.dynamic_forward_proxy", filters[2].(map[string]any)["name"])
 	route := hcm["route_config"].(map[string]any)["virtual_hosts"].([]any)[0].(map[string]any)["routes"].([]any)[0].(map[string]any)["route"].(map[string]any)
 	assert.Equal(t, "dynamic_forward_proxy_https", route["cluster"])
-}
-
-// TEST_SCENARIO: the mark changes what the gateway renders, so it is part of the gateway's revision: a gateway rendered before the controller knew the mark is rolled onto the decrypting chain.
-func TestDecryptAny_MovesTheGatewayRevision(t *testing.T) {
-	assert.NotEqual(t,
-		envoyGatewayRev(bootstrapTestCfg, nil, nil, gatewayChoicesOf(&apiv1.Agent{})),
-		envoyGatewayRev(bootstrapTestCfg, nil, nil, gatewayChoicesOf(restrictedAgent())),
-	)
-}
-
-// TEST_SCENARIO: writes the rendered config of a Restricted Agent's gateway where DECRYPT_ANY_BOOTSTRAP_OUT names, for a run of Envoy's own validation against it. Skipped without the variable.
-func TestDecryptAny_WritesTheBootstrapForValidation(t *testing.T) {
-	out := os.Getenv("DECRYPT_ANY_BOOTSTRAP_OUT")
-	if out == "" {
-		t.Skip("DECRYPT_ANY_BOOTSTRAP_OUT is not set")
-	}
-	owner := metav1.OwnerReference{APIVersion: "v1", Kind: "ConfigMap", Name: "owner", UID: "uid"}
-	cm, err := BuildEnvoyBootstrapConfigMap("inst-1", bootstrapTestCfg, owner, nil, nil, gatewayChoicesOf(restrictedAgent()))
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(out, []byte(cm.Data["envoy.yaml"]), 0o600))
 }

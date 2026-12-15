@@ -1,9 +1,8 @@
-// TEST_OVERVIEW: the title of a background card's row once every request in it was answered, and the note a press leaves in a card. An answered row no longer says "blocked", and the note is a line of normal size with a warning sign, so the owner sees that a press did nothing.
+// TEST_OVERVIEW: what the row of a background card says once every request in it has its answer. An answered row no longer says "blocked", and a request closed because the agent stopped waiting says so, never "Denied".
 import { describe, expect, it } from "vitest";
 import {
   type CardRow,
   hostRow,
-  ownerCard,
   type OwnerRequestView,
 } from "../../modules/channels/domain/owner-request-cards.js";
 
@@ -75,6 +74,24 @@ describe("a background card row after its answer", () => {
     expect(answered).toContain("Allowed once by you");
   });
 
+  // TEST_SCENARIO: a Restricted Agent's search approval closes when the agent stops waiting. Its row says that, never "Denied": nobody refused the search.
+  it("says a closed search was closed because the agent stopped waiting", () => {
+    const closed = JSON.stringify(
+      hostRow(
+        [
+          rowOf({
+            ...ANSWERED,
+            verdict: "deny_once",
+            decidedBy: "system:client-gone",
+          }),
+        ],
+        APP_URL,
+      ),
+    );
+    expect(closed).toContain("Closed: the agent stopped waiting");
+    expect(closed).not.toContain("Denied");
+  });
+
   // TEST_SCENARIO: a network request waits under "Blocked on <host>"; once answered, its row reads "Request to <host>".
   it("titles an answered network request by its host", () => {
     expect(JSON.stringify(hostRow([rowOf(NETWORK)], APP_URL))).toContain(
@@ -85,22 +102,5 @@ describe("a background card row after its answer", () => {
     );
     expect(answered).toContain("Request to api.example.com");
     expect(answered).not.toContain("Blocked on");
-  });
-
-  // TEST_SCENARIO: a press that changed nothing leaves its note in the card as a section with a warning sign, not as small context text.
-  it("draws a press's note as a line with a warning sign", () => {
-    const { blocks } = ownerCard({
-      kind: "background",
-      agentName: "vault",
-      threads: [],
-      rows: [rowOf({})],
-      appUrl: APP_URL,
-      note: "Already answered.",
-    });
-    const note = blocks.find((block) =>
-      JSON.stringify(block).includes("Already answered."),
-    );
-    expect(note?.type).toBe("section");
-    expect(JSON.stringify(note)).toContain("⚠️ Already answered.");
   });
 });

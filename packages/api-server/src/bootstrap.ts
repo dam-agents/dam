@@ -2590,6 +2590,7 @@ export async function bootstrap() {
     ruleMatcher: createEgressRuleMatchAdapter(db, restrictedEgress),
     promotionRulesOf: createPromotionRulesReader(db),
     opensNetwork,
+    isRestricted: restrictedEgress.isRestricted,
     sessionCategoryOf: async (agentId, sessionId) =>
       (await sessionDirectory.categorize([agentId], [sessionId])).get(
         sessionId,
@@ -3276,6 +3277,7 @@ export async function bootstrap() {
         ruleMatcher: createEgressRuleMatchAdapter(db, restrictedEgress),
         agentId,
         ownerSub: owner,
+        isRestricted: restrictedEgress.isRestricted,
       }),
     outsidePostRequestsFor: (owner: string, agentId: string) =>
       composeOutsidePostRequests({ db, agentId, ownerSub: owner }),

@@ -1,6 +1,6 @@
 # Restricted Agents
 
-Last verified: 2026-12-13
+Last verified: 2026-12-15
 
 A **Restricted Agent** is an Agent that carries the restricted mark.
 The mark stands for a constraint on where the Agent's data can go.
@@ -39,6 +39,7 @@ The calls that need it are:
 A call that opens for some inputs only, such as a new rule, needs it for those inputs.
 The permission for the network rules themselves stays with the owner.
 So the owner adds and removes a deny rule on a Restricted Agent, and answers one approval at a time.
+A rule the Agent proposes is refused, with that reason.
 The constraint is read after the roles, so a caller with no right on the Agent is told that, as before.
 A Restricted Agent is made with web search control on.
 
@@ -71,9 +72,11 @@ The approval carries the method, the address, every header the agent sent and th
 The owner answers allow once or deny, and nothing else is offered.
 The answer covers that request only: the approval is filed under a digest of all the request carries, so a request that differs in one byte waits on its own.
 The content is kept only while the approval waits, and it is never logged.
+When the client stops waiting, the approval closes; a request or search sent again never takes an earlier answer.
+The platform's own search tool is the exception: its call asks again, so its answer is kept.
 Such a request is placed on no Slack card, which shows no content: it waits in the web UI.
 
-A body of 64 KiB or more cannot be shown whole, so the check refuses the request at once and says so.
+A body of 64 KiB or more cannot be shown whole, so the check refuses the request at once, with status 413 and the reason.
 A request the gateway did not decrypt is refused the same way, and so is one sent without TLS, or with a header value that is not text.
 A request that asks to change the connection's protocol, such as a WebSocket, is refused too: what follows it is no request, and no approval would cover it.
 
@@ -87,7 +90,8 @@ A gateway asks the api-server for a serving certificate for one host name, on th
 
 - It signs only for a Restricted Agent's gateway.
 - It signs only for a plain DNS host name: no IP address, no wildcard, no name of the cluster's own.
-- It signs for at most 500 different names per Agent between two starts of the server.
+- It signs for at most 500 different names per Agent.
+  A gateway asks again for every name it holds, so the count clears only when the gateway restarts.
 
 A request it refuses gets no answer.
 A certificate is for that one name, for server authentication, with a key of its own, and lives two days.

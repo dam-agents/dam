@@ -45,17 +45,4 @@ describe("the card view of a held network request", () => {
     expect(view?.readOnWeb).toBe(true);
     expect(JSON.stringify(view)).not.toContain("s3cr3t");
   });
-
-  // TEST_SCENARIO: an ordinary held request carries no content and is not marked, so it reaches a card as before.
-  it("leaves an ordinary held request unmarked", async () => {
-    const view = await viewOf({
-      kind: "ext_authz",
-      host: "pastebin.com",
-      method: "GET",
-      path: "/",
-      viaAgentId: "agent-1",
-    });
-
-    expect(view?.readOnWeb).toBeUndefined();
-  });
 });

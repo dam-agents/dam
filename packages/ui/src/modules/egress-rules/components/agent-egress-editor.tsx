@@ -101,11 +101,16 @@ function InsideHostsNote({ hosts }: { hosts: readonly string[] }) {
           This install lists no hosts {RESTRICTED_AGENT_INSIDE}.
         </p>
       ) : (
-        <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-muted-foreground">
-          {hosts.map((host) => (
-            <li key={host}>{host}</li>
-          ))}
-        </ul>
+        <>
+          <p className="mt-3 text-xs font-medium text-foreground">
+            Hosts {RESTRICTED_AGENT_INSIDE}, always trusted
+          </p>
+          <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-muted-foreground">
+            {hosts.map((host) => (
+              <li key={host}>{host}</li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );

@@ -16,7 +16,7 @@ import {
 
 configureLogger({ level: "error", write: () => {} });
 
-function world(opts: { allowed?: boolean } = {}) {
+function world(opts: { allowed?: boolean; restricted?: boolean } = {}) {
   const repo = allowMethods(makeFakeApprovalsRepo().repo, [
     "insertPending",
     "getPending",
@@ -37,6 +37,7 @@ function world(opts: { allowed?: boolean } = {}) {
     },
     agentId: "agent-1",
     ownerSub: "owner-1",
+    ...(opts.restricted ? { isRestricted: async () => true } : {}),
   });
   const approvals = makeTestApprovalsService({
     repo,
@@ -112,6 +113,21 @@ describe("egress proposals", () => {
     expect(await world({ allowed: true }).proposals.propose(issues)).toEqual({
       status: "already-allowed",
     });
+  });
+
+  // TEST_SCENARIO: nobody can allow a rule for a Restricted Agent, so its proposal is refused with that reason, and asking again is refused again: nothing was filed to join. A host a Connection already gives it still answers "already allowed".
+  it("refuses a Restricted Agent's proposal and tells it why", async () => {
+    const w = world({ restricted: true });
+    await expect(w.proposals.propose(issues)).rejects.toThrow(
+      "this agent is restricted, so nobody can allow a network rule for it",
+    );
+    await expect(w.proposals.propose(issues)).rejects.toThrow("restricted");
+
+    expect(
+      await world({ restricted: true, allowed: true }).proposals.propose(
+        issues,
+      ),
+    ).toEqual({ status: "already-allowed" });
   });
 
   // TEST_SCENARIO: the owner reads the agent's path and reason in a terminal too, so a control character that could rewrite what the owner sees is refused.

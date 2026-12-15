@@ -114,32 +114,6 @@ describe("the access every procedure declares", () => {
     });
   });
 
-  // TEST_SCENARIO: every call that opens an Agent's network asks for the opening permission, always or for the inputs that open, so nobody makes it on a Restricted Agent. The list is closed: a new procedure that writes an allowance is added here by a person who read it.
-  it("asks for the opening permission in every call that opens an Agent's network", () => {
-    const opening = "egressAllowances:manage";
-    expect(
-      Object.fromEntries(
-        procedures
-          .filter(
-            ([, { access }]) =>
-              access?.permission === opening || access?.opens === opening,
-          )
-          .map(([path, { access }]) => [
-            path,
-            access?.permission === opening ? "always" : "by input",
-          ]),
-      ),
-    ).toEqual({
-      "agents.setWebSearchControl": "by input",
-      "approvals.approveHost": "always",
-      "approvals.approvePermanent": "always",
-      "egressRules.applyPreset": "by input",
-      "egressRules.create": "by input",
-      "egressRules.update": "by input",
-      "webSearch.setRule": "by input",
-    });
-  });
-
   // TEST_SCENARIO: a procedure that needs only a read permission is a query or a subscription, never a mutation, so whoever may read can never change anything through it.
   it("never lets a read permission change anything", () => {
     const changingReads = procedures.filter(

@@ -65,6 +65,41 @@ export interface HoldWaiters {
 
 const WAIT_LEASE_RENEW_MS = 30_000;
 
+export const CLIENT_GONE_DECIDER = "system:client-gone";
+
+// UNIT_BOUNDARY_DESCRIPTION: closes the approval of a held request whose client stopped waiting, when no other client waits for it. An answer to such a request is for the client that waited when it was given, so the owner is not offered an answer nobody would receive. A waiter count that cannot be read leaves the approval open.
+export async function closeAbandoned(
+  deps: {
+    repo: Pick<ApprovalsRepository, "resolvePending">;
+    waiters?: HoldWaiters;
+  },
+  id: string,
+  tracked: { agentId: string; ownerSub: string; route: OwnerRoute },
+): Promise<void> {
+  const waiting = (await deps.waiters?.count(id).catch(() => 1)) ?? 0;
+  if (waiting > 0) return;
+  const closed = await deps.repo
+    .resolvePending(id, "deny_once", CLIENT_GONE_DECIDER, {
+      markDelivered: true,
+    })
+    .catch((err: unknown) => {
+      getLogger().warn(
+        { pendingId: id, reason: formatError(err) },
+        "egress.hold_close_error",
+      );
+      return false;
+    });
+  if (closed)
+    emit({
+      type: EventType.ApprovalResolved,
+      approvalId: id,
+      agentId: tracked.agentId,
+      ownerSub: tracked.ownerSub,
+      resolution: "deny_once",
+      ownerRoute: tracked.route,
+    });
+}
+
 const RELEASE_REASON = "hold-released";
 
 function resolvedOutcome(

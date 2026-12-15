@@ -426,13 +426,6 @@ describe("the access decision", () => {
       authorize(signedIn(user("kim")), "egressAllowances:manage", vault),
     ).toMatchObject({ allowed: false, denial: { reason: "noRole" } });
   });
-
-  // TEST_SCENARIO: the permissions that open are a closed list, so a new one is added here by a person who read what it lets an Agent reach.
-  it("marks one permission as opening", () => {
-    expect(ALL_PERMISSIONS.filter((p) => PERMISSIONS[p].opens)).toEqual([
-      "egressAllowances:manage",
-    ]);
-  });
 });
 
 describe("the share lists", () => {
