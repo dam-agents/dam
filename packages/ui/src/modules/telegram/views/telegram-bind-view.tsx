@@ -4,6 +4,7 @@ import {
   readFlowIdFromSearch,
 } from "../../agents/components/bind/bind-flow.js";
 import { ChannelBindView } from "../../agents/components/bind/channel-bind-view.js";
+import { RESTRICTED_TELEGRAM } from "../../agents/lib/restricted-agent-copy.js";
 import { useBindTelegramChat } from "../api/mutations.js";
 import { useTelegramBindFlow } from "../api/queries.js";
 import { bindErrorCopy, callbackErrorCopy } from "../lib/bind-flow.js";
@@ -60,6 +61,7 @@ function pickerCopy(
     consent:
       "Everyone in the chat will be able to use the agent. Turns run under the agent's own connected accounts and API tokens, and your acceptance of the Terms of Use covers every turn.",
     action: "Add to chat",
+    restrictedUnavailable: RESTRICTED_TELEGRAM,
     audience: !flow
       ? { kind: "unknown-conversation" }
       : flow.direct

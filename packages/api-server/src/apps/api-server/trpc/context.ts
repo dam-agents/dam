@@ -396,6 +396,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       clearDmOptOut: createSlackDmBridgesRepository(db).clearOptOut,
       api,
       resolveSlackWorkspace: boot.resolveSlackWorkspace,
+      isRestricted: restrictedEgress.isRestricted,
       slackChannelMembership: (keycloakSub, slackChannelId, teamId) =>
         channelManager.slackChannelMembership(
           keycloakSub,

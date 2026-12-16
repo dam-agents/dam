@@ -99,7 +99,12 @@ export function AgentConfiguration({
     <SandboxHomeHeader
       agent={agent}
       title={sectionEntry?.title ?? ""}
-      description={sectionEntry?.description}
+      description={
+        /* UNIT_BOUNDARY_DESCRIPTION: nobody but its owner talks to a Restricted Agent, and only in their own DM, so its Channels section says that instead. */
+        section === "channels" && agent.restricted
+          ? "Only you talk to this agent, in your own Slack DM with the app."
+          : sectionEntry?.description
+      }
       actions={actions}
     />
   );

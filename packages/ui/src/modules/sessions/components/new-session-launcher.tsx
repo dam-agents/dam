@@ -45,11 +45,15 @@ export function NewSessionOptions({ agent }: { agent: AgentView }) {
           <LauncherTile
             icon={<SlackColorIcon aria-hidden width={18} height={18} />}
             title="Slack"
-            description="Mention the agent in a connected channel"
+            description={
+              agent.restricted
+                ? "Talk to it in your own Slack DM"
+                : "Mention the agent in a connected channel"
+            }
             onClick={() => setMessenger("slack")}
           />
         )}
-        {channels && available.telegram && (
+        {channels && available.telegram && !agent.restricted && (
           <LauncherTile
             icon={<TelegramColorIcon aria-hidden width={18} height={18} />}
             title="Telegram"
@@ -68,6 +72,7 @@ export function NewSessionOptions({ agent }: { agent: AgentView }) {
       {messenger && (
         <MessengerBindDialog
           messenger={messenger}
+          restricted={agent.restricted}
           onClose={() => setMessenger(null)}
         />
       )}

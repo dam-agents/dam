@@ -1,5 +1,9 @@
 import { Command } from "commander";
-import { ChannelType, sharedChannels } from "api-server-api";
+import {
+  ChannelType,
+  isSlackDirectMessageId,
+  sharedChannels,
+} from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import { resolveAgentOrExit } from "../../agent/commands/errors.js";
 import { errorMessage } from "../../shared/error-message.js";
@@ -94,6 +98,15 @@ export function buildSlackConnectCommand(
           ref,
           host,
         );
+
+        /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent is connected only to its owner's own DM with the app, so a channel is refused before any call, with where to talk to it and how it still posts. A DM is left to the server, which knows whose it is. */
+        if (agent.restricted === true && !isSlackDirectMessageId(channelId)) {
+          process.stderr.write(
+            `error: ${agent.name} is a restricted agent: it talks only with you, in your own Slack DM with the app, so it is connected to no channel. ` +
+              "Talk to it by running the bind command in that DM. To have it post in a channel the app is in, ask it there: you approve each post\n",
+          );
+          process.exit(EXIT_INVALID_INPUT);
+        }
 
         const existing = agent.channels.find(
           (c) => c.type === ChannelType.Slack && c.slackChannelId === channelId,

@@ -523,15 +523,19 @@ export function createMcpSession(
         return errorResult(result.error);
       if (resolved || card)
         return errorResult(
-          `${outside.label ?? outside.conversationId} is not a conversation ` +
-            "you are connected to. Your owner can approve one post there, " +
+          `${outside.label ?? outside.conversationId} ` +
+            (outside.restricted
+              ? "is not your owner's DM, and you are a restricted agent. "
+              : "is not a conversation you are connected to. ") +
+            "Your owner can approve one post there, " +
             "but only a post of plain text: send it again without the " +
             "attachment and without blocks, or say that you could not post it",
         );
+      const { restricted: _restricted, ...request } = outside;
       return errorResult(
         outsidePostAnswer(
           outside,
-          await deps.outsidePostRequests.request({ ...outside, text }),
+          await deps.outsidePostRequests.request({ ...request, text }),
         ),
       );
     }

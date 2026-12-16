@@ -43,6 +43,7 @@ function harness(
   } as unknown as AgentsService;
 
   const worker = createSlackWorker({
+    isRestricted: async () => false,
     makeAcpClient: () => acp,
     createGateway: () => gw,
     agents: () => agents,

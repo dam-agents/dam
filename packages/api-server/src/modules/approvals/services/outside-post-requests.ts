@@ -38,7 +38,7 @@ function sameWords(a: string, b: string): boolean {
   return fold(a) === fold(b);
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: files an Agent's wish to post once into a Slack conversation it is not connected to, as an approval for its owner. Nothing is posted here: the approval keeps the exact text, and the platform posts it only when the owner answers approve once within `windowSeconds`. No call is held for it, because a call to the platform's own tools cannot wait that long and the run that asked may have ended. The same post asked again joins the approval that waits. An Agent holds at most `OUTSIDE_POST_REQUESTS_PENDING_MAX` such approvals, so an unattended run cannot fill its owner's list.
+// UNIT_BOUNDARY_DESCRIPTION: files an Agent's wish to post once into a Slack conversation it is not connected to, as an approval for its owner. Nothing is posted here: the approval keeps the exact text, and the platform posts it only when the owner answers approve once within `windowSeconds`. No call is held for it, because a call to the platform's own tools cannot wait that long and the run that asked may have ended. The approval takes the `background` route, so its owner also gets it as a card in their Slack DM when they have owner request cards on, like any request no turn waits for. The same post asked again joins the approval that waits. An Agent holds at most `OUTSIDE_POST_REQUESTS_PENDING_MAX` such approvals, so an unattended run cannot fill its owner's list.
 export function createOutsidePostRequests(deps: {
   repo: Pick<
     ApprovalsRepository,
@@ -109,6 +109,7 @@ export function createOutsidePostRequests(deps: {
           key,
         },
         expiresAt,
+        ownerRoute: "background",
       });
       securityLog("info", "approval.outside_post_requested", {
         category: "approval",
@@ -124,6 +125,7 @@ export function createOutsidePostRequests(deps: {
         approvalId,
         agentId: deps.agentId,
         ownerSub: deps.ownerSub,
+        ownerRoute: "background",
       });
       return { kind: "filed", approvalId, joined: false, expiresAt };
     },

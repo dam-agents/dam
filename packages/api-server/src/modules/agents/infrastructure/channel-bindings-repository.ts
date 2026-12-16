@@ -1,5 +1,13 @@
 import type { Db, DbTx } from "db";
-import { channels, eq, and, sql } from "db";
+import {
+  channels,
+  eq,
+  and,
+  inArray,
+  slackDmBridges,
+  sql,
+  telegramConversations,
+} from "db";
 import {
   ChannelType,
   type ChannelConfig,
@@ -217,6 +225,60 @@ export function claimUnscopedSlackBindings(db: Db) {
         .returning({ agentId: channels.agentId });
       return claimed.length;
     });
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: holds the bindings of Restricted Agents to the
+ * rule their binds keep (#7610): a Slack binding stays only for a DM people
+ * talk to it in, which only its owner's own DM can be since the bind checks,
+ * or the DM its owner's own DM Bridge settled; every channel, group DM and
+ * post-only binding is released, and so is every Telegram chat. It deletes
+ * only what breaks the rule, so it may run at every start. */
+export function confineRestrictedAgentBindings(db: Db) {
+  return async (
+    agentIds: readonly string[],
+  ): Promise<{ slack: number; telegram: number }> => {
+    if (agentIds.length === 0) return { slack: 0, telegram: 0 };
+    const ids = [...agentIds];
+    return db.transaction(async (tx) => {
+      const slack = await tx
+        .delete(channels)
+        .where(
+          and(
+            eq(channels.type, ChannelType.Slack),
+            inArray(channels.agentId, ids),
+            sql`NOT (
+              ${channels.config}->>'slackChannelId' LIKE 'D%'
+              AND ${channels.config}->>'postOnly' IS DISTINCT FROM 'true'
+            )`,
+            sql`NOT EXISTS (
+              SELECT 1 FROM ${slackDmBridges}
+              WHERE ${slackDmBridges.agentId} = ${channels.agentId}
+                AND ${slackDmBridges.ownerSub} = ${channels.owner}
+                AND ${slackDmBridges.state} = 'active'
+                AND ${slackDmBridges.dmChannelId} = ${channels.config}->>'slackChannelId'
+            )`,
+          ),
+        )
+        .returning({ agentId: channels.agentId });
+      const chats = await tx
+        .delete(telegramConversations)
+        .where(inArray(telegramConversations.agentId, ids))
+        .returning({ agentId: telegramConversations.agentId });
+      const telegramRows = await tx
+        .delete(channels)
+        .where(
+          and(
+            eq(channels.type, ChannelType.Telegram),
+            inArray(channels.agentId, ids),
+          ),
+        )
+        .returning({ agentId: channels.agentId });
+      return {
+        slack: slack.length,
+        telegram: chats.length + telegramRows.length,
+      };
+    });
+  };
 }
 
 export function setSlackChannelAmbient(db: Db) {

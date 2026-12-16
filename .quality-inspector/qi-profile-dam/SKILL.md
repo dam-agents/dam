@@ -83,6 +83,8 @@ Builds published before these accounts were added have only `qa-owner`; there an
   Either path opens *Create a restricted agent?* first; *Create restricted agent* makes the agent, and it then shows a *Restricted* badge beside its name in the chat and in its settings, and a lock in the left nav, for everyone who can open it and whatever their own switch says.
   No setting turns the mark on or off after the create.
   Its Network settings list the hosts inside the organization under *Hosts inside your organization, always trusted*, offer no preset and only *Deny* rules, and its web search control reads *Always on for a restricted agent.*
+  Its **Channels** settings show a *Slack DM* card with no *Add Slack channel*, under a box *<name> talks only with you*; the *Whispers* switch is off and disabled, and the Telegram card offers nothing.
+  On a bind page outside a DM, restricted agents sit greyed out under *Restricted agents*.
   A request to an inside host passes without asking; one to any other host waits as a network approval that shows the request's headers and body, with *Allow once* and, in the card's menu, *Deny* only.
   Such an approval is on Home and, with *Network approvals in the chat* on, above the message box, never on a Slack card; a body of 64 KiB or more is refused at once with status 413 and nothing waits.
   The inside hosts are an install setting (`apiServer.insideHosts`), empty by default, so on an install that sets none every host is outside.

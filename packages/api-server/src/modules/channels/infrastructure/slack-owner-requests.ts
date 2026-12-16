@@ -1221,8 +1221,10 @@ export function createSlackOwnerRequests(deps: {
       if (!view || view.status !== "pending" || !view.route)
         return { placed: 0 };
       if (view.readOnWeb) return { placed: 0 };
+      /* UNIT_BOUNDARY_DESCRIPTION: a background MCP call and a post the agent asked to make each get a card of their own, which shows all the owner answers. */
       const route: OwnerCardKind =
-        view.route === "background" && view.kind === "mcp_tool_call"
+        view.route === "background" &&
+        (view.kind === "mcp_tool_call" || view.kind === "slack_post")
           ? "call"
           : view.route;
       if ((await deps.reachOf(view.agentId).catch(() => "unlinked")) !== "ok")

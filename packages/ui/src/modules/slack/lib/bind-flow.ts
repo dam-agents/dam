@@ -61,6 +61,12 @@ export function bindErrorCopy(
         hint: "The link is still good — try again in a moment.",
         terminal: false,
       };
+    case "FORBIDDEN":
+      return {
+        title: "A restricted agent can't be connected here",
+        hint: "It talks only with you, in your own Slack DM with the app. Pick another agent here, or ask it in that DM to post here: you approve each post.",
+        terminal: false,
+      };
     default:
       return {
         title: "Something went wrong",

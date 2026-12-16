@@ -28,6 +28,7 @@ export const SUMMARY_MAX = 200;
 export const ARGUMENTS_MAX = 2500;
 export const CALL_MESSAGE_MAX = 1200;
 export const CALL_ARGUMENTS_MAX = 800;
+export const POST_TEXT_MAX = 2900;
 export const QUERY_MAX = 200;
 export const HOST_ROW_PATHS = 5;
 export const PATH_LINE_MAX = 500;
@@ -167,6 +168,12 @@ export interface OwnerRequestView {
   readOnWeb?: true;
   /* UNIT_BOUNDARY_DESCRIPTION: set when the request's owner does not hold the permission that opens the Agent's network, as on a Restricted Agent. A card then offers no button that would remember an allowance. */
   noRememberedAllow?: true;
+  /* UNIT_BOUNDARY_DESCRIPTION: what a post the agent asked to make in a Slack conversation carries: the conversation, its name when Slack gave one, and the message as it would be posted, which the approval keeps only while it waits. */
+  post?: {
+    conversationId: string;
+    targetLabel: string | null;
+    text: string | null;
+  };
   search: {
     query: string | null;
     followUps: number;
@@ -330,6 +337,7 @@ export function outcomeLine(
     return "The turn was stopped";
   if (view.status === "expired" && view.prompt?.ended === "released")
     return "The person who asked went on without it";
+  if (view.kind === "slack_post") return postOutcomeLine(row);
   if (view.status === "expired")
     return view.kind === "mcp_tool_call" || view.kind === "acp_native"
       ? "Expired: the call was refused"
@@ -351,6 +359,20 @@ export function outcomeLine(
   const who =
     view.decidedBy === view.ownerSub ? "you" : (row.deciderName ?? "an editor");
   return `${answer} in the app by ${who}`;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the outcome line of a settled post, in the words of its buttons: posted or not posted, and who answered, as for any other request; an expired post was not posted.
+function postOutcomeLine(
+  row: Pick<CardRow, "view"> & Partial<Omit<CardRow, "view">>,
+): string {
+  const { view } = row;
+  if (view.status === "expired") return "Expired: the message was not posted";
+  const answer = view.verdict === "allow_once" ? "Posted" : "Not posted";
+  if (row.answeredHere) return `${answer}: answered by you`;
+  if (view.decidedBy?.startsWith("system:")) return `${answer} automatically`;
+  const who =
+    view.decidedBy === view.ownerSub ? "you" : (row.deciderName ?? "an editor");
+  return `${answer}: answered in the app by ${who}`;
 }
 
 export function rowWaits(view: OwnerRequestView): boolean {
@@ -445,6 +467,7 @@ function requestLine(view: OwnerRequestView): string {
     );
   }
   if (view.kind === "web_search") return "Web search";
+  if (view.post) return postTitle(view);
   return callTitle(view);
 }
 
@@ -919,6 +942,71 @@ export function callRow(
   ];
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: where a post goes, as the card names it: the conversation's name when Slack gave one, else Slack's own link to the conversation, which shows its name to the owner.
+function postTarget(post: NonNullable<OwnerRequestView["post"]>): string {
+  return post.targetLabel
+    ? escapeMrkdwn(visible(cut(post.targetLabel, 200)))
+    : `<#${post.conversationId.replace(/[^A-Z0-9]/gi, "")}>`;
+}
+
+function postTitle(view: OwnerRequestView): string {
+  return visible(
+    cut(
+      `${view.agentName} wants to post in ${view.post?.targetLabel ?? "a Slack conversation"}`,
+      300,
+    ),
+  );
+}
+
+const POST_TOO_LONG =
+  "The message is too long to show here in full. Read it in the app to post it.";
+
+// UNIT_BOUNDARY_DESCRIPTION: the row of a post the agent asked to make in a Slack conversation, which nothing posts until its owner says so: who wants to post where, the message exactly as it would be posted as a code block, so no mention, link or markup in it acts on the card, the conversation, the expiry, and "Post it" and "Don't post". A message that does not fit the card in full offers no "Post it" there, so the owner never posts what they could not read; "Open in app" shows all of it.
+export function postRow(row: CardRow, appUrl: string): SlackBlock[] {
+  const { view } = row;
+  const post = view.post;
+  if (!post || post.text === null) return fallbackRow(row, appUrl);
+  const body = codeBlock(post.text, POST_TEXT_MAX);
+  return [
+    { type: "section", text: plainText(postTitle(view)) },
+    { type: "section", text: { type: "mrkdwn", text: body.text } },
+    {
+      type: "context",
+      elements: [
+        { type: "mrkdwn", text: `To: ${postTarget(post)}` },
+        {
+          type: "mrkdwn",
+          text: body.cut
+            ? POST_TOO_LONG
+            : `Answer by ${slackDate(view.expiresAt)}`,
+        },
+      ],
+    },
+    {
+      type: "actions",
+      elements: [
+        ...(body.cut
+          ? []
+          : [
+              button({
+                label: "Post it",
+                actionId: OWNER_REQUEST_APPROVE_ONCE_ACTION,
+                requests: [view.id],
+                style: "primary",
+              }),
+            ]),
+        button({
+          label: "Don't post",
+          actionId: OWNER_REQUEST_DENY_ONCE_ACTION,
+          requests: [view.id],
+          style: "danger",
+        }),
+        openInAppButton(appUrl),
+      ],
+    },
+  ];
+}
+
 const PROMPT_BUTTONS: Record<
   PromptOption,
   { label: string; actionId: string; style?: "primary" | "danger" }
@@ -1023,9 +1111,10 @@ export function rowBlocks(
   if (isRuleKind(row.view)) return networkRow(row, appUrl, threads);
   if (row.view.status !== "pending") return settledRow(row);
   if (row.view.prompt) return promptRow(row, appUrl, argumentsMax, threads);
-  return row.view.kind === "mcp_tool_call"
-    ? callRow(row, appUrl, argumentsMax, threads)
-    : fallbackRow(row, appUrl);
+  return match(row.view.kind)
+    .with("mcp_tool_call", () => callRow(row, appUrl, argumentsMax, threads))
+    .with("slack_post", () => postRow(row, appUrl))
+    .otherwise(() => fallbackRow(row, appUrl));
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: where a turn card's requests were asked: the threads grouped by the person who started them, one phrase per person, such as "a thread started by @A" or "2 threads started by @B (1, 2)", where "a thread" and each number link to its thread. A link is the thread's Slack permalink, which names the workspace; without one it opens the thread's channel in the thread's workspace.
@@ -1222,7 +1311,7 @@ function noteBlock(note: string): SlackBlock {
   return { type: "section", text: plainText(`⚠️ ${cut(note, 2900)}`) };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a card in the owner's DM, as text and blocks: the turn card holds the requests of the agent's addressed Slack turns, one row per request, names its threads by the people who started them, and says that the agent waits in Slack, with the count of rows a person in a thread still waits for, while there is one, else that it asked in Slack; the background card holds the agent's other requests, with one row per host and source for network requests and one per source for web searches. Rows that still wait come first, then rule rows, then settled rows, at most ten, then a count with "Open in app". The note of the click that drew the card goes under the header, or last on a call card. Agent-written text never appears as Slack markup, and a call card's notification text names only the agent and the Connection.
+// UNIT_BOUNDARY_DESCRIPTION: a card in the owner's DM, as text and blocks: the turn card holds the requests of the agent's addressed Slack turns, one row per request, names its threads by the people who started them, and says that the agent waits in Slack, with the count of rows a person in a thread still waits for, while there is one, else that it asked in Slack; the background card holds the agent's other requests, with one row per host and source for network requests and one per source for web searches. Rows that still wait come first, then rule rows, then settled rows, at most ten, then a count with "Open in app". The note of the click that drew the card goes under the header, or last on a call card. Agent-written text never appears as Slack markup, a call card's notification text names only the agent and the Connection, and a post card's only the agent.
 export function ownerCard(input: {
   kind: OwnerCardKind;
   agentName: string;
@@ -1238,7 +1327,9 @@ export function ownerCard(input: {
     const [row] = input.rows;
     const text = row?.view.call
       ? `${escapeMrkdwn(input.agentName)} wants to call a tool on ${escapeMrkdwn(row.view.call.connectionName)}`
-      : `${escapeMrkdwn(input.agentName)} wants a call`;
+      : row?.view.kind === "slack_post"
+        ? `${escapeMrkdwn(input.agentName)} wants to post in Slack`
+        : `${escapeMrkdwn(input.agentName)} wants a call`;
     return {
       text,
       blocks: [...(row ? rowBlocks(row, input.appUrl) : []), ...note],

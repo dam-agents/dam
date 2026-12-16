@@ -85,6 +85,10 @@ export const sendResultSchema = z.union([
         conversationId: z.string(),
         teamId: z.string(),
         label: z.string().optional(),
+        /* UNIT_BOUNDARY_DESCRIPTION: the Agent is a Restricted Agent, whose
+         *  every post outside its owner's DM waits for the owner, whether or
+         *  not it is connected to the conversation. */
+        restricted: z.literal(true).optional(),
       })
       .optional(),
   }),

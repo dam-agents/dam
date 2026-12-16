@@ -88,6 +88,16 @@ function slackConnectRefusal(
       "ChannelAlreadyBound",
       () => `the Slack channel ${slackChannelId} could not be connected`,
     )
+    .with(
+      "RestrictedAgentReach",
+      () =>
+        `a restricted agent is connected to no Slack channel, such as ${slackChannelId}: it talks only in its owner's own DM`,
+    )
+    .with(
+      "RestrictedAgentForeignDirectMessage",
+      () =>
+        `a restricted agent talks only in its owner's own DM, and ${slackChannelId} could not be confirmed as that`,
+    )
     .exhaustive();
 }
 

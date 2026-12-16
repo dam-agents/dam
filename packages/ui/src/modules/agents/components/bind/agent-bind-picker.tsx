@@ -28,6 +28,10 @@ export interface BindPickerCopy {
   audience: SharedChannel | null;
   pickedAction?: (agentName: string) => string;
   modes?: (agentName: string | null) => BindModeCopy;
+  /* UNIT_BOUNDARY_DESCRIPTION: why no Restricted Agent can be connected here, so the page shows them apart, greyed out, with this reason, before anything is picked. Absent, one connects as any agent does, as in its owner's own DM. */
+  restrictedUnavailable?: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: why an agent already connected here cannot be picked again, said on its card; null for an agent that is not here. */
+  alreadyHere?: (agent: AgentView) => string | null;
 }
 
 interface Props {
@@ -52,13 +56,26 @@ export function AgentBindPicker({
   const [postOnlyPicked, setPostOnly] = useState(false);
   const scheduleCounts = useActiveScheduleCounts();
 
+  const restrictedReason = copy.restrictedUnavailable;
   const sections = useMemo(
-    () => pickerSections(displayedAgents, query),
-    [displayedAgents, query],
+    () =>
+      pickerSections(
+        displayedAgents,
+        query,
+        restrictedReason
+          ? {
+              label: "Restricted agents",
+              reason: restrictedReason,
+              holds: (agent) => agent.restricted,
+            }
+          : undefined,
+      ),
+    [displayedAgents, query, restrictedReason],
   );
   const selected = displayedAgents.find((a) => a.id === pickedId) ?? null;
   const bindConfirm = useBindSharingConfirm(selected);
   const whisper = copy.messenger === "slack" && selected?.whisper === true;
+  const unavailable = (agent: AgentView) => copy.alreadyHere?.(agent) ?? null;
   const postOnly = copy.modes !== undefined && postOnlyPicked;
   const sharing = postOnly ? null : bindConfirm.body(copy.audience, whisper);
   const action =
@@ -167,6 +184,7 @@ export function AgentBindPicker({
           sections={sections}
           selectedId={selected?.id ?? null}
           scheduleCounts={scheduleCounts}
+          unavailable={unavailable}
           onSelect={(agent) => setPickedId(agent.id)}
         />
       )}

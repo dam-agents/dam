@@ -20,7 +20,8 @@ let cached: Brand = FALLBACK;
 
 export async function loadBrand(): Promise<Brand> {
   try {
-    const res = await fetch("/api/brand", { credentials: "omit" });
+    /* UNIT_BOUNDARY_DESCRIPTION: with fetch's own default, which sends the site's cookies, so a front door that admits only signed-in people, such as an App's, lets the request through; the brand itself is public, so the cookie changes nothing else. */
+    const res = await fetch("/api/brand");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const parsed = brandSchema.safeParse(await res.json());
     if (!parsed.success) {

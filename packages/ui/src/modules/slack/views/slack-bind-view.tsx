@@ -8,6 +8,7 @@ import {
 } from "../../agents/components/bind/bind-flow.js";
 import { BindPage } from "../../agents/components/bind/bind-page.js";
 import { ChannelBindView } from "../../agents/components/bind/channel-bind-view.js";
+import { RESTRICTED_SLACK_ELSEWHERE } from "../../agents/lib/restricted-agent-copy.js";
 import { isSlackDirectMessageId } from "../../sandboxes/lib/shared-channels.js";
 import { useBindSlackChannel } from "../api/mutations.js";
 import { useSlackBindFlow } from "../api/queries.js";
@@ -72,7 +73,14 @@ const CHAT_CONSENT =
   "Turns run under the agent's own connected accounts and API tokens, and your acceptance of the Terms of Use covers every turn.";
 
 function pickerCopy(
-  flow: { slackChannelId: string; name?: string } | null | undefined,
+  flow:
+    | {
+        slackChannelId: string;
+        name?: string;
+        boundAgentIds?: string[];
+      }
+    | null
+    | undefined,
 ): BindPickerCopy {
   const channelName = flow?.name;
   const channel = channelName ? `#${channelName}` : "this channel";
@@ -104,6 +112,14 @@ function pickerCopy(
           }),
         }
       : {}),
+    /* UNIT_BOUNDARY_DESCRIPTION: a DM with the app is its binder's own, and only the owner binds, so a Restricted Agent connects there as any agent; it is connected to no other conversation. */
+    ...(!flow || !isSlackDirectMessageId(flow.slackChannelId)
+      ? { restrictedUnavailable: RESTRICTED_SLACK_ELSEWHERE }
+      : {}),
+    alreadyHere: (agent) =>
+      flow?.boundAgentIds?.includes(agent.id)
+        ? `Already in ${isSlackDirectMessageId(flow.slackChannelId) ? "this DM" : channel}. Change how it works here in its settings, under Channels.`
+        : null,
     audience: !flow
       ? { kind: "unknown-conversation" }
       : isSlackDirectMessageId(flow.slackChannelId)

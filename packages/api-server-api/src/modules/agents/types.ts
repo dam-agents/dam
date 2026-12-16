@@ -333,7 +333,13 @@ export type ConnectSlackError =
   | { type: "NoSlackWorkspace" }
   | { type: "SlackAccountUnlinked" }
   | { type: "NotChannelMember" }
-  | { type: "MembershipUnchecked" };
+  | { type: "MembershipUnchecked" }
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent is connected only to its
+   * owner's own DM with the app: no channel or group DM, not even post-only. */
+  | { type: "RestrictedAgentReach" }
+  /* UNIT_BOUNDARY_DESCRIPTION: a DM that could not be shown to be the owner's
+   * own takes no Restricted Agent. */
+  | { type: "RestrictedAgentForeignDirectMessage" };
 
 export type ConnectSlackResult =
   { ok: true; value: Agent } | { ok: false; error: ConnectSlackError };
@@ -344,7 +350,9 @@ export type BindSlackChannelError =
   | { type: "ChannelAlreadyBound" }
   | { type: "WorkspaceUnresolved" }
   | { type: "WorkspaceUnreachable" }
-  | { type: "NoSlackWorkspace" };
+  | { type: "NoSlackWorkspace" }
+  | { type: "RestrictedAgentReach" }
+  | { type: "RestrictedAgentForeignDirectMessage" };
 
 export type BindSlackChannelResult =
   | { ok: true; value: { slackChannelId: string; channelTitle: string | null } }
@@ -353,7 +361,10 @@ export type BindSlackChannelResult =
 export type BindTelegramChatError =
   | { type: "FlowInvalid" }
   | { type: "AgentNotFound" }
-  | { type: "ChatAlreadyBound" };
+  | { type: "ChatAlreadyBound" }
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent is bound to no Telegram
+   * chat. */
+  | { type: "RestrictedAgentReach" };
 
 export type BindTelegramChatResult =
   | { ok: true; value: { chatTitle: string | null } }
@@ -526,6 +537,9 @@ export interface AgentsService {
     /* UNIT_BOUNDARY_DESCRIPTION: the signed-in account is, by the DM Bridge's
      * mailbox proof, the Slack person the link was issued for. */
     sameAccount?: boolean;
+    /* UNIT_BOUNDARY_DESCRIPTION: the person's own agents already connected
+     * to the conversation, post-only ones included. */
+    boundAgentIds?: string[];
   } | null>;
   peekTelegramBindFlow: (
     flowId: string,

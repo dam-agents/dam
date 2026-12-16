@@ -180,6 +180,9 @@ export function executeTelegramBind(deps: {
   owner: string | undefined;
   getAgent: (agentId: string) => Promise<{ id: string; name: string } | null>;
   binding: TelegramBindingPort;
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent is bound to no Telegram chat:
+   * nothing there carries its owner's approval of what it posts. */
+  isRestricted: (agentId: string) => Promise<boolean>;
 }) {
   return async (
     agentId: string,
@@ -202,6 +205,8 @@ export function executeTelegramBind(deps: {
 
     const agent = await deps.getAgent(agentId);
     if (!agent) return err({ type: "AgentNotFound" as const });
+    if (await deps.isRestricted(agentId).catch(() => true))
+      return err({ type: "RestrictedAgentReach" as const });
 
     const chat = telegramChatOf(flow.conversationId);
     const existing = await deps.binding.findAgentByConversation(chat);
@@ -582,6 +587,7 @@ export function executeSlackBind(deps: {
     teamId: string,
     postOnly: boolean,
     dm?: { slackUserId: string; mintedAt: number },
+    ownerDirectMessage?: boolean,
   ) => Promise<SlackConnectResult>;
   binding: SlackBindingPort;
 }) {
@@ -625,6 +631,14 @@ export function executeSlackBind(deps: {
       flow.onboard === true && isSlackDirectMessageId(flow.slackChannelId)
         ? { slackUserId: flow.slackUserId, mintedAt: flow.createdAt }
         : undefined,
+      /* UNIT_BOUNDARY_DESCRIPTION: a link minted in a DM by one of the owner's
+       * own linked Slack accounts, and opened by the owner, proves the DM is
+       * the owner's own: a slash command in a DM with the app comes only from
+       * the person in it. */
+      isSlackDirectMessageId(flow.slackChannelId) &&
+        (await deps.binding
+          .ownsSlackAccount(deps.owner, flow.teamId, flow.slackUserId)
+          .catch(() => false)),
     );
     if (!connected.ok) {
       switch (connected.error.type) {
@@ -638,6 +652,10 @@ export function executeSlackBind(deps: {
           return err({ type: "AgentNotFound" as const });
         case "ChannelAlreadyBound":
           return err({ type: "ChannelAlreadyBound" as const });
+        case "RestrictedAgentReach":
+          return err({ type: "RestrictedAgentReach" as const });
+        case "RestrictedAgentForeignDirectMessage":
+          return err({ type: "RestrictedAgentForeignDirectMessage" as const });
         default:
           return connected.error satisfies never;
       }
@@ -940,6 +958,10 @@ export function createAgentsService(deps: {
     slackChannelId: string,
     teamId: string,
   ) => Promise<SlackChannelMembership>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the Agent is a Restricted Agent, by its
+   * own mark or its parent's. Such an Agent is bound only to its owner's own
+   * Slack DM, never on Telegram, and it takes no whispers. */
+  isRestricted: (agentId: string) => Promise<boolean>;
   findSlackBindings: (slackChannelId: string) => Promise<
     {
       agentId: string;
@@ -1331,6 +1353,22 @@ export function createAgentsService(deps: {
     }
   };
 
+  /* UNIT_BOUNDARY_DESCRIPTION: what kind of Slack conversation an id names, as Slack says now: a channel, a DM, a group DM, or gone; null when Slack could not be asked in time. */
+  const slackConversationLabel = async (
+    slackChannelId: string,
+    teamId: string | undefined,
+  ): Promise<SlackConversationLabel | null> => {
+    const channel: ChannelConfig = {
+      type: ChannelType.Slack,
+      slackChannelId,
+      ...(teamId ? { teamId } : {}),
+    };
+    const labels = await slackConversationLabels([[channel]]);
+    return (
+      labels.get(slackConversationKey(slackConversationRef(channel))) ?? null
+    );
+  };
+
   const unresolvedWorkspace = (workspace: {
     kind: "unknown" | "unreachable" | "none";
   }) =>
@@ -1371,6 +1409,48 @@ export function createAgentsService(deps: {
       .exhaustive();
   };
 
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the Agent is a Restricted Agent, by its
+   * own mark or its parent's. A mark that cannot be read counts as restricted,
+   * so a lookup failure never opens a conversation to it. */
+  const restrictedAgent = async (agent: {
+    id: string;
+    restricted?: boolean | undefined;
+  }): Promise<boolean> =>
+    agent.restricted === true ||
+    (await deps.isRestricted(agent.id).catch(() => true));
+
+  /* UNIT_BOUNDARY_DESCRIPTION: whether a Slack conversation is a 1:1 DM between
+   * the bot and one of the owner's own linked Slack accounts: the one place a
+   * Restricted Agent is bound so that someone talks to it. Anything that
+   * cannot be checked is not that DM. */
+  const ownersOwnDirectMessage = async (
+    owner: string | undefined,
+    slackChannelId: string,
+    teamId: string | undefined,
+  ): Promise<boolean> => {
+    if (
+      !owner ||
+      teamId === undefined ||
+      !isSlackDirectMessageId(slackChannelId) ||
+      !deps.slackChannelMembership
+    )
+      return false;
+    try {
+      const membership = await deps.slackChannelMembership(
+        owner,
+        slackChannelId,
+        teamId,
+      );
+      return membership.kind === "member";
+    } catch (e) {
+      getLogger().warn(
+        { err: e, slackChannelId },
+        "agents: could not ask Slack whose DM this is; a restricted agent is not bound there",
+      );
+      return false;
+    }
+  };
+
   const connectSlackImpl = async (
     id: string,
     slackChannelId: string,
@@ -1381,6 +1461,12 @@ export function createAgentsService(deps: {
      * only by that bind: the mark it names is deleted in this same transaction,
      * once the binding stands, so the two can never disagree. */
     dmOptOut?: { slackUserId: string; mintedAt: number },
+    /* UNIT_BOUNDARY_DESCRIPTION: the caller already proved the conversation is
+     * the owner's own DM with the app, as a bind link from that DM does: the
+     * owner's linked Slack account ran the command there and the owner signed
+     * in. Slack is then not asked again, which also needs no scope that lists
+     * DMs. */
+    provenOwnerDirectMessage = false,
   ): Promise<SlackConnectResult> => {
     const infra = await deps.repo.get(id, deps.owner);
     if (!infra) return err({ type: "AgentNotFound" });
@@ -1404,6 +1490,24 @@ export function createAgentsService(deps: {
       !requestedPostOnly && (modes.history ?? existing?.history ?? false);
     const becomesReachable =
       !requestedPostOnly && (!existing || existing.postOnly);
+    /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent is connected only to its owner's own DM with the app, in any mode: that is where its owner talks to it. It joins no channel or group DM, not even post-only, since every post of it outside that DM waits for its owner's approval anyway, and a binding would only put it where others reach it. */
+    if (
+      (await restrictedAgent(infra)) &&
+      !(
+        isSlackDirectMessageId(slackChannelId) &&
+        (provenOwnerDirectMessage ||
+          (await ownersOwnDirectMessage(
+            infra.owner,
+            slackChannelId,
+            workspace.teamId,
+          )))
+      )
+    )
+      return err({
+        type: isSlackDirectMessageId(slackChannelId)
+          ? ("RestrictedAgentForeignDirectMessage" as const)
+          : ("RestrictedAgentReach" as const),
+      });
 
     const txResult = await deps.unitOfWork(async (tx) => {
       try {
@@ -2672,6 +2776,16 @@ export function createAgentsService(deps: {
             : minutesToDuration(input.hibernationTimeoutMin);
       if (input.requireConnectionAddress !== undefined)
         patch.requireConnectionAddress = input.requireConnectionAddress || null;
+      if (input.whisper === true) {
+        const current = await deps.repo.get(input.id, deps.owner);
+        if (!current) return null;
+        if (await restrictedAgent(current))
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "A restricted agent takes no whispers: a whisper lets anyone in a conversation drive it",
+          });
+      }
       if (input.whisper !== undefined)
         patch.whispersOff = input.whisper ? null : true;
       if (input.webSearchControl !== undefined)
@@ -3100,6 +3214,10 @@ export function createAgentsService(deps: {
         owner: deps.owner,
         getAgent: namedAgent,
         binding,
+        isRestricted: async (id) => {
+          const agent = await deps.repo.get(id, deps.owner);
+          return agent !== null && (await restrictedAgent(agent));
+        },
       })(agentId, flowId);
     },
 
@@ -3119,27 +3237,28 @@ export function createAgentsService(deps: {
             flow.slackUserId,
           ),
         };
-      if (flow.channelTitle)
+      /* UNIT_BOUNDARY_DESCRIPTION: the person's own agents already in this conversation, post-only ones too, so the page says so on their cards rather than refusing the pick. */
+      const boundAgentIds = (await deps.findSlackBindings(flow.slackChannelId))
+        .filter((b) => b.owner === deps.owner)
+        .map((b) => b.agentId);
+      if (isSlackDirectMessageId(flow.slackChannelId))
         return {
           slackChannelId: flow.slackChannelId,
-          name: flow.channelTitle,
+          boundAgentIds,
+          ...(flow.channelTitle ? { name: flow.channelTitle } : {}),
         };
-      const workspace = await deps.resolveSlackWorkspace(flow.slackChannelId);
-      if (workspace.kind !== "resolved") {
-        return { slackChannelId: flow.slackChannelId };
-      }
-      const channel: ChannelConfig = {
-        type: ChannelType.Slack,
-        slackChannelId: flow.slackChannelId,
-        ...(workspace.teamId ? { teamId: workspace.teamId } : {}),
-      };
-      const labels = await slackConversationLabels([[channel]]);
-      const label = labels.get(
-        slackConversationKey(slackConversationRef(channel)),
+      const label = await slackConversationLabel(
+        flow.slackChannelId,
+        flow.teamId,
       );
       return {
         slackChannelId: flow.slackChannelId,
-        ...(label?.kind === "channel" ? { name: label.name } : {}),
+        boundAgentIds,
+        ...(flow.channelTitle
+          ? { name: flow.channelTitle }
+          : label?.kind === "channel"
+            ? { name: label.name }
+            : {}),
       };
     },
 
@@ -3163,7 +3282,14 @@ export function createAgentsService(deps: {
         getAgent: namedAgent,
         findChannelBindings: deps.findSlackBindings,
         readDefault: readConversationDefault,
-        connectShared: (id, slackChannelId, teamId, postOnly, dm) =>
+        connectShared: (
+          id,
+          slackChannelId,
+          teamId,
+          postOnly,
+          dm,
+          ownerDirectMessage,
+        ) =>
           connectSlackImpl(
             id,
             slackChannelId,
@@ -3174,6 +3300,7 @@ export function createAgentsService(deps: {
              * failure there fails the bind rather than reporting a success. */
             undefined,
             dm,
+            ownerDirectMessage,
           ),
         binding,
       })(agentId, flowId, modes);

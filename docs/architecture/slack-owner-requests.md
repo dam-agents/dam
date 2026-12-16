@@ -50,10 +50,11 @@ The client or a [gateway limit](credential-gateway.md#how-long-a-held-request-wa
 
 A `turn` request reaches its owner at once, because a person waits in the thread.
 A `background` request gets a row only after a short wait, and only while the owner is not active in the web UI.
-So an owner working in the app gets no Slack ping.
+An owner working in the app gets no Slack ping.
 
 Each agent has at most one open **turn card** and one open **background card** per workspace.
 A held MCP tool call outside a turn gets a **call card** of its own, so it never waits behind blocked hosts.
+So does a [post outside the agent's conversations](slack-outbound-reach.md): the message as it would be posted, with "Post it" and "Don't post".
 A turn card goes only to the workspace of the open addressed turn, so a request never reaches another workspace.
 Other cards go to every workspace where the owner can get cards.
 

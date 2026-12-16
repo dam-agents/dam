@@ -83,6 +83,7 @@ export function SandboxChannelsSection({
       {available.telegram && (
         <TelegramChannelCard
           agentId={agentId}
+          restricted={agent?.restricted === true}
           readOnly={readOnly}
           compact={compact}
         />

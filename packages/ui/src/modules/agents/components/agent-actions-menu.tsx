@@ -99,10 +99,10 @@ export function AgentActionsMenu({
           onSelect={() => open({ kind: "bind", messenger: "slack" })}
         >
           <ConnectionIcon iconSlug="slack" alt="" size={13} />
-          Add to Slack channel
+          {agent.restricted ? "Talk to it in Slack" : "Add to Slack channel"}
         </DropdownMenuItem>
       ),
-      channels && available.telegram && (
+      channels && available.telegram && !agent.restricted && (
         <DropdownMenuItem
           key="telegram"
           onSelect={() => open({ kind: "bind", messenger: "telegram" })}
@@ -189,6 +189,7 @@ export function AgentActionsMenu({
           ) : (
             <MessengerBindDialog
               messenger={dialog.messenger}
+              restricted={agent.restricted}
               onClose={() => setDialog(null)}
             />
           )}

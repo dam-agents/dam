@@ -75,7 +75,7 @@ export interface ApprovalsRepository {
     agentId: string;
     key: string;
   }): Promise<PendingApprovalRow | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the ids of routed approvals that still wait and have not expired, filed since a time by one of `ownerSubs` and not in `excluding`, oldest first and at most `limit`, for the sweep that keeps the owner's Slack cards true. A harness prompt counts at any age, because a runtime's report can give a route to a prompt that a viewer's client filed long before, and its expiry is then a hold window from that report at most. The sweep passes the owners who can get cards and the requests already on a card, so the batch holds only requests that still need a card, and a newer request is not crowded out by older ones that never will. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the ids of routed approvals that still wait and have not expired, filed since a time by one of `ownerSubs` and not in `excluding`, oldest first and at most `limit`, for the sweep that keeps the owner's Slack cards true. A harness prompt counts at any age, because a runtime's report can give a route to a prompt that a viewer's client filed long before, and its expiry is then a hold window from that report at most. So does a post an Agent asked to make outside its own conversations, which waits a day for its owner while no turn waits for it. The sweep passes the owners who can get cards and the requests already on a card, so the batch holds only requests that still need a card, and a newer request is not crowded out by older ones that never will. */
   listPendingRouted(input: {
     since: Date;
     limit: number;
@@ -379,6 +379,7 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
             or(
               sql`${pendingApprovals.createdAt} >= ${since.toISOString()}::timestamptz`,
               eq(pendingApprovals.type, "acp_native"),
+              eq(pendingApprovals.type, "slack_post"),
             ),
             sql`${pendingApprovals.expiresAt} > now()`,
             inArray(pendingApprovals.ownerSub, [...ownerSubs]),

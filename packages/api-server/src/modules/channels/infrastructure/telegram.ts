@@ -751,10 +751,25 @@ export function createTelegramWorker(deps: {
   ownerOf: (agentId: string) => Promise<string | null>;
   ownerDisplayName: (sub: string) => Promise<string | null>;
   settleMs?: number;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the Agent is a Restricted Agent, by its
+   * own mark or its parent's. Such an Agent posts nothing to Telegram: no chat
+   * there carries its owner's approval of what it says. A mark that cannot be
+   * read counts as restricted. */
+  isRestricted: (agentId: string) => Promise<boolean>;
 }): TelegramWorker {
   const emit = deps.emit ?? defaultEmit;
   const { botToken, makeAcpClient, agents, attendance, brandName } = deps;
   const providerOutage = deps.providerOutage ?? (async () => null);
+  const restrictedRefusal = async (
+    agentId: string,
+  ): Promise<{ error: string } | null> =>
+    deps.isRestricted && (await deps.isRestricted(agentId).catch(() => true))
+      ? {
+          error:
+            "you are a restricted agent, and restricted agents do not use " +
+            "Telegram: nothing there carries your owner's approval",
+        }
+      : null;
 
   let bot: {
     chat: Chat;
@@ -1259,6 +1274,8 @@ export function createTelegramWorker(deps: {
       options?: PostMessageOptions,
     ) {
       if (!bot) return { error: "telegram bot is not running" };
+      const restricted = await restrictedRefusal(agentId);
+      if (restricted) return restricted;
 
       const { conversationId, card } = options ?? {};
       const linked = await linkOutboundArtifacts(
@@ -1328,6 +1345,8 @@ export function createTelegramWorker(deps: {
 
     async editPost(agentId: string, edit: PostEdit) {
       if (!bot) return { error: "telegram bot is not running" };
+      const restricted = await restrictedRefusal(agentId);
+      if (restricted) return restricted;
       const { conversationId, messageId, text, card } = edit;
       if (edit.attachment)
         return {

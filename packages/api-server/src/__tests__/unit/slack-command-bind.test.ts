@@ -19,6 +19,7 @@ function harness(opts: {
   binding: Binding;
   linkedSub?: string | null;
   agentOwner?: string | null;
+  botAbsent?: boolean;
 }) {
   const { store: pending, map: pendingMap } =
     createInspectableTtlStore<SlackOAuthPending>();
@@ -47,6 +48,16 @@ function harness(opts: {
       } as never,
     },
   });
+
+  for (const teamId of ["", "T-ORIGINAL", "T-SECOND"])
+    gw.setChannels(
+      ["C-1", "C-8", "C-9"].map((id) => ({
+        id,
+        name: id.toLowerCase(),
+        botIsMember: opts.botAbsent !== true,
+      })),
+      teamId,
+    );
 
   return {
     gw,
@@ -96,6 +107,20 @@ describe("slack /bind command", () => {
     expect(ack).toContain("Already connected here");
     expect(ack).toContain("joins them rather than replacing them");
     expect(h.pendingMap.size).toBe(1);
+  });
+
+  /**
+   * TEST_SCENARIO: an agent bound to a channel the app is not in could
+   * neither hear a mention nor post there, so the command says to invite the
+   * app first and mints no link (#7610).
+   */
+  it("in a channel the app is not in asks to invite it and mints no link", async () => {
+    const h = harness({ binding: null, botAbsent: true });
+    const ack = await h.command("bind", "U-7", "C-9");
+    expect(ack).toContain("I'm not in this channel yet");
+    expect(ack).toContain("/invite");
+    expect(ack).not.toContain("Connect an agent");
+    expect(h.pendingMap.size).toBe(0);
   });
 
   /**

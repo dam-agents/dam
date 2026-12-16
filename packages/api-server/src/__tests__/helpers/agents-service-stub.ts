@@ -75,6 +75,7 @@ export function stubAgentsService(
       }),
   );
   const agents = createAgentsService({
+    isRestricted: async () => false,
     refuseUndecidable: refuseUndecidableForSignedInOwner(),
     owner: defaultOwner,
     actor: defaultOwner,

@@ -124,6 +124,7 @@ export function slackWorkerHarness(
   } as unknown as AgentsService;
 
   const worker = createSlackWorker({
+    isRestricted: async () => false,
     makeAcpClient: (agentId) => {
       const base = makeBaseAcp(agentId);
       return opts.makeAcp ? opts.makeAcp(base, agentId) : base;
