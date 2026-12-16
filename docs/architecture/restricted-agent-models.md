@@ -45,7 +45,7 @@ The refusal answers the harness with a provider error, so the chat shows why the
 
 ### Harnesses
 
-A Restricted Agent runs only a harness whose runtime manifest says `restricted: true`: Claude Code, Codex, Pi and Hermes today.
+A Restricted Agent runs only a harness whose runtime manifest says `restricted: true`.
 The harness lists of its pickers show no other.
 A create, a saved chat, channel or schedule choice, a harness setting change and a new session through the ACP relay that names another harness are refused.
 A create that names no harness and would start on one that is not offered starts on the install's default harness.

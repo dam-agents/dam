@@ -1,6 +1,6 @@
 # Web search control
 
-Last verified: 2026-12-13
+Last verified: 2026-12-16
 
 A model provider can run a web search for the model inside a model call.
 That search leaves from the provider's network, so the agent's egress rules never see it or the query the model wrote.

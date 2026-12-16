@@ -1,6 +1,6 @@
 # Restricted Agents
 
-Last verified: 2026-12-15
+Last verified: 2026-12-16
 
 A **Restricted Agent** is an Agent that carries the restricted mark.
 The mark stands for a constraint on where the Agent's data can go.
