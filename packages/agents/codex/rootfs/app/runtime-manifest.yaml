@@ -6,6 +6,9 @@
 # defaults of the base manifest.
 manifestVersion: 1
 
+# Offered to a Restricted Agent: it runs on the In-house Models the agent holds.
+restricted: true
+
 # Codex drops a served catalog whose entries carry no instructions template,
 # so the router stamps a one-line template on every entry it serves.
 modelRouter:

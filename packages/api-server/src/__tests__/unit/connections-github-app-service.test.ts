@@ -98,6 +98,7 @@ function makeService(
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),
     harnesses: { default: "claude-code", harnesses: [] },
+    isRestrictedAgent: async () => false,
     isOwnedAgent: async () => true,
     ownerId: OWNER,
     grantCheck: ownerGrantCheck(OWNER),

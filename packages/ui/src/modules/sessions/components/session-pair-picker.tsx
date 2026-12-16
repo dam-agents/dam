@@ -21,6 +21,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 
 import { useStore } from "../../../store.js";
+import { RestrictedModelsNote } from "../../agents/components/restricted-models-note.js";
 import { useProfiles } from "../../profiles/api/queries.js";
 import {
   usePickedProfile,
@@ -685,6 +686,7 @@ export function SessionPairPicker(props: Props) {
           tail={false}
           className="flex w-[368px] flex-col px-1 pb-3 text-sm shadow-[0_12px_32px_rgba(0,0,0,0.14)]"
         >
+          <RestrictedModelsNote agentId={agentId} className="px-3 pt-3" />
           <SessionModelPicker
             agentId={agentId}
             carried={carried}

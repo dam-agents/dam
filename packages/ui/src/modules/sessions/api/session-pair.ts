@@ -17,6 +17,7 @@ import { useStore } from "../../../store.js";
 import { trpc } from "../../../trpc.js";
 import { agentTrpc } from "../../agents/agent-trpc.js";
 import {
+  useAgent,
   useAgentConnections,
   useIsAgentOperable,
 } from "../../agents/api/queries.js";
@@ -175,10 +176,12 @@ export function useProviderConnections(agentId: string | null): {
   const { data: grants, isError: grantsFailed } = useAgentConnections(agentId);
   const { data: connections, isError: connectionsFailed } =
     useAgentPageConnections(agentId);
+  const restricted = useAgent(agentId)?.restricted === true;
   return {
     ...grantedProviderRefs(
       (grants?.connections ?? []).map((g) => g.connectionId),
       connections ?? [],
+      restricted,
     ),
     loaded: grants !== undefined && connections !== undefined,
     failed: grantsFailed || connectionsFailed,

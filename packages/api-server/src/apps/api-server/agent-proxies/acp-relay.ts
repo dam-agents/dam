@@ -22,7 +22,7 @@ import type {
   FirePair,
   RunBoundary,
 } from "../../../modules/harness-config/index.js";
-import { prepareRunFrame } from "./saved-default.js";
+import { prepareRunFrame, sessionNewHarness } from "./saved-default.js";
 import { stampSender } from "./sender-stamp.js";
 import {
   createWakeGatedRelay,
@@ -36,6 +36,8 @@ interface RelayParams {
   toolCall?: { toolCallId?: string; title?: string; rawInput?: unknown };
   _meta?: { platform?: { initiator?: string; harness?: unknown } };
 }
+
+const INVALID_PARAMS = -32602;
 
 function tryParse(data: Buffer): JsonRpcFrame | null {
   try {
@@ -74,6 +76,11 @@ export function createAcpRelay(
   presence: SessionPresence,
   firePair: FirePair,
   boundary?: RunBoundary,
+  /* UNIT_BOUNDARY_DESCRIPTION: why the agent may not start a session on a harness, as a Restricted Agent may not on one not offered to it; undefined when it may. */
+  harnessRefusal?: (
+    agentId: string,
+    harness: string,
+  ) => Promise<string | undefined>,
 ): WakeGatedRelay {
   const stamper = createActivityStamper(repo);
 
@@ -221,6 +228,20 @@ export function createAcpRelay(
             live && isResponse(parsed)
               ? () => mirrorPermissionResponse(parsed)
               : undefined;
+          const started = harnessRefusal
+            ? sessionNewHarness(stamped ?? parsed)
+            : null;
+          const refused = started
+            ? harnessRefusal!(agentId, started.harness).catch(
+                (err: unknown) => {
+                  getLogger().warn(
+                    { err, agentId },
+                    "acp relay: harness check failed",
+                  );
+                  return undefined;
+                },
+              )
+            : null;
           const filled = prepareRunFrame(
             stamped ?? parsed,
             agentId,
@@ -233,13 +254,24 @@ export function createAcpRelay(
             );
             return null;
           });
-          if (!filled && !held) {
+          if (!filled && !held && !refused) {
             if (send(payload, isBinary)) after?.();
             return;
           }
           const before = held ?? Promise.resolve();
           const sent = before
             .then(async () => {
+              const refusal = await refused;
+              if (started && refusal !== undefined) {
+                sendToClient(
+                  JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: started.id,
+                    error: { code: INVALID_PARAMS, message: refusal },
+                  }),
+                );
+                return;
+              }
               const frame = await filled;
               if (send(frame ? JSON.stringify(frame) : payload, isBinary))
                 after?.();

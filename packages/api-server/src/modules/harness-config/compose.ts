@@ -56,6 +56,7 @@ export function composeHarnessConfigModule(deps: {
   resolveProfileOn?: (executor: Db | DbTx) => ProfileResolver;
   boundary: RunBoundary;
   hiddenHarnesses: () => Promise<ReadonlySet<string>>;
+  isRestricted?: (agentId: string) => Promise<boolean>;
 }): { service: HarnessConfigService } {
   const { db, outboxRepo, ...serviceDeps } = deps;
   const pairRepo = createSessionPairRepo(
@@ -88,9 +89,11 @@ export function composeSessionChoicesValidator(deps: {
   ) => Promise<Pick<OwnerModelCatalogView, "providers">>;
   firePair: FirePair;
   resolveProfile: ProfileResolver;
+  isRestricted?: (agentId: string) => Promise<boolean>;
 }): SessionChoicesValidator {
   return createSessionChoicesValidator({
     catalog: deps.catalog,
+    ...(deps.isRestricted && { isRestricted: deps.isRestricted }),
     pairRepo: createSessionPairRepo(deps.db, deps.resolveProfile),
     snapshotRepo: createHarnessConfigSnapshotRepo(deps.db),
     getCapabilities: deps.getCapabilities,

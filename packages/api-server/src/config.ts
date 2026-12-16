@@ -497,9 +497,19 @@ const validatedConfigSchema = configSchema
   );
 
 // UNIT_BOUNDARY_DESCRIPTION: the install facts every agents module needs, read from the config in one place. Each composition root passes this whole, and the module requires it, so no root can build an agents module without the install's default mounts or disk default.
-export function agentsInstallSettings(config: Config) {
+export function agentsInstallSettings(
+  config: Config,
+  harnessCatalog: {
+    harnesses: readonly { name: string; runsRestricted?: boolean }[];
+  },
+) {
   return {
     defaultHarness: config.harnesses.default,
+    restrictedHarnesses: new Set(
+      harnessCatalog.harnesses.flatMap((h) =>
+        h.runsRestricted === true ? [h.name] : [],
+      ),
+    ),
     telemetry: Object.values(config.harnesses.catalog).some(
       (h) => h.telemetryEnv.length > 0,
     ),

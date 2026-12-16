@@ -370,6 +370,27 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           const catalog = await connections.modelCatalog();
           return defaultSettingsProblem(catalog.harnesses, catalog, pair);
         },
+        restrictedFit: async (agentId) => {
+          if ((await agentsRepo.get(agentId))?.restricted !== true) return null;
+          const catalog = await connections.modelCatalog(undefined, {
+            inHouseOnly: true,
+          });
+          const harnessesOffered = new Set(
+            catalog.harnesses.map((h) => h.name),
+          );
+          const models = new Set(
+            catalog.providers.flatMap((p) =>
+              p.models.map((m) => `${p.template} ${m.name}`),
+            ),
+          );
+          return (profile) =>
+            harnessesOffered.has(profile.harness) &&
+            models.has(`${profile.providerTemplate} ${profile.model}`) &&
+            (profile.subagentModel === null ||
+              models.has(
+                `${profile.subagentProviderTemplate} ${profile.subagentModel}`,
+              ));
+        },
       });
     const { agents, isOwnedAgent } = composeAgentsModule({
       clearDmOptOut: createSlackDmBridgesRepository(db).clearOptOut,
@@ -386,7 +407,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       namespace: config.namespace,
       agentIdleTimeoutMinutes: config.agentIdleTimeoutMinutes,
       agentDefaultLimits: defaultLimits,
-      install: agentsInstallSettings(config),
+      install: agentsInstallSettings(config, harnesses),
       storageGate,
       owner: owner,
       actor: actor,
@@ -691,6 +712,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       specHarness: async (agentId) =>
         (await agentsRepo.get(agentId))?.spec.harness,
       hiddenHarnesses: async () => hiddenHarnessesFor(await features.flags()),
+      isRestricted: async (agentId) =>
+        (await agentsRepo.get(agentId))?.restricted === true,
     });
     const scope = artifactScopeOf(access.agents);
     const artifactLibrary = artifactLibraryFor(owner, surface, {

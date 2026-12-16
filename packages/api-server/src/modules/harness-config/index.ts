@@ -14,6 +14,7 @@ export { createDefaultModelNoticeReader } from "./infrastructure/default-model-n
 export { createInitializationPairResolver } from "./services/initialization-pair.js";
 export { harnessConfigSupported } from "./services/harness-config-service.js";
 export { harnessConfigEvent } from "./domain/harness-config-event.js";
+export { restrictedHarnessRefusal } from "./domain/restricted-harness.js";
 export {
   defaultSettingsProblem,
   harnessCapabilityOf,

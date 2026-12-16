@@ -1,9 +1,12 @@
 import type { GrantCheck } from "./domain/grant-escalation.js";
 import type { Db } from "db";
 import {
+  canonicalEgressHost,
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
   createModelDiscovery,
   damKeyName,
+  displayNameForTemplate,
+  inHouseModels,
   type AgentSecretRequestsService,
   type ApiKeysService,
   type Connection,
@@ -65,6 +68,7 @@ import {
 } from "./services/connections-service.js";
 import {
   createProviderModelCatalog,
+  type InHouseVerdict,
   type ProviderModelCatalog,
 } from "./services/provider-model-catalog.js";
 import { loadShippedHarnessFacts } from "./infrastructure/shipped-harness-manifests.js";
@@ -197,6 +201,18 @@ export function composeConnectionsAtBoot(
       }),
     }),
   };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the harnesses whose manifest, as the api-server image ships it, offers them to a Restricted Agent.
+export function listRestrictedHarnesses(): ReadonlySet<string> {
+  const facts = loadShippedHarnessFacts({
+    log: (m) => getLogger().warn(m),
+  });
+  return new Set(
+    Object.values(facts).flatMap((f) =>
+      f.restricted === true ? [f.name] : [],
+    ),
+  );
 }
 
 export function createConnectionGrantsCleanupHook(
@@ -333,6 +349,55 @@ export function createProviderEgressScopes(db: Db): {
       return providerEgressScopes(granted).some((scope) =>
         scopeCovers(scope, request),
       );
+    },
+  };
+}
+
+const bareHost = (host: string): string =>
+  canonicalEgressHost(host).replace(/\.$/, "");
+
+// UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which provider Connection serving In-house Models a Restricted Agent's request goes to, and whether the models it names are in-house there. The gateway's address step names the agent's grant when the request carries its address; otherwise the request's host picks it, from the hosts each of the owner's such Connections reaches, granted or not, read from the Connection itself. So a request that another Connection adds a key to is still checked. The verdict comes from the same listing the model pickers read.
+export function createRestrictedModelConnections(
+  db: Db,
+  catalog: Pick<ProviderModelCatalog, "inHouse">,
+): {
+  providerConnection(
+    agentId: string,
+    request: { connectionId: string | null; host: string; ownerSub: string },
+  ): Promise<{
+    name: string;
+    inHouse(models: readonly string[]): Promise<InHouseVerdict>;
+  } | null>;
+} {
+  const repo = createConnectionsRepository(db);
+  const hostsOf = (connection: Connection): string[] =>
+    connection.contributions.flatMap((c) =>
+      c.kind === "egress-allow" ||
+      c.kind === "egress-inject" ||
+      c.kind === "egress-sign"
+        ? [bareHost(c.host)]
+        : [],
+    );
+  return {
+    async providerConnection(agentId, request) {
+      const servedBy = (c: Connection) => inHouseModels.servedBy(c.templateId);
+      const addressed =
+        request.connectionId !== null
+          ? (await repo.listConnectionsForAgent(agentId)).find(
+              (c) => c.id === request.connectionId && servedBy(c),
+            )
+          : undefined;
+      const host = bareHost(request.host);
+      const connection =
+        addressed ??
+        (await repo.listByOwner(request.ownerSub)).find(
+          (c) => servedBy(c) && hostsOf(c).includes(host),
+        );
+      if (!connection) return null;
+      return {
+        name: displayNameForTemplate(connection.templateId) ?? connection.name,
+        inHouse: (models) => catalog.inHouse(connection, models),
+      };
     },
   };
 }
@@ -480,6 +545,8 @@ export function composeConnectionsForOwner(opts: {
     slackChannelLister: createSlackChannelLister(),
     connectionLock,
     isOwnedAgent: (agentId) => opts.agentsRepo.isOwnedBy(agentId, opts.ownerId),
+    isRestrictedAgent: async (agentId) =>
+      (await opts.agentsRepo.get(agentId))?.restricted === true,
     agentHasEditors: async (agentId) =>
       (await editors.list(agentId)).length > 0,
     resolveKbShare: createKbShareResolver(opts.db),

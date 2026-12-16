@@ -7,6 +7,7 @@ import {
   createProfilesService,
   newAgentDefault,
   profileResolver,
+  type RestrictedProfileFit,
 } from "./services/profiles-service.js";
 
 export function composeProfileResolver(db: Db, pseudo: SubPseudonymizer) {
@@ -29,6 +30,7 @@ export function composeProfilesForOwner(deps: {
   reconcileConnections?: () => Promise<void>;
   republish: (agentId: string) => Promise<string | null>;
   settingsProblem: (pair: SessionPair) => Promise<string | null>;
+  restrictedFit?: (agentId: string) => Promise<RestrictedProfileFit | null>;
 }) {
   const repo = createProfilesRepository(deps.db, deps.subPseudonymizer);
   const owner = {
@@ -45,6 +47,7 @@ export function composeProfilesForOwner(deps: {
       resolve: resolveProfile,
       republish: deps.republish,
       settingsProblem: deps.settingsProblem,
+      ...(deps.restrictedFit && { restrictedFit: deps.restrictedFit }),
     }),
     resolveProfile,
     newAgentDefault: async () => {

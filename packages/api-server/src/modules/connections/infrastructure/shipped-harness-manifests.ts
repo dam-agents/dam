@@ -17,6 +17,7 @@ const harnessConfigBinding = z.looseObject({
 });
 
 const shippedManifest = z.looseObject({
+  restricted: z.boolean().optional(),
   modelRouter: z
     .looseObject({
       native: z
@@ -36,6 +37,8 @@ const shippedManifest = z.looseObject({
 export interface ShippedHarnessFacts {
   name: string;
   modelRouter: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the manifest offers the harness to a Restricted Agent; absent, it does not. */
+  restricted?: boolean;
   native?: {
     templates: readonly string[];
     models: readonly string[] | "listed";
@@ -96,6 +99,7 @@ export function loadShippedHarnessFacts(
     facts[name] = {
       name,
       modelRouter: parsed.data.modelRouter !== undefined,
+      ...(parsed.data.restricted && { restricted: true }),
       ...(parsed.data.modelRouter?.native && {
         native: parsed.data.modelRouter.native,
       }),

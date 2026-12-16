@@ -40,6 +40,7 @@ import { createUiRoutes } from "./routes/ui.js";
 import { createApiContextFactory } from "./trpc/context.js";
 import { createTrpcHttpRoutes } from "./trpc/http.js";
 import { createTrpcWsEndpoint } from "./trpc/ws.js";
+import { restrictedHarnessRefusal } from "../../modules/harness-config/index.js";
 
 export const securityHeaders: MiddlewareHandler = async (c, next) => {
   await next();
@@ -194,6 +195,10 @@ export function startApiServerApp(deps: ApiServerDeps) {
     deps.sessionPresence,
     deps.firePair,
     deps.runBoundary,
+    async (agentId, harness) =>
+      (await deps.agentsRepo.get(agentId))?.restricted === true
+        ? restrictedHarnessRefusal(deps.harnessCatalog, harness)
+        : undefined,
   );
   const browserStreamRelay = createBrowserStreamRelay(
     config.namespace,

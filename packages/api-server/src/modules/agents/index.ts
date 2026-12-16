@@ -8,6 +8,7 @@ export {
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,
+  turnOnRestrictedModelChecks,
   connectionGrantProvisioner,
   storedParentOf,
 } from "./compose.js";

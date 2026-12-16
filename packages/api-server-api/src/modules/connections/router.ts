@@ -52,7 +52,7 @@ export const connectionsRouter = t.router({
     },
   ),
 
-  /* UNIT_BOUNDARY_DESCRIPTION: an agent's model catalog: its granted providers, and with `unattached` every provider its owner holds, which a pick then connects. Only a request that reaches every Agent of the account sees the unattached ones; one that reaches only named Agents, such as an Agent's own key, sees the agent's grants alone. */
+  /* UNIT_BOUNDARY_DESCRIPTION: an agent's model catalog: its granted providers, and with `unattached` every provider its owner holds, which a pick then connects. A Restricted Agent's catalog holds only In-house Models, of either kind. Only a request that reaches every Agent of the account sees the unattached ones; one that reaches only named Agents, such as an Agent's own key, sees the agent's grants alone. */
   agentCatalog: onAgent({
     permission: "connections:read",
     input: connectionAgentCatalogInputSchema,
@@ -60,8 +60,12 @@ export const connectionsRouter = t.router({
   }).query(async ({ ctx, input }) => {
     if (!(await ctx.agents.isOwned(input.agentId)))
       throw new TRPCError({ code: "NOT_FOUND" });
+    const unattached = input.unattached && ctx.access.agents === "*";
     return ctx.connections.modelCatalog(
-      input.unattached && ctx.access.agents === "*" ? undefined : input.agentId,
+      unattached ? undefined : input.agentId,
+      unattached && (await ctx.agents.get(input.agentId))?.restricted === true
+        ? { inHouseOnly: true }
+        : undefined,
     );
   }),
 

@@ -24,6 +24,7 @@ import {
   harnessesOf,
   sessionModelSupported,
 } from "./harness-config-service.js";
+import { restrictedHarnessRefusal } from "../domain/restricted-harness.js";
 
 export interface SessionChoices {
   harness?: string;
@@ -52,6 +53,8 @@ export type SessionChoicesValidator = (
  */
 export function createSessionChoicesValidator(deps: {
   catalog: HarnessCatalog;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the agent is a Restricted Agent, which runs only the harnesses offered to it. Absent, no agent is. */
+  isRestricted?: (agentId: string) => Promise<boolean>;
   pairRepo: Pick<SessionPairRepo, "grantedProviders" | "read">;
   snapshotRepo: Pick<HarnessConfigSnapshotRepo, "read">;
   getCapabilities: (agentId: string) => Promise<unknown>;
@@ -190,6 +193,10 @@ export function createSessionChoicesValidator(deps: {
         !deps.catalog.harnesses.some((h) => h.name === harness))
     )
       return `this agent does not carry the ${harness} harness`;
+    if (await deps.isRestricted?.(agentId)) {
+      const refusal = restrictedHarnessRefusal(deps.catalog, harness);
+      if (refusal) return refusal;
+    }
     const harnessCapability = carried.find((h) => h.name === harness);
     if (choices.model !== undefined) {
       const model = qualifiedPairModel(choices.model);

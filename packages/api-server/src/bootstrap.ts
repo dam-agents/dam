@@ -98,6 +98,7 @@ import {
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,
+  turnOnRestrictedModelChecks,
   connectionGrantProvisioner,
   createAgentsRepository,
   createAgentRegistrySecretPort,
@@ -409,6 +410,8 @@ import {
   listConnectionsDerivedForAgent,
   listGitHubParentsGrantedTo,
   createProviderEgressScopes,
+  createRestrictedModelConnections,
+  listRestrictedHarnesses,
   createToolAccessConnections,
   createToolCallLabels,
   listConnectionGrantAgentIds,
@@ -801,9 +804,11 @@ export async function bootstrap() {
     : createAgentsRepository(k8sClient, createLiveAgentStateCache(k8sClient));
 
   const templatesRepo = createTemplatesRepository(config.agentTemplatesPath);
+  const restrictedHarnesses = listRestrictedHarnesses();
   const harnessCatalog = createHarnessCatalog(
     config.harnesses,
     (await templatesRepo.get(DEFAULT_TEMPLATE_ID)) !== null,
+    (harness) => restrictedHarnesses.has(harness),
   );
   const resolvedCatalog = createResolvedCatalogRepository(db);
   const kitGitHosts = createGitHosts({
@@ -1375,6 +1380,9 @@ export async function bootstrap() {
     3_600_000,
     () => connectionsBoot.accountLabelBackfill.tickOnce(),
   );
+  await periodicJobs.register("restricted-agent-model-checks", 3_600_000, () =>
+    turnOnRestrictedModelChecks(agentsRepo, runtimeDelivery.runtimeMutator),
+  );
 
   const { service: termsService, isAcceptedPort: isTermsAccepted } =
     composeTermsModule({
@@ -1713,7 +1721,7 @@ export async function bootstrap() {
     clearDmOptOut: slackDmBridges.clearOptOut,
     cleanupHooks: [],
     readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
-    install: agentsInstallSettings(config),
+    install: agentsInstallSettings(config, harnessCatalog),
     api,
     resolveSlackWorkspace: (slackChannelId) =>
       resolveSlackWorkspace(slackChannelId),
@@ -2602,6 +2610,14 @@ export async function bootstrap() {
         sessionId,
       ) ?? null,
     providerScopes: createProviderEgressScopes(db),
+    restrictedModels: {
+      isRestricted: async (agentId) =>
+        (await agentsRepo.get(agentId))?.restricted === true,
+      ...createRestrictedModelConnections(
+        db,
+        connectionsBoot.providerModelCatalog,
+      ),
+    },
     toolAccessConnections: createToolAccessConnections(
       db,
       connectionsBoot.templates,
@@ -2680,6 +2696,8 @@ export async function bootstrap() {
       getCapabilities: capabilitiesOf,
       ownerCatalog: ownerCatalogOf,
       firePair,
+      isRestricted: async (agentId) =>
+        (await agentsRepo.get(agentId))?.restricted === true,
     }),
     boundary: runBoundary,
     bullConnection,
@@ -3082,7 +3100,7 @@ export async function bootstrap() {
       agentStore: { authority: config.agentStore },
       namespace: config.namespace,
       agentIdleTimeoutMinutes: config.agentIdleTimeoutMinutes,
-      install: agentsInstallSettings(config),
+      install: agentsInstallSettings(config, harnessCatalog),
       agentDefaultLimits: {
         cpu: config.agentDefaultCpuLimit,
         memory: config.agentDefaultMemoryLimit,

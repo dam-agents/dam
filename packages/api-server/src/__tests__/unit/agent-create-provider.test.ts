@@ -102,6 +102,7 @@ function setup(
     mcpToolLister: fakeMcpToolLister(),
     slackChannelLister: unused(),
     harnesses: { default: "claude-code", harnesses: [] },
+    isRestrictedAgent: async () => false,
     isOwnedAgent: async () => true,
     ownerId: "owner-1",
     grantCheck: ownerGrantCheck("owner-1"),

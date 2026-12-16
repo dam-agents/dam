@@ -221,6 +221,7 @@ export function serviceHarness(opts: {
     parentOf: opts.parentOf ?? noConnectionsParent,
     grantCheck: opts.grantCheck ?? ownerGrantCheck(opts.ownerId ?? "owner"),
     harnesses: { default: "claude-code", harnesses: [] },
+    isRestrictedAgent: async () => false,
     isOwnedAgent: opts.isOwnedAgent ?? (async () => true),
     ownerId: opts.ownerId ?? "owner",
     templates: opts.templates,

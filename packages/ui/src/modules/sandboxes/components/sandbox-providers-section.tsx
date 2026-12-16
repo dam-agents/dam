@@ -8,6 +8,7 @@ import { AddRow } from "@/components/ui/list-section";
 import { useStore } from "../../../store.js";
 import { useAgent } from "../../agents/api/queries.js";
 import { OwnerOnlyNotice } from "../../agents/components/owner-only-notice.js";
+import { RestrictedModelsNote } from "../../agents/components/restricted-models-note.js";
 import { SubAgentCopyNotice } from "../../agents/components/sub-agent-copy-notice.js";
 import { useRemoveFromSubAgents } from "../../agents/hooks/use-remove-from-sub-agents.js";
 import { holds, ownerName } from "../../agents/lib/agent-permissions.js";
@@ -49,6 +50,7 @@ export function SandboxProvidersSection({
         </OwnerOnlyNotice>
       )}
       <SubAgentCopyNotice agentId={agentId} section="providers" />
+      <RestrictedModelsNote agentId={agentId} />
       {loaded && owned.length === 0 && !managesProviders && (
         <EmptyState>This agent has no provider yet.</EmptyState>
       )}

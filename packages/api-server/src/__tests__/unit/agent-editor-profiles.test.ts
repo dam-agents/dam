@@ -56,7 +56,7 @@ function world(caller: Authenticated) {
       };
     }),
   };
-  const agents = { isOwned: async () => true };
+  const agents = { isOwned: async () => true, get: async () => null };
   const ctx = callerContext({ profiles, connections, agents }, caller, {
     ownerOf: (agentId) =>
       agentId === AGENT || agentId === "other-bot" ? OWNER : null,

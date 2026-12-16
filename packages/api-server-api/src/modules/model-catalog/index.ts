@@ -47,4 +47,5 @@ export {
   type ModelDiscoverySpec,
 } from "./discovery.js";
 export { harnessCatalogOf } from "./harness-view.js";
+export { inHouseModels } from "./in-house.js";
 export type { OwnerModelCatalogView, ProviderCatalogView } from "./types.js";
