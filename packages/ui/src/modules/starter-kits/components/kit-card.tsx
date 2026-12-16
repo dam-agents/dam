@@ -32,7 +32,7 @@ export function KitCard({
   const tags = requiredConnectionTags(kit, templates, templateById);
   const author = kit.publisher?.kind === "user" ? kit.publisher : undefined;
   return (
-    <div className="relative flex min-h-[168px] flex-col gap-2 rounded-lg border border-border bg-card p-4 transition-colors hover:border-foreground/20">
+    <div className="relative flex min-h-[168px] flex-col gap-2 rounded-lg border border-border bg-card p-4 transition-colors hover:bg-muted/40">
       <h4 className="text-base font-semibold leading-[1.4] text-foreground">
         <button
           type="button"
@@ -87,10 +87,14 @@ function KitCardAuthor({ author }: { author: KitAuthor }) {
           href={author.url}
           target="_blank"
           rel="noreferrer"
-          className="relative z-content inline-flex min-w-0 items-center gap-0.5 underline underline-offset-2"
+          className="group/author relative z-content inline-flex min-w-0 items-center gap-0.5 underline-offset-2 hover:underline focus-visible:underline"
         >
           <span className="truncate">{author.name}</span>
-          <Launch size={12} aria-hidden className="shrink-0" />
+          <Launch
+            size={12}
+            aria-hidden
+            className="shrink-0 opacity-0 group-hover/author:opacity-100 group-focus-visible/author:opacity-100"
+          />
         </a>
       ) : (
         <span className="truncate">{author.name}</span>
