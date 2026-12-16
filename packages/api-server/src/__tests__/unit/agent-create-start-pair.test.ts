@@ -67,9 +67,13 @@ function setup(providers: ProviderCatalogView[] = [ANTHROPIC, CB]) {
     providers,
   } as unknown as OwnerModelCatalogView;
   const write = vi.fn(async () => true);
+  const ownerCatalog = vi.fn(
+    async (_options?: { inHouseOnly?: boolean }) => view,
+  );
   return {
-    startPair: createStartPair({ ownerCatalog: async () => view, write }),
+    startPair: createStartPair({ ownerCatalog, write }),
     write,
+    ownerCatalog,
   };
 }
 
@@ -141,6 +145,30 @@ describe("the chat default a create names", () => {
         ["conn-anthropic"],
       ),
     ).resolves.toMatchObject({ model: "anthropic/claude-new" });
+  });
+
+  /** TEST_SCENARIO: A restricted sub-agent names a model of IBM LiteLLM while the proxy cannot be listed. Nothing can tell the model is in-house, so the create is refused rather than taken as named, and the check reads the in-house catalog. */
+  it("refuses a restricted create's model of a provider that has not listed", async () => {
+    const { startPair, ownerCatalog } = setup([
+      {
+        ...CB,
+        connectionId: "conn-ibm",
+        alias: "ibm",
+        template: "ibm-litellm",
+        displayName: "IBM LiteLLM",
+        status: "unavailable",
+      },
+    ]);
+    await expect(
+      startPair.check(
+        { harness: "claude-code", model: "ibm/gpt-4o" },
+        ["conn-ibm"],
+        true,
+      ),
+    ).rejects.toThrow(
+      "a restricted agent runs internal models only, and IBM LiteLLM has not listed its models",
+    );
+    expect(ownerCatalog).toHaveBeenCalledWith({ inHouseOnly: true });
   });
 
   it("refuses a setting the harness does not keep", async () => {
