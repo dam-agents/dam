@@ -464,8 +464,9 @@ tool_decision := {
 #      (allow) when every person the Agent acts for holds one of its roles;
 #      nobody at all (people null or empty) gets no grant;
 #   2. the owner's own rule of the operation, or of its tool, where it is
-#      stricter than allow, still stands: a grant never loosens what a person
-#      set, only what the description or a Default gave;
+#      stricter than allow, still stands: a grant never loosens a rule a
+#      person set for the tool or the operation. It does loosen a group rule,
+#      also one a person set to block, and a rule from the description;
 #   3. every restrict, from either policy, that covers the call refuses it
 #      when any person holds none of its roles, and nobody at all meets none.
 #
@@ -621,7 +622,8 @@ owner_rows(rows, op) := own if {
 
 # A grant's rule of one operation (or of the whole tool, op null) with the
 # policies' grants applied: a grant that opens it lifts it to allow, unless a
-# rule a person set is stricter, which then decides.
+# rule a person set for the operation or its tool is stricter, which then
+# decides. A group rule never stands over a grant, also one a person set.
 policied(rule, rows, op) := rule if {
 	count(opening_grants(op)) == 0
 } else := rule if {

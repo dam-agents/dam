@@ -1,6 +1,6 @@
 # Policy decisions
 
-Last verified: 2026-12-14
+Last verified: 2026-12-16
 
 The company rules and the agent policy rules decide the tool calls of Agents with Sentry on, together with the tool rules.
 For such an Agent every grant on an MCP host is asked about, an allow-all one included.
@@ -18,7 +18,7 @@ The policy decides each operation of a call in this order, and the strictest out
 2. Every grant that covers the operation, from the company policy or the agent policy, opens it as allowed.
    It does so when every person the Agent acts for holds one of its roles.
 3. A rule a person set, of the operation or of the tool it follows, still stands when it is stricter than the result.
-   A grant opens only what the description, a Default or a tool mode gave, never what a person chose.
+   A group rule does not stand over a grant, also one a person set to Block.
 4. Every restrict, from either policy, that covers the call refuses it when any person the Agent acts for holds none of its roles.
 
 So a restrict always beats a grant.
@@ -54,7 +54,7 @@ A new data version is pushed on a write of either policy's rules, a deleted Agen
 
 ## Guarantees
 
-- A restrict always beats a grant, and a grant never opens what a person's stricter rule keeps.
+- A restrict always beats a grant, and a grant never opens what a person's stricter rule of the tool or the operation keeps.
 - The company rules and the agent policy rules decide only Agents with Sentry on.
 
 ## Related

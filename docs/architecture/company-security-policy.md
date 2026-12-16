@@ -1,6 +1,6 @@
 # Company security policy
 
-Last verified: 2026-12-14
+Last verified: 2026-12-16
 
 The **company security policy** is what an Operator writes once, in plain language, about who may do what.
 Sentry splits it into **company rules**, which decide the tool calls of every Agent with Sentry on.
@@ -74,7 +74,8 @@ The owner can make it stricter than the company rule, in any direction among the
 Such a sequence is Allow, then Ask always, then Ask once, then Allow, and every save is taken.
 The check is against the company rule, not against the rule before.
 No owner rule loosens a company rule, because a restrict is a condition on the person's realm roles, not a mode.
-A restrict applies after every other source, and a grant never loosens a rule a person set.
+A restrict applies after every other source.
+A grant never loosens a rule a person set for the tool or the operation, but it does loosen a group rule.
 A company rule changes only with the policy's text.
 
 How the company rules decide a call, with the agent policy's, is under [policy-decisions](policy-decisions.md).
