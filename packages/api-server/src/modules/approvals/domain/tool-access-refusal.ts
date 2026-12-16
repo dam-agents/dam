@@ -142,7 +142,7 @@ export function refusedToolCalls(
 ): ToolAccessRefusal {
   const unsent = input.batch ? " No request of this batch was sent." : "";
   if (input.company) {
-    const message = `Refused by the platform's egress gateway, not by ${limit.host}: ${refusedList(input.refused)} blocked for this agent on the Connection "${limit.connectionName}", because ${policyWhy("the company security policy", input.company)}, so the call was not made.${unsent} The company security policy applies to every agent; only an Operator can change it, on the Operator page, and who holds a role is set in the install's sign-in.`;
+    const message = `Refused by the platform's egress gateway, not by ${limit.host}: ${refusedList(input.refused)} blocked for this agent on the Connection "${limit.connectionName}", because ${policyWhy("the company security policy", input.company)}, so the call was not made.${unsent} The company security policy applies to every agent it is turned on for; only an Operator can change it, on the Operator page, and who holds a role is set in the install's sign-in.`;
     return jsonRpcErrors(message, input.ids, input.batch);
   }
   if (input.agentPolicy) {

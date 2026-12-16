@@ -188,6 +188,9 @@ describe("the company security policy's rules", () => {
       'the close operation of the tool "issue_write" is blocked for this agent on the Connection "github", because the company security policy says: "Only testers may close issues." and alice does not hold tester, so the call was not made.',
     );
     expect(text).toContain("only an Operator can change it");
+    expect(text).toContain(
+      "The company security policy applies to every agent it is turned on for;",
+    );
     expect(text).not.toMatch(MECHANISM);
     expect((await outcomeOf(gate, "issue_write", LABEL)).kind).toBe("pass");
     people = [BOB];
