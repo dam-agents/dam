@@ -23,6 +23,8 @@ NAMES = [
     "SENTRY_CLASSIFIER",
     "SENTRY_AUDIT_URL",
     "SENTRY_AUDIT_NAMESPACE",
+    "SENTRY_DATA_CHECK_MAX_CHARS",
+    "SENTRY_DATA_CHECK_LOCK_WAIT_SECONDS",
 ]
 
 
@@ -42,6 +44,19 @@ def test_the_defaults(monkeypatch):
         "SENTRY_DATA_CHECK_TOKEN_FILE or SENTRY_DATA_CHECK_TOKEN is not set",
         "SENTRY_DATABASE_URL_FILE or SENTRY_DATABASE_URL is not set",
     ]
+
+
+def test_the_size_limit_and_the_wait_for_the_classifier(monkeypatch):
+    """By default a call's classifiable text is at most 16,000 characters, about 2 s of the model on
+    a laptop CPU, and a call waits at most 3 s for the classifier: one call of the largest size ahead
+    of it, then its own, end within the gate's 6 s wait."""
+    clear(monkeypatch)
+    s = Settings.from_env()
+    assert (s.max_chars, s.lock_wait_seconds) == (16_000, 3.0)
+    assert s.summary()["max_chars"] == 16_000 and s.summary()["lock_wait_seconds"] == 3.0
+    monkeypatch.setenv("SENTRY_DATA_CHECK_MAX_CHARS", "40000")
+    monkeypatch.setenv("SENTRY_DATA_CHECK_LOCK_WAIT_SECONDS", "1.5")
+    assert (Settings.from_env().max_chars, Settings.from_env().lock_wait_seconds) == (40_000, 1.5)
 
 
 def test_secrets_come_from_files_and_never_show(monkeypatch, tmp_path):

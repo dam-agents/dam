@@ -50,6 +50,9 @@ The data check decides in its own process, with no other service to wait for:
 A refusal quotes those sentences and says what the call carries, such as "personal contact details".
 A refusal that no sentence states, from the rules sentry ships before the company policy's are written, is undecided, and so is any call it cannot decide.
 Arguments too large to classify, or that are not well-formed Unicode, are undecided too, and never classified in part.
+Too large means more than the model reads within the gate's wait with room to spare: 16,000 characters by default (`SENTRY_DATA_CHECK_MAX_CHARS`), refused before the model reads them.
+The model reads one call at a time.
+A call that cannot have it within 3 seconds (`SENTRY_DATA_CHECK_LOCK_WAIT_SECONDS`) is undecided, so one Agent cannot hold up the calls of every other Agent.
 The data check decides by the policy OPA serves, so a write of the onboarder reaches it once published.
 It reads the catalogue again every few seconds.
 

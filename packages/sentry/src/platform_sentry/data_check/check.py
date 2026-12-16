@@ -11,8 +11,9 @@
     sentences are OPA's answer's, from the policy it serves: the shipped rules, in force before
     the onboarder first wrote the company policy's, state none;
   - ``undecided``: ``undecided``, with the reason ``decide()`` gave, such as OPA's failure, "no
-    classifier configured", "the arguments are too large to classify (...)" or "the arguments
-    are not well-formed Unicode (surrogate code units)".
+    classifier configured", "the arguments are too large to classify (...)" (over the check's
+    ``max_chars``), "the arguments could not be classified (ClassifierBusy)" (the classifier not
+    free within the wait) or "the arguments are not well-formed Unicode (surrogate code units)".
 
   The reason is for the log; the gate refuses an undecided call with a retry.
 - ``Checker``: the catalogue, the detector, OPA and the audit, and ``check(question)``. The data
@@ -31,6 +32,8 @@ from sentry.classification import Detector
 from sentry.data_rules.opa import OpaClient
 from sentry.decide import ALLOW, BLOCK, Decision, decide
 from sentry.store import CachedCatalogue
+
+from .settings import DEFAULT_LOCK_WAIT_SECONDS, DEFAULT_MAX_CHARS
 
 NO_SENTENCE = "refused by rules no policy sentence states: the policy's data rules are not in force yet"
 
@@ -81,28 +84,41 @@ def answer_of(decision: Decision) -> dict[str, Any]:
     return {"verdict": "undecided", "reason": decision.reason or "no decision"}
 
 
-class LockedDetector:
-    """A detector one call at a time: the model is shared by every request thread."""
+class ClassifierBusy(TimeoutError):
+    """The classifier was not free within the wait: the call is undecided."""
 
-    def __init__(self, detector: Detector) -> None:
+
+class LockedDetector:
+    """A detector one call at a time: the model is shared by every request thread. A call waits at
+    most ``wait_seconds`` for it and then raises ``ClassifierBusy``, which ``decide()`` answers as
+    undecided, so no call waits past the gate's own wait."""
+
+    def __init__(self, detector: Detector, wait_seconds: float = DEFAULT_LOCK_WAIT_SECONDS) -> None:
         self._detector = detector
         self._lock = threading.Lock()
+        self._wait = wait_seconds
 
     def detect(self, text: str) -> list[tuple[int, int, str]]:
-        with self._lock:
+        if not self._lock.acquire(timeout=self._wait):
+            raise ClassifierBusy(f"the classifier was not free within {self._wait} s")
+        try:
             return self._detector.detect(text)
+        finally:
+            self._lock.release()
 
 
 @dataclass
 class Checker:
     """What a check needs: the catalogue, the detector, OPA and the audit. With no detector
     (``None``) every call is undecided ("no classifier configured"); a check that means to find
-    nothing is given ``sentry.classification.NullDetector``."""
+    nothing is given ``sentry.classification.NullDetector``. A call whose classifiable text is
+    longer than ``max_chars`` is undecided before the detector reads it."""
 
     catalogue: CachedCatalogue
     detector: Detector | None
     opa: OpaClient
     audit: AuditSender | None = None
+    max_chars: int = DEFAULT_MAX_CHARS
 
     def check(self, question: dict[str, Any]) -> tuple[dict[str, Any], Decision]:
         """The answer to a valid question, and the decision it comes from. The processing agent is
@@ -118,5 +134,6 @@ class Checker:
             opa=self.opa,
             audit=self.audit,
             tool=question["tool"],
+            max_classifiable_text=self.max_chars,
         )
         return answer_of(decision), decision

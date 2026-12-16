@@ -25,7 +25,7 @@ from sentry.decide import MAX_CLASSIFIABLE_TEXT, NO_CLASSIFIER
 from sentry.store import CachedCatalogue, MemoryDestinationStore, MemoryRuleStore, publish_stored, write_and_publish
 from sentry.util.secrets import Secret
 
-from platform_sentry.data_check.check import NO_SENTENCE, Checker
+from platform_sentry.data_check.check import NO_SENTENCE, Checker, LockedDetector
 from platform_sentry.data_check.server import serve
 
 HOST = "api.githubcopilot.com"
@@ -341,6 +341,51 @@ def test_arguments_too_large_to_classify_are_undecided(world):
     status, answer = world.check("add_issue_comment", {**ISSUE, "body": "a" * (MAX_CLASSIFIABLE_TEXT + 1)})
     assert (status, answer["verdict"]) == (200, "undecided")
     assert answer["reason"].startswith("the arguments are too large to classify")
+
+
+def test_arguments_over_the_checks_size_limit_are_refused_without_the_classifier(world, monkeypatch):
+    """A call too large to classify within the gate's wait is refused at once: the classifier never
+    reads it, so it holds no other call up."""
+    read = []
+    monkeypatch.setattr(world.detector, "detect", lambda text: read.append(text) or [])
+    world.checker.max_chars = 200
+    status, answer = world.check("add_issue_comment", {**ISSUE, "body": "a" * 400})
+    assert (status, answer["verdict"]) == (200, "undecided") and read == []
+    assert answer["reason"] == "the arguments are too large to classify (more than 200 characters)"
+    assert world.check("add_issue_comment", SIGN_OFF) == (200, {"verdict": "allow"})
+
+
+class Held:
+    """A classifier that holds each call until ``release`` is set, as the model does a large one."""
+
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def detect(self, text: str) -> list[tuple[int, int, str]]:
+        self.started.set()
+        self.release.wait(10)
+        return []
+
+
+def test_a_call_that_cannot_have_the_classifier_in_time_is_undecided_at_once(world):
+    """The classifier reads one call at a time. A call that waits longer than the bound for it is
+    undecided and leaves, rather than wait past the gate's own wait."""
+    held = Held()
+    world.checker.detector = LockedDetector(held, wait_seconds=0.2)
+    first = threading.Thread(target=world.check, args=("add_issue_comment", SIGN_OFF), daemon=True)
+    first.start()
+    assert held.started.wait(5)
+    started = time.monotonic()
+    status, answer = world.check("add_issue_comment", SIGN_OFF)
+    assert time.monotonic() - started < 2
+    assert (status, answer) == (
+        200,
+        {"verdict": "undecided", "reason": "the arguments could not be classified (ClassifierBusy)"},
+    )
+    held.release.set()
+    first.join(5)
+    assert world.check("add_issue_comment", SIGN_OFF) == (200, {"verdict": "allow"})
 
 
 @pytest.mark.parametrize("escaped", [r"\ud800", r"x\ude00y"], ids=["high", "low"])

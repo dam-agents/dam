@@ -23,6 +23,12 @@
   sent.
 - ``SENTRY_AUDIT_NAMESPACE``: the namespace those spans name the agents in. Default
   ``platform-agents``.
+- ``SENTRY_DATA_CHECK_MAX_CHARS``: the most classifiable text of one call, in characters; a call
+  with more is undecided at once, never read by the classifier. Default ``16000``: the model reads
+  about 47,000 characters in the gate's 6 s on a laptop CPU, so the largest call takes about 2 s.
+- ``SENTRY_DATA_CHECK_LOCK_WAIT_SECONDS``: how long a call waits for the classifier, which reads
+  one call at a time; a call that waits longer is undecided. Default ``3``: more than the largest
+  call takes, and that call ahead of it, then its own, still end within the gate's 6 s.
 
 A ``*_FILE`` variable names a mounted Secret file and wins over the variable without the suffix.
 No secret is ever logged.
@@ -37,6 +43,8 @@ from sentry.util.env import env_num
 from sentry.util.secrets import Secret, secret_from_env
 
 CLASSIFIERS = ("model", "none")
+DEFAULT_MAX_CHARS = 16_000
+DEFAULT_LOCK_WAIT_SECONDS = 3.0
 
 
 def _env(name: str, default: str) -> str:
@@ -58,6 +66,8 @@ class Settings:
     classifier: str
     audit_url: str
     audit_namespace: str
+    max_chars: int
+    lock_wait_seconds: float
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -75,6 +85,10 @@ class Settings:
             classifier=_env("SENTRY_CLASSIFIER", "model"),
             audit_url=_env("SENTRY_AUDIT_URL", ""),
             audit_namespace=_env("SENTRY_AUDIT_NAMESPACE", "platform-agents"),
+            max_chars=env_num("SENTRY_DATA_CHECK_MAX_CHARS", DEFAULT_MAX_CHARS, int, minimum=1),
+            lock_wait_seconds=env_num(
+                "SENTRY_DATA_CHECK_LOCK_WAIT_SECONDS", DEFAULT_LOCK_WAIT_SECONDS, float, minimum=0.0, exclusive=True
+            ),
         )
 
     def problems(self) -> list[str]:
@@ -101,4 +115,6 @@ class Settings:
             "classifier": self.classifier,
             "audit_url": self.audit_url or None,
             "audit_namespace": self.audit_namespace,
+            "max_chars": self.max_chars,
+            "lock_wait_seconds": self.lock_wait_seconds,
         }

@@ -41,7 +41,7 @@ def main() -> int:
     if settings.classifier == "model":
         from sentry.classification.model import ModelDetector
 
-        detector = LockedDetector(ModelDetector())
+        detector = LockedDetector(ModelDetector(), wait_seconds=settings.lock_wait_seconds)
     else:
         # ``none``: classified with no classifier, which finds nothing. decide() is undecided for
         # no detector at all, so the no-op one is given.
@@ -57,6 +57,7 @@ def main() -> int:
         detector=detector,
         opa=create_opa_client(base_url=settings.opa_url, timeout_seconds=settings.opa_timeout_seconds, max_retries=1),
         audit=AuditSender(settings.audit_url, namespace=settings.audit_namespace) if settings.audit_url else None,
+        max_chars=settings.max_chars,
     )
     server = serve(checker, settings.token, settings.host, settings.port)
     log("listening", port=server.server_address[1], settings=settings.summary())
