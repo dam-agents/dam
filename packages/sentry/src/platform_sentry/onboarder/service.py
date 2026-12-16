@@ -9,7 +9,10 @@ the hosts of the Connections those agents hold (``destinations.sync``), then the
 rules (``company.company_step``) against those Connections, then each of those agents' own policy's
 rules (``agent_policy.agent_policy_step``). A failure of OPA, of the destinations or of the company
 step is logged (``data-rules-unpublished``, ``destinations-unavailable``,
-``company-policy-unavailable``) and stops none of the other steps; the agent policy step isolates
+``company-policy-unavailable``) and stops none of the other steps. The company step waits, logged
+with the Agents it waits for (``company-policy-waiting``), until the Connections of every agent with
+Sentry on were read once since the start: split on part of them, its rules on the rest would match
+nothing and be removed; the agent policy step isolates
 each agent's failure (``agent-policy-failed``); any other failure is logged (``loop-error``) and the
 next loop tries again. The realm roles are read at most once a loop, shared by both steps. Each
 loop's outcome goes to ``Health``.
@@ -149,22 +152,26 @@ class Service:
                 )
             except Exception as err:  # noqa: BLE001 - the store unreachable or refusing: retried next loop
                 log("destinations-unavailable", error=type(err).__name__, detail=str(err)[:300])
-            try:
-                connections = [c for agent_id in sorted(self.seen) for c in self.seen[agent_id]]
-                self.company = company.company_step(
-                    self.store,
-                    roles,
-                    self.catalogue,
-                    self.company,
-                    connections,
-                    enforcing,
-                    self.api,
-                    self.data,
-                    retry_seconds=self.settings.retry_seconds,
-                    llm=llm,
-                )
-            except Exception as err:  # noqa: BLE001 - the API, the IdP or the store: retried next loop
-                log("company-policy-unavailable", error=type(err).__name__, detail=str(err)[:300])
+            unread = sorted(set(enforcing) - set(self.seen))
+            if unread:
+                log("company-policy-waiting", agents=unread, reason="their Connections could not be read")
+            else:
+                try:
+                    connections = [c for agent_id in sorted(self.seen) for c in self.seen[agent_id]]
+                    self.company = company.company_step(
+                        self.store,
+                        roles,
+                        self.catalogue,
+                        self.company,
+                        connections,
+                        enforcing,
+                        self.api,
+                        self.data,
+                        retry_seconds=self.settings.retry_seconds,
+                        llm=llm,
+                    )
+                except Exception as err:  # noqa: BLE001 - the API, the IdP or the store: retried next loop
+                    log("company-policy-unavailable", error=type(err).__name__, detail=str(err)[:300])
             try:
                 agent_policy.agent_policy_step(
                     self.store,

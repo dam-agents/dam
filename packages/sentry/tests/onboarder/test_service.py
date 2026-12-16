@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import logging
 
+import sentry.policy_split as company_policy
+
 from platform_sentry.onboarder import __main__ as entry
 from platform_sentry.onboarder.log import LOGGER_NAME
 from tests.onboarder.fakes import FakeState, cr, github
@@ -35,6 +37,41 @@ def test_a_loop_onboards_then_keeps_the_company_rules(monkeypatch, dam, stores, 
     assert again.run_once()
     assert len(stub_prb) == 1 and again.splits == []
     assert len(dam.puts()) == 2
+
+
+def test_a_restart_that_cannot_read_one_agents_connections_keeps_the_company_rules(monkeypatch, dam, stores, caplog):
+    """After a restart, the company step waits until the Connections of every Agent with Sentry on
+    were read: split on part of them, a restrict on an operation of the unread Agent would match
+    nothing and be removed for every Agent. The log names the Agent it waits for."""
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    dam.connections["agent-w"] = [github(tools=["issue_read"])]
+    dam.connections["agent-x"] = [github("conn-x", tools=["issue_write"])]
+    dam.policy = {"text": COMPANY, "version": 1, "rulesVersion": None, "rules": []}
+    dam.holding(cr("agent-w", sentry=True), cr("agent-x", sentry=True))
+    restrict = company_policy.RoleRule(
+        text=COMPANY, kind="restrict", operations=["GitHub.issue_write.close"], roles=["tester"]
+    )
+    store = FakeState()
+    svc = service(monkeypatch, dam, stores, store)
+    monkeypatch.setattr(company_policy, "split", lambda *a, **k: company_policy.Split(role_rules=[restrict]))
+    assert svc.run_once()
+    written = json.loads(json.dumps(dam.policy["rules"]))
+    assert [r["text"] for r in written] == [COMPANY]
+
+    dam.connections_status["agent-x"] = 500
+    again = service(monkeypatch, dam, stores, store)
+    monkeypatch.setattr(company_policy, "split", lambda *a, **k: company_policy.Split(role_rules=[restrict]))
+    again.load()
+    caplog.clear()
+    again.run_once()
+    assert dam.policy["rules"] == written, "the restrict holds"
+    (line,) = [json.loads(r.getMessage()) for r in caplog.records if '"company-policy-waiting"' in r.getMessage()]
+    assert line["agents"] == ["agent-x"]
+
+    dam.connections_status.clear()
+    again.run_once()
+    assert dam.policy["rules"] == written
+    assert not [r for r in caplog.records if '"company-policy-split"' in r.getMessage()], "the same picture"
 
 
 def test_the_company_step_failing_does_not_stop_the_onboarding(monkeypatch, dam, stores, caplog):

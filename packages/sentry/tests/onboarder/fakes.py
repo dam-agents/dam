@@ -93,6 +93,8 @@ class FakeApi(_Served):
         self.connections: dict[str, list[dict]] = {}
         self.requests: list[dict] = []
         self.get_status = 200
+        # One Agent's Connections answered with an error, by Agent id.
+        self.connections_status: dict[str, int] = {}
         self.put_status = 200
         self.policy = {"text": "", "version": 0, "rulesVersion": None, "rules": []}
         # Each Agent's policy, as the internal Sentry API answers it; an Agent not listed has
@@ -142,8 +144,9 @@ class FakeApi(_Served):
                         )
                     return _answer(self, 200, {"agentId": m[1], **fake.agent_policy(m[1])})
                 m = re.fullmatch(r"/internal/sentry/agents/([^/]+)/tool-rules", self.path)
-                if fake.get_status != 200:
-                    return _answer(self, fake.get_status, {"error": "bad_request", "message": "agent id is malformed"})
+                status = fake.connections_status.get(m[1], fake.get_status) if m else fake.get_status
+                if status != 200:
+                    return _answer(self, status, {"error": "bad_request", "message": "agent id is malformed"})
                 if not m:
                     return _answer(self, 404, {"error": "not_found", "message": "no such route"})
                 _answer(self, 200, {"agentId": m[1], "connections": fake.connections.get(m[1], [])})
