@@ -1,6 +1,6 @@
 # Agent policy, and policies that grant
 
-**Status: proposed (2026-12-08), on branch `dam_integration`.**
+**Status: proposed (2026-12-08).**
 It extends [Tool access on OPA](tool-access-on-opa.md); the user agreed the model below.
 
 ## Problem Statement
@@ -54,7 +54,7 @@ And a policy can only restrict: a company that wants testers to be able to do so
   4. The owner's own rule, where it is stricter than the result, still stands: a policy grant never loosens what the owner chose.
   5. With several people behind the call, a grant applies only if every person holds one of its roles, and a restrict refuses if anyone lacks them.
      Nobody at all gets no grant and every restrict.
-  6. As built: the owner's own rule of step 4 is the grant's own rule of the operation, or of the tool an operation without its own rule follows; a grant of one operation never opens the unknown operation, which could be another one; and a grant with no access of its own, which follows the Connection's tool mode, is opened only when every operation of the call is.
+  6. As built: the owner's own rule of step 4 is a rule a person set of the operation, or of the tool an operation without its own rule follows; a grant of one operation never opens the unknown operation, which could be another one; and a grant with no access of its own, which follows the Connection's tool mode, is opened only when every operation of the call is.
 
 - The strictest outcome over the call's operations decides it, as today.
 
@@ -98,9 +98,9 @@ And a policy can only restrict: a company that wants testers to be able to do so
 
 ## Out of Scope
 
-- Who besides the owner may write an agent policy (part of s-and-p-team/dam#10).
+- Who besides the owner may write an agent policy; still to be decided.
 - Policies that grant across Agents ("the workbench may do what qa-signoff does").
-- Moving the data check into dg (s-and-p-team/dam#20).
+- Moving the data check into dg.
 
 ## Further Notes
 

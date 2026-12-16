@@ -5,6 +5,7 @@ import type {
   GrantScope,
   GrantToolAccess,
   GrantToolAnswer,
+  GrantToolOrigin,
 } from "api-server-api";
 import { contestedDefaultAccounts } from "api-server-api";
 import { type ReactNode, useMemo } from "react";
@@ -18,6 +19,7 @@ export interface GrantDetails {
   preferred: boolean;
   toolAccess?: GrantToolAccess;
   toolAnswers?: GrantToolAnswer[];
+  toolOrigins?: GrantToolOrigin[];
   scope?: GrantScope;
   tokenRefused?: true;
 }

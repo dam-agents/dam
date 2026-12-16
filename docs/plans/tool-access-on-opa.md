@@ -1,6 +1,6 @@
 # Tool access on OPA
 
-**Status: proposed (2026-12-06), on branch `dam_integration`.**
+**Status: proposed (2026-12-06).**
 The design behind it is agreed with the user; DAM's team has agreed to the direction.
 
 ## Problem Statement
@@ -51,7 +51,7 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 18. As an owner, I want each refusal to name the rule behind it (the Agent's description, my setting, or the company policy), so that I know where to change it.
 19. As an owner, I want an approval for an Ask once tool to say the answer will be remembered, so that I know what my click does.
 20. As an owner, I want my existing tool access settings to carry over unchanged, so that no Agent gains or loses a tool on upgrade.
-21. As an editor, I want to see and change an Agent's tool rules, and to answer its asks, so that I can work with the Agent the owner shared with me.
+21. As an editor, I want to see an Agent's tool rules and to answer its asks, so that I can work with the Agent the owner shared with me.
 22. As an Operator, I want to write the company security policy once, in plain language, so that every Agent follows it.
 23. As an Operator, I want to see the rules Sentry split from the policy, with the roles each needs, so that I can check the policy was understood.
 24. As an Operator, I want a rule about who may do what to apply to every Agent the rule names, so that I do not set it Agent by Agent.
@@ -103,8 +103,9 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 
 - **Changing a tool rule's mode, or "Ask again",** deletes its remembered answer.
 
-- **Who may change rules and answer asks:** anyone who can use the Agent, owner and editors, the person asking included.
-  This is deliberately open for now, and is decided before the feature leaves experimental.
+- **Who may change rules and answer asks:** the Agent's owner changes its tool rules and chooses "Ask again", as owners change a Connection's tool access today.
+  Anyone who can use the Agent, owner and editors, answers its asks, the person asking included.
+  TODO: decide with DAM's team who else may change tool rules, before the feature leaves experimental.
 
 - **The decision**, for each operation of the call:
   the Agent's tool rule (an operation without a rule follows its tool's rule, then the grant's rule for every other tool) gives allow, ask or block, and an Ask once rule with a remembered answer gives that answer;
@@ -134,9 +135,17 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 - **The UI** keeps the tool access screen and the approval card.
   A tool with operations expands into them; each rule shows its mode, its origin and, for Ask once, its remembered answer with "Ask again".
   The Operator page shows the company security policy and, read-only, the rules split from it.
-  The tool access screen shows, read-only, the company rules that cover the Agent: under the operation or tool a rule covers, unless that row is blocked anyway, or once at the top for a rule that covers the whole Agent.
-  Each shows a lock, the roles it needs ("Company policy · only testers"), the policy's sentence and "can't be changed here", with no mode control; the owner's own rule for the same operation stays beside it, captioned "Your rule", and stays editable.
-  Under it an "In effect" line takes the two together ("In effect: a tester, allowed", "In effect: blocked").
+  The tool access screen keeps its text short.
+  At the top it shows the Agent's description, read-only, for reference, and the company rules that cover the whole Agent, each with a lock, the roles it needs ("Company policy · only testers"), the policy's sentence and "can't be changed here".
+  A group's control is its tools' default, captioned "Default", "for tools without their own rule, such as tools the server adds later", and the group counts how many of its tools have their own rule ("26 of 28 have their own rule").
+  No row repeats the description's words, and no row carries an "exception" badge.
+  Each tool and operation row has a fifth choice, "Default (<what it follows now>)", selected while the row has no rule of its own; choosing it removes the row's rule; the group's control keeps its four modes.
+  There is no access summary in the dialog's footer or on the Agent's Connections row, and no row warns that it runs without asking.
+  A rule a person set shows "Changed by you" (or their email) and when it last changed, a group's beside its Default; a rule from the description shows none.
+  Only a rule a person set, on a scope the description has a rule for, has "Reset to the description", which restores the description's rule; the description's rule of the scope is kept on the person's rule for it.
+  A row with a rule of its own and no company rule that matters shows the same lock, named "Why this rule", whose tooltip names where the rule comes from ("Agent description · “<its words>”", "Your setting · last changed …") and, in bold, what is in effect ("In effect: blocked by this agent's description"); a row that follows its Default shows none.
+  A tool or an operation a company rule covers, and that is not blocked anyway, shows only a lock beside its control, with no mode control of its own; its tooltip gives each distinct sentence once, then where the row's own rule comes from, then, in bold, what is in effect ("In effect: a tester, allowed by this agent's description"); the description's words show only in tooltips.
+  The owner's own rule stays beside it, named "Your rule for" the tool or operation, and stays editable.
 
 - **An owner can make a covered rule stricter, never looser, and back again.**
   On a tool or an operation a company rule covers, the owner may set any mode, in any order (Allow, Ask always, Ask once, Allow), and each save is taken, because each is at least as strict as the company rule.
@@ -166,7 +175,7 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 
 ## Out of Scope
 
-- Who may change tool rules and answer asks beyond "anyone who can use the Agent"; it is decided before the feature leaves experimental.
+- Letting anyone but the owner change tool rules; it is decided with DAM's team before the feature leaves experimental.
 - Expiry of remembered answers.
 - Remembered answers narrower than their rule, such as per repository or per person.
 - Moving data governance into OPA; it stays Sentry's own check after OPA.

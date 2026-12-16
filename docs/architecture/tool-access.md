@@ -1,76 +1,73 @@
 # Tool access
 
-Last verified: 2026-12-06
+Last verified: 2026-12-14
 
-**Tool access** is what one Agent may do with one MCP Connection's tools; it belongs to the grant.
-Each tool has a **tool rule**: allow sends the call, and block refuses it.
-Ask always holds every call for the owner; ask once holds the first call and remembers its answer.
-The gateway enforces it on the Connection's MCP host; a policy in the api-server's OPA sidecar decides each call.
+**Tool access** is what one Agent may do with the tools of one MCP Connection, and it belongs to the grant.
+Each tool has a **tool rule**, one of four modes.
+Allow sends the call, ask always holds every call for the owner, and block refuses it.
+Ask once holds the first call and remembers its answer.
+The gateway enforces it on the Connection's MCP host, and a policy in an OPA sidecar of the api-server decides each call.
 
 ## How it works
 
 ### Tool rules
 
-A grant holds one rule for the read tools, one for every other tool, and any tool's or operation's own rule.
-A tool the server adds later follows the every-other-tool rule.
+A grant holds one rule for the read tools, one for every other tool, any tool with its own rule, and any operation with its own rule.
+A tool the server adds later follows the rule for every other tool.
+A group's rule is the default for its tools without their own rule.
+The tool access dialog captions its control "Default", "for tools without their own rule, such as tools the server adds later".
+It also says how many of the group's tools have their own rule.
 
-Tool rules are stored in their own table, one per row, not on the grant or the Connection.
-A row names an Agent, a Connection, and a group of tools (the read tools, or every other tool) or one tool.
+Tool rules are stored in a table of their own, one rule per row, not on the grant or the Connection.
+A row names an Agent and a Connection, and either a group of tools (the read tools, or every other tool) or one tool.
 A row of one tool can also name one operation of that tool.
-Its mode is allow, ask always, ask once or block, its origin who set it.
-A row with no Agent is the Connection's tool mode; a grant's rows go with the grant.
-The Connection stores the tools it last read from the server; they, or the Template's read list, decide which are read tools.
+Its mode is allow, ask always, ask once or block, and its origin says who set it.
+A row with no Agent is the Connection's tool mode, and a grant's rows go with the grant.
+The Connection still stores the tools it last read from the server.
+They, or the Template's own read list, decide which tools are read tools.
+Each stored tool keeps the description the server gives it, trimmed and cut to 2,000 characters, or none.
+A list read before descriptions were kept has none.
+Once after it starts, the api-server reads again, in the background and one at a time, the list of each Connection whose last read succeeded but stored no description.
+It reads as Refresh does, so a list read before descriptions were kept gains them.
 
-A grant with no access of its own follows the Connection's **tool mode**: read only, needs approval, or allow all.
-A Connection with no mode takes its Template's default.
-A new grant starts at the stricter of that mode and a safe start, which allows the read tools and asks for the rest.
-Setting the mode clears each grant's own access, so all Agents follow it.
+A grant that sets no access follows the Connection's **tool mode**: read only, needs approval, or allow all.
+A Connection with no mode of its own takes its Template's default.
+A new grant starts at the stricter of a safe start and that mode.
+The safe start allows the read tools and asks for the rest.
+Setting the mode clears each grant's own access, so all Agents follow the mode.
 
-### Operations within a tool
-
-Some tools do several things by their arguments: GitHub's `issue_write` closes, reopens, assigns, relabels, edits or creates an issue.
-Such a tool is decided per **operation**: an owner can let an Agent relabel issues but not close them.
-The api-server reads a call's operations from the shape of its arguments only (`readToolOperations` in `api-server-api`).
-It reads which arguments are present and whether one such as `method` or `state` holds an action word, never what an issue says.
-A call doing several operations yields all of them; a shape nothing knows is the **unknown operation**.
-
-Which arguments make which operation is data, shipped and per Template ([tool-operations](tool-operations.md)).
-
-Every reader of operations reads the Connection's own.
-The gate reads a call by the operations of the Connections that decide it: the named Connection's and each channel-limited grant's on the host.
-Otherwise it takes every operation any of the Agent's Connections on the host reads; each is decided and the strictest wins.
-A Connection's view carries each tool's operation names, in order, as `toolAccess.operations`; the screen and the CLI show them and check flags against them.
-The api-server refuses a rule of an operation the Connection does not read.
-A custom MCP Connection has no operations: its owner would choose how its calls are read.
-
-An operation with its own rule takes it; one without follows its tool's rule.
-The unknown operation has no rule of its own.
-It takes the stricter of its tool's rule and the rule for every other tool, as a tool the server adds later does.
-A call doing several operations takes the strictest of their rules, so each must be allowed: block beats ask, ask beats allow.
-A rule written for a tool or an operation is stored as its own rule, also one equal to what it would follow (its group's rule, or its tool's).
-A rule of an operation nothing reads from a call is refused, and a grant holds at most 500 rules of tools and operations.
-The tool access screen expands such a tool into its operations, each with a tool's control; `dam connection scope --agent` sets one with `--operation issue_write.close=block`.
+Some tools are decided per operation within the tool ([tool-operations](tool-operations.md)).
+On an Agent with Sentry on, Sentry writes tool rules from the Agent's description ([tool-rules-from-description](tool-rules-from-description.md)).
 
 ### At the gateway
 
-The gateway reads the request body on the Connection's MCP host to find the tool calls ([security-and-credentials](security-and-credentials.md#the-egress-gate)).
-A request naming one Connection gets that grant's rules; any other gets, per tool, the strictest rule among the Agent's grants on the host.
+The gateway reads the request body on the Connection's MCP host and finds the tool calls ([security-and-credentials](security-and-credentials.md#the-egress-gate)).
+A request that names one Connection gets that grant's rules.
+Any other request gets, for each tool, the strictest rule among the Agent's grants on the host.
 A grant limited to some Slack channels is checked first, before the policy is asked ([connections](connections.md#channel-limit)).
 The policy's data holds a Connection only on its own MCP server's host.
-Where the channel limit places a limited grant on another host, the api-server applies the grant's own tool rule and refuses a tool it has operation rules for.
+Where the channel limit places a limited grant on another host, the api-server applies the grant's own tool rule.
+There it refuses a tool the grant has operation rules for, and an ask once rule asks every time ([ask-once](ask-once.md#in-the-policy)).
 The policy decides every call of an Agent with Sentry on and cannot place such a grant.
 So for that Agent the grant refuses the reads of its channels instead, whatever its own rule says.
-A blocked tool is refused with an error the agent reads.
-When a rule of one operation decided the call, the texts name that operation ("the close operation of the tool "issue_write""), the strictest when the call does several.
+With Sentry on, a request is checked on every host it names, the TLS server name and the Host header, and the strictest outcome stands.
+A call that asks on both hosts is refused, since one approval answers one Connection's ask.
+A TLS request of such an Agent without a server name is refused with a retry while the Agent holds a grant.
+A rule from the description or a group's Default makes none of these refusals looser.
+A blocked tool is refused with an error the agent can read.
+When a rule of one operation decided the call, the texts about it name that operation, the strictest when the call does several.
 Those texts are the error, the approval card in the app and in Slack, and the refusal of a held call.
+Such a text reads "the close operation of the tool "issue_write"".
 A call decided as the whole tool is named by its tool alone.
-The texts cite the rule, never how it was decided.
-A call of a tool that asks becomes a **tool-call approval**, shown with network approvals and in Slack ([slack-owner-requests](slack-owner-requests.md)).
-The owner approves once or denies once.
+A refusal of one tool also names its rule's source.
+A rule from the description quotes the description's words, and any other rule of the grant is the Connection's owner's setting.
+The texts cite the rule, never how the decision is made.
+A call of a tool that asks becomes a **tool-call approval**, shown where network approvals show and also in Slack ([slack-owner-requests](slack-owner-requests.md)).
+The owner answers approve once or deny once.
 Under ask always nothing is remembered, and the next call asks again.
-No answer within the hold window refuses it.
+No answer within the hold window refuses the call.
 
-A custom MCP server with no auth has no Secret, so the gateway does not read its requests; every tool is allowed.
+A custom MCP server with no auth has no Secret, so the gateway does not read its requests, and every tool is allowed.
 
 ### Ask once
 
@@ -78,42 +75,53 @@ An ask once rule holds its first call, then follows the answer it remembers, unt
 
 ### The policy
 
-An OPA sidecar in the api-server's pod decides each tool call with one fixed policy the chart ships (`helm/policy/tool_access.rego`).
-The rules are data: the api-server pushes the tool rule rows, a Connection's mode rows with the Connection, a grant's rows with the grant.
-Each Connection also carries what the database lacks: its MCP host, its Template's default mode and its read tools.
-The policy answers allow, ask or deny, with its reason, the rules behind the verdict, and the data version used.
-The database stays the source of truth and says which grants limit a request; the policy says what each call gets.
+An OPA sidecar in the api-server's pod decides each tool call, with one fixed policy the chart ships (`helm/policy/tool_access.rego`).
+The rules are data, not code: the api-server pushes the tool rule rows, a Connection's mode rows with the Connection and a grant's rows with the grant.
+Each Connection also carries what the database does not hold: its MCP host, its Template's default mode and its read tools.
+The policy answers allow, ask or deny, with its reason, the rules that gave the verdict, and the data version it used.
+The database stays the source of truth, and still says which grants limit a request; the policy says what each tool call gets.
 A read of an Agent's Sentry switch that fails, its own or its launcher's, refuses the request; it never counts as off.
 Each check of a request reads that switch once and sends the answer with every question; the policy decides by it, not by its pushed list.
-Its table tests run in OPA (`mise run //helm:check:policy`).
+Its table tests run in OPA itself (`mise run //helm:check:policy`).
 
-The api-server keeps the sidecar's copy in step: it pushes the full data on start and every 30 seconds.
-It pushes again after any write that can change a decision: a tool rule, a grant, a Connection's host or tool list, a removed Connection.
-Each change takes a new data version, larger than any earlier one; the gate refuses a decision from an older one.
-A sidecar restarted empty is refilled as soon as a decision finds no data.
+The api-server keeps the sidecar's copy in step.
+It pushes the full data on start and every 30 seconds.
+It pushes again after every write that can change a decision: a tool rule, a grant, a Connection's host or tool list, or a removed Connection.
+Each change takes a new data version, larger than every earlier one, and the gate refuses a decision from an older version.
+A sidecar that restarted empty is filled again as soon as a decision finds no data.
 
-Each row goes with its id and its remembered answer ([ask-once](ask-once.md#in-the-policy)).
-A decision names the operation that decided it, so a refusal can name it.
+Each row goes with its id, its origin, its reason, who set it, and its remembered answer.
+An ask once row with an answer gives that answer's verdict.
+A decision names what the gate needs from it:
+
+- the ask once rules without an answer that the call read, the rules of each of its operations included, so the gate can hold the call for them;
+- the answer it followed, so a refusal can say it was denied before;
+- the operation that decided it, so a refusal can name it.
+
 The gate sends each call's operations in the policy's input, and asks once for each tool and set of operations in a body.
-The input also names the people the Agent acts for ([call-attribution](call-attribution.md)).
 
-### The company security policy
-
-For an Agent with Sentry on, the rules of the company security policy also decide each call, beside the tool rules ([company-security-policy](company-security-policy.md)).
+On an Agent with Sentry on, the company security policy and the Agent's own policy decide too ([policy-decisions](policy-decisions.md)).
 
 ## Guarantees
 
 - A new grant never starts looser than its Connection's tool mode.
-- Only the Connection's owner sets a grant's tool access; every change goes to the security log.
-- The gateway reads which grants limit a request on every request, uncached; an access it cannot read blocks every tool.
-- A call the policy cannot decide is refused with a retry: sidecar unreachable, no decision, or a decision from data older than the last change.
+- Only the Connection's owner sets a grant's tool access, or Sentry from the description of an Agent with Sentry on, and every change is written to the security log.
+- Every remembered answer, and every reset of one (Ask again or a change of the rule's mode), is written to the security log.
+- No rule is decided by an answer given under another mode.
+- The gateway reads which grants limit a request on every request, with no cache; an access it cannot read blocks every tool.
+- A tool call the policy cannot decide is refused with a retry: the sidecar unreachable, no decision, or a decision from data older than the last change.
 - Approve once sends at most one call, only while the Agent still holds the Connection.
 
 ## Related
 
-- [connections](connections.md): Connections, grants, their MCP servers.
+- [connections](connections.md): Connections, grants and their MCP servers.
 - [ask-once](ask-once.md): how an ask once rule remembers, follows and forgets its answer.
-- [company-security-policy](company-security-policy.md): the company rules that decide the calls of an Agent with Sentry on.
-- [tool-operations](tool-operations.md): how the operations of a tool are defined, shipped and per Template.
-- [security-and-credentials](security-and-credentials.md): the egress gate running the tool-access step.
-- [slack-owner-requests](slack-owner-requests.md): how a tool-call approval reaches the owner on Slack.
+- [security-and-credentials](security-and-credentials.md): the egress gate that runs the tool-access step.
+- [slack-owner-requests](slack-owner-requests.md): how a tool-call approval reaches the owner in Slack.
+- [tool-operations](tool-operations.md): a tool decided per operation.
+- [tool-rules-from-description](tool-rules-from-description.md): rules from an Agent's description.
+- [company-security-policy](company-security-policy.md) and [agent-policy](agent-policy.md): the written policies.
+- [policy-decisions](policy-decisions.md): how their rules decide a call.
+- [data-check](data-check.md): the check of a call's data.
+- [sentry](sentry.md): the extension that writes those rules and answers the data check.
+- [call-attribution](call-attribution.md): whom a call acts for.

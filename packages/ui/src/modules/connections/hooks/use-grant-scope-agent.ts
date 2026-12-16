@@ -5,6 +5,10 @@ import type { GrantAgent } from "../components/grant-tool-access-dialog.js";
 export function useGrantScopeAgent(agentId: string): GrantAgent | undefined {
   const agent = useAgent(agentId);
   return agent && agent.access?.role === "owner"
-    ? { id: agentId, name: agent.name }
+    ? {
+        id: agentId,
+        name: agent.name,
+        ...(agent.description ? { description: agent.description } : {}),
+      }
     : undefined;
 }

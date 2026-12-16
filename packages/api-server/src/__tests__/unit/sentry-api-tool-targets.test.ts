@@ -4,8 +4,13 @@ import { createSentryApi } from "../../apps/sentry-api/app.js";
 
 const TOKEN = "sentry-service-token-of-the-install";
 const GITHUB = {
+  connection: "conn-github",
+  name: "github",
+  template: "github",
   host: "api.githubcopilot.com",
+  tools: [{ name: "issue_write", readOnly: false }],
   operations: { issue_write: ["create", "close", "reopen"] },
+  rules: [],
 };
 
 function world() {
@@ -14,7 +19,17 @@ function world() {
   );
   const app = createSentryApi({
     token: TOKEN,
-    toolRules: { targets },
+    agents: {
+      list: async () => {
+        throw new Error("not read here");
+      },
+    },
+    toolRules: {
+      targets,
+      write: async () => {
+        throw new Error("not written here");
+      },
+    },
     companyPolicy: {
       read: async () => {
         throw new Error("not read here");

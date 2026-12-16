@@ -50,6 +50,9 @@ const withoutActivity = (obj: KubeObject): KubeObject => {
  * compares one: a write that bumps a rendered column bumps it, and one that only
  * moves a signal does not, exactly as before.
  */
+/* UNIT_BOUNDARY_DESCRIPTION: how many reads a list tries before the cache has stored one. A read a change overtook is discarded, and before any read was stored the cache holds no Agents, so a list then answers nothing rather than an empty fleet. */
+const FIRST_LIST_ATTEMPTS = 3;
+
 export function createControlAgentStateCache(deps: {
   db: Db;
   feed: AgentChangeFeed;
@@ -61,6 +64,7 @@ export function createControlAgentStateCache(deps: {
 } {
   let cached = new Map<string, KubeObject>();
   let listed = false;
+  let stored = false;
   let stopped = false;
   /**
    * UNIT_BOUNDARY_DESCRIPTION: a read that started before a commit must not
@@ -97,6 +101,7 @@ export function createControlAgentStateCache(deps: {
     }
     cached = next;
     listed = true;
+    stored = true;
     stale.clear();
     staleAll = false;
   };
@@ -154,6 +159,12 @@ export function createControlAgentStateCache(deps: {
     async list(owner) {
       if (stopped) return [];
       if (!listed || staleAll || stale.size > 0) await snapshot();
+      for (let attempt = 1; !stored && attempt < FIRST_LIST_ATTEMPTS; attempt++)
+        await snapshot();
+      if (!stored)
+        throw new Error(
+          "agent store: no read of the Agents has completed yet, so there is no list to answer",
+        );
       const all = [...cached.values()];
       return owner
         ? all.filter((obj) => obj.metadata?.labels?.[LABEL_OWNER] === owner)

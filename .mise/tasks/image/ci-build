@@ -48,9 +48,14 @@ package_of() {
   case "$1" in
     controller | api-server | vm-runner) echo "$1" ;;
     keycloak) echo keycloak-theme ;;
+    sentry | sentry-data-check) echo sentry ;;
     *) echo "ci-build: unknown component $1" >&2; return 1 ;;
   esac
 }
+
+# The package's task that builds a component: its `oci`, but for Sentry's data
+# check, the Sentry package's second image.
+task_of() { case "$1" in sentry-data-check) echo oci-data-check ;; *) echo oci ;; esac; }
 
 tar_of() { .mise/tasks/image/resolve tar-path "$1"; }
 source_ref() {
@@ -137,7 +142,7 @@ build_mise() {
 build_tar() {
   local c="${1%%:*}" pkg=$2 kind layout="$AGENT_OCI_OUT/${1%%:*}"
   kind="$(kind_of "$1")"
-  mise run "//packages/$pkg:oci" || return 1
+  mise run "//packages/$pkg:$(task_of "$c")" || return 1
   case "$kind" in cacheonly | load) return ;; esac
   rm -rf "$layout" && mkdir -p "$layout" && tar -C "$layout" -xf "$(tar_of "$c")" || return 1
   push_layout "$c" "$kind" "$layout" || return 1
@@ -154,6 +159,13 @@ done
 for n in "${names[@]}"; do
   [ "$(package_of "$n" 2>/dev/null)" = mise ] && continue
   mise deps install --only pnpm || exit 1
+  break
+done
+# Sentry's two images are one package's, whose uv sync each `mise run` runs
+# first: once here too, so the two side by side do not race its environment.
+for n in "${names[@]}"; do
+  [ "$(package_of "$n" 2>/dev/null)" = sentry ] || continue
+  mise deps install --monorepo --only //packages/sentry:uv || exit 1
   break
 done
 

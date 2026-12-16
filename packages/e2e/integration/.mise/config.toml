@@ -41,4 +41,4 @@ deny_net = true
 deny_write = true
 cache.enabled = true
 # Every variable playwright.config.ts reads while the self-check imports it twice, once per E2E_FULL tier.
-cache.env = ["E2E_FULL", "E2E_PR_SPECS", "E2E_REPORT_JSON", "E2E_SCOPE", "E2E_TIMEOUT_SCALE", "E2E_WORKERS", "PLATFORM_BASE_URL"]
+cache.env = ["E2E_FULL", "E2E_PR_SPECS", "E2E_REPORT_JSON", "E2E_SCOPE", "E2E_SENTRY", "E2E_TIMEOUT_SCALE", "E2E_WORKERS", "PLATFORM_BASE_URL"]

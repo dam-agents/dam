@@ -2,6 +2,8 @@ import { Locked } from "@carbon/icons-react";
 import type { ToolRule } from "api-server-api";
 import { match } from "ts-pattern";
 
+import { HintTooltip, Tooltip } from "@/components/ui/tooltip";
+
 /* UNIT_BOUNDARY_DESCRIPTION: a policy rule as one tool access row shows it: the policy's sentence, the roles it names, whether it grants the row to people who hold one of them or restricts it to them (a restrict where no kind is given), and the policy it comes from, the company's unless it is the Agent's own. */
 export interface ShownCompanyRule {
   readonly text: string;
@@ -32,7 +34,7 @@ export function companyRuleLabel(
     : `${policyLabel(rule)} · only ${roles}`;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the accessible name of the owner's own control on a row a company rule covers, its visible caption first: "Your rule for add_issue_comment", "Your rule for issue_write close". */
+/* UNIT_BOUNDARY_DESCRIPTION: the accessible name of the owner's own control on a row a company rule covers, so a screen reader tells it from the company's: "Your rule for add_issue_comment", "Your rule for issue_write close". */
 export function ownRuleLabel(scope: string): string {
   return `Your rule for ${scope}`;
 }
@@ -103,7 +105,42 @@ function personOf(roles: readonly string[]): string {
   return `${/^[aeiou]/i.test(named) ? "an" : "a"} ${named}`;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: whether a grant of a policy opens a row: some grant covers it, the row's own mode does not allow, and the mode is not the row's own rule nor the own rule of the tool it follows (a grant opens only what a Default gave). */
+/* UNIT_BOUNDARY_DESCRIPTION: what decides a row's own mode: the Agent's description, with its words; the setting of a person ("you" for the viewer, else their email); the Default of its group, by the group's title; or, for an operation without a rule of its own, its tool's rule. */
+export type RuleSource =
+  | { readonly kind: "description"; readonly reason: string | null }
+  | {
+      readonly kind: "setting";
+      readonly by: "you" | string;
+      readonly at: string | null;
+    }
+  | { readonly kind: "default"; readonly group: string }
+  | { readonly kind: "tool"; readonly tool: string };
+
+/* UNIT_BOUNDARY_DESCRIPTION: the tooltip line that names where a row's own rule comes from, in the company lines' style: "Agent description · “<its words>”", "Your setting · last changed Dec 7, 3:27 PM" or "<email>'s setting · last changed …"; null for a row that follows its Default or its tool. */
+export function sourceLine(source: RuleSource): string | null {
+  return match(source)
+    .with({ kind: "description" }, ({ reason }) =>
+      reason ? `Agent description · “${reason}”` : "Agent description",
+    )
+    .with({ kind: "setting" }, ({ by, at }) => {
+      const whose = by === "you" ? "Your setting" : `${by}'s setting`;
+      return at ? `${whose} · last changed ${at}` : whose;
+    })
+    .otherwise(() => null);
+}
+
+function sourceText(source: RuleSource): string {
+  return match(source)
+    .with({ kind: "description" }, () => "this agent's description")
+    .with({ kind: "setting" }, ({ by }) =>
+      by === "you" ? "your setting" : `${by}'s setting`,
+    )
+    .with({ kind: "default" }, ({ group }) => `the default for ${group}`)
+    .with({ kind: "tool" }, ({ tool }) => `${tool}'s rule`)
+    .exhaustive();
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a grant of a policy opens a row: some grant covers it, the row's own mode does not allow, and the mode is not a rule a person set, the row's own or that of the tool it follows (`ownRule`): a grant opens what a Default or the description gave. */
 function opens(
   rules: readonly Pick<ShownCompanyRule, "kind">[],
   rule: ToolRule,
@@ -147,10 +184,11 @@ function thenOf(rule: ToolRule): string {
     .exhaustive();
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a call of a covered row gets where a grant opens it: the grant's people first, allowed by its policy, narrowed to the roles every restrict leaves the call to, then anyone else the restricts leave it to, by the row's own mode: "In effect: a developer or tester, allowed by the company security policy; anyone else, blocked", "In effect: a developer, allowed by the company security policy; a tester, asked every time". */
+/* UNIT_BOUNDARY_DESCRIPTION: what a call of a covered row gets where a grant opens it: the grant's people first, allowed by its policy, narrowed to the roles every restrict leaves the call to, then anyone else the restricts leave it to, by the row's own rule and what decides it: "In effect: a developer or tester, allowed by the company security policy; anyone else, blocked by the default for tools that post or change", "In effect: a developer, allowed by the company security policy; a tester, asked every time by the default for tools that post or change". */
 function openedLine(
   rules: readonly Pick<ShownCompanyRule, "roles" | "kind" | "policy">[],
   rule: ToolRule,
+  by: string,
 ): string {
   const grants = rules.filter(isGrant);
   const restricted = restrictedRoles(rules.filter((r) => !isGrant(r)));
@@ -166,9 +204,11 @@ function openedLine(
       ? [`${personOf(opened)}, allowed by ${policyName(grants[0]!)}`]
       : []),
     ...(rest === null
-      ? [`${opened.length > 0 ? "anyone else" : "anyone"}, ${thenOf(rule)}`]
+      ? [
+          `${opened.length > 0 ? "anyone else" : "anyone"}, ${thenOf(rule)} by ${by}`,
+        ]
       : rest.length > 0
-        ? [`${personOf(rest)}, ${thenOf(rule)}`]
+        ? [`${personOf(rest)}, ${thenOf(rule)} by ${by}`]
         : []),
   ];
   return parts.length > 0
@@ -176,23 +216,22 @@ function openedLine(
     : "In effect: blocked";
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what a call of a covered row gets, the policy rules that matter and the owner's own rule taken together. Where a grant opens the row, see `openedLine`. Otherwise the restricts and the row's mode, the strictest winning: "In effect: a developer or tester, allowed", "… and you're asked every time", "… and you're asked the first time", or "In effect: blocked". Every covering restrict must be met, and rules that need the same roles are named once, so two rules for testers give "a tester". The owner's rule never loosens a restrict, so a person the restrict names gets the owner's rule and anyone else is refused. */
+/* UNIT_BOUNDARY_DESCRIPTION: what a call of a covered row gets, the policy rules that matter and the row's own rule taken together, the strictest winning, and what decides the row's own rule (`source`). Where a grant opens the row, see `openedLine`. Otherwise: "In effect: blocked by this agent's description" (its words go on the source line, see `sourceLine`), "In effect: a developer or tester, allowed by your setting", with no person where no company rule is given, "In effect: asked the first time by your setting", "… asked every time by <email>'s setting", "… asked the first time by the default for tools that post or change", "… by issue_write's rule". Every covering restrict must be met, and rules that need the same roles are named once, so two rules for testers give "a tester". The row's rule never loosens a restrict, so a person the restrict names gets the row's rule and anyone else is refused; `ownRule` says whether the row's mode is a rule a person set, its own or that of the tool it follows, which a grant never loosens. */
 export function inEffectLine(
   rules: readonly Pick<ShownCompanyRule, "roles" | "kind" | "policy">[],
   rule: ToolRule,
+  source: RuleSource,
   ownRule = false,
 ): string {
-  if (opens(rules, rule, ownRule)) return openedLine(rules, rule);
-  if (rule === "block") return "In effect: blocked";
+  const by = sourceText(source);
+  if (opens(rules, rule, ownRule)) return openedLine(rules, rule, by);
+  if (rule === "block") return `In effect: blocked by ${by}`;
   const who = distinctRoleSets(rules.filter((r) => !isGrant(r)))
     .map(personOf)
     .join(" and ");
-  const then = match(rule)
-    .with("allow", () => "allowed")
-    .with("ask", () => "and you're asked every time")
-    .with("ask_once", () => "and you're asked the first time")
-    .exhaustive();
-  return `In effect: ${who}, ${then}`;
+  return who
+    ? `In effect: ${who}, ${thenOf(rule)} by ${by}`
+    : `In effect: ${thenOf(rule)} by ${by}`;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the accessible name of a lock that shows policy rules: "Set by the company security policy", "Set by this agent's policy", or both where rules of both show. */
@@ -242,41 +281,95 @@ export function CompanyRuleNotes({
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: under a tool or an operation a policy rule covers, the rules that matter there, read-only, on their own line, and then what is in effect, those rules and the owner's own rule taken together; `ownRule` says whether the row's mode is its own rule or the own rule of the tool it follows, which a grant never loosens. `testId` is the row's; the lines take `<testId>-company` and `<testId>-effect`.
-export function CoveredRuleLines({
+// UNIT_BOUNDARY_DESCRIPTION: on a tool or an operation a policy rule covers and matters on, the rules as a small lock only, named "Set by the company security policy", "Set by this agent's policy" or both (see `policyLockLabel`). Its tooltip, on hover and on focus, gives each distinct sentence of the rules once, the Agent's own policy's first ("Agent policy · only testers · “<sentence>”", then "Company policy · developers or testers may · “<sentence>”"), then where the row's own rule comes from (`sourceLine`), then, in bold, what is in effect, the rules and the row's own rule taken together, with what decides that rule (see `inEffectLine`); the description's words show only here, never on the row; `ownRule` says whether the row's mode is a rule a person set, its own or that of the tool it follows, which a grant never loosens. `testId` is the lock's; the tooltip's text takes `<testId>-tooltip`.
+export function CompanyRuleIcon({
   rules,
   rule,
   ownRule,
+  source,
   testId,
 }: {
   rules: readonly ShownCompanyRule[];
   rule: ToolRule;
   ownRule: boolean;
+  source: RuleSource;
   testId: string;
 }) {
   if (rules.length === 0) return null;
   return (
-    <div className="flex flex-col gap-1">
-      <CompanyRuleNotes rules={rules} testId={`${testId}-company`} />
-      <p
-        className="break-words text-xs font-medium text-foreground"
-        aria-live="polite"
-        data-testid={`${testId}-effect`}
-      >
-        {inEffectLine(rules, rule, ownRule)}
-      </p>
-    </div>
+    <HintTooltip
+      label={policyLockLabel(rules)}
+      data-testid={testId}
+      className="rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+      content={
+        <span className="flex flex-col gap-1" data-testid={`${testId}-tooltip`}>
+          {sentencesOf(rules).map((sentence, i) => (
+            <span key={`${String(i)}-${sentence.text}`}>
+              {`${sentenceLabel(sentence)} · “${sentence.text}”`}
+            </span>
+          ))}
+          <SourceAndEffect
+            rules={rules}
+            rule={rule}
+            source={source}
+            ownRule={ownRule}
+          />
+        </span>
+      }
+    >
+      <Locked size={12} aria-hidden />
+    </HintTooltip>
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the visible "Your rule" caption before the owner's own control on a row a company rule covers, so the control reads as the owner's and the company rule under it as the company's. `testId` is the row's; the caption takes `<testId>-own`.
-export function OwnRuleCaption({ testId }: { testId: string }) {
+function SourceAndEffect({
+  rules,
+  rule,
+  source,
+  ownRule = false,
+}: {
+  rules: readonly ShownCompanyRule[];
+  rule: ToolRule;
+  source: RuleSource;
+  ownRule?: boolean;
+}) {
+  const line = sourceLine(source);
   return (
-    <span
-      className="text-xs text-muted-foreground"
-      data-testid={`${testId}-own`}
+    <>
+      {line && <span>{line}</span>}
+      <strong className="font-semibold">
+        {inEffectLine(rules, rule, source, ownRule)}
+      </strong>
+    </>
+  );
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: on a tool or an operation with a rule of its own and no company rule that matters, a small lock, as on a row a company rule covers, named "Why this rule" so a screen reader tells it from the company's,, whose tooltip, on hover and on focus, is where the rule comes from ("Agent description · “<its words>”", "Your setting · last changed …") and, in bold, what is in effect ("In effect: blocked by this agent's description", "In effect: asked the first time by your setting"). `testId` is the button's; the tooltip's text takes `<testId>-tooltip`.
+export function WhyRuleIcon({
+  rule,
+  source,
+  testId,
+}: {
+  rule: ToolRule;
+  source: RuleSource;
+  testId: string;
+}) {
+  return (
+    <Tooltip
+      content={
+        <span className="flex flex-col gap-1" data-testid={`${testId}-tooltip`}>
+          <SourceAndEffect rules={[]} rule={rule} source={source} />
+        </span>
+      }
     >
-      Your rule
-    </span>
+      <button
+        type="button"
+        aria-label="Why this rule"
+        className="inline-flex cursor-help items-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+        data-testid={testId}
+      >
+        <Locked size={12} aria-hidden />
+      </button>
+    </Tooltip>
   );
 }

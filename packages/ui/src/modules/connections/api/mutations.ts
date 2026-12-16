@@ -186,6 +186,10 @@ export function useSetGrantScope() {
 export function useSetGrantToolAccess() {
   return useMutation({
     ...trpc.connections.setGrantToolAccess.mutationOptions(),
+    onError: () =>
+      queryClient.invalidateQueries({
+        queryKey: trpc.connections.getAgentConnections.queryKey(),
+      }),
     meta: {
       invalidates: [trpc.connections.getAgentConnections.queryKey()],
       suppressErrorToast: true,

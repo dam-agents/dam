@@ -11,8 +11,10 @@
 #                Agent in the order the api-server read them, with the
 #                tool_rules rows of the grant
 #
-# A row is {id, tool_group, tool, operation, mode, answer}, as tool_rules
-# stores it, where answer is the remembered answer of an ask_once row,
+# A row is {id, tool_group, tool, operation, mode, origin, reason,
+# updated_by, answer}, as tool_rules stores it, where origin is description,
+# user or migrated, reason the description's own words for a row from the
+# description, and answer is the remembered answer of an ask_once row,
 # {verdict, answered_by, answered_at}, or null. The input is {agent,
 # connection, host, tool, operations, people}; people are read by the company
 # security policy's rules, below.
@@ -24,10 +26,11 @@
 # (operation). A grant's rule also carries remember, the ids of the ask_once
 # rows without an answer that the call read, whose answer the gate writes when
 # the call asks, and answer, the remembered answer the verdict follows, when
-# it follows one. A rule that a grant of a policy opened carries granted,
-# {policy, rule, text, roles}, where policy is company or agent; a refusal by
-# a restrict of a policy carries company or agent_policy, {rule, text, person,
-# roles}, below.
+# it follows one. A grant's rule also carries set_from, where the row that
+# gave its verdict came from: {origin, reason, by}. A rule that a grant of
+# a policy opened carries granted, {policy, rule, text, roles}, where policy
+# is company or agent; a refusal by a restrict of a policy carries company or
+# agent_policy, {rule, text, person, roles}, below.
 #
 # people are the people the Agent acts for, [{username, roles}], each a
 # Keycloak username with the realm roles of their sign-in, from the ACP
@@ -244,7 +247,7 @@ grant_base(rows, c) := {"verdict": row_verdict(r), "scope": "tool", "mode": r.mo
 # A grant's rule as the decision gives it: without the rows it read, with
 # remember (the unanswered ask_once rows the call read, each once) and, when
 # its verdict follows a remembered answer of a row it read, that answer.
-finished(rule, read) := with_answer(object.union(object.remove(rule, ["rows"]), {"remember": remember}), rule.rows) if {
+finished(rule, read) := with_set_from(with_answer(object.union(object.remove(rule, ["rows"]), {"remember": remember}), rule.rows), rule) if {
 	remember := [id |
 		some i, r in read
 		unanswered(r)
@@ -252,6 +255,26 @@ finished(rule, read) := with_answer(object.union(object.remove(rule, ["rows"]), 
 		not r.id in {x.id | some j, x in read; j < i}
 	]
 }
+
+# Where the first row that gave a grant's rule its verdict came from. A row
+# with no origin is a person's setting.
+set_from_of(rule) := {
+	"origin": object.get(r, "origin", "user"),
+	"reason": object.get(r, "reason", null),
+	"by": object.get(r, "updated_by", null),
+} if {
+	r := [x | some x in rule.rows; row_verdict(x) == rule.verdict][0]
+}
+
+with_set_from(finished_rule, rule) := object.union(finished_rule, {"set_from": s}) if {
+	s := set_from_of(rule)
+} else := finished_rule
+
+# The description's own words, for a rule that came from it.
+from_description(rule) := sprintf(", from the Agent's description: %q", [rule.set_from.reason]) if {
+	rule.set_from.origin == "description"
+	is_string(rule.set_from.reason)
+} else := ""
 
 with_answer(rule, read) := object.union(rule, {"answer": answers[0]}) if {
 	answers := [answer_of(r) |
@@ -288,7 +311,37 @@ grant_rule(rows, c) := finished(deciding_operation, read) if {
 	read := [r | some o in ruled; some r in o.rows]
 }
 
-subject_rule(c) := object.union(grant_rule(rows, c), {"source": "grant"}) if {
+# The rows of a grant that decide the call: every row but a row from the
+# description, of the tool or of one of its operations, that is looser than
+# what a person set for a wider scope. The api-server writes no such row; one
+# is left where a person set the wider rule later, or where an Ask once row
+# of the description remembers an allow. The call then follows the person's
+# rule.
+standing_rows(rows, c) := [r |
+	some r in rows
+	not outranked(rows, c, r)
+]
+
+outranked(rows, c, r) if {
+	r.tool == input.tool
+	object.get(r, "origin", "user") == "description"
+	some wider in wider_owner_rows(rows, c, r)
+	strictness[row_verdict(wider)] > strictness[row_verdict(r)]
+}
+
+# The rule a person set for the nearest wider scope of a row of the tool: for
+# a row of one operation the tool's own row, else, as for the tool's own row,
+# the row of the tool's group.
+wider_owner_rows(rows, c, r) := tool_rows if {
+	r.operation != null
+	tool_rows := [w | some w in operation_own_rows(rows, null); owner_origin(w)]
+	count(tool_rows) > 0
+} else := [w |
+	some w in group_rows(rows, group_of(c))
+	owner_origin(w)
+]
+
+subject_rule(c) := object.union(grant_rule(standing_rows(rows, c), c), {"source": "grant"}) if {
 	rows := grant_rows(c)
 	count(rows) > 0
 }
@@ -332,7 +385,7 @@ reason_of(rule) := sprintf("%s is allowed by %s, which says: %q", [
 	rule.answer
 }
 
-else := sprintf("%s is %s by %s", [subject_of(rule), said[rule.verdict], whose[rule.source][rule.scope]]) if {
+else := sprintf("%s is %s by %s%s", [subject_of(rule), said[rule.verdict], whose[rule.source][rule.scope], from_description(rule)]) if {
 	said := {"allow": "allowed", "ask": "asked for", "deny": "blocked"}
 	whose := {
 		"grant": grant_whose,
@@ -410,9 +463,10 @@ tool_decision := {
 #   1. every grant, from either policy, that covers the operation opens it
 #      (allow) when every person the Agent acts for holds one of its roles;
 #      nobody at all (people null or empty) gets no grant;
-#   2. the grant's own rule of the operation, or of its tool, where it is
-#      stricter than allow, still stands: a grant of a policy opens only what
-#      a group's Default or the Connection's tool mode gave;
+#   2. the owner's own rule of the operation, or of its tool, where it is
+#      stricter than allow, still stands: a grant never loosens a rule a
+#      person set for the tool or the operation. It does loosen a group rule,
+#      also one a person set to block, and a rule from the description;
 #   3. every restrict, from either policy, that covers the call refuses it
 #      when any person holds none of its roles, and nobody at all meets none.
 #
@@ -540,32 +594,36 @@ opening_grants(op) := [g |
 	grant_met(g)
 ]
 
+owner_origin(r) if object.get(r, "origin", "user") in {"user", "migrated"}
+
 operation_own_rows(rows, op) := [r |
 	some r in rows
 	r.tool == input.tool
 	r.operation == op
 ]
 
-# The grant's own rows of a tool or an operation that decide an operation of
-# the call: the
-# operation's own row, where it has one; else, the tool's own row; for a call
-# of no operation, the tool's own row and those of its operations. A group's
-# row (a Default) is not one: a grant opens what a Default gave.
-owner_rows(rows, op) := operation_own_rows(rows, op) if {
+# The rows a person set that decide an operation of the call for its owner:
+# the operation's own row, where a person set one; else, the tool's own row,
+# where a person set it, also beside a row of the operation that came from
+# the description; for a call of no operation, the tool's own row and those
+# of its operations that a person set.
+owner_rows(rows, op) := own if {
 	op != null
 	op != unknown_operation
-	count(operation_own_rows(rows, op)) > 0
-} else := operation_own_rows(rows, null) if {
+	own := [r | some r in operation_own_rows(rows, op); owner_origin(r)]
+	count(own) > 0
+} else := [r | some r in operation_own_rows(rows, null); owner_origin(r)] if {
 	op != null
 } else := [r |
 	some r in rows
 	r.tool == input.tool
+	owner_origin(r)
 ]
 
 # A grant's rule of one operation (or of the whole tool, op null) with the
-# policies' grants applied: a grant that opens it lifts it to allow, unless
-# the grant's own rule of the tool or the operation is stricter, which then
-# decides.
+# policies' grants applied: a grant that opens it lifts it to allow, unless a
+# rule a person set for the operation or its tool is stricter, which then
+# decides. A group rule never stands over a grant, also one a person set.
 policied(rule, rows, op) := rule if {
 	count(opening_grants(op)) == 0
 } else := rule if {

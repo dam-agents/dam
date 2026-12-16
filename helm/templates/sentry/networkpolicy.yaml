@@ -1,0 +1,72 @@
+{{- if and .Values.sentry.enabled .Values.sentry.networkPolicy.enabled }}
+{{- /*
+The data check admits the api-server alone, whose egress gate asks it, on
+its port; Sentry's Postgres admits the Sentry pod alone. The onboarder's
+health port and the data check's port admit the kubelet's probes, which
+istio-cni sources from 169.254.7.127 in ambient mode (as for the telemetry
+stores). OPA listens on the pod's loopback and needs no rule. HBONE (15008)
+is listed beside each port for mesh-to-mesh traffic.
+*/ -}}
+{{- $name := include "platform.sentry.fullname" . }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-ingress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sentry
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: sentry
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: apiserver
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.sentry.dataCheck.port }}
+        - protocol: TCP
+          port: 15008
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+      ports:
+        - protocol: TCP
+          port: {{ .Values.sentry.dataCheck.port }}
+        - protocol: TCP
+          port: {{ .Values.sentry.onboarder.healthPort }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "platform.sentry.postgres.fullname" . }}-ingress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sentry-postgres
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: sentry-postgres
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: sentry
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 15008
+{{- end }}

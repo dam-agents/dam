@@ -406,6 +406,8 @@ import {
 import {
   composeConnectionsAtBoot,
   composeConnectionsForOwner,
+  composeToolDescriptionBackfill,
+  sentryToolRulesOf,
   createConnectionGrantsCleanupHook,
   createConnectionNames,
   createGrantedConnectionTemplates,
@@ -418,7 +420,6 @@ import {
   createProviderEgressScopes,
   createToolAccessConnections,
   createToolAccessData,
-  sentryToolTargetsOf,
   createToolAnswerWriter,
   createToolCallLabels,
   listConnectionGrantAgentIds,
@@ -431,6 +432,10 @@ import { composeToolPolicy } from "./modules/tool-policy/compose.js";
 import { createActingFor } from "./modules/tool-policy/domain/acting-for.js";
 import { createSessionPeople } from "./modules/tool-policy/services/session-people.js";
 import { createSessionTokens } from "./modules/tool-policy/domain/session-token.js";
+import {
+  createSentryDataCheck,
+  sentryAgentOf,
+} from "./modules/tool-policy/infrastructure/sentry-data-check.js";
 import { agentServiceClient } from "./core/agent-service-client.js";
 import { oauthCallbackUrl } from "./modules/connections/domain/oauth-callback-url.js";
 import { outboundFetch } from "./modules/connections/infrastructure/outbound-fetch.js";
@@ -1347,6 +1352,20 @@ export async function bootstrap() {
     agents: agentsRepo,
   });
   const agentHasSentry = sentryAgents.has;
+  let shuttingDown = false;
+  /* UNIT_BOUNDARY_DESCRIPTION: every Agent for the Sentry API's list, each with Sentry on or off by the one read every decision takes the switch from (the install's switch, the Agent's own, or that of an Agent that launched it), so the onboarder sees a sub-agent or App under its launcher's switch. Once shutdown has begun the store may answer an empty list, which the onboarder would take as every Agent gone, so it refuses instead; the check follows the reads, so a shutdown that begins during them is caught too. */
+  const agentsNowForSentry = async () => {
+    const [agents, on] = await Promise.all([
+      agentsRepo.list(),
+      sentryAgents.now(),
+    ]);
+    if (shuttingDown) throw new Error("the api-server is shutting down");
+    const sentryOn = new Set(on);
+    return agents.map((agent) => ({
+      id: agent.id,
+      spec: { ...agent.spec, sentry: sentryOn.has(agent.id) },
+    }));
+  };
   const mcpHostOfGrant = async (agentId: string, connectionId: string) => {
     const granted =
       await createConnectionsRepository(db).listGrantedConnections(agentId);
@@ -1518,6 +1537,18 @@ export async function bootstrap() {
         storedParents,
       ),
   );
+  composeToolDescriptionBackfill({
+    db,
+    serviceFor: connectionsServiceFor,
+    log: (message) => getLogger().info(message),
+  })
+    .runOnce()
+    .catch((err: unknown) =>
+      getLogger().error(
+        { reason: formatError(err) },
+        "connections.tool_description_backfill_failed",
+      ),
+    );
   sweepManagedConnections(
     () => listManagedConnectionOwners(db),
     connectionsServiceFor,
@@ -2691,6 +2722,20 @@ export async function bootstrap() {
       agentHasSentry,
     ),
     toolAccessDecisions: toolPolicy.decisions,
+    ...(config.sentryEnabled && config.sentryDataCheckUrl
+      ? {
+          dataCheck: {
+            sentryAgent: sentryAgentOf({
+              agent: (agentId) => agentsRepo.get(agentId),
+            }),
+            ...createSentryDataCheck({
+              url: config.sentryDataCheckUrl,
+              token: config.sentryDataCheckToken,
+              timeoutMs: config.sentryDataCheckTimeoutMs,
+            }),
+          },
+        }
+      : {}),
     toolAccessPeople: createSessionPeople({
       actingFor,
       tokens: sessionTokens,
@@ -3426,11 +3471,17 @@ export async function bootstrap() {
     artifactLibraryFor,
     spendCalls: spend.agentSpend,
   };
-  const sentryToolRules = sentryToolTargetsOf({
-    db,
-    templates: connectionsBoot.templates,
-    agentExists: async (agentId) =>
-      Boolean((await agentsRepo.get(agentId).catch(() => null))?.owner),
+  const sentryToolRules = sentryToolRulesOf({
+    agentOf: async (agentId) => {
+      const agent = await agentsRepo.get(agentId).catch(() => null);
+      return agent?.owner
+        ? { owner: agent.owner, sentry: await agentHasSentry(agentId) }
+        : null;
+    },
+    connectionOwnerOf: async (connectionId) =>
+      (await createConnectionsRepository(db).getById(connectionId))?.ownerId ??
+      null,
+    serviceFor: connectionsServiceFor,
   });
   const sentryDeps =
     config.sentryServiceToken === undefined
@@ -3439,6 +3490,7 @@ export async function bootstrap() {
           port: config.sentryPort,
           token: config.sentryServiceToken,
           toolRules: sentryToolRules,
+          agents: { list: agentsNowForSentry },
           companyPolicy: {
             read: companyPolicy.read,
             write: (version: number, rules: readonly CompanyRuleInput[]) =>
@@ -3479,6 +3531,7 @@ export async function bootstrap() {
   void leaderLease.start();
 
   const cleanup = async (): Promise<void> => {
+    shuttingDown = true;
     toolAccessChangesSub.unsubscribe();
     toolPolicy.sync.stop();
     publicAgentProfileSub.unsubscribe();

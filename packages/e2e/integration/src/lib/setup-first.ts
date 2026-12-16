@@ -38,17 +38,26 @@ if (import.meta.main) {
     ["free", "loop"],
   );
 
-  for (const tier of ["", "1"]) {
-    process.env.E2E_FULL = tier;
+  for (const [full, sentry] of [
+    ["", ""],
+    ["1", ""],
+    ["", "1"],
+  ]) {
+    process.env.E2E_FULL = full;
+    process.env.E2E_SENTRY = sentry;
     const { default: config } = await import(
-      `../../playwright.config.ts?full=${tier}`
+      `../../playwright.config.ts?full=${full}&sentry=${sentry}`
     );
     const projects = (config.projects ?? []) as ProjectOrder[];
     assert.ok(projects.some(({ name }) => name === "setup"));
+    assert.equal(
+      projects.some(({ name }) => name === "sentry"),
+      sentry === "1",
+    );
     assert.deepEqual(
       projectsBeforeSetup(projects),
       [],
-      `E2E_FULL="${tier}": these projects can start before setup`,
+      `E2E_FULL="${full}" E2E_SENTRY="${sentry}": these projects can start before setup`,
     );
   }
   console.log("setup-first self-check OK");

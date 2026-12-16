@@ -13,6 +13,7 @@ import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import {
   changeToolAccess,
+  chosenScopesOf,
   formatToolAccess,
   toolAccessLines,
   type ToolAccessChange,
@@ -93,11 +94,13 @@ export async function scopeGrantToolAccess(deps: {
       );
     }
     const sent = changeToolAccess(current, change);
+    const chosen = chosenScopesOf(current, change);
     const res = await trpcCall(async () => {
       await trpc.connections.setGrantToolAccess.mutate({
         agentId: agent.id,
         connectionId: connection.id,
         access: sent,
+        ...(chosen.length > 0 && { chosen }),
       });
     });
     exitOnServiceError(res, host);

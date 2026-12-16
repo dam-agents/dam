@@ -50,6 +50,20 @@ function policyWhy(says: string, rule: RefusingCompanyRule): string {
   return `${says} says: "${quoted(rule.text)}" and ${who}`;
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: where the rule that refused a call came from, as a refusal names it: the Agent's description, with its own words, or a setting of the Connection's owner, which also covers a rule copied from the release before.
+export interface RefusingRuleSource {
+  readonly origin: "description" | "user" | "migrated";
+  readonly reason: string | null;
+}
+
+function sourceOf(source: RefusingRuleSource): string {
+  if (source.origin === "description" && source.reason)
+    return ` Its rule comes from this agent's description, which says: "${quoted(source.reason)}".`;
+  if (source.origin === "description")
+    return " Its rule comes from this agent's description.";
+  return " Its rule is a setting the Connection's owner chose for this agent.";
+}
+
 function limits(limit: ToolAccessLimit): string {
   return `the Connection "${limit.connectionName}" limits the tool calls of this agent`;
 }
@@ -128,7 +142,7 @@ function refusedList(refused: readonly RefusedTool[]): string {
   return `the tools ${named.join(", ")} are`;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call of a tool that is blocked for this agent. It is a JSON-RPC error on a successful HTTP reply, one for each request of the body that has an id, and none for an answer the client sent to the server, so the MCP client hands the text to the agent as the tool's error and the session goes on. The text says that the platform's gateway refused the call, not the server, names the tool and the Connection, says the tool is blocked for this agent, and says who can allow it and where. A tool refused by a rule of one of its operations is named by that operation ("the close operation of the tool "issue_write""). A tool whose Ask once rule remembers a deny says it was denied before, and when, and that Ask again asks anew. A call a restrict of the company security policy refused quotes the policy's sentence and names the person who does not meet it, or says nobody signed in is behind the call, and says only an Operator changes the policy; one a restrict of the agent's own policy refused quotes it as "the agent's policy says: …" the same way, and says only the agent's owner changes it.
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call of a tool that is blocked for this agent. It is a JSON-RPC error on a successful HTTP reply, one for each request of the body that has an id, and none for an answer the client sent to the server, so the MCP client hands the text to the agent as the tool's error and the session goes on. The text says that the platform's gateway refused the call, not the server, names the tool and the Connection, says the tool is blocked for this agent, and says who can allow it and where. A tool refused by a rule of one of its operations is named by that operation ("the close operation of the tool "issue_write""). A tool whose Ask once rule remembers a deny says it was denied before, and when, and that Ask again asks anew. Otherwise a refusal of one tool names its rule's source: a rule from the Agent's description quotes the description's words, and any other rule of the grant says it is the Connection's owner's setting. A call a restrict of the company security policy refused quotes the policy's sentence and names the person who does not meet it, or says nobody signed in is behind the call, and says only an Operator changes the policy; one a restrict of the agent's own policy refused quotes it as "the agent's policy says: …" the same way, and says only the agent's owner changes it.
 export function refusedToolCalls(
   limit: ToolAccessLimit,
   input: {
@@ -136,6 +150,7 @@ export function refusedToolCalls(
     ids: readonly JsonRpcId[];
     batch: boolean;
     deniedBefore?: { answeredAt: string };
+    setFrom?: RefusingRuleSource;
     company?: RefusingCompanyRule;
     agentPolicy?: RefusingCompanyRule;
   },
@@ -151,11 +166,66 @@ export function refusedToolCalls(
   }
   const tools = refusedList(input.refused);
   const [only] = input.refused;
+  const one = only !== undefined && input.refused.length === 1;
   const before =
-    input.deniedBefore && only && input.refused.length === 1
+    input.deniedBefore && one
       ? `: ${calledOf(only)} was denied before, at ${input.deniedBefore.answeredAt}, and its rule is Ask once, which remembers that answer until someone chooses Ask again`
       : "";
-  const message = `Refused by the platform's egress gateway, not by ${limit.host}: ${tools} blocked for this agent on the Connection "${limit.connectionName}"${before}, so the call was not made.${unsent} ${wayOut()}`;
+  const source =
+    input.setFrom && one && !input.deniedBefore ? sourceOf(input.setFrom) : "";
+  const message = `Refused by the platform's egress gateway, not by ${limit.host}: ${tools} blocked for this agent on the Connection "${limit.connectionName}"${before}, so the call was not made.${source}${unsent} ${wayOut()}`;
+  return jsonRpcErrors(message, input.ids, input.batch);
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call that carries data a rule of the company security policy says may not go where the call goes. It quotes the policy's own sentences and says, in plain words, what data the call carries, names the tool and the Connection, and says only an Operator changes the policy. It answers every request of the body, in the same shape as a refusal of a blocked tool, since no part of a refused body is sent.
+export function dataRefusedToolCall(
+  limit: ToolAccessLimit,
+  input: {
+    refused: RefusedTool;
+    policy: readonly string[];
+    carries: string;
+    ids: readonly JsonRpcId[];
+    batch: boolean;
+  },
+): ToolAccessRefusal {
+  const unsent = input.batch ? " No request of this batch was sent." : "";
+  const sentences = input.policy.map((text) => `"${quoted(text)}"`);
+  const says = sentences.length > 0 ? sentences.join(" and ") : '""';
+  const message = `Refused by the platform's egress gateway, not by ${limit.host}: this call of ${namedCall(input.refused)} on the Connection "${limit.connectionName}" was not made, because the company security policy says: ${says} and this call carries ${quoted(input.carries)}.${unsent} The company security policy applies to every agent; only an Operator can change it, on the Operator page.`;
+  return jsonRpcErrors(message, input.ids, input.batch);
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call whose data could not be checked against the company security policy just now: the check gave no verdict in time, could not be reached, or answered something that is not a verdict. Nothing is sent, so the gate fails closed, and the text asks for a retry. It answers every request of the body, in the same shape as a refusal of a blocked tool.
+export function dataUncheckedToolCalls(
+  limit: ToolAccessLimit,
+  input: { ids: readonly JsonRpcId[]; batch: boolean },
+): ToolAccessRefusal {
+  const unsent = input.batch ? " No request of this batch was sent." : "";
+  const message = `Refused by the platform's egress gateway, not by ${limit.host}: the data this call carries on the Connection "${limit.connectionName}" could not be checked against the company security policy just now, so the call was not made.${unsent} Retry in a few seconds.`;
+  return jsonRpcErrors(message, input.ids, input.batch);
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call whose data is larger than the data check reads, as the check says in its undecided answer. The same call is refused again, so the text asks for no retry and says a smaller call can pass. It answers every request of the body, in the same shape as a refusal of a blocked tool.
+export function dataTooLargeToCheck(
+  limit: ToolAccessLimit,
+  input: { ids: readonly JsonRpcId[]; batch: boolean },
+): ToolAccessRefusal {
+  const unsent = input.batch ? " No request of this batch was sent." : "";
+  const message = `Refused by the platform's egress gateway, not by ${limit.host}: the data this call carries on the Connection "${limit.connectionName}" is larger than can be checked against the company security policy, so the call was not made.${unsent} Send the data in smaller calls.`;
+  return jsonRpcErrors(message, input.ids, input.batch);
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a request that carries more tool calls than the data check reads for one request. The check reads one call at a time for every Agent, so the gate refuses the whole body before it asks about any call. The text says how many calls the request carries and how many one request may carry, and asks for no retry, since the same request is refused again. It answers every request of the body, in the same shape as a refusal of a blocked tool.
+export function dataTooManyCalls(
+  limit: ToolAccessLimit,
+  input: {
+    calls: number;
+    max: number;
+    ids: readonly JsonRpcId[];
+    batch: boolean;
+  },
+): ToolAccessRefusal {
+  const message = `Refused by the platform's egress gateway, not by ${limit.host}: this request carries ${input.calls} tool calls on the Connection "${limit.connectionName}", and the data of at most ${input.max} is checked for one request, so no request of this batch was sent. Send at most ${input.max} tool calls in one request.`;
   return jsonRpcErrors(message, input.ids, input.batch);
 }
 

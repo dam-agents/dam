@@ -114,10 +114,12 @@ const savedAccess = (
   overrides: GrantToolAccess["overrides"],
   more: Partial<GrantToolAccess> = {},
   connectionId = "conn-slack",
+  startedFrom: GrantToolAccess = READ_ONLY,
 ) => ({
   agentId: "agent-standup",
   connectionId,
   access: { ...READ_ONLY, overrides, ...more },
+  startedFrom,
 });
 
 beforeEach(() => {
@@ -174,11 +176,20 @@ describe("a tool's own rule equal to its group's", () => {
 
   // TEST_SCENARIO: the grant stores Block on slack_send_message, equal to its group's, as the CLI keeps it; the owner allows slack_add_reaction in the dialog and saves: both rules are sent.
   it("keeps a stored rule equal to its group when another row changes", async () => {
-    open({ ...READ_ONLY, overrides: { slack_send_message: "block" } });
+    const stored: GrantToolAccess = {
+      ...READ_ONLY,
+      overrides: { slack_send_message: "block" },
+    };
+    open(stored);
     pick("tool-rule-slack_add_reaction-rule", "allow");
     await save();
     expect(server.saved).toEqual([
-      savedAccess({ slack_send_message: "block", slack_add_reaction: "allow" }),
+      savedAccess(
+        { slack_send_message: "block", slack_add_reaction: "allow" },
+        {},
+        "conn-slack",
+        stored,
+      ),
     ]);
   });
 });

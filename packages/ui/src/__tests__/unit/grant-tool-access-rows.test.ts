@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: Where an MCP connection's tool access shows, per Agent. On an Agent's Connections the rows stay as they are, the line under the name says this Agent's access, Tool access opens the dialog for this Agent, and "Writes without asking" marks a grant that lets a tool write without asking. On the Connections page the row is the account only, with no mode and no connection-wide Tool access; "Used by N agents" opens a list inside the row with each Agent's access and its own Tool access, the Agents that write without asking first, six at first and the rest behind "Show N more", and the row counts the Agents that write without asking. Every tool rule counts, also one on a tool the tool list does not name. The platform connection's row instead says whether the Agent acts as the owner or as itself. Acting as its owner it offers no button: the app has no way to make an Agent act as its owner. Acting as itself, its owner gets Change, the switches granted to the Agent's own key, kept as one list.
+// TEST_OVERVIEW: Where an MCP connection's tool access shows, per Agent. On an Agent's Connections the rows stay as they are, with no summary of this Agent's access and no "Writes without asking" mark, and Tool access opens the dialog for this Agent, whose tool rows show what runs without asking. On the Connections page the row is the account only, with no mode and no connection-wide Tool access; "Used by N agents" opens a list inside the row with each Agent's access and its own Tool access, the Agents that write without asking first, six at first and the rest behind "Show N more", and the row counts the Agents that write without asking. Every tool rule counts, also one on a tool the tool list does not name. The platform connection's row instead says whether the Agent acts as the owner or as itself, and offers no button: the app has no way to make an Agent act as its owner.
 import {
   ALL_KEY_SWITCH_IDS,
   type ConnectionView,
@@ -21,7 +21,7 @@ import { catalogRowScope } from "../../modules/connections/hooks/use-grant-row-s
 
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
-const server = vi.hoisted(() => ({ saved: [] as unknown[] }));
+const server = vi.hoisted(() => ({ saved: [] as unknown[], refuse: false }));
 
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: ReactNode }) => children,
@@ -46,6 +46,7 @@ vi.mock("../../modules/connections/api/mutations.js", () => ({
     error: null,
     mutateAsync: async (vars: unknown) => {
       server.saved.push(vars);
+      if (server.refuse) throw new Error("The tool access changed.");
     },
   }),
   useRefreshConnectionTools: () => ({
@@ -122,6 +123,7 @@ function render(node: ReactNode) {
 
 beforeEach(() => {
   server.saved = [];
+  server.refuse = false;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -160,25 +162,22 @@ describe("an Agent's Connections", () => {
       }),
     });
 
-  // TEST_SCENARIO: the row keeps its account line and adds this Agent's access to it; a read only grant carries no mark and the connection-wide mode line is gone.
-  it("says this Agent's access under the name", () => {
+  // TEST_SCENARIO: the row keeps its account line and says nothing of this Agent's access, which its tool rows in the dialog show; it carries no mark and no connection-wide mode line.
+  it("keeps the row free of an access summary", () => {
     render(panel(access("allow", "block")));
     expect(
       byTestId(`catalog-connection-account-${SLACK.id}`)!.textContent,
-    ).toBe("Acts as Tomas (apoco) · Read only");
+    ).toBe("Acts as Tomas (apoco)");
     expect(byTestId(`grant-writes-mark-${SLACK.id}`)).toBeNull();
     expect(byTestId(`catalog-narrow-${SLACK.id}`)).toBeNull();
   });
 
-  // TEST_SCENARIO: a grant that lets a tool that does not read run without asking is marked on the row.
-  it("marks a grant that writes without asking", () => {
+  // TEST_SCENARIO: a grant that lets a tool that does not read run without asking shows no warning and no summary on the row; the warning is on that tool's row in the dialog.
+  it("marks no grant that writes without asking", () => {
     render(panel(access("allow", "ask", { slack_add_reaction: "allow" })));
-    expect(byTestId(`grant-writes-mark-${SLACK.id}`)!.textContent).toBe(
-      "Writes without asking",
-    );
-    expect(byTestId(`connection-scope-${SLACK.id}`)!.textContent).toBe(
-      "Asks before 1 tool · 1 writes without asking",
-    );
+    expect(byTestId(`grant-writes-mark-${SLACK.id}`)).toBeNull();
+    expect(byTestId(`connection-scope-${SLACK.id}`)).toBeNull();
+    expect(document.body.textContent).not.toContain("without asking");
   });
 
   // TEST_SCENARIO: Tool access on the row opens the dialog for this Agent, and its save names this Agent and this connection only.
@@ -195,17 +194,15 @@ describe("an Agent's Connections", () => {
         agentId: "agent-standup",
         connectionId: SLACK.id,
         access: access("allow", "ask"),
+        startedFrom: access("allow", "block"),
       },
     ]);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  // TEST_SCENARIO: a viewer who may not set tool access sees the access line but no Tool access, and a grant with no tool access of its own, as for a connection the gateway does not read, shows none.
+  // TEST_SCENARIO: a viewer who may not set tool access sees no Tool access, and a grant with no tool access of its own, as for a connection the gateway does not read, shows none.
   it("shows Tool access only where it can be set", () => {
     render(panel(access("allow", "block"), false));
-    expect(byTestId(`connection-scope-${SLACK.id}`)!.textContent).toBe(
-      "Read only",
-    );
     expect(byTestId(`grant-tool-access-${SLACK.id}`)).toBeNull();
 
     render(panel(undefined));
@@ -321,8 +318,38 @@ describe("a connection's row on the Connections page", () => {
         agentId: "agent-1",
         connectionId: SLACK.id,
         access: access("allow", "ask", { slack_add_reaction: "block" }),
+        startedFrom: access("allow", "ask"),
       },
     ]);
+  });
+
+  // TEST_SCENARIO: one Agent's Tool access is open when its grant changes, and Save is refused. Once the list reads the grants again, the dialog is still open and shows the grant as it is now, not as it was when the dialog opened.
+  it("shows the newer grant in an open Tool access after a refused save", async () => {
+    render(row());
+    act(() => byTestId(`connection-used-by-${SLACK.id}`)!.click());
+    act(() =>
+      byTestId(`connection-agent-${SLACK.id}-agent-1-tool-access`)!.click(),
+    );
+    act(() => byTestId("tool-rule-slack_add_reaction-rule-block")!.click());
+    server.refuse = true;
+    await act(async () => byTestId("grant-tool-access-submit")!.click());
+    const newer = holders.map((holder) =>
+      holder.id === "agent-1"
+        ? { ...holder, toolAccess: access("allow", "block") }
+        : holder,
+    );
+    render(
+      createElement(ConnectionRowCard, {
+        connection: SLACK,
+        template: undefined,
+        usedBy: newer,
+        maintenance: { onReauthenticate: () => {} },
+      }),
+    );
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(
+      byTestId("tool-group-write-rule-block")!.getAttribute("aria-checked"),
+    ).toBe("true");
   });
 
   // TEST_SCENARIO: the tool list failed to load and the owner allowed slack_send_message for one Agent from the CLI; that Agent's line warns and the row counts it, since the gateway lets the post through.

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+#MISE description="Build the Sentry data check's image, with the classifier's weights, to dist/oci/sentry-data-check.tar"
+#MISE sources=["src/**/*.py", "pyproject.toml", "uv.lock", "classifier.pin", ".mise/lib/pack.sh", ".mise/tasks/oci-data-check", "{{config_root}}/../../.mise/tasks/image/pack", "{{config_root}}/../../.mise/config.toml"]
+#MISE outputs=["dist/oci/sentry-data-check.tar"]
+# The data check's extra alone: sentry's classifier, with CPU-only torch, and
+# the Postgres stores. The weights are a separate artifact, never in this
+# repository: the model generation classifier.pin names, fetched at its commit
+# and checked against its digests, or, given SENTRY_CLASSIFIER_WEIGHTS, the
+# directory of one generation with its config.json and model.safetensors (the
+# git-LFS object itself, not its pointer), such as lab-data-governance's
+# classification/model/20260304. They land at /opt/sentry/model, which the
+# image's CLASSIFICATION_MODEL_DIR names.
+set -euo pipefail
+weights="${SENTRY_CLASSIFIER_WEIGHTS:-}"
+if [ -z "$weights" ]; then
+  pin=classifier.pin
+  repository="$(sed -n 's/^repository=//p' "$pin")" commit="$(sed -n 's/^commit=//p' "$pin")"
+  path="$(sed -n 's/^path=//p' "$pin")"
+  weights="$(mktemp -d)"
+  trap 'rm -rf "$weights"' EXIT
+  curl -fsSL --retry 3 -o "$weights/config.json" \
+    "https://raw.githubusercontent.com/$repository/$commit/$path/config.json"
+  curl -fsSL --retry 3 -o "$weights/model.safetensors" \
+    "https://media.githubusercontent.com/media/$repository/$commit/$path/model.safetensors"
+  for f in config:config.json model:model.safetensors; do
+    sum="$(sed -n "s/^${f%%:*}-sha256=//p" "$pin")"
+    echo "$sum  $weights/${f#*:}" | sha256sum -c --quiet - ||
+      { echo "$repository $commit $path/${f#*:}: digest is not $sum" >&2; exit 1; }
+  done
+fi
+if [ ! -f "$weights/config.json" ] || [ ! -f "$weights/model.safetensors" ]; then
+  echo "SENTRY_CLASSIFIER_WEIGHTS must name a directory with config.json and model.safetensors" >&2
+  exit 2
+fi
+if [ "$(wc -c < "$weights/model.safetensors")" -lt 1000000 ]; then
+  echo "$weights/model.safetensors is a git-LFS pointer, not the weights: git lfs pull them first" >&2
+  exit 2
+fi
+. .mise/lib/pack.sh
+EXTRA=data-check TAR=dist/oci/sentry-data-check.tar TAG=platform-sentry-data-check:latest \
+  MODULE=platform_sentry.data_check WEIGHTS="$weights" sentry_pack

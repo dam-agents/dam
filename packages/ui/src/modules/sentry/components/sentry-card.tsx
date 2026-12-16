@@ -8,7 +8,7 @@ import { useSetSentry } from "../api/mutations.js";
 import { useSentryOffered } from "../hooks/use-sentry-offered.js";
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: the Agent's Sentry switch in its General settings, under the name the install gives it. It shows on an install that has Sentry, to a person who has the `sentry` feature on, and on an Agent that already has Sentry on to everyone who sees its settings, so its owner can always turn it off. The feature decides only whether the switch is offered, never whether the rules apply. On, the rules of the company security policy and of the Agent's own policy decide the Agent's tool calls, and the owner sees them, read-only, in each Connection's tool access, beside the owner's own rules. Only who may set the Agent's tool access may turn it: the owner.
+ * UNIT_BOUNDARY_DESCRIPTION: the Agent's Sentry switch in its General settings, under the name the install gives it. It shows on an install that has Sentry, to a person who has the `sentry` feature on, and on an Agent that already has Sentry on to everyone who sees its settings, so its owner can always turn it off. The feature decides only whether the switch is offered, never whether the rules apply. On, Sentry fills in the Agent's tool rules from its description, and again whenever the description changes, and the rules of the company security policy and of the Agent's own policy decide the Agent's tool calls; the owner sees them in each Connection's tool access, the policies' rules read-only. Only who may set the Agent's tool access may turn it: the owner.
  */
 export function SentryCard({ agent }: { agent: AgentView }) {
   const sentry = useInstallCapabilities().data?.sentry;
@@ -32,9 +32,11 @@ export function SentryCard({ agent }: { agent: AgentView }) {
         description={
           sentry.description ?? (
             <>
-              Put this agent&apos;s tool calls under the company security policy
-              and this agent&apos;s own policy. You see their rules, read-only,
-              in each Connection&apos;s tool access, beside your own.
+              Fill in this agent&apos;s tool rules from its description, and
+              again whenever the description changes, and put its tool calls
+              under the company security policy and this agent&apos;s own
+              policy. You see them in each Connection&apos;s tool access, the
+              policies&apos; rules read-only.
             </>
           )
         }

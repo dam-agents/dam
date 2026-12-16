@@ -196,6 +196,24 @@ data:
             "post.logout.redirect.uris": {{ ternary (printf "%s/auth/login*##%s/auth/login*" $shareUrl $backShareUrl) (printf "%s/auth/login*" $shareUrl) (not (empty $backShareUrl)) | quote }}
           }
         }
+        {{- if .Values.sentry.enabled }},
+        {{- /* Sentry's onboarder reads the realm's roles, which the
+               company security policy names, with this client's service
+               account, through the Admin REST API: so the kc-admin-api
+               scope's audience, as for the api client above. */}}
+        {
+          "clientId": {{ .Values.sentry.keycloak.clientId | quote }},
+          "enabled": true,
+          "publicClient": false,
+          "clientAuthenticatorType": "client-secret",
+          "secret": "$(env:SENTRY_KEYCLOAK_CLIENT_SECRET)",
+          "standardFlowEnabled": false,
+          "directAccessGrantsEnabled": false,
+          "serviceAccountsEnabled": true,
+          "protocol": "openid-connect",
+          "defaultClientScopes": ["web-origins", "acr", "roles", "profile", "basic", "email", "kc-admin-api"]
+        }
+        {{- end }}
       ],
       {{- if $envUrl }}
       {{- /* A person's own OAuth clients sign in to one Environment
@@ -366,6 +384,16 @@ data:
             "realm-management": ["view-users"]
           }
         }
+        {{- if .Values.sentry.enabled }},
+        {
+          "username": {{ printf "service-account-%s" (lower .Values.sentry.keycloak.clientId) | quote }},
+          "enabled": true,
+          "serviceAccountClientId": {{ .Values.sentry.keycloak.clientId | quote }},
+          "clientRoles": {
+            "realm-management": ["view-realm", "view-users"]
+          }
+        }
+        {{- end }}
       ]
     }
 {{- end }}

@@ -132,10 +132,14 @@ export type { SecretRef };
 export const toolMode = z.enum(["allow-all", "read-only", "needs-approval"]);
 export type ToolMode = z.infer<typeof toolMode>;
 
-// UNIT_BOUNDARY_DESCRIPTION: one tool an MCP server lists. `readOnly` is the server's `readOnlyHint`, or the Template's own read list where it declares one.
+/* UNIT_BOUNDARY_DESCRIPTION: the most characters of a tool's description, as its server gives it, that a Connection keeps. */
+export const MAX_TOOL_DESCRIPTION_LENGTH = 2000;
+
+// UNIT_BOUNDARY_DESCRIPTION: one tool an MCP server lists. `readOnly` is the server's `readOnlyHint`, or the Template's own read list where it declares one. `description` is the server's own description of the tool, trimmed and cut to 2,000 characters, and absent where the server gives none or the list was read before descriptions were kept.
 export const connectionTool = z.object({
   name: z.string(),
   readOnly: z.boolean(),
+  description: z.string().max(MAX_TOOL_DESCRIPTION_LENGTH).optional(),
 });
 export type ConnectionTool = z.infer<typeof connectionTool>;
 
@@ -160,6 +164,19 @@ export const grantToolAnswer = z.object({
   answeredAt: z.string(),
 });
 export type GrantToolAnswer = z.infer<typeof grantToolAnswer>;
+
+// UNIT_BOUNDARY_DESCRIPTION: where one rule of a grant's tool access came from: `description`, filled in from the Agent's description, with the description's own words as `reason`; `user`, set by a person (their subject, and their email where the directory has one), or `migrated`, copied from the tool access of the release before, with when it last changed (`setAt`). A rule someone changes becomes theirs; the description never overrides it. On a person's or a migrated rule, `described` is the rule the description gives the same scope, with its words, which the owner can reset to. `chosen` says whether a person chose the rule: false on the rules a new grant starts with, absent on a rule stored before the platform kept that.
+export const grantToolOrigin = z.object({
+  rule: toolAnswerRule,
+  origin: z.enum(["description", "user", "migrated"]),
+  reason: z.string().optional(),
+  described: z.object({ rule: toolRule, reason: z.string() }).optional(),
+  chosen: z.boolean().optional(),
+  setBy: z.string(),
+  setByEmail: z.string().optional(),
+  setAt: z.string(),
+});
+export type GrantToolOrigin = z.infer<typeof grantToolOrigin>;
 
 // UNIT_BOUNDARY_DESCRIPTION: the tool access of one Agent on one MCP Connection, kept on the grant. `read` is the rule of the read tools and `write` the rule of every other tool, a tool the stored list does not name included. `overrides` names the tools with a rule of their own, also one equal to their group's. `operations` names, for a tool that does several things through its arguments, the operations with a rule of their own, also one equal to their tool's; an operation it leaves out follows its tool's rule. Absent is no rule for any operation.
 export const grantToolAccess = z.object({
@@ -415,6 +432,8 @@ export const agentConnections = z.object({
       channels: z.array(z.string()).optional(),
       /* UNIT_BOUNDARY_DESCRIPTION: the remembered answers of the grant's Ask once rules. Absent where the grant has no tool access. */
       toolAnswers: z.array(grantToolAnswer).optional(),
+      /* UNIT_BOUNDARY_DESCRIPTION: where each rule the grant stores came from. Absent where the grant has no tool access. */
+      toolOrigins: z.array(grantToolOrigin).optional(),
       scope: grantScope.optional(),
       /* UNIT_BOUNDARY_DESCRIPTION: GitHub refused to renew the token this grant names for its scope, so the Agent's access through it has run out or soon will; the owner changes the scope or repairs the account. Absent while the token renews. */
       tokenRefused: z.literal(true).optional(),
@@ -550,11 +569,14 @@ export interface ConnectionsService {
   /** UNIT_BOUNDARY_DESCRIPTION: sets the tool mode of an MCP Connection, one of the modes it offers. The gateway reads the mode on every tool call, so it holds from the next call with no restart. */
   setToolMode(input: { id: string; mode: ToolMode }): Promise<void>;
 
-  /** UNIT_BOUNDARY_DESCRIPTION: sets what one Agent may do with the tools of an MCP Connection granted to it. Only the Connection's owner sets it, and only on a Connection whose requests the gateway reads. The gateway reads it on every tool call, so it holds from the Agent's next call with no restart, and no other Agent's access changes. */
+  /** UNIT_BOUNDARY_DESCRIPTION: sets what one Agent may do with the tools of an MCP Connection granted to it. Only the Connection's owner sets it, and only on a Connection whose requests the gateway reads. The gateway reads it on every tool call, so it holds from the Agent's next call with no restart, and no other Agent's access changes. A rule the save changes becomes the person's, also one equal to the description's. Beside the access, `chosen` names the rules the person picked by hand, also one equal to the rule stored, which then becomes the person's, and `resetToDescription` the rules the person reset to the description's, which take the description's rule again. A save with neither leaves every rule it does not change as it was. `startedFrom` is the access the client read before the person changed it: where the grant's rules no longer store it, as after a write from the description, the save writes nothing and is refused as a conflict, so the person reviews the rules as they are now. A remembered answer given since is no change. */
   setGrantToolAccess(input: {
     agentId: string;
     connectionId: string;
     access: GrantToolAccess;
+    chosen?: readonly ToolAnswerRule[];
+    resetToDescription?: readonly ToolAnswerRule[];
+    startedFrom?: GrantToolAccess;
   }): Promise<void>;
 
   /** UNIT_BOUNDARY_DESCRIPTION: Ask again: forgets the remembered answer of one Ask once rule of an Agent's grant, so the rule's next call asks again. A rule with no answer is left as it is. */

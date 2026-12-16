@@ -293,7 +293,7 @@ const configSchema = z.object({
   extAuthzPort: z.coerce.number().default(4002),
   /* UNIT_BOUNDARY_DESCRIPTION: the OPA sidecar that decides the tool access of every MCP tool call the egress gate checks, on the pod's loopback. The chart runs it beside the api-server; an api-server that cannot reach it refuses every call a grant limits. */
   opaUrl: z.url().default("http://127.0.0.1:8181"),
-  /* UNIT_BOUNDARY_DESCRIPTION: Sentry, which splits the install's company security policy, and each Agent's own policy, into rules that decide the tool calls of each Agent with Sentry on (Helm apiServer.sentry). Enabled shows each Agent's switch, under the install's name for it. The token is the bearer Sentry presents to the in-cluster API `/internal/sentry`, served on a port of its own that no ingress routes to; unset, that API is not served. */
+  /* UNIT_BOUNDARY_DESCRIPTION: Sentry, the install's onboarding that fills in an Agent's tool rules from its description, and splits the install's company security policy, and each Agent's own policy, into rules that decide the tool calls of each Agent with Sentry on (Helm apiServer.sentry). Enabled shows each Agent's switch, under the install's name for it. The token is the bearer Sentry presents to the in-cluster API `/internal/sentry`, served on a port of its own that no ingress routes to; unset, that API is not served. */
   sentryEnabled: z
     .enum(["true", "false"])
     .default("false")
@@ -302,6 +302,10 @@ const configSchema = z.object({
   sentryDescription: z.string().min(1).optional(),
   sentryServiceToken: z.string().min(16).optional(),
   sentryPort: z.coerce.number().default(4003),
+  /* UNIT_BOUNDARY_DESCRIPTION: Sentry's data check (Helm apiServer.sentry.dataCheck), which the egress gate asks about the data of every tool call of an Agent with Sentry on that the tool-access policy allowed or asks about. Unset, the install has no data check. The token is the bearer the gate presents; with the address set and no token, every such call is refused. The timeout covers the check's own wait for its verdict, and no answer within it refuses the call. */
+  sentryDataCheckUrl: z.url().optional(),
+  sentryDataCheckToken: z.string().min(16).optional(),
+  sentryDataCheckTimeoutMs: z.coerce.number().int().positive().default(6_000),
   databaseUrl: z.string(),
   databaseCaCertPath: z.string().optional(),
   /* UNIT_BOUNDARY_DESCRIPTION: the most connections the api-server's pool opens. Two at least, because a lock is a transaction of its own and the work inside it reads the pool: a pool of one would wait on itself. */
@@ -564,6 +568,10 @@ export function loadConfig(): Config {
     sentryDescription: process.env.SENTRY_DESCRIPTION || undefined,
     sentryServiceToken: process.env.SENTRY_SERVICE_TOKEN || undefined,
     sentryPort: process.env.SENTRY_PORT,
+    sentryDataCheckUrl: process.env.SENTRY_DATA_CHECK_URL || undefined,
+    sentryDataCheckToken: process.env.SENTRY_DATA_CHECK_TOKEN || undefined,
+    sentryDataCheckTimeoutMs:
+      process.env.SENTRY_DATA_CHECK_TIMEOUT_MS || undefined,
     databaseUrl: process.env.DATABASE_URL,
     databaseCaCertPath: process.env.DATABASE_CA_CERT_PATH,
     databasePoolMax: process.env.DATABASE_POOL_MAX,

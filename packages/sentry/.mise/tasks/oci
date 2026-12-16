@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Build the Sentry onboarder's image to dist/oci/sentry.tar"
+#MISE sources=["src/**/*.py", "pyproject.toml", "uv.lock", ".mise/lib/pack.sh", ".mise/tasks/oci", "{{config_root}}/../../.mise/tasks/image/pack", "{{config_root}}/../../.mise/config.toml"]
+#MISE outputs=["dist/oci/sentry.tar"]
+# The onboarder's extra alone: the LLM client, the rules builder and the
+# Postgres stores, and no torch.
+set -euo pipefail
+. .mise/lib/pack.sh
+EXTRA=onboarder TAR=dist/oci/sentry.tar TAG=platform-sentry:latest MODULE=platform_sentry.onboarder sentry_pack

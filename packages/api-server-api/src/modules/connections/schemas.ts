@@ -290,10 +290,15 @@ export const connectionSetToolModeInputSchema = z.object({
   mode: toolMode,
 });
 
+const MAX_NAMED_SCOPES = 502;
+
 export const connectionSetGrantToolAccessInputSchema = z.object({
   agentId: z.string().min(1),
   connectionId: z.string().min(1),
   access: grantToolAccess,
+  chosen: z.array(toolAnswerRule).max(MAX_NAMED_SCOPES).optional(),
+  resetToDescription: z.array(toolAnswerRule).max(MAX_NAMED_SCOPES).optional(),
+  startedFrom: grantToolAccess.optional(),
 });
 
 export const connectionResetToolAnswerInputSchema = z.object({

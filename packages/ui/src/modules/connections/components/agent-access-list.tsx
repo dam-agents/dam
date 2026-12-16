@@ -87,7 +87,8 @@ export function AgentAccessList({
   lines: readonly AgentAccessLine[];
 }) {
   const [showAll, setShowAll] = useState(false);
-  const [editing, setEditing] = useState<ConnectionHolder | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editing = lines.find((line) => line.agent.id === editingId)?.agent;
   const shown = showAll ? lines : lines.slice(0, SHOWN_AT_FIRST);
   const hidden = lines.length - SHOWN_AT_FIRST;
   return (
@@ -101,7 +102,7 @@ export function AgentAccessList({
             key={line.agent.id}
             connectionId={connection.id}
             line={line}
-            onEdit={setEditing}
+            onEdit={(agent) => setEditingId(agent.id)}
           />
         ))}
       </ul>
@@ -123,7 +124,8 @@ export function AgentAccessList({
           connection={connection}
           access={editing.toolAccess}
           answers={editing.toolAnswers}
-          onClose={() => setEditing(null)}
+          origins={editing.toolOrigins}
+          onClose={() => setEditingId(null)}
         />
       )}
     </div>

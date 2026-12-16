@@ -1,0 +1,11 @@
+# The classifier's weights the data check's image carries when
+# SENTRY_CLASSIFIER_WEIGHTS names none, as CI builds it: one model generation of
+# the public rossoctl/lab-data-governance, at a commit of its main branch, where
+# model.safetensors is a git-LFS object. The oci-data-check task fetches both
+# files at that commit and refuses either whose digest is not the one below. A
+# new generation moves path=, commit= and both digests together.
+repository=rossoctl/lab-data-governance
+commit=5470c54f3196bd9e2fa5802e2744409b732959a1
+path=classification/model/20260304
+config-sha256=3f399d054b7317eb7f6d511430983871a6be23a2410c05db20f8910ee86f187e
+model-sha256=cbe2bfe2e71012e65bc9178a2e92d456473c3dbe0c360e96f2a9e5a997f7f489

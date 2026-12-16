@@ -23,11 +23,19 @@ import type { ToolAccessSnapshot } from "../domain/tool-access-data.js";
 import {
   accessOfRows,
   answerRuleOf,
+  descriptionRewriteOf,
+  type DescribedRule,
+  type DescriptionGroups,
   modeOfRows,
-  rewriteOfRows,
+  personSaveOf,
+  type SaveChoices,
   rowsOfAccess,
+  storesAccess,
   rowsOfMode,
   scopeOfAnswerRule,
+  type DescriptionToolRule,
+  type SkippedDescriptionRule,
+  type ToolRuleOrigin,
   type ToolRuleRow,
 } from "./tool-rule-rows.js";
 import {
@@ -58,6 +66,29 @@ export interface GrantToolAnswerRow {
   readonly verdict: "allow" | "deny";
   readonly answeredBy: string;
   readonly answeredAt: Date;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: where one tool rule of a grant came from, with the rule it is: from the Agent's description, with the description's words as its reason, set by a person, or copied from the tool access of the release before. `chosen` says whether a person chose it, null for a rule written before the platform kept that. `rule` is null for a row the tool access cannot name. */
+export interface GrantToolRuleOriginRow {
+  readonly connectionId: string;
+  readonly rule: ToolAnswerRule | null;
+  readonly mode: ToolRuleRow["mode"];
+  readonly origin: ToolRuleOrigin;
+  readonly reason: string | null;
+  readonly described: DescribedRule | null;
+  readonly chosen: boolean | null;
+  readonly updatedBy: string;
+  readonly updatedAt: Date;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: what one write of a grant's rules from its Agent's description did: the rules it wrote anew, the rules whose words it changed in place (mode and remembered answer kept), the rules it left as they were, the description rules it deleted, and the rules it skipped: one whose scope holds a rule a person set, or the release before copied, which a description never overrides, and one looser than the rule above it (the nearest rule a person set for a wider scope, its tool's for an operation and then its group's, or the Connection's tool mode where a person set none), which names what it was looser than. `filled` says the grant had no rule of its own, so it followed its Connection's tool mode until the description's Ask once group rules replaced it. */
+export interface DescriptionRulesWrite {
+  readonly written: number;
+  readonly reworded: number;
+  readonly unchanged: number;
+  readonly removed: number;
+  readonly skipped: readonly SkippedDescriptionRule[];
+  readonly filled: boolean;
 }
 
 export interface ConnectionsRepository {
@@ -150,19 +181,31 @@ export interface ConnectionsRepository {
     scope: GrantScope | null,
     derivedKey: string | null,
   ): Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: sets the tool access of one grant, and answers false when the Agent does not hold the Connection. It leaves the grant's channel limit as it is, so no change of tool access lifts a limit. A rule the new access keeps with the same mode stays as it is, with its remembered answer; every other rule is written again, so a rule whose mode changed loses its answer. */
+  /* UNIT_BOUNDARY_DESCRIPTION: sets the tool access of one grant, and answers "not-granted" when the Agent does not hold the Connection. With `startedFrom`, the access the client read before it changed it, it writes nothing and answers "changed" when the grant's rules no longer store that access, checked under the lock the write takes, so a save never puts back rules written since the client read them. It leaves the grant's channel limit as it is, so no change of tool access lifts a limit. A rule the new access keeps with the same mode stays as it is, with its remembered answer and where it came from, unless `choices` names it as chosen or reset to the description: then only where it came from changes, in place, and its answer stays. Every other rule is written again as set by the actor, so a rule whose mode changed loses its answer. A rule from the description that the new access leaves out but still decides the same way, because it equals its group's or its tool's rule, also stays, so saving one rule never takes the others away from the description. `readTools` tells the read tools, which decide a tool's group. */
   setGrantToolAccess(
     connectionId: string,
     agentId: string,
     toolAccess: GrantToolAccess,
     actor: string,
-  ): Promise<boolean>;
+    readTools?: readonly string[],
+    choices?: SaveChoices,
+    startedFrom?: GrantToolAccess,
+  ): Promise<"saved" | "not-granted" | "changed">;
   /* UNIT_BOUNDARY_DESCRIPTION: sets the Slack channels one grant may read through it, or clears the limit with null, and answers false when the Agent does not hold the Connection. */
   setGrantChannels(
     connectionId: string,
     agentId: string,
     channels: readonly string[] | null,
   ): Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the rules of one grant that its Agent's description decides, and answers null when the Agent does not hold the Connection. Only rules whose origin is the description are rewritten: a rule of the same scope that a person set, or that the release before copied, is kept and the description's skipped. A rule of a tool or an operation looser than the rule above it (the nearest rule a person set for a wider scope, its tool's for an operation and then its group's, or the Connection's tool mode where a person set none) is skipped too; `connection` and `readTools` give the mode's rule for the tool's group. A description rule kept with the same mode keeps its remembered answer, and only its words change; one whose mode changes is written again and loses its answer; one the description no longer names is deleted. Both group rules are the description's `groups` unless a person chose them, or set them to something other than the grant's starting access, so a tool the description does not name asks once, or is blocked where the Connection blocks it. */
+  writeDescriptionToolRules(
+    connectionId: string,
+    agentId: string,
+    rules: readonly DescriptionToolRule[],
+    opts: { actor: string } & DescriptionGroups,
+  ): Promise<DescriptionRulesWrite | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: where each tool rule of one Agent's grants came from. */
+  listToolRuleOrigins(agentId: string): Promise<GrantToolRuleOriginRow[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: the remembered answers of every ask once rule of one Agent's grants. */
   listToolAnswers(agentId: string): Promise<GrantToolAnswerRow[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: remembers one answer for each of some tool rules, by id, replacing an answer they held. Only a grant's rule that is still ask once takes it: a rule deleted, written again or set to another mode since it asked is skipped. Answers the answers written. */
@@ -274,6 +317,13 @@ interface StoredToolRule extends ToolRuleRow {
   readonly id: string;
   readonly connectionId: string;
   readonly agentId: string | null;
+  readonly origin: ToolRuleOrigin;
+  readonly reason: string | null;
+  readonly describedMode: ToolRuleRow["mode"] | null;
+  readonly describedReason: string | null;
+  readonly chosen: boolean | null;
+  readonly updatedBy: string;
+  readonly updatedAt: Date;
 }
 
 const toolAnswerColumns = {
@@ -290,7 +340,9 @@ const toolAnswerColumns = {
 };
 
 function answerRowOf(
-  row: Omit<StoredToolRule, "id"> & {
+  row: ToolRuleRow & {
+    connectionId: string;
+    agentId: string | null;
     ruleId: string;
     verdict: "allow" | "deny";
     answeredBy: string;
@@ -317,6 +369,13 @@ const toolRuleColumns = {
   tool: toolRulesTable.tool,
   operation: toolRulesTable.operation,
   mode: toolRulesTable.mode,
+  origin: toolRulesTable.origin,
+  reason: toolRulesTable.reason,
+  describedMode: toolRulesTable.describedMode,
+  describedReason: toolRulesTable.describedReason,
+  chosen: toolRulesTable.chosen,
+  updatedBy: toolRulesTable.updatedBy,
+  updatedAt: toolRulesTable.updatedAt,
 };
 
 function rulesByConnection(
@@ -373,8 +432,18 @@ async function grantAccessesOf(
 
 async function insertToolRules(
   tx: DbTx,
-  scope: { connectionId: string; agentId: string | null; actor: string },
-  rows: readonly ToolRuleRow[],
+  scope: {
+    connectionId: string;
+    agentId: string | null;
+    actor: string;
+    origin?: ToolRuleOrigin;
+  },
+  rows: readonly (ToolRuleRow & {
+    readonly reason?: string | null;
+    readonly origin?: ToolRuleOrigin;
+    readonly described?: DescribedRule | null;
+    readonly chosen?: boolean;
+  })[],
 ): Promise<void> {
   if (rows.length === 0) return;
   const updatedAt = new Date();
@@ -386,8 +455,11 @@ async function insertToolRules(
       tool: row.tool,
       operation: row.operation,
       mode: row.mode,
-      origin: "user" as const,
-      reason: null,
+      origin: row.origin ?? scope.origin ?? ("user" as const),
+      reason: row.reason ?? null,
+      describedMode: row.described?.mode ?? null,
+      describedReason: row.described?.reason ?? null,
+      chosen: row.chosen ?? false,
       updatedBy: scope.actor,
       updatedAt,
     })),
@@ -406,6 +478,34 @@ function channelLimitValue(
   channels: readonly string[] | null,
 ): string[] | null {
   return channels === null ? null : [...channels];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the rows of one grant, locked for the rest of the transaction, or null when the Agent does not hold the Connection. */
+async function lockedGrantRows(
+  tx: DbTx,
+  connectionId: string,
+  agentId: string,
+): Promise<StoredToolRule[] | null> {
+  const held = await tx
+    .select({ agentId: connectionGrantsTable.agentId })
+    .from(connectionGrantsTable)
+    .where(
+      and(
+        eq(connectionGrantsTable.connectionId, connectionId),
+        eq(connectionGrantsTable.agentId, agentId),
+      ),
+    )
+    .for("update");
+  if (held.length === 0) return null;
+  return tx
+    .select(toolRuleColumns)
+    .from(toolRulesTable)
+    .where(
+      and(
+        eq(toolRulesTable.connectionId, connectionId),
+        eq(toolRulesTable.agentId, agentId),
+      ),
+    );
 }
 
 function grantScopeOf(raw: unknown): GrantScope | null {
@@ -444,6 +544,26 @@ export async function listConnectionsByTemplate(
     .select()
     .from(connectionsTable)
     .where(eq(connectionsTable.templateId, templateId))) as ConnectionRow[];
+  return connectionsOf(db, rows);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: every Connection whose last read of its server's tool list succeeded and stored at least one tool none of which has a description, oldest first: a list stored before the api-server kept descriptions. */
+export async function listConnectionsWithUndescribedTools(
+  db: Db,
+): Promise<Connection[]> {
+  const rows = (await db
+    .select()
+    .from(connectionsTable)
+    .where(
+      sql`(${connectionsTable.toolAccess} -> 'tools') @> '[]'::jsonb
+        AND (${connectionsTable.toolAccess} -> 'tools') <> '[]'::jsonb
+        AND (${connectionsTable.toolAccess} ->> 'listError') IS NULL
+        AND NOT jsonb_path_exists(${connectionsTable.toolAccess}, '$.tools[*].description')`,
+    )
+    .orderBy(
+      asc(connectionsTable.createdAt),
+      asc(connectionsTable.id),
+    )) as ConnectionRow[];
   return connectionsOf(db, rows);
 }
 
@@ -795,31 +915,20 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
       agentId,
       toolAccess,
       actor,
-    ): Promise<boolean> {
+      readTools = [],
+      choices = {},
+      startedFrom,
+    ) {
       return db.transaction(async (tx) => {
-        const held = await tx
-          .select({ agentId: connectionGrantsTable.agentId })
-          .from(connectionGrantsTable)
-          .where(
-            and(
-              eq(connectionGrantsTable.connectionId, connectionId),
-              eq(connectionGrantsTable.agentId, agentId),
-            ),
-          )
-          .for("update");
-        if (held.length === 0) return false;
-        const stored = await tx
-          .select(toolRuleColumns)
-          .from(toolRulesTable)
-          .where(
-            and(
-              eq(toolRulesTable.connectionId, connectionId),
-              eq(toolRulesTable.agentId, agentId),
-            ),
-          );
-        const { deleted, inserted } = rewriteOfRows(
+        const stored = await lockedGrantRows(tx, connectionId, agentId);
+        if (stored === null) return "not-granted" as const;
+        if (startedFrom && !storesAccess(stored, startedFrom))
+          return "changed" as const;
+        const { deleted, inserted, claimed } = personSaveOf(
           stored,
-          rowsOfAccess(toolAccess),
+          toolAccess,
+          readTools,
+          choices,
         );
         if (deleted.length > 0)
           await tx.delete(toolRulesTable).where(
@@ -828,8 +937,22 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
               deleted.map((row) => row.id),
             ),
           );
+        const updatedAt = new Date();
+        for (const { row, saved } of claimed)
+          await tx
+            .update(toolRulesTable)
+            .set({
+              origin: saved.origin,
+              reason: saved.reason,
+              describedMode: saved.described?.mode ?? null,
+              describedReason: saved.described?.reason ?? null,
+              chosen: saved.chosen,
+              updatedBy: actor,
+              updatedAt,
+            })
+            .where(eq(toolRulesTable.id, row.id));
         await insertToolRules(tx, { connectionId, agentId, actor }, inserted);
-        return true;
+        return "saved" as const;
       });
     },
 
@@ -856,6 +979,79 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
           .returning({ agentId: connectionGrantsTable.agentId });
         return updated.length > 0;
       });
+    },
+
+    async writeDescriptionToolRules(
+      connectionId,
+      agentId,
+      rules,
+      opts,
+    ): Promise<DescriptionRulesWrite | null> {
+      return db.transaction(async (tx) => {
+        const stored = await lockedGrantRows(tx, connectionId, agentId);
+        if (stored === null) return null;
+        const filled = stored.length === 0;
+        const rewrite = descriptionRewriteOf(stored, rules, opts);
+        if (rewrite.deleted.length > 0)
+          await tx.delete(toolRulesTable).where(
+            inArray(
+              toolRulesTable.id,
+              rewrite.deleted.map((row) => row.id),
+            ),
+          );
+        const updatedAt = new Date();
+        for (const { row, described } of rewrite.noted)
+          await tx
+            .update(toolRulesTable)
+            .set({
+              describedMode: described?.mode ?? null,
+              describedReason: described?.reason ?? null,
+            })
+            .where(eq(toolRulesTable.id, row.id));
+        for (const { row, reason } of rewrite.reworded)
+          await tx
+            .update(toolRulesTable)
+            .set({ reason, updatedBy: opts.actor, updatedAt })
+            .where(eq(toolRulesTable.id, row.id));
+        await insertToolRules(
+          tx,
+          {
+            connectionId,
+            agentId,
+            actor: opts.actor,
+            origin: "description",
+          },
+          rewrite.inserted,
+        );
+        return {
+          written: rewrite.inserted.length,
+          reworded: rewrite.reworded.length,
+          unchanged: rewrite.unchanged,
+          removed: rewrite.deleted.length,
+          skipped: rewrite.skipped,
+          filled,
+        };
+      });
+    },
+
+    async listToolRuleOrigins(agentId): Promise<GrantToolRuleOriginRow[]> {
+      const rows = await db
+        .select(toolRuleColumns)
+        .from(toolRulesTable)
+        .where(eq(toolRulesTable.agentId, agentId));
+      return rows.map((row) => ({
+        connectionId: row.connectionId,
+        rule: answerRuleOf(row),
+        mode: row.mode,
+        origin: row.origin,
+        reason: row.reason,
+        described: row.describedMode
+          ? { mode: row.describedMode, reason: row.describedReason ?? "" }
+          : null,
+        chosen: row.chosen,
+        updatedBy: row.updatedBy,
+        updatedAt: row.updatedAt,
+      }));
     },
 
     async listToolAnswers(agentId): Promise<GrantToolAnswerRow[]> {

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: Ask once in the Tool access dialog. Each rule offers Allow, Ask always, Ask once and Block. An Ask once rule with a remembered answer shows it under the rule: the verdict, who gave it ("you" for the viewer, else their email) and when, with Ask again, which forgets that answer at once, apart from Save, and the answer goes from the dialog. A draft that changes the rule's mode hides the answer, since Save forgets it. The summary counts Ask once as asking. An operation of a tool with its own Ask once rule shows its remembered answer the same way.
+// TEST_OVERVIEW: Ask once in the Tool access dialog. Each rule offers Allow, Ask always, Ask once and Block. An Ask once rule with a remembered answer shows it under the rule: the verdict, who gave it ("you" for the viewer, else their email) and when, with Ask again, which forgets that answer at once, apart from Save, and the answer goes from the dialog. A draft that changes the rule's mode hides the answer, since Save forgets it. An operation of a tool with its own Ask once rule shows its remembered answer the same way.
 import type {
   ConnectionView,
   GrantToolAccess,
@@ -135,9 +135,7 @@ describe("Ask once in the Tool access dialog", () => {
     expect(
       byTestId("tool-group-write-rule-ask_once")!.getAttribute("aria-checked"),
     ).toBe("true");
-    expect(byTestId("grant-tool-access-summary")!.textContent).toBe(
-      "Asks once before writing",
-    );
+    expect(byTestId("grant-tool-access-summary")).toBeNull();
   });
 
   // TEST_SCENARIO: the rule of the tools that read remembers an allow the viewer gave, and notes_delete, an exception with its own Ask once rule among the tools that post or change, which ask always, a deny someone else gave. Each shows under its rule with its verdict, who and when, and Ask again.
@@ -205,7 +203,13 @@ describe("Ask once in the Tool access dialog", () => {
       [...control.querySelectorAll('[role="radio"]')].map((r) =>
         r.textContent?.trim(),
       ),
-    ).toEqual(["Allow", "Ask always", "Ask once", "Block"]);
+    ).toEqual([
+      "Allow",
+      "Ask always",
+      "Ask once",
+      "Block",
+      expect.stringMatching(/^Default \(/),
+    ]);
     expect(
       byTestId("tool-operation-issue_write-close-answer-text")!.textContent,
     ).toMatch(/^Remembered: Denied by you on /);

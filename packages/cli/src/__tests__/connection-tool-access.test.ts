@@ -149,6 +149,26 @@ describe("dam connection scope --agent", () => {
     );
   });
 
+  /** TEST_SCENARIO: the Agent's description already blocks slack_send_message, and the owner gives it Block by hand. The access sent is the one stored, so the save names the tool as chosen, and the server keeps the rule the owner's when the description changes. */
+  it("sends a rule given by hand as chosen, also one equal to the rule stored", async () => {
+    const current = access("allow", "ask", { slack_send_message: "block" });
+    const svc = service([grant("conn-slack", current)]);
+    await run(scope(svc), [
+      "slack-account",
+      "--agent",
+      "standup",
+      "--tool",
+      "slack_send_message=block",
+      "--json",
+    ]);
+    expect(svc.setGrantToolAccess).toHaveBeenCalledExactlyOnceWith({
+      agentId: STANDUP,
+      connectionId: "conn-slack",
+      access: current,
+      chosen: [{ tool: "slack_send_message" }],
+    });
+  });
+
   /** TEST_SCENARIO: --reset-tool drops a tool's own rule so it follows its group again, while the other exceptions and both group rules stay as they were. */
   it("drops a tool's own rule with --reset-tool", async () => {
     const current = access("allow", "ask", {

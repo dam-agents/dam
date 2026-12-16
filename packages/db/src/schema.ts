@@ -1165,6 +1165,11 @@ export const toolRules = pgTable(
     mode: toolRuleModeEnum("mode").notNull(),
     origin: toolRuleOriginEnum("origin").notNull(),
     reason: text("reason"),
+    // UNIT_BOUNDARY_DESCRIPTION: on a rule a person set, the rule the Agent's description gives the same scope, its mode and its words, so the owner can reset the rule to the description's. Null on a rule from the description, and where the description names no rule of that scope.
+    describedMode: toolRuleModeEnum("described_mode"),
+    describedReason: text("described_reason"),
+    // UNIT_BOUNDARY_DESCRIPTION: whether a person chose the rule: true on a rule a person's save set or named, false on a rule written with a new grant or from the description. Null on a rule written before this column, which says neither. A write from the description replaces a group rule still equal to the grant's starting access only where no person chose it.
+    chosen: boolean("chosen"),
     updatedBy: text("updated_by").notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .defaultNow()

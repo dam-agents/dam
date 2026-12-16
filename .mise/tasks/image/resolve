@@ -70,15 +70,17 @@ PACK_TOOLING=".mise/tasks/image/pack .mise/config.toml mise.lock"
 # The pnpm workspace: its root manifests and lockfile.
 PNPM_ROOT="package.json pnpm-workspace.yaml pnpm-lock.yaml packages/dev-config"
 # The images build.yml's build-images job builds, one job per arch of
-# image_archs. A Mac's cluster:install builds these five itself and never
-# pulls them, so only a v* tag, for release consumers, builds them for arm64.
-IMAGES="controller api-server keycloak vm-runner"
+# image_archs. A Mac's cluster:install builds these itself and never pulls
+# them, so only a v* tag, for release consumers, builds them for arm64.
+# Sentry's two, the onboarder's and the data check's, are the optional
+# extension's (sentry.enabled).
+IMAGES="controller api-server keycloak vm-runner sentry sentry-data-check"
 
 # Components whose chart or kit tag is rewritten from a source sha by pin-tags:
-# the default image, keycloak, the vm-runner and every workload, since a starter kit
-# names its image directly and its tag has to be pinned the same way a
-# Template's is.
-PINNED_TAGS="keycloak vm-runner $AGENTS $WORKLOADS"
+# the default image, keycloak, the vm-runner, Sentry's two images and every
+# workload, since a starter kit names its image directly and its tag has to be
+# pinned the same way a Template's is.
+PINNED_TAGS="keycloak vm-runner sentry sentry-data-check $AGENTS $WORKLOADS"
 
 # Every non-empty `image`/`*Image` string and repository+tag/digest pair in the
 # chart values, plus the mirror's copies. Our own images have no tag there.
@@ -109,7 +111,9 @@ is_workload() { case " $WORKLOADS " in *" $1 "*) ;; *) return 1 ;; esac; }
 # Where a component's :oci task writes its image tar.
 tar_path() {
   local d=packages/keycloak-theme
-  [ "$1" = keycloak ] || for d in "packages/$1" "packages/agents/$1" "packages/e2e/agents/$1"; do [ -d "$d" ] && break; done
+  # Sentry's data check is the Sentry package's second image.
+  [ "$1" != sentry-data-check ] || d=packages/sentry
+  [ "$1" = keycloak ] || [ "$1" = sentry-data-check ] || for d in "packages/$1" "packages/agents/$1" "packages/e2e/agents/$1"; do [ -d "$d" ] && break; done
   echo "$d/dist/oci/$1.tar"
 }
 
@@ -147,6 +151,11 @@ own_paths() {
     # doesn't roll the Keycloak pod.
     keycloak) echo "packages/keycloak-theme packages/keycloak-environments packages/dev-config pnpm-lock.yaml .mise/tasks/image/pack .mise/config.toml" ;;
     default) echo "$MISE_IMAGE_PATHS packages/agents/default $(for h in $HARNESSES; do printf ' packages/agents/%s' "$h"; done)" ;;
+    # Sentry's two images, the onboarder's and the data check's: the Python
+    # package, whose uv.lock pins sentry and every other dependency, packed by
+    # image:pack onto the Python base the root config pins. The data check's
+    # weights are an input of the build, not a source of this repository.
+    sentry|sentry-data-check) echo "packages/sentry $PACK_TOOLING" ;;
     *) echo "unknown component: $1" >&2; return 1 ;;
   esac
 }
@@ -155,7 +164,7 @@ base_of() {
   if is_workload "$1"; then echo "default"; return; fi
   case "$1" in
     mock) echo "default" ;;
-    controller|api-server|keycloak|vm-runner|default) echo "" ;;
+    controller|api-server|keycloak|vm-runner|default|sentry|sentry-data-check) echo "" ;;
     *) echo "unknown component: $1" >&2; return 1 ;;
   esac
 }
@@ -257,12 +266,16 @@ self_check() {
   has "$(effective_paths api-server)" pnpm-lock.yaml
   has "$(effective_paths api-server)" packages/db
   has "$(effective_paths api-server)" .mise/tasks/image/pack
+  chk "$(tar_path sentry)" "packages/sentry/dist/oci/sentry.tar"
+  chk "$(tar_path sentry-data-check)" "packages/sentry/dist/oci/sentry-data-check.tar"
+  has "$(effective_paths sentry-data-check)" packages/sentry
   chk "$(base_of vm-runner)" ""
   has "$(effective_paths keycloak)" packages/keycloak-theme
   has "$(effective_paths keycloak)" .mise/config.toml
   has "$(effective_paths vm-runner)" packages/vm-runner
   has "$(effective_paths vm-runner)" mise.lock
   has "$PINNED_TAGS" vm-runner
+  has "$PINNED_TAGS" sentry-data-check
   has "$(third_party)" mirror.gcr.io/envoyproxy/envoy:
   has "$(third_party)" ghcr.io/squat/generic-device-plugin@sha256:
   has "$(third_party)" "$IMAGE_PREFIX/clickhouse-operator:"
@@ -295,7 +308,8 @@ archs=["amd64","arm64"]'
   has "$out" '"keycloak":"'
   has "$out" '"vm-runner":"'
   has "$out" '"mock":"'
-  has "$out" 'images=["controller","api-server","keycloak","vm-runner"]'
+  has "$out" 'images=["controller","api-server","keycloak","vm-runner","sentry","sentry-data-check"]'
+  has "$out" '"sentry-data-check":"'
   has "$out" 'mock=true'
   # PRs never build workloads — the EVENT gate short-circuits before any
   # resolve; NO_REUSE keeps the other components' resolves hermetic.
