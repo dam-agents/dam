@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: the rules a person set, and the Default choice, in an Agent's Tool access dialog. No row carries an "exception" badge. Every tool and operation row has a fifth choice, "Default (<the rule it follows>)": a tool's group's Default, an operation's tool rule, selected while the row has no rule of its own; choosing it removes the row's rule, and Save stores none. A rule a person set shows "Changed by you" (or their email) and when it last changed, a group's beside its Default; a rule from the description, or copied from the release before, shows nothing. Only a rule a person set, on a scope the description has a rule for, has "Reset to the description", which puts the description's mode back in the draft at once.
+// TEST_OVERVIEW: the rules a person set, and the Default choice, in an Agent's Tool access dialog. No row carries an "exception" badge. Every tool and operation row has a fifth choice, "Default (<the rule it follows>)": a tool's group's Default, an operation's tool rule, selected while the row has no rule of its own; choosing it removes the row's rule, and Save stores none. A rule a person set shows "Changed by you" (or their email) and when it last changed, a group's beside its Default; a rule from the description, or copied from the release before, shows nothing. Only a rule a person set, on a scope the description has a rule for, has "Reset to the description", also one equal to the description's, which puts the description's mode back in the draft at once. Save sends, beside the access, the rules picked by hand as chosen and the rules reset as reset to the description.
 import type {
   ConnectionView,
   GrantToolAccess,
@@ -282,5 +282,39 @@ describe("a rule a person set", () => {
         }),
       }),
     ]);
+  });
+
+  // TEST_SCENARIO: the owner picks Block for add_issue_comment and then Allow again, the rule it has, as a click away and back. The access is the one saved, yet Save is on and sends add_issue_comment as chosen, so the rule stays the owner's also where it equals the description's.
+  it("sends a rule picked by hand as chosen, also one equal to the rule saved", async () => {
+    open();
+    pick("tool-rule-add_issue_comment-rule", "block");
+    pick("tool-rule-add_issue_comment-rule", "allow");
+    await act(async () => byTestId("grant-tool-access-submit")!.click());
+    expect(server.saved).toEqual([
+      {
+        agentId: "agent-triage",
+        connectionId: "conn-github",
+        access: ACCESS,
+        chosen: [{ tool: "add_issue_comment" }],
+      },
+    ]);
+  });
+
+  // TEST_SCENARIO: the owner's Block of add_issue_comment equals the description's Block. It is still the owner's, so it has "Reset to the description"; the Reset changes no mode, hides the owner's mark, and Save sends the rule as reset to the description.
+  it("resets a rule equal to the description's, and sends the reset", async () => {
+    open({
+      ...ACCESS,
+      overrides: { ...ACCESS.overrides, add_issue_comment: "block" },
+    });
+    act(() => byTestId("tool-rule-add_issue_comment-reset")!.click());
+    expect(byTestId("tool-rule-add_issue_comment-reset")).toBeNull();
+    expect(byTestId("tool-rule-add_issue_comment-changed")).toBeNull();
+    await act(async () => byTestId("grant-tool-access-submit")!.click());
+    expect(server.saved).toEqual([
+      expect.objectContaining({
+        resetToDescription: [{ tool: "add_issue_comment" }],
+      }),
+    ]);
+    expect(server.saved[0]).not.toHaveProperty("chosen");
   });
 });

@@ -72,6 +72,16 @@ export function shownAnswerOf(
   return answers.find((answer) => sameAnswerRule(answer.rule, rule)) ?? null;
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: whether the draft keeps one rule as saved: the grant stores it, and the draft gives it the same mode.
+export function keepsSavedRule(
+  saved: GrantToolAccess,
+  draft: GrantToolAccess,
+  rule: ToolAnswerRule,
+): boolean {
+  const before = savedRuleOf(saved, rule);
+  return before !== undefined && savedRuleOf(draft, rule) === before;
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: where the rule the dialog shows came from: the stored rule's origin, while the draft keeps the rule as saved. A draft that changes the rule hides it, since saving makes the rule the person's own; a rule the grant does not store has none.
 export function shownOriginOf(
   origins: readonly GrantToolOrigin[],
@@ -79,8 +89,7 @@ export function shownOriginOf(
   draft: GrantToolAccess,
   rule: ToolAnswerRule,
 ): GrantToolOrigin | null {
-  const before = savedRuleOf(saved, rule);
-  if (before === undefined || savedRuleOf(draft, rule) !== before) return null;
+  if (!keepsSavedRule(saved, draft, rule)) return null;
   return origins.find((origin) => sameAnswerRule(origin.rule, rule)) ?? null;
 }
 

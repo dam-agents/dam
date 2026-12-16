@@ -8368,6 +8368,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "chosen": {
+          "name": "chosen",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": false
+        },
         "updated_by": {
           "name": "updated_by",
           "type": "text",

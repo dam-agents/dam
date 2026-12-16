@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the in-cluster Sentry API through which Sentry's onboarding fills in an Agent's tool rules from its description, over HTTP, with the Connections service and its store behind it. Every request without the install's service token is refused. The read gives each tool with the description its server gives. A write lands as rules from the description, with the description's words as their reason, which the Agent's Connections show beside the tool access. Both group rules become Ask once from the description, so a tool the description does not name, one the server adds later included, asks once and then follows its remembered answer; a group rule is never looser than the Connection's own tool mode, and a group rule a person set wins unless it still equals the grant's starting access, which the description replaces. A rule a person set is never overridden and keeps its remembered answer, and a description rule that stays the same keeps its own, even when only its words change. Writing again rewrites only rules from the description: a rule the description no longer names goes, and one whose mode changes loses its answer. A person's save of another rule leaves the description's rules theirs. A rule of a tool or an operation that is looser than the rule above it (the nearest rule a person set for a wider scope, its tool's for an operation and then its group's, or the Connection's tool mode where a person set none) is skipped and reported, so the call is decided as it was before the write, by the chart's policy in a real OPA; one as strict or stricter is written. A write for an Agent with Sentry off, for a Connection the Agent does not hold, or with rules the tool access cannot take, is refused with a reason, and each write reaches the security log.
+// TEST_OVERVIEW: the in-cluster Sentry API through which Sentry's onboarding fills in an Agent's tool rules from its description, over HTTP, with the Connections service and its store behind it. Every request without the install's service token is refused. The read gives each tool with the description its server gives. A write lands as rules from the description, with the description's words as their reason, which the Agent's Connections show beside the tool access. Both group rules become Ask once from the description, so a tool the description does not name, one the server adds later included, asks once and then follows its remembered answer; a group rule is never looser than the Connection's own tool mode, and a group rule a person set wins unless it still equals the grant's starting access and nobody chose it, which the description replaces. A rule a person set equal to the description's stays theirs until they reset it to the description. A rule a person set is never overridden and keeps its remembered answer, and a description rule that stays the same keeps its own, even when only its words change. Writing again rewrites only rules from the description: a rule the description no longer names goes, and one whose mode changes loses its answer. A person's save of another rule leaves the description's rules theirs. A rule of a tool or an operation that is looser than the rule above it (the nearest rule a person set for a wider scope, its tool's for an operation and then its group's, or the Connection's tool mode where a person set none) is skipped and reported, so the call is decided as it was before the write, by the chart's policy in a real OPA; one as strict or stricter is written. A write for an Agent with Sentry off, for a Connection the Agent does not hold, or with rules the tool access cannot take, is refused with a reason, and each write reaches the security log.
 import {
   afterAll,
   afterEach,
@@ -161,6 +161,45 @@ async function world(opts: { sentry?: boolean } = {}) {
     );
   };
   return { h, id, connection, app, put, get, grant, remember, dataOf };
+}
+
+async function verdictIn(
+  opa: Awaited<ReturnType<typeof startOpa>>,
+  w: Awaited<ReturnType<typeof world>>,
+  tool: string,
+  operations: string[] = [],
+): Promise<string> {
+  const grant = await w.grant();
+  const data = toolAccessDataOfGrants(
+    {
+      "agent-1": [
+        {
+          connection: w.h.rows.get(w.id)!,
+          toolAccess: grant.toolAccess ?? null,
+          channels: null,
+          answers: (grant.toolAnswers ?? []).map((answer) => ({
+            rule: answer.rule,
+            verdict: answer.verdict,
+          })),
+          origins: (grant.toolOrigins ?? []).map((o) => ({
+            rule: o.rule,
+            origin: o.origin,
+            ...(o.reason ? { reason: o.reason } : {}),
+          })),
+        },
+      ],
+    },
+    (templateId) => templates.get(templateId),
+  );
+  const decided = await opaDecisionsOf(opa, () => data).decide({
+    agent: "agent-1",
+    connection: w.id,
+    host: "mcp.example.com",
+    tool,
+    operations,
+    people: null,
+  });
+  return decided.kind === "decided" ? decided.verdict : decided.kind;
 }
 
 describe("the Sentry API's tool rules", () => {
@@ -491,6 +530,58 @@ describe("the group rules a write from the description sets", () => {
     ]);
   });
 
+  // TEST_SCENARIO: a new grant starts with Allow for the read tools and Ask always for every other tool. The owner picks Ask always for every other tool by hand, the value it already has, and the save names that group as chosen. The next write from the description leaves the group rule the owner's, and the description's Allow of the label operation, looser than it, is skipped against that rule.
+  it("keeps a group rule the owner chose equal to the starting access", async () => {
+    const w = await world();
+    const access = (await w.grant()).toolAccess!;
+    await w.h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: w.id,
+      access,
+      chosen: [{ group: "write" }],
+    });
+    const written = await (await w.put({ rules: DESCRIBED })).json();
+    expect(written.skipped).toContainEqual({
+      tool: "issue_write",
+      operation: "label",
+      origin: "user",
+      looserThan: { scope: "group", mode: "ask_always" },
+    });
+    const grant = await w.grant();
+    expect(grant.toolAccess).toMatchObject({ read: "allow", write: "ask" });
+    const group = (name: "read" | "write") =>
+      grant.toolOrigins?.find(
+        (o) => "group" in o.rule && o.rule.group === name,
+      );
+    expect(group("write")).toMatchObject({ origin: "user", setBy: "owner" });
+    expect(group("read")).toMatchObject({
+      origin: "description",
+      reason: UNNAMED_READ,
+    });
+  });
+
+  // TEST_SCENARIO: nobody chose the group rules of a new grant; a save that changes only one tool's rule, from a client that names no chosen rule, leaves them so. The next write from the description replaces both with its own.
+  it("replaces the starting group rules nobody chose", async () => {
+    const w = await world();
+    const access = (await w.grant()).toolAccess!;
+    await w.h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: w.id,
+      access: { ...access, overrides: { new_tool: "block" } },
+    });
+    await w.put({ rules: DESCRIBED });
+    const grant = await w.grant();
+    expect(grant.toolAccess).toMatchObject({
+      read: "allow",
+      write: "ask_once",
+    });
+    expect(
+      grant.toolOrigins?.find(
+        (o) => "group" in o.rule && o.rule.group === "write",
+      ),
+    ).toMatchObject({ origin: "description", reason: UNNAMED_OTHER });
+  });
+
   // TEST_SCENARIO: a read-only Connection blocks every tool that does not read. The description's group rule for those tools stays Block, never looser than the Connection, and the read tools are allowed; a tool the server adds later stays blocked.
   it("keeps a read-only Connection's write tools blocked", async () => {
     for (const regrant of [false, true]) {
@@ -574,8 +665,8 @@ describe("the description's rule under a person's rule", () => {
         ("operation" in o.rule ? o.rule.operation : undefined) === operation,
     );
 
-  // TEST_SCENARIO: the description blocks closing issues; the owner allows it. The owner's rule keeps the description's rule beside it, so the dialog can reset to it; saving Block again restores the description's rule, with its words.
-  it("keeps the description's rule, and restores it on the same mode", async () => {
+  // TEST_SCENARIO: the description blocks closing issues; the owner allows it. The owner's rule keeps the description's rule beside it, so the dialog can reset to it; a save that resets the rule to the description's restores the description's rule, with its words.
+  it("keeps the description's rule, and restores it on a reset", async () => {
     const w = await world();
     await w.put({ rules: DESCRIBED });
     const access = (await w.grant()).toolAccess!;
@@ -598,6 +689,7 @@ describe("the description's rule under a person's rule", () => {
       agentId: "agent-1",
       connectionId: w.id,
       access: withClose("block"),
+      resetToDescription: [{ tool: "issue_write", operation: "close" }],
     });
     const restored = await originOf(w, "issue_write", "close");
     expect(restored).toMatchObject({
@@ -633,6 +725,104 @@ describe("the description's rule under a person's rule", () => {
   });
 });
 
+describe("a person's rule equal to the description's", () => {
+  let opa: Awaited<ReturnType<typeof startOpa>>;
+  beforeAll(async () => {
+    opa = await startOpa();
+  });
+  afterAll(async () => {
+    await opa.stop();
+  });
+
+  const ALLOWS_COMMENTS = DESCRIBED.map((rule) =>
+    rule.tool === "add_issue_comment"
+      ? { ...rule, mode: "allow", reason: "Comments on issues." }
+      : rule,
+  );
+
+  async function blocksComments() {
+    const w = await world();
+    await w.h.svc.setToolMode({ id: w.id, mode: "allow-all" });
+    await w.put({ rules: DESCRIBED });
+    return w;
+  }
+
+  async function saveComment(
+    w: Awaited<ReturnType<typeof world>>,
+    rule: GrantToolAccess["read"],
+    choices: {
+      chosen?: { tool: string }[];
+      resetToDescription?: { tool: string }[];
+    } = {},
+  ) {
+    const access = (await w.grant()).toolAccess!;
+    await w.h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: w.id,
+      access: {
+        ...access,
+        overrides: { ...access.overrides, add_issue_comment: rule },
+      },
+      ...choices,
+    });
+  }
+
+  const commentOrigin = async (w: Awaited<ReturnType<typeof world>>) =>
+    ((await w.grant()).toolOrigins ?? []).find(
+      (o) => "tool" in o.rule && o.rule.tool === "add_issue_comment",
+    );
+
+  // TEST_SCENARIO: the description blocks comments. The owner allows them, then blocks them again, from a client that sends no chosen rule. The Block stays the owner's, beside the description's Block, so when the description later allows comments the next write skips its rule, and the chart's policy in a real OPA still refuses a comment.
+  it("stays the person's when the description later changes", async () => {
+    const w = await blocksComments();
+    await saveComment(w, "allow");
+    await saveComment(w, "block");
+    expect(await commentOrigin(w)).toMatchObject({
+      origin: "user",
+      described: { rule: "block", reason: "Never comments on issues." },
+    });
+    await w.put({ rules: ALLOWS_COMMENTS });
+    expect(await verdictIn(opa, w, "add_issue_comment")).toBe("deny");
+  });
+
+  // TEST_SCENARIO: the owner picks Block for comments by hand, the Block the description already gave, as after a click away and back in the dialog or `--tool add_issue_comment=block`. The save names the rule as chosen, so it becomes the owner's in place, and the description's later Allow is skipped: a comment is still refused.
+  it("becomes the person's when picked by hand, equal to the rule stored", async () => {
+    const w = await blocksComments();
+    await saveComment(w, "block", { chosen: [{ tool: "add_issue_comment" }] });
+    expect(await commentOrigin(w)).toMatchObject({
+      origin: "user",
+      described: { rule: "block", reason: "Never comments on issues." },
+    });
+    await w.put({ rules: ALLOWS_COMMENTS });
+    expect(await verdictIn(opa, w, "add_issue_comment")).toBe("deny");
+  });
+
+  // TEST_SCENARIO: the owner's Block of comments equals the description's, and the owner resets it to the description. It becomes the description's rule again, with its words, so the description's later Allow is written and a comment goes through.
+  it("follows the description again once reset to it", async () => {
+    const w = await blocksComments();
+    await saveComment(w, "allow");
+    await saveComment(w, "block");
+    await saveComment(w, "block", {
+      resetToDescription: [{ tool: "add_issue_comment" }],
+    });
+    expect(await commentOrigin(w)).toMatchObject({
+      origin: "description",
+      reason: "Never comments on issues.",
+    });
+    await w.put({ rules: ALLOWS_COMMENTS });
+    expect(await verdictIn(opa, w, "add_issue_comment")).toBe("allow");
+  });
+
+  // TEST_SCENARIO: a client that names no chosen rule saves the access with the description's Block of comments as it is. The rule stays the description's, so the description's later Allow is written and a comment goes through.
+  it("stays the description's through a save that leaves it as it is", async () => {
+    const w = await blocksComments();
+    await saveComment(w, "block");
+    expect(await commentOrigin(w)).toMatchObject({ origin: "description" });
+    await w.put({ rules: ALLOWS_COMMENTS });
+    expect(await verdictIn(opa, w, "add_issue_comment")).toBe("allow");
+  });
+});
+
 describe("a rule from the description looser than the rule above it", () => {
   let opa: Awaited<ReturnType<typeof startOpa>>;
   beforeAll(async () => {
@@ -649,43 +839,11 @@ describe("a rule from the description looser than the rule above it", () => {
     reason: "The description allows it.",
   });
 
-  const verdictOf = async (
+  const verdictOf = (
     w: Awaited<ReturnType<typeof world>>,
     tool: string,
     operations: string[] = [],
-  ) => {
-    const grant = await w.grant();
-    const data = toolAccessDataOfGrants(
-      {
-        "agent-1": [
-          {
-            connection: w.h.rows.get(w.id)!,
-            toolAccess: grant.toolAccess ?? null,
-            channels: null,
-            answers: (grant.toolAnswers ?? []).map((answer) => ({
-              rule: answer.rule,
-              verdict: answer.verdict,
-            })),
-            origins: (grant.toolOrigins ?? []).map((o) => ({
-              rule: o.rule,
-              origin: o.origin,
-              ...(o.reason ? { reason: o.reason } : {}),
-            })),
-          },
-        ],
-      },
-      (templateId) => templates.get(templateId),
-    );
-    const decided = await opaDecisionsOf(opa, () => data).decide({
-      agent: "agent-1",
-      connection: w.id,
-      host: "mcp.example.com",
-      tool,
-      operations,
-      people: null,
-    });
-    return decided.kind === "decided" ? decided.verdict : decided.kind;
-  };
+  ) => verdictIn(opa, w, tool, operations);
 
   // TEST_SCENARIO: the owner blocked issue_write. The description allows its label operation. The rule is skipped and reported with the owner's rule it was looser than, nothing is stored for the operation, and a label call stays refused.
   it("skips an operation's rule looser than the owner's rule of its tool", async () => {

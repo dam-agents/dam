@@ -4550,6 +4550,10 @@ export function createConnectionsService(deps: {
           access,
           deps.ownerId,
           readToolsOf(conn, template),
+          {
+            chosen: input.chosen ?? [],
+            resetToDescription: input.resetToDescription ?? [],
+          },
         ))
       )
         throw notGranted();

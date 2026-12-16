@@ -272,7 +272,7 @@ export function startingAccessOf(
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the group rules a write from an Agent's description sets on its grant of a Connection, and the ones it may replace. The read tools are allowed, as every tool mode allows them; every other tool asks once, or is blocked where the Connection's own tool mode blocks it, so the description never makes a group looser than the Connection: a read-only Connection still blocks a tool that does not read and the description does not name. `starting` is the grant's starting access, which a person's group rule still equal to it is taken to be. `connection` is what the Connection's tool mode gives each group and `readTools` its read tools, which bound the description's rule of a tool or an operation where no person set a rule above it. */
+/* UNIT_BOUNDARY_DESCRIPTION: the group rules a write from an Agent's description sets on its grant of a Connection, and the ones it may replace. The read tools are allowed, as every tool mode allows them; every other tool asks once, or is blocked where the Connection's own tool mode blocks it, so the description never makes a group looser than the Connection: a read-only Connection still blocks a tool that does not read and the description does not name. `starting` is the grant's starting access: a group rule still equal to it that no person chose is taken to be it. `connection` is what the Connection's tool mode gives each group and `readTools` its read tools, which bound the description's rule of a tool or an operation where no person set a rule above it. */
 export function descriptionGroupsOf(
   connection: Connection,
   template: ToolAccessTemplate | null | undefined,

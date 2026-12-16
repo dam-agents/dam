@@ -3,6 +3,7 @@ import {
   toolRuleSchema,
   type ConnectionTool,
   type GrantToolAccess,
+  type ToolAnswerRule,
   type ToolOperationNames,
   type ToolRule,
 } from "api-server-api";
@@ -208,6 +209,27 @@ export function changeToolAccess(
       ),
     }),
   };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the rules a change gives the mode they already have, as the server names a rule: a group, a tool or an operation. The save sends them as chosen, so a mode the owner gives by hand stays the owner's, also one equal to the rule from the Agent's description; a rule the change gives another mode is the owner's anyway, and a reset names none.
+export function chosenScopesOf(
+  current: GrantToolAccess,
+  change: ToolAccessChange,
+): ToolAnswerRule[] {
+  const stored = new Map(
+    operationRules(current).map((rule) => [operationKey(rule), rule.rule]),
+  );
+  return [
+    ...(["read", "write"] as const)
+      .filter((group) => change[group] === current[group])
+      .map((group) => ({ group })),
+    ...[...change.tools]
+      .filter(([tool, rule]) => overrideOf(current, tool) === rule)
+      .map(([tool]) => ({ tool })),
+    ...(change.operations ?? [])
+      .filter((rule) => stored.get(operationKey(rule)) === rule.rule)
+      .map(({ tool, operation }) => ({ tool, operation })),
+  ];
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the rule of each operation a tool access names, as tool, operation and rule.

@@ -28,6 +28,7 @@ import {
   type DescriptionGroups,
   modeOfRows,
   personSaveOf,
+  type SaveChoices,
   rowsOfAccess,
   rowsOfMode,
   scopeOfAnswerRule,
@@ -178,13 +179,14 @@ export interface ConnectionsRepository {
     scope: GrantScope | null,
     derivedKey: string | null,
   ): Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: sets the tool access of one grant, and answers false when the Agent does not hold the Connection. It leaves the grant's channel limit as it is, so no change of tool access lifts a limit. A rule the new access keeps with the same mode stays as it is, with its remembered answer and where it came from; every other rule is written again as set by the actor, so a rule whose mode changed loses its answer. A rule from the description that the new access leaves out but still decides the same way, because it equals its group's or its tool's rule, also stays, so saving one rule never takes the others away from the description. `readTools` tells the read tools, which decide a tool's group. */
+  /* UNIT_BOUNDARY_DESCRIPTION: sets the tool access of one grant, and answers false when the Agent does not hold the Connection. It leaves the grant's channel limit as it is, so no change of tool access lifts a limit. A rule the new access keeps with the same mode stays as it is, with its remembered answer and where it came from, unless `choices` names it as chosen or reset to the description: then only where it came from changes, in place, and its answer stays. Every other rule is written again as set by the actor, so a rule whose mode changed loses its answer. A rule from the description that the new access leaves out but still decides the same way, because it equals its group's or its tool's rule, also stays, so saving one rule never takes the others away from the description. `readTools` tells the read tools, which decide a tool's group. */
   setGrantToolAccess(
     connectionId: string,
     agentId: string,
     toolAccess: GrantToolAccess,
     actor: string,
     readTools?: readonly string[],
+    choices?: SaveChoices,
   ): Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: sets the Slack channels one grant may read through it, or clears the limit with null, and answers false when the Agent does not hold the Connection. */
   setGrantChannels(
@@ -192,7 +194,7 @@ export interface ConnectionsRepository {
     agentId: string,
     channels: readonly string[] | null,
   ): Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: writes the rules of one grant that its Agent's description decides, and answers null when the Agent does not hold the Connection. Only rules whose origin is the description are rewritten: a rule of the same scope that a person set, or that the release before copied, is kept and the description's skipped. A rule of a tool or an operation looser than the rule above it (the nearest rule a person set for a wider scope, its tool's for an operation and then its group's, or the Connection's tool mode where a person set none) is skipped too; `connection` and `readTools` give the mode's rule for the tool's group. A description rule kept with the same mode keeps its remembered answer, and only its words change; one whose mode changes is written again and loses its answer; one the description no longer names is deleted. Both group rules are the description's `groups` unless a person set them to something other than the grant's starting access, so a tool the description does not name asks once, or is blocked where the Connection blocks it. */
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the rules of one grant that its Agent's description decides, and answers null when the Agent does not hold the Connection. Only rules whose origin is the description are rewritten: a rule of the same scope that a person set, or that the release before copied, is kept and the description's skipped. A rule of a tool or an operation looser than the rule above it (the nearest rule a person set for a wider scope, its tool's for an operation and then its group's, or the Connection's tool mode where a person set none) is skipped too; `connection` and `readTools` give the mode's rule for the tool's group. A description rule kept with the same mode keeps its remembered answer, and only its words change; one whose mode changes is written again and loses its answer; one the description no longer names is deleted. Both group rules are the description's `groups` unless a person chose them, or set them to something other than the grant's starting access, so a tool the description does not name asks once, or is blocked where the Connection blocks it. */
   writeDescriptionToolRules(
     connectionId: string,
     agentId: string,
@@ -316,6 +318,7 @@ interface StoredToolRule extends ToolRuleRow {
   readonly reason: string | null;
   readonly describedMode: ToolRuleRow["mode"] | null;
   readonly describedReason: string | null;
+  readonly chosen: boolean | null;
   readonly updatedBy: string;
   readonly updatedAt: Date;
 }
@@ -367,6 +370,7 @@ const toolRuleColumns = {
   reason: toolRulesTable.reason,
   describedMode: toolRulesTable.describedMode,
   describedReason: toolRulesTable.describedReason,
+  chosen: toolRulesTable.chosen,
   updatedBy: toolRulesTable.updatedBy,
   updatedAt: toolRulesTable.updatedAt,
 };
@@ -435,6 +439,7 @@ async function insertToolRules(
     readonly reason?: string | null;
     readonly origin?: ToolRuleOrigin;
     readonly described?: DescribedRule | null;
+    readonly chosen?: boolean;
   })[],
 ): Promise<void> {
   if (rows.length === 0) return;
@@ -451,6 +456,7 @@ async function insertToolRules(
       reason: row.reason ?? null,
       describedMode: row.described?.mode ?? null,
       describedReason: row.described?.reason ?? null,
+      chosen: row.chosen ?? false,
       updatedBy: scope.actor,
       updatedAt,
     })),
@@ -907,14 +913,16 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
       toolAccess,
       actor,
       readTools = [],
+      choices = {},
     ): Promise<boolean> {
       return db.transaction(async (tx) => {
         const stored = await lockedGrantRows(tx, connectionId, agentId);
         if (stored === null) return false;
-        const { deleted, inserted } = personSaveOf(
+        const { deleted, inserted, claimed } = personSaveOf(
           stored,
           toolAccess,
           readTools,
+          choices,
         );
         if (deleted.length > 0)
           await tx.delete(toolRulesTable).where(
@@ -923,6 +931,20 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
               deleted.map((row) => row.id),
             ),
           );
+        const updatedAt = new Date();
+        for (const { row, saved } of claimed)
+          await tx
+            .update(toolRulesTable)
+            .set({
+              origin: saved.origin,
+              reason: saved.reason,
+              describedMode: saved.described?.mode ?? null,
+              describedReason: saved.described?.reason ?? null,
+              chosen: saved.chosen,
+              updatedBy: actor,
+              updatedAt,
+            })
+            .where(eq(toolRulesTable.id, row.id));
         await insertToolRules(tx, { connectionId, agentId, actor }, inserted);
         return true;
       });

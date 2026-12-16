@@ -17,6 +17,7 @@ import type {
 } from "../../company-policy/components/company-rule-note.js";
 import { ToolRuleControl } from "../forms/tool-rule-control.js";
 import {
+  answerRuleKey,
   exceptionsOf,
   type ListedTools,
   operationsOf,
@@ -54,6 +55,13 @@ export interface ToolAnswers {
 export interface ToolOrigins {
   origins: readonly GrantToolOrigin[];
   saved: GrantToolAccess;
+  resets?: ReadonlySet<string>;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: what the person did to one rule in the draft, which the save sends beside the access: picked a mode by hand (`chosen`), reset it to the description's (`reset`), or chose Default, which removes the rule and so undoes either. */
+export interface RuleChoice {
+  scope: ToolAnswerRule;
+  kind: "chosen" | "reset" | "default";
 }
 
 interface Props {
@@ -61,7 +69,7 @@ interface Props {
   access: GrantToolAccess;
   tools: ListedTools;
   operations: ToolOperationNames;
-  onChange: (next: GrantToolAccess) => void;
+  onChange: (next: GrantToolAccess, choice: RuleChoice) => void;
   defaultOpen?: boolean;
   remembered?: ToolAnswers;
   company?: CompanyRulesOfTools;
@@ -122,28 +130,25 @@ function markNode(
   rule: ToolAnswerRule,
   testId: string,
 ) {
-  if (!origins) return null;
+  if (!origins || origins.resets?.has(answerRuleKey(rule))) return null;
   const origin = shownOriginOf(origins.origins, origins.saved, draft, rule);
   return origin?.origin === "user" ? (
     <OwnerRuleMark origin={origin} testId={testId} />
   ) : null;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the "Reset to the description" of one tool's or operation's rule, or null for none: only a rule a person set, on a scope the Agent's description has a rule for, has one, and none once the draft already holds the description's rule. Choosing Default is how any rule goes back to the default. */
+/* UNIT_BOUNDARY_DESCRIPTION: the "Reset to the description" of one tool's or operation's rule, or null for none: only a rule a person set, on a scope the Agent's description has a rule for, has one, also one whose mode equals the description's, and none once the draft has reset it. Choosing Default is how any rule goes back to the default. */
 function resetOf(opts: {
   origins: ToolOrigins | undefined;
   scope: ToolAnswerRule;
-  current: ToolRuleOf;
   toDescription: (rule: ToolRuleOf) => void;
 }): RuleReset | null {
-  const origin = opts.origins
-    ? savedOriginOf(opts.origins.origins, opts.scope)
-    : null;
+  if (!opts.origins || opts.origins.resets?.has(answerRuleKey(opts.scope)))
+    return null;
+  const origin = savedOriginOf(opts.origins.origins, opts.scope);
   if (origin?.origin !== "user" || !origin.described) return null;
   const { rule } = origin.described;
-  return opts.current === rule
-    ? null
-    : { onReset: () => opts.toDescription(rule) };
+  return { onReset: () => opts.toDescription(rule) };
 }
 
 type ToolRuleOf = ReturnType<typeof toolRuleOf>;
@@ -263,7 +268,10 @@ export function ToolRuleGroup({
             <ToolRuleControl
               value={access[group]}
               onChange={(rule) =>
-                onChange(withGroupRule(access, group, rule, tools))
+                onChange(withGroupRule(access, group, rule, tools), {
+                  scope: { group },
+                  kind: "chosen",
+                })
               }
               label={defaultLabel}
               testId={`tool-group-${group}-rule`}
@@ -294,16 +302,26 @@ export function ToolRuleGroup({
               exception={exceptionNames.has(name)}
               own={overrideOf(access, name) !== undefined}
               onChange={(rule) =>
-                onChange(withToolRule(access, name, rule, tools))
+                onChange(withToolRule(access, name, rule, tools), {
+                  scope: { tool: name },
+                  kind: "chosen",
+                })
               }
               inherited={access[group]}
-              onDefault={() => onChange(withoutException(access, name))}
+              onDefault={() =>
+                onChange(withoutException(access, name), {
+                  scope: { tool: name },
+                  kind: "default",
+                })
+              }
               reset={resetOf({
                 origins,
                 scope: { tool: name },
-                current: toolRuleOf(access, name, tools),
                 toDescription: (rule) =>
-                  onChange(withToolRule(access, name, rule, tools)),
+                  onChange(withToolRule(access, name, rule, tools), {
+                    scope: { tool: name },
+                    kind: "reset",
+                  }),
               })}
               mark={markNode(
                 origins,
@@ -370,24 +388,23 @@ export function ToolRuleGroup({
               onOperationChange={(operation, rule) =>
                 onChange(
                   withOperationRule(access, name, operation, rule, tools),
+                  { scope: { tool: name, operation }, kind: "chosen" },
                 )
               }
               onOperationDefault={(operation) =>
                 onChange(
                   withoutOperationException(access, name, operation, tools),
+                  { scope: { tool: name, operation }, kind: "default" },
                 )
               }
               operationReset={(operation) =>
                 resetOf({
                   origins,
                   scope: { tool: name, operation },
-                  current:
-                    operationsOf(access, name, tools, operations).find(
-                      (o) => o.name === operation,
-                    )?.rule ?? toolRuleOf(access, name, tools),
                   toDescription: (rule) =>
                     onChange(
                       withOperationRule(access, name, operation, rule, tools),
+                      { scope: { tool: name, operation }, kind: "reset" },
                     ),
                 })
               }

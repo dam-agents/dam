@@ -568,11 +568,13 @@ export interface ConnectionsService {
   /** UNIT_BOUNDARY_DESCRIPTION: sets the tool mode of an MCP Connection, one of the modes it offers. The gateway reads the mode on every tool call, so it holds from the next call with no restart. */
   setToolMode(input: { id: string; mode: ToolMode }): Promise<void>;
 
-  /** UNIT_BOUNDARY_DESCRIPTION: sets what one Agent may do with the tools of an MCP Connection granted to it. Only the Connection's owner sets it, and only on a Connection whose requests the gateway reads. The gateway reads it on every tool call, so it holds from the Agent's next call with no restart, and no other Agent's access changes. */
+  /** UNIT_BOUNDARY_DESCRIPTION: sets what one Agent may do with the tools of an MCP Connection granted to it. Only the Connection's owner sets it, and only on a Connection whose requests the gateway reads. The gateway reads it on every tool call, so it holds from the Agent's next call with no restart, and no other Agent's access changes. A rule the save changes becomes the person's, also one equal to the description's. Beside the access, `chosen` names the rules the person picked by hand, also one equal to the rule stored, which then becomes the person's, and `resetToDescription` the rules the person reset to the description's, which take the description's rule again. A save with neither leaves every rule it does not change as it was. */
   setGrantToolAccess(input: {
     agentId: string;
     connectionId: string;
     access: GrantToolAccess;
+    chosen?: readonly ToolAnswerRule[];
+    resetToDescription?: readonly ToolAnswerRule[];
   }): Promise<void>;
 
   /** UNIT_BOUNDARY_DESCRIPTION: Ask again: forgets the remembered answer of one Ask once rule of an Agent's grant, so the rule's next call asks again. A rule with no answer is left as it is. */

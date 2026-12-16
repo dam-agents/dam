@@ -1,6 +1,6 @@
 # Tool rules from the description
 
-Last verified: 2026-12-14
+Last verified: 2026-12-16
 
 With **Sentry** on, an Agent's tool rules follow its description.
 Sentry decides each tool and each operation of the Agent's MCP Connections from the description, and writes the result as tool rules.
@@ -80,28 +80,28 @@ On a read-only Connection a tool that does not read stays blocked, and on an all
 So on an Agent with Sentry on, a read tool the description does not name is allowed.
 Any other, a tool the server adds later included, asks once and then follows its remembered answer, unless the Connection blocks it.
 
-A group rule a person set still equal to the grant's starting access is always written again as the description's, even where its mode is the same.
-So it carries the description's reason and no "Changed by" mark.
-A group rule a person set, or one copied from the release before, wins and is never overwritten, unless it still equals the grant's starting access.
+A group rule a person chose wins and is never overwritten, also when it equals the grant's starting access.
+A save chooses a group rule when it changes its mode or names it as picked by hand.
 The starting access is the rules stored when the grant was made from the Connection's tool mode.
-That one the description replaces, also when its owner chose the same value on purpose.
+A group rule nobody chose that still equals it is written again as the description's, with its reason.
+A new grant's group rules are unchosen, and so are rules stored before the platform kept that fact.
 An unchanged group rule keeps its row and its remembered answer when the description is written again, like any other unchanged rule.
 
 A person's save of the tool access keeps the rules from the description it leaves as they were.
 That includes one the save leaves out because it chose Default for it while the description's rule still decides the same.
-A rule the save changes becomes that person's.
+A rule the save changes or names as picked by hand becomes that person's, also one equal to the description's.
 A person's rule of a tool or an operation keeps beside it the rule the description gives the same scope, its mode and its words.
 The save that replaces a rule from the description keeps it.
 A write from the description that skips the person's rule notes it there, or forgets it where the description no longer names one.
-Such a rule has "Reset to the description", which puts the description's mode back in the draft at once.
-A save that gives the scope the description's mode again restores the rule from the description, with its words.
-That holds also for a save that leaves the scope to follow a rule equal to it.
+Such a rule has "Reset to the description", also where its mode equals the description's.
+A save that names it as reset restores the description's rule, with its words.
+Default removes the person's rule, and the save restores the description's where it equals what the scope then follows.
 No other rule has a Reset.
 A rule from the description, a copied one, and a person's rule where the description names none go back to the default with the Default choice.
 
 ## Guarantees
 
-- A rule from the description never overrides or deletes a rule a person set, except a group rule still equal to the grant's starting access.
+- A rule from the description never overrides or deletes a rule a person set, except an unchosen group rule equal to the starting access.
 - Every write of rules from the description is written to the security log.
 - The description never makes a group looser than the Connection's tool mode.
 - The Sentry API refuses every request without the install's service token, and no ingress routes to its port.

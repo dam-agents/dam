@@ -122,6 +122,7 @@ interface StoredOrigin {
   readonly origin: ToolRuleOrigin;
   readonly reason: string | null;
   readonly described?: DescribedRule | null;
+  readonly chosen?: boolean | null;
   readonly updatedBy: string;
   readonly updatedAt: Date;
 }
@@ -246,6 +247,7 @@ export function serviceHarness(opts: {
         reason: origin?.reason ?? null,
         describedMode: origin?.described?.mode ?? null,
         describedReason: origin?.described?.reason ?? null,
+        chosen: origin?.chosen ?? null,
         updatedBy: origin?.updatedBy ?? "owner",
         updatedAt: origin?.updatedAt ?? new Date(0),
       };
@@ -273,6 +275,21 @@ export function serviceHarness(opts: {
     if (grants.has(grantKey(connectionId, agentId))) return;
     grants.add(grantKey(connectionId, agentId));
     grantAccess.set(grantKey(connectionId, agentId), toolAccess);
+    grantOrigins.set(
+      grantKey(connectionId, agentId),
+      new Map(
+        (toolAccess ? rowsOfAccess(toolAccess) : []).map((row) => [
+          scopeKeyOf(row),
+          {
+            origin: "user" as const,
+            reason: null,
+            chosen: false,
+            updatedBy: "owner",
+            updatedAt: new Date(0),
+          },
+        ]),
+      ),
+    );
     grantChannels.set(grantKey(connectionId, agentId), channels);
     if (own) grantScopes.set(grantKey(connectionId, agentId), own);
   };
@@ -383,25 +400,34 @@ export function serviceHarness(opts: {
         grantOrigins.delete(grantKey(c, a));
         grantScopes.delete(grantKey(c, a));
       },
-      setGrantToolAccess: async (c, a, toolAccess, actor, readTools = []) => {
+      setGrantToolAccess: async (
+        c,
+        a,
+        toolAccess,
+        actor,
+        readTools = [],
+        choices = {},
+      ) => {
         const key = grantKey(c, a);
         if (!grants.has(key)) return false;
         const stored = storedRowsOf(key);
-        const { deleted, inserted } = personSaveOf(
+        const { deleted, inserted, claimed } = personSaveOf(
           stored,
           toolAccess,
           readTools,
+          choices,
         );
         const gone = new Set(deleted.map((row) => row.id));
         dropAnswersOf(key, gone);
         const kept = stored.filter((row) => !gone.has(row.id));
         const origins = new Map(grantOrigins.get(key) ?? []);
         for (const id of gone) origins.delete(id);
-        for (const row of inserted)
+        for (const row of [...inserted, ...claimed.map((c) => c.saved)])
           origins.set(scopeKeyOf(row), {
             origin: row.origin,
             reason: row.reason,
             described: row.described,
+            chosen: row.chosen,
             updatedBy: actor,
             updatedAt: new Date(),
           });
@@ -441,6 +467,7 @@ export function serviceHarness(opts: {
             origin: row.origin,
             reason: row.reason,
             described,
+            chosen: row.chosen,
             updatedBy: row.updatedBy,
             updatedAt: row.updatedAt,
           });
@@ -448,6 +475,7 @@ export function serviceHarness(opts: {
           origins.set(row.id, {
             origin: "description",
             reason,
+            chosen: row.chosen,
             updatedBy: opts.actor,
             updatedAt: now,
           });
@@ -455,6 +483,7 @@ export function serviceHarness(opts: {
           origins.set(scopeKeyOf(row), {
             origin: "description",
             reason: row.reason,
+            chosen: false,
             updatedBy: opts.actor,
             updatedAt: now,
           });
