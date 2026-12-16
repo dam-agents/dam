@@ -32,6 +32,9 @@ Whether it has is the one answer the gate decided the request with; the check do
 With Sentry on, a request is decided on every host it names, and the check is asked only once every host has allowed or held the call.
 It is then asked about the call on each of those hosts, with that host's Connection.
 It is asked once per request: the checks made again before a released request goes do not ask it again, since the body is the same.
+A request of more than 16 tool calls is refused before the check is asked, since the check reads one call at a time for every Agent.
+That refusal asks for no retry: it says how many calls one request may carry.
+A call whose data the check says is too large to read is refused without a retry too, since the same call is refused again.
 The check fails closed, and refuses the call with a retry.
 That happens on an answer that is undecided, an error status, or an answer that is not a verdict.
 It also happens on no answer within the timeout (Helm `apiServer.sentry.dataCheck.timeoutSeconds`, 6 seconds).

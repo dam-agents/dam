@@ -336,13 +336,33 @@ function world(
       tlsHost: HOST,
       signal: undefined,
     });
+  const sendBatch = (calls: readonly Record<string, unknown>[]) =>
+    gate.gateRequest({
+      agentId: "agent-1",
+      host: HOST,
+      port: 443,
+      tls: true,
+      method: "POST",
+      path: "/mcp",
+      body: bodyOf(
+        calls.map((args, i) => ({
+          jsonrpc: "2.0",
+          id: i + 1,
+          method: "tools/call",
+          params: { name: "add_issue_comment", arguments: args },
+        })),
+      ),
+      connectionId: "conn-a",
+      tlsHost: HOST,
+      signal: undefined,
+    });
   const approve = async () => {
     await vi.waitFor(() => expect(approvals.inserts).toBe(1));
     const row = approvals.rows[0]!;
     expect((await service.approveOnce(row.id)).outcome).toBe("applied");
     bus.fire(`approval:${row.id}`, "");
   };
-  return { approvals, ruleReads, send, approve };
+  return { approvals, ruleReads, send, sendBatch, approve };
 }
 
 function bodyOf(value: unknown): GatewayBody {
@@ -636,6 +656,49 @@ describe("Sentry's data check at the gate", () => {
     } finally {
       await elsewhere.stop();
     }
+  });
+
+  // TEST_SCENARIO: the check gives no verdict because the call's data is larger than it reads. A retry of the same call is refused again, so the text says why and asks for no retry; any other undecided answer still asks for one.
+  it("refuses a call too large to check without asking for a retry", async () => {
+    check.answer({
+      status: 200,
+      body: {
+        verdict: "undecided",
+        reason:
+          "the arguments are too large to classify (more than 16000 characters)",
+      },
+    });
+    const w = world(opa, { checkUrl: check.url });
+    const text = messageOf(await w.send("add_issue_comment", COMMENT));
+    expect(text).toContain(
+      'the data this call carries on the Connection "github" is larger than can be checked against the company security policy, so the call was not made. Send the data in smaller calls.',
+    );
+    expect(text).not.toMatch(/retry/i);
+    expect(text).not.toMatch(MECHANISM);
+    expect(w.ruleReads).toEqual([]);
+  });
+
+  // TEST_SCENARIO: an Agent sends a batch of more tool calls than the data check reads for one request. The check reads one call at a time for every Agent, so the batch is refused before any call is asked about, with a text that says how many calls a request may carry and asks for no retry. A batch of that many calls is checked.
+  it("refuses a batch of more calls than the check reads for one request", async () => {
+    const w = world(opa, { checkUrl: check.url });
+    const refused = (await w.sendBatch(Array(17).fill(COMMENT))) as {
+      response: { body: string };
+    };
+    const answers = JSON.parse(refused.response.body) as {
+      error: { message: string };
+    }[];
+    expect(answers).toHaveLength(17);
+    const text = answers[0]!.error.message;
+    expect(text).toContain(
+      'this request carries 17 tool calls on the Connection "github", and the data of at most 16 is checked for one request, so no request of this batch was sent. Send at most 16 tool calls in one request.',
+    );
+    expect(text).not.toMatch(/retry/i);
+    expect(text).not.toMatch(MECHANISM);
+    expect(check.asked).toEqual([]);
+    expect(w.ruleReads).toEqual([]);
+
+    expect(await w.sendBatch(Array(16).fill(COMMENT))).toBe("allow");
+    expect(check.asked).toHaveLength(16);
   });
 
   // TEST_SCENARIO: the request names two hosts, the TLS server name and another Host header, each with a grant of its own. The second grant blocks the tool, so the call is refused, and the check is asked about neither host.

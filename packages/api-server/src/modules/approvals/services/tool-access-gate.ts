@@ -10,6 +10,8 @@ import {
   bodyNotCheckedRefusal,
   channelLimitRefusal,
   dataRefusedToolCall,
+  dataTooLargeToCheck,
+  dataTooManyCalls,
   dataUncheckedToolCalls,
   methodRefusal,
   refusedToolCalls,
@@ -326,6 +328,8 @@ const NO_CHAIN_METHODS: ReadonlySet<string> = new Set(["CONNECT", "*"]);
 
 const MAX_LOGGED_NAME = 100;
 const MAX_LOGGED_TOOLS = 5;
+const MAX_DATA_CHECKED_CALLS = 16;
+const TOO_LARGE_TO_CHECK = "the arguments are too large to classify";
 
 // UNIT_BOUNDARY_DESCRIPTION: the JSON-RPC methods a channel-limited grant sends, besides notifications. Every other method is refused under the limit, because its answer is not a read of one of the picked channels.
 const CHANNEL_LIMIT_METHODS: ReadonlySet<string> = new Set([
@@ -335,7 +339,7 @@ const CHANNEL_LIMIT_METHODS: ReadonlySet<string> = new Set([
   "tools/call",
 ]);
 
-// UNIT_BOUNDARY_DESCRIPTION: the tool access step of the ext_authz gate, which holds an Agent to the tool access of its grant of an MCP Connection. The tool-access policy in the OPA sidecar decides each tool of the Agent's own grants: allow passes, ask holds the call as a tool-call approval, and deny refuses it at once as a blocked tool. An Ask once rule with a remembered answer follows it: a remembered deny is refused with a text that says the call was denied before, by whom and when, and a call held for an Ask once rule names the rules its answer is remembered for. For an Agent with Sentry on, every call of a request the gate would pass or hold is then put to Sentry's data check, before any approval is asked for, so an approval never releases data the check refuses: a call that carries data a rule of the company security policy refuses is refused with the policy's sentence, and a call the check gives no verdict for is refused with a retry. The check is asked once the request's every host is decided, so a call the gate refuses on any host never reaches it, and it is asked once per request: the checks made again before a released request goes do not ask it again, since the body is the same. A tool the policy cannot decide (the sidecar unreachable, an answer that is not a decision, a decision from data older than the last change, or one that names no Connection the database shows limiting the request) refuses the whole body with a retry, so the step fails closed. The database still says which grants limit a request; the policy says what each tool call gets. A grant its owner limited to some Slack channels limits more: only a tool call whose channel argument is one of those channel ids gets the grant's rule, every other tool call is refused under the channel limit, before the policy is asked, and so is any JSON-RPC method other than `initialize`, `ping`, `tools/list`, `tools/call` and a notification, while a client's own answer to the server passes. A read of a picked channel on a channel-limited grant the policy cannot see on the host is refused too when the grant has rules for single operations of the tool, since only the policy reads those rules. For a request that a grant limits, it reads the whole body the gateway sent. A body with a `tools/call` of a blocked tool is refused, also in a batch. A body of one `tools/call` of a tool that asks is answered with a hold, which the gate files as a tool-call approval; a batch that holds such a call is refused, since one approval answers one call. A call that names no tool is refused, since its rule cannot be told. A body whose tool calls are all allowed passes, also in a batch, and names the Connections whose grants gave those rules, so the gate checks them again before it releases the request. A refusal is an error the agent can read, and it answers every request of a batch, since no part of a refused body is sent. The limit is looked up for the TLS server name as well as for the Host header, so a forged Host does not skip it. For an Agent with Sentry on, the request is checked on both names and the strictest outcome stands, a call that asks on both is refused, since one approval answers one Connection, and a TLS request without a server name is refused with the restart's retry while the Agent holds a grant. A request that the gateway's address step names a Connection for, one this Agent holds no grant of, is refused rather than sent: the gateway may still carry that Connection's credential until it reloads, and spending it is what no grant rules. The grant is the Agent's own, which is the one its gateway mounts the credential from. A gateway that has not yet restarted onto the body check sends no server name, so the Host header alone could hide the Connection's MCP host: while the Agent holds a limiting grant, a TLS request that can carry a body and comes without a server name is refused with the restart's retry. A POST with no body in the check is refused too, even when its headers declare none, because an HTTP/2 request can carry a body without a length header; so is a body read in part or one that is not strict JSON, since a call could hide in it. Every other request passes on to the gate's other checks.
+// UNIT_BOUNDARY_DESCRIPTION: the tool access step of the ext_authz gate, which holds an Agent to the tool access of its grant of an MCP Connection. The tool-access policy in the OPA sidecar decides each tool of the Agent's own grants: allow passes, ask holds the call as a tool-call approval, and deny refuses it at once as a blocked tool. An Ask once rule with a remembered answer follows it: a remembered deny is refused with a text that says the call was denied before, by whom and when, and a call held for an Ask once rule names the rules its answer is remembered for. For an Agent with Sentry on, every call of a request the gate would pass or hold is then put to Sentry's data check, before any approval is asked for, so an approval never releases data the check refuses: a call that carries data a rule of the company security policy refuses is refused with the policy's sentence, and a call the check gives no verdict for is refused with a retry. A request of more than 16 tool calls is refused before the check is asked, with no retry, since the check reads one call at a time for every Agent, and so is a call whose data the check says is too large to read. The check is asked once the request's every host is decided, so a call the gate refuses on any host never reaches it, and it is asked once per request: the checks made again before a released request goes do not ask it again, since the body is the same. A tool the policy cannot decide (the sidecar unreachable, an answer that is not a decision, a decision from data older than the last change, or one that names no Connection the database shows limiting the request) refuses the whole body with a retry, so the step fails closed. The database still says which grants limit a request; the policy says what each tool call gets. A grant its owner limited to some Slack channels limits more: only a tool call whose channel argument is one of those channel ids gets the grant's rule, every other tool call is refused under the channel limit, before the policy is asked, and so is any JSON-RPC method other than `initialize`, `ping`, `tools/list`, `tools/call` and a notification, while a client's own answer to the server passes. A read of a picked channel on a channel-limited grant the policy cannot see on the host is refused too when the grant has rules for single operations of the tool, since only the policy reads those rules. For a request that a grant limits, it reads the whole body the gateway sent. A body with a `tools/call` of a blocked tool is refused, also in a batch. A body of one `tools/call` of a tool that asks is answered with a hold, which the gate files as a tool-call approval; a batch that holds such a call is refused, since one approval answers one call. A call that names no tool is refused, since its rule cannot be told. A body whose tool calls are all allowed passes, also in a batch, and names the Connections whose grants gave those rules, so the gate checks them again before it releases the request. A refusal is an error the agent can read, and it answers every request of a batch, since no part of a refused body is sent. The limit is looked up for the TLS server name as well as for the Host header, so a forged Host does not skip it. For an Agent with Sentry on, the request is checked on both names and the strictest outcome stands, a call that asks on both is refused, since one approval answers one Connection, and a TLS request without a server name is refused with the restart's retry while the Agent holds a grant. A request that the gateway's address step names a Connection for, one this Agent holds no grant of, is refused rather than sent: the gateway may still carry that Connection's credential until it reloads, and spending it is what no grant rules. The grant is the Agent's own, which is the one its gateway mounts the credential from. A gateway that has not yet restarted onto the body check sends no server name, so the Host header alone could hide the Connection's MCP host: while the Agent holds a limiting grant, a TLS request that can carry a body and comes without a server name is refused with the restart's retry. A POST with no body in the check is refused too, even when its headers declare none, because an HTTP/2 request can carry a body without a length header; so is a body read in part or one that is not strict JSON, since a call could hide in it. Every other request passes on to the gate's other checks.
 export function createToolAccessGate(deps: {
   connections: ToolAccessConnections;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent is a Restricted Agent, for its Ask once rules, which then ask on every call and remember no answer. A mark that cannot be read counts as set. Absent, no Agent is restricted. */
@@ -420,7 +424,7 @@ export function createToolAccessGate(deps: {
     return null;
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the data check of the calls of a request the gate would pass or hold, on every host it was decided on: a refusal when the check denies a call (the first deny wins) or gives no verdict for one, else null. An install without a data check, or a request whose one answer says the Agent has Sentry off (`sentry`), is not asked. An Agent that cannot be read refuses, as no verdict does. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the data check of the calls of a request the gate would pass or hold, on every host it was decided on: a refusal when the request carries more calls than the check is asked about for one request, when the check denies a call (the first deny wins), says a call's data is too large to check (with no retry, since the same call is refused again), or gives no verdict for one, else null. An install without a data check, or a request whose one answer says the Agent has Sentry off (`sentry`), is not asked. An Agent that cannot be read refuses, as no verdict does. */
   async function dataRefusal(
     input: ToolAccessGateInput,
     sentry: boolean,
@@ -429,6 +433,25 @@ export function createToolAccessGate(deps: {
     const check = deps.dataCheck;
     const [first] = questions;
     if (!check || !first || !sentry) return null;
+    const calls = Math.max(
+      ...questions.map((question) => question.calls.length),
+    );
+    if (calls > MAX_DATA_CHECKED_CALLS)
+      return refuse(
+        input,
+        first.calls[0]!.connection,
+        "tool-access-data-too-many-calls",
+        dataTooManyCalls(
+          { ...first.calls[0]!.connection, host: first.host },
+          {
+            calls,
+            max: MAX_DATA_CHECKED_CALLS,
+            ids: first.ids,
+            batch: first.batch,
+          },
+        ),
+        { ...first.logged, source: "company-data" },
+      );
     const asked = questions.flatMap((question) =>
       question.calls.map((call) => ({ question, call })),
     );
@@ -495,6 +518,25 @@ export function createToolAccessGate(deps: {
             ...question.logged,
             source: "company-data",
             why: verdict.policy.join(" "),
+          },
+        );
+    for (const { question, call, verdict } of verdicts)
+      if (
+        verdict.kind === "undecided" &&
+        verdict.reason.includes(TOO_LARGE_TO_CHECK)
+      )
+        return refuse(
+          input,
+          call.connection,
+          "tool-access-data-too-large",
+          dataTooLargeToCheck(
+            { ...call.connection, host: question.host },
+            { ids: question.ids, batch: question.batch },
+          ),
+          {
+            ...question.logged,
+            source: "company-data",
+            why: verdict.reason,
           },
         );
     for (const { question, call, verdict } of verdicts)

@@ -15,7 +15,8 @@
     ``max_chars``), "the arguments could not be classified (ClassifierBusy)" (the classifier not
     free within the wait) or "the arguments are not well-formed Unicode (surrogate code units)".
 
-  The reason is for the log; the gate refuses an undecided call with a retry.
+  The reason is for the log; the gate refuses an undecided call with a retry, except one too
+  large to classify, which a retry cannot pass: that one it refuses without.
 - ``Checker``: the catalogue, the detector, OPA and the audit, and ``check(question)``. The data
   rules are the ones OPA serves, as the onboarder publishes them: the check reads no rule store,
   and a write of the onboarder reaches it once OPA serves it.

@@ -205,6 +205,30 @@ export function dataUncheckedToolCalls(
   return jsonRpcErrors(message, input.ids, input.batch);
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call whose data is larger than the data check reads, as the check says in its undecided answer. The same call is refused again, so the text asks for no retry and says a smaller call can pass. It answers every request of the body, in the same shape as a refusal of a blocked tool.
+export function dataTooLargeToCheck(
+  limit: ToolAccessLimit,
+  input: { ids: readonly JsonRpcId[]; batch: boolean },
+): ToolAccessRefusal {
+  const unsent = input.batch ? " No request of this batch was sent." : "";
+  const message = `Refused by the platform's egress gateway, not by ${limit.host}: the data this call carries on the Connection "${limit.connectionName}" is larger than can be checked against the company security policy, so the call was not made.${unsent} Send the data in smaller calls.`;
+  return jsonRpcErrors(message, input.ids, input.batch);
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a request that carries more tool calls than the data check reads for one request. The check reads one call at a time for every Agent, so the gate refuses the whole body before it asks about any call. The text says how many calls the request carries and how many one request may carry, and asks for no retry, since the same request is refused again. It answers every request of the body, in the same shape as a refusal of a blocked tool.
+export function dataTooManyCalls(
+  limit: ToolAccessLimit,
+  input: {
+    calls: number;
+    max: number;
+    ids: readonly JsonRpcId[];
+    batch: boolean;
+  },
+): ToolAccessRefusal {
+  const message = `Refused by the platform's egress gateway, not by ${limit.host}: this request carries ${input.calls} tool calls on the Connection "${limit.connectionName}", and the data of at most ${input.max} is checked for one request, so no request of this batch was sent. Send at most ${input.max} tool calls in one request.`;
+  return jsonRpcErrors(message, input.ids, input.batch);
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the answer to a request of a grant that its owner limited to some Slack channels. A tool call that is not a read of one of those channels, and any JSON-RPC method the limit does not send, is refused under the limit: the text says the platform's gateway refused it, names the Connection, says that only the channels its owner picked are readable, names at most five refused tools or methods and then how many more there are, and says who can change the channels and where.
 export function channelLimitRefusal(
   limit: ToolAccessLimit,
