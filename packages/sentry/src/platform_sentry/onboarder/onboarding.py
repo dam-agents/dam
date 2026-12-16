@@ -76,19 +76,41 @@ def scopes_of(connection: dict) -> dict:
     description (empty when the server gives none) and its read-only flag, or, for a tool the platform decides
     per operation (``issue_write`` closes, assigns and edits), each operation the platform names, as
     ``<tool>.<operation>``. the platform's gate reads the same names from a call's arguments, so a description
-    decides a close apart from an assignment. Nothing when the platform has not read the server's tools."""
+    decides a close apart from an assignment. Nothing when the platform has not read the server's tools.
+    Each carries its ``tool`` and ``operation`` (None for the whole tool), so a name is never cut back
+    at a dot, which a tool's own name may hold. A name two of them give (a tool ``a.b`` beside the
+    operation ``b`` of ``a``) is kept by the first listed; the other is left out, and logged, so a
+    rule decided for one never lands on the other."""
     dam_ops = connection.get("operations") or {}
     out: dict = {}
+
+    def add(name: str, meta: dict) -> None:
+        if name in out:
+            log(
+                "scope-name-taken",
+                connection=connection.get("connection"),
+                name=name,
+                tool=meta["tool"],
+                operation=meta["operation"],
+            )
+            return
+        out[name] = meta
+
     for tool in connection.get("tools") or []:
         name = tool["name"]
-        meta = {"description": (tool.get("description") or "").strip(), "readOnlyHint": bool(tool.get("readOnly"))}
+        meta = {
+            "description": (tool.get("description") or "").strip(),
+            "readOnlyHint": bool(tool.get("readOnly")),
+            "tool": name,
+            "operation": None,
+        }
         ops = dam_ops.get(name) or []
         if not ops:
-            out[name] = meta
+            add(name, meta)
             continue
         given = ops if isinstance(ops, dict) else {op: "" for op in ops}
         for op, what in given.items():
-            out[f"{name}.{op}"] = {**meta, "description": operation_description(name, op, what or "")}
+            add(f"{name}.{op}", {**meta, "operation": op, "description": operation_description(name, op, what or "")})
     return out
 
 
@@ -148,6 +170,8 @@ def decide(agent: dict, connection: dict, policy: str, *, llm: LLMSettings | Non
             # (``PolicyRule.basis``); the description itself when the decision names none.
             "reason": _quote((rule.basis if rule is not None else None) or agent["description"]),
             "readOnlyHint": tools[name].get("readOnlyHint"),
+            "tool": tools[name]["tool"],
+            "operation": tools[name]["operation"],
         }
 
     return {
@@ -170,14 +194,13 @@ def tool_rules(decided: dict) -> list[dict]:
     A tool or operation the description does not name gets no rule, so it follows the owner's
     default for its group (an operation, its tool's rule first)."""
     rules = []
-    for name, t in sorted(decided["tools"].items()):
+    for _, t in sorted(decided["tools"].items()):
         if t["effect"] != "allow" and not t.get("limited", True):
             continue
-        tool, _, operation = name.partition(".")
         rules.append(
             {
-                "tool": tool,
-                "operation": operation or None,
+                "tool": t["tool"],
+                "operation": t["operation"],
                 "mode": "allow" if t["effect"] == "allow" else "block",
                 "reason": t["reason"],
             }
@@ -268,6 +291,8 @@ def onboard(api: SentryApi, agent: dict, connections: list[dict], policy: str, d
                     "basis": t["basis"],
                     "reason": t["reason"],
                     "limited": t.get("limited", True),
+                    "tool": t["tool"],
+                    "operation": t["operation"],
                 }
                 for n, t in decided["tools"].items()
             },

@@ -377,6 +377,33 @@ def test_an_operation_on_connections_of_one_name_on_two_hosts_covers_both(compan
     ]
 
 
+def test_a_company_rule_on_a_tool_whose_name_holds_a_dot_names_that_tool(company, dam, monkeypatch):
+    restrict = company_policy.RoleRule(
+        text="Only testers archive tickets.", kind="restrict", operations=["GitHub.tickets.archive"], roles=["tester"]
+    )
+    monkeypatch.setattr(company_policy, "split", lambda *a, **k: company_policy.Split(role_rules=[restrict]))
+    company["connections"][:] = [github(tools=["tickets.archive"], operations={})]
+    dam.policy = {"text": "Only testers archive tickets.", "version": 1, "rulesVersion": None, "rules": []}
+    company["step"]()
+    (put,) = company_puts(dam)
+    assert put["body"]["rules"][0]["operations"] == [
+        {"host": "api.githubcopilot.com", "tool": "tickets.archive", "operation": None}
+    ]
+
+
+def test_connections_whose_names_give_one_operation_name_never_share_its_rule():
+    """A Connection ``A.B`` with a tool ``c`` and a Connection ``A`` with a tool ``B.c`` give one
+    name: the Connection first by name keeps it, and a rule on it covers that tool alone."""
+    ops, where = company_module.company_operations(
+        [
+            github("conn-1", name="A.B", tools=["c"], operations={}),
+            github("conn-2", name="A", tools=["B.c"], operations={}),
+        ]
+    )
+    assert list(ops) == ["A.B.c"]
+    assert where["A.B.c"] == [{"host": "api.githubcopilot.com", "tool": "B.c", "operation": None}]
+
+
 def test_a_change_to_the_split_component_splits_the_policy_again():
     from sentry.policy_split.prompts import INSTRUCTIONS
 

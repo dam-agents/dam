@@ -386,7 +386,7 @@ def test_the_fingerprint_of_an_agent_with_sentry_on_is_the_one_it_had_before_age
     dam.holding(cr("agent-w", sentry=True), cr("agent-off", sentry=False))
     listed = {a["metadata"]["name"]: a for a in SentryAgents(SentryApi(dam.url, TOKEN)).agents()}
     facts = onboarding.load_agent_cr(listed["agent-w"])
-    assert onboarding.fingerprint(facts, POLICY, [github()]) == "fa4ccf5ad4dd7e47"
+    assert onboarding.fingerprint(facts, POLICY, [github()]) == "41d77f6b67068b8a"
 
 
 class ResourceListing:
@@ -667,3 +667,40 @@ def test_the_company_policy_decides_issue_write_per_operation():
     ]
     assert "GitHub.issue_write" not in ops and "GitHub.add_issue_comment" in ops
     assert OPERATIONS["issue_write"]
+
+
+def test_a_tool_whose_name_holds_a_dot_gets_its_rule_under_its_own_name(dam, monkeypatch, stub_prb):
+    """A tool name may hold a dot: its rule names that tool whole, not the part before the dot as a
+    tool with an operation. The rules already decided are written again under the same names."""
+    decide_as(monkeypatch, {"tickets.archive": ("deny", "It never archives tickets.", True)})
+    dam.connections["agent-w"] = [github(tools=["tickets.archive"], operations={})]
+    dam.holding(cr("agent-w", sentry=True))
+    store, state = FakeState(), {}
+    run(dam, store, state)
+    (put,) = dam.puts()
+    assert [(r["tool"], r["operation"], r["mode"]) for r in put["body"]["rules"]] == [
+        ("tickets.archive", None, "block")
+    ]
+
+    dam.connections["agent-w"][0]["rules"] = []
+    run(dam, store, state)
+    assert dam.puts()[-1]["body"] == put["body"] and len(stub_prb) == 1
+
+
+def test_two_tools_that_give_one_name_never_share_its_rule(dam, monkeypatch, stub_prb, caplog):
+    """A tool ``issue_write.close`` beside the operation close of ``issue_write`` gives one name
+    twice: the first listed keeps it, the other is left out of the decision and named in the log,
+    so a rule decided for one never lands on the other."""
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    decide_as(monkeypatch, {"issue_write.close": ("allow", "It closes issues.", False)})
+    conn = github(tools=["issue_write.close", "issue_write"], operations={"issue_write": ["close"]})
+    assert {n: (m["tool"], m["operation"]) for n, m in onboarding.scopes_of(conn).items()} == {
+        "issue_write.close": ("issue_write.close", None)
+    }
+    caplog.clear()
+    dam.connections["agent-w"] = [conn]
+    run(dam.holding(cr("agent-w", sentry=True)), FakeState(), {})
+    (put,) = dam.puts()
+    assert [(r["tool"], r["operation"]) for r in put["body"]["rules"]] == [("issue_write.close", None)]
+    (line,) = [json.loads(r.getMessage()) for r in caplog.records if '"scope-name-taken"' in r.getMessage()]
+    assert (line["name"], line["tool"], line["operation"]) == ("issue_write.close", "issue_write", "close")

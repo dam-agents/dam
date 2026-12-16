@@ -74,17 +74,23 @@ def company_operations(connections: list[dict]) -> tuple[dict[str, str], dict[st
     Sentry on hold, as the platform lists them: ``<connection name>.<tool>`` (``.<operation>`` for a tool the platform
     decides per operation) with its description; and, for each name, the {host, tool, operation} it
     is on each host a Connection of that name reaches. A Connection whose tools the platform has not read yet
-    adds none."""
+    adds none. A name two different tools or operations give (a Connection ``A.B`` with a tool ``c``
+    beside a Connection ``A`` with a tool ``B.c``) is kept by the first by Connection name; the
+    other is left out, and logged."""
     ops: dict[str, str] = {}
     where: dict[str, list[dict]] = {}
+    owner: dict[str, tuple] = {}
     for conn in sorted(connections, key=lambda c: (c.get("name") or "", c.get("host") or "", c["connection"])):
         if conn.get("tools") is None or not conn.get("name"):
             continue
         for scope, meta in sorted(scopes_of(conn).items()):
             name = f"{conn['name']}.{scope}"
+            what = (conn["name"], meta["tool"], meta["operation"])
+            if owner.setdefault(name, what) != what:
+                log("scope-name-taken", connection=conn["connection"], name=name, tool=what[1], operation=what[2])
+                continue
             ops.setdefault(name, meta["description"])
-            tool, _, operation = scope.partition(".")
-            target = {"host": conn.get("host"), "tool": tool, "operation": operation or None}
+            target = {"host": conn.get("host"), "tool": meta["tool"], "operation": meta["operation"]}
             if target not in where.setdefault(name, []):
                 where[name].append(target)
     return ops, where
