@@ -57,6 +57,11 @@ import type { SatelliteAgentOpsImpl } from "./services/agent-ops.js";
  * spilled to a file — so when there is no inline output the tool result names
  * the images itself, rather than leaving a harness that renders no image block
  * with nothing at all.
+ *
+ * A call records the Session it came from, so an outcome that outlives the
+ * call goes back to that Session rather than opening a new one beside it. The
+ * lookup is best-effort: a call the platform cannot place in a Session starts
+ * its Job all the same, and its outcome opens a new Session, as before.
  */
 export const DEFAULT_SATELLITE_WAIT_MS = 240_000;
 
@@ -98,7 +103,7 @@ function inputSchemaFor(tool: SatelliteTool): z.ZodType {
 
 function describe(satellite: SatelliteView, tool: SatelliteTool): string {
   const where = `Runs on ${satellite.name}${satellite.description === null ? "" : ` — ${satellite.description}`}, a machine outside the platform.`;
-  const deferred = `The call returns the result if it finishes quickly, and otherwise a job reference; use ${scopedName(satellite.name, "wait")} to keep waiting, and you will be woken with the outcome either way.`;
+  const deferred = `The call returns the result if it finishes quickly, and otherwise a job reference. You need not keep waiting: when the job finishes, its outcome comes back to this session as a new message. Use ${scopedName(satellite.name, "wait")} only when you need the result before you can go on.`;
   const offline = satellite.online
     ? ""
     : `\n\n(${satellite.name} is OFFLINE — starting a job will be refused.)`;
@@ -110,6 +115,7 @@ export function registerSatelliteTools(
   deps: {
     ops: SatelliteAgentOpsImpl;
     agentId: string;
+    callerSessionId?: () => Promise<string | null>;
     satellites: SatelliteView[];
     waitDeadlineMs: number;
   },
@@ -145,11 +151,14 @@ export function registerSatelliteTools(
               return failedJson({
                 error: parsed.error.issues[0]?.message ?? "invalid arguments",
               });
+            const sessionId =
+              (await deps.callerSessionId?.().catch(() => null)) ?? null;
             const started = await deps.ops.start(
               deps.agentId,
               name,
               tool.name,
               parsed.data,
+              sessionId,
             );
             const settled = await deps.ops.wait(
               deps.agentId,
@@ -162,7 +171,7 @@ export function registerSatelliteTools(
               : json({
                   ...started,
                   status: settled.status,
-                  note: `still running — call ${scopedName(name, "wait")} with job ${started.sequence}, or get on with something else and you will be woken when it finishes.`,
+                  note: `still running — get on with something else, and its outcome will come back to ${sessionId === null ? "you in a new session" : "this session"} when it finishes; call ${scopedName(name, "wait")} with job ${started.sequence} only if you cannot go on without it.`,
                 });
           }),
       );

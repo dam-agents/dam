@@ -1,0 +1,11 @@
+-- A finished satellite Job's outcome goes back to the Session whose tool call
+-- started it (#7611). Nullable: Jobs already in flight carry no Session and
+-- keep opening a new one.
+--
+-- This is the backport of main's 0025_satellite_job_session to the 0.3.7
+-- release. The journal stamps it before main's 0024_api_key_egress_allowances
+-- on purpose, not at the time it was generated: drizzle runs only migrations
+-- stamped after the newest one a database applied, so a later stamp would make
+-- an upgrade to 0.3.8 skip main's 0024. That upgrade then runs main's 0025
+-- too, which adds the same column, so both add it only when it is missing.
+ALTER TABLE "satellite_jobs" ADD COLUMN IF NOT EXISTS "session_id" text;

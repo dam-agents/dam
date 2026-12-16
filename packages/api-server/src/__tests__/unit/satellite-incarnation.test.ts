@@ -446,6 +446,7 @@ describe("the statements that own a registration", () => {
         owner: "alice",
         satellite: "gpu-box",
         agentId: "agent-1",
+        sessionId: null,
         tool: "run",
         args: {},
         status: "queued",
