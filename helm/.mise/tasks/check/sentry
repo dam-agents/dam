@@ -59,6 +59,7 @@ realm="$(q 'select(.kind == "ConfigMap" and .metadata.name == "platform-keycloak
 expect "on: the realm import makes Sentry's client" "$(printf '%s' "$realm" | yq -p json -r '.clients[] | select(.clientId == "sentry-policy") | .serviceAccountsEnabled + " " + .secret')" 'true $(env:SENTRY_KEYCLOAK_CLIENT_SECRET)'
 expect "on: whose service account reads the realm" "$(printf '%s' "$realm" | yq -p json -r '.users[] | select(.username == "service-account-sentry-policy") | .clientRoles.realm-management | join(",")')" "view-realm,view-users"
 expect "on: the realm import sets the chart's client secret" "$(q 'select(.kind == "Job" and .metadata.name == "platform-keycloak-provision") | .spec.template.spec.containers[0].env[] | select(.name == "SENTRY_KEYCLOAK_CLIENT_SECRET") | .valueFrom.secretKeyRef.name' "$dir/on.yaml")" "platform-sentry-keycloak-client"
+expect "on: the database password alone outlives a turn off, as its volume does" "$(q 'select(.kind == "Secret" and (.metadata.name | test("sentry")) and .metadata.annotations."helm.sh/resource-policy" == "keep") | .metadata.name' "$dir/on.yaml")" "platform-sentry-postgres"
 expect "on: no data governance service is named" "$(q 'select(.metadata.name | test("sentry"))' "$dir/on.yaml" | grep -ci 'data-governance' || true)" "0"
 
 render "${ON[@]}" --set sentry.audit.url=http://receiver.example:4318/v1/traces > "$dir/audit.yaml"
