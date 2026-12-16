@@ -186,8 +186,8 @@ describe("the summary of an Agent's access", () => {
 });
 
 describe("changing an Agent's access", () => {
-  // TEST_SCENARIO: a tool set to another rule than its group is an exception; set back to the group's rule, or reset, it is no longer one.
-  it("keeps a tool as an exception only while it differs from its group", () => {
+  // TEST_SCENARIO: a tool the owner sets has a rule of its own, also when the owner sets it to its group's rule, since the owner chose it; only Default (`withoutException`) removes it.
+  it("keeps a tool's own rule until Default removes it", () => {
     const start = access("allow", "ask");
     const allowed = withToolRule(
       start,
@@ -199,22 +199,32 @@ describe("changing an Agent's access", () => {
     expect(exceptionsOf(allowed, "write", SLACK_TOOLS, SHIPPED)).toEqual([
       { name: "slack_add_reaction", rule: "allow" },
     ]);
-    expect(
-      withToolRule(allowed, "slack_add_reaction", "ask", SLACK_TOOLS).overrides,
-    ).toEqual({});
+    const same = withToolRule(
+      allowed,
+      "slack_add_reaction",
+      "ask",
+      SLACK_TOOLS,
+    );
+    expect(same.overrides).toEqual({ slack_add_reaction: "ask" });
+    expect(exceptionsOf(same, "write", SLACK_TOOLS, SHIPPED)).toEqual([
+      { name: "slack_add_reaction", rule: "ask" },
+    ]);
     expect(withoutException(allowed, "slack_add_reaction").overrides).toEqual(
       {},
     );
   });
 
-  // TEST_SCENARIO: setting a group keeps the exceptions that still differ from it and drops the ones that now match it.
-  it("drops the exceptions a group change makes equal", () => {
+  // TEST_SCENARIO: setting a group's Default keeps every tool's own rule, also one that now equals it.
+  it("keeps the tools' own rules through a group change", () => {
     const start = access("allow", "ask", {
       slack_add_reaction: "allow",
       slack_create_conversation: "block",
     });
     expect(withGroupRule(start, "write", "allow", SLACK_TOOLS)).toEqual(
-      access("allow", "allow", { slack_create_conversation: "block" }),
+      access("allow", "allow", {
+        slack_add_reaction: "allow",
+        slack_create_conversation: "block",
+      }),
     );
   });
 
@@ -228,6 +238,12 @@ describe("changing an Agent's access", () => {
     ).toBe(true);
     expect(
       sameAccess(access("allow", "ask"), access("allow", "ask", { a: "ask" })),
+    ).toBe(false);
+    expect(
+      sameAccess(
+        access("allow", "ask"),
+        withToolRule(access("allow", "ask"), "a", "ask", null),
+      ),
     ).toBe(false);
   });
 });
@@ -318,8 +334,8 @@ describe("the operations of a tool", () => {
     expect(operationsOf(a, "issue_read", TOOLS, SHIPPED)).toEqual([]);
   });
 
-  // TEST_SCENARIO: an operation's rule is kept only while it differs from its tool's: setting it to the tool's rule, resetting it, or moving the tool to the operation's rule drops it, and the access is the same as one with no operations at all.
-  it("keep an operation as an exception only while it differs from its tool", () => {
+  // TEST_SCENARIO: an operation's own rule is kept, also when set to its tool's rule or when the tool or its group comes to equal it; only Default (`withoutOperationException`) drops it, leaving an access with no operations at all.
+  it("keep an operation's own rule until Default removes it", () => {
     const base = access("allow", "ask");
     const blocked = withOperationRule(
       base,
@@ -331,18 +347,20 @@ describe("the operations of a tool", () => {
     expect(blocked.operations).toEqual({ issue_write: { close: "block" } });
     expect(sameAccess(blocked, base)).toBe(false);
     expect(
-      withOperationRule(blocked, "issue_write", "close", "ask", TOOLS),
-    ).toEqual(base);
+      withOperationRule(blocked, "issue_write", "close", "ask", TOOLS)
+        .operations,
+    ).toEqual({ issue_write: { close: "ask" } });
     expect(
       withoutOperationException(blocked, "issue_write", "close", TOOLS),
     ).toEqual(base);
     expect(withToolRule(blocked, "issue_write", "block", TOOLS)).toEqual({
-      ...base,
+      ...blocked,
       overrides: { issue_write: "block" },
     });
-    expect(withGroupRule(blocked, "write", "block", TOOLS)).toEqual(
-      access("allow", "block"),
-    );
+    expect(withGroupRule(blocked, "write", "block", TOOLS)).toEqual({
+      ...access("allow", "block"),
+      operations: { issue_write: { close: "block" } },
+    });
   });
 
   // TEST_SCENARIO: an operation allowed while the tools that post or change are blocked runs without asking, so the summary warns; the closed group names the operation as an exception.

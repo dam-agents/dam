@@ -171,7 +171,7 @@ export function toolsOfGroup(
   return [...listed, ...unlisted];
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the tools of a group whose own rule differs from the group's, then the operations of its tools whose own rule differs from their tool's, named as tool and operation.
+// UNIT_BOUNDARY_DESCRIPTION: the tools of a group with a rule of their own, then the operations of its tools with a rule of their own, named as tool and operation; a rule of its own counts also where it equals what it would follow.
 export function exceptionsOf(
   access: GrantToolAccess,
   group: ToolGroup,
@@ -181,7 +181,7 @@ export function exceptionsOf(
   const groupTools = toolsOfGroup(access, tools, group);
   const ofTools = groupTools.flatMap(({ name }) => {
     const rule = overrideOf(access, name);
-    return rule && rule !== access[group] ? [{ name, rule }] : [];
+    return rule ? [{ name, rule }] : [];
   });
   const ofOperations = groupTools.flatMap(({ name }) =>
     operationsOf(access, name, tools, operations).flatMap((operation) =>
@@ -193,50 +193,24 @@ export function exceptionsOf(
   return [...ofTools, ...ofOperations];
 }
 
-function withoutOverridesLike(
-  access: GrantToolAccess,
-  tools: ListedTools,
-): GrantToolAccess {
-  const overrides = Object.fromEntries(
-    Object.entries(access.overrides).filter(
-      ([name, rule]) => rule !== access[toolGroupOf(name, tools)],
-    ),
-  );
-  const groups = { read: access.read, write: access.write, overrides };
-  const operations = Object.entries(access.operations ?? {}).flatMap(
-    ([name, rules]) => {
-      const kept = Object.entries(rules).filter(
-        ([, rule]) => rule !== toolRuleOf(groups, name, tools),
-      );
-      return kept.length > 0 ? [[name, Object.fromEntries(kept)] as const] : [];
-    },
-  );
-  return operations.length > 0
-    ? { ...groups, operations: Object.fromEntries(operations) }
-    : groups;
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: sets the rule of a whole group. A tool whose own rule now matches its group is no longer an exception, so it drops out of the overrides.
+// UNIT_BOUNDARY_DESCRIPTION: sets the rule of a whole group, its Default. Every tool and operation with a rule of its own keeps it, also one that now equals the group's.
 export function withGroupRule(
   access: GrantToolAccess,
   group: ToolGroup,
   rule: ToolRule,
-  tools: ListedTools,
+  _tools: ListedTools,
 ): GrantToolAccess {
-  return withoutOverridesLike({ ...access, [group]: rule }, tools);
+  return { ...access, [group]: rule };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: sets the rule of one tool. A rule that differs from the tool's group is kept as an exception; the group's own rule removes the exception.
+// UNIT_BOUNDARY_DESCRIPTION: sets the rule of one tool as its own, also one equal to its group's Default, since the owner chose it; only the Default choice (`withoutException`) removes it.
 export function withToolRule(
   access: GrantToolAccess,
   name: string,
   rule: ToolRule,
-  tools: ListedTools,
+  _tools: ListedTools,
 ): GrantToolAccess {
-  return withoutOverridesLike(
-    { ...access, overrides: { ...access.overrides, [name]: rule } },
-    tools,
-  );
+  return { ...access, overrides: { ...access.overrides, [name]: rule } };
 }
 
 export function withoutException(
@@ -249,41 +223,44 @@ export function withoutException(
   return { ...access, overrides };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: sets the rule of one operation of a tool. A rule that differs from the tool's is kept as an exception; the tool's own rule removes the exception.
+// UNIT_BOUNDARY_DESCRIPTION: sets the rule of one operation of a tool as its own, also one equal to its tool's rule, since the owner chose it; only the Default choice (`withoutOperationException`) removes it.
 export function withOperationRule(
   access: GrantToolAccess,
   name: string,
   operation: string,
   rule: ToolRule,
-  tools: ListedTools,
+  _tools: ListedTools,
 ): GrantToolAccess {
   const operations = access.operations ?? {};
   const rules = Object.prototype.hasOwnProperty.call(operations, name)
     ? operations[name]!
     : {};
-  return withoutOverridesLike(
-    {
-      ...access,
-      operations: { ...operations, [name]: { ...rules, [operation]: rule } },
-    },
-    tools,
-  );
+  return {
+    ...access,
+    operations: { ...operations, [name]: { ...rules, [operation]: rule } },
+  };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: drops the rule of one operation, so it follows its tool's rule again.
+// UNIT_BOUNDARY_DESCRIPTION: drops the rule of one operation, so it follows its tool's rule again; a tool left with no rule of any operation, and an access left with none, store no operations.
 export function withoutOperationException(
   access: GrantToolAccess,
   name: string,
   operation: string,
-  tools: ListedTools,
+  _tools: ListedTools,
 ): GrantToolAccess {
-  return withOperationRule(
-    access,
-    name,
-    operation,
-    toolRuleOf(access, name, tools),
-    tools,
+  const operations = Object.fromEntries(
+    Object.entries(access.operations ?? {}).flatMap(([tool, rules]) => {
+      const kept =
+        tool === name
+          ? Object.fromEntries(
+              Object.entries(rules).filter(([op]) => op !== operation),
+            )
+          : rules;
+      return Object.keys(kept).length > 0 ? [[tool, kept] as const] : [];
+    }),
   );
+  const { operations: _dropped, ...rest } = access;
+  return Object.keys(operations).length > 0 ? { ...rest, operations } : rest;
 }
 
 function sameOperations(a: GrantToolAccess, b: GrantToolAccess): boolean {
