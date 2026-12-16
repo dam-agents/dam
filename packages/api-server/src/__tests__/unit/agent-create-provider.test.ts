@@ -495,7 +495,7 @@ describe("the default profile a new agent starts on", () => {
     expect(created).not.toHaveProperty("defaultProvider");
     expect(persist.mock.calls[0]![0]).toMatchObject({ harness: "claude-code" });
     expect(bind).not.toHaveBeenCalled();
-    expect(pick).toHaveBeenCalledWith("claude-code", provider.id);
+    expect(pick).toHaveBeenCalledWith("claude-code", provider.id, false);
     expect(save).toHaveBeenCalledWith(created.id, {
       harness: "claude-code",
       provider: provider.id,
@@ -577,6 +577,7 @@ describe("the default profile a new agent starts on", () => {
         settings: { effort: "high" },
       },
       [provider.id],
+      false,
     );
     expect(save).toHaveBeenCalledWith(created.id, {
       harness: "claude-code",

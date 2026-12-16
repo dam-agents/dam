@@ -1,6 +1,6 @@
 # Owner model catalog
 
-Last verified: 2026-12-13
+Last verified: 2026-12-16
 
 The **owner catalog** lists the models of every model provider Connection an owner holds, with no agent involved.
 The api-server keeps it beside each agent's own catalog.
