@@ -298,6 +298,7 @@ export const connectionSetGrantToolAccessInputSchema = z.object({
   access: grantToolAccess,
   chosen: z.array(toolAnswerRule).max(MAX_NAMED_SCOPES).optional(),
   resetToDescription: z.array(toolAnswerRule).max(MAX_NAMED_SCOPES).optional(),
+  startedFrom: grantToolAccess.optional(),
 });
 
 export const connectionResetToolAnswerInputSchema = z.object({

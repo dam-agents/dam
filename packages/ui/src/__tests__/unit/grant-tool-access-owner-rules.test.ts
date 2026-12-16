@@ -214,6 +214,7 @@ describe("the Default choice of a row", () => {
           overrides: { issue_read: "block" },
           operations: { issue_write: { close: "allow" } },
         },
+        startedFrom: ACCESS,
       },
     ]);
   });
@@ -299,6 +300,7 @@ describe("a rule a person set", () => {
         connectionId: "conn-github",
         access: ACCESS,
         chosen: [{ tool: "add_issue_comment" }],
+        startedFrom: ACCESS,
       },
     ]);
   });

@@ -204,6 +204,7 @@ describe("the Tool access dialog", () => {
         agentId: "agent-standup",
         connectionId: "conn-slack",
         access: saved,
+        startedFrom: READ_ONLY,
       },
     ]);
     expect(closed).toBe(1);
@@ -256,6 +257,10 @@ describe("the Tool access dialog", () => {
         agentId: "agent-standup",
         connectionId: "conn-slack",
         access: READ_ONLY,
+        startedFrom: {
+          ...READ_ONLY,
+          overrides: { slack_send_message: "allow" },
+        },
       },
     ]);
   });
@@ -330,7 +335,12 @@ describe("the Tool access dialog", () => {
       operations: { issue_write: { close: "block", label: "allow" } },
     } satisfies GrantToolAccess;
     expect(server.saved).toEqual([
-      { agentId: "agent-standup", connectionId: "conn-github", access: saved },
+      {
+        agentId: "agent-standup",
+        connectionId: "conn-github",
+        access: saved,
+        startedFrom: asking,
+      },
     ]);
 
     act(() => root.unmount());
@@ -394,6 +404,7 @@ describe("the Tool access dialog", () => {
         agentId: "agent-standup",
         connectionId: "conn-slack",
         access: { ...READ_ONLY, overrides: { slack_send_message: "block" } },
+        startedFrom: READ_ONLY,
       },
     ]);
   });

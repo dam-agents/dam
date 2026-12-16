@@ -24,18 +24,17 @@ It writes the result as tool rules whose origin is the description, one per tool
 
 The owner sees them in the same tool access dialog and can change any of them.
 The dialog shows the Agent's description once, at the top, read-only, under "This agent's description", for reference.
-No row repeats its words.
 Each tool and operation row has a fifth choice beside the four modes, "Default", which names what the row follows now, such as "Default (Ask once)".
 That is the group's Default for a tool, and the tool's rule for an operation.
 A row with no rule of its own has Default selected, such as a tool the server added after the rules were set.
 Choosing it removes the row's own rule, and Save stores none.
 A group's control has only the four modes.
 The dialog has no summary of the access in its footer, and an Agent's Connections list shows none on the Connection's row.
-No row warns that it runs without asking: each row's control says what it does.
 A rule a person set shows "Changed by you", or the email of who changed it, and when it last changed, in the viewer's locale.
-An example is "Changed by you · last changed Dec 7, 3:27 PM".
 A group's shows beside its Default, and a rule from the description or copied from the release before shows none.
 Nor do a new grant's group rules, until a person chooses them.
+Save also sends the access the dialog opened with.
+If the rules changed since, the save is refused, and the dialog shows them as they are now.
 
 ### The Sentry API
 

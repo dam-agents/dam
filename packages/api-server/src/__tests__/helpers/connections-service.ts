@@ -20,6 +20,7 @@ import {
   personSaveOf,
   rowsOfAccess,
   scopeOfAnswerRule,
+  storesAccess,
   type ToolRuleOrigin,
   type ToolRuleRow,
 } from "../../modules/connections/infrastructure/tool-rule-rows.js";
@@ -407,10 +408,12 @@ export function serviceHarness(opts: {
         actor,
         readTools = [],
         choices = {},
+        startedFrom,
       ) => {
         const key = grantKey(c, a);
-        if (!grants.has(key)) return false;
+        if (!grants.has(key)) return "not-granted";
         const stored = storedRowsOf(key);
+        if (startedFrom && !storesAccess(stored, startedFrom)) return "changed";
         const { deleted, inserted, claimed } = personSaveOf(
           stored,
           toolAccess,
@@ -443,7 +446,7 @@ export function serviceHarness(opts: {
           key,
           stayed ? accessOfRows([...kept, ...inserted]) : toolAccess,
         );
-        return true;
+        return "saved";
       },
       setGrantChannels: async (c, a, channels) => {
         if (opts.setGrantChannelsFails?.(c, a)) return false;

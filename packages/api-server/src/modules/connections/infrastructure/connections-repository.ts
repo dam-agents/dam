@@ -30,6 +30,7 @@ import {
   personSaveOf,
   type SaveChoices,
   rowsOfAccess,
+  storesAccess,
   rowsOfMode,
   scopeOfAnswerRule,
   type DescriptionToolRule,
@@ -180,7 +181,7 @@ export interface ConnectionsRepository {
     scope: GrantScope | null,
     derivedKey: string | null,
   ): Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: sets the tool access of one grant, and answers false when the Agent does not hold the Connection. It leaves the grant's channel limit as it is, so no change of tool access lifts a limit. A rule the new access keeps with the same mode stays as it is, with its remembered answer and where it came from, unless `choices` names it as chosen or reset to the description: then only where it came from changes, in place, and its answer stays. Every other rule is written again as set by the actor, so a rule whose mode changed loses its answer. A rule from the description that the new access leaves out but still decides the same way, because it equals its group's or its tool's rule, also stays, so saving one rule never takes the others away from the description. `readTools` tells the read tools, which decide a tool's group. */
+  /* UNIT_BOUNDARY_DESCRIPTION: sets the tool access of one grant, and answers "not-granted" when the Agent does not hold the Connection. With `startedFrom`, the access the client read before it changed it, it writes nothing and answers "changed" when the grant's rules no longer store that access, checked under the lock the write takes, so a save never puts back rules written since the client read them. It leaves the grant's channel limit as it is, so no change of tool access lifts a limit. A rule the new access keeps with the same mode stays as it is, with its remembered answer and where it came from, unless `choices` names it as chosen or reset to the description: then only where it came from changes, in place, and its answer stays. Every other rule is written again as set by the actor, so a rule whose mode changed loses its answer. A rule from the description that the new access leaves out but still decides the same way, because it equals its group's or its tool's rule, also stays, so saving one rule never takes the others away from the description. `readTools` tells the read tools, which decide a tool's group. */
   setGrantToolAccess(
     connectionId: string,
     agentId: string,
@@ -188,7 +189,8 @@ export interface ConnectionsRepository {
     actor: string,
     readTools?: readonly string[],
     choices?: SaveChoices,
-  ): Promise<boolean>;
+    startedFrom?: GrantToolAccess,
+  ): Promise<"saved" | "not-granted" | "changed">;
   /* UNIT_BOUNDARY_DESCRIPTION: sets the Slack channels one grant may read through it, or clears the limit with null, and answers false when the Agent does not hold the Connection. */
   setGrantChannels(
     connectionId: string,
@@ -915,10 +917,13 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
       actor,
       readTools = [],
       choices = {},
-    ): Promise<boolean> {
+      startedFrom,
+    ) {
       return db.transaction(async (tx) => {
         const stored = await lockedGrantRows(tx, connectionId, agentId);
-        if (stored === null) return false;
+        if (stored === null) return "not-granted" as const;
+        if (startedFrom && !storesAccess(stored, startedFrom))
+          return "changed" as const;
         const { deleted, inserted, claimed } = personSaveOf(
           stored,
           toolAccess,
@@ -947,7 +952,7 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
             })
             .where(eq(toolRulesTable.id, row.id));
         await insertToolRules(tx, { connectionId, agentId, actor }, inserted);
-        return true;
+        return "saved" as const;
       });
     },
 

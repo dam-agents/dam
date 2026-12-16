@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the in-cluster Sentry API through which Sentry's onboarding fills in an Agent's tool rules from its description, over HTTP, with the Connections service and its store behind it. Every request without the install's service token is refused. The read gives each tool with the description its server gives. A write lands as rules from the description, with the description's words as their reason, which the Agent's Connections show beside the tool access. Both group rules become Ask once from the description, so a tool the description does not name, one the server adds later included, asks once and then follows its remembered answer; a group rule is never looser than the Connection's own tool mode, and a group rule a person set wins unless it still equals the grant's starting access and nobody chose it, which the description replaces. A rule a person set equal to the description's stays theirs until they reset it to the description. A rule a person set is never overridden and keeps its remembered answer, and a description rule that stays the same keeps its own, even when only its words change. Writing again rewrites only rules from the description: a rule the description no longer names goes, and one whose mode changes loses its answer. A person's save of another rule leaves the description's rules theirs. A rule of a tool or an operation that is looser than the rule above it (the nearest rule a person set for a wider scope, its tool's for an operation and then its group's, or the Connection's tool mode where a person set none) is skipped and reported, so the call is decided as it was before the write, by the chart's policy in a real OPA; one as strict or stricter is written. A write for an Agent with Sentry off, for a Connection the Agent does not hold, or with rules the tool access cannot take, is refused with a reason, and each write reaches the security log.
+// TEST_OVERVIEW: the in-cluster Sentry API through which Sentry's onboarding fills in an Agent's tool rules from its description, over HTTP, with the Connections service and its store behind it. Every request without the install's service token is refused. The read gives each tool with the description its server gives. A write lands as rules from the description, with the description's words as their reason, which the Agent's Connections show beside the tool access. Both group rules become Ask once from the description, so a tool the description does not name, one the server adds later included, asks once and then follows its remembered answer; a group rule is never looser than the Connection's own tool mode, and a group rule a person set wins unless it still equals the grant's starting access and nobody chose it, which the description replaces. A rule a person set equal to the description's stays theirs until they reset it to the description. A rule a person set is never overridden and keeps its remembered answer, and a description rule that stays the same keeps its own, even when only its words change. Writing again rewrites only rules from the description: a rule the description no longer names goes, and one whose mode changes loses its answer. A person's save of another rule leaves the description's rules theirs. A rule of a tool or an operation that is looser than the rule above it (the nearest rule a person set for a wider scope, its tool's for an operation and then its group's, or the Connection's tool mode where a person set none) is skipped and reported, so the call is decided as it was before the write, by the chart's policy in a real OPA; one as strict or stricter is written. A write for an Agent with Sentry off, for a Connection the Agent does not hold, or with rules the tool access cannot take, is refused with a reason, and each write reaches the security log. A person's save from a dialog that read the access before such a write is refused as a conflict and writes nothing; one that read the access as stored passes, also after a remembered answer or the person's own save.
 import {
   afterAll,
   afterEach,
@@ -1044,5 +1044,88 @@ describe("a rule from the description looser than the rule above it", () => {
     expect(await verdictOf(w, "issue_write", ["label"])).toBe("ask");
     w.remember({ tool: "issue_write", operation: "label" });
     expect(await verdictOf(w, "issue_write", ["label"])).toBe("ask");
+  });
+});
+
+describe("a save from a dialog older than the stored rules", () => {
+  const CHANGED =
+    "The tool access changed since you opened it. Review it and save again.";
+  const ALLOWS_COMMENTS = DESCRIBED.map((rule) =>
+    rule.tool === "add_issue_comment" ? { ...rule, mode: "allow" } : rule,
+  );
+
+  const withRule = (
+    access: GrantToolAccess,
+    tool: string,
+    rule: GrantToolAccess["read"],
+  ): GrantToolAccess => ({
+    ...access,
+    overrides: { ...access.overrides, [tool]: rule },
+  });
+
+  const save = (
+    w: Awaited<ReturnType<typeof world>>,
+    access: GrantToolAccess,
+    startedFrom?: GrantToolAccess,
+  ) =>
+    w.h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: w.id,
+      access,
+      ...(startedFrom ? { startedFrom } : {}),
+    });
+
+  const commentRule = async (w: Awaited<ReturnType<typeof world>>) => ({
+    mode: (await w.grant()).toolAccess!.overrides.add_issue_comment,
+    origin: ((await w.grant()).toolOrigins ?? []).find(
+      (o) => "tool" in o.rule && o.rule.tool === "add_issue_comment",
+    )?.origin,
+  });
+
+  // TEST_SCENARIO: the owner opens the dialog while the description allows comments. The description is written again and blocks them. The owner blocks issue_write and saves from the dialog as it was read: the save is refused as a conflict, and comments stay blocked by the description, with no issue_write rule written. The same save from a client that sends no starting access goes through, as before.
+  it("refuses a save whose starting access the description changed since", async () => {
+    const w = await world();
+    await w.h.svc.setToolMode({ id: w.id, mode: "allow-all" });
+    await w.put({ rules: ALLOWS_COMMENTS });
+    const opened = (await w.grant()).toolAccess!;
+    expect(opened.overrides.add_issue_comment).toBe("allow");
+    await w.put({ rules: DESCRIBED });
+
+    const edited = withRule(opened, "issue_write", "block");
+    await expect(save(w, edited, opened)).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: CHANGED,
+    });
+    expect(await commentRule(w)).toEqual({
+      mode: "block",
+      origin: "description",
+    });
+    expect((await w.grant()).toolAccess!.overrides.issue_write).toBeUndefined();
+
+    await save(w, edited);
+    expect(await commentRule(w)).toEqual({ mode: "allow", origin: "user" });
+  });
+
+  // TEST_SCENARIO: the owner opens the dialog on the description's rules, and an Ask once answer of every other tool is remembered meanwhile. The access is as it was read, so the save passes.
+  it("takes a save after an answer given since it read the access", async () => {
+    const w = await world();
+    await w.put({ rules: DESCRIBED });
+    const opened = (await w.grant()).toolAccess!;
+    w.remember({ group: "write" });
+    await save(w, withRule(opened, "issue_write", "block"), opened);
+    expect((await w.grant()).toolAccess!.overrides.issue_write).toBe("block");
+  });
+
+  // TEST_SCENARIO: a new grant, whose starting access no description has touched, takes its first save from the access as read; read again, a second save right after it passes too.
+  it("takes a new grant's first save, and a save right after it", async () => {
+    const w = await world();
+    const opened = (await w.grant()).toolAccess!;
+    await save(w, withRule(opened, "issue_write", "block"), opened);
+    const reread = (await w.grant()).toolAccess!;
+    await save(w, withRule(reread, "add_issue_comment", "block"), reread);
+    expect((await w.grant()).toolAccess!.overrides).toEqual({
+      issue_write: "block",
+      add_issue_comment: "block",
+    });
   });
 });

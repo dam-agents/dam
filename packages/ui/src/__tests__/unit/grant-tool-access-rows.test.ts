@@ -21,7 +21,7 @@ import { catalogRowScope } from "../../modules/connections/hooks/use-grant-row-s
 
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
-const server = vi.hoisted(() => ({ saved: [] as unknown[] }));
+const server = vi.hoisted(() => ({ saved: [] as unknown[], refuse: false }));
 
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: ReactNode }) => children,
@@ -46,6 +46,7 @@ vi.mock("../../modules/connections/api/mutations.js", () => ({
     error: null,
     mutateAsync: async (vars: unknown) => {
       server.saved.push(vars);
+      if (server.refuse) throw new Error("The tool access changed.");
     },
   }),
   useRefreshConnectionTools: () => ({
@@ -122,6 +123,7 @@ function render(node: ReactNode) {
 
 beforeEach(() => {
   server.saved = [];
+  server.refuse = false;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -192,6 +194,7 @@ describe("an Agent's Connections", () => {
         agentId: "agent-standup",
         connectionId: SLACK.id,
         access: access("allow", "ask"),
+        startedFrom: access("allow", "block"),
       },
     ]);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -315,8 +318,38 @@ describe("a connection's row on the Connections page", () => {
         agentId: "agent-1",
         connectionId: SLACK.id,
         access: access("allow", "ask", { slack_add_reaction: "block" }),
+        startedFrom: access("allow", "ask"),
       },
     ]);
+  });
+
+  // TEST_SCENARIO: one Agent's Tool access is open when its grant changes, and Save is refused. Once the list reads the grants again, the dialog is still open and shows the grant as it is now, not as it was when the dialog opened.
+  it("shows the newer grant in an open Tool access after a refused save", async () => {
+    render(row());
+    act(() => byTestId(`connection-used-by-${SLACK.id}`)!.click());
+    act(() =>
+      byTestId(`connection-agent-${SLACK.id}-agent-1-tool-access`)!.click(),
+    );
+    act(() => byTestId("tool-rule-slack_add_reaction-rule-block")!.click());
+    server.refuse = true;
+    await act(async () => byTestId("grant-tool-access-submit")!.click());
+    const newer = holders.map((holder) =>
+      holder.id === "agent-1"
+        ? { ...holder, toolAccess: access("allow", "block") }
+        : holder,
+    );
+    render(
+      createElement(ConnectionRowCard, {
+        connection: SLACK,
+        template: undefined,
+        usedBy: newer,
+        maintenance: { onReauthenticate: () => {} },
+      }),
+    );
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(
+      byTestId("tool-group-write-rule-block")!.getAttribute("aria-checked"),
+    ).toBe("true");
   });
 
   // TEST_SCENARIO: the tool list failed to load and the owner allowed slack_send_message for one Agent from the CLI; that Agent's line warns and the row counts it, since the gateway lets the post through.

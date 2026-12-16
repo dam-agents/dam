@@ -59,7 +59,7 @@ interface Props {
 const NO_ANSWERS: readonly GrantToolAnswer[] = [];
 const NO_ORIGINS: readonly GrantToolOrigin[] = [];
 
-// UNIT_BOUNDARY_DESCRIPTION: the dialog where the owner sets what one Agent may do with the tools of one MCP connection: a rule for the tools that read and one for the tools that post or change, each the default for its tools without their own rule, and a tool that differs from its group as an exception. Each rule is Allow, Ask always, Ask once or Block; a rule a person set says who changed it and when, and may reset to the description's rule, and Default on a tool or an operation removes its own rule (see the group); Save sends, beside the access, the rules reset to the description, and the rules the person picked by hand that keep their saved mode, since a rule the save changes is the person's anyway; an Ask once rule shows its remembered answer, who gave it and when, with Ask again, which forgets the answer at once, apart from Save. A tool the server adds later follows the second group. At the top, the Agent's description, read-only, for reference, and the rules of the whole Agent of its own policy ("Agent policy · only testers · “…”") above the company security policy's; a tool or an operation a rule of either policy covers, where it matters, shows a lock with the rules in its tooltip, the Agent's policy's first, beside the Agent's own rule, which stays the owner's to change. Save changes this Agent's grant only, never another Agent's, and forgets the answer of every rule whose mode it changes.
+// UNIT_BOUNDARY_DESCRIPTION: the dialog where the owner sets what one Agent may do with the tools of one MCP connection: a rule for the tools that read and one for the tools that post or change, each the default for its tools without their own rule, and a tool that differs from its group as an exception. Each rule is Allow, Ask always, Ask once or Block; a rule a person set says who changed it and when, and may reset to the description's rule, and Default on a tool or an operation removes its own rule (see the group); Save sends, beside the access, the rules reset to the description, and the rules the person picked by hand that keep their saved mode, since a rule the save changes is the person's anyway; an Ask once rule shows its remembered answer, who gave it and when, with Ask again, which forgets the answer at once, apart from Save. A tool the server adds later follows the second group. At the top, the Agent's description, read-only, for reference, and the rules of the whole Agent of its own policy ("Agent policy · only testers · “…”") above the company security policy's; a tool or an operation a rule of either policy covers, where it matters, shows a lock with the rules in its tooltip, the Agent's policy's first, beside the Agent's own rule, which stays the owner's to change. Save changes this Agent's grant only, never another Agent's, and forgets the answer of every rule whose mode it changes. Save also sends the access the dialog started from, and the server refuses it where the rules changed since, as when the Agent's description was written again; the dialog then says so, and once the rules as they are now arrive, it shows them, the person's picks dropped, to review and save again.
 export function GrantToolAccessDialog({
   agent,
   connection,
@@ -69,9 +69,17 @@ export function GrantToolAccessDialog({
   onClose,
 }: Props) {
   const [draft, setDraft] = useState(access);
+  const [startedFrom, setStartedFrom] = useState(access);
+  const [failed, setFailed] = useState(false);
   const [choices, setChoices] = useState<ReadonlyMap<string, RuleChoice>>(
     new Map(),
   );
+  if (failed && !sameAccess(access, startedFrom)) {
+    setFailed(false);
+    setStartedFrom(access);
+    setDraft(access);
+    setChoices(new Map());
+  }
   const [cleared, setCleared] = useState<ReadonlySet<string>>(new Set());
   const change = (next: GrantToolAccess, choice: RuleChoice) => {
     setDraft(next);
@@ -147,9 +155,12 @@ export function GrantToolAccessDialog({
         access: draft,
         ...(chosen.length > 0 ? { chosen } : {}),
         ...(resetToDescription.length > 0 ? { resetToDescription } : {}),
+        startedFrom,
       });
       onClose();
-    } catch {}
+    } catch {
+      setFailed(true);
+    }
   };
 
   return (

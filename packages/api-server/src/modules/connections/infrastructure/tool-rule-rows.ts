@@ -177,6 +177,16 @@ export function rewriteOfRows<R extends ToolRuleRow & { readonly id: string }>(
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: whether one grant's stored rows still store a tool access a client read: every rule with the same scope and mode, none more and none less. A remembered answer is no part of the access, so an answer given since does not count. A grant with no row follows its Connection's tool mode, which a client reads as an access of its own; it counts as unchanged. */
+export function storesAccess(
+  stored: readonly (ToolRuleRow & { readonly id: string })[],
+  access: GrantToolAccess,
+): boolean {
+  if (stored.length === 0) return true;
+  const { deleted, inserted } = rewriteOfRows(stored, rowsOfAccess(access));
+  return deleted.length === 0 && inserted.length === 0;
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: the rule an Agent's description gives one scope, its mode and its words, as a person's rule of that scope keeps it. */
 export interface DescribedRule {
   readonly mode: ToolRuleMode;

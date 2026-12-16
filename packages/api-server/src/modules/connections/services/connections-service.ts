@@ -4522,9 +4522,12 @@ export function createConnectionsService(deps: {
         });
       }
       const access = normalizedAccess(input.access);
+      const overCap = (a: GrantToolAccess) =>
+        Object.keys(a.overrides).length + operationRulesOf(a).length >
+        MAX_TOOL_ACCESS_OVERRIDES;
       if (
-        Object.keys(access.overrides).length + operationRulesOf(access).length >
-        MAX_TOOL_ACCESS_OVERRIDES
+        overCap(access) ||
+        (input.startedFrom && overCap(input.startedFrom))
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -4544,20 +4547,26 @@ export function createConnectionsService(deps: {
       const answeredBefore = (
         await deps.repo.listToolAnswers(input.agentId)
       ).filter((answer) => answer.connectionId === conn.id);
-      if (
-        !(await deps.repo.setGrantToolAccess(
-          conn.id,
-          input.agentId,
-          access,
-          deps.ownerId,
-          readToolsOf(conn, template),
-          {
-            chosen: input.chosen ?? [],
-            resetToDescription: input.resetToDescription ?? [],
-          },
-        ))
-      )
-        throw notGranted();
+      const written = await deps.repo.setGrantToolAccess(
+        conn.id,
+        input.agentId,
+        access,
+        deps.ownerId,
+        readToolsOf(conn, template),
+        {
+          chosen: input.chosen ?? [],
+          resetToDescription: input.resetToDescription ?? [],
+        },
+        input.startedFrom,
+      );
+      if (written === "not-granted") throw notGranted();
+      if (written === "changed") {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "The tool access changed since you opened it. Review it and save again.",
+        });
+      }
       const answeredAfter = new Set(
         (await deps.repo.listToolAnswers(input.agentId)).map(
           (answer) => answer.ruleId,
