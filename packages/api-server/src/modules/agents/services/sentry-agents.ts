@@ -20,7 +20,7 @@ export interface SentryAgents {
 /* UNIT_BOUNDARY_DESCRIPTION: the longest chain of parents read. The table of parents keeps sub-agents one level deep; the bound only ends a chain that names itself. */
 const MAX_DEPTH = 8;
 
-/* UNIT_BOUNDARY_DESCRIPTION: an Agent has Sentry on when the install has Sentry on and the Agent's own switch is on, or the switch of its parent or any parent above. A sub-agent or App is thus under the same rules as the Agent that launched it, whenever either switch was turned. */
+/* UNIT_BOUNDARY_DESCRIPTION: an Agent has Sentry on when the install has Sentry on and the Agent's own switch is on, or the switch of its parent or any parent above. A sub-agent or App thus has Sentry on whenever the Agent that launched it has, whichever switch was turned. It takes the switch only, not that Agent's rules: an agent policy's rule, or a company rule that names the launcher, does not decide the sub-agent's calls. */
 async function sentryOn(
   agentId: string,
   read: {
