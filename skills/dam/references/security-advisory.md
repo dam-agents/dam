@@ -60,7 +60,7 @@ Run these checks before a command that lets more people steer an agent, gives it
 - `dam satellite grant`;
 - `--full-access` on `dam connection connect` or `dam connection scope`;
 - `--mode allow-all` on `dam connection connect` or `dam connection scope`;
-- `--write allow`, or `--tool <name>=allow` for a tool that writes, on `dam connection scope --agent`;
+- `--write allow`, `--tool <name>=allow` for a tool that writes, or `--operation <tool>.<operation>=allow`, on `dam connection scope --agent`;
 - `dam approval approve` without `--once`.
 
 The user adds editors and shares pages in the web app, not through you; when they tell you they did, or plan to, run the checks and tell them what it shares.
