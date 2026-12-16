@@ -1,6 +1,5 @@
 import { sessionCategoryOf, SessionMode } from "api-server-api";
 import { useMemo } from "react";
-import { useShallow } from "zustand/react/shallow";
 
 import { failedLoad } from "../../../lib/failed-load.js";
 import { useStore } from "../../../store.js";
@@ -27,7 +26,6 @@ import {
   type SessionListFilter,
   sessionListNarrowing,
 } from "../lib/agent-session-filters.js";
-import { draftKey, keysWithDraftContent } from "../lib/draft-key.js";
 import { shownSessionId } from "../lib/shown-session.js";
 import { useSessionConversations } from "../lib/use-session-conversations.js";
 
@@ -128,9 +126,6 @@ export function useAgentSessionList(
     [backgroundWork],
   );
 
-  const draftKeys = useStore(useShallow((s) => keysWithDraftContent(s.drafts)));
-  const draftKeySet = useMemo(() => new Set(draftKeys), [draftKeys]);
-
   const rowState = (s: SessionView) => {
     const open = s.sessionId === sessionId;
     const terminal = s.mode === SessionMode.Terminal;
@@ -141,7 +136,6 @@ export function useAgentSessionList(
         approvalSessions.has(s.sessionId) ||
         pendingPermissions.some((p) => p.sessionId === s.sessionId),
       unread: unreadMarks && isUnreadSession(s, { open }),
-      draft: !terminal && draftKeySet.has(draftKey(agentId, s.sessionId)),
       backgroundWork: backgroundWorkBySession.get(s.sessionId),
       cost: costs.get(s.sessionId),
       conversation: conversationOf(s),
