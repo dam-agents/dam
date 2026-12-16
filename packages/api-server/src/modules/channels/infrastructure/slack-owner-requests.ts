@@ -11,6 +11,7 @@ import {
   heldAtGateway,
   hostRowKey,
   keyButtons,
+  lateAllowAskBy,
   lateAllowReply,
   lineOutcomeOf,
   ownerCard,
@@ -916,7 +917,6 @@ export function createSlackOwnerRequests(deps: {
       if (!(await deps.ownerSentBy(asker, card.ownerSub).catch(() => false)))
         askers.push(asker);
     if (askers.length === 0) return;
-    const decided = view.resolvedAt ? Date.parse(view.resolvedAt) : Date.now();
     const reply = lateAllowReply({
       agentName: await deps.agentName(card.agentId),
       ownerName:
@@ -925,10 +925,7 @@ export function createSlackOwnerRequests(deps: {
           : null,
       askers,
       botUserId: await gw.getBotUserId(thread.teamId).catch(() => null),
-      askBy:
-        view.verdict === "allow_once"
-          ? new Date(decided + deps.holdWindowMs).toISOString()
-          : null,
+      askBy: lateAllowAskBy(view, deps.holdWindowMs),
     });
     await gw
       .postMessage({

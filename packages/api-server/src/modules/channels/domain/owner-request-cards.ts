@@ -325,7 +325,7 @@ export function fallbackRow(row: CardRow, appUrl: string): SlackBlock[] {
   ];
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the outcome line of a settled request, in the owner's words: what the answer was and who gave it, "by you" for the owner's click on a card and "in the app by <name>" for any other answer; that the owner dismissed its host; that the request expired; or that the card could not reach the owner.
+// UNIT_BOUNDARY_DESCRIPTION: the outcome line of a settled request, in the owner's words: what the answer was and who gave it, "by you" for the owner's click on a card and "in the app by <name>" for any other answer; that the owner dismissed its host; that the request expired; or that the card could not reach the owner. An allow of a call held for Ask once rules is remembered, so its line says "Allowed … , and remembered" instead of "Allowed once".
 export function outcomeLine(
   row: Pick<CardRow, "view"> & Partial<Omit<CardRow, "view">>,
 ): string {
@@ -345,17 +345,20 @@ export function outcomeLine(
     return "Refused: the card could not reach you";
   if (view.decidedBy === "system:client-gone")
     return "Closed: the agent stopped waiting";
+  const remembered =
+    view.verdict === "allow_once" && view.call?.remembered === true;
   const answer = {
-    allow_once: "Allowed once",
+    allow_once: remembered ? "Allowed" : "Allowed once",
     allow: "Always allowed",
     deny_once: "Denied",
     deny: "Always denied",
   }[view.verdict ?? "deny_once"];
-  if (row.answeredHere) return `${answer} by you`;
+  const kept = remembered ? ", and remembered" : "";
+  if (row.answeredHere) return `${answer} by you${kept}`;
   if (view.decidedBy?.startsWith("system:")) return `${answer} automatically`;
   const who =
     view.decidedBy === view.ownerSub ? "you" : (row.deciderName ?? "an editor");
-  return `${answer} in the app by ${who}`;
+  return `${answer} in the app by ${who}${kept}`;
 }
 
 export function rowWaits(view: OwnerRequestView): boolean {
@@ -1421,6 +1424,16 @@ export function threadLine(input: {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the reply the app posts in a thread after a request that nobody waited for any more was allowed, because Slack sends no notice for an edit. It mentions the people who asked, says who allowed the step (the owner by name, else nobody), and tells them to mention the agent in the thread to try again: before the end of the approve once, after which the step needs a new approval, or with no time for a rule. It shows nothing of the request and does not promise that a new try passes, because a request that differs waits again.
+// UNIT_BOUNDARY_DESCRIPTION: the time before which a new try passes on a late allow, for its reply: the end of the approve once, counted from the answer. None for an answer that holds without a time: a rule, and the allow of a call held for Ask once rules, which is remembered.
+export function lateAllowAskBy(
+  view: Pick<OwnerRequestView, "verdict" | "resolvedAt" | "call">,
+  holdWindowMs: number,
+): string | null {
+  if (view.verdict !== "allow_once" || view.call?.remembered) return null;
+  const decided = view.resolvedAt ? Date.parse(view.resolvedAt) : Date.now();
+  return new Date(decided + holdWindowMs).toISOString();
+}
+
 export function lateAllowReply(input: {
   agentName: string;
   ownerName: string | null;
