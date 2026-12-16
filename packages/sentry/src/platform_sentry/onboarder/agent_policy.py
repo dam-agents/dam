@@ -43,7 +43,7 @@ from sentry.llm import LLMSettings
 
 from . import data_rules
 from .clients import ApiError, SentryApi
-from .company import RENDER_COMPANY, company_operations, comparable_operations, rule_operations
+from .company import RENDER_COMPANY, company_operations, comparable_operations, ids_by_name, rule_operations
 from .log import log
 
 
@@ -219,7 +219,7 @@ def agent_policy_step(
         policies.pop(agent_id)
     if gone:
         store.save_agent_policies(policies)
-    ids = data_rules.ids_by_name(enforcing)
+    ids = ids_by_name(enforcing)
     for agent_id, agent in sorted(enforcing.items()):
         if agent_id not in seen:
             continue

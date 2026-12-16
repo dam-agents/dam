@@ -83,14 +83,6 @@ class DataRules:
     opa: Opa
 
 
-def ids_by_name(enforcing: dict) -> dict[str, list[str]]:
-    """The ids of the Agents with Sentry on, by their name."""
-    out: dict[str, list[str]] = {}
-    for agent_id, agent in sorted(enforcing.items()):
-        out.setdefault(agent["name"], []).append(agent_id)
-    return out
-
-
 def _by_id(rule: dict, ids: dict[str, list[str]], agent_id: str | None) -> dict:
     """One rule of the split as the store takes it: its agents by id."""
     out = json.loads(json.dumps(rule))

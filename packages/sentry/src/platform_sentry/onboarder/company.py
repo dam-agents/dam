@@ -38,6 +38,15 @@ from .state import StateStore
 RENDER_COMPANY = "".join(p.read_text() for p in sorted(Path(company_policy.__file__).parent.glob("*.py")))
 
 
+def ids_by_name(enforcing: dict) -> dict[str, list[str]]:
+    """The ids of the Agents with Sentry on, by their name, each name's ids in order. A name is not
+    unique: a rule that names an Agent covers every Agent of that name."""
+    out: dict[str, list[str]] = {}
+    for agent_id, agent in sorted(enforcing.items()):
+        out.setdefault(agent["name"], []).append(agent_id)
+    return out
+
+
 def company_operations(connections: list[dict]) -> tuple[dict[str, str], dict[str, list[dict]]]:
     """The operations the company policy is split against, from the Connections the agents with
     Sentry on hold, as the platform lists them: ``<connection name>.<tool>`` (``.<operation>`` for a tool the platform
@@ -59,11 +68,13 @@ def company_operations(connections: list[dict]) -> tuple[dict[str, str], dict[st
     return ops, where
 
 
-def company_rules_of(found: company_policy.Split, names: dict[str, str], where: dict[str, list[dict]]) -> list[dict]:
+def company_rules_of(
+    found: company_policy.Split, ids: dict[str, list[str]], where: dict[str, list[dict]]
+) -> list[dict]:
     """The split's access-control rules (its role rules) as the platform's company rules: each sentence, its
     kind (grant or restrict), the operations it covers ({host, tool, operation} on each Connection's
-    own host, operation None for the whole tool), the agents it covers by id, and its roles. Data
-    rules never go to the platform: they go to the data check."""
+    own host, operation None for the whole tool), the agents it covers by id (every Agent of each
+    name it names), and its roles. Data rules never go to the platform: they go to the data check."""
     out = []
     for rule in found.role_rules:
         out.append(
@@ -71,7 +82,7 @@ def company_rules_of(found: company_policy.Split, names: dict[str, str], where: 
                 "text": rule.text,
                 "kind": rule.kind,
                 "operations": rule_operations(rule, where),
-                "agents": sorted(names[a] for a in rule.agents if a in names),
+                "agents": sorted({i for a in rule.agents for i in ids.get(a, [])}),
                 "roles": sorted(rule.roles),
             }
         )
@@ -163,14 +174,14 @@ def company_step(
     to them splits the policy again. ``llm`` is the LLM's settings; none given, the ``LLM_*``
     environment's."""
     policy = api.company_policy()
-    names = {a["name"]: i for i, a in enforcing.items()}
+    ids = ids_by_name(enforcing)
     ops, where = company_operations(connections)
     material = hashlib.sha256(
-        json.dumps([policy["text"], sorted(names), sorted(ops.items()), RENDER_COMPANY]).encode()
+        json.dumps([policy["text"], sorted(ids), sorted(ops.items()), RENDER_COMPANY]).encode()
     ).hexdigest()[:16]
     if state.get("material") != material or data_rules.old_split(state.get("split") or {}):
         log("company-policy-splitting", version=policy["version"], chars=len(policy["text"]))
-        agents = {a["name"]: a["description"] for a in enforcing.values()}
+        agents = {name: enforcing[agent_ids[0]]["description"] for name, agent_ids in ids.items()}
         realm_roles = roles.role_names()
         try:
             catalogue_rules = catalogue.fetch()
@@ -202,7 +213,7 @@ def company_step(
         state = {**state, "version": policy["version"]}  # the same text saved again: the split holds
         store.save_company({k: v for k, v in state.items() if k != "data_failed"})
     found = company_policy.Split.model_validate(state["split"])
-    write_company_rules(api, policy, company_rules_of(found, names, where))
-    body = data_rules.write_body(found, state["version"], data_rules.ids_by_name(enforcing))
+    write_company_rules(api, policy, company_rules_of(found, ids, where))
+    body = data_rules.write_body(found, state["version"], ids)
     data_rules.write_rules(data.store, data.opa, body, state, retry_seconds=retry_seconds)
     return state

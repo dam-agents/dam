@@ -377,6 +377,69 @@ def test_each_company_rule_is_written_with_its_kind(company, dam, monkeypatch):
     assert len(company_puts(dam)) == 1, "the platform holds them, kind and all"
 
 
+def test_a_rule_naming_an_agent_covers_every_agent_of_that_name_with_no_new_split(company, dam, monkeypatch):
+    """An Agent's name is not unique: a role rule that names one covers every Agent with Sentry on of
+    that name, by id. An Agent of the name that appears or goes away changes the ids written, not the
+    split."""
+    splits = []
+    found = company_policy.Split(
+        role_rules=[
+            company_policy.RoleRule(
+                text="Testers may label issues through the QA sign-off agent.",
+                kind="grant",
+                operations=["GitHub.issue_write.label"],
+                agents=["qa-signoff"],
+                roles=["tester"],
+            ),
+            company_policy.RoleRule(
+                text="The QA sign-off agent is used by testers only.",
+                kind="restrict",
+                agents=["qa-signoff"],
+                roles=["tester"],
+            ),
+        ]
+    )
+    monkeypatch.setattr(company_policy, "split", lambda text, *a, **k: splits.append(text) or found)
+    company["enforcing"]["agent-w"] = {"name": "workbench", "description": "Works on issues."}
+    dam.policy = {"text": STORY, "version": 1, "rulesVersion": None, "rules": []}
+    company["step"]()
+    assert [r["agents"] for r in company_puts(dam)[-1]["body"]["rules"]] == [["agent-q"], ["agent-q"]]
+
+    company["enforcing"]["agent-a"] = {"name": "qa-signoff", "description": "Another QA review."}
+    company["step"]()
+    assert [r["agents"] for r in company_puts(dam)[-1]["body"]["rules"]] == [["agent-a", "agent-q"]] * 2
+    assert splits == [STORY], "the same names: no new split"
+
+    del company["enforcing"]["agent-q"]
+    company["step"]()
+    assert [r["agents"] for r in company_puts(dam)[-1]["body"]["rules"]] == [["agent-a"], ["agent-a"]]
+    assert splits == [STORY] and len(company_puts(dam)) == 3
+
+
+def test_the_split_reads_the_description_of_the_first_agent_of_a_name_by_id(company, dam, monkeypatch):
+    """The split is given one description per name: the Agent's of that name with the first id, so the
+    order in which the Agents are listed never changes what it reads."""
+    seen = []
+    monkeypatch.setattr(
+        company_policy, "split", lambda text, ops, agents, *a, **k: seen.append(agents) or company_policy.Split()
+    )
+    company["enforcing"].clear()
+    company["enforcing"].update(
+        {
+            "agent-b": {"name": "qa-signoff", "description": "First by id."},
+            "agent-z": {"name": "qa-signoff", "description": "Listed last."},
+        }
+    )
+    dam.policy = {"text": STORY, "version": 1, "rulesVersion": None, "rules": []}
+    company["step"]()
+    assert seen == [{"qa-signoff": "First by id."}]
+
+    company["enforcing"].update({"agent-b": company["enforcing"].pop("agent-b")})
+    company["box"]["state"] = {}
+    company["step"]()
+    assert seen[-1] == {"qa-signoff": "First by id."}, "listed in the other order: the same description"
+
+
 def test_rules_dam_holds_without_a_kind_are_written_again(company, dam):
     dam.policy = {"text": STORY, "version": 1, "rulesVersion": None, "rules": []}
     company["step"]()
