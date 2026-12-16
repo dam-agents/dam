@@ -58,7 +58,7 @@ The policy decides each operation of a call in this order, and the strictest out
 
 So a restrict always beats a grant.
 A company restrict binds every Agent, and an agent policy's grant never loosens it; an agent policy's restrict narrows even the company's grants for its Agent.
-Nobody at all behind the call, as for a scheduled run, gets no grant and is refused by every restrict that covers it.
+Nobody behind the call, as for a scheduled run, gets no grant and is refused by every restrict that covers it.
 A grant covers the operation it names, every operation of a tool it names whole, or every call of the Agent where it names none.
 A grant of one operation never opens the unknown operation, which could be another one.
 A restrict of one operation also covers the unknown operation of its tool, which could be that operation.
@@ -95,7 +95,7 @@ On a covered row that is not blocked, the owner's own control is captioned "Your
 Under the company rule an "In effect" line takes the two together, such as "In effect: a developer or tester, and you're asked every time".
 Where a grant opens the row, the line names the people it opens the row to first, then what anyone else gets.
 Those people are narrowed to the ones every restrict leaves the call to.
-An example is "In effect: a developer or tester, allowed by the company security policy; anyone else, blocked".
+For example, "In effect: a developer or tester, allowed by the company security policy; anyone else, blocked".
 
 ### The owner's rule on a covered row
 
@@ -109,7 +109,7 @@ A grant never loosens the owner's own rule of a tool or an operation.
 - The Sentry API refuses every request without the install's service token, and no ingress routes to its port.
 - Company rules are written by Sentry alone, through the Sentry API, for the policy version an Operator saved, and nobody edits one in the app.
 - No owner rule loosens a company rule, and no grant loosens the owner's own rule of a tool or an operation.
-- A restrict of either policy refuses every call it covers for a person without one of its roles, whatever any grant says.
+- A restrict of either policy refuses every call it covers for a person without one of its roles, on a Connection the gateway reads ([call-attribution](call-attribution.md#where-the-token-goes)).
 
 ## Related
 
