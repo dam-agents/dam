@@ -1,6 +1,6 @@
 # Tool access on OPA
 
-**Status: proposed (2026-12-06), on branch `dam_integration`.**
+**Status: proposed (2026-12-06).**
 The design behind it is agreed with the user; DAM's team has agreed to the direction.
 
 ## Problem Statement
@@ -105,7 +105,7 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 
 - **Who may change rules and answer asks:** the Agent's owner changes its tool rules and chooses "Ask again", as owners change a Connection's tool access today.
   Anyone who can use the Agent, owner and editors, answers its asks, the person asking included.
-  TODO: decide with DAM's team who else may change tool rules (#10), before the feature leaves experimental.
+  TODO: decide with DAM's team who else may change tool rules, before the feature leaves experimental.
 
 - **The decision**, for each operation of the call:
   the Agent's tool rule (an operation without a rule follows its tool's rule, then the grant's rule for every other tool) gives allow, ask or block, and an Ask once rule with a remembered answer gives that answer;
@@ -175,7 +175,7 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 
 ## Out of Scope
 
-- Letting anyone but the owner change tool rules; it is decided with DAM's team (#10) before the feature leaves experimental.
+- Letting anyone but the owner change tool rules; it is decided with DAM's team before the feature leaves experimental.
 - Expiry of remembered answers.
 - Remembered answers narrower than their rule, such as per repository or per person.
 - Moving data governance into OPA; it stays Sentry's own check after OPA.

@@ -1,4 +1,4 @@
-"""stores's destination catalogue filled from the platform's Connections (s-and-p-team/dam#31): the entries the
+"""stores's destination catalogue filled from the platform's Connections: the entries the
 sync writes from the Connections of the agents with Sentry on, through stores's catalogue API faked at
 its HTTP boundary (127.0.0.1), and the loop that keeps them current."""
 

@@ -1,6 +1,6 @@
 # Agent policy, and policies that grant
 
-**Status: proposed (2026-12-08), on branch `dam_integration`.**
+**Status: proposed (2026-12-08).**
 It extends [Tool access on OPA](tool-access-on-opa.md); the user agreed the model below.
 
 ## Problem Statement
@@ -98,9 +98,9 @@ And a policy can only restrict: a company that wants testers to be able to do so
 
 ## Out of Scope
 
-- Who besides the owner may write an agent policy (part of s-and-p-team/dam#10).
+- Who besides the owner may write an agent policy; still to be decided.
 - Policies that grant across Agents ("the workbench may do what qa-signoff does").
-- Moving the data check into dg (s-and-p-team/dam#20).
+- Moving the data check into dg.
 
 ## Further Notes
 
