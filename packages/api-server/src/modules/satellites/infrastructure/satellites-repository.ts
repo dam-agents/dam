@@ -72,6 +72,7 @@ function toJob(r: typeof satelliteJobs.$inferSelect): JobRow {
     satellite: r.satellite,
     sequence: r.sequence,
     agentId: r.agentId,
+    sessionId: r.sessionId,
     tool: r.tool,
     args: r.args as Record<string, unknown>,
     status: r.status as JobStatus,
@@ -407,6 +408,7 @@ export function createSatellitesRepository(db: Db) {
       owner: string;
       satellite: string;
       agentId: string;
+      sessionId: string | null;
       tool: string;
       args: Record<string, unknown>;
       status: JobStatus;

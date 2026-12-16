@@ -169,6 +169,13 @@
       "when": 1797010815527,
       "tag": "0023_key_switches_for_session_messages_and_owner_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797100000000,
+      "tag": "0024_satellite_job_session",
+      "breakpoints": true
     }
   ]
 }

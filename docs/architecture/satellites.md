@@ -1,6 +1,6 @@
 # Satellites
 
-Last verified: 2026-12-02
+Last verified: 2026-12-16
 
 A **Satellite** is an MCP server on a machine outside the cluster, reached through a queue the machine polls.
 It lets an Agent call tools on a host it has no other way to reach, such as a machine whose firewall admits nothing inbound.
@@ -78,7 +78,9 @@ A worker that dies cannot report, so a Job whose lease lapses is marked interrup
 Cancellation is cooperative: the platform asks on the poll and records what comes back.
 **Jobs are never retried**, because nothing can judge a tool call safe to repeat.
 
-A quick call returns its outcome at once; a slower one returns the Job reference, and the Agent is woken with the outcome later.
+A quick call returns its outcome at once; a slower one returns the Job reference.
+Its outcome comes later as a turn in the Session that made the call, after any turn in flight.
+Only when that Session is gone or unknown does it open a new one, so no second Session repeats the work.
 An outcome the Agent has not been told about is never dropped by age.
 An Agent its user stopped is not woken for an outcome: the turn waits for the next deliberate wake.
 
@@ -134,9 +136,7 @@ Stopping a running command is the job of whoever is at the machine.
 
 Satellites are a pre-release surface, and the CLI marks the `dam satellite` group experimental.
 The UI shows Satellites only once one has connected: running a worker is the opt-in.
-After that, the Connections page lists each Satellite with whether it is online, and an Agent's Connections catalog lists it under MCP servers, where a grant is given.
-
-The worker's log is its interface: the parsed Command Patterns, where to add the machine to an Agent, and one line per call and outcome.
+After that, the Connections page lists each Satellite and whether it is online, and an Agent's catalog offers it under MCP servers.
 
 Each Satellite's tools are registered under its name, such as `gpu_box__run`, so a tool needs no Satellite argument the model could get wrong.
 A running harness lists tools once, when it starts, so a new grant of a tool surface shows only after a restart.

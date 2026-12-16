@@ -1180,6 +1180,11 @@ export const satelliteJobs = pgTable(
     satellite: text("satellite").notNull(),
     sequence: integer("sequence").notNull(),
     agentId: text("agent_id").notNull(),
+    /* UNIT_BOUNDARY_DESCRIPTION: The Session whose tool call started the Job,
+     * so its outcome goes back there while that Session exists. Null for a
+     * Job started before it was recorded, or by a caller the platform could
+     * not place in a Session: its outcome opens a new Session. */
+    sessionId: text("session_id"),
     tool: text("tool").notNull(),
     args: jsonb("args").notNull(),
     status: text("status").notNull(),

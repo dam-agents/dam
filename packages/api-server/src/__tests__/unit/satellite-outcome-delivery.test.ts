@@ -31,6 +31,7 @@ function job(patch: Partial<JobRow> = {}): JobRow {
     satellite: "gpu-box",
     sequence: 7,
     agentId: "agent-1",
+    sessionId: null,
     tool: "run",
     args: { cmd: ["./process.sh", "sales.db"] },
     status: "done",

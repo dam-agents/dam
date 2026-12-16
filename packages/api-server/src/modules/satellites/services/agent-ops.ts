@@ -139,6 +139,7 @@ export function createSatelliteAgentOps(deps: AgentOpsDeps) {
       name: string,
       tool: string,
       args: Record<string, unknown>,
+      sessionId: string | null = null,
     ): Promise<JobStarted> {
       const at = now();
       const { owner, satellite } = await resolve(agentId, name);
@@ -151,6 +152,7 @@ export function createSatelliteAgentOps(deps: AgentOpsDeps) {
         owner,
         satellite: name,
         agentId,
+        sessionId,
         tool,
         args,
         status: "queued",
