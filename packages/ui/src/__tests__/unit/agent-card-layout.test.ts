@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: An Agent reads the same on Home and in the Slack or Telegram agent picker. Both cards show the same avatar size, the name, the status as plain text on the second line, and the channel chips under it; the picker card shows no status badge of its own at the right, and holds nothing focusable, being one button. The picker card alone adds its active schedules as a chip beside the channels.
+// TEST_OVERVIEW: An Agent reads the same on Home and in the Slack or Telegram agent picker. Both cards show the same avatar size, the name, the status as plain text on the second line, and the channel chips under it; the picker card shows no status badge of its own at the right, and holds nothing focusable, being one button. The picker card alone adds its active schedules as a chip beside the channels. A Restricted Agent shows its Restricted badge beside its name on both cards; on Home it opens the summary, in the picker it is plain text.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -64,10 +64,12 @@ const usage = { memoryBytes: null, storageBytes: 2 * 1024 ** 3 };
 const wrap = (element: ReturnType<typeof createElement>) =>
   renderToStaticMarkup(createElement(TooltipProvider, null, element));
 
-const home = () =>
+const restricted = { ...agent, restricted: true } as AgentView;
+
+const home = (shown = agent) =>
   wrap(
     createElement(AgentRow, {
-      agent,
+      agent: shown,
       display,
       usage,
       updatePending: false,
@@ -77,10 +79,10 @@ const home = () =>
     }),
   );
 
-const picker = (activeSchedules = 0) =>
+const picker = (activeSchedules = 0, shown = agent) =>
   wrap(
     createElement(AgentPickerCard, {
-      agent,
+      agent: shown,
       display,
       usage,
       selected: false,
@@ -127,5 +129,19 @@ describe("agent card on Home and in the picker", () => {
       /C1<\/span><\/span><span[^>]*>2 active schedules</,
     );
     expect(picker(0)).not.toContain("active schedule");
+  });
+
+  it("TEST_SCENARIO: a Restricted Agent shows its Restricted badge on Home and in the picker", () => {
+    const onHome = home(restricted);
+    expect(onHome).toMatch(
+      /<button[^>]*data-testid="restricted-agent-badge"[^>]*>.*Restricted<\/button>/,
+    );
+    const inPicker = picker(0, restricted);
+    expect(inPicker).toMatch(
+      /<span[^>]*data-testid="restricted-agent-badge"[^>]*>.*Restricted<\/span>/,
+    );
+    expect(inPicker.match(/<button/g)).toHaveLength(1);
+    expect(home()).not.toContain("restricted-agent-badge");
+    expect(picker()).not.toContain("restricted-agent-badge");
   });
 });
