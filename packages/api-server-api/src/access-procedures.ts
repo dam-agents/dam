@@ -16,36 +16,51 @@ import { t } from "./trpc.js";
 export interface ProcedureAccess {
   permission: Permission;
   on: TargetKind;
+  opens?: Permission;
 }
 
 function enforced<TInput>(
-  permission: Permission,
+  permissionOf: (input: TInput) => Permission,
   targetOf: (input: TInput) => Target,
 ) {
   return t.middleware(async ({ ctx, input, path, type, next }) =>
     next({
-      ctx: await ctx.enforce(permission, targetOf(input as TInput), {
-        path,
-        type,
-      }),
+      ctx: await ctx.enforce(
+        permissionOf(input as TInput),
+        targetOf(input as TInput),
+        { path, type },
+      ),
     }),
   );
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: A procedure on one Agent, which its input names directly or through records that belong to it. An input that names no Agent (null) runs across the Agents the caller reaches with the permission, as `onAgents` does. */
+/* UNIT_BOUNDARY_DESCRIPTION: A procedure on one Agent, which its input names directly or through records that belong to it. An input that names no Agent (null) runs across the Agents the caller reaches with the permission, as `onAgents` does. A procedure whose call opens the Agent's network for some inputs only, such as a rule that allows, names in `opens` the permission those inputs need in place of its own. */
 export function onAgent<TSchema extends z.ZodType>(rule: {
   permission: Permission;
   input: TSchema;
   agent: (input: z.output<TSchema>) => AgentRef | null;
+  opens?: {
+    permission: Permission;
+    when: (input: z.output<TSchema>) => boolean;
+  };
 }) {
+  const { opens } = rule;
   return t.procedure
-    .meta({ permission: rule.permission, on: "agent" })
+    .meta({
+      permission: rule.permission,
+      on: "agent",
+      ...(opens === undefined ? {} : { opens: opens.permission }),
+    })
     .input(rule.input)
     .use(
-      enforced<z.output<TSchema>>(rule.permission, (input) => {
-        const agent = rule.agent(input);
-        return agent === null ? { on: "agents" } : { on: "agent", agent };
-      }),
+      enforced<z.output<TSchema>>(
+        (input) =>
+          opens?.when(input) === true ? opens.permission : rule.permission,
+        (input) => {
+          const agent = rule.agent(input);
+          return agent === null ? { on: "agents" } : { on: "agent", agent };
+        },
+      ),
     );
 }
 
@@ -59,32 +74,44 @@ export function onHolderOf<TSchema extends z.ZodType>(rule: {
     .meta({ permission: rule.permission, on: "holder" })
     .input(rule.input)
     .use(
-      enforced<z.output<TSchema>>(rule.permission, (input) => ({
-        on: "holder",
-        agentId: rule.agent(input),
-      })),
+      enforced<z.output<TSchema>>(
+        () => rule.permission,
+        (input) => ({
+          on: "holder",
+          agentId: rule.agent(input),
+        }),
+      ),
     );
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: A procedure across the Agents the caller reaches with the permission: for a user, every Agent of their account; for an Agent, itself and its sub-agents, as far as its roles and its key's lists allow. */
 export function onAgents(rule: { permission: Permission }) {
-  return t.procedure
-    .meta({ permission: rule.permission, on: "agents" })
-    .use(enforced(rule.permission, () => ({ on: "agents" })));
+  return t.procedure.meta({ permission: rule.permission, on: "agents" }).use(
+    enforced(
+      () => rule.permission,
+      () => ({ on: "agents" }),
+    ),
+  );
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: A procedure on the caller's own account, such as its Connections, profiles or API keys. An Agent holds no role on an account, so it is never allowed one. */
 export function onAccount(rule: { permission: Permission }) {
-  return t.procedure
-    .meta({ permission: rule.permission, on: "account" })
-    .use(enforced(rule.permission, () => ({ on: "account" })));
+  return t.procedure.meta({ permission: rule.permission, on: "account" }).use(
+    enforced(
+      () => rule.permission,
+      () => ({ on: "account" }),
+    ),
+  );
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: A procedure on the install, which only a platform operator, signed in, is allowed. */
 export function onInstall(rule: { permission: Permission }) {
-  return t.procedure
-    .meta({ permission: rule.permission, on: "install" })
-    .use(enforced(rule.permission, () => ({ on: "install" })));
+  return t.procedure.meta({ permission: rule.permission, on: "install" }).use(
+    enforced(
+      () => rule.permission,
+      () => ({ on: "install" }),
+    ),
+  );
 }
 
 export { agentRef } from "./modules/access/targets.js";

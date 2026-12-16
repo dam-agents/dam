@@ -79,10 +79,15 @@ const bindingSchema = z
     }
   });
 
-/* UNIT_BOUNDARY_DESCRIPTION: writes the MCP entries of a harness's config file. With `sessionRef` and `sessionToken` bindings, as Pi's, the platform's own entry carries the Session reference header and every Connection's entry the Session token header instead, each written as the variable each harness process of a Session is started with, so each call names its Session; the gateway removes both before a Connection's call goes upstream. `onEntries` hears every entry it wrote, with its own headers, for the Sessions that carry them in their session/new. */
+/* UNIT_BOUNDARY_DESCRIPTION: writes the MCP entries of a harness's config file. With `sessionRef` and `sessionToken` bindings, as Pi's, the platform's own entry carries the Session reference header, and each entry marked to carry the Session token (`carriesSessionToken`) the Session token header instead, each written as the variable each harness process of a Session is started with, so each call names its Session; the gateway removes both before such a Connection's call goes upstream. An entry without the mark gets neither header. `onEntries` hears every entry it wrote, with its own headers and its mark, for the Sessions that carry them in their session/new. */
 export function createMcpEntryPlugin(deps?: {
   onEntries?: (
-    entries: { name: string; url: string; headers?: Record<string, string> }[],
+    entries: {
+      name: string;
+      url: string;
+      headers?: Record<string, string>;
+      carriesSessionToken?: boolean;
+    }[],
   ) => void;
 }): Plugin {
   return contributionPlugin(IMPL_NAME, "mcp-entry", (binding) => {
@@ -119,6 +124,7 @@ export function createMcpEntryPlugin(deps?: {
         name: string;
         url: string;
         headers?: Record<string, string>;
+        carriesSessionToken?: boolean;
       }[] = [];
       for (const c of contributions) {
         if (c.kind !== "mcp-entry") continue;
@@ -126,12 +132,15 @@ export function createMcpEntryPlugin(deps?: {
           name: c.name,
           url: c.url,
           ...(c.headers ? { headers: c.headers } : {}),
+          ...(c.carriesSessionToken ? { carriesSessionToken: true } : {}),
         });
         const headers = withSessionHeader(
           c.headers,
           c.name === PLATFORM_MCP_ENTRY_NAME
             ? headerOf(SESSION_REF_HEADER, sessionRef)
-            : headerOf(SESSION_TOKEN_HEADER, sessionToken),
+            : c.carriesSessionToken
+              ? headerOf(SESSION_TOKEN_HEADER, sessionToken)
+              : undefined,
         );
         entries[c.name] = {
           ...(urlKey ? { [urlKey]: c.url } : { type: "http", url: c.url }),

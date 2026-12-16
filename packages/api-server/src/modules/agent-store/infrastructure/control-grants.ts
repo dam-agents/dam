@@ -34,6 +34,7 @@ const AGENT_READ_COLUMNS = [
   "nested_virtualization",
   "require_connection_address",
   "web_search_control",
+  "restricted",
   "telemetry_attribution_id",
   "cpu_limit",
   "memory_limit",

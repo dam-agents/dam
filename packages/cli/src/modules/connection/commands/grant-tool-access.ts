@@ -71,7 +71,7 @@ export async function scopeGrantToolAccess(deps: {
 }): Promise<never> {
   const { trpc, host, connection, change, json } = deps;
   const unknown = change
-    ? unknownOperationOf(change, connection.toolAccess.operations)
+    ? unknownOperationOf(change, connection.toolAccess.operations ?? {})
     : null;
   if (unknown !== null) {
     process.stderr.write(`error: ${unknown}\n`);

@@ -18,6 +18,10 @@ export const webSearchRouter = t.router({
     permission: "egressRules:manage",
     input: webSearchSetRuleInputSchema,
     agent: (input) => agentRef(input.agentId),
+    opens: {
+      permission: "egressAllowances:manage",
+      when: (input) => input.verdict === "allow",
+    },
   }).mutation(({ ctx, input }) => {
     return ctx.webSearch.setRule(input.agentId, input.verdict);
   }),

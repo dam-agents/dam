@@ -114,6 +114,8 @@
     { "host": "github.com", "method": "POST", "path": "/session", "why": "sandbox: the test user's password" },
     { "host": "github.com", "method": "GET", "path": "/sessions/two-factor/app", "why": "sandbox: the TOTP page" },
     { "host": "github.com", "method": "POST", "path": "/sessions/two-factor", "why": "sandbox: the TOTP code" },
+    { "host": "github.com", "method": "GET", "path": "/settings/two_factor_checkup", "why": "sandbox: GitHub's one-time 2FA checkup, which stands in for the sign-in's pages until it takes a new TOTP code on its own page" },
+    { "host": "github.com", "method": "POST", "path": "/settings/two_factor_checkup", "why": "sandbox: the checkup's TOTP code" },
     { "host": "github.com", "method": "GET", "path": "/login/oauth/authorize?*", "why": "sandbox: the OAuth App's authorize page" },
     { "host": "github.com", "method": "POST", "path": "/login/oauth/authorize", "why": "sandbox: the test user's consent" },
     { "host": "github.com", "method": "POST", "path": "/login/oauth/access_token", "why": "sandbox: DAM's api-server exchanges the code for the user's token" },

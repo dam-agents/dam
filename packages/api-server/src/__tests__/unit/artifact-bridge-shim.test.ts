@@ -7,6 +7,8 @@ import {
   ARTIFACT_REQUEST_TYPE,
   ARTIFACT_RESPONSE_TYPE,
   ARTIFACT_DATA_TYPE,
+  ARTIFACT_STORAGE_NAME_PREFIX,
+  ARTIFACT_BLOCKED_TYPE,
 } from "api-server-api";
 
 import {
@@ -15,7 +17,19 @@ import {
   SNAPSHOT_BRIDGE_REFUSAL,
 } from "../../modules/artifact-library/viewer/bridge-shim.js";
 import { ARTIFACT_SIZE_REPORTER } from "../../modules/artifact-library/viewer/print-size.js";
-import { renderHtmlInner } from "../../modules/artifact-library/viewer/renderer.js";
+import {
+  ARTIFACT_BLOCK_REPORTER,
+  ARTIFACT_BLOCK_REPORTER_BODY,
+} from "../../modules/artifact-library/viewer/block-reporter.js";
+import {
+  renderHtmlInner,
+  renderSealedShell,
+  renderTextKindInner,
+  SEALED_FRAME_SANDBOX,
+  SEALED_SHELL_RELAY_BODY,
+} from "../../modules/artifact-library/viewer/renderer.js";
+import { sealPolicy } from "../../modules/artifact-library/domain/page-seal.js";
+import { escapeHtml } from "../../core/escape-html.js";
 
 interface PageApi {
   sendPrompt(prompt: unknown, options?: unknown): void;
@@ -410,6 +424,167 @@ describe("artifact preview rendering", () => {
   it("supports HTML fragments", () => {
     expect(renderHtmlInner("<button>Refresh</button>", "owner")).toContain(
       "window.platform = (() => {",
+    );
+  });
+});
+
+function unescapeAttribute(value: string): string {
+  return value
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
+function shellSrcdoc(shell: string): { value: string; rest: string } {
+  const match = /srcdoc="([^"]*)"/.exec(shell);
+  if (!match) throw new Error("the shell holds no srcdoc frame");
+  return {
+    value: unescapeAttribute(match[1]!),
+    rest: shell.replace(match[0], ""),
+  };
+}
+
+function shell(name = "") {
+  const appPost = vi.fn();
+  const pagePost = vi.fn();
+  const pageWindow = { postMessage: pagePost };
+  const frame = { name: "", contentWindow: pageWindow };
+  const listeners: ((event: { source: unknown; data: unknown }) => void)[] = [];
+  const held = { content: { firstElementChild: {} }, replaceWith: vi.fn() };
+  const window = {
+    name,
+    parent: { postMessage: appPost },
+    addEventListener: (_type: string, listener: (typeof listeners)[number]) =>
+      listeners.push(listener),
+  };
+  const document = {
+    querySelector: () => held,
+    importNode: () => frame,
+  };
+  runInNewContext(SEALED_SHELL_RELAY_BODY, { window, document });
+  const deliver = (source: unknown, data: unknown) => {
+    for (const listener of listeners) listener({ source, data });
+  };
+  return { window, frame, held, pageWindow, appPost, pagePost, deliver };
+}
+
+describe("the shell of a sealed page in the app", () => {
+  // TEST_SCENARIO: the policy must hold before any byte of the artifact is read, so the policy tag is the first thing after the doctype, ahead of the artifact's frame.
+  it("starts with the seal policy right after the doctype", () => {
+    const policyTag = `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(sealPolicy({ self: false }))}">`;
+    expect(
+      renderSealedShell("<p>Report</p>").startsWith(
+        `<!doctype html>\n${policyTag}\n`,
+      ),
+    ).toBe(true);
+  });
+
+  // TEST_SCENARIO: the artifact is the page's whole source, so a quote, an ampersand, a closing frame tag or a script before the head must stay inside the inner frame's srcdoc and never reach the shell's own markup, where it would run outside the frame.
+  it("holds the artifact's source in the inner frame unchanged", () => {
+    const inner = renderHtmlInner(
+      '<script>parent.leak = "a & b"</script></iframe><script>alert(1)</script><head><title>"Q" & A</title></head><p>x</p>',
+      "owner",
+    );
+    const { value, rest } = shellSrcdoc(renderSealedShell(inner));
+    expect(value).toBe(inner);
+    expect(rest.match(/<script>/gi)).toHaveLength(2);
+    expect(rest).not.toContain("leak");
+    expect(rest).not.toContain("alert");
+    expect(rest).toContain(`<iframe sandbox="${SEALED_FRAME_SANDBOX}" >`);
+  });
+
+  // TEST_SCENARIO: the app keeps a page's browser storage in the name of the frame it shows; with the shell between them, the artifact still reads it as its own window name.
+  it("passes the app frame's name to the artifact", () => {
+    const kept = `${ARTIFACT_STORAGE_NAME_PREFIX}{"k":"v"}`;
+    const { frame, held } = shell(kept);
+    expect(frame.name).toBe(kept);
+    expect(held.replaceWith).toHaveBeenCalledExactlyOnceWith(frame);
+  });
+
+  // TEST_SCENARIO: the app's hooks answer only the frame they show, which is now the shell; the shell passes every message between the app and the artifact both ways, so prompts, requests, page data, storage, size and the snapshot check keep working.
+  it("passes messages both ways between the app and the artifact", () => {
+    const { window, pageWindow, appPost, pagePost, deliver } = shell();
+    deliver(pageWindow, { type: "artifact-prompt", prompt: "Hi" });
+    expect(appPost).toHaveBeenCalledExactlyOnceWith(
+      { type: "artifact-prompt", prompt: "Hi" },
+      "*",
+    );
+    deliver(window.parent, { type: "artifact-response", id: "1", ok: true });
+    expect(pagePost).toHaveBeenCalledExactlyOnceWith(
+      { type: "artifact-response", id: "1", ok: true },
+      "*",
+    );
+  });
+
+  it("drops a message from any other window", () => {
+    const { appPost, pagePost, deliver } = shell();
+    deliver({}, { type: "artifact-prompt", prompt: "Hi" });
+    deliver(null, { type: "artifact-prompt", prompt: "Hi" });
+    expect(appPost).not.toHaveBeenCalled();
+    expect(pagePost).not.toHaveBeenCalled();
+  });
+});
+
+function reporter() {
+  const postMessage = vi.fn();
+  const listeners: (() => void)[] = [];
+  const window = {
+    parent: { postMessage },
+    addEventListener: (type: string, listener: () => void) => {
+      if (type === "securitypolicyviolation") listeners.push(listener);
+    },
+  };
+  runInNewContext(ARTIFACT_BLOCK_REPORTER_BODY, { window });
+  const block = () => {
+    for (const listener of listeners) listener();
+  };
+  return { postMessage, block };
+}
+
+describe("the block reporter of a sealed page", () => {
+  const TEXT_KINDS = ["html", "jsx", "markdown", "code"] as const;
+  const render = (kind: (typeof TEXT_KINDS)[number], sealed: boolean) =>
+    renderTextKindInner(kind, "<p>x</p>", {
+      title: "T",
+      fileName: "t.txt",
+      sealed,
+    });
+
+  // TEST_SCENARIO: a blocked image or request fires in the artifact's own document, so every text kind of a sealed page carries the reporter, ahead of the artifact's own code.
+  it.each(TEXT_KINDS)("is in a sealed %s page", (kind) => {
+    const html = render(kind, true);
+    expect(html).toContain(ARTIFACT_BLOCK_REPORTER);
+    expect(html.indexOf(ARTIFACT_BLOCK_REPORTER)).toBeLessThan(
+      html.indexOf(ARTIFACT_SIZE_REPORTER),
+    );
+  });
+
+  // TEST_SCENARIO: with the owner's feature off, no page has the reporter, so no notice can show.
+  it.each(TEXT_KINDS)("is not in a %s page that is not sealed", (kind) => {
+    expect(render(kind, false)).not.toContain(ARTIFACT_BLOCKED_TYPE);
+  });
+
+  // TEST_SCENARIO: a blocked attempt to leave fires in the shell, not in the artifact, so the shell runs the reporter too, before it puts the artifact's frame in.
+  it("is in the shell, before the artifact's frame", () => {
+    const html = renderSealedShell("<p>x</p>");
+    expect(html).toContain(`<script>${ARTIFACT_BLOCK_REPORTER_BODY}</script>`);
+    expect(html.indexOf(ARTIFACT_BLOCK_REPORTER_BODY)).toBeLessThan(
+      html.indexOf("<template>"),
+    );
+  });
+
+  // TEST_SCENARIO: the message carries only its type, no address or count that page code could shape, and a page that is blocked many times reports once.
+  it("tells the parent once, with nothing but the type", () => {
+    const { postMessage, block } = reporter();
+    expect(postMessage).not.toHaveBeenCalled();
+    block();
+    block();
+    block();
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith(
+      { type: ARTIFACT_BLOCKED_TYPE },
+      "*",
     );
   });
 });

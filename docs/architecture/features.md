@@ -1,6 +1,6 @@
 # Features
 
-Last verified: 2026-12-11
+Last verified: 2026-12-15
 
 A **feature** is a per-user switch for a pre-release surface.
 It lets a person try a surface before it is part of the product.
@@ -31,7 +31,8 @@ The internal features today:
 - one-time tasks in the schedule form ([schedules](schedules.md));
 - the assistant's security check ([assistant](assistant.md#the-security-check));
 - the left nav tree, one group of pinned and recent Sessions for each Agent ([sidebar](sidebar.md#the-tree));
-- Restricted Agents, offered when a person creates an Agent ([restricted-agents](restricted-agents.md)).
+- Restricted Agents, offered when a person creates an Agent ([restricted-agents](restricted-agents.md));
+- sealed artifacts, which shows the person's artifacts as Sealed Pages ([sealed-pages](sealed-pages.md)).
 
 ### Life of a feature
 
@@ -66,6 +67,9 @@ A flag may decide:
 - **A create the platform makes for the person**, such as the Schedule that runs the assistant's security check.
 - **How a request reaches the person**, such as whether an owner request goes to their Slack DM.
 - **Whether a section of a shared read is computed**, so that users without the feature do not pay for its queries.
+- **How an owner's artifacts are shown to everyone who opens them**, as Sealed Pages or not.
+  That flag is read from the artifact's owner when the artifact is shown, never from the person who opens it.
+  It limits what the page does in the browser, and refuses no call to the platform.
 
 ## Guarantees
 

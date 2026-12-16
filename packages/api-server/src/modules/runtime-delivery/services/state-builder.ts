@@ -20,6 +20,7 @@ import {
   applyConnectionEgressAddressing,
   composeAwsProfiles,
   composeGitHubAccounts,
+  connectionAuthConfigSchema,
   type Contribution,
   type ContributionKind,
   type GitHubAccountSource,
@@ -30,6 +31,7 @@ import {
   currentDamSkill,
   type DamSkillFile,
 } from "../../connections/domain/dam-connection.js";
+import { withSessionTokenEntries } from "../../connections/domain/tool-access.js";
 import { contributionHash } from "../domain/contribution-hash.js";
 import {
   filterByCapabilities,
@@ -155,6 +157,7 @@ async function readGrantedContributions(
       id: connectionsTable.id,
       name: connectionsTable.name,
       contributions: connectionsTable.contributions,
+      auth: connectionsTable.auth,
       templateId: connectionsTable.templateId,
       preferred: connectionGrants.preferred,
       grantedAt: connectionGrants.grantedAt,
@@ -169,6 +172,7 @@ async function readGrantedContributions(
     id: string;
     name: string;
     contributions: unknown;
+    auth: unknown;
     templateId: string;
     preferred: boolean;
     grantedAt: Date;
@@ -199,10 +203,15 @@ async function readGrantedContributions(
       name: row.name,
       preferred: row.preferred,
       grantedAt: row.grantedAt.toISOString(),
-      contributions: applyConnectionEgressAddressing(
-        row.id,
-        currentDamSkill(row.templateId, parsed, damSkill),
-      ),
+      contributions: withSessionTokenEntries({
+        auth: connectionAuthConfigSchema
+          .catch({ kind: "none" })
+          .parse(row.auth),
+        contributions: applyConnectionEgressAddressing(
+          row.id,
+          currentDamSkill(row.templateId, parsed, damSkill),
+        ),
+      }),
     });
   }
   return {

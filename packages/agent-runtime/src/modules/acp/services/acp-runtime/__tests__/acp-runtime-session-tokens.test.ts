@@ -28,7 +28,11 @@ const SESSION = "sess-1";
 function tokenWorld(issue: (ref: string) => Promise<string>) {
   const entries = createPlatformMcpEntryStore(memoryDocumentBackend());
   entries.set([
-    { name: "github", url: "https://api.githubcopilot.com/mcp" },
+    {
+      name: "github",
+      url: "https://api.githubcopilot.com/mcp",
+      carriesSessionToken: true,
+    },
     { name: "platform-outbound", url: "http://hs/mcp" },
   ]);
   const asked: string[] = [];

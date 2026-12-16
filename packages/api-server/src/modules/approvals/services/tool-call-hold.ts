@@ -32,7 +32,7 @@ import {
   type OwnerCardReach,
   routeHold,
 } from "./hold-route.js";
-import type { HeldToolCall } from "./tool-access-gate.js";
+import type { HeldToolCall, ToolAccessRecheck } from "./tool-access-gate.js";
 
 type EgressIdentity = NonNullable<
   Awaited<ReturnType<AgentIdentityResolver["resolve"]>>
@@ -45,11 +45,13 @@ export interface ToolCallHoldInput {
   path: string;
   toolCall: HeldToolCall;
   signal: AbortSignal | undefined;
-  stillHeld?: () => Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the gate's check of the request, made again once the owner allowed the call and before that approval is used up. */
+  recheck?: () => Promise<ToolAccessRecheck>;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: how a held tool call ended. `allow` names the approval the call used up, so the gate can give it back when the request does not go out after all. */
 export type ToolCallHoldOutcome =
-  | { readonly kind: "allow" }
+  | { readonly kind: "allow"; readonly approvalId: string }
   | { readonly kind: "refuse"; readonly response: ToolAccessRefusal }
   | { readonly kind: "abandoned" }
   | { readonly kind: "unheld" };
@@ -134,7 +136,7 @@ export function createToolCallHold(deps: {
   allowOnceOutlivesClient?: (ownerSub: string) => Promise<boolean>;
 }): ToolCallHold {
   return {
-    async hold({ identity, via, method, path, toolCall, signal, stillHeld }) {
+    async hold({ identity, via, method, path, toolCall, signal, recheck }) {
       const { connection, tool } = toolCall;
       const log = (
         level: "info" | "warn",
@@ -204,7 +206,7 @@ export function createToolCallHold(deps: {
           reason: "allow-once-used",
           correlationId: approved,
         });
-        return { kind: "allow" };
+        return { kind: "allow", approvalId: approved };
       }
 
       const attendee = identity.agentId;
@@ -356,7 +358,17 @@ export function createToolCallHold(deps: {
         });
       }
       const expired = settled.reason === "hold-expired";
-      if (settled.verdict === "allow" && stillHeld && !(await stillHeld())) {
+      const rechecked =
+        settled.verdict === "allow" && recheck ? await recheck() : null;
+      if (rechecked?.kind === "undecided") {
+        log("warn", "egress.decision", {
+          decision: "deny",
+          reason: "tool-access-undecided",
+          correlationId: pendingId,
+        });
+        return { kind: "refuse", response: rechecked.response };
+      }
+      if (rechecked?.kind === "unheld") {
         log("warn", "egress.decision", {
           decision: "deny",
           reason: "connection-unheld",
@@ -373,7 +385,7 @@ export function createToolCallHold(deps: {
         reason: usedUp ? "allow-once-used-up" : settled.reason,
         correlationId: pendingId,
       });
-      if (verdict === "allow") return { kind: "allow" };
+      if (verdict === "allow") return { kind: "allow", approvalId: pendingId };
       return refuse(expired ? "expired" : usedUp ? "used-up" : "denied");
     },
   };

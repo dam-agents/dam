@@ -34,6 +34,7 @@ const agent = (
   parent: null,
   editors,
   actsAsOwner: false,
+  restricted: false,
 });
 
 const AGENTS = new Map(

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Regenerate ts-proto types from proto/external_auth.proto and proto/accesslog.proto"
+#MISE description="Regenerate ts-proto types from the files in proto/"
 set -euo pipefail
 mkdir -p src/proto-gen
 node_modules/.bin/grpc_tools_node_protoc \
@@ -8,7 +8,8 @@ node_modules/.bin/grpc_tools_node_protoc \
   --ts_proto_opt=outputServices=grpc-js,esModuleInterop=true,useExactTypes=false,unknownFields=true,outputJsonMethods=false,outputClientImpl=false,fileSuffix=.gen \
   --proto_path=proto \
   proto/external_auth.proto \
-  proto/accesslog.proto
+  proto/accesslog.proto \
+  proto/secret_discovery.proto
 # ts-proto writes unformatted code, and the package formatter skips proto-gen/,
 # so format here: regenerating an unchanged proto leaves the file unchanged.
 pnpm exec prettier --write src/proto-gen

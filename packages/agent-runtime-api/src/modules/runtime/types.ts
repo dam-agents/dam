@@ -136,6 +136,8 @@ export const mcpEntryContribution = z.object({
   headers: z.record(z.string(), z.string()).optional(),
   /* UNIT_BOUNDARY_DESCRIPTION: how long the harness should wait for one tool call of this server: the gateway's approval hold window, so a call held for the owner's approval does not time out in the client first. Only a Connection's entry has it. */
   toolTimeoutSeconds: z.number().int().positive().optional(),
+  /* UNIT_BOUNDARY_DESCRIPTION: set by the api-server on a Connection's entry whose requests the gateway reads: only such an entry carries the Session token, since the gateway removes the token before the request goes upstream. An entry without it carries no token, and its calls act for nobody. */
+  carriesSessionToken: z.boolean().optional(),
 });
 
 export const skillRefContribution = z.object({
@@ -159,7 +161,7 @@ export const contribution = z.discriminatedUnion("kind", [
 export type Contribution = z.infer<typeof contribution>;
 
 export const SESSION_REF_HEADER = "x-platform-session-ref";
-/* UNIT_BOUNDARY_DESCRIPTION: the header every Connection's MCP entry of a Session carries in place of the Session reference: the Session token the api-server signed for the Agent and that reference. The gateway's check reads it to decide a tool call for the people of that Session, and each Connection's chain removes it before the call goes upstream. */
+/* UNIT_BOUNDARY_DESCRIPTION: the header a Connection's MCP entry of a Session carries in place of the Session reference, when the gateway reads the entry's requests (`carriesSessionToken`): the Session token the api-server signed for the Agent and that reference. The gateway's check reads it to decide a tool call for the people of that Session, and the Connection's chain removes it before the call goes upstream. */
 export const SESSION_TOKEN_HEADER = "x-platform-session-token";
 export const PLATFORM_MCP_ENTRY_NAME = "platform-outbound";
 

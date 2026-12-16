@@ -53,6 +53,8 @@ export interface OwnerRequestViewData {
     path: string;
     query: string | null;
   } | null;
+  readOnWeb?: true;
+  noRememberedAllow?: true;
   search: {
     query: string | null;
     followUps: number;
@@ -186,6 +188,8 @@ export function createOwnerRequestPorts(deps: {
   >;
   waiters: HoldWaiters;
   releaseTurnWaits: (agentId: string, release: TurnRelease) => Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the request's owner holds the permission that opens this Agent's network, by the one access decision. Nobody holds it on a Restricted Agent, so a view of its request says that no answer may be remembered as an allowance. Absent, every owner holds it. */
+  opensNetwork?: (ownerSub: string, agentId: string) => Promise<boolean>;
   promotionRulesOf: (
     agentId: string,
   ) => Promise<readonly (PromotionRule & { id: string })[]>;
@@ -278,6 +282,13 @@ export function createOwnerRequestPorts(deps: {
         decidedBy: row.decidedBy,
         call: callOf(row),
         network: networkOf(row),
+        ...(row.payload.kind === "ext_authz" && row.payload.contentKey
+          ? { readOnWeb: true as const }
+          : {}),
+        ...(deps.opensNetwork &&
+        !(await deps.opensNetwork(row.ownerSub, row.agentId))
+          ? { noRememberedAllow: true as const }
+          : {}),
         search:
           row.payload.kind === "web_search"
             ? {

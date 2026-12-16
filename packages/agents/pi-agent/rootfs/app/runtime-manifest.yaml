@@ -52,7 +52,8 @@ drivers:
   # session token a session/new or session/load carries reach Pi as
   # PLATFORM_SESSION_REF and PLATFORM_SESSION_TOKEN, set per pi process by
   # pi-acp-patch.mjs, and Pi interpolates them into the headers: the ref into
-  # the platform entry's, the token into every Connection entry's.
+  # the platform entry's, the token into each Connection entry's that the
+  # api-server marked to carry it (one whose requests the gateway reads).
   mcp-entry:
     path: "$HOME/.pi/agent/mcp.json"
     keyPath: mcpServers
