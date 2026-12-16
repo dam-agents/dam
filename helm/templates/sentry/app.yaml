@@ -186,6 +186,8 @@ spec:
               value: {{ $opa | quote }}
             - name: SENTRY_AUDIT_NAMESPACE
               value: {{ .Values.agentNamespace | quote }}
+            - name: SENTRY_DATA_CHECK_MAX_CHARS
+              value: {{ .Values.sentry.dataCheck.maxChars | int64 | quote }}
             {{- with .Values.sentry.audit.url }}
             - name: SENTRY_AUDIT_URL
               value: {{ . | quote }}

@@ -49,7 +49,7 @@ expect "on: the destination types are configuration" "$(q "$onboarder | select(.
 expect "on: the LLM's key comes from its Secret" "$(q "$onboarder | select(.name == \"LLM_API_KEY\") | .valueFrom.secretKeyRef.name + \"/\" + .valueFrom.secretKeyRef.key" "$dir/on.yaml")" "sentry-llm/LLM_API_KEY"
 check="$pod | .containers[] | select(.name == \"data-check\") | .env[]"
 expect "on: the data check's settings, and no audit receiver" "$(q "$check | .name" "$dir/on.yaml" | tr '\n' ' ')" \
-  "SENTRY_DATA_CHECK_PORT SENTRY_DATA_CHECK_TOKEN_FILE SENTRY_DATABASE_URL_FILE SENTRY_OPA_URL SENTRY_AUDIT_NAMESPACE "
+  "SENTRY_DATA_CHECK_PORT SENTRY_DATA_CHECK_TOKEN_FILE SENTRY_DATABASE_URL_FILE SENTRY_OPA_URL SENTRY_AUDIT_NAMESPACE SENTRY_DATA_CHECK_MAX_CHARS "
 expect "on: OPA listens on the pod's loopback" "$(q "$pod | .containers[] | select(.name == \"opa\") | .args[2]" "$dir/on.yaml")" "--addr=127.0.0.1:8181"
 expect "on: the data check admits the api-server" "$(q 'select(.kind == "NetworkPolicy" and .metadata.name == "platform-sentry-ingress") | .spec.ingress[0].from[0].podSelector.matchLabels."app.kubernetes.io/component"' "$dir/on.yaml")" "apiserver"
 expect "on: Sentry's Postgres admits Sentry's pod" "$(q 'select(.kind == "NetworkPolicy" and .metadata.name == "platform-sentry-postgres-ingress") | .spec.ingress[0].from[0].podSelector.matchLabels."app.kubernetes.io/component"' "$dir/on.yaml")" "sentry"

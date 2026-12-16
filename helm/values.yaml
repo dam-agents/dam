@@ -2181,6 +2181,10 @@ sentry:
       tag: "" # @ci-pin sentry-data-check-image-tag
       pullPolicy: IfNotPresent
     port: 9191
+    # The most characters of one call's data the classifier reads; a longer
+    # call is refused. A higher value lets larger calls through, and makes the
+    # calls of other Agents wait longer for the classifier.
+    maxChars: 16000
     # The classifier's model loads once, at start; the check is ready after.
     resources:
       requests:
