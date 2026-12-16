@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The Tool access dialog keeps a mode the owner chooses on a tool as that tool's own rule, also when it equals its group's: the owner's Block on a tool whose group is blocked is saved. A rule equal to its group that the grant already stores, as the CLI keeps one, stays when the owner changes another row.
+// TEST_OVERVIEW: The Tool access dialog keeps a mode the owner chooses on a tool as that tool's own rule, also when it equals its group's: the owner's Block on a tool whose group is blocked is saved, also by one click on the Block the row already shows, and the same on an operation. A rule equal to its group that the grant already stores, as the CLI keeps one, stays when the owner changes another row.
 import type { ConnectionView, GrantToolAccess, ToolRule } from "api-server-api";
 import { shippedToolOperationsWith } from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
@@ -79,12 +79,22 @@ const byTestId = (id: string) =>
 const saveOffered = () =>
   !byTestId("grant-tool-access-submit")!.hasAttribute("disabled");
 
-function open(access: GrantToolAccess) {
+const GITHUB = {
+  ...SLACK,
+  id: "conn-github",
+  name: "github",
+  toolAccess: {
+    ...SLACK.toolAccess!,
+    tools: [{ name: "issue_write", readOnly: false }],
+  },
+} as ConnectionView;
+
+function open(access: GrantToolAccess, connection: ConnectionView = SLACK) {
   act(() =>
     root.render(
       createElement(GrantToolAccessDialog, {
         agent: { id: "agent-standup", name: "Standup writer" },
-        connection: SLACK,
+        connection,
         access,
         onClose: () => {},
       }),
@@ -100,10 +110,14 @@ function save() {
   return act(async () => byTestId("grant-tool-access-submit")!.click());
 }
 
-const savedAccess = (overrides: GrantToolAccess["overrides"]) => ({
+const savedAccess = (
+  overrides: GrantToolAccess["overrides"],
+  more: Partial<GrantToolAccess> = {},
+  connectionId = "conn-slack",
+) => ({
   agentId: "agent-standup",
-  connectionId: "conn-slack",
-  access: { ...READ_ONLY, overrides },
+  connectionId,
+  access: { ...READ_ONLY, overrides, ...more },
 });
 
 beforeEach(() => {
@@ -128,6 +142,33 @@ describe("a tool's own rule equal to its group's", () => {
     await save();
     expect(server.saved).toEqual([
       savedAccess({ slack_send_message: "block" }),
+    ]);
+  });
+
+  // TEST_SCENARIO: the tools that post or change are blocked and slack_send_message has no rule of its own, so its control shows Block; one click on that Block makes it the tool's own rule, so Save is offered and sends it.
+  it("makes the shown mode a tool's own rule on one click", async () => {
+    open(READ_ONLY);
+    pick("tool-rule-slack_send_message-rule", "block");
+    expect(saveOffered()).toBe(true);
+    await save();
+    expect(server.saved).toEqual([
+      savedAccess({ slack_send_message: "block" }),
+    ]);
+  });
+
+  // TEST_SCENARIO: issue_write follows its blocked group, and its close operation follows the tool, so close's control shows Block; one click on that Block makes it the operation's own rule, and Save sends it.
+  it("makes the shown mode an operation's own rule on one click", async () => {
+    open(READ_ONLY, GITHUB);
+    act(() => byTestId("tool-rule-issue_write-operations-toggle")!.click());
+    pick("tool-operation-issue_write-close-rule", "block");
+    expect(saveOffered()).toBe(true);
+    await save();
+    expect(server.saved).toEqual([
+      savedAccess(
+        {},
+        { operations: { issue_write: { close: "block" } } },
+        "conn-github",
+      ),
     ]);
   });
 
