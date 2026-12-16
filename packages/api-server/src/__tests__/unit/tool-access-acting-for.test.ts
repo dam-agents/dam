@@ -97,6 +97,7 @@ function world(
   const actingFor: ActingFor = createActingFor({ ttlMs: 60_000 });
   const lookups: string[] = [];
   let runtimeUp = true;
+  const sessions = { ...SESSIONS };
   const warnings: string[] = [];
   const people = createSessionPeople({
     actingFor,
@@ -105,7 +106,7 @@ function world(
     sessionOfRef: async (agentId, ref) => {
       lookups.push(`${agentId}:${ref}`);
       if (!runtimeUp) throw new Error("the runtime did not answer");
-      return agentId === "agent-1" ? (SESSIONS[ref] ?? null) : null;
+      return agentId === "agent-1" ? (sessions[ref] ?? null) : null;
     },
   });
   const queries: ToolAccessQuery[] = [];
@@ -156,6 +157,9 @@ function world(
     warnings,
     runtimeDown: () => {
       runtimeUp = false;
+    },
+    rewind: (ref: string, sessionId: string) => {
+      sessions[ref] = sessionId;
     },
   };
 }
@@ -231,12 +235,23 @@ describe("the people in the tool-access decision", () => {
     expect(w.queries.map(people).at(-1)).toEqual(["alice"]);
   });
 
-  // TEST_SCENARIO: a Session's reference is mapped to its Session once; its later calls do not ask the runtime again.
-  it("asks the runtime once for a Session's reference", async () => {
+  // TEST_SCENARIO: a Session's reference is mapped to its Session at every call, since the runtime may give it to another Session.
+  it("asks the runtime for a Session's reference at every call", async () => {
     const w = world();
     await w.call("ref-alice");
     await w.call("ref-alice");
-    expect(w.lookups).toEqual(["agent-1:ref-alice"]);
+    expect(w.lookups).toEqual(["agent-1:ref-alice", "agent-1:ref-alice"]);
+  });
+
+  // TEST_SCENARIO: Alice prompts in her Session and rewinds it: the runtime gives her Session's reference to a new Session, where Bob prompts while her turn is still open in the old one. The call made with that reference is decided for Bob, not for Alice.
+  it("decides a call after a rewind for the new Session's person", async () => {
+    const w = world();
+    w.actingFor.promptRelayed("agent-1", "1:1", "s-alice", alice);
+    await w.call("ref-alice");
+    w.rewind("ref-alice", "s-rewound");
+    w.actingFor.promptRelayed("agent-1", "2:1", "s-rewound", bob);
+    await w.call("ref-alice");
+    expect(w.queries.map(people)).toEqual([["alice"], ["bob"]]);
   });
 });
 

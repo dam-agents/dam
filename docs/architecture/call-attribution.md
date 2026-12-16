@@ -55,7 +55,7 @@ Both are left out of what the owner reads, of what is stored and of the request'
 ### Checking the token
 
 The gate checks the token's signature and that its Agent is the calling Agent.
-It then asks the Agent's runtime which Session its reference names (`sessions.byRef`), and keeps the answer.
+It then asks the Agent's runtime which Session its reference names (`sessions.byRef`), at every call, since a rewind gives the reference to a new Session.
 Some calls act for nobody, and give people null, even while someone's turn is open in another Session:
 
 - a call with no token, as every call of a Connection whose entry carries none;
