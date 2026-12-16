@@ -869,7 +869,11 @@ export function createAgentsService(deps: {
   copyToolApproval?: (fromAgentId: string, toAgentId: string) => Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: the chat default a create sets before the new Agent's first hello: the model it picks on a provider for a harness (null while that provider has not listed one), the check of a pair the create names against the Connections it grants, and the save. */
   startPair?: {
-    pick(harness: string, connectionId: string): Promise<string | null>;
+    pick(
+      harness: string,
+      connectionId: string,
+      restricted?: boolean,
+    ): Promise<string | null>;
     check(
       pair: {
         harness: string;
@@ -877,6 +881,7 @@ export function createAgentsService(deps: {
         settings?: Record<string, string>;
       },
       grantedConnectionIds: readonly string[],
+      restricted?: boolean,
     ): Promise<SessionPair>;
     save(agentId: string, pair: SessionPair): Promise<void>;
   };
@@ -1058,6 +1063,7 @@ export function createAgentsService(deps: {
     namedProvider: string | undefined,
     grantedConnectionIds: readonly string[],
     fromTemplate: boolean,
+    restricted: boolean,
   ): Promise<SessionPair | null> {
     const asked = input.model !== undefined || input.settings !== undefined;
     if (asked && !deps.startPair)
@@ -1079,7 +1085,7 @@ export function createAgentsService(deps: {
       fromTemplate &&
       !input.noDefaultProvider
         ? await deps.startPair
-            .pick(harness, namedProvider)
+            .pick(harness, namedProvider, restricted)
             .catch((err: unknown) => {
               getLogger().warn(
                 { err },
@@ -1106,6 +1112,7 @@ export function createAgentsService(deps: {
         ...(input.settings !== undefined && { settings: input.settings }),
       },
       grantedConnectionIds,
+      restricted,
     );
   }
 
@@ -2131,6 +2138,7 @@ export function createAgentsService(deps: {
         startsOnDefault === null ? providerConnectionId : undefined,
         grantSel.connectionIds,
         templateId !== undefined,
+        restricted,
       );
 
       if (deps.owner === undefined) {

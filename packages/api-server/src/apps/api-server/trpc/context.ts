@@ -462,7 +462,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         db,
         subPseudonymizer,
         owner: owner,
-        ownerCatalog: () => connections.modelCatalog(),
+        ownerCatalog: (options) =>
+          connections.modelCatalog(undefined, options),
       }),
       copyToolApproval: composeToolApprovalCopy({
         db,

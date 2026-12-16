@@ -283,7 +283,9 @@ export function composeStartPair(deps: {
   db: Db;
   subPseudonymizer: SubPseudonymizer;
   owner: string;
-  ownerCatalog: () => Promise<OwnerModelCatalogView>;
+  ownerCatalog: (options?: {
+    inHouseOnly?: boolean;
+  }) => Promise<OwnerModelCatalogView>;
 }): StartPair {
   return createStartPair({
     ownerCatalog: deps.ownerCatalog,

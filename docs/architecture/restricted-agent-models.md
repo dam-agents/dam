@@ -1,6 +1,6 @@
 # Restricted Agent models
 
-Last verified: 2026-12-15
+Last verified: 2026-12-16
 
 A [Restricted Agent](restricted-agents.md) runs only In-house Models, on harnesses offered to it.
 Its lists show nothing else, a grant of another provider is refused, and the egress gate checks each model call it makes.
@@ -21,7 +21,8 @@ A listing that could not read model info keeps what the last one said.
 Its [web search control](web-search-control.md), always on, is what makes the gateway send the body of every model call to the egress check.
 An hourly job turns the control on for a Restricted Agent made before it was, restarting its gateway once.
 Its create picks no provider and no model: the Agent starts on the shared CurveBender, which its first hello grants ([connection-presets](connection-presets.md#deployment-preset-curvebender)).
-A restricted sub-agent or App keeps the provider and model its parent gives it.
+A restricted sub-agent or App keeps the provider its parent gives it, and starts on an In-house Model of it.
+A model its create names is refused unless that provider has listed it as in-house, so a provider that cannot be read refuses it.
 A grant of a provider that serves no In-house Model is refused, at create and later.
 The Agent's model catalog holds only In-house Models and the providers that serve them.
 Its pickers and Providers page show only those, with the line "Restricted agent runs internal models only".

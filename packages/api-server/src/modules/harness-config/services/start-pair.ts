@@ -15,10 +15,15 @@ import {
 import { runSubagentSettings } from "../domain/session-pair.js";
 
 export interface StartPair {
-  pick(harness: string, connectionId: string): Promise<string | null>;
+  pick(
+    harness: string,
+    connectionId: string,
+    restricted?: boolean,
+  ): Promise<string | null>;
   check(
     pair: { harness: string; model: string; settings?: SessionSettings },
     grantedConnectionIds: readonly string[],
+    restricted?: boolean,
   ): Promise<SessionPair>;
   save(agentId: string, pair: SessionPair): Promise<void>;
 }
@@ -38,15 +43,22 @@ const refuse = (message: string): never => {
  * first hello finds a default and leaves it as it is. A create that names
  * only its provider starts on the model the platform prefers for work on
  * that harness among those it lists, else the first; none while it has not
- * listed.
+ * listed. A restricted create reads the In-house Models alone: it picks one
+ * of them, and a model it names is refused unless its provider has listed it
+ * as in-house, so a provider that cannot be read refuses rather than lets the
+ * model through.
  */
 export function createStartPair(deps: {
-  ownerCatalog: () => Promise<OwnerModelCatalogView>;
+  ownerCatalog: (options?: {
+    inHouseOnly?: boolean;
+  }) => Promise<OwnerModelCatalogView>;
   write: (agentId: string, pair: SessionPair) => Promise<boolean>;
 }): StartPair {
+  const catalogFor = (restricted: boolean) =>
+    deps.ownerCatalog(restricted ? { inHouseOnly: true } : undefined);
   return {
-    async pick(harness, connectionId) {
-      const provider = (await deps.ownerCatalog()).providers.find(
+    async pick(harness, connectionId, restricted = false) {
+      const provider = (await catalogFor(restricted)).providers.find(
         (p) => p.connectionId === connectionId,
       );
       if (provider?.status !== "listed") return null;
@@ -64,13 +76,17 @@ export function createStartPair(deps: {
         : formatQualifiedModel(provider.alias, upstreamId);
     },
 
-    async check({ harness, model, settings }, grantedConnectionIds) {
+    async check(
+      { harness, model, settings },
+      grantedConnectionIds,
+      restricted = false,
+    ) {
       const qualified = parseQualifiedModel(model, { claudePrefix: true });
       if (!qualified)
         return refuse(
           `name the model with its provider, as <provider>/${model}`,
         );
-      const view = await deps.ownerCatalog();
+      const view = await catalogFor(restricted);
       const ofAlias = view.providers.filter(
         (p) =>
           grantedConnectionIds.includes(p.connectionId) &&
@@ -78,7 +94,9 @@ export function createStartPair(deps: {
       );
       if (ofAlias.length === 0)
         return refuse(
-          `the new agent holds no ${qualified.alias} provider; name one it runs ${model} on`,
+          restricted
+            ? `a restricted agent runs internal models only, and the new agent holds no ${qualified.alias} provider that serves them`
+            : `the new agent holds no ${qualified.alias} provider; name one it runs ${model} on`,
         );
       const provider = ofAlias.find((p) => p.harnesses.includes(harness));
       if (!provider)
@@ -91,9 +109,15 @@ export function createStartPair(deps: {
           m.harnesses.includes(harness) &&
           m.upstreamId.toLowerCase() === wanted,
       );
+      if (restricted && provider.status !== "listed")
+        return refuse(
+          `a restricted agent runs internal models only, and ${provider.displayName} has not listed its models, so ${qualified.upstreamId} cannot be checked`,
+        );
       if (provider.status === "listed" && !listed)
         return refuse(
-          `${provider.displayName} lists no ${qualified.upstreamId} for the ${harness} harness`,
+          restricted
+            ? `a restricted agent runs internal models only, and ${qualified.upstreamId} is not an internal model of ${provider.displayName} for the ${harness} harness`
+            : `${provider.displayName} lists no ${qualified.upstreamId} for the ${harness} harness`,
         );
       const pair: SessionPair = {
         harness,
