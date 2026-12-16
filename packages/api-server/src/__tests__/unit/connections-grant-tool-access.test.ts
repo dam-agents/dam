@@ -545,6 +545,29 @@ describe("the tool access a new grant starts with", () => {
     expect(h.grantAccess.get(`${header}|agent-1`)).toBeNull();
   });
 
+  // TEST_SCENARIO: a new grant's group rules are the starting access, which nobody chose, so neither says it was changed by someone. Once the owner picks every other tool's rule by hand, the value it already has, that group rule says a person chose it, and the read tools' rule still does not.
+  it("starts with group rules nobody chose", async () => {
+    const h = harness();
+    const notes = await connectNotes(h);
+    await h.svc.setAgentConnections("agent-1", [notes.id]);
+    const groupsChosen = async () =>
+      Object.fromEntries(
+        (
+          (await h.svc.getAgentConnections("agent-1")).connections.find(
+            (c) => c.connectionId === notes.id,
+          )?.toolOrigins ?? []
+        ).flatMap((o) => ("group" in o.rule ? [[o.rule.group, o.chosen]] : [])),
+      );
+    expect(await groupsChosen()).toEqual({ read: false, write: false });
+    await h.svc.setGrantToolAccess({
+      agentId: "agent-1",
+      connectionId: notes.id,
+      access: ASK_WRITES,
+      chosen: [{ group: "write" }],
+    });
+    expect(await groupsChosen()).toEqual({ read: false, write: true });
+  });
+
   // TEST_SCENARIO: another request revokes a grant after this request read the Agent's grants and before it takes the Agent's lock, so the Connection is new again when the grant is written. It still starts safe, not with its Connection's mode, which allows all here, and its older Secret is written again to ask for request bodies.
   it("starts safe for a grant that became new after the first read", async () => {
     const store = newConnectionsStore();

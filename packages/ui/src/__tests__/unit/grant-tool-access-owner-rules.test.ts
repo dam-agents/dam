@@ -141,14 +141,17 @@ function pick(control: string, rule: ToolRule | "default") {
   act(() => byTestId(`${control}-${rule}`)!.click());
 }
 
-function open(access: GrantToolAccess = ACCESS) {
+function open(
+  access: GrantToolAccess = ACCESS,
+  origins: GrantToolOrigin[] = ORIGINS,
+) {
   act(() =>
     root.render(
       createElement(GrantToolAccessDialog, {
         agent: { id: "agent-triage", name: "Triage" },
         connection: GITHUB,
         access,
-        origins: ORIGINS,
+        origins,
         onClose: () => {},
       }),
     ),
@@ -316,5 +319,24 @@ describe("a rule a person set", () => {
       }),
     ]);
     expect(server.saved[0]).not.toHaveProperty("chosen");
+  });
+
+  // TEST_SCENARIO: the group rules of a new grant, which nobody chose, show no "Changed by" mark, though they are stored as set by the owner; the owner's own tool rule still shows its mark.
+  it("shows no mark on the group rules a new grant starts with", () => {
+    open(ACCESS, [
+      ...ORIGINS.filter((o) => !("group" in o.rule)),
+      ...(["read", "write"] as const).map(
+        (group): GrantToolOrigin => ({
+          rule: { group },
+          origin: "user",
+          chosen: false,
+          setBy: "owner-sub",
+          setAt: OWNER_AT,
+        }),
+      ),
+    ]);
+    expect(byTestId("tool-group-read-changed")).toBeNull();
+    expect(byTestId("tool-group-write-changed")).toBeNull();
+    expect(byTestId("tool-rule-add_issue_comment-changed")).not.toBeNull();
   });
 });

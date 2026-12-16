@@ -132,6 +132,7 @@ function markNode(
 ) {
   if (!origins || origins.resets?.has(answerRuleKey(rule))) return null;
   const origin = shownOriginOf(origins.origins, origins.saved, draft, rule);
+  if ("group" in rule && origin?.chosen === false) return null;
   return origin?.origin === "user" ? (
     <OwnerRuleMark origin={origin} testId={testId} />
   ) : null;
@@ -178,7 +179,7 @@ function answerNode(
   ) : null;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one group of an MCP connection's tools in the tool access dialog: its Allow, Ask always, Ask once or Block rule, captioned "Default", for tools without their own rule, such as tools the server adds later, and named "Default for tools that read" or "Default for tools that post or change", how many tools it holds and how many of them have their own rule, with who changed a rule a person set and when, and the remembered answer of an Ask once rule and its Ask again. Opened, it lists each tool with its own control, whose fifth choice, Default, follows the group; a rule a person set shows who changed it and when, and may reset to the description's (see `resetOf`). A tool that does several things through its arguments lists its operations under it, each the same way. The write group also lists every tool with its own rule that the tool list does not name, so no rule the gateway applies is hidden. A tool or an operation a company rule covers, of the whole Agent included, shows a lock beside its control; a group holding a tool a company rule names opens at once.
+// UNIT_BOUNDARY_DESCRIPTION: one group of an MCP connection's tools in the tool access dialog: its Allow, Ask always, Ask once or Block rule, captioned "Default", for tools without their own rule, such as tools the server adds later, and named "Default for tools that read" or "Default for tools that post or change", how many tools it holds and how many of them have their own rule, with who changed a rule a person set and when (on a group, only once a person chose its rule, never on the rules a new grant starts with), and the remembered answer of an Ask once rule and its Ask again. Opened, it lists each tool with its own control, whose fifth choice, Default, follows the group; a rule a person set shows who changed it and when, and may reset to the description's (see `resetOf`). A tool that does several things through its arguments lists its operations under it, each the same way. The write group also lists every tool with its own rule that the tool list does not name, so no rule the gateway applies is hidden. A tool or an operation a company rule covers, of the whole Agent included, shows a lock beside its control; a group holding a tool a company rule names opens at once.
 export function ToolRuleGroup({
   group,
   access,

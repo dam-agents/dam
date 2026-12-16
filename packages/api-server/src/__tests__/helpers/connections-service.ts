@@ -517,6 +517,7 @@ export function serviceHarness(opts: {
               described: row.describedMode
                 ? { mode: row.describedMode, reason: row.describedReason ?? "" }
                 : null,
+              chosen: row.chosen,
               updatedBy: row.updatedBy,
               updatedAt: row.updatedAt,
             })),

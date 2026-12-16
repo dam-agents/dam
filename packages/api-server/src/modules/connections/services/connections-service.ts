@@ -328,6 +328,7 @@ function shownOriginsOf(
               },
             }
           : {}),
+        ...(row.chosen !== null ? { chosen: row.chosen } : {}),
         setBy: row.updatedBy,
         ...(email ? { setByEmail: email } : {}),
         setAt: row.updatedAt.toISOString(),

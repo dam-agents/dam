@@ -67,7 +67,7 @@ export interface GrantToolAnswerRow {
   readonly answeredAt: Date;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: where one tool rule of a grant came from, with the rule it is: from the Agent's description, with the description's words as its reason, set by a person, or copied from the tool access of the release before. `rule` is null for a row the tool access cannot name. */
+/* UNIT_BOUNDARY_DESCRIPTION: where one tool rule of a grant came from, with the rule it is: from the Agent's description, with the description's words as its reason, set by a person, or copied from the tool access of the release before. `chosen` says whether a person chose it, null for a rule written before the platform kept that. `rule` is null for a row the tool access cannot name. */
 export interface GrantToolRuleOriginRow {
   readonly connectionId: string;
   readonly rule: ToolAnswerRule | null;
@@ -75,6 +75,7 @@ export interface GrantToolRuleOriginRow {
   readonly origin: ToolRuleOrigin;
   readonly reason: string | null;
   readonly described: DescribedRule | null;
+  readonly chosen: boolean | null;
   readonly updatedBy: string;
   readonly updatedAt: Date;
 }
@@ -1042,6 +1043,7 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         described: row.describedMode
           ? { mode: row.describedMode, reason: row.describedReason ?? "" }
           : null,
+        chosen: row.chosen,
         updatedBy: row.updatedBy,
         updatedAt: row.updatedAt,
       }));

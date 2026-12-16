@@ -35,6 +35,7 @@ No row warns that it runs without asking: each row's control says what it does.
 A rule a person set shows "Changed by you", or the email of who changed it, and when it last changed, in the viewer's locale.
 An example is "Changed by you · last changed Dec 7, 3:27 PM".
 A group's shows beside its Default, and a rule from the description or copied from the release before shows none.
+Nor do a new grant's group rules, until a person chooses them.
 
 ### The Sentry API
 
