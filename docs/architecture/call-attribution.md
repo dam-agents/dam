@@ -49,6 +49,8 @@ It gets the token on every marked entry, filled in per Session.
 Bob lets its own file outrank a Session's entries, so its chat process hides from the file every entry the runtime wrote, as it hides the platform's own.
 The gateway's check hands the token to the gate.
 The Connection's chain removes it, and the reference, before the call goes upstream, so the server the Connection names never sees either.
+A request of a [Restricted Agent](restricted-agents.md) that waits for its owner with its content shows neither.
+Both are left out of what the owner reads, of what is stored and of the request's digest.
 
 ### Checking the token
 

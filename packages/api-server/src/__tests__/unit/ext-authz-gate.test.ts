@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { SESSION_REF_HEADER, SESSION_TOKEN_HEADER } from "agent-runtime-api";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
 import * as securityLogModule from "../../core/security-log.js";
 import {
@@ -1243,6 +1244,41 @@ describe("ext-authz gate", () => {
       void gate.gateRequest(post("name=Ada", "other"));
       await flushMicrotasks();
       expect(repo.inserts).toBe(3);
+    });
+
+    // TEST_SCENARIO: an agent copies the two headers of a Session's MCP entries onto a request to an outside host. The gateway removes both before the request leaves, so the owner is not shown them, the stored content does not hold them, and the key does not count them: the same request sent with another Session's values joins the one approval.
+    it("never shows or keys the Session's own headers", async () => {
+      const repo = makeFakeRepo();
+      const gate = gateOver(repo);
+      const fromSession = (token: string, ref: string) => {
+        const request = post("name=Ada");
+        return {
+          ...request,
+          headers: {
+            ...request.headers,
+            [SESSION_TOKEN_HEADER]: token,
+            [SESSION_REF_HEADER.toUpperCase()]: ref,
+          },
+        };
+      };
+
+      void gate.gateRequest(fromSession("token-of-session-1", "ref-1"));
+      await flushMicrotasks();
+      void gate.gateRequest(fromSession("token-of-session-2", "ref-2"));
+      await flushMicrotasks();
+      void gate.gateRequest(post("name=Ada"));
+      await flushMicrotasks();
+
+      expect(repo.inserts).toBe(1);
+      const payload = repo.rows[0].payload;
+      expect(
+        payload.kind === "ext_authz" ? payload.content?.headers : null,
+      ).toEqual([
+        ["x-envoy-note", "kept"],
+        ["x-note", "hello"],
+      ]);
+      expect(JSON.stringify(payload)).not.toContain("token-of-session");
+      expect(JSON.stringify(payload)).not.toContain("ref-1");
     });
 
     // TEST_SCENARIO: the client of a waiting request gives up before the owner answers. Its approval is closed at once by the system and marked as delivered, so the owner is offered no answer that nobody would receive.

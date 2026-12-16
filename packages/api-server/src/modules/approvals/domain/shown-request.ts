@@ -1,12 +1,22 @@
 import { createHash } from "node:crypto";
+import { SESSION_REF_HEADER, SESSION_TOKEN_HEADER } from "agent-runtime-api";
 import type { EgressRequestContent } from "api-server-api";
 import type { GatewayBody } from "./check-body.js";
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
-/* UNIT_BOUNDARY_DESCRIPTION: the names the gateway writes itself on the way to the check. The gateway removes these three headers from the request it sends on, so a value the agent wrote under one of them never leaves. Every other header is shown. */
+/* UNIT_BOUNDARY_DESCRIPTION: the names the gateway writes itself on the way to the check. The gateway removes these three headers from the request it sends on, so a value the agent wrote under one of them never leaves. Every other header is shown, but the Session's own two, below. */
 const GATEWAY_HEADER =
   /^(:|x-envoy-auth-partial-body$|x-forwarded-proto$|x-request-id$)/;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the two headers a Session's own MCP entries carry, its reference and its token. The gateway removes both from every request it reads, so neither leaves, and neither is part of what the owner is shown, of the stored content or of the key. */
+const SESSION_HEADERS: ReadonlySet<string> = new Set([
+  SESSION_REF_HEADER,
+  SESSION_TOKEN_HEADER,
+]);
+
+const notShown = (name: string) =>
+  GATEWAY_HEADER.test(name) || SESSION_HEADERS.has(name);
 
 /* UNIT_BOUNDARY_DESCRIPTION: the most of a body the gateway hands to the check. A body of this size may be the start of a longer one, so it is not shown as whole. */
 const BODY_LIMIT_BYTES = 64 << 10;
@@ -44,7 +54,7 @@ export function shownRequestOf(input: {
   const bytes = input.body?.sent ? input.body.bytes : new Uint8Array();
   if (bytes.length >= BODY_LIMIT_BYTES) return { kind: "too-large" };
   const headers = Object.entries(input.headers)
-    .filter(([name]) => !GATEWAY_HEADER.test(name.toLowerCase()))
+    .filter(([name]) => !notShown(name.toLowerCase()))
     .map(([name, value]): [string, string] => [name.toLowerCase(), value])
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const key = createHash("sha256")
