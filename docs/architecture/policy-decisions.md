@@ -56,6 +56,7 @@ A new data version is pushed on a write of either policy's rules, a deleted Agen
 
 - A restrict always beats a grant, and a grant never opens what a person's stricter rule of the tool or the operation keeps.
 - The company rules and the agent policy rules decide only Agents with Sentry on.
+- They decide only the calls the gateway reads: a Connection with no credential is not under them ([call-attribution](call-attribution.md#where-the-token-goes)).
 
 ## Related
 
