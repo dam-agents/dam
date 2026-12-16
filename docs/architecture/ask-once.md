@@ -28,12 +28,14 @@ Saving a tool access writes again only the rules it changes, so the answers of t
 
 The approval of a call held for an ask once rule names the rules its answer is remembered for.
 Its card says the answer will be remembered, in the app and in Slack.
-The answer releases the held call at once, and every identical call that joined the same approval.
+The approvals service first writes the answer and waits for its push to the policy.
+Only then does it release the held call, and every identical call that joined the same approval.
+So the check of a released call is decided from data that holds the answer.
 Approve once lets them all through, since the remembered allow would.
-The approvals service then writes the answer, which reaches the policy like any other change.
+An answer that cannot be written still releases the call, and the rule asks again next time.
 Denying several waiting requests at once is not such an answer.
 It refuses each held call once and stores nothing, as its confirmation says, so the rule asks again on the next call.
-For now anyone who can use the Agent may answer and reset: the owner and its editors, the person asking included.
+Only the owner answers and resets; an Agent's editors do neither.
 
 ### In the policy
 
