@@ -1,4 +1,4 @@
--- Checks migrations 0024, 0025 and 0026 on every combination of a grant's tool access and its
+-- Checks migrations 0025, 0026 and 0027 on every combination of a grant's tool access and its
 -- Connection's tool mode: after the copy, every tool of every grant gets the
 -- rule it got before, so no Agent gains or loses a tool. Run on an empty
 -- database by `mise run //packages/db:test:tool-rules-migration`.
@@ -69,7 +69,7 @@ INSERT INTO access_shapes VALUES
 INSERT INTO connection_grants (connection_id, agent_id, tool_access)
 SELECT c.id, s.agent_id, s.access FROM connections c CROSS JOIN access_shapes s;
 
--- The rule a tool got before 0024, from the old columns, as the api-server read
+-- The rule a tool got before 0025, from the old columns, as the api-server read
 -- them: the grant's access (an unreadable one blocking every tool), else the
 -- access of the Connection's mode, else null for the Template's default.
 CREATE TEMP TABLE probes (tool text PRIMARY KEY, is_read boolean);
@@ -97,7 +97,7 @@ FROM connection_grants g
 JOIN connections c ON c.id = g.connection_id
 CROSS JOIN probes p;
 
-\ir ../drizzle/0024_tool_rules.sql
+\ir ../drizzle/0025_tool_rules.sql
 
 -- The rule a tool gets from the tool rules: the grant's rule for the tool, else
 -- its group's; a grant with no rule takes the Connection's mode rules, and a
@@ -152,27 +152,27 @@ BEGIN
     'an unreadable access is not two blocking group rules';
 END $$;
 
--- 0025 drops the grant's old tool access and the Connection's stored mode,
+-- 0026 drops the grant's old tool access and the Connection's stored mode,
 -- and keeps the tools the Connection last read from its server.
-CREATE TEMP TABLE before_0025 AS SELECT id, tool_access FROM connections;
-CREATE TEMP TABLE rules_before_0025 AS SELECT * FROM tool_rules;
-\ir ../drizzle/0025_drop_old_tool_access.sql
+CREATE TEMP TABLE before_0026 AS SELECT id, tool_access FROM connections;
+CREATE TEMP TABLE rules_before_0026 AS SELECT * FROM tool_rules;
+\ir ../drizzle/0026_drop_old_tool_access.sql
 DO $$ BEGIN
   ASSERT NOT EXISTS (SELECT 1 FROM information_schema.columns
                      WHERE table_name = 'connection_grants' AND column_name = 'tool_access'),
     'connection_grants still has tool_access';
   ASSERT NOT EXISTS (SELECT 1 FROM connections WHERE tool_access ? 'mode'), 'a Connection kept its mode';
   ASSERT NOT EXISTS (
-      SELECT 1 FROM connections c JOIN before_0025 b USING (id)
+      SELECT 1 FROM connections c JOIN before_0026 b USING (id)
       WHERE c.tool_access IS DISTINCT FROM NULLIF(b.tool_access - 'mode', '{}'::jsonb)),
     'a Connection lost more than its mode';
   ASSERT (SELECT tool_access -> 'tools' IS NOT NULL FROM connections WHERE id = 'read-only'),
     'a Connection lost its tool list';
   ASSERT NOT EXISTS (
-      (SELECT * FROM tool_rules EXCEPT SELECT * FROM rules_before_0025)
+      (SELECT * FROM tool_rules EXCEPT SELECT * FROM rules_before_0026)
       UNION ALL
-      (SELECT * FROM rules_before_0025 EXCEPT SELECT * FROM tool_rules)),
-    '0025 changed a tool rule';
+      (SELECT * FROM rules_before_0026 EXCEPT SELECT * FROM tool_rules)),
+    '0026 changed a tool rule';
 END $$;
 
 -- A rule goes with its grant, and with its Connection.
@@ -187,10 +187,10 @@ DO $$ BEGIN
     'a deleted Connection kept its rules';
 END $$;
 
--- 0026 adds remembered answers of ask once rules. An answer goes with its
+-- 0027 adds remembered answers of ask once rules. An answer goes with its
 -- rule: a rule deleted, or a grant revoked, drops it; a rule whose mode changes
 -- in place drops it; any other change keeps it.
-\ir ../drizzle/0026_tool_answers.sql
+\ir ../drizzle/0027_tool_answers.sql
 INSERT INTO connections (id, owner, template_id) VALUES ('asks-once', 'owner-asks-once', 'custom-mcp');
 INSERT INTO connection_grants (connection_id, agent_id) VALUES ('asks-once', 'a-1'), ('asks-once', 'a-2');
 INSERT INTO tool_rules (connection_id, agent_id, tool_group, tool, mode, origin, updated_by) VALUES

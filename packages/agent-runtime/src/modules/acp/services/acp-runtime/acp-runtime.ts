@@ -259,7 +259,7 @@ export interface AcpRuntimeDeps {
   activeTurns: ActiveTurnStore;
   runResults?: RunResultStore;
   sessionMcpServers?: (ref: string) => unknown[];
-  /* UNIT_BOUNDARY_DESCRIPTION: a wait until the MCP entries of the Session with this reference are complete, or null when they are: a Connection's entry carries the Session token, which the runtime asks the api-server for. A harness reads the entries once per Session, so the session/new, session/load or session/resume that carries them waits for it, and every frame sent to the harness after it waits behind it, in order. */
+  /* UNIT_BOUNDARY_DESCRIPTION: a wait until the MCP entries of the Session with this reference are complete, or null when they are: a Connection's entry marked for it carries the Session token, which the runtime asks the api-server for. A harness reads the entries once per Session, so the session/new, session/load or session/resume that carries them waits for it, and every frame sent to the harness after it waits behind it, in order. */
   sessionMcpServersPending?: (ref: string) => Promise<void> | null;
   onReportableTurnEnded?: (report: ReportableTurn) => void;
   onToolActivity?: (activity: ToolActivity) => void;

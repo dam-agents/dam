@@ -107,6 +107,8 @@ export interface ComposeRuntimeChannelOpts {
   plugins: readonly Plugin[];
   envReader: LeaseEnvReader;
   envStale?: () => string | undefined;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the home holds the Sessions' MCP entries. It is asked only when a harness binds the mcp-entry driver, the one that writes them. */
+  mcpEntriesReady?: () => boolean;
   catalog?: ModelCatalog;
   modelRouter?: boolean;
   onContributionsApplied?: ApplyStateDeps["onContributionsApplied"];
@@ -146,6 +148,10 @@ export async function composeRuntimeChannel(
   const stateStore = createStateStore(opts.stateBackend, {
     envReady: opts.envReader.ready,
     ...(opts.envStale && { envStale: opts.envStale }),
+    ...(opts.mcpEntriesReady &&
+      contributionBindings["mcp-entry"] && {
+        mcpEntriesReady: opts.mcpEntriesReady,
+      }),
     bindingsFingerprint: bindingsFingerprint(
       Object.fromEntries(
         Object.entries(contributionBindings).map(([kind, list]) => [

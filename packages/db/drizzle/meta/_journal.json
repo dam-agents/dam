@@ -173,22 +173,29 @@
     {
       "idx": 24,
       "version": "7",
-      "when": 1797172955069,
-      "tag": "0024_tool_rules",
+      "when": 1797338825921,
+      "tag": "0024_api_key_egress_allowances",
       "breakpoints": true
     },
     {
       "idx": 25,
       "version": "7",
-      "when": 1797173230250,
-      "tag": "0025_drop_old_tool_access",
+      "when": 1797338955069,
+      "tag": "0025_tool_rules",
       "breakpoints": true
     },
     {
       "idx": 26,
       "version": "7",
-      "when": 1797180152846,
-      "tag": "0026_tool_answers",
+      "when": 1797339230250,
+      "tag": "0026_drop_old_tool_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797346152846,
+      "tag": "0027_tool_answers",
       "breakpoints": true
     }
   ]

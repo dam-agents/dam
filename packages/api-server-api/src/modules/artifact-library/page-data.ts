@@ -130,6 +130,12 @@ export const artifactStorageMessageSchema = z.object({
   items: z.record(z.string(), z.string()),
 });
 
+export const ARTIFACT_BLOCKED_TYPE = "artifact.blocked";
+
+export const artifactBlockedMessageSchema = z.object({
+  type: z.literal(ARTIFACT_BLOCKED_TYPE),
+});
+
 export function pageStorageKey(page: string): string {
   return `platform-page-storage:${page}`;
 }

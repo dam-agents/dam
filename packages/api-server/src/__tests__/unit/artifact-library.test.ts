@@ -13,7 +13,14 @@ import {
   stagingKey,
   versionKey,
 } from "../../modules/artifact-library/domain/storage-key.js";
-import { artifactScopeOf } from "../../modules/artifact-library/services/artifact-library-service.js";
+import {
+  artifactScopeOf,
+  createArtifactLibraryService,
+} from "../../modules/artifact-library/services/artifact-library-service.js";
+import {
+  renderSealedShell,
+  renderTextKindInner,
+} from "../../modules/artifact-library/viewer/renderer.js";
 import { createShareViewerService } from "../../modules/artifact-library/services/share-viewer-service.js";
 import type {
   ArtifactLibraryRepository,
@@ -352,6 +359,8 @@ function stubArtifacts(
 
 const fakeArtifacts = stubArtifacts();
 
+const notSealed = () => Promise.resolve(false);
+
 function idleAgentApiDeps(): {
   ensureReady: (agentId: string) => Promise<void>;
   agentApi: AgentApiClient;
@@ -457,6 +466,7 @@ describe("library service — getPreviewHtml", () => {
       pageData: pageDataStub(),
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
+      sealed: notSealed,
       surface: "ui",
       repo: fakeRepo([row]),
       owner: row.owner,
@@ -497,6 +507,138 @@ describe("library service — getPreviewHtml", () => {
   });
 });
 
+describe("library service — a sealed owner's preview", () => {
+  const SOURCE =
+    '<script>fetch("https://elsewhere.test")</script><p>Report</p>';
+
+  function serviceWith(
+    row: ArtifactRow,
+    sealed: (ownerSub: string) => Promise<boolean>,
+    opts: { source?: string; snapshotRef?: string } = {},
+  ) {
+    const source = opts.source ?? SOURCE;
+    const pageData = pageDataStub();
+    return createArtifactLibraryService({
+      pageData: opts.snapshotRef
+        ? {
+            ...pageData,
+            snapshot: async (artifact) => ({
+              artifactId: artifact.id,
+              version: artifact.version,
+              storageRef: opts.snapshotRef!,
+              pieces: [],
+              takenAt: new Date(),
+            }),
+          }
+        : pageData,
+      scanPage: scanPageScripts,
+      ...idleAgentApiDeps(),
+      sealed,
+      surface: "ui",
+      repo: fakeRepo([row]),
+      owner: row.owner,
+      shareBaseUrl: "http://share.localhost",
+      artifacts: stubArtifacts({
+        get: (key) =>
+          Promise.resolve({
+            key,
+            content: Buffer.from(source),
+            contentType: row.contentType,
+            sizeBytes: source.length,
+            createdAt: new Date(),
+          }),
+      }),
+    });
+  }
+
+  // TEST_SCENARIO: with the owner's feature off, the preview is the very document the app showed before sealed pages existed.
+  it("returns the page as before when the owner is not sealed", async () => {
+    const row = artifactRow({ interactive: true, agentId: "ag1" });
+    const service = serviceWith(row, notSealed);
+    expect(await service.getPreviewHtml("a1")).toBe(
+      renderTextKindInner("html", SOURCE, {
+        title: row.title,
+        icon: row.icon,
+        fileName: row.fileName,
+        bridge: "owner",
+        sealed: false,
+      }),
+    );
+    expect(await service.getSnapshotCheckHtml("a1")).toBe(
+      renderTextKindInner("html", SOURCE, {
+        title: row.title,
+        icon: row.icon,
+        fileName: row.fileName,
+        bridge: "snapshot-check",
+        sealed: false,
+      }),
+    );
+  });
+
+  // TEST_SCENARIO: the artifact's owner decides, read from the artifact row; the shell wraps the same page the app showed before, for the live page, the snapshot of a page whose agent is gone, and the Share dialog's snapshot check.
+  it("wraps the page in the shell when the owner is sealed", async () => {
+    const sealedFor = vi.fn((ownerSub: string) =>
+      Promise.resolve(ownerSub === "o1"),
+    );
+    const row = artifactRow({ interactive: true, agentId: "ag1" });
+    const service = serviceWith(row, sealedFor);
+    const opts = {
+      title: row.title,
+      icon: row.icon,
+      fileName: row.fileName,
+      sealed: true,
+    };
+    expect(await service.getPreviewHtml("a1")).toBe(
+      renderSealedShell(
+        renderTextKindInner("html", SOURCE, { ...opts, bridge: "owner" }),
+      ),
+    );
+    expect(await service.getSnapshotCheckHtml("a1")).toBe(
+      renderSealedShell(
+        renderTextKindInner("html", SOURCE, {
+          ...opts,
+          bridge: "snapshot-check",
+        }),
+      ),
+    );
+    expect(sealedFor.mock.calls).toEqual([["o1"], ["o1"]]);
+
+    const orphan = artifactRow({ interactive: true, agentId: null });
+    expect(
+      await serviceWith(orphan, sealedFor, {
+        snapshotRef: "snap",
+      }).getPreviewHtml("a1"),
+    ).toBe(
+      renderSealedShell(
+        renderTextKindInner("html", SOURCE, { ...opts, bridge: "snapshot" }),
+      ),
+    );
+  });
+
+  it("seals every text kind", async () => {
+    for (const kind of ["jsx", "markdown", "code"] as const) {
+      const preview = await serviceWith(artifactRow({ kind }), () =>
+        Promise.resolve(true),
+      ).getPreviewHtml("a1");
+      expect(preview).toMatch(
+        /^<!doctype html>\n<meta http-equiv="Content-Security-Policy"/,
+      );
+    }
+  });
+
+  // TEST_SCENARIO: the shell and the escaping make the document larger than the stored page, but the size limit is on the stored page, so a page just under the limit still previews.
+  it("previews a page just under the size limit", async () => {
+    const limit = 10 * 1024 * 1024;
+    const source = `<p>${'"&'.repeat((limit - 8) / 2)}</p>`;
+    const preview = await serviceWith(
+      artifactRow({ sizeBytes: limit }),
+      () => Promise.resolve(true),
+      { source },
+    ).getPreviewHtml("a1");
+    expect(preview?.length).toBeGreaterThan(limit);
+  });
+});
+
 describe("library service — the kind cannot move", () => {
   async function serviceOver(rows: ArtifactRow[], keys: string[] = []) {
     const { createArtifactLibraryService } =
@@ -505,6 +647,7 @@ describe("library service — the kind cannot move", () => {
       pageData: pageDataStub(),
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
+      sealed: notSealed,
       surface: "ui",
       repo: {
         ...fakeRepo(rows),
@@ -573,6 +716,7 @@ describe("library service — createUploadUrl", () => {
       pageData: pageDataStub(),
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
+      sealed: notSealed,
       surface: "other",
       repo: fakeRepo([]),
       owner: "o1",
@@ -610,6 +754,7 @@ describe("library service — createAgentDownloadUrl", () => {
       pageData: pageDataStub(),
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
+      sealed: notSealed,
       surface: "ui",
       repo: {
         ...fakeRepo(rows),
@@ -690,6 +835,7 @@ describe("library service — owner scoping", () => {
       pageData: pageDataStub(),
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
+      sealed: notSealed,
       surface: "ui",
       repo: fakeRepo(rows),
       owner: "intruder",
@@ -767,6 +913,7 @@ describe("library service — an agent sees only what it published (#6181)", () 
       pageData: pageDataStub(),
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
+      sealed: notSealed,
       surface: scope ? "mcp" : "ui",
       repo: fakeRepo(rows, folders),
       owner: "o1",
@@ -900,6 +1047,7 @@ describe("library service — a request reaches only the artifacts of the Agents
       pageData: pageDataStub(),
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
+      sealed: notSealed,
       surface: "ui",
       repo: fakeRepo([
         artifactRow({ id: "mine", agentId: "agent-a" }),
@@ -1032,6 +1180,7 @@ describe("restricted sharing permissions", () => {
       pageData: pageDataStub(),
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
+      sealed: notSealed,
       surface,
       repo,
       owner: "o1",
@@ -1242,6 +1391,7 @@ describe("library service — interactive is settled at create", () => {
       pageData: pageDataStub(),
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
+      sealed: notSealed,
       surface: "ui",
       repo: {
         ...fakeRepo(rows),
@@ -1334,6 +1484,7 @@ describe("library service — only the owner makes an interactive artifact publi
       pageData: pageDataStub(),
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
+      sealed: notSealed,
       surface,
       repo,
       owner: "o1",
@@ -1358,6 +1509,7 @@ describe("library service — only the owner makes an interactive artifact publi
         pageData: { ...pageDataStub(), snapshotNow },
         scanPage: scanPageScripts,
         ...idleAgentApiDeps(),
+        sealed: notSealed,
         surface: "ui",
         repo: fakeRepo(rows),
         owner: "o1",
@@ -1477,6 +1629,7 @@ describe("library service — a version records only a Session its own Agent hol
       pageData: pageDataStub(),
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
+      sealed: notSealed,
       surface: "cli",
       repo: {
         ...fakeRepo(rows),

@@ -30,7 +30,7 @@ Folder names in the code are internal: `sandboxes` is an agent's settings modal,
 - **The left nav tree** — an Internal Feature, off by default: the sidebar shows each agent as a group of its own sessions in place of the Agents and Sessions lists.
 - **A restricted agent**: an Internal Feature, off by default.
   The + of the Agents section and a starter kit's page offer one, a confirmation says what it does, and the agent then carries a *Restricted* badge beside its name in the chat and in its settings, and a lock in the left nav.
-  It is a mock that enforces nothing yet.
+  Its network is enforced: it reaches hosts inside the organization, and a request to any other host waits as an approval that shows the whole request, with allow once and deny only.
 
 ## Design rules the code does not state
 

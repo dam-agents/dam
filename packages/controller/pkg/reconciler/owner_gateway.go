@@ -346,6 +346,10 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 		if agent.DeletionTimestamp != nil {
 			continue
 		}
+		// UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent never joins its owner's gateway. Its gateway decrypts every host with certificates the agent's own requests make it fetch, and that state must stay beside one agent: on a shared gateway one agent's names would cost every agent of the owner.
+		if agentRestricted(agent) {
+			continue
+		}
 		vmAgents = append(vmAgents, agent)
 		vmNames = append(vmNames, agent.Name)
 	}
@@ -412,7 +416,7 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 		for _, name := range names {
 			m := members[name]
 			chains := chainsFromSecrets(m.secrets, m.agent.Spec.L7Hosts)
-			gatewayChoicesOf(&m.agent.Spec).applyTo(chains)
+			gatewayChoicesOf(m.agent).applyTo(chains)
 			agents = append(agents, ownerGatewayAgent{Name: name, ProxyPort: ownerGatewayProxyPort(m.slot), Chains: chains})
 			blocks = append(blocks, ownerResolverBlock{Port: ownerGatewayResolverPort(m.slot), ClusterIP: m.clusterIP, ClusterService: r.config.APIServerHost()})
 			granted = append(granted, m.secrets)

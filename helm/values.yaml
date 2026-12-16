@@ -1725,6 +1725,24 @@ apiServer:
   networkPolicy:
     enabled: true
 
+  # Hosts inside the organization. A Restricted Agent reaches these without
+  # asking, and no other host unless a Connection of its own gives it. An entry
+  # is a host name or a `*.parent` wildcard; a bare `*` is refused, since it
+  # would make every host inside. Unlike trustedHosts the list is not copied
+  # to an agent: the api-server reads it at start, so a change reaches every
+  # Restricted Agent with the next rollout. Empty by default: a Restricted
+  # Agent then reaches only its Connections.
+  insideHosts: []
+
+  # The CA certificate the api-server signs a Restricted Agent's gateway
+  # certificates with, issued by the gateway CA (controller.envoyMitm).
+  # cert-manager renews it with a new key; the api-server reads the renewed
+  # files without a restart. A gateway leaf lives two days, so renewBefore
+  # must stay above that.
+  gatewayIntermediate:
+    duration: 2160h # 90d
+    renewBefore: 720h # 30d
+
   # -- Hosts seeded into the `trusted` egress preset.
   # Each entry becomes an active `(agent, host, *, *, allow, source=preset:trusted)`
   # row when an agent is created with `egressPreset: trusted`. Values are
@@ -2025,6 +2043,11 @@ apiServer:
   # and refuses a call it cannot decide. The policy is helm/policy/tool_access.rego,
   # shipped by the chart. The image is the same OPA release as the `opa` tool
   # in .mise/config.toml, which runs the policy's tests.
+  # Its memory grows with the pushed data (every granted MCP Connection with
+  # its read tools, every grant, every tool rule): the limit must be about 16
+  # times that data's size as JSON. 512Mi held 32 MiB, which was 12,000
+  # Connections and 12,000 Agents with five grants each. GOMEMLIMIT is set to
+  # nine tenths of the limit.
   opa:
     image: mirror.gcr.io/openpolicyagent/opa:1.20.2-static@sha256:bb245e9e36be0d0ed486c240b606c56be7aba96014a4a87895fed4ba7a6dfa8d
     port: 8181
@@ -2033,7 +2056,7 @@ apiServer:
         cpu: 10m
         memory: 32Mi
       limits:
-        memory: 128Mi
+        memory: 512Mi
 
 # -- Where Agents and user budgets are authoritative.
 #

@@ -11,6 +11,9 @@ description: >
   Use whenever you hand a
   work product to a person as an artifact, or a page must act or keep state
   with the agent.
+  Also use when the owner asks you to fix an artifact of any kind whose
+  content was blocked because it loads from another site, one artifact or
+  all of yours.
 ---
 
 ## Publishing an artifact
@@ -27,7 +30,7 @@ dam artifact list --search report --json
 dam artifact delete <id>
 ```
 
-- **One self-contained file.** Nothing only your sandbox has, such as companion files, installed packages or running services, exists for a viewer: inline every resource, or link it by an absolute public address.
+- **One self-contained file.** Nothing only your sandbox has, such as companion files, installed packages or running services, exists for a viewer: inline every resource, as [Pages load nothing from outside](#pages-load-nothing-from-outside) says.
 - **Always give an icon**, as you give a title, without being asked: exactly one emoji that tells this artifact apart from the others you published, even ones on the same subject.
   It marks the artifact in the library and is the favicon of its browser tab.
   When you update an artifact whose `icon` is null, pass one; otherwise leave `--icon` out and keep the one it has.
@@ -57,6 +60,46 @@ Make it public only when the user asks for a link anyone can open, with `dam art
 The people on a restricted artifact's list are the user's to name: the user adds them in the app's Share dialog, or with `dam artifact share` while signed in as themselves.
 The key `dam` acts with in your sandbox changes no viewer list and leaves a restricted artifact alone, so tell the user where to share it, and never ask for their sign-in.
 `dam artifact share <id>` with no flags shows the level, the link and the viewers, so you can tell the user who has access.
+
+## Pages load nothing from outside
+
+An artifact runs in the browser of whoever opens it.
+When its owner has sealed their artifacts, the platform blocks everything the artifact loads from other sites.
+This holds for every kind: HTML, React, Markdown, code and images.
+What is blocked shows as an empty space, and the page tells whoever opened it that some content was blocked.
+You cannot tell whether an owner has sealed their artifacts, so write every artifact, for every owner, so that it needs nothing from other sites:
+
+- **The page carries everything it shows.**
+  An image goes into the page as a `data:` address, for example `<img src="data:image/png;base64,…">` from `base64 -w0 photo.png`, also in Markdown.
+  On an interactive page an image can instead be a page data piece that the page reads with `platform.data.url(...)`.
+  An image from another site's address is blocked on a sealed page.
+- **Scripts, styles and fonts come only from three hosts**: `https://cdnjs.cloudflare.com`, `https://esm.sh` and `https://cdn.tailwindcss.com`.
+  A library or a font from any other host is blocked on a sealed page, Google Fonts too: take the font from `cdnjs.cloudflare.com`, put it into the page as a `data:` address, or use the system fonts.
+- **No frames from other sites.**
+  Where a video, a map or another embed would go, write a plain link to it.
+  A link opens in a new tab when a person clicks it.
+- **No requests to other sites from the page.**
+  On a sealed page, `fetch`, `XMLHttpRequest`, WebSockets and form submits to another address are blocked, and so is code that sends the page to another address.
+  Get the data yourself before you publish and put it into the page or into page data, or serve it live through `platform.request`.
+- **A text artifact is shown only up to 10 MB.**
+  A page with many images is an interactive page that keeps them in page data, not one file with every image inside it.
+
+## Fixing an artifact whose content was blocked
+
+The owner asks you in a chat, for one artifact or for all of yours.
+Fix each artifact this way:
+
+1. Find it with `dam artifact list --json`, or take the id from the owner's `platform://artifacts/<id>` reference.
+2. Download its source with `dam artifact download <id> -o <file>`.
+3. Find every address in it outside the three allowed hosts: in `src`, `href` of a stylesheet or font, `url(...)` in styles, `@import`, `import` in scripts, `<iframe>`, `fetch` and form `action`.
+   A link that a person clicks, `<a href>`, is fine and stays.
+4. Replace each one as [Pages load nothing from outside](#pages-load-nothing-from-outside) says: download an image and put it into the page or into page data, move a library to an allowed host, turn a frame into a link, and put outside data into the page.
+5. Publish a new version with `dam artifact update <id> <file> --json`.
+   The share link stays the same, and the old versions stay as they were.
+
+For "all my artifacts", go through each one from `dam artifact list` and skip the ones that need nothing; tell the owner which ones you changed.
+When a network rule stops the download of an image, the owner decides the request as usual.
+If they refuse it, leave a plain link to the image in its place.
 
 ## Interactive pages
 

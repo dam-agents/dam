@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
 import { ApprovalActionsMenu } from "../../approvals/components/approval-actions-menu.js";
 import { ApprovalDetailText } from "../../approvals/components/approval-detail-text.js";
+import { EgressRequestContent } from "../../approvals/components/egress-request-content.js";
 import { SlackPostPreview } from "../../approvals/components/slack-post-preview.js";
 import { useApprovalActions } from "../../approvals/hooks/use-approval-actions.js";
 import { useAppConnections } from "../../connections/api/queries.js";
@@ -133,6 +134,7 @@ function FeedRequestCard({
         </p>
       )}
 
+      <EgressRequestContent approval={approval} className="mt-2" />
       {expiredNote && (
         <p className="mt-2 text-sm text-muted-foreground">{expiredNote}</p>
       )}

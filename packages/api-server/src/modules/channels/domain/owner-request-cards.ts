@@ -168,6 +168,10 @@ export interface OwnerRequestView {
     path: string;
     query: string | null;
   } | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: set on a request its owner answers by reading all it carries, which a Restricted Agent's request to a host outside its organization is. A card shows a request's address and not its content, so such a request is placed on no card and waits in the web UI. */
+  readOnWeb?: true;
+  /* UNIT_BOUNDARY_DESCRIPTION: set when the request's owner does not hold the permission that opens the Agent's network, as on a Restricted Agent. A card then offers no button that would remember an allowance. */
+  noRememberedAllow?: true;
   search: {
     query: string | null;
     followUps: number;
@@ -321,7 +325,7 @@ export function fallbackRow(row: CardRow, appUrl: string): SlackBlock[] {
   ];
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the outcome line of a settled request, in the owner's words: what the answer was and who gave it, "by you" for the owner's click on a card and "in the app by <name>" for any other answer; that the owner dismissed its host; that the request expired; or that the card could not reach the owner.
+// UNIT_BOUNDARY_DESCRIPTION: the outcome line of a settled request, in the owner's words: what the answer was and who gave it, "by you" for the owner's click on a card and "in the app by <name>" for any other answer; that the owner dismissed its host; that the request expired; or that the card could not reach the owner. An allow of a call held for Ask once rules is remembered, so its line says "Allowed … , and remembered" instead of "Allowed once".
 export function outcomeLine(
   row: Pick<CardRow, "view"> & Partial<Omit<CardRow, "view">>,
 ): string {
@@ -339,17 +343,22 @@ export function outcomeLine(
         : "Expired: the request was refused";
   if (view.decidedBy === "system:owner-unreachable")
     return "Refused: the card could not reach you";
+  if (view.decidedBy === "system:client-gone")
+    return "Closed: the agent stopped waiting";
+  const remembered =
+    view.verdict === "allow_once" && view.call?.remembered === true;
   const answer = {
-    allow_once: "Allowed once",
+    allow_once: remembered ? "Allowed" : "Allowed once",
     allow: "Always allowed",
     deny_once: "Denied",
     deny: "Always denied",
   }[view.verdict ?? "deny_once"];
-  if (row.answeredHere) return `${answer} by you`;
+  const kept = remembered ? ", and remembered" : "";
+  if (row.answeredHere) return `${answer} by you${kept}`;
   if (view.decidedBy?.startsWith("system:")) return `${answer} automatically`;
   const who =
     view.decidedBy === view.ownerSub ? "you" : (row.deciderName ?? "an editor");
-  return `${answer} in the app by ${who}`;
+  return `${answer} in the app by ${who}${kept}`;
 }
 
 export function rowWaits(view: OwnerRequestView): boolean {
@@ -503,8 +512,9 @@ function networkRuleButtons(input: {
     : network.path === "*" && paths.size === 1
       ? host
       : `these ${String(paths.size)} paths on ${host}`;
+  const remembers = !input.views.some((view) => view.noRememberedAllow);
   return [
-    ...(onePath
+    ...(onePath && remembers
       ? [
           button({
             label: "Always allow this path",
@@ -522,20 +532,24 @@ function networkRuleButtons(input: {
           }),
         ]
       : []),
-    button({
-      label: "Allow whole host",
-      actionId: OWNER_REQUEST_APPROVE_HOST_ACTION,
-      requests: ids,
-      ...(first.restart.host
-        ? {
-            confirm: confirmOf({
-              title: "Restart network access?",
-              text: `Every later request to ${host} goes through. ${RESTART_NOTE}`,
-              confirm: "Allow and restart",
-            }),
-          }
-        : {}),
-    }),
+    ...(remembers
+      ? [
+          button({
+            label: "Allow whole host",
+            actionId: OWNER_REQUEST_APPROVE_HOST_ACTION,
+            requests: ids,
+            ...(first.restart.host
+              ? {
+                  confirm: confirmOf({
+                    title: "Restart network access?",
+                    text: `Every later request to ${host} goes through. ${RESTART_NOTE}`,
+                    confirm: "Allow and restart",
+                  }),
+                }
+              : {}),
+          }),
+        ]
+      : []),
     button({
       label: "Always deny…",
       actionId: OWNER_REQUEST_DENY_FOREVER_ACTION,
@@ -563,11 +577,15 @@ function searchRuleButtons(input: {
   const ids = ruled.map((view) => view.id);
   const agent = input.views[0]?.agentName ?? "the agent";
   return [
-    button({
-      label: "Always allow web search",
-      actionId: OWNER_REQUEST_APPROVE_PATH_ACTION,
-      requests: ids,
-    }),
+    ...(ruled.some((view) => view.noRememberedAllow)
+      ? []
+      : [
+          button({
+            label: "Always allow web search",
+            actionId: OWNER_REQUEST_APPROVE_PATH_ACTION,
+            requests: ids,
+          }),
+        ]),
     button({
       label: "Always deny web search…",
       actionId: OWNER_REQUEST_DENY_FOREVER_ACTION,
@@ -735,7 +753,7 @@ function pathLine(view: OwnerRequestView): Clipped {
   return { text: line.text, cut: line.cut || (query?.cut ?? false) };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the row of every network request to one host from one source, or every web search from one source, on a background card: "Blocked on <host>", its paths with their query strings while they wait, the waiting ones first (up to five, then how many more), how many times the agent was blocked there today, the sub-agent or Environment, and the expiry of the newest waiting request. While a request waits it offers Allow once and Deny for the waiting requests whose paths the row lists, so a click answers only what the owner saw; a waiting request past the five paths keeps waiting and moves up when the row is drawn again. It always offers the rule buttons and "Dismiss" until every request settled. A row whose requests the gate refused at once says so and where, and offers no Allow once. When a cut hides part of a listed path or query, the row says so once.
+// UNIT_BOUNDARY_DESCRIPTION: the row of every network request to one host from one source, or every web search from one source, on a background card: "Blocked on <host>", its paths with their query strings while they wait, the waiting ones first (up to five, then how many more), how many times the agent was blocked there today, the sub-agent or Environment, and the expiry of the newest waiting request. While a request waits it offers Allow once and Deny for the waiting requests whose paths the row lists, so a click answers only what the owner saw; a waiting request past the five paths keeps waiting and moves up when the row is drawn again. It always offers the rule buttons and "Dismiss" until every request settled. Once every request settled the title no longer says "blocked": it reads "Request to <host>" or "Web search", above the outcome. A row whose requests the gate refused at once says so and where, and offers no Allow once. When a cut hides part of a listed path or query, the row says so once.
 export function hostRow(
   rows: readonly CardRow[],
   appUrl: string,
@@ -755,8 +773,14 @@ export function hostRow(
   );
   if (open.length === 0) {
     const last = rows.at(-1)!;
+    const settled = clipped(
+      search
+        ? "Web search"
+        : `Request to ${visible(first.network ? hostLabel(first.network) : (first.host ?? "a host"))}`,
+      SUMMARY_MAX,
+    );
     return [
-      { type: "section", text: plainText(title.text) },
+      { type: "section", text: plainText(settled.text) },
       ...contextOf([outcomeLine(last)]),
     ];
   }
@@ -983,9 +1007,13 @@ export function promptRow(
     {
       type: "actions",
       elements: [
-        ...prompt.options.map((option) =>
-          button({ ...PROMPT_BUTTONS[option], requests: [view.id] }),
-        ),
+        ...prompt.options
+          .filter(
+            (option) => option !== "allow_always" || !view.noRememberedAllow,
+          )
+          .map((option) =>
+            button({ ...PROMPT_BUTTONS[option], requests: [view.id] }),
+          ),
         openInAppButton(appUrl),
       ],
     },
@@ -1211,7 +1239,7 @@ function requestCount(n: number): string {
 
 // UNIT_BOUNDARY_DESCRIPTION: the note a click on a card leaves in it, as one plain-text line that stays until the card is drawn again: Slack may hide a private note in the owner's DM with the app.
 function noteBlock(note: string): SlackBlock {
-  return { type: "context", elements: [plainText(cut(note, 3000))] };
+  return { type: "section", text: plainText(`⚠️ ${cut(note, 2900)}`) };
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a card in the owner's DM, as text and blocks: the turn card holds the requests of the agent's addressed Slack turns, one row per request, names its threads by the people who started them, and says that the agent waits in Slack, with the count of rows a person in a thread still waits for, while there is one, else that it asked in Slack; the background card holds the agent's other requests, with one row per host and source for network requests and one per source for web searches. Rows that still wait come first, then rule rows, then settled rows, at most ten, then a count with "Open in app". The note of the click that drew the card goes under the header, or last on a call card. Agent-written text never appears as Slack markup, and a call card's notification text names only the agent and the Connection.
@@ -1396,6 +1424,16 @@ export function threadLine(input: {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the reply the app posts in a thread after a request that nobody waited for any more was allowed, because Slack sends no notice for an edit. It mentions the people who asked, says who allowed the step (the owner by name, else nobody), and tells them to mention the agent in the thread to try again: before the end of the approve once, after which the step needs a new approval, or with no time for a rule. It shows nothing of the request and does not promise that a new try passes, because a request that differs waits again.
+// UNIT_BOUNDARY_DESCRIPTION: the time before which a new try passes on a late allow, for its reply: the end of the approve once, counted from the answer. None for an answer that holds without a time: a rule, and the allow of a call held for Ask once rules, which is remembered.
+export function lateAllowAskBy(
+  view: Pick<OwnerRequestView, "verdict" | "resolvedAt" | "call">,
+  holdWindowMs: number,
+): string | null {
+  if (view.verdict !== "allow_once" || view.call?.remembered) return null;
+  const decided = view.resolvedAt ? Date.parse(view.resolvedAt) : Date.now();
+  return new Date(decided + holdWindowMs).toISOString();
+}
+
 export function lateAllowReply(input: {
   agentName: string;
   ownerName: string | null;

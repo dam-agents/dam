@@ -198,7 +198,7 @@ function agentTools(
       ...(members.length > 0
         ? members.flatMap((t) => [
             row(t.name, ruleOfTool(access, t), isException(access, t)),
-            ...operationNamesOf(toolAccess.operations, t.name).map(
+            ...operationNamesOf(toolAccess.operations ?? {}, t.name).map(
               (operation) => {
                 const own = access.operations?.[t.name]?.[operation];
                 return row(

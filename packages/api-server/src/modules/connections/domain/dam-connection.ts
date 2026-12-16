@@ -81,6 +81,7 @@ export const DAM_KEY_PERMISSIONS: readonly Permission[] = [
   "credentialInjection:manage",
   "credentials:manage",
   "credentials:read",
+  "egressAllowances:manage",
   "egressRules:manage",
   "egressRules:read",
   "envVars:manage",

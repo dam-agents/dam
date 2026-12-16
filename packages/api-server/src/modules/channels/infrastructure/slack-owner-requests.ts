@@ -11,6 +11,7 @@ import {
   heldAtGateway,
   hostRowKey,
   keyButtons,
+  lateAllowAskBy,
   lateAllowReply,
   lineOutcomeOf,
   ownerCard,
@@ -83,7 +84,8 @@ export const OWNER_REQUESTS_OFF: OwnerRequestsOptIn = {
 
 export type DecidedAnswer = Exclude<OwnerAnswer, "dismiss">;
 
-export type DecideResult = "applied" | "not-actionable" | "conflict";
+export type DecideResult =
+  "applied" | "not-actionable" | "conflict" | "forbidden";
 
 export interface AddressedTurnThread {
   turnKey: string;
@@ -915,7 +917,6 @@ export function createSlackOwnerRequests(deps: {
       if (!(await deps.ownerSentBy(asker, card.ownerSub).catch(() => false)))
         askers.push(asker);
     if (askers.length === 0) return;
-    const decided = view.resolvedAt ? Date.parse(view.resolvedAt) : Date.now();
     const reply = lateAllowReply({
       agentName: await deps.agentName(card.agentId),
       ownerName:
@@ -924,10 +925,7 @@ export function createSlackOwnerRequests(deps: {
           : null,
       askers,
       botUserId: await gw.getBotUserId(thread.teamId).catch(() => null),
-      askBy:
-        view.verdict === "allow_once"
-          ? new Date(decided + deps.holdWindowMs).toISOString()
-          : null,
+      askBy: lateAllowAskBy(view, deps.holdWindowMs),
     });
     await gw
       .postMessage({
@@ -1219,6 +1217,7 @@ export function createSlackOwnerRequests(deps: {
       const view = await deps.ports.view(approvalId);
       if (!view || view.status !== "pending" || !view.route)
         return { placed: 0 };
+      if (view.readOnWeb) return { placed: 0 };
       const route: OwnerCardKind =
         view.route === "background" && view.kind === "mcp_tool_call"
           ? "call"
@@ -1395,6 +1394,10 @@ export function createSlackOwnerRequests(deps: {
       if (results.includes("conflict"))
         await note(
           "A rule for this host already says the opposite. Change it in the agent's network settings in the app.",
+        );
+      else if (results.includes("forbidden"))
+        await note(
+          "An answer for this agent can't be saved. Allow or deny this one request.",
         );
       else if (results.includes("failed"))
         await note("That didn't work. Try again.");

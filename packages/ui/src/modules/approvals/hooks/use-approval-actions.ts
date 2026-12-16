@@ -10,6 +10,8 @@ import type { ApprovalView } from "api-server-api";
 import { match } from "ts-pattern";
 
 import { useStore } from "../../../store.js";
+import { useAgent } from "../../agents/api/queries.js";
+import { holds } from "../../agents/lib/agent-permissions.js";
 import { continueLabel } from "../../spend/lib/copy.js";
 import { localResetTime } from "../../spend/lib/format.js";
 import {
@@ -24,6 +26,18 @@ import { useEgressApprovalRestart } from "../lib/egress-approval-restart.js";
 
 export type ApprovalActionId =
   "allow-once" | "allow-permanent" | "allow-host" | "dismiss" | "deny-forever";
+
+/* UNIT_BOUNDARY_DESCRIPTION: the answers that let an Agent reach something again without asking. The server refuses them to a viewer who lacks the permission that opens the Agent's network, which nobody holds on a Restricted Agent, so they are not offered there. */
+const REMEMBERED_ALLOW: ReadonlySet<ApprovalActionId> = new Set([
+  "allow-permanent",
+  "allow-host",
+]);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the answers to a request that waits with its content: they cover that one request, since its owner read only that one. */
+const ONE_REQUEST_ANSWERS: ReadonlySet<ApprovalActionId> = new Set([
+  "allow-once",
+  "dismiss",
+]);
 
 export interface ApprovalAction {
   id: ApprovalActionId;
@@ -56,6 +70,11 @@ export function useApprovalActions(
   const dismiss = useDismissApproval();
   const openAgentSettings = useStore((s) => s.openAgentSettings);
   const restart = useEgressApprovalRestart(row);
+  const agent = useAgent(row.agentId);
+  const opens =
+    agent === null || holds(agent.access, "egressAllowances:manage");
+  const oneRequest =
+    row.payload.kind === "ext_authz" && row.payload.contentKey !== undefined;
 
   const inflight =
     approveOnce.isPending ||
@@ -341,7 +360,9 @@ export function useApprovalActions(
     .with("slack_post", () => slackPostActions)
     .with("ext_authz", "acp_native", () => egressActions)
     .exhaustive()
-    .filter((action) => offeredByAgent(row, action.id));
+    .filter((action) => offeredByAgent(row, action.id))
+    .filter((action) => opens || !REMEMBERED_ALLOW.has(action.id))
+    .filter((action) => !oneRequest || ONE_REQUEST_ANSWERS.has(action.id));
   const preferred: ApprovalActionId =
     row.type === "egress_proposal" ? "allow-permanent" : "allow-once";
 
@@ -354,17 +375,19 @@ export function useApprovalActions(
     inflight,
     hostLabel,
     expiredNote:
-      row.status === "expired" && row.type === "ext_authz"
-        ? "The original request already failed. Always allow writes a rule that future retries match."
-        : row.status === "expired" && flaggedSearch
-          ? "The search already failed. The agent's next search with this query asks again."
-          : row.status === "expired" && row.type === "web_search"
-            ? "The search already failed. Always allow lets the agent's later searches through."
-            : row.status === "expired" && row.type === "mcp_tool_call"
-              ? "The hold ended and the call was refused. The agent's next call asks again."
-              : row.status === "expired" && row.type === "slack_post"
-                ? "Nobody answered in time, so the message was not posted."
-                : null,
+      row.status === "expired" && oneRequest
+        ? "The request already failed. The agent's next attempt asks again."
+        : row.status === "expired" && row.type === "ext_authz"
+          ? "The original request already failed. Always allow writes a rule that future retries match."
+          : row.status === "expired" && flaggedSearch
+            ? "The search already failed. The agent's next search with this query asks again."
+            : row.status === "expired" && row.type === "web_search"
+              ? "The search already failed. Always allow lets the agent's later searches through."
+              : row.status === "expired" && row.type === "mcp_tool_call"
+                ? "The hold ended and the call was refused. The agent's next call asks again."
+                : row.status === "expired" && row.type === "slack_post"
+                  ? "Nobody answered in time, so the message was not posted."
+                  : null,
     openSettings: () => openAgentSettings(row.agentId, "network"),
   };
 }

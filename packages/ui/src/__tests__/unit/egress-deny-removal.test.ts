@@ -25,6 +25,7 @@ vi.mock("../../modules/egress-rules/api/queries.js", () => ({
   fetchEgressRulesForAgent: async () => state.rules,
   useCurrentPreset: () => ({ data: "none" }),
   usePlatformRule: () => ({ data: { state: "unavailable" } }),
+  useInsideHosts: () => ({ data: [] }),
 }));
 vi.mock("../../modules/egress-rules/api/mutations.js", () => ({
   useApplyEgressPreset: () => ({ mutate: vi.fn(), isPending: false }),
@@ -40,6 +41,7 @@ vi.mock("../../modules/connections/api/queries.js", () => ({
 }));
 vi.mock("../../modules/agents/api/queries.js", () => ({
   useAgents: () => ({ data: { list: state.agents, shared: [] } }),
+  useAgent: () => null,
 }));
 vi.mock("../../brand.js", () => ({ getBrand: () => ({ name: "DAM" }) }));
 vi.mock("../../auth.js", () => ({

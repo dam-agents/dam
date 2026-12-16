@@ -662,6 +662,7 @@ const runtimeChannel = await composeRuntimeChannel({
     ),
   envReader: envStore,
   envStale: () => staleEnvReason(envStore.state()),
+  mcpEntriesReady: () => platformMcpEntry.written(),
   catalog: modelCatalog,
   modelRouter: true,
   plugins: [

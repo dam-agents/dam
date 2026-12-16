@@ -599,6 +599,7 @@ While one is there, a name it shares with its sign-in means that connection: nam
 Each agent that holds an MCP connection has its own tool access to it, which the platform enforces for every harness, and a change for one agent never reaches another.
 Each tool has a rule: `allow` lets the call through, `ask` holds it until someone approves it, and `block` refuses it.
 `--read` sets the rule of the tools that read, `--write` the rule of every other tool, also one the server's list does not name, `--tool <name>=<rule>` gives one tool its own rule, and `--reset-tool <name>` drops that rule again; a flag you leave out keeps that part.
+A tool that does several things through its arguments has operations, which `dam connection tools <connection> --agent <agent>` prints under it: `--operation <tool>.<operation>=<rule>` gives one of them its own rule, such as `issue_write.close=block`, and `--reset-operation <tool>.<operation>` drops it again.
 
 ```sh
 dam connection scope slack-account --agent standup
@@ -617,7 +618,7 @@ A mode you set applies to the agents that hold the connection now, and drops the
 An agent granted the connection later gets the mode while tool access per agent is off, and the stricter start above while it is on.
 `dam connection connect <template-or-url> --mode <mode>` sets the mode at connect, `dam connection scope <connection> --mode <mode>` changes it, and `dam connection scope <connection>` shows it.
 `dam connection tools <connection>` lists the server's tools, grouped into read and write tools, and `--refresh` reads the list again.
-Pass `--mode allow-all`, `--write allow`, or `--tool <name>=allow` for a tool that writes, only when the user asks for it, and tell them that anyone who can talk to the agent can then post and change things as them.
+Pass `--mode allow-all`, `--write allow`, `--tool <name>=allow` for a tool that writes, or `--operation <tool>.<operation>=allow`, only when the user asks for it, and tell them that anyone who can talk to the agent can then post and change things as them.
 `needs-approval` is an experimental feature; the server refuses it while the feature is off for the user.
 
 `dam connection scope <sign-in or installation> --agent <agent>` with no flags changes nothing: it shows what that agent reaches, and `dam connection scope <sign-in or installation>` shows, under `available`, the accounts, repositories and permissions you can choose from.

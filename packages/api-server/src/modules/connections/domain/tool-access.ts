@@ -3,6 +3,7 @@ import {
   UNKNOWN_OPERATION,
   type Connection,
   type ConnectionTemplateToolAccess,
+  type Contribution,
   type ConnectionTool,
   type GrantToolAccess,
   type ToolMode,
@@ -128,6 +129,39 @@ export function mcpServerOf(
     };
   }
   return null;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a Connection's contributions as an Agent's runtime gets them, where only an MCP entry whose requests the gateway reads is marked to carry the Session token: one with an https address on a host the Connection injects its credential into, once the Connection has its credential. Only such a host has a chain at the gateway, which hands the token to the check and removes it before the request goes upstream. Any other entry's requests pass the gateway unread, as a TLS tunnel or as plain http, so it gets no mark, whatever the stored entry says: no token leaves with its calls, and they act for nobody. A Connection with no auth has no chain, and neither has an OAuth Connection nobody has signed in to yet. */
+export function withSessionTokenEntries(
+  connection: Pick<Connection, "auth" | "contributions">,
+): Contribution[] {
+  const { auth, contributions } = connection;
+  const signedIn =
+    auth.kind !== "oauth" ||
+    auth.connectedAt !== undefined ||
+    auth.expiresAt !== undefined;
+  const chainHosts = new Set<string>();
+  if (auth.kind !== "none" && signedIn) {
+    for (const c of contributions) {
+      if (c.kind !== "egress-inject") continue;
+      const [name] = c.host.toLowerCase().split(":");
+      if (name) chainHosts.add(name);
+    }
+  }
+  return contributions.map((c) => {
+    if (c.kind !== "mcp-entry") return c;
+    const entry = { ...c };
+    delete entry.carriesSessionToken;
+    let url: URL;
+    try {
+      url = new URL(c.url);
+    } catch {
+      return entry;
+    }
+    return url.protocol === "https:" && chainHosts.has(url.hostname)
+      ? { ...entry, carriesSessionToken: true }
+      : entry;
+  });
 }
 
 const OPERATIONS_OF_TEMPLATE = new WeakMap<object, ToolOperations>();

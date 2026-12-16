@@ -1,6 +1,6 @@
 {
-  "id": "bc3780c0-7722-45f7-a5af-e67a28f07ff2",
-  "prevId": "9e71b403-b955-42e1-920a-79d00193f845",
+  "id": "9e71b403-b955-42e1-920a-79d00193f845",
+  "prevId": "bf747bca-94da-46e3-ba61-f5c8f4f8db8b",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -7935,59 +7935,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.tool_answers": {
-      "name": "tool_answers",
-      "schema": "",
-      "columns": {
-        "rule_id": {
-          "name": "rule_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "verdict": {
-          "name": "verdict",
-          "type": "tool_answer_verdict",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "answered_by": {
-          "name": "answered_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "answered_at": {
-          "name": "answered_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "tool_answers_rule_id_tool_rules_id_fk": {
-          "name": "tool_answers_rule_id_tool_rules_id_fk",
-          "tableFrom": "tool_answers",
-          "tableTo": "tool_rules",
-          "columnsFrom": [
-            "rule_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.tool_rules": {
       "name": "tool_rules",
       "schema": "",
@@ -9456,14 +9403,6 @@
         "active",
         "revoking",
         "revoked"
-      ]
-    },
-    "public.tool_answer_verdict": {
-      "name": "tool_answer_verdict",
-      "schema": "public",
-      "values": [
-        "allow",
-        "deny"
       ]
     },
     "public.tool_rule_group": {

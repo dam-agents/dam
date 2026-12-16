@@ -181,6 +181,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     presetSeeder,
     platformAccess,
     trustedHosts,
+    insideHosts,
+    restrictedEgress,
     agentCleanupHooks,
     environmentsFor,
     secretStore,
@@ -336,8 +338,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     });
     const egressProposals = composeEgressProposalsForOwner({
       db,
-      ruleMatcher: createEgressRuleMatchAdapter(db),
+      ruleMatcher: createEgressRuleMatchAdapter(db, restrictedEgress),
       ownerSub: owner,
+      isRestricted: restrictedEgress.isRestricted,
     });
     const { budgets, storageGate } = composeBudgetsModule({
       k8s: k8sClient,
@@ -583,6 +586,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       l7Hosts,
       presetSeeder,
       trustedHosts,
+      insideHosts,
       platformAccess,
     });
     const { service: approvals } = composeApprovalsService({
@@ -595,9 +599,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         agentsRepo.isOwnedBy(agentId, ownerSub),
       egressRuleWriter,
       webSearchRuleWriter: createWebSearchRuleWriter(db),
-      toolAnswerWriter: createToolAnswerWriter(db, () =>
-        connectionsBoot.toolAccessChanges.next(),
-      ),
+      toolAnswerWriter: createToolAnswerWriter(db, boot.toolPolicyPushed),
       wrapperFrameSender,
       approvedPostSender: {
         send: async ({ agentId, conversationId, teamId, text }) => {

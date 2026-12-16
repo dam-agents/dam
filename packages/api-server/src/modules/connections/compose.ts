@@ -417,21 +417,29 @@ function notifyingToolAccessChanges(
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: remembers the answer someone gave to a held tool call as the answer of the ask once rules that asked for it, and tells the tool-access policy's sync, so later calls follow the answer without asking. Answers the answers written. */
+/* UNIT_BOUNDARY_DESCRIPTION: remembers the answer someone gave to a held tool call as the answer of the ask once rules that asked for it, and tells the tool-access policy's sync, so later calls follow the answer without asking. `changed` resolves once the policy's data was pushed, or the push was tried, and `remember` waits for it: a call decided between the write and the push is decided from old data, which is no decision. Answers the answers written. */
 export function createToolAnswerWriter(
   db: Db,
-  changed: () => void,
-): {
+  changed: () => Promise<void>,
+): ToolAnswerWriter {
+  return toolAnswerWriterOf(createConnectionsRepository(db), changed);
+}
+
+interface ToolAnswerWriter {
   remember(
     ruleIds: readonly string[],
     answer: { verdict: "allow" | "deny"; answeredBy: string },
   ): Promise<GrantToolAnswerRow[]>;
-} {
-  const repo = createConnectionsRepository(db);
+}
+
+export function toolAnswerWriterOf(
+  repo: Pick<ConnectionsRepository, "rememberToolAnswers">,
+  changed: () => Promise<void>,
+): ToolAnswerWriter {
   return {
     async remember(ruleIds, answer) {
       const written = await repo.rememberToolAnswers(ruleIds, answer);
-      if (written.length > 0) changed();
+      if (written.length > 0) await changed();
       return written;
     },
   };

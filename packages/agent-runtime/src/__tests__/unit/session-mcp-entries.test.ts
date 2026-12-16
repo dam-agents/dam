@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the MCP entries a Session carries in its session/new, session/load and session/resume. Every entry the mcp-entry driver wrote goes, the platform's own first. The platform's entry carries the Session's reference as a header after its own, for the platform server; every Connection's entry carries the Session's token instead, which the gateway's check verifies, and never the plain reference. An entry's own header of either name is dropped, never doubled or kept. A Session with no token gives a Connection's entry no session header. Nothing written yet carries nothing.
+// TEST_OVERVIEW: the MCP entries a Session carries in its session/new, session/load and session/resume. Every entry the mcp-entry driver wrote goes, the platform's own first. The platform's entry carries the Session's reference as a header after its own, for the platform server; every Connection's entry marked for it carries the Session's token instead, which the gateway's check verifies, and never the plain reference. An entry's own header of either name is dropped, never doubled or kept. A Session with no token gives a Connection's entry no session header. Nothing written yet carries nothing.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +27,7 @@ const written = () => {
         "x-platform-session-ref": "forged",
         "X-Platform-Session-Token": "forged",
       },
+      carriesSessionToken: true,
     },
     {
       name: "platform-outbound",

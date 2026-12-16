@@ -114,6 +114,7 @@ describe("the share page prints the whole artifact", () => {
       slug: "s",
       version: 1,
       downloadName: "report.md",
+      sealed: false,
     });
     const print = /@media print \{([\s\S]*?)\n {2}\}/.exec(html)?.[1] ?? "";
     expect(print).toContain(".banner, .relay-status { display: none; }");
@@ -179,6 +180,7 @@ describe("the artifact reports its content height", () => {
       const html = renderTextKindInner(kind, "# Report", {
         title: "Report",
         fileName: "report.txt",
+        sealed: false,
       });
       expect(html).toContain(ARTIFACT_SIZE_REPORTER);
     },

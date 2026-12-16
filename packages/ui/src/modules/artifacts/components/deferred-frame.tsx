@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
 
+import { useArtifactBlocked } from "../hooks/use-artifact-blocked.js";
 import { useArtifactData } from "../hooks/use-artifact-data.js";
 import { useArtifactPrint } from "../hooks/use-artifact-print.js";
 import {
@@ -22,6 +23,7 @@ export function DeferredFrame({
   onNewSessionPrompt,
   agentApiArtifactId,
   pageDataArtifactId,
+  onBlocked,
 }: {
   html: string;
   title: string;
@@ -31,6 +33,7 @@ export function DeferredFrame({
   onNewSessionPrompt?: ArtifactSessionPrompt;
   agentApiArtifactId?: string;
   pageDataArtifactId?: string;
+  onBlocked?: () => void;
 }) {
   const [mounted, setMounted] = useState(deferMs === 0);
   const [loaded, setLoaded] = useState(false);
@@ -40,6 +43,7 @@ export function DeferredFrame({
   useArtifactData(frameRef, pageDataArtifactId);
   const frameName = useArtifactStorage(frameRef, pageDataArtifactId);
   useArtifactPrint(frameRef);
+  useArtifactBlocked(frameRef, onBlocked);
   useEffect(() => {
     if (deferMs === 0) return;
     const timer = setTimeout(() => setMounted(true), deferMs);

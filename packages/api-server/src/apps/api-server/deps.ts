@@ -1,4 +1,5 @@
 import type { FeaturedKitAddress } from "api-server-api";
+import type { RestrictedEgress } from "../../modules/egress-rules/compose.js";
 import type { SessionMessages } from "../../modules/runtime-delivery/index.js";
 import type { ActingFor } from "../../modules/tool-policy/domain/acting-for.js";
 import type { AgentAccess } from "../../modules/agent-keys/index.js";
@@ -138,6 +139,9 @@ export interface ApiServerDeps {
   // UNIT_BOUNDARY_DESCRIPTION: what follows the platform's Environments egress rule: the Agent's key.
   platformAccess: AgentAccess;
   trustedHosts: readonly string[];
+  insideHosts: readonly string[];
+  // UNIT_BOUNDARY_DESCRIPTION: what says an Agent is a Restricted Agent, for the rule a proposal is checked against and for its refusal.
+  restrictedEgress: RestrictedEgress;
   agentCleanupHooks: readonly AgentCleanupHook[];
   environmentsFor: (owner: string) => EnvironmentsServiceImpl;
   secretStore: SecretStore;
@@ -169,6 +173,8 @@ export interface ApiServerDeps {
   agentStateCache: AgentStateCache;
   agentsRepo: AgentsRepository;
   connectionsBoot: ConnectionsBootCompose;
+  /* UNIT_BOUNDARY_DESCRIPTION: tells the tool-access policy's sync that its data changed, and resolves once the new data was pushed or the push was tried. For a change whose caller must not go on before the policy can decide from it. */
+  toolPolicyPushed: () => Promise<void>;
   templatesRepo: TemplatesRepository;
   harnessCatalog: HarnessCatalog;
   firePair: FirePair;

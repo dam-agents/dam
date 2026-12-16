@@ -652,6 +652,62 @@ describe("operations a Connection's Template defines", () => {
   });
 });
 
+describe("a server released before tool operations", () => {
+  const withoutOperations = (): ConnectionToolAccess => {
+    const { operations: _, ...released } = connectionAccess();
+    return released as ConnectionToolAccess;
+  };
+  const olderSlack = view({
+    id: "conn-slack",
+    name: "slack-account",
+    templateId: "slack",
+    toolAccess: withoutOperations(),
+  });
+  const olderService = () =>
+    service([grant("conn-slack", access("allow", "ask"))], {
+      list: async () => ok([olderSlack]),
+    });
+
+  /** TEST_SCENARIO: this client runs against a server of the release before, whose Connections carry no tool operations. `tools --agent` still prints each tool with its rule, with no operation under any. */
+  it("prints each tool with its rule for the agent", async () => {
+    const out = await run(buildToolsCommand(deps(olderService(), agents)), [
+      "slack-account",
+      "--agent",
+      "standup",
+    ]);
+    expect(out).toBe(
+      "slack-account (conn-slack) for standup: asks before writing\n" +
+        "Listed at 2026-11-24T10:00:00.000Z\n" +
+        "Read tools (1): allow\n" +
+        "  slack_search        allow\n" +
+        "Write tools (2): ask\n" +
+        "  slack_add_reaction  ask\n" +
+        "  slack_send_message  ask\n" +
+        "A tool not in the list follows the write tools: ask.\n",
+    );
+  });
+
+  /** TEST_SCENARIO: against that server an operation flag names an operation no tool has there. It is refused with the text for a tool with no operations, before anything is sent. */
+  it("refuses an operation flag, since no tool has operations there", async () => {
+    const svc = olderService();
+    await run(
+      scope(svc),
+      [
+        "slack-account",
+        "--agent",
+        "standup",
+        "--operation",
+        "slack_send_message.post=block",
+      ],
+      EXIT_INVALID_INPUT,
+    );
+    expect(output.stderr).toContain(
+      "--operation: slack_send_message has no operations; give it a rule with --tool",
+    );
+    expect(svc.setGrantToolAccess).not.toHaveBeenCalled();
+  });
+});
+
 describe("dam connection grant of an MCP connection", () => {
   /** TEST_SCENARIO: a new grant starts with the access the server gives it, read only for a Slack Account, so the grant prints it right away instead of leaving the owner to guess. */
   it("prints what the agent starts with", async () => {

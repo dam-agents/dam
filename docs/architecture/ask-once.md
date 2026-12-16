@@ -1,6 +1,6 @@
 # Ask once
 
-Last verified: 2026-12-13
+Last verified: 2026-12-16
 
 An **ask once** tool rule asks the owner on its first call and remembers the answer.
 Later calls follow the remembered answer without asking, until someone resets it.
@@ -28,10 +28,14 @@ Saving a tool access writes again only the rules it changes, so the answers of t
 
 The approval of a call held for an ask once rule names the rules its answer is remembered for.
 Its card says the answer will be remembered, in the app and in Slack.
-The answer releases the held call at once, and every identical call that joined the same approval.
+The approvals service first writes the answer and waits for its push to the policy.
+Only then does it release the held call, and every identical call that joined the same approval.
+So the check of a released call is decided from data that holds the answer.
 Approve once lets them all through, since the remembered allow would.
-The approvals service then writes the answer, which reaches the policy like any other change.
-For now anyone who can use the Agent may answer and reset: the owner and its editors, the person asking included.
+An answer that cannot be written still releases the call, and the rule asks again next time.
+Denying several waiting requests at once is not such an answer.
+It refuses each held call once and stores nothing, as its confirmation says, so the rule asks again on the next call.
+Only the owner answers and resets; an Agent's editors do neither.
 
 ### In the policy
 
@@ -41,6 +45,16 @@ The gate holds the call for them, and the approval's answer is remembered for ea
 A decision also names the answer it followed, so a refusal can say it was denied before.
 On a channel-limited grant the policy cannot see on a host, an ask once rule asks every time ([tool-access](tool-access.md#at-the-gateway)).
 No answer is stored or followed for it, and its card does not say the answer will be remembered.
+
+### On a Restricted Agent
+
+Nobody may leave a [Restricted Agent](restricted-agents.md) an allowance that is remembered, and a remembered allow of an ask once rule is one.
+So on a Restricted Agent an ask once rule asks on every call, as ask always does.
+The gate marks the question it puts to the policy, also for an Agent whose parent carries the mark, and an Agent whose mark cannot be read counts as restricted.
+The policy then follows no remembered allow, one stored earlier included, and names no rule to remember.
+So the approval names no rule, no answer is stored, and an allow covers the one call.
+Its card offers Allow once and does not say the answer is remembered, in the app and in Slack.
+A remembered deny opens nothing, so one a rule already has still refuses, until Ask again forgets it.
 
 ## Guarantees
 

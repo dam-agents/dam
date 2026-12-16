@@ -780,6 +780,105 @@ describe("a Connection that needs approval at the gate", () => {
     expect(response.body).toContain("does not hold a grant of");
   });
 
+  const UNDECIDED_TEXT = "could not decide this call's tool access just now";
+
+  /* The world's own policy, which answers that it cannot decide while `policy.down` is set, as a sidecar that is down or holds old data does. */
+  const sometimesUndecided = (grants: GrantedConnection[]) => {
+    const policy = { down: false };
+    const decided = fakeOpaDecisionsOf(
+      () => ({ "agent-1": grants }),
+      templateOf,
+    );
+    const decisions: ToolAccessDecisions = {
+      decide: async (query) =>
+        policy.down
+          ? { kind: "undecided", reason: "the policy is down" }
+          : decided.decide(query),
+    };
+    return { policy, decisions };
+  };
+
+  // TEST_SCENARIO: the owner approves a held call, and the policy cannot decide when the gate checks the call again before it uses the approval. That says nothing about the grant, so the agent reads the retry text, not that it holds no grant, and the approval is not used up: the same call, sent again once the policy answers, goes out with it.
+  it("keeps the approval of a call the policy could not decide again", async () => {
+    const grants = [grantOf("conn-a", { mode: "needs-approval" })];
+    const { policy, decisions } = sometimesUndecided(grants);
+    const w = world(grants, { decisions });
+    const call = () => w.send(bodyOf(toolCall("notes_write", 21)), named);
+    const inflight = call();
+    await flushMicrotasks();
+    const row = w.repo.rows[0]!;
+    policy.down = true;
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+    const response = refusalOf(await inflight);
+    expect(response.body).toContain(UNDECIDED_TEXT);
+    expect(response.body).toContain("Retry in a few seconds");
+    expect(response.body).not.toContain("does not hold a grant of");
+    expect(row.deliveredAt).toBeNull();
+
+    policy.down = false;
+    expect(await call()).toBe("allow");
+    expect(row.deliveredAt).not.toBeNull();
+    expect(w.repo.rows).toHaveLength(1);
+  });
+
+  // TEST_SCENARIO: the owner approves a held call, the gate uses the approval, and the policy cannot decide at the last check before the call goes out, after the egress rules were read. The call is not sent, so the approval it used is given back: the agent reads the retry text, and the same call, sent again, goes out with no second question to the owner.
+  it("gives back the approval of a call the policy could not decide at the last check", async () => {
+    const grants = [grantOf("conn-a", { mode: "needs-approval" })];
+    const { policy, decisions } = sometimesUndecided(grants);
+    let afterTheClaim = () => {};
+    const w = world(grants, { decisions, onRuleMatch: () => afterTheClaim() });
+    const call = () => w.send(bodyOf(toolCall("notes_write", 22)), named);
+    const inflight = call();
+    await flushMicrotasks();
+    const row = w.repo.rows[0]!;
+    afterTheClaim = () => {
+      expect(row.deliveredAt).not.toBeNull();
+      policy.down = true;
+    };
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+    const response = refusalOf(await inflight);
+    expect(response.body).toContain(UNDECIDED_TEXT);
+    expect(response.body).not.toContain("does not hold a grant of");
+    expect(row.deliveredAt).toBeNull();
+
+    afterTheClaim = () => {};
+    policy.down = false;
+    expect(await call()).toBe("allow");
+    expect(row.deliveredAt).not.toBeNull();
+    expect(w.repo.rows).toHaveLength(1);
+  });
+
+  // TEST_SCENARIO: a request with an allowed tool call waits as a network approval, since no egress rule matches its host. The owner approves it, the gate claims the approval, and the policy cannot decide at the last check. The request is not sent, the agent reads the retry text, and the approval is given back, so the same request, sent again, goes out with it.
+  it("gives back the approval of a held network request the policy could not decide at the last check", async () => {
+    const grants = [grantOf("conn-a")];
+    const { policy, decisions } = sometimesUndecided(grants);
+    const w = world(grants, { decisions, rule: null });
+    const call = () => w.send(bodyOf(toolCall("notes_search", 23)), named);
+    const inflight = call();
+    await flushMicrotasks();
+    const row = w.repo.rows[0]!;
+    expect(row.type).toBe("ext_authz");
+    const claim = w.repo.repo.consumeAllowOnce.bind(w.repo.repo);
+    w.repo.repo.consumeAllowOnce = async (target) => {
+      const id = await claim(target);
+      if ("id" in target) policy.down = true;
+      return id;
+    };
+    w.repo.resolve(row.id, "allow_once");
+    w.bus.fire(`approval:${row.id}`, "");
+    const response = refusalOf(await inflight);
+    expect(response.body).toContain(UNDECIDED_TEXT);
+    expect(response.body).not.toContain("does not hold a grant of");
+    expect(row.deliveredAt).toBeNull();
+
+    policy.down = false;
+    expect(await call()).toBe("allow");
+    expect(row.deliveredAt).not.toBeNull();
+    expect(w.repo.rows).toHaveLength(1);
+  });
+
   // TEST_SCENARIO: the request names one Connection and the tool's rule came from another Agent's grant of a Connection on the same host. The owner revokes only the Connection the rule came from while the call waited. The check that every named Connection is still held has to cover both, so the call is refused.
   it("does not send an approved call whose holding Connection alone was revoked", async () => {
     let revoke = () => {};
