@@ -68,7 +68,7 @@ Its network settings show the inside hosts and offer only a deny rule.
 ### A person approves one outside request
 
 A request to an outside host that the gateway decrypted and sent whole waits for the owner, like any held request.
-The approval carries the method, the address, every header the agent sent and the whole body.
+The approval carries the method, the address, the whole body and every header the agent sent but the Session's own two.
 The owner answers allow once or deny, and nothing else is offered.
 The answer covers that request only: the approval is filed under a digest of all the request carries, so a request that differs in one byte waits on its own.
 The content is kept only while the approval waits, and it is never logged.
