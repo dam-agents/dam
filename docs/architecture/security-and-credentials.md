@@ -16,13 +16,13 @@ The machine, which runs untrusted code, is held by its network allowlist and the
 
 The credential boundary is the gateway pod: credential Secrets are mounted there and nowhere else.
 A machine is a guest, not a pod.
-It has no service account token, no Kubernetes identity and no mesh identity, and shares no network or process namespace with the platform.
-So what it reaches is decided by its allowlist and the runner's policy, never by a destination it names.
+It has no service account token, no Kubernetes or mesh identity, and shares no network or process namespace with the platform.
+So its allowlist and the runner's policy decide what it reaches, never a destination it names.
 
 Each hop has its own gate:
 
 - **Machine to gateway** is the machine's only hop.
-  Its egress allowlist names its gateway's address and nothing else, and the gateway's resolver answers every name with that address.
+  Its egress allowlist names only its gateway's address, and the gateway's resolver answers every name with that address.
 - **Runner to gateway**: the [runner](vm-runner.md)'s NetworkPolicy reaches only its owner's gateways, and the gateway's NetworkPolicy admits only that runner.
   The runner runs as a ServiceAccount with no API roles, no token and no mesh identity.
 - **api-server and controller to machine** pass the runner's ingress policy, which admits nobody else.
@@ -38,7 +38,7 @@ Each hop has its own gate:
   It calls OAuth and model providers, Slack, Telegram, MCP servers, [platform web search](web-search-control.md#platform-search) and GitHub.
 
 Workspace contents are outside the trust boundary ([persistence](persistence.md#security)).
-An artifact runs in its viewer's browser, outside the egress gate, and a [Sealed Page](sealed-pages.md) is what holds it there.
+An artifact runs in its viewer's browser, outside the egress gate, and a [Sealed Page](sealed-pages.md) holds it there.
 
 ## Identity
 
@@ -55,7 +55,7 @@ A request authenticated by a key cannot create or revoke keys, so a leaked key c
 The api-server asks the identity provider whether a key's owner may still act, and every long-lived stream re-checks its key while it runs.
 
 **Operators** run the install for all its users, marked by the realm role `keycloak.operatorRole`.
-Only an interactive sign-in acts as an operator, never an API key, and each operator action checks the role on every call.
+Only an interactive sign-in acts as an operator, never an API key, and every operator action checks the role.
 
 The [artifact share host](artifact-library.md) and [App](apps.md#addresses-and-the-gate) addresses get tokens of other audiences, which the api-server rejects.
 
@@ -69,7 +69,7 @@ An owner's [Agent Editors](agent-editors.md) work with a Shared Agent as its own
 Its connections, network rules, Channel Bindings, settings and environment variables stay the owner's alone.
 
 The controller mounts on a gateway only Secrets that carry its owner's label and the api-server's management label, and only those the Agent is granted.
-A Secret with no owner label belongs to no owner and is never mounted.
+A Secret with no owner label is never mounted.
 An Agent's own `secretRef`, whose keys become the machine's environment, is honoured only for a Secret with the owner's label that the platform does not manage.
 
 ## Credential storage
@@ -88,7 +88,7 @@ A Secret's host list also drives the egress allowlist, so there is no second sou
 A rotated client secret, App key or S3 key pair is proven against its service before it is stored.
 
 **Image-pull credentials** are a separate class.
-An Agent's own Secret is scoped to that Agent alone; the install's default pull secrets serve every owner's pull.
+An Agent's own Secret is scoped to that Agent; the install's default pull secrets serve every owner.
 The runner hands them to the node [image cache](vm-image-cache.md) for one fetch, so they never reach Envoy or the agent.
 
 ## The egress gate
