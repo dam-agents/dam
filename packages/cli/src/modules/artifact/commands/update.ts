@@ -35,7 +35,7 @@ interface UpdateOptions {
 export function buildUpdateCommand(deps: ArtifactCommandDeps): Command {
   return new Command("update")
     .description(
-      "Publish a new version of an artifact from a file, or change its title, icon, file name or folder in place. The share link stays the same",
+      "Publish a new version of an artifact from a file, or change its title, icon, file name or folder in place. The share link stays the same. Write a page that loads nothing from other sites, except scripts, styles and fonts from https://cdnjs.cloudflare.com, https://esm.sh and https://cdn.tailwindcss.com: a sealed page blocks everything else",
     )
     .argument("<artifact-id>", "the artifact's id")
     .argument(

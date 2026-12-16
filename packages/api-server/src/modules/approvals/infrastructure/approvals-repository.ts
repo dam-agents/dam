@@ -64,6 +64,7 @@ export interface ApprovalsRepository {
     port: number | undefined;
     method: string;
     path: string;
+    contentKey?: string | undefined;
   }): Promise<PendingApprovalRow | null>;
   findActivePendingWebSearch(input: {
     agentId: string;
@@ -104,6 +105,8 @@ export interface ApprovalsRepository {
         }
       | { id: string },
   ): Promise<string | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: gives back an approve once that a request used up and then did not go out with, so the same request, sent again, can take it. */
+  returnAllowOnce(id: string): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: uses up one deny once of a platform search, by its key: the oldest one that no call has read and whose approval has not reached its expiry. A platform search's tool call stops waiting before its approval ends, so a deny given while no call waits has only the next call with that query to reach. It returns the id it used, or null when there was none. */
   consumeDenyOnce(target: {
     agentId: string;
@@ -181,6 +184,7 @@ export type AllowOnceShape =
       port: number | undefined;
       method: string;
       path: string;
+      contentKey?: string | undefined;
     }
   | { type: "web_search" | "mcp_tool_call"; key: string };
 
@@ -214,7 +218,7 @@ function toPendingRow(r: ApprovalRecord): PendingApprovalRow {
   };
 }
 
-const payloadLeavingPending = sql`CASE WHEN ${pendingApprovals.type} = 'mcp_tool_call' THEN ${pendingApprovals.payload} - 'arguments' WHEN ${pendingApprovals.type} = 'slack_post' THEN ${pendingApprovals.payload} - 'text' ELSE ${pendingApprovals.payload} END`;
+const payloadLeavingPending = sql`CASE WHEN ${pendingApprovals.type} = 'mcp_tool_call' THEN ${pendingApprovals.payload} - 'arguments' WHEN ${pendingApprovals.type} = 'slack_post' THEN ${pendingApprovals.payload} - 'text' WHEN ${pendingApprovals.type} = 'ext_authz' THEN ${pendingApprovals.payload} - 'content' ELSE ${pendingApprovals.payload} END`;
 
 function sameShape(shape: AllowOnceShape) {
   if (shape.type !== "ext_authz")
@@ -228,6 +232,7 @@ function sameShape(shape: AllowOnceShape) {
     sql`${pendingApprovals.payload}->>'port' IS NOT DISTINCT FROM ${shape.port === undefined ? null : String(shape.port)}`,
     sql`${pendingApprovals.payload}->>'method' = ${shape.method}`,
     sql`${pendingApprovals.payload}->>'path' = ${shape.path}`,
+    sql`${pendingApprovals.payload}->>'contentKey' IS NOT DISTINCT FROM ${shape.contentKey ?? null}`,
   );
 }
 
@@ -338,10 +343,17 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
       return rows[0] ? toPendingRow(rows[0]) : null;
     },
 
-    findActivePendingExtAuthz({ agentId, host, port, method, path }) {
+    findActivePendingExtAuthz({
+      agentId,
+      host,
+      port,
+      method,
+      path,
+      contentKey,
+    }) {
       return findNewestPending(
         agentId,
-        sameShape({ type: "ext_authz", host, port, method, path }),
+        sameShape({ type: "ext_authz", host, port, method, path, contentKey }),
       );
     },
 
@@ -443,6 +455,19 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
         .where(and(which, unused))
         .returning({ id: pendingApprovals.id });
       return rows[0]?.id ?? null;
+    },
+
+    async returnAllowOnce(id) {
+      await db
+        .update(pendingApprovals)
+        .set({ deliveredAt: null })
+        .where(
+          and(
+            eq(pendingApprovals.id, id),
+            eq(pendingApprovals.status, "resolved"),
+            eq(pendingApprovals.verdict, "allow_once"),
+          ),
+        );
     },
 
     async consumeDenyOnce({ agentId, key }) {

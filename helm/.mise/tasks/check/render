@@ -1044,13 +1044,13 @@ jq -e -s '
   and (map(select(.kind == "Deployment" and .metadata.labels["app.kubernetes.io/component"] == "controller")) | length) > 0
   and (map(select(.kind == "Deployment" and .metadata.labels["app.kubernetes.io/component"] == "apiserver"))[0]
     | .spec.strategy.type == "RollingUpdate")
-  and (map(select(.kind == "Deployment") | .spec.template.spec.containers | add | .env // [])
+  and (map(select(.kind == "Deployment") | [.spec.template.spec.containers[].env // []] | add)
     | add | map(select(.name == "AGENT_STORE_CONTRACT_BACKUP_SHA256"))[0].value
     | length > 0)
-  and (map(select(.kind == "Deployment") | .spec.template.spec.containers | add | .env // [])
+  and (map(select(.kind == "Deployment") | [.spec.template.spec.containers[].env // []] | add)
     | add | map(select(.name == "PLATFORM_AGENT_STORE"))[0].value == "contract")
   and (map(select(.kind == "Deployment" and .metadata.labels["app.kubernetes.io/component"] == "controller")
-      | .spec.template.spec.containers | add | .env // [])
+      | [.spec.template.spec.containers[].env // []] | add)
     | add | map(select(.name == "PLATFORM_DATABASE_URL"))[0].value | length > 0)' <<<"$contract" >/dev/null ||
   { echo "the contract release keeps a custom-resource grant, the CRD read, the switch's strategy or the digest out" >&2; exit 1; }
 for refused in \
@@ -1078,7 +1078,7 @@ rehearsal=$(helm template platform . "${COMMON[@]}" \
   --set agentStore.contract.now=2026-11-02T00:00:00Z | yq -o=json)
 jq -e -s '
   (map(select(.kind == "Deployment" and .metadata.labels["app.kubernetes.io/component"] == "apiserver")
-    | .spec.template.spec.containers | add | .env // []) | add
+    | [.spec.template.spec.containers[].env // []] | add) | add
     | map(select(.name == "AGENT_STORE_CONTRACT_NOW"))[0].value) == "2026-11-02T00:00:00Z"' <<<"$rehearsal" >/dev/null ||
   { echo "a rehearsal contract render does not carry its clock into the api-server" >&2; exit 1; }
 # An install whose namespace never held a custom resource absorbed nothing:

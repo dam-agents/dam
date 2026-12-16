@@ -11,6 +11,7 @@ const (
 	AnnDisabled        = "agent-platform.ai/disabled"
 	AnnReclaimedAt     = "agent-platform.ai/reclaimed-at"
 	AnnRollRev         = "agent-platform.ai/roll-rev"
+	AnnRestricted      = "agent-platform.ai/restricted"
 	AnnMachineUp       = "agent-platform.ai/machine-up-at"
 	AnnMachineDown     = "agent-platform.ai/machine-down-at"
 	AnnMemoryWaitUntil = "agent-platform.ai/memory-wait-until"

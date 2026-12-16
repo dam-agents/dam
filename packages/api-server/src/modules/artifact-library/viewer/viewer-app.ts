@@ -73,7 +73,10 @@ export interface ShareViewerAppDeps {
   pageData: PageDataReader;
   agentState: (agentId: string) => Promise<PageAgentState>;
   agentFavicon: AgentFavicon;
+  sealed: (ownerSub: string) => Promise<boolean>;
 }
+
+type ShareViewerEnv = { Variables: { sealed: boolean } };
 
 const pageDataReadSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("get"), name: pageDataNameSchema }),
@@ -111,11 +114,14 @@ function relayCaller(artifact: ArtifactRow, signIn: ShareSignIn): RelayCaller {
   };
 }
 
-export function createShareViewerApp(deps: ShareViewerAppDeps): Hono {
+export function createShareViewerApp(
+  deps: ShareViewerAppDeps,
+): Hono<ShareViewerEnv> {
   const { viewer, auth, renderTokens, relayTokens } = deps;
   const contentBase = deps.contentBaseUrl.replace(/\/+$/, "");
+  const contentOrigin = new URL(deps.contentBaseUrl).origin;
   const shareOrigin = new URL(deps.shareBaseUrl).origin;
-  const app = new Hono();
+  const app = new Hono<ShareViewerEnv>();
 
   app.use("*", async (c, next) => {
     await next();
@@ -126,7 +132,9 @@ export function createShareViewerApp(deps: ShareViewerAppDeps): Hono {
       "Content-Security-Policy",
       c.req.path.endsWith("/raw")
         ? "sandbox; frame-ancestors 'self'; form-action 'self'"
-        : "frame-ancestors 'self'; form-action 'self'",
+        : c.get("sealed")
+          ? `frame-ancestors 'self'; form-action 'self'; frame-src ${contentOrigin}`
+          : "frame-ancestors 'self'; form-action 'self'",
     );
   });
 
@@ -304,7 +312,7 @@ export function createShareViewerApp(deps: ShareViewerAppDeps): Hono {
   }
 
   async function renderSnapshotWrapper(
-    c: Context,
+    c: Context<ShareViewerEnv>,
     artifact: ArtifactRow,
     view: { agent: PageAgentState; offerSignIn: boolean },
   ) {
@@ -329,6 +337,8 @@ export function createShareViewerApp(deps: ShareViewerAppDeps): Hono {
       (artifact.agentId
         ? await deps.agentFavicon(artifact.agentId, artifact.owner)
         : null);
+    const sealed = await deps.sealed(artifact.owner);
+    c.set("sealed", sealed);
     viewer.recordView(artifact);
     return c.html(
       renderWrapper({
@@ -339,6 +349,7 @@ export function createShareViewerApp(deps: ShareViewerAppDeps): Hono {
         slug,
         version: snapshot.version,
         downloadName: artifact.fileName,
+        sealed,
         snapshot: {
           takenAt: snapshot.takenAt,
           signInHref:
@@ -425,6 +436,8 @@ export function createShareViewerApp(deps: ShareViewerAppDeps): Hono {
         ? await deps.agentFavicon(artifact.agentId, artifact.owner)
         : null);
 
+    const sealed = await deps.sealed(artifact.owner);
+    c.set("sealed", sealed);
     viewer.recordView(artifact);
     return c.html(
       renderWrapper({
@@ -435,6 +448,7 @@ export function createShareViewerApp(deps: ShareViewerAppDeps): Hono {
         slug,
         version,
         downloadName: artifact.fileName,
+        sealed,
         ...(relay ? { relay } : {}),
         ...(invited && authorized.signIn
           ? {

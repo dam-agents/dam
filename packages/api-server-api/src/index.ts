@@ -477,6 +477,8 @@ export {
   PAGE_STORAGE_MAX_BYTES,
   artifactStorageMessageSchema,
   pageStorageKey,
+  ARTIFACT_BLOCKED_TYPE,
+  artifactBlockedMessageSchema,
 } from "./modules/artifact-library/page-data.js";
 export {
   ARTIFACT_ICON_RULE,
@@ -919,6 +921,7 @@ export type {
   ApprovalStatus,
   ApprovalVerdict,
   ApprovalPayload,
+  EgressRequestContent,
   OwnerRoute,
   RefusedIn,
   SpendLimitPayload,

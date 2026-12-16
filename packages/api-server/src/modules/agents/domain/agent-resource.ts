@@ -14,6 +14,7 @@ export interface AgentSharing {
 export interface ParentFacts extends AgentSharing {
   id: string;
   owner?: string | undefined;
+  restricted?: boolean | undefined;
 }
 
 /**
@@ -32,7 +33,11 @@ export interface ParentFacts extends AgentSharing {
  * Agent a role on another.
  */
 export function agentResource(
-  agent: { id: string; owner?: string | undefined },
+  agent: {
+    id: string;
+    owner?: string | undefined;
+    restricted?: boolean | undefined;
+  },
   sharing: AgentSharing,
   parent: ParentFacts | null,
 ): AgentResource | null {
@@ -55,6 +60,7 @@ export function agentResource(
         ? sharing.editors
         : [...new Set([...sharing.editors, ...counts.editors])],
     actsAsOwner: sharing.actsAsOwner,
+    restricted: agent.restricted === true,
   };
 }
 
@@ -78,5 +84,6 @@ export function holderOf(
     parent: null,
     editors: parent.editors,
     actsAsOwner: parent.actsAsOwner,
+    restricted: parent.restricted === true,
   };
 }

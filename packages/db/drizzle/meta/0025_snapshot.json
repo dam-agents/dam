@@ -1,6 +1,6 @@
 {
-  "id": "9e71b403-b955-42e1-920a-79d00193f845",
-  "prevId": "bf747bca-94da-46e3-ba61-f5c8f4f8db8b",
+  "id": "bf747bca-94da-46e3-ba61-f5c8f4f8db8b",
+  "prevId": "dbc82a68-5064-4ab0-82dd-8283bab02c8e",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2360,6 +2360,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "tool_access": {
+          "name": "tool_access",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         },
         "scope": {
           "name": "scope",

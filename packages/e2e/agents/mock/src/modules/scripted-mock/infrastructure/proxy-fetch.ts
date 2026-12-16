@@ -12,7 +12,9 @@ export function createProxyFetch(): ProxyFetch {
     try {
       const res = await fetch(input.url, {
         dispatcher,
+        method: input.method ?? "GET",
         headers: input.headers ?? {},
+        ...(input.body === undefined ? {} : { body: input.body }),
         signal: AbortSignal.timeout(input.timeoutMs ?? REQUEST_TIMEOUT_MS),
       });
       const body = await res.text();

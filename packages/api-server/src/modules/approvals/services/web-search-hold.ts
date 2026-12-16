@@ -17,6 +17,7 @@ import {
 } from "../domain/sensitive-query.js";
 import type { WebSearchRefusalReason } from "../domain/web-search-refusal.js";
 import {
+  closeAbandoned,
   type HoldWaiters,
   type TurnReleases,
   waitForVerdict,
@@ -59,6 +60,8 @@ export interface WebSearchHoldDeps {
   inspector: QueryInspector;
   holdSeconds: number;
   allowOnceOutlivesClient?: (ownerSub: string) => Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the Agent is a Restricted Agent. An answer to its held search is for the search that waited when it was given: a search sent again never takes an earlier answer, and the approval of a search whose client stopped waiting is closed at once. A platform search is left out, since its tool call stops waiting on purpose and asks again. */
+  isRestricted?: (agentId: string) => Promise<boolean>;
 }
 
 export interface WebSearchHoldLog {
@@ -167,12 +170,18 @@ export async function holdWebSearch(
     });
     return refuse("unheld");
   }
-  const usedOnce = await takeAllowOnce(deps, {
-    agentId: identity.agentId,
-    ownerSub: identity.ownerSub,
-    shape: { type: "web_search", key },
-    ...(input.platform ? { untilExpiry: true } : {}),
-  });
+  const answeredWhileWaiting =
+    !input.platform &&
+    deps.isRestricted !== undefined &&
+    (await deps.isRestricted(identity.agentId).catch(() => true));
+  const usedOnce = answeredWhileWaiting
+    ? null
+    : await takeAllowOnce(deps, {
+        agentId: identity.agentId,
+        ownerSub: identity.ownerSub,
+        shape: { type: "web_search", key },
+        ...(input.platform ? { untilExpiry: true } : {}),
+      });
   if (usedOnce) {
     log("info", {
       decision: "allow",
@@ -351,6 +360,12 @@ export async function holdWebSearch(
       correlationId: pendingId,
       detail: { basis: "hold", queryKnown, ...routeDetail },
     });
+    if (answeredWhileWaiting)
+      await closeAbandoned(deps, pendingId, {
+        agentId: identity.agentId,
+        ownerSub: identity.ownerSub,
+        route: routed.route,
+      });
     return { kind: "waiting" };
   }
   const expired = settled.reason === "hold-expired";
