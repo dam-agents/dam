@@ -578,6 +578,7 @@ describe("a claimed call", () => {
     satellite: "gpu-box",
     sequence: 7,
     agentId: "agent-1",
+    sessionId: null,
     tool: "run",
     args: { cmd: ["./process.sh"] },
     status: "running",

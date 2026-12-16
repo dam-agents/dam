@@ -25,6 +25,9 @@ export interface JobRow {
   satellite: string;
   sequence: number;
   agentId: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Session whose call started the Job, where
+   * its outcome goes back; null when no Session was known. */
+  sessionId: string | null;
   tool: string;
   args: Record<string, unknown>;
   status: JobStatus;

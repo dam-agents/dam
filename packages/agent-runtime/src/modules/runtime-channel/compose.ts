@@ -229,7 +229,13 @@ export async function composeRuntimeChannel(
     ),
   );
   registry.register(
-    createSatelliteOutcomePlugin({ driver: opts.triggerDriver }),
+    createSatelliteOutcomePlugin({
+      driver: opts.triggerDriver,
+      ...(opts.findOriginSession
+        ? { findOriginSession: opts.findOriginSession }
+        : {}),
+      log,
+    }),
   );
   registry.register(
     createSessionMessagePlugin({ driver: opts.triggerDriver, reporter, log }),

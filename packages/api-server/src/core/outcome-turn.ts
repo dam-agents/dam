@@ -97,6 +97,7 @@ export async function deliverOutcomeTurn(
       kind: EventKind;
       payloadKey: "ids" | "refs";
       payloadValues: string[];
+      extra?: Record<string, unknown>;
     };
     release: () => Promise<void>;
     markWritten?: () => Promise<void>;
@@ -111,6 +112,7 @@ export async function deliverOutcomeTurn(
         payload: {
           task: turn.task,
           [turn.event.payloadKey]: turn.event.payloadValues,
+          ...turn.event.extra,
           ...(await deps.pairFields(turn.agentId)),
         },
         expiresAt: new Date(turn.firedAt + EVENT_TTL_MS),

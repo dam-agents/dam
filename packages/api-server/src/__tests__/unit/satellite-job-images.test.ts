@@ -274,6 +274,7 @@ describe("a reported job read back", () => {
       satellite: "gpu-box",
       sequence: 7,
       agentId: "agent-1",
+      sessionId: null,
       tool: "plot",
       args: {},
       status: "running",

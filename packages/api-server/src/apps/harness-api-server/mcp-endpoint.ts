@@ -1223,6 +1223,7 @@ export function createMcpSession(
     registerSatelliteTools(server, {
       ops: deps.satellites.ops,
       agentId,
+      callerSessionId,
       satellites: deps.satellites.granted,
       waitDeadlineMs: deps.satellites.waitDeadlineMs,
     });

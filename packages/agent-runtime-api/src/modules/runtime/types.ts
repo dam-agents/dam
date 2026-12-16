@@ -392,9 +392,15 @@ const outcomePair = {
   settings: sessionSettingsSchema.optional(),
 };
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the outcomes of satellite Jobs, told in one turn.
+ * `sessionId` is the Session whose calls started them: the turn goes there
+ * while that Session exists, and opens a new one otherwise or when it is absent.
+ */
 export const satelliteOutcomeEventPayload = z.object({
   task: z.string().min(1),
   refs: z.array(z.string().min(1)).min(1),
+  sessionId: z.string().min(1).optional(),
   ...outcomePair,
 });
 export type SatelliteOutcomeEventPayload = z.infer<
