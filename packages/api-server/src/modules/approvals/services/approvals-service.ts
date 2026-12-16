@@ -507,15 +507,18 @@ async function resolveOnce(
   opts: { remember: boolean } = { remember: true },
 ): Promise<ApprovalActionOutcome> {
   const casWon = await deps.repo.resolvePending(row.id, verdict, deps.actor);
-  if (casWon) emitResolved(row, verdict);
+  try {
+    if (casWon && opts.remember) await rememberToolAnswer(deps, row, decision);
+  } finally {
+    if (casWon) emitResolved(row, verdict);
+  }
   auditVerdict(deps, row, decision, { verdict, ruleWritten: false });
-  if (casWon && opts.remember) await rememberToolAnswer(deps, row, decision);
   return casWon
     ? { outcome: "applied", type: row.type, rule: null }
     : NOT_ACTIONABLE;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call held for Ask once rules is remembered as their answer once the approval is answered on its own card, after the held calls are released, and each answer written goes to the security log. A deny of several requests at once is not remembered. A failure to write it is logged and leaves the call answered: the rule asks again next time.
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call held for Ask once rules is remembered as their answer once the approval is answered on its own card, and each answer written goes to the security log. It is stored, and the policy's data pushed, before the held calls are woken: a call woken earlier is checked again against data the write has just made old, and refused though it was allowed. A deny of several requests at once is not remembered. A failure to write it is logged and leaves the call answered: the rule asks again next time.
 async function rememberToolAnswer(
   deps: CreateApprovalsServiceDeps,
   row: PendingApprovalRow,

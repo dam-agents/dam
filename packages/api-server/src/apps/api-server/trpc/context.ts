@@ -599,9 +599,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         agentsRepo.isOwnedBy(agentId, ownerSub),
       egressRuleWriter,
       webSearchRuleWriter: createWebSearchRuleWriter(db),
-      toolAnswerWriter: createToolAnswerWriter(db, () =>
-        connectionsBoot.toolAccessChanges.next(),
-      ),
+      toolAnswerWriter: createToolAnswerWriter(db, boot.toolPolicyPushed),
       wrapperFrameSender,
       approvedPostSender: {
         send: async ({ agentId, conversationId, teamId, text }) => {

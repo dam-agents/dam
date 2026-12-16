@@ -2276,7 +2276,7 @@ export async function bootstrap() {
         ),
         webSearchRuleWriter: createWebSearchRuleWriter(db),
         toolAnswerWriter: createToolAnswerWriter(db, () =>
-          connectionsBoot.toolAccessChanges.next(),
+          toolPolicy.sync.changed(),
         ),
         wrapperFrameSender,
       });
@@ -3272,6 +3272,7 @@ export async function bootstrap() {
     k8sClient,
     agentsRepo,
     connectionsBoot,
+    toolPolicyPushed: () => toolPolicy.sync.changed(),
     templatesRepo,
     harnessCatalog,
     starterKitsRepo: resolvedCatalog,

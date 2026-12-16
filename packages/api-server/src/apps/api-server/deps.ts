@@ -173,6 +173,8 @@ export interface ApiServerDeps {
   agentStateCache: AgentStateCache;
   agentsRepo: AgentsRepository;
   connectionsBoot: ConnectionsBootCompose;
+  /* UNIT_BOUNDARY_DESCRIPTION: tells the tool-access policy's sync that its data changed, and resolves once the new data was pushed or the push was tried. For a change whose caller must not go on before the policy can decide from it. */
+  toolPolicyPushed: () => Promise<void>;
   templatesRepo: TemplatesRepository;
   harnessCatalog: HarnessCatalog;
   firePair: FirePair;
