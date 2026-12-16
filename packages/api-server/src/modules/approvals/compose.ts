@@ -160,7 +160,7 @@ interface ComposeApprovalsSystemDeps {
   ) => Promise<readonly (PromotionRule & { id: string })[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: the access decision on the permission that opens an Agent's network, for a request's owner. A view of a request carries its answer, so a channel offers a remembered allowance only to an owner who holds it. */
   opensNetwork?: (ownerSub: string, agentId: string) => Promise<boolean>;
-  /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent is a Restricted Agent, for the hold of its web searches. */
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent is a Restricted Agent, for the hold of its web searches and for its Ask once tool rules. */
   isRestricted?: (agentId: string) => Promise<boolean>;
   sessionCategoryOf?: (
     agentId: string,
@@ -224,6 +224,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     }),
     toolAccess: createToolAccessGate({
       connections: deps.toolAccessConnections,
+      ...(deps.isRestricted ? { isRestricted: deps.isRestricted } : {}),
       decisions: deps.toolAccessDecisions,
       people: deps.toolAccessPeople,
     }),

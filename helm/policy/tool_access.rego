@@ -48,14 +48,27 @@ verdict_of_answer := {"allow": "allow", "deny": "deny"}
 
 answer_of(r) := object.get(r, "answer", null)
 
+# The gate marks the input of a Restricted Agent (restricted: true). Nobody
+# may leave such an Agent an allowance that is remembered, so an ask_once row
+# asks there on every call: its remembered allow is not followed, and no row
+# is named to remember. A remembered deny opens nothing and still refuses.
+restricted if object.get(input, "restricted", false) == true
+
+unfollowed(r) if {
+	restricted
+	answer_of(r).verdict == "allow"
+}
+
 answered(r) if {
 	r.mode == "ask_once"
 	answer_of(r) != null
+	not unfollowed(r)
 }
 
 unanswered(r) if {
 	r.mode == "ask_once"
 	answer_of(r) == null
+	not restricted
 }
 
 # The verdict of one row of a grant: an ask_once row with a remembered answer

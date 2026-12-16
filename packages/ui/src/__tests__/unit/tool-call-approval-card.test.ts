@@ -10,7 +10,10 @@ import {
   type ToolCallCardContext,
   toolCallCardCopy,
 } from "../../modules/approvals/lib/tool-call-card-copy.js";
-import { approvalToolCallSource } from "../../modules/home/lib/approval-copy.js";
+import {
+  approvalToolCallSource,
+  toolCallAnswerNote,
+} from "../../modules/home/lib/approval-copy.js";
 
 // TEST_OVERVIEW: a held tool call shows as one card that reads as what it will do, the same in the chat and on Home. A Slack post, a thread reply, a scheduled message and a draft each have their own title ("Standup writer wants to post in #launch-team"), the account the call acts as, stamps for when and how it goes out, the "Allow once" / "Deny" buttons every approval uses ("Allow" / "Deny" when an Ask once rule remembers the answer), and the line shown after the answer. A tool with no renderer says it wants to use the tool and lists its arguments as names and values. The card counts down to the refusal from the approval's `expiresAt`, and keeps the Connection, the exact tool and the raw arguments behind "Details". A call held by the rule of one operation names that operation. A call held for a tool set to Ask once says its answer is remembered.
 
@@ -390,6 +393,20 @@ describe("the card on the page", () => {
     expect(remembered).toMatch(/>Deny<\/button>/);
     expect(render(genericCall({ title: "Broken build" }))).toContain(
       "Allow once",
+    );
+  });
+
+  // TEST_SCENARIO: on a Restricted Agent an Ask once rule asks on every call and no answer is remembered, so the approval the api-server files for its call names no Ask once rule. The card of such an approval offers "Allow once" and "Deny", does not say the answer is remembered, and says under Details that the answer counts for this call only.
+  it("offers the once-only answer for an Ask once call of a Restricted Agent", () => {
+    const payload = genericCall({ title: "Broken build" });
+    expect(payload.askOnceRules).toBeUndefined();
+    const card = render(payload);
+    expect(card).toContain("Allow once");
+    expect(card).toMatch(/>Deny<\/button>/);
+    expect(card).not.toContain("tool-call-remembered");
+    expect(card).not.toContain("remembered");
+    expect(toolCallAnswerNote(payload)).toBe(
+      "Your answer counts for this call only. The agent's next call asks again.",
     );
   });
 });

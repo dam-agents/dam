@@ -571,6 +571,81 @@ test_a_remembered_deny_of_an_operation_says_it_was_denied_before if {
 	d.reason == "the operation \"close\" of the tool \"w_tool\" is blocked: it was denied before, by ann at 2026-12-06T10:00:00Z, and the Agent's rule for this operation remembers that answer"
 }
 
+# The same call of a Restricted Agent, as the gate marks it in the input.
+restricted_call(i) := object.union(i, {"restricted": true})
+
+# On a Restricted Agent nobody may leave an allowance that is remembered: an
+# ask_once row with a remembered allow asks, as if it had no answer, and the
+# decision names no row to remember and no answer.
+test_a_restricted_agent_does_not_follow_a_remembered_allow if {
+	rules := [
+		id_row("r-read", "read", null, "allow"),
+		answered_row("r-other", "other", null, "ask_once", "allow"),
+	]
+	d := decided(one_connection(null, [], rules), restricted_call(call("w_tool")))
+	d.verdict == "ask"
+	d.rules[0].remember == []
+	not d.rules[0].answer
+	d.reason == "the tool \"w_tool\" is asked for by the Agent's rule for every other tool"
+}
+
+test_an_ask_once_rule_of_a_restricted_agent_names_no_rule_to_remember if {
+	rules := [
+		id_row("r-read", "read", null, "allow"),
+		id_row("r-other", "other", null, "ask_once"),
+		op_row("r-close", "w_tool", "close", "ask_once"),
+	]
+	whole := decided(one_connection(null, [], rules), restricted_call(call("w_tool")))
+	whole.verdict == "ask"
+	whole.rules[0].remember == []
+	one := decided(one_connection(null, [], rules), restricted_call(ops_call("w_tool", ["close"])))
+	one.verdict == "ask"
+	one.rules[0].remember == []
+}
+
+# A call of two operations, the first allowed by its own rule and the second
+# by a remembered allow: the remembered one asks on a Restricted Agent, so the
+# call asks, whichever operation the decision would have named.
+test_a_restricted_agent_asks_when_any_operation_was_allowed_by_an_answer if {
+	rules := [
+		id_row("r-read", "read", null, "allow"),
+		id_row("r-other", "other", null, "allow"),
+		op_row("r-label", "w_tool", "label", "allow"),
+		answered_op_row("r-close", "w_tool", "close", "ask_once", "allow"),
+	]
+	verdict_of(one_connection(null, [], rules), ops_call("w_tool", ["label", "close"])) == "allow"
+	d := decided(one_connection(null, [], rules), restricted_call(ops_call("w_tool", ["label", "close"])))
+	d.verdict == "ask"
+	d.rules[0].operation == "close"
+	d.rules[0].remember == []
+	verdict_of(one_connection(null, [], rules), restricted_call(ops_call("w_tool", ["label"]))) == "allow"
+}
+
+# A remembered deny opens nothing, so it still refuses on a Restricted Agent,
+# with the reason that says it was denied before.
+test_a_restricted_agent_still_follows_a_remembered_deny if {
+	rules := [
+		id_row("r-read", "read", null, "allow"),
+		answered_row("r-other", "other", null, "ask_once", "deny"),
+	]
+	d := decided(one_connection(null, [], rules), restricted_call(call("w_tool")))
+	d.verdict == "deny"
+	d.rules[0].answer.verdict == "deny"
+	d.reason == "the tool \"w_tool\" is blocked: it was denied before, by ann at 2026-12-06T10:00:00Z, and the Agent's rule for every other tool remembers that answer"
+}
+
+# Only the gate's own mark counts: an input that says anything else is the
+# input of an ordinary Agent.
+test_an_input_that_is_not_marked_restricted_follows_its_answers if {
+	rules := [
+		id_row("r-read", "read", null, "allow"),
+		answered_row("r-other", "other", null, "ask_once", "allow"),
+	]
+	every mark in [false, null, "true"] {
+		verdict_of(one_connection(null, [], rules), object.union(call("w_tool"), {"restricted": mark})) == "allow"
+	}
+}
+
 # A call of two operations that both ask once remembers both rows, so its one
 # answer covers the call; an operation without a rule of its own follows its
 # tool's ask_once rule and remembers that row.
