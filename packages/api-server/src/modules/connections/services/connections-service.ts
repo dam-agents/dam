@@ -352,6 +352,8 @@ export interface ChildConversionResult {
 }
 
 export interface ManagedProviderConnections {
+  /* UNIT_BOUNDARY_DESCRIPTION: writes again the Secret of every MCP Connection these Agents hold, so each asks the gateway for request bodies. With Sentry on, the gate reads the body of every request to an MCP host, and the gateway sends a body only where the Connection's Secret asks for it. A Secret written before every MCP Connection asked for bodies, under a grant that limits no tool call, does not; with Sentry on every call of such a Connection would be refused. */
+  askForRequestBodies(agentIds: readonly string[]): Promise<void>;
   reconcileManagedConnections(): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: gives each of these Agents of the owner that does not hold the platform Connection that Connection, held as itself, once for the owner: the Agents made before every new Agent got it. An Agent that holds it already is left as it is, with one exception: a child that took it from its parent with its owner's access, among these Agents and the Environments named, is narrowed to its own scope, because owner access never passes to a child. Each half runs once for the owner, marked apart: the grants, then the narrowing, so an owner whose Agents were given the Connection by an earlier release still has its children narrowed. Null when the install has no platform Connection or both halves ran before. Server-side only. */
   grantPlatformDefaults(
@@ -413,6 +415,8 @@ export function createConnectionsService(deps: {
     connectionId: string;
     harness: string;
   } | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent has Sentry on, its own switch or that of the Agent that launched it. A new grant of an MCP Connection to such an Agent writes the Connection's Secret again, whatever its tool access, since the gate then reads every request body. Absent: no Agent has. */
+  sentryOn?: (agentId: string) => Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, an Environment included, or null for every other Agent. A new grant of a sub-agent copies the tool access of this parent's grant of the same Connection. */
   parentOf: (agentId: string) => Promise<string | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: who grants in this request, and what holds a grant to what its granting principal holds. Every set of grants is checked against it under the grant lock, whoever calls. */
@@ -2140,9 +2144,14 @@ export function createConnectionsService(deps: {
     const touched = new Set<string>();
     const starting = await initialAccessFor(owned, agentId, boundaryGrants);
     const restamped = new Set<string>();
+    const everyBody = (await deps.sentryOn?.(agentId)) ?? false;
+    const readByGate = (id: string) => {
+      const conn = ownedById.get(id);
+      return everyBody && conn !== undefined && mcpServerOf(conn) !== null;
+    };
     for (const id of desiredFrom([...before])) {
       const access = starting.get(id);
-      const limited = opts.channels?.has(id) === true;
+      const limited = opts.channels?.has(id) === true || readByGate(id);
       if (before.has(id) || (!limited && (!access || !limitsToolCalls(access))))
         continue;
       await restampBeforeLimiting(id);
@@ -2184,6 +2193,7 @@ export function createConnectionsService(deps: {
       if (
         !restamped.has(id) &&
         (opts.channels?.has(id) === true ||
+          readByGate(id) ||
           (access !== null && access !== undefined && limitsToolCalls(access)))
       )
         await restampBeforeLimiting(id);
@@ -4870,6 +4880,16 @@ export function createConnectionsService(deps: {
       return service.update(id, credential, policy);
     },
     reconcileManagedConnections,
+    async askForRequestBodies(agentIds) {
+      const held = new Set<string>();
+      for (const agentId of agentIds)
+        for (const grant of await deps.repo.listAgentGrants(agentId))
+          held.add(grant.connectionId);
+      for (const id of held) {
+        const conn = await deps.repo.get(id, deps.ownerId);
+        if (conn && mcpServerOf(conn) !== null) await restampBeforeLimiting(id);
+      }
+    },
     async grantPlatformDefaults(agentIds, environmentIds = []) {
       const id = await service.ensureDamConnection();
       const conn = id === null ? null : await deps.repo.get(id, deps.ownerId);

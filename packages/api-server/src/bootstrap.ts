@@ -1406,6 +1406,7 @@ export async function bootstrap() {
       signedIn: false,
       db,
       parentOf: storedParentOf(db),
+      sentryOn: agentHasSentry,
       grantCheck: {
         principal: { kind: "user", id: ownerId },
         parentOf: storedParentOf(db),
@@ -3199,6 +3200,8 @@ export async function bootstrap() {
       ),
       agentAccess: agentKeys.access,
       sentryChanged: () => void toolPolicy.sync.changed(),
+      sentryTurningOn: (agentIds) =>
+        connectionsServiceFor(owner).askForRequestBodies(agentIds),
     }).agents;
 
   const readAgentCapabilities = (agentId: string) =>
@@ -3280,6 +3283,7 @@ export async function bootstrap() {
     companyPolicy,
     agentPolicy,
     toolPolicyChanged: () => void toolPolicy.sync.changed(),
+    agentHasSentry,
     userBudgetsForOperator: composeUserBudgetsAdmin({
       k8s: k8sClient,
       agentStore: { authority: config.agentStore, db },

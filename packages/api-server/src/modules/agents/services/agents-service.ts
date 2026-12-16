@@ -778,6 +778,8 @@ export function createAgentsService(deps: {
   refuseUndecidable: RefuseUndecidable;
   /* UNIT_BOUNDARY_DESCRIPTION: an Agent's Sentry switch changed, or a sub-agent or App was stored, which takes the switch of the Agent that launched it; either decides whether the company security policy's rules apply to calls, so the tool-access policy's data is pushed again. */
   sentryChanged?: () => void;
+  /* UNIT_BOUNDARY_DESCRIPTION: Sentry is being turned on for these Agents, the Agent itself and the sub-agents and Apps it launched: the Secret of every MCP Connection they hold is written again so it asks the gateway for request bodies, which the gate reads on every MCP host once Sentry is on. It runs before the switch is stored, so a write that fails leaves the switch off. */
+  sentryTurningOn?: (agentIds: readonly string[]) => Promise<void>;
   agentEnvRepo: AgentEnvRepository;
   agentIdleTimeoutMinutes: number;
   owner: string | undefined;
@@ -2643,6 +2645,11 @@ export function createAgentsService(deps: {
       if (input.webSearchControl !== undefined)
         patch.webSearchControl = input.webSearchControl || null;
       if (input.sentry !== undefined) patch.sentry = input.sentry || null;
+      if (input.sentry === true)
+        await deps.sentryTurningOn?.([
+          input.id,
+          ...(await deps.parents.subAgentsOf(input.id)),
+        ]);
       const infra =
         Object.keys(patch).length > 0
           ? await deps.repo.updateSpec(input.id, deps.owner, patch)

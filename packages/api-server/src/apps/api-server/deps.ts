@@ -142,6 +142,8 @@ export interface ApiServerDeps {
   };
   /* UNIT_BOUNDARY_DESCRIPTION: tells the tool-access policy's sync that something its data holds changed outside the Connections module, such as an Agent's Sentry switch. */
   toolPolicyChanged: () => void;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent has Sentry on, its own switch or that of the Agent that launched it. */
+  agentHasSentry: (agentId: string) => Promise<boolean>;
   providerStatus: ProviderStatusService;
   outageAlerts: OutageAlertNotices;
   approvalsRelay: ApprovalsRelayService;

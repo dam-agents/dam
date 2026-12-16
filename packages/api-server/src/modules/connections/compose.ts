@@ -541,6 +541,7 @@ export function composeConnectionsForOwner(opts: {
   parentOf: (agentId: string) => Promise<string | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: who grants in this request, and what holds a grant to what its granting principal holds. */
   grantCheck: GrantCheck;
+  sentryOn?: (agentId: string) => Promise<boolean>;
   toolAccessChanged: () => void;
   resolveUserEmail?: (sub: string) => Promise<string | null>;
 }): ConnectionsService & ManagedProviderConnections {
@@ -590,6 +591,7 @@ export function composeConnectionsForOwner(opts: {
     signedIn: opts.signedIn,
     parentOf: opts.parentOf,
     grantCheck: opts.grantCheck,
+    ...(opts.sentryOn && { sentryOn: opts.sentryOn }),
     templates: opts.templates,
     repo,
     secretStore: opts.secretStore,

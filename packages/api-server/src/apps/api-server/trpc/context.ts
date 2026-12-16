@@ -293,6 +293,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       ownerId: owner,
       signedIn,
       parentOf: storedParentOf(db),
+      sentryOn: boot.agentHasSentry,
       grantCheck: { ...acting, reaches: composeBoundaryReach(db) },
       maxSharedKbConnections: config.kbShareMaxConnectionsPerOwner,
       db,
@@ -381,6 +382,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       clearDmOptOut: createSlackDmBridgesRepository(db).clearOptOut,
       api,
       sentryChanged: toolPolicyChanged,
+      sentryTurningOn: (agentIds) => connections.askForRequestBodies(agentIds),
       resolveSlackWorkspace: boot.resolveSlackWorkspace,
       slackChannelMembership: (keycloakSub, slackChannelId, teamId) =>
         channelManager.slackChannelMembership(

@@ -142,6 +142,7 @@ export function composeAgentsModule(deps: {
   actor?: string;
   resolveUserEmail: (sub: string) => Promise<string | null>;
   sentryChanged?: AgentsServiceDeps["sentryChanged"];
+  sentryTurningOn?: AgentsServiceDeps["sentryTurningOn"];
 }): {
   agents: AgentsService;
   isOwnedAgent: (agentId: string) => Promise<boolean>;
@@ -218,6 +219,7 @@ export function composeAgentsModule(deps: {
       viewer: deps.viewer,
       resolveUserEmail: deps.resolveUserEmail,
       ...(deps.sentryChanged && { sentryChanged: deps.sentryChanged }),
+      ...(deps.sentryTurningOn && { sentryTurningOn: deps.sentryTurningOn }),
     }),
     isOwnedAgent: (agentId) =>
       deps.owner ? repo.isOwnedBy(agentId, deps.owner) : Promise.resolve(true),
