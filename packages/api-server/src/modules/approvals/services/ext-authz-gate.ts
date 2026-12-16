@@ -222,19 +222,35 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       };
       const released = new Set<string>();
       let toolCallApproved = false;
-      const unheldAfterWait = async (verdict: ExtAuthzDecision) =>
-        verdict === "allow" &&
-        !(await deps.toolAccess.stillHeld({
+      const usedUp = new Set<string>();
+      /* UNIT_BOUNDARY_DESCRIPTION: the refusal of a request that was about to go out, from the tool-access check made again, or null when it may go. A grant that is gone answers that the Agent does not hold the Connection. A check the policy could not decide says nothing about the grant: it answers that check's retry text, and every approve once this request used up is given back, so the same request, sent again, goes out with it. */
+      const refusedRelease = async (
+        connectionIds: readonly string[],
+      ): Promise<ExtAuthzDecision | null> => {
+        const recheck = await deps.toolAccess.recheck({
           agentId,
-          connectionIds: [
-            ...new Set([
-              ...(connectionId != null ? [connectionId] : []),
-              ...released,
-            ]),
-          ],
+          connectionIds,
           input: toolAccessInput,
           toolCallApproved,
-        }));
+        });
+        if (recheck.kind === "held") return null;
+        if (recheck.kind === "unheld") return unheldConnection();
+        for (const id of usedUp) await deps.repo.returnAllowOnce(id);
+        return {
+          verdict: "refuse",
+          basis: "tool-access",
+          response: recheck.response,
+        };
+      };
+      const refusedAfterWait = async (verdict: ExtAuthzDecision) =>
+        verdict === "allow"
+          ? refusedRelease([
+              ...new Set([
+                ...(connectionId != null ? [connectionId] : []),
+                ...released,
+              ]),
+            ])
+          : null;
       const dotSegmentDeny = (): ExtAuthzDecision => {
         securityLog("warn", "egress.decision", {
           category: "egress",
@@ -341,8 +357,8 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           path,
           toolCall: tools.toolCall,
           signal,
-          stillHeld: () =>
-            deps.toolAccess.stillHeld({
+          recheck: () =>
+            deps.toolAccess.recheck({
               agentId,
               connectionIds: [
                 ...new Set([
@@ -368,18 +384,14 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         if (connectionId != null) released.add(connectionId);
         released.add(tools.toolCall.connection.connectionId);
         toolCallApproved = true;
+        usedUp.add(held.approvalId);
       }
-      const releasedConnectionGone = async () =>
-        released.size > 0 &&
-        !(await deps.toolAccess.stillHeld({
-          agentId,
-          connectionIds: [...released],
-          input: toolAccessInput,
-          toolCallApproved,
-        }));
+      const refusedReleased = async () =>
+        released.size > 0 ? refusedRelease([...released]) : null;
 
       if (deps.platformAllowedAuthorities.includes(`${host}:${port}`)) {
-        if (await releasedConnectionGone()) return unheldConnection();
+        const refused = await refusedReleased();
+        if (refused) return refused;
         securityLog("info", "egress.decision", {
           category: "egress",
           actor: identity.ownerSub,
@@ -412,7 +424,8 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         matched?.verdict !== "allow" &&
         (await deps.providerScopes.covers(agentId, { host, port, tls, path }))
       ) {
-        if (await releasedConnectionGone()) return unheldConnection();
+        const refused = await refusedReleased();
+        if (refused) return refused;
         const overridden = matched?.verdict === "deny";
         securityLog(overridden ? "warn" : "info", "egress.decision", {
           category: "egress",
@@ -469,8 +482,9 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       }
       const contentKey = shown?.kind === "whole" ? shown.key : undefined;
       if (matched && !matched.outside) {
-        if (matched.verdict === "allow" && (await releasedConnectionGone()))
-          return unheldConnection();
+        const refused =
+          matched.verdict === "allow" ? await refusedReleased() : null;
+        if (refused) return refused;
         securityLog(
           matched.verdict === "deny" ? "warn" : "info",
           "egress.decision",
@@ -500,7 +514,7 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       }
 
       if (toolCallApproved && !matched?.outside)
-        return (await releasedConnectionGone()) ? unheldConnection() : "allow";
+        return (await refusedReleased()) ?? "allow";
 
       const attendee = identity.agentId;
       const nonDefaultPort = port === (tls ? 443 : 80) ? undefined : port;
@@ -521,7 +535,9 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             })
           : null;
       if (usedOnce) {
-        if (await unheldAfterWait("allow")) return unheldConnection();
+        usedUp.add(usedOnce);
+        const refused = await refusedAfterWait("allow");
+        if (refused) return refused;
         securityLog("info", "egress.decision", {
           category: "egress",
           actor: identity.ownerSub,
@@ -704,7 +720,8 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         });
       }
       if (verdict === "allow" && settledVerdict.singleUse) {
-        if (await unheldAfterWait(verdict)) return unheldConnection();
+        const refused = await refusedAfterWait(verdict);
+        if (refused) return refused;
         const claimed = await deps.repo
           .consumeAllowOnce({ id: pendingId })
           .catch(() => undefined);
@@ -754,8 +771,10 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
             response: takenRefusal(host),
           };
         }
+        usedUp.add(claimed);
       }
-      if (await unheldAfterWait(verdict)) return unheldConnection();
+      const refusedAtLast = await refusedAfterWait(verdict);
+      if (refusedAtLast) return refusedAtLast;
       securityLog(verdict === "deny" ? "warn" : "info", "egress.decision", {
         category: "egress",
         actor: identity.ownerSub,

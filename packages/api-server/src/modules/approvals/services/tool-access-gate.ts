@@ -121,20 +121,35 @@ export interface HeldToolCall {
 
 export type ToolAccessGateOutcome =
   | { readonly kind: "pass"; readonly connectionIds: readonly string[] }
-  | { readonly kind: "refuse"; readonly response: ToolAccessRefusal }
+  | {
+      readonly kind: "refuse";
+      readonly response: ToolAccessRefusal;
+      /* UNIT_BOUNDARY_DESCRIPTION: set when the request is refused only because the policy could not decide a tool call just now, which a retry can pass. */
+      readonly undecided?: true;
+    }
   | { readonly kind: "hold"; readonly toolCall: HeldToolCall };
+
+/* UNIT_BOUNDARY_DESCRIPTION: what the check of a released request found, made again before the request goes. `held`: it may go. `unheld`: the Agent no longer holds a grant of a Connection the request names, or the check now refuses or holds the request. `undecided`: the policy could not decide a tool call of the request just now, which says nothing about the grant, so the caller answers with `response`, the retry answer of that check, and uses up no approval for it. */
+export type ToolAccessRecheck =
+  | { readonly kind: "held" }
+  | { readonly kind: "unheld" }
+  | { readonly kind: "undecided"; readonly response: ToolAccessRefusal };
+
+export interface ToolAccessReleased {
+  agentId: string;
+  connectionIds: readonly string[];
+  input?: ToolAccessGateInput;
+  toolCallApproved?: boolean;
+}
 
 export interface ToolAccessGate {
   check(input: ToolAccessGateInput): Promise<ToolAccessGateOutcome>;
   /**
-   * UNIT_BOUNDARY_DESCRIPTION: whether a request an approval released may still go: every Connection it names is still one the Agent holds a grant of, and, when the caller passes the request's own input, the whole check still passes. A channel limit the owner changed while the call waited is then refused, and the refusal of that check is the one the caller reads. A check that now holds the request passes only when the caller says the request's tool call was approved, since no second approval may be filed for a released request.
+   * UNIT_BOUNDARY_DESCRIPTION: whether a request an approval released may still go: every Connection it names is still one the Agent holds a grant of, and, when the caller passes the request's own input, the whole check still passes. A channel limit the owner changed while the call waited is then refused, and the refusal of that check is the one the caller reads. A check that now holds the request passes only when the caller says the request's tool call was approved, since no second approval may be filed for a released request. A check the policy could not decide is told apart from a grant that is gone.
    */
-  stillHeld(input: {
-    agentId: string;
-    connectionIds: readonly string[];
-    input?: ToolAccessGateInput;
-    toolCallApproved?: boolean;
-  }): Promise<boolean>;
+  recheck(input: ToolAccessReleased): Promise<ToolAccessRecheck>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether `recheck` finds the request held, for a caller that refuses it the same way whatever else was found. */
+  stillHeld(input: ToolAccessReleased): Promise<boolean>;
 }
 
 const PASS: ToolAccessGateOutcome = { kind: "pass", connectionIds: [] };
@@ -209,7 +224,7 @@ export function createToolAccessGate(deps: {
     reason: string,
     response: ToolAccessRefusal,
     detail: Record<string, unknown> = {},
-  ): ToolAccessGateOutcome {
+  ): Extract<ToolAccessGateOutcome, { kind: "refuse" }> {
     securityLog("warn", "egress.decision", {
       category: "egress",
       actor: input.identity.ownerSub,
@@ -452,14 +467,16 @@ export function createToolAccessGate(deps: {
     });
 
     const [undecided] = ruled.filter((call) => call.rule === "undecided");
-    if (undecided)
-      return refuse(
+    if (undecided) {
+      const refused = refuse(
         input,
         limit,
         "tool-access-undecided",
         undecidedToolCalls(shown, { ids, batch: request.batch }),
         { ...logged, why: undecided.reason },
       );
+      return { ...refused, undecided: true };
+    }
 
     const blocked = ruled.filter((call) => call.rule === "block");
     const [firstBlocked] = blocked;
@@ -521,24 +538,32 @@ export function createToolAccessGate(deps: {
     };
   }
 
+  async function recheck({
+    agentId,
+    connectionIds,
+    input,
+    toolCallApproved = false,
+  }: ToolAccessReleased): Promise<ToolAccessRecheck> {
+    if (connectionIds.length > 0) {
+      const limits = await deps.connections.forAgent(agentId);
+      if (!connectionIds.every((id) => limits.granted(id)))
+        return { kind: "unheld" };
+    }
+    if (input) {
+      const outcome = await check(input);
+      if (outcome.kind === "refuse")
+        return outcome.undecided
+          ? { kind: "undecided", response: outcome.response }
+          : { kind: "unheld" };
+      if (outcome.kind === "hold" && !toolCallApproved)
+        return { kind: "unheld" };
+    }
+    return { kind: "held" };
+  }
+
   return {
-    async stillHeld({
-      agentId,
-      connectionIds,
-      input,
-      toolCallApproved = false,
-    }) {
-      if (connectionIds.length > 0) {
-        const limits = await deps.connections.forAgent(agentId);
-        if (!connectionIds.every((id) => limits.granted(id))) return false;
-      }
-      if (input) {
-        const outcome = await check(input);
-        if (outcome.kind === "refuse") return false;
-        if (outcome.kind === "hold" && !toolCallApproved) return false;
-      }
-      return true;
-    },
+    recheck,
+    stillHeld: async (released) => (await recheck(released)).kind === "held",
     check,
   };
 }

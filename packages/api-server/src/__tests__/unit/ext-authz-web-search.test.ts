@@ -99,16 +99,25 @@ function world(options: WorldOptions = {}) {
       return allowEverything.match();
     },
   };
+  const stillHeld = async ({
+    connectionIds,
+  }: {
+    connectionIds: readonly string[];
+  }) => {
+    if (unheldRead) {
+      unheldRead = false;
+      return false;
+    }
+    return connectionIds.every((id) => held.has(id));
+  };
   const gate = createExtAuthzGate({
     toolAccess: {
       check: async () => ({ kind: "pass" as const, connectionIds: [] }),
-      stillHeld: async ({ connectionIds }) => {
-        if (unheldRead) {
-          unheldRead = false;
-          return false;
-        }
-        return connectionIds.every((id) => held.has(id));
-      },
+      stillHeld,
+      recheck: async (released) =>
+        (await stillHeld(released))
+          ? { kind: "held" as const }
+          : { kind: "unheld" as const },
     },
     toolCallLabels: noToolCallLabels,
     repo: repo.repo,

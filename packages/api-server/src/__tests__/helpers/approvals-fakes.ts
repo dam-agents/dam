@@ -122,6 +122,13 @@ export function makeFakeApprovalsRepo(): FakeRepo {
       row.deliveredAt = new Date();
       return row.id;
     },
+    returnAllowOnce: async (id) => {
+      const row = rows.find(
+        (r) =>
+          r.id === id && r.status === "resolved" && r.verdict === "allow_once",
+      );
+      if (row) row.deliveredAt = null;
+    },
     consumeDenyOnce: async ({ agentId, key }) => {
       const row = rows
         .filter(
@@ -280,6 +287,7 @@ export function makeFakeApprovalsBus(): FakeBus {
 
 export const noToolAccessLimit: ToolAccessGate = {
   check: async () => ({ kind: "pass", connectionIds: [] }),
+  recheck: async () => ({ kind: "held" }),
   stillHeld: async () => true,
 };
 

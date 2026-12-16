@@ -105,6 +105,8 @@ export interface ApprovalsRepository {
         }
       | { id: string },
   ): Promise<string | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: gives back an approve once that a request used up and then did not go out with, so the same request, sent again, can take it. */
+  returnAllowOnce(id: string): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: uses up one deny once of a platform search, by its key: the oldest one that no call has read and whose approval has not reached its expiry. A platform search's tool call stops waiting before its approval ends, so a deny given while no call waits has only the next call with that query to reach. It returns the id it used, or null when there was none. */
   consumeDenyOnce(target: {
     agentId: string;
@@ -453,6 +455,19 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
         .where(and(which, unused))
         .returning({ id: pendingApprovals.id });
       return rows[0]?.id ?? null;
+    },
+
+    async returnAllowOnce(id) {
+      await db
+        .update(pendingApprovals)
+        .set({ deliveredAt: null })
+        .where(
+          and(
+            eq(pendingApprovals.id, id),
+            eq(pendingApprovals.status, "resolved"),
+            eq(pendingApprovals.verdict, "allow_once"),
+          ),
+        );
     },
 
     async consumeDenyOnce({ agentId, key }) {
