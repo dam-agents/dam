@@ -1,6 +1,6 @@
 # Sentry
 
-Last verified: 2026-12-10
+Last verified: 2026-12-16
 
 **Sentry** is an optional extension that fills in the platform's access rules for an Agent and checks the data its tool calls carry.
 One chart value, `sentry.enabled`, installs it with the release.
@@ -38,7 +38,7 @@ The onboarder keeps what it decided and split in a ConfigMap, so a restart decid
 
 ### The data check
 
-Once the platform's policy allows a call of an Agent with Sentry on, or before it asks for an approval, the gate asks the data check about the call ([tool-access](tool-access.md#the-data-check)).
+Once the platform's policy allows a call of an Agent with Sentry on, or before it asks for an approval, the gate asks the data check about the call ([data-check](data-check.md)).
 The data check decides in its own process, with no other service to wait for:
 
 1. It classifies the call's arguments with the model, which finds personal data such as names, email addresses and phone numbers.
@@ -53,6 +53,13 @@ Arguments too large to classify, or that are not well-formed Unicode, are undeci
 The data check decides by the policy OPA serves, so a write of the onboarder reaches it once published.
 It reads the catalogue again every few seconds.
 
+The gate reaches the data check only while Sentry's pod is ready.
+The pod is ready once the model has loaded and a loop of the onboarder has reached the internal Sentry API.
+It is not ready while it starts, restarts or is replaced in an upgrade.
+It is not ready either once the onboarder could not reach that API for three loops in a row.
+Meanwhile every call the gate would ask the data check about is refused with a retry, and none goes out unchecked.
+Calls the data check is not asked about go on as before.
+
 ### What the chart installs
 
 `sentry.enabled` installs the pod, Sentry's Postgres, the tokens and the Keycloak client's secret.
@@ -66,6 +73,7 @@ No data governance service is needed; the data check can send a span of each dec
 - Sentry's services reach the platform through the internal Sentry API alone, with the install's service token.
 - A data rule is kept only once OPA serves the policy it composes to.
 - The data check fails closed: a call it cannot decide, and a refusal no policy sentence states, are undecided, and the gate refuses them.
+- While Sentry's pod is not ready, every call that needs the data check is refused with a retry.
 - A refusal never names how Sentry decided: it quotes the policy and says what the call carries.
 - The data check admits the api-server alone, and Sentry's Postgres admits Sentry's pod alone.
 - Sentry's data rules and destination entries never reach the platform's database.

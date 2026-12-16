@@ -1,6 +1,6 @@
 # Data check
 
-Last verified: 2026-12-14
+Last verified: 2026-12-16
 
 The company security policy can also say which data may leave, such as "Personal data may not leave the company.".
 Such **data rules** are Sentry's own.
@@ -36,11 +36,14 @@ The check fails closed, and refuses the call with a retry.
 That happens on an answer that is undecided, an error status, or an answer that is not a verdict.
 It also happens on no answer within the timeout (Helm `apiServer.sentry.dataCheck.timeoutSeconds`, 6 seconds).
 So does a check that cannot be reached, an Agent that cannot be read, or an install with no token.
+With Sentry installed, the check cannot be reached while Sentry's pod is not ready, as while it starts or upgrades ([sentry](sentry.md#the-data-check)).
+Every checked call of an Agent with Sentry on is then refused with a retry, which is the intended behaviour.
 The question goes to the check's own address only: a redirect is not followed and refuses the call.
 
 ## Guarantees
 
 - With Sentry on and a data check installed, no tool call the tool-access step decides is sent or held for approval without the check's allow.
+- While the check cannot be reached, its calls are refused with a retry, never let through.
 - Data rules never reach the platform's database.
 
 ## Related
