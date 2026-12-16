@@ -16,6 +16,16 @@ export function useUpdateEnvironment() {
   });
 }
 
+export function useRenameEnvironment() {
+  return useMutation({
+    ...trpc.apps.update.mutationOptions(),
+    meta: {
+      ...invalidatesEnvironments,
+      errorToast: "Couldn't rename the App",
+    },
+  });
+}
+
 export function useSetEnvironmentAwake() {
   return useMutation({
     ...trpc.apps.setAwake.mutationOptions(),

@@ -30,7 +30,7 @@ import { AppMenu } from "./app-menu.js";
  * Published, whether it is kept awake, and its agent where the list spans
  * agents. Several addresses sit on a line under the card, each by name, open
  * until someone folds it with the card's chevron. The menu shares it,
- * publishes a Preview, sets its expiry, keeps it awake or lets it sleep
+ * publishes a Preview, sets its expiry, renames it, keeps it awake or lets it sleep
  * again, and deletes it. An Environment is never public.
  */
 export function EnvironmentRow({
@@ -39,12 +39,14 @@ export function EnvironmentRow({
   showAgent,
   onShare,
   onSetExpiry,
+  onRename,
 }: {
   environment: EnvironmentView;
   depth: number;
   showAgent: boolean;
   onShare: (environment: EnvironmentView) => void;
   onSetExpiry: (environment: EnvironmentView) => void;
+  onRename: (environment: EnvironmentView) => void;
 }) {
   const links = environment.endpoints.filter((e) => e.url !== null);
   const several = links.length > 1;
@@ -83,6 +85,7 @@ export function EnvironmentRow({
               environment={environment}
               onShare={onShare}
               onSetExpiry={onSetExpiry}
+              onRename={onRename}
             />
           </div>
         </div>

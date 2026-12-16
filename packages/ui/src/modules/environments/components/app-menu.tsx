@@ -2,6 +2,7 @@ import {
   Asleep,
   Awake,
   Calendar,
+  Edit,
   TrashCan,
   Upload,
   UserMultiple,
@@ -24,15 +25,17 @@ import {
 } from "../api/mutations.js";
 import { keptAwake } from "../lib/environment-list.js";
 
-// UNIT_BOUNDARY_DESCRIPTION: an App card's menu: share it, publish a Preview, set its expiry, keep it awake or let it sleep again, and delete it after a confirmation.
+// UNIT_BOUNDARY_DESCRIPTION: an App card's menu: share it, publish a Preview, set its expiry, rename it, keep it awake or let it sleep again, and delete it after a confirmation.
 export function AppMenu({
   environment,
   onShare,
   onSetExpiry,
+  onRename,
 }: {
   environment: EnvironmentView;
   onShare: (environment: EnvironmentView) => void;
   onSetExpiry: (environment: EnvironmentView) => void;
+  onRename: (environment: EnvironmentView) => void;
 }) {
   const showConfirm = useStore((s) => s.showConfirm);
   const remove = useDeleteEnvironment();
@@ -87,6 +90,10 @@ export function AppMenu({
       <DropdownMenuItem onSelect={() => onSetExpiry(environment)}>
         <Calendar size={14} />
         Set expiration
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => onRename(environment)}>
+        <Edit size={14} />
+        Rename
       </DropdownMenuItem>
       <DropdownMenuItem
         disabled={setAwake.isPending}

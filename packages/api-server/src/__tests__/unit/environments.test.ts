@@ -700,6 +700,38 @@ describe("changing and deleting Apps", () => {
     ]);
   });
 
+  // TEST_SCENARIO: the owner renames an App: its record and its Agent take the new name, its address stays, a name another App of the agent uses is refused as a conflict with nothing changed, and the record keeps its name when the Agent cannot take the new one.
+  it("renames an App and keeps its address", async () => {
+    const { service, agents, repo } = setup();
+    const endpoints = [{ name: "app", port: 80 }];
+    const env = await service.create(
+      vmOwning.id!,
+      { name: "a", endpoints },
+      BY,
+    );
+    await service.create(vmOwning.id!, { name: "b", endpoints }, BY);
+    const host = repo.rows[0]!.host;
+
+    await service.update(env.id, { name: "c" });
+    expect(repo.rows[0]).toMatchObject({ name: "c", host });
+    expect(agents.updated).toEqual([
+      { id: env.id, name: "dev · c", description: "App c of dev" },
+    ]);
+
+    const taken = service.update(env.id, { name: "b" });
+    await expect(taken).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(repo.rows[0]!.name).toBe("c");
+    expect(agents.updated).toHaveLength(1);
+
+    agents.service.update = async () => {
+      throw new Error("agent name taken");
+    };
+    await expect(service.update(env.id, { name: "d" })).rejects.toThrow(
+      /agent name taken/,
+    );
+    expect(repo.rows[0]!.name).toBe("c");
+  });
+
   // TEST_SCENARIO: the owner names the agent's members once, for every App it has or creates later, and adds a person to one App only; the owner's view of each App lists its own members and counts the agent's, so the Share dialog can say who is in through the agent. The agent's own view says only how many people may open each, editors included, never who.
   it("adds people for every App of an agent, or for one", async () => {
     const { service, members } = setup({ editors: ["ed@example.com"] });
