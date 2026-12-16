@@ -105,7 +105,7 @@ export function composeAgentsModule(deps: {
   api: k8s.CoreV1Api;
   resolveSlackWorkspace: AgentsServiceDeps["resolveSlackWorkspace"];
   slackChannelMembership?: AgentsServiceDeps["slackChannelMembership"];
-  isRestricted?: AgentsServiceDeps["isRestricted"];
+  isRestricted: AgentsServiceDeps["isRestricted"];
   agentStateCache: AgentStateCache;
   agentStore: { authority: AgentStoreMode };
   namespace: string;
@@ -205,7 +205,7 @@ export function composeAgentsModule(deps: {
       findSlackBindings: findSlackBindingsByChannelId(deps.db),
       resolveSlackWorkspace: deps.resolveSlackWorkspace,
       slackChannelMembership: deps.slackChannelMembership,
-      ...(deps.isRestricted ? { isRestricted: deps.isRestricted } : {}),
+      isRestricted: deps.isRestricted,
       telegramBinding: deps.telegramBinding,
       slackBinding: deps.slackBinding,
       resolveSlackConversationLabels: deps.resolveSlackConversationLabels,

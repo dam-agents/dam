@@ -754,8 +754,8 @@ export function createTelegramWorker(deps: {
   /* UNIT_BOUNDARY_DESCRIPTION: whether the Agent is a Restricted Agent, by its
    * own mark or its parent's. Such an Agent posts nothing to Telegram: no chat
    * there carries its owner's approval of what it says. A mark that cannot be
-   * read counts as restricted. Absent, no Agent is restricted. */
-  isRestricted?: (agentId: string) => Promise<boolean>;
+   * read counts as restricted. */
+  isRestricted: (agentId: string) => Promise<boolean>;
 }): TelegramWorker {
   const emit = deps.emit ?? defaultEmit;
   const { botToken, makeAcpClient, agents, attendance, brandName } = deps;

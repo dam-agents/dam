@@ -1810,8 +1810,8 @@ export type SlackWorkerDeps = {
   getInstanceOwner: (agentId: string) => Promise<string | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: whether the Agent is a Restricted Agent, by its
    * own mark or its parent's. Its words then reach only its owner's DM unless
-   * the owner approved them. Absent, no Agent is restricted. */
-  isRestricted?: (agentId: string) => Promise<boolean>;
+   * the owner approved them. */
+  isRestricted: (agentId: string) => Promise<boolean>;
   ownerDisplayName: (sub: string) => Promise<string | null>;
   channelRegistry: ChannelRegistry;
   unbindSlackChannel: (
@@ -1930,7 +1930,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     oauthConfig,
     pendingOAuthFlows,
     getInstanceOwner,
-    isRestricted = async () => false,
+    isRestricted,
     ownerDisplayName,
     channelRegistry,
     unbindSlackChannel,

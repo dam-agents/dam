@@ -1718,7 +1718,21 @@ export async function bootstrap() {
       { principal: { kind: "user", id }, parentOf: storedParentOf(db) },
       false,
     );
+  /* UNIT_BOUNDARY_DESCRIPTION: what the egress gate reads for a Restricted Agent. An Agent counts as restricted when it carries the mark or its parent does, so a sub-agent or an App, which keeps rules of its own, is held to its parent's constraint. The hosts inside the organization are read once, when the server starts. */
+  const restrictedParentOf = storedParentOf(db);
+  const restrictedEgress = {
+    insideHosts: loadTrustedHosts(config.insideHostsPath),
+    isRestricted: async (agentId: string) => {
+      const marked = async (id: string | null) =>
+        id !== null && (await agentsRepo.get(id))?.restricted === true;
+      return (
+        (await marked(agentId)) ||
+        (await marked(await restrictedParentOf(agentId)))
+      );
+    },
+  };
   const { agents: systemAgents } = composeAgentsModule({
+    isRestricted: restrictedEgress.isRestricted,
     clearDmOptOut: slackDmBridges.clearOptOut,
     cleanupHooks: [],
     readSlackLoopGuardDrops: (ids) => loopGuardDrops.readMany(ids),
@@ -2222,19 +2236,6 @@ export async function bootstrap() {
   };
   let ownerRequestPorts: OwnerRequestPorts | null = null;
   let heldPrompts: HeldPrompts | null = null;
-  /* UNIT_BOUNDARY_DESCRIPTION: what the egress gate reads for a Restricted Agent. An Agent counts as restricted when it carries the mark or its parent does, so a sub-agent or an App, which keeps rules of its own, is held to its parent's constraint. The hosts inside the organization are read once, when the server starts. */
-  const restrictedParentOf = storedParentOf(db);
-  const restrictedEgress = {
-    insideHosts: loadTrustedHosts(config.insideHostsPath),
-    isRestricted: async (agentId: string) => {
-      const marked = async (id: string | null) =>
-        id !== null && (await agentsRepo.get(id))?.restricted === true;
-      return (
-        (await marked(agentId)) ||
-        (await marked(await restrictedParentOf(agentId)))
-      );
-    },
-  };
   const slackOwnerRequestPorts: OwnerRequestPortsForSlack = {
     view: async (id) => (ownerRequestPorts ? ownerRequestPorts.view(id) : null),
     refuseUnreachable: async (id) =>
@@ -3123,6 +3124,7 @@ export async function bootstrap() {
   };
   const harnessAgentsServiceFor = (owner: string) =>
     composeAgentsModule({
+      isRestricted: restrictedEgress.isRestricted,
       refuseUndecidable: platformRefuseUndecidable(owner),
       clearDmOptOut: slackDmBridges.clearOptOut,
       api,

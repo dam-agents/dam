@@ -134,6 +134,7 @@ export function telegramWorkerHarness(
   };
 
   const worker = createTelegramWorker({
+    isRestricted: async () => false,
     botToken: "4242:test",
     makeAcpClient: () => acp,
     ...(opts.channelPair ? { channelPair: opts.channelPair } : {}),

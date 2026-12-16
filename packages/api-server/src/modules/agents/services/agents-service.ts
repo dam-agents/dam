@@ -954,11 +954,9 @@ export function createAgentsService(deps: {
     teamId: string,
   ) => Promise<SlackChannelMembership>;
   /* UNIT_BOUNDARY_DESCRIPTION: whether the Agent is a Restricted Agent, by its
-   * own mark or its parent's. Such an Agent is bound only where nobody but
-   * its owner drives it: its owner's own Slack DM, or post-only elsewhere,
-   * never on Telegram, and it takes no whispers. Absent, the Agent's own mark
-   * decides. */
-  isRestricted?: (agentId: string) => Promise<boolean>;
+   * own mark or its parent's. Such an Agent is bound only to its owner's own
+   * Slack DM, never on Telegram, and it takes no whispers. */
+  isRestricted: (agentId: string) => Promise<boolean>;
   findSlackBindings: (slackChannelId: string) => Promise<
     {
       agentId: string;
@@ -1412,9 +1410,7 @@ export function createAgentsService(deps: {
     restricted?: boolean | undefined;
   }): Promise<boolean> =>
     agent.restricted === true ||
-    (deps.isRestricted
-      ? await deps.isRestricted(agent.id).catch(() => true)
-      : false);
+    (await deps.isRestricted(agent.id).catch(() => true));
 
   /* UNIT_BOUNDARY_DESCRIPTION: whether a Slack conversation is a 1:1 DM between
    * the bot and one of the owner's own linked Slack accounts: the one place a

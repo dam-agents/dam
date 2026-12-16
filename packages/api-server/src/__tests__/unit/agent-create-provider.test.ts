@@ -203,6 +203,7 @@ function setup(
   const save = vi.fn(async (_agentId: string, _pair: unknown) => {});
   const caller = userKeyCaller(["agents:manage"]);
   const agents = createAgentsService({
+    isRestricted: async () => false,
     refuseUndecidable: refuseUndecidableForSignedInOwner(),
     defaultHarness: "claude-code",
     owner: "owner-1",
