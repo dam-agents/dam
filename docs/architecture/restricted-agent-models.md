@@ -13,7 +13,7 @@ This page is for anyone who changes the model catalog, the pickers or the egress
 A Restricted Agent runs only **In-house Models** ([ubiquitous-language](../ubiquitous-language.md)).
 A model of IBM LiteLLM or Curve Bender is in-house when the provider's model info names a vLLM server as its upstream.
 That is when its `litellm_params.model` starts with `hosted_vllm/`, or its `model_info.litellm_provider` is `hosted_vllm`.
-Every model of the shared CurveBender is in-house, and no model of any other provider is.
+Every model of the shared CurveBender is in-house, and no model of any other provider is: Bob's are not, nor is the Bob harness offered.
 The verdict comes from the listing the model pickers read ([owner-model-catalog](owner-model-catalog.md)), so a model the listing has not judged yet counts as outside.
 A model id listed twice is in-house only when every entry says so.
 A listing that could not read model info keeps what the last one said.
@@ -58,7 +58,6 @@ A create that names no harness and would start on one that is not offered starts
 ## Known limits
 
 - A fallback the LiteLLM operator configures on the proxy itself is not in the call, so the check cannot see it.
-- Bob is not yet in-house: its model info names no upstream, so a Restricted Agent cannot hold the Bob provider.
 - A provider API other than Anthropic's is an outside host: an owner who allows one request sends that conversation out.
 - A new session's harness check lets the session start when the Agent cannot be read; its model calls are still checked.
 
