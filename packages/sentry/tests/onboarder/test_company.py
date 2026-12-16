@@ -13,7 +13,7 @@ import sentry.policy_split as company_policy
 from sentry.policy_split.dg_rules import numbered
 
 from platform_sentry.onboarder import company as company_module
-from platform_sentry.onboarder.clients import SentryApi
+from platform_sentry.onboarder.clients import ApiError, SentryApi
 from platform_sentry.onboarder.log import LOGGER_NAME
 from tests.onboarder.fakes import (
     OPERATIONS,
@@ -482,6 +482,64 @@ def test_the_split_reads_the_description_of_the_first_agent_of_a_name_by_id(comp
     company["box"]["state"] = {}
     company["step"]()
     assert seen[-1] == {"qa-signoff": "First by id."}, "listed in the other order: the same description"
+
+
+def test_a_rule_over_the_platforms_item_limit_is_written_as_several_that_cover_the_same(company, dam, monkeypatch):
+    """The api-server takes at most 100 operations and 100 Agents in one rule: a rule over it is cut
+    into rules with the same text, kind and roles, which cover together what it covers, and no part
+    is ever an empty list, which would cover everything."""
+    tools = [f"tool_{i:03}" for i in range(150)]
+    company["connections"][:] = [github(tools=tools, operations={})]
+    company["enforcing"].update({f"agent-{i:03}": {"name": "qa-signoff", "description": "QA."} for i in range(130)})
+    wide = company_policy.RoleRule(
+        text="Only testers use these tools.",
+        kind="restrict",
+        operations=[f"GitHub.{t}" for t in tools],
+        roles=["tester"],
+    )
+    many = company_policy.RoleRule(
+        text="The QA sign-off agent is used by testers only.", kind="restrict", agents=["qa-signoff"], roles=["tester"]
+    )
+    monkeypatch.setattr(company_policy, "split", lambda *a, **k: company_policy.Split(role_rules=[wide, many]))
+    dam.policy = {"text": STORY, "version": 1, "rulesVersion": None, "rules": []}
+    company["step"]()
+    (put,) = company_puts(dam)
+    rules = put["body"]["rules"]
+    assert [(r["text"], len(r["operations"]), len(r["agents"])) for r in rules] == [
+        (wide.text, 100, 0),
+        (wide.text, 50, 0),
+        (many.text, 0, 100),
+        (many.text, 0, 31),
+    ]
+    assert all(r["kind"] == "restrict" and r["roles"] == ["tester"] for r in rules)
+    assert [o["tool"] for r in rules[:2] for o in r["operations"]] == tools
+    assert sorted(a for r in rules[2:] for a in r["agents"]) == sorted(company["enforcing"])
+    assert dam.policy["rulesVersion"] == 1, "the platform took them"
+    company["step"]()
+    assert len(company_puts(dam)) == 1, "the platform holds them"
+
+
+def test_the_data_rules_are_written_when_the_platform_refuses_the_access_rules(company, dam, stores, monkeypatch):
+    """A rule the platform refuses (here over 100 roles, which are never cut: two restricts with
+    part of the roles each would ask for both) leaves its earlier access rules in force, and the
+    version's data rules are written all the same."""
+    roles = [f"role-{i:03}" for i in range(101)]
+    company["roles_provider"].roles[:] = roles
+    wide = company_policy.RoleRule(text="Only these roles close an issue.", kind="restrict", roles=roles)
+    monkeypatch.setattr(
+        company_policy,
+        "split",
+        lambda text, ops, agents, realm, cat, vocabulary, scope=company_policy.ORGANISATION, policy_version="", **k: (
+            company_policy.Split(
+                role_rules=[wide], data_rules=numbered(company_policy.template(PII_RULE, scope, policy_version))
+            )
+        ),
+    )
+    dam.policy = {"text": STORY, "version": 1, "rulesVersion": None, "rules": []}
+    with pytest.raises(ApiError) as refused:
+        company["step"]()
+    assert refused.value.status == 400 and dam.policy["rulesVersion"] is None
+    assert version(stores.organisation) == "1" and sentences(stores.organisation) == [DATA_SENTENCE]
 
 
 def test_rules_dam_holds_without_a_kind_are_written_again(company, dam):

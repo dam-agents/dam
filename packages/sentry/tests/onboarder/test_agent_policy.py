@@ -342,6 +342,41 @@ def test_dam_refusing_one_agent_stops_no_other(world, dam, stores, caplog):
     assert '"agent-policy-failed", "agent": "agent-q"' in caplog.text
 
 
+def test_an_agents_rule_over_the_platforms_item_limit_is_written_as_several(world, dam, llm):
+    """The api-server takes at most 100 operations in one rule: a rule over it is cut into rules
+    with the same text, kind and roles, which cover together what it covers."""
+    tools = [f"tool_{i:03}" for i in range(150)]
+    world["seen"]["agent-w"] = [github(tools=tools, operations={})]
+    llm["answer"] = lambda text: Draft(
+        role_rules=[RoleRule(text=CLOSE, kind="restrict", operations=[f"GitHub.{t}" for t in tools], roles=["tester"])]
+    )
+    saved(dam, "agent-w", CLOSE, 1)
+    world["step"]()
+    (put,) = dam.agent_rule_puts("agent-w")
+    rules = put["body"]["rules"]
+    assert [(r["text"], r["kind"], r["roles"], len(r["operations"])) for r in rules] == [
+        (CLOSE, "restrict", ["tester"], 100),
+        (CLOSE, "restrict", ["tester"], 50),
+    ]
+    assert [o["tool"] for r in rules for o in r["operations"]] == tools
+    assert dam.agent_policies["agent-w"]["rulesVersion"] == 1
+
+
+def test_an_agents_data_rules_are_written_when_the_platform_refuses_its_access_rules(world, dam, stores, llm, caplog):
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    roles = [f"role-{i:03}" for i in range(101)]
+    world["roles"].roles[:] = roles
+    llm["answer"] = lambda text: Draft(
+        role_rules=[RoleRule(text=CLOSE, kind="restrict", operations=["GitHub.issue_write.close"], roles=roles)],
+        data_rules=answer_for(DATA).data_rules,
+    )
+    saved(dam, "agent-w", f"{CLOSE} {DATA}", 1)
+    world["step"]()
+    assert dam.agent_policies["agent-w"]["rulesVersion"] is None, "refused: over 100 roles are never cut"
+    assert sentences(stores.agent("agent-w")) == [DATA] and stores.agent("agent-w")["policy"]["version"] == "1"
+    assert '"agent-policy-failed"' in caplog.text and "400" in caplog.text
+
+
 def test_a_catalogue_that_cannot_be_read_fails_the_split_closed(world, dam, llm, caplog):
     caplog.set_level(logging.INFO, logger=LOGGER_NAME)
     world["catalogue"].error = RuntimeError("the catalogue is unreadable")

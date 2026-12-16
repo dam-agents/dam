@@ -36,6 +36,28 @@ from .state import StateStore
 # The code that splits the company policy, sentry's ``sentry.policy_split``: a change to it splits the
 # policy again.
 RENDER_COMPANY = "".join(p.read_text() for p in sorted(Path(company_policy.__file__).parent.glob("*.py")))
+# The most operations, and the most Agents, the api-server takes in one rule (COMPANY_RULE_MAX_ITEMS).
+RULE_MAX_ITEMS = 100
+
+
+def _parts(items: list) -> list[list]:
+    """``items`` in parts of at most ``RULE_MAX_ITEMS``; an empty list, which covers every one, stays
+    one empty part, and no other part is ever empty."""
+    return [items[i : i + RULE_MAX_ITEMS] for i in range(0, len(items), RULE_MAX_ITEMS)] or [[]]
+
+
+def cut(rule: dict) -> list[dict]:
+    """A rule over the api-server's item limit as several rules with the same text, kind, roles and,
+    for a company rule, Agents, that cover together what it covers: one per part of its operations
+    and, for a company rule, per part of its Agents. Its roles are never cut, since two restricts
+    with part of the roles each would ask for both: a rule over 100 roles stays one, and the
+    api-server refuses it."""
+    agent_parts = _parts(rule["agents"]) if "agents" in rule else [None]
+    return [
+        {**rule, "operations": ops, **({} if agents is None else {"agents": agents})}
+        for ops in _parts(rule["operations"])
+        for agents in agent_parts
+    ]
 
 
 def ids_by_name(enforcing: dict) -> dict[str, list[str]]:
@@ -74,10 +96,11 @@ def company_rules_of(
     """The split's access-control rules (its role rules) as the platform's company rules: each sentence, its
     kind (grant or restrict), the operations it covers ({host, tool, operation} on each Connection's
     own host, operation None for the whole tool), the agents it covers by id (every Agent of each
-    name it names), and its roles. Data rules never go to the platform: they go to the data check."""
+    name it names), and its roles; a rule over the api-server's item limit as several (``cut``).
+    Data rules never go to the platform: they go to the data check."""
     out = []
     for rule in found.role_rules:
-        out.append(
+        out += cut(
             {
                 "text": rule.text,
                 "kind": rule.kind,
@@ -167,7 +190,9 @@ def company_step(
     """Keep the company rules current. A new policy version is split once (one LLM pass). Its
     access-control rules are written to the platform, which decides every call from them, and its
     data rules to the rule store, which the data check decides each call's data from; each is
-    written again, with no LLM, whenever its holder does not hold it. While a version is being
+    written again, with no LLM, whenever its holder does not hold it. The data rules are written
+    whatever the platform answered to the access rules; a refusal (a rule over 100 roles, more than
+    200 rules) then raises, and the platform keeps the earlier version's access rules. While a version is being
     split, or when it could not be (the split failed), and when the store refuses a write, the
     platform and the store keep the earlier version's rules. The operations are those of the
     Connections the agents with Sentry on hold (``connections``, as the API lists them); a change
@@ -214,7 +239,9 @@ def company_step(
         state = {**state, "version": policy["version"]}  # the same text saved again: the split holds
         store.save_company({k: v for k, v in state.items() if k != "data_failed"})
     found = company_policy.Split.model_validate(state["split"])
-    write_company_rules(api, policy, company_rules_of(found, ids, where))
-    body = data_rules.write_body(found, state["version"], ids)
-    data_rules.write_rules(data.store, data.opa, body, state, retry_seconds=retry_seconds)
+    try:
+        write_company_rules(api, policy, company_rules_of(found, ids, where))
+    finally:
+        body = data_rules.write_body(found, state["version"], ids)
+        data_rules.write_rules(data.store, data.opa, body, state, retry_seconds=retry_seconds)
     return state

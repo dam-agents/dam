@@ -53,6 +53,16 @@ SERVER_TOOLS = {
 }
 OPERATIONS = {"issue_write": ["close", "reopen", "assign", "label", "edit", "create"]}
 EVERY = object()
+# The api-server's bounds on one write of policy rules: items of one rule, and rules.
+RULE_MAX_ITEMS = 100
+RULES_MAX = 200
+
+
+def _out_of_bounds(rules: list[dict]) -> bool:
+    """A write the api-server refuses: a rule over its item limit, or too many rules."""
+    return len(rules) > RULES_MAX or any(
+        len(r.get(key) or []) > RULE_MAX_ITEMS for r in rules for key in ("operations", "agents", "roles")
+    )
 
 
 def _answer(handler: BaseHTTPRequestHandler, status: int, body) -> None:
@@ -159,6 +169,8 @@ class FakeApi(_Served):
                     body = req["body"]
                     if any(r.get("kind") not in ("grant", "restrict") for r in body["rules"]):
                         return _answer(self, 400, {"error": "bad-request", "message": "a rule has no kind"})
+                    if _out_of_bounds(body["rules"]):
+                        return _answer(self, 400, {"error": "bad-request", "message": "too many items"})
                     if body["version"] != fake.policy["version"]:
                         return _answer(self, 409, {"error": "stale-version", "message": "the policy moved on"})
                     fake.policy = {
@@ -178,7 +190,7 @@ class FakeApi(_Served):
                         or "agents" in r
                         or "dg_rules" in r
                         for r in body["rules"]
-                    ):
+                    ) or _out_of_bounds(body["rules"]):
                         return _answer(self, 400, {"error": "bad-request", "message": "a malformed rule"})
                     if body["version"] != held["version"]:
                         return _answer(self, 409, {"error": "stale-version", "message": "the policy moved on"})

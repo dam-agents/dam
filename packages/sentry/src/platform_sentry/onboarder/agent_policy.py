@@ -43,7 +43,7 @@ from sentry.llm import LLMSettings
 
 from . import data_rules
 from .clients import ApiError, SentryApi
-from .company import RENDER_COMPANY, company_operations, comparable_operations, ids_by_name, rule_operations
+from .company import RENDER_COMPANY, company_operations, comparable_operations, cut, ids_by_name, rule_operations
 from .log import log
 
 
@@ -64,10 +64,14 @@ class _Store(Protocol):
 def agent_rules_of(found: company_policy.Split, where: dict[str, list[dict]]) -> list[dict]:
     """The split's access rules (its role rules) as the platform's agent policy rules: each clause, its kind,
     the operations it covers on the Agent's own Connections ({host, tool, operation}; none: every
-    operation of the Agent) and its roles. No rule names an Agent: it is scoped by the endpoint."""
+    operation of the Agent) and its roles; a rule over the api-server's item limit as several
+    (``company.cut``). No rule names an Agent: it is scoped by the endpoint."""
     return [
-        {"text": r.text, "kind": r.kind, "operations": rule_operations(r, where), "roles": sorted(r.roles)}
+        part
         for r in found.role_rules
+        for part in cut(
+            {"text": r.text, "kind": r.kind, "operations": rule_operations(r, where), "roles": sorted(r.roles)}
+        )
     ]
 
 
@@ -137,7 +141,8 @@ def agent_policy(
 ) -> None:
     """Keep one Agent's policy rules current: split it when what it depends on changed (one LLM
     pass, none for an empty policy), then write its access rules to the platform and its data rules
-    to the rule store, each only when its holder does not hold them. Raises when the API or the
+    to the rule store, each only when its holder does not hold them; the data rules whatever the
+    platform answered to the access rules. Raises when the API or the
     store cannot be reached; a failed split is logged and recorded in ``policies`` instead, and a
     write the store refuses is logged."""
     policy = api.agent_policy(agent_id)
@@ -190,11 +195,18 @@ def agent_policy(
             unclear=[u.model_dump() for u in found.unclear],
         )
     found = company_policy.Split.model_validate(entry["split"])
-    write_agent_rules(api, agent_id, policy, agent_rules_of(found, where))
-    body = data_rules.write_body(found, entry["version"], ids or {}, agent_id=agent_id)
-    data_rules.write_rules(
-        data.store, data.opa, body, policies.setdefault(agent_id, entry), agent_id=agent_id, retry_seconds=retry_seconds
-    )
+    try:
+        write_agent_rules(api, agent_id, policy, agent_rules_of(found, where))
+    finally:
+        body = data_rules.write_body(found, entry["version"], ids or {}, agent_id=agent_id)
+        data_rules.write_rules(
+            data.store,
+            data.opa,
+            body,
+            policies.setdefault(agent_id, entry),
+            agent_id=agent_id,
+            retry_seconds=retry_seconds,
+        )
 
 
 def agent_policy_step(
