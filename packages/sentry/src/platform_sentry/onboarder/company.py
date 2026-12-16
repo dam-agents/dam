@@ -172,17 +172,18 @@ def company_step(
     platform and the store keep the earlier version's rules. The operations are those of the
     Connections the agents with Sentry on hold (``connections``, as the API lists them); a change
     to them splits the policy again. ``llm`` is the LLM's settings; none given, the ``LLM_*``
-    environment's."""
+    environment's. The realm roles are read on every call, so a role created later splits the
+    policy again; a realm that cannot be read raises, and the earlier rules hold."""
     policy = api.company_policy()
     ids = ids_by_name(enforcing)
     ops, where = company_operations(connections)
+    realm_roles = roles.role_names()
     material = hashlib.sha256(
-        json.dumps([policy["text"], sorted(ids), sorted(ops.items()), RENDER_COMPANY]).encode()
+        json.dumps([policy["text"], sorted(ids), sorted(ops.items()), sorted(realm_roles), RENDER_COMPANY]).encode()
     ).hexdigest()[:16]
     if state.get("material") != material or data_rules.old_split(state.get("split") or {}):
         log("company-policy-splitting", version=policy["version"], chars=len(policy["text"]))
         agents = {name: enforcing[agent_ids[0]]["description"] for name, agent_ids in ids.items()}
-        realm_roles = roles.role_names()
         try:
             catalogue_rules = catalogue.fetch()
             found = company_policy.split(

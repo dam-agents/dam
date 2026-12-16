@@ -112,6 +112,7 @@ def company(monkeypatch, dam, stores):
         "connections": connections,
         "operations": seen_ops,
         "roles": seen_roles,
+        "roles_provider": roles,
         "catalogue": catalogue,
         "box": box,
         "enforcing": enforcing,
@@ -179,6 +180,49 @@ def test_the_split_takes_its_roles_from_the_realm_roles_provider(dam, company):
     dam.policy = {"text": STORY, "version": 1, "rulesVersion": None, "rules": []}
     company["step"]()
     assert company["roles"] == [["developer", "qa-lead", "tester"]]
+
+
+def test_a_role_created_after_the_split_splits_the_policy_again(dam, company, monkeypatch):
+    """A restrict on a role the realm does not hold yet is not enforced; once the role is created,
+    the same text is split again and the restrict is written."""
+    splits = []
+    found = company_policy.Split(
+        role_rules=[
+            company_policy.RoleRule(
+                text="Only auditors close an issue.",
+                kind="restrict",
+                operations=["GitHub.issue_write.close"],
+                roles=["auditor"],
+            )
+        ]
+    )
+    monkeypatch.setattr(company_policy, "split", lambda text, *a, **k: splits.append(text) or found)
+    dam.policy = {"text": "Only auditors close an issue.", "version": 1, "rulesVersion": None, "rules": []}
+    company["step"]()
+    assert company_puts(dam)[-1]["body"]["rules"] == [], "no such role yet: the restrict is not enforced"
+
+    company["roles_provider"].roles.append("auditor")
+    company["step"]()
+    assert len(splits) == 2, "a new realm role splits the same text again"
+    assert [(r["text"], r["roles"]) for r in company_puts(dam)[-1]["body"]["rules"]] == [
+        ("Only auditors close an issue.", ["auditor"])
+    ]
+
+
+def test_a_realm_that_cannot_be_read_splits_nothing_and_keeps_the_rules(dam, company, stores):
+    dam.policy = {"text": STORY, "version": 1, "rulesVersion": None, "rules": []}
+    company["step"]()
+    held = (json.loads(json.dumps(dam.policy)), stores.organisation)
+
+    def down():
+        raise OSError("the realm cannot be read")
+
+    company["roles_provider"].role_names = down
+    dam.policy = {**dam.policy, "text": STORY + " Developers may comment.", "version": 2}
+    with pytest.raises(OSError):
+        company["step"]()
+    assert company["splits"] == [STORY], "no split with no roles"
+    assert dam.policy["rules"] == held[0]["rules"] and stores.organisation == held[1], "nothing removed"
 
 
 def test_the_integration_has_no_keycloak_client_of_its_own():
