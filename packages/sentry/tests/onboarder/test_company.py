@@ -557,7 +557,8 @@ def test_the_data_rules_are_written_when_the_platform_refuses_the_access_rules(c
         company_policy,
         "split",
         lambda text, ops, agents, realm, cat, vocabulary, scope=company_policy.ORGANISATION, policy_version="", **k: (
-            company_policy.Split(
+            company["splits"].append(text)
+            or company_policy.Split(
                 role_rules=[wide], data_rules=numbered(company_policy.template(PII_RULE, scope, policy_version))
             )
         ),
@@ -567,6 +568,10 @@ def test_the_data_rules_are_written_when_the_platform_refuses_the_access_rules(c
         company["step"]()
     assert refused.value.status == 400 and dam.policy["rulesVersion"] is None
     assert version(stores.organisation) == "1" and sentences(stores.organisation) == [DATA_SENTENCE]
+    with pytest.raises(ApiError):
+        company["step"]()
+    assert len(company_puts(dam)) == 2, "written again every loop"
+    assert company["splits"] == [STORY], "with the split already made: no new model call"
 
 
 def test_rules_dam_holds_without_a_kind_are_written_again(company, dam):

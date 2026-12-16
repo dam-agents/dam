@@ -202,7 +202,8 @@ def company_step(
     split, or when it could not be (the split failed), and when the store refuses a write, the
     platform and the store keep the earlier version's rules. The operations are those of the
     Connections the agents with Sentry on hold (``connections``, as the API lists them); a change
-    to them splits the policy again. ``llm`` is the LLM's settings; none given, the ``LLM_*``
+    to them splits the policy again. ``state`` is updated in place, so a write that raises after a
+    split keeps the split for the next loop. ``llm`` is the LLM's settings; none given, the ``LLM_*``
     environment's. The realm roles are read on every call, so a role created later splits the
     policy again; a realm that cannot be read raises, and the earlier rules hold."""
     policy = api.company_policy()
@@ -231,7 +232,8 @@ def company_step(
             log("company-policy-failed", version=policy["version"], error=type(err).__name__, detail=str(err)[:300])
             return state
         found = company_policy.checked(found, ops, agents, realm_roles)
-        state = {"material": material, "version": policy["version"], "split": found.model_dump()}
+        state.clear()
+        state.update({"material": material, "version": policy["version"], "split": found.model_dump()})
         store.save_company(state)
         log(
             "company-policy-split",
@@ -242,7 +244,7 @@ def company_step(
             unclear=[u.model_dump() for u in found.unclear],
         )
     if state.get("version") != policy["version"]:
-        state = {**state, "version": policy["version"]}  # the same text saved again: the split holds
+        state["version"] = policy["version"]  # the same text saved again: the split holds
         store.save_company({k: v for k, v in state.items() if k != "data_failed"})
     found = company_policy.Split.model_validate(state["split"])
     try:
