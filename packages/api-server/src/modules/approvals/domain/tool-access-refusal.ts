@@ -15,6 +15,7 @@ export interface ToolAccessLimit {
 const REFUSAL = "connection-tool-access";
 const TOOL_ACCESS_ERROR_CODE = -32003;
 const MAX_SHOWN_NAME = 100;
+const MAX_SHOWN_REASON = 400;
 const MAX_SHOWN_TOOLS = 5;
 
 function shown(name: string): string {
@@ -22,6 +23,31 @@ function shown(name: string): string {
     .replace(/[\u0000-\u001f\u007f]/g, "")
     .slice(0, MAX_SHOWN_NAME);
   return cleaned === "" ? "no method" : cleaned;
+}
+
+function quoted(reason: string): string {
+  const flat = reason.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  return flat.length > MAX_SHOWN_REASON
+    ? `${flat.slice(0, MAX_SHOWN_REASON - 1)}…`
+    : flat;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a restrict of the company security policy, or of the agent's own policy, that refused a call, as a refusal names it: the policy's own sentence, the person the Agent acts for who does not meet it (null when nobody signed in is behind the call), and the roles any one of which they would need.
+export interface RefusingCompanyRule {
+  readonly text: string;
+  readonly person: string | null;
+  readonly roles: readonly string[];
+}
+
+function policyWhy(says: string, rule: RefusingCompanyRule): string {
+  const roles = rule.roles.map(shown);
+  const who =
+    rule.person === null
+      ? "nobody signed in is behind this call"
+      : roles.length === 1
+        ? `${shown(rule.person)} does not hold ${roles[0]!}`
+        : `${shown(rule.person)} holds none of ${roles.join(", ")}`;
+  return `${says} says: "${quoted(rule.text)}" and ${who}`;
 }
 
 function limits(limit: ToolAccessLimit): string {
@@ -102,7 +128,7 @@ function refusedList(refused: readonly RefusedTool[]): string {
   return `the tools ${named.join(", ")} are`;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call of a tool that is blocked for this agent. It is a JSON-RPC error on a successful HTTP reply, one for each request of the body that has an id, and none for an answer the client sent to the server, so the MCP client hands the text to the agent as the tool's error and the session goes on. The text says that the platform's gateway refused the call, not the server, names the tool and the Connection, says the tool is blocked for this agent, and says who can allow it and where. A tool refused by a rule of one of its operations is named by that operation ("the close operation of the tool "issue_write""). A tool whose Ask once rule remembers a deny says it was denied before, and when, and that Ask again asks anew.
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call of a tool that is blocked for this agent. It is a JSON-RPC error on a successful HTTP reply, one for each request of the body that has an id, and none for an answer the client sent to the server, so the MCP client hands the text to the agent as the tool's error and the session goes on. The text says that the platform's gateway refused the call, not the server, names the tool and the Connection, says the tool is blocked for this agent, and says who can allow it and where. A tool refused by a rule of one of its operations is named by that operation ("the close operation of the tool "issue_write""). A tool whose Ask once rule remembers a deny says it was denied before, and when, and that Ask again asks anew. A call a restrict of the company security policy refused quotes the policy's sentence and names the person who does not meet it, or says nobody signed in is behind the call, and says only an Operator changes the policy; one a restrict of the agent's own policy refused quotes it as "the agent's policy says: …" the same way, and says only the agent's owner changes it.
 export function refusedToolCalls(
   limit: ToolAccessLimit,
   input: {
@@ -110,9 +136,19 @@ export function refusedToolCalls(
     ids: readonly JsonRpcId[];
     batch: boolean;
     deniedBefore?: { answeredAt: string };
+    company?: RefusingCompanyRule;
+    agentPolicy?: RefusingCompanyRule;
   },
 ): ToolAccessRefusal {
   const unsent = input.batch ? " No request of this batch was sent." : "";
+  if (input.company) {
+    const message = `Refused by the platform's egress gateway, not by ${limit.host}: ${refusedList(input.refused)} blocked for this agent on the Connection "${limit.connectionName}", because ${policyWhy("the company security policy", input.company)}, so the call was not made.${unsent} The company security policy applies to every agent it is turned on for; only an Operator can change it, on the Operator page, and who holds a role is set in the install's sign-in.`;
+    return jsonRpcErrors(message, input.ids, input.batch);
+  }
+  if (input.agentPolicy) {
+    const message = `Refused by the platform's egress gateway, not by ${limit.host}: ${refusedList(input.refused)} blocked for this agent on the Connection "${limit.connectionName}", because ${policyWhy("the agent's policy", input.agentPolicy)}, so the call was not made.${unsent} The agent's policy applies to this agent alone; only its owner can change it, in the agent's General settings, and who holds a role is set in the install's sign-in.`;
+    return jsonRpcErrors(message, input.ids, input.batch);
+  }
   const tools = refusedList(input.refused);
   const [only] = input.refused;
   const before =
@@ -143,6 +179,27 @@ export function channelLimitRefusal(
     ? " No request of this batch was sent."
     : " So it was not sent.";
   const message = `Refused by the platform's egress gateway, not by ${limit.host}: the Connection "${limit.connectionName}" lets this agent read only the Slack channels its owner picked, and ${refused} not a read of one of those channels.${unsent} Only the owner can change the channels, signed in, in this agent's Connections.`;
+  return jsonRpcErrors(message, input.ids, input.batch);
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call of an Agent with Sentry on that reaches a grant its owner limited to some channels, where the tool-access policy, which decides every call of such an Agent, cannot place that grant. The call is refused whatever the grant's own rule says: the text says the platform's gateway refused it, names the Connection, says it is limited to some channels and that the policy cannot place it, names at most five refused tools and then how many more there are, and says who can change the grant and where.
+export function unplacedGrantRefusal(
+  limit: ToolAccessLimit,
+  input: {
+    refused: readonly string[];
+    ids: readonly JsonRpcId[];
+    batch: boolean;
+  },
+): ToolAccessRefusal {
+  const atMost = input.refused.slice(0, MAX_SHOWN_TOOLS);
+  const more = input.refused.length - atMost.length;
+  const named = `${toolList(atMost)}${more > 0 ? ` and ${more} more` : ""}`;
+  const refused =
+    input.refused.length === 1
+      ? `the call of "${shown(input.refused[0]!)}" was`
+      : `the calls of ${named} were`;
+  const unsent = input.batch ? " No request of this batch was sent." : "";
+  const message = `Refused by the platform's egress gateway, not by ${limit.host}: the Connection "${limit.connectionName}" is limited to the channels its owner picked, and the tool access of an agent with Sentry is decided by the policy, which cannot place this Connection's grant, so ${refused} not made.${unsent} Only the owner can change the grant, signed in, in this agent's Connections.`;
   return jsonRpcErrors(message, input.ids, input.batch);
 }
 
@@ -205,6 +262,20 @@ export function batchedToolCalls(
 ): ToolAccessRefusal {
   const message = `Refused by the platform's egress gateway, not by ${limit.host}: a tool call in this batch needs approval for this agent on the Connection "${limit.connectionName}", and the gateway asks for approval of one call at a time, so no request of this batch was sent. Send each tools/call in a request of its own.`;
   return jsonRpcErrors(message, input.ids, true);
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call that needs approval on two hosts at once, the TLS server name's and the Host header's, for an agent with Sentry on: one approval answers one Connection's ask, so the call is not held and not sent.
+export function twoHostsAsk(
+  first: ToolAccessLimit,
+  second: ToolAccessLimit,
+  input: { tool: string; id: JsonRpcId | undefined },
+): ToolAccessRefusal {
+  const message = `Refused by the platform's egress gateway, not by ${first.host}: the call of "${shown(input.tool)}" names two hosts, ${first.host} and ${second.host}, and needs approval for this agent on the Connection "${first.connectionName}" and on the Connection "${second.connectionName}". One approval answers one Connection, so the call was not sent. Send it with the same host as its server name and its Host header.`;
+  return jsonRpcErrors(
+    message,
+    input.id === undefined ? [] : [input.id],
+    false,
+  );
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call that names no tool, on a Connection that limits the tool calls of this agent: the gateway cannot tell the tool's rule, and nobody could tell what they approve, so it is not held and not sent.

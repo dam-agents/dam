@@ -4,7 +4,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    agent-platform.ai/crd-schema-generation: "23"
+    agent-platform.ai/crd-schema-generation: "24"
     controller-gen.kubebuilder.io/version: v0.23.0
     helm.sh/resource-policy: keep
   name: agents.agent-platform.ai
@@ -316,6 +316,12 @@ spec:
                   SecretRef names a K8s Secret whose keys are envFrom-projected into the
                   agent container (operator-supplied envs).
                 type: string
+              sentry:
+                description: |-
+                  Sentry puts the agent's tool calls under the rules of the company
+                  security policy. The api-server reads the switch from its own records;
+                  the gateway and the agent's machine do not read this field.
+                type: boolean
               storageClass:
                 description: |-
                   StorageClass pins the storage class this Agent's workspace volumes

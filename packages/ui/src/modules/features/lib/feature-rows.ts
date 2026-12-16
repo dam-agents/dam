@@ -60,6 +60,11 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
       description:
         "Your artifacts load nothing from other sites and cannot send data to them. An artifact that needs an outside image or library shows gaps until its agent fixes it.",
     },
+    sentry: {
+      label: "Sentry",
+      description:
+        "Offer the Sentry switch and the agent policy in an agent's General settings, and the company security policy on the Operator page, on an install that has Sentry. An agent with Sentry on keeps its switch and its rules whatever you choose here.",
+    },
     "slack-owner-requests": {
       label: "Owner requests in Slack",
       description:

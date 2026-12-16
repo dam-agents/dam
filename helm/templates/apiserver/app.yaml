@@ -21,6 +21,13 @@ spec:
       targetPort: http
       protocol: TCP
       name: http
+    {{- if and .Values.apiServer.sentry.enabled .Values.apiServer.sentry.serviceTokenSecret }}
+    # Sentry's in-cluster API, which no ingress routes to.
+    - port: {{ .Values.apiServer.sentry.port }}
+      targetPort: sentry
+      protocol: TCP
+      name: sentry
+    {{- end }}
   selector:
     app.kubernetes.io/component: apiserver
     app.kubernetes.io/instance: {{ .Release.Name }}
@@ -184,6 +191,10 @@ spec:
               name: harness
             - containerPort: {{ .Values.apiServer.extAuthzPort }}
               name: ext-authz
+            {{- if and .Values.apiServer.sentry.enabled .Values.apiServer.sentry.serviceTokenSecret }}
+            - containerPort: {{ .Values.apiServer.sentry.port }}
+              name: sentry
+            {{- end }}
           lifecycle:
             preStop:
               exec:
@@ -363,6 +374,30 @@ spec:
             {{- if .Values.apiServer.telegramBotName }}
             - name: TELEGRAM_BOT_USERNAME
               value: {{ .Values.apiServer.telegramBotName | quote }}
+            {{- end }}
+            {{- with .Values.apiServer.sentry }}
+            {{- if .enabled }}
+            - name: SENTRY_ENABLED
+              value: "true"
+            {{- with .name }}
+            - name: SENTRY_NAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .description }}
+            - name: SENTRY_DESCRIPTION
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .serviceTokenSecret }}
+            - name: SENTRY_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: token
+                  optional: true
+            - name: SENTRY_PORT
+              value: {{ $.Values.apiServer.sentry.port | quote }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- if .Values.e2e.enabled }}
             - name: E2E_ENABLED

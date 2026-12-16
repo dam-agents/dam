@@ -11,6 +11,7 @@ import { match } from "ts-pattern";
 import { Badge } from "@/components/ui/badge";
 import { DisclosureToggle } from "@/components/ui/disclosure";
 
+import type { ShownCompanyRule } from "../../company-policy/components/company-rule-note.js";
 import { ToolRuleControl } from "../forms/tool-rule-control.js";
 import {
   exceptionsOf,
@@ -65,6 +66,23 @@ interface Props {
   onChange: (next: GrantToolAccess) => void;
   defaultOpen?: boolean;
   remembered?: ToolAnswers;
+  company?: CompanyRulesOfTools;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the company rules that cover the Agent on this Connection, by tool and operation (null for the whole tool), read-only. */
+export type CompanyRulesOfTools = readonly (ShownCompanyRule & {
+  readonly tool: string;
+  readonly operation: string | null;
+})[];
+
+function companyOf(
+  company: CompanyRulesOfTools | undefined,
+  tool: string,
+  operation: string | null,
+): readonly ShownCompanyRule[] {
+  return (company ?? []).filter(
+    (rule) => rule.tool === tool && rule.operation === operation,
+  );
 }
 
 function answerNode(
@@ -92,7 +110,7 @@ function answerNode(
   ) : null;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one group of an MCP connection's tools in the tool access dialog: its Allow, Ask always, Ask once or Block rule and how many tools it holds, with the remembered answer of an Ask once rule and its Ask again. Opened, it lists each tool with its own rule; a tool that differs from its group is an exception with a reset, and a closed group names its exceptions, those of operations included. A tool that does several things through its arguments lists its operations under it, each with its own remembered answer. The write group also lists every tool with its own rule that the tool list does not name, so no rule the gateway applies is hidden.
+// UNIT_BOUNDARY_DESCRIPTION: one group of an MCP connection's tools in the tool access dialog: its Allow, Ask always, Ask once or Block rule and how many tools it holds, with the remembered answer of an Ask once rule and its Ask again. Opened, it lists each tool with its own rule; a tool that differs from its group is an exception with a reset, and a closed group names its exceptions, those of operations included. A tool that does several things through its arguments lists its operations under it, each with its own remembered answer. The write group also lists every tool with its own rule that the tool list does not name, so no rule the gateway applies is hidden. A company rule that covers a tool or an operation shows under it, read-only, with what is in effect, and a group holding one opens at once.
 export function ToolRuleGroup({
   group,
   access,
@@ -101,8 +119,16 @@ export function ToolRuleGroup({
   onChange,
   defaultOpen = false,
   remembered,
+  company,
 }: Props) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(
+    defaultOpen ||
+      (company ?? []).some((rule) =>
+        toolsOfGroup(access, tools, group).some(
+          (tool) => tool.name === rule.tool,
+        ),
+      ),
+  );
   const title = TOOL_GROUP_TITLE[group];
   const groupTools = toolsOfGroup(access, tools, group);
   const exceptions = exceptionsOf(access, group, tools, operations);
@@ -166,6 +192,10 @@ export function ToolRuleGroup({
                 onChange(withToolRule(access, name, rule, tools))
               }
               onReset={() => onChange(withoutException(access, name))}
+              company={companyOf(company, name, null)}
+              operationCompany={(operation) =>
+                companyOf(company, name, operation)
+              }
               answer={
                 exceptionNames.has(name)
                   ? answerNode(

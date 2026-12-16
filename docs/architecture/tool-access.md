@@ -47,7 +47,8 @@ An operation with its own rule takes it; one without follows its tool's rule.
 The unknown operation has no rule of its own.
 It takes the stricter of its tool's rule and the rule for every other tool, as a tool the server adds later does.
 A call doing several operations takes the strictest of their rules, so each must be allowed: block beats ask, ask beats allow.
-An operation rule equal to its tool's rule is not stored; a rule of an operation nothing reads from a call is refused.
+A rule written for a tool or an operation is stored as its own rule, also one equal to what it would follow (its group's rule, or its tool's).
+A rule of an operation nothing reads from a call is refused, and a grant holds at most 500 rules of tools and operations.
 The tool access screen expands such a tool into its operations, each with a tool's control; `dam connection scope --agent` sets one with `--operation issue_write.close=block`.
 
 ### At the gateway
@@ -57,6 +58,8 @@ A request naming one Connection gets that grant's rules; any other gets, per too
 A grant limited to some Slack channels is checked first, before the policy is asked ([connections](connections.md#channel-limit)).
 The policy's data holds a Connection only on its own MCP server's host.
 Where the channel limit places a limited grant on another host, the api-server applies the grant's own tool rule and refuses a tool it has operation rules for.
+The policy decides every call of an Agent with Sentry on and cannot place such a grant.
+So for that Agent the grant refuses the reads of its channels instead, whatever its own rule says.
 A blocked tool is refused with an error the agent reads.
 When a rule of one operation decided the call, the texts name that operation ("the close operation of the tool "issue_write""), the strictest when the call does several.
 Those texts are the error, the approval card in the app and in Slack, and the refusal of a held call.
@@ -80,6 +83,8 @@ The rules are data: the api-server pushes the tool rule rows, a Connection's mod
 Each Connection also carries what the database lacks: its MCP host, its Template's default mode and its read tools.
 The policy answers allow, ask or deny, with its reason, the rules behind the verdict, and the data version used.
 The database stays the source of truth and says which grants limit a request; the policy says what each call gets.
+A read of an Agent's Sentry switch that fails, its own or its launcher's, refuses the request; it never counts as off.
+Each check of a request reads that switch once and sends the answer with every question; the policy decides by it, not by its pushed list.
 Its table tests run in OPA (`mise run //helm:check:policy`).
 
 The api-server keeps the sidecar's copy in step: it pushes the full data on start and every 30 seconds.
@@ -91,6 +96,10 @@ Each row goes with its id and its remembered answer ([ask-once](ask-once.md#in-t
 A decision names the operation that decided it, so a refusal can name it.
 The gate sends each call's operations in the policy's input, and asks once for each tool and set of operations in a body.
 The input also names the people the Agent acts for ([call-attribution](call-attribution.md)).
+
+### The company security policy
+
+For an Agent with Sentry on, the rules of the company security policy also decide each call, beside the tool rules ([company-security-policy](company-security-policy.md)).
 
 ## Guarantees
 
@@ -104,6 +113,7 @@ The input also names the people the Agent acts for ([call-attribution](call-attr
 
 - [connections](connections.md): Connections, grants, their MCP servers.
 - [ask-once](ask-once.md): how an ask once rule remembers, follows and forgets its answer.
+- [company-security-policy](company-security-policy.md): the company rules that decide the calls of an Agent with Sentry on.
 - [tool-operations](tool-operations.md): how the operations of a tool are defined, shipped and per Template.
 - [security-and-credentials](security-and-credentials.md): the egress gate running the tool-access step.
 - [slack-owner-requests](slack-owner-requests.md): how a tool-call approval reaches the owner on Slack.

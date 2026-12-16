@@ -197,6 +197,34 @@
       "when": 1797346152846,
       "tag": "0027_tool_answers",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1797398575693,
+      "tag": "0028_agent_sentry",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797399053837,
+      "tag": "0029_company_security_policy",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797408761788,
+      "tag": "0030_agent_policy",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1797409239560,
+      "tag": "0031_company_rule_kind",
+      "breakpoints": true
     }
   ]
 }

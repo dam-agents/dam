@@ -1923,6 +1923,83 @@ export const loginTestimonials = pgTable(
   (t) => [uniqueIndex("login_testimonials_position_idx").on(t.position)],
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: whether a policy rule grants an operation to the people who hold one of its roles ("may"), or restricts it to them ("only"). */
+export const policyRuleKindEnum = pgEnum("policy_rule_kind", [
+  "grant",
+  "restrict",
+]);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the company security policy, one row: the plain-language text an Operator writes once for every Agent, and a version that every save counts up. */
+export const companySecurityPolicy = pgTable("company_security_policy", {
+  id: text("id").primaryKey(),
+  text: text("text").notNull(),
+  version: integer("version").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  updatedBy: text("updated_by").notNull(),
+  updatedByEmail: text("updated_by_email"),
+  /* UNIT_BOUNDARY_DESCRIPTION: the version whose rules `company_rules` holds, or null before Sentry wrote any; lower than `version` while the latest save is being split. */
+  rulesVersion: integer("rules_version"),
+});
+
+/* UNIT_BOUNDARY_DESCRIPTION: the rules Sentry split from one version of the company security policy, one rule per row: its kind, grant or restrict, the policy's sentence, the operations (`[{host, tool, operation}]`, operation null for the whole tool) and the Agents (by id) it covers, either empty for every one, and the realm roles any one of which each person the Agent acts for must hold. A write for a version replaces every row, so only one version's rules are ever stored. */
+export const companyRules = pgTable(
+  "company_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    policyVersion: integer("policy_version").notNull(),
+    position: integer("position").notNull(),
+    /* UNIT_BOUNDARY_DESCRIPTION: whether the rule grants its operations to the people who hold one of its roles, or restricts them to those people; a rule written before policies could grant restricts. */
+    kind: policyRuleKindEnum("kind").notNull().default("restrict"),
+    text: text("text").notNull(),
+    operations: jsonb("operations").notNull(),
+    agents: text("agents").array().notNull(),
+    roles: text("roles").array().notNull(),
+    writtenAt: timestamp("written_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [uniqueIndex("company_rules_position_idx").on(t.position)],
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: an Agent's own policy, one row per Agent whose owner saved one: the plain-language text, a version that every save counts up from 1, who saved it and when, and the version whose rules `agent_policy_rules` holds. */
+export const agentPolicies = pgTable("agent_policies", {
+  agentId: text("agent_id").primaryKey(),
+  text: text("text").notNull(),
+  version: integer("version").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  updatedBy: text("updated_by").notNull(),
+  updatedByEmail: text("updated_by_email"),
+  /* UNIT_BOUNDARY_DESCRIPTION: the version whose rules `agent_policy_rules` holds, or null before Sentry wrote any; lower than `version` while the latest save is being split. */
+  rulesVersion: integer("rules_version"),
+});
+
+/* UNIT_BOUNDARY_DESCRIPTION: the rules Sentry split from one version of an Agent's policy, one rule per row, scoped to that Agent: its kind, the policy's clause verbatim, the operations (`[{host, tool, operation}]`, operation null for the whole tool, empty for every call of the Agent) and the realm roles it names. A write for a version replaces the Agent's rows, so only one version's rules are ever stored per Agent. */
+export const agentPolicyRules = pgTable(
+  "agent_policy_rules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    agentId: text("agent_id")
+      .notNull()
+      .references(() => agentPolicies.agentId, { onDelete: "cascade" }),
+    policyVersion: integer("policy_version").notNull(),
+    position: integer("position").notNull(),
+    kind: policyRuleKindEnum("kind").notNull(),
+    text: text("text").notNull(),
+    operations: jsonb("operations").notNull(),
+    roles: text("roles").array().notNull(),
+    writtenAt: timestamp("written_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex("agent_policy_rules_position_idx").on(t.agentId, t.position),
+  ],
+);
+
 export const spendDaily = pgTable(
   "spend_daily",
   {

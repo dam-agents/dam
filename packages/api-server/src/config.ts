@@ -293,6 +293,15 @@ const configSchema = z.object({
   extAuthzPort: z.coerce.number().default(4002),
   /* UNIT_BOUNDARY_DESCRIPTION: the OPA sidecar that decides the tool access of every MCP tool call the egress gate checks, on the pod's loopback. The chart runs it beside the api-server; an api-server that cannot reach it refuses every call a grant limits. */
   opaUrl: z.url().default("http://127.0.0.1:8181"),
+  /* UNIT_BOUNDARY_DESCRIPTION: Sentry, which splits the install's company security policy, and each Agent's own policy, into rules that decide the tool calls of each Agent with Sentry on (Helm apiServer.sentry). Enabled shows each Agent's switch, under the install's name for it. The token is the bearer Sentry presents to the in-cluster API `/internal/sentry`, served on a port of its own that no ingress routes to; unset, that API is not served. */
+  sentryEnabled: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
+  sentryName: z.string().min(1).default("Sentry"),
+  sentryDescription: z.string().min(1).optional(),
+  sentryServiceToken: z.string().min(16).optional(),
+  sentryPort: z.coerce.number().default(4003),
   databaseUrl: z.string(),
   databaseCaCertPath: z.string().optional(),
   /* UNIT_BOUNDARY_DESCRIPTION: the most connections the api-server's pool opens. Two at least, because a lock is a transaction of its own and the work inside it reads the pool: a pool of one would wait on itself. */
@@ -550,6 +559,11 @@ export function loadConfig(): Config {
     apiserverUrl: process.env.PLATFORM_APISERVER_URL,
     extAuthzPort: process.env.EXT_AUTHZ_PORT,
     opaUrl: process.env.OPA_URL,
+    sentryEnabled: process.env.SENTRY_ENABLED || "false",
+    sentryName: process.env.SENTRY_NAME || undefined,
+    sentryDescription: process.env.SENTRY_DESCRIPTION || undefined,
+    sentryServiceToken: process.env.SENTRY_SERVICE_TOKEN || undefined,
+    sentryPort: process.env.SENTRY_PORT,
     databaseUrl: process.env.DATABASE_URL,
     databaseCaCertPath: process.env.DATABASE_CA_CERT_PATH,
     databasePoolMax: process.env.DATABASE_POOL_MAX,

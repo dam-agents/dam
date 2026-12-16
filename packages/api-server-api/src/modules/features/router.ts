@@ -10,6 +10,7 @@ export const featuresRouter = t.router({
   install: onAgents({ permission: "platform:read" }).query(({ ctx }) => ({
     features: ctx.featureModes,
     telemetryBackend: ctx.telemetryBackend,
+    ...(ctx.sentry && { sentry: ctx.sentry }),
   })),
 
   setFlag: onAccount({ permission: "preferences:manage" })

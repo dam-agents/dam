@@ -14,7 +14,8 @@
 # A row is {id, tool_group, tool, operation, mode, answer}, as tool_rules
 # stores it, where answer is the remembered answer of an ask_once row,
 # {verdict, answered_by, answered_at}, or null. The input is {agent,
-# connection, host, tool, operations, people}; people are not read yet.
+# connection, host, tool, operations, people}; people are read by the company
+# security policy's rules, below.
 # operations are what the call does, as the api-server read them from its
 # arguments ("unknown" for a shape it does not know); none decides the call
 # as the whole tool. Each operation is decided, and the strictest wins. The
@@ -23,12 +24,16 @@
 # (operation). A grant's rule also carries remember, the ids of the ask_once
 # rows without an answer that the call read, whose answer the gate writes when
 # the call asks, and answer, the remembered answer the verdict follows, when
-# it follows one.
+# it follows one. A rule that a grant of a policy opened carries granted,
+# {policy, rule, text, roles}, where policy is company or agent; a refusal by
+# a restrict of a policy carries company or agent_policy, {rule, text, person,
+# roles}, below.
 #
 # people are the people the Agent acts for, [{username, roles}], each a
 # Keycloak username with the realm roles of their sign-in, from the ACP
-# relay's record of the Agent's open turns; null when nobody is behind the
-# call (a scheduled run, a channel turn without a signed-in Sender).
+# relay's record of the open turns of the Session that made the call; null
+# when nobody is behind the call (a scheduled run, a channel turn without a
+# signed-in Sender, a call that names no Session).
 package dam.tool_access
 
 import rego.v1
@@ -267,16 +272,17 @@ grant_rule(rows, c) := finished(rule, rule.rows) if {
 	has_groups(rows)
 	count(operations) == 0
 	base := grant_base(rows, c)
-	rule := object.union(base, {
+	whole := object.union(base, {
 		"verdict": strictest(array.concat([base.verdict], operation_verdicts(rows))),
 		"rows": array.concat(base.rows, operation_rows(rows)),
 	})
+	rule := policied(whole, rows, null)
 }
 
 grant_rule(rows, c) := finished(deciding_operation, read) if {
 	has_groups(rows)
 	count(operations) > 0
-	ruled := [operation_rule(rows, c, op) | some op in operations]
+	ruled := [policied(operation_rule(rows, c, op), rows, op) | some op in operations]
 	top := strictest([r.verdict | some r in ruled])
 	deciding_operation := [r | some r in ruled; r.verdict == top][0]
 	read := [r | some o in ruled; some r in o.rows]
@@ -287,7 +293,7 @@ subject_rule(c) := object.union(grant_rule(rows, c), {"source": "grant"}) if {
 	count(rows) > 0
 }
 
-subject_rule(c) := mode_rule(c) if {
+subject_rule(c) := mode_policied(mode_rule(c)) if {
 	count(grant_rows(c)) == 0
 }
 
@@ -304,9 +310,16 @@ grant_whose := {
 	"read": "the Agent's rule for the read tools",
 	"other": "the Agent's rule for every other tool",
 	"unreadable": "the Agent's tool rules, which lack a group rule",
+	"granted": "a grant of a policy",
 }
 
-reason_of(rule) := sprintf("%s is %s: it was %s before, by %s at %s, and %s remembers that answer", [
+reason_of(rule) := sprintf("%s is allowed by %s, which says: %q", [
+	subject_of(rule),
+	policy_name[rule.granted.policy],
+	rule.granted.text,
+]) if {
+	rule.granted
+} else := sprintf("%s is %s: it was %s before, by %s at %s, and %s remembers that answer", [
 	subject_of(rule),
 	said[rule.verdict],
 	answered_as[rule.answer.verdict],
@@ -363,16 +376,326 @@ stale if count(subjects) == 0
 
 stale if count(ruled) != count(subjects)
 
-decision := {
+tool_decision := {
 	"verdict": "deny",
 	"reason": "the policy's data holds no grant of this Agent that limits this request",
 	"rules": [],
 	"version": tool_access.version,
 } if stale
 
-decision := {
+tool_decision := {
 	"verdict": verdict,
 	"reason": deciding[0].reason,
 	"rules": deciding,
 	"version": tool_access.version,
 } if not stale
+
+# --- the company security policy and the agent policies ---------------------
+#
+# company        {version, rules}: the rules Sentry split from one version of
+#                the company security policy, in its order. A rule is {id,
+#                kind, text, operations, agents, roles}: operations [{host,
+#                tool, operation}] (operation null for every operation of the
+#                tool) and agents (by id) are what it covers, either empty for
+#                every one, and roles the realm roles it names.
+# agent_policies {<agent>: {version, rules}}: the rules Sentry split from one
+#                version of each Agent's own policy, the same as a company
+#                rule without agents: an agent policy covers its Agent alone.
+# sentry_agents  {<agent>: true} for every Agent with Sentry on, the only
+#                Agents the policies decide.
+#
+# A rule's kind is grant or restrict (restrict where it is missing). For each
+# operation of the call, after the tool rules gave their base:
+#
+#   1. every grant, from either policy, that covers the operation opens it
+#      (allow) when every person the Agent acts for holds one of its roles;
+#      nobody at all (people null or empty) gets no grant;
+#   2. the grant's own rule of the operation, or of its tool, where it is
+#      stricter than allow, still stands: a grant of a policy opens only what
+#      a group's Default or the Connection's tool mode gave;
+#   3. every restrict, from either policy, that covers the call refuses it
+#      when any person holds none of its roles, and nobody at all meets none.
+#
+# So a restrict always beats a grant. A tool rule's own deny keeps its reason;
+# an allow or an ask that a restrict refuses is a deny with the restrict's
+# reason, the company's first.
+
+# The gate sends its one answer for the request as input.sentry, and that
+# answer decides; the pushed sentry_agents decides only a question without one.
+sentry_answered if is_boolean(input.sentry)
+
+sentry_on if input.sentry == true
+
+sentry_on if {
+	not sentry_answered
+	object.get(object.get(tool_access, "sentry_agents", {}), input.agent, false) == true
+}
+
+company_rules := object.get(object.get(tool_access, "company", {}), "rules", [])
+
+agent_policy_rules := object.get(object.get(object.get(tool_access, "agent_policies", {}), input.agent, {}), "rules", [])
+
+policy_name := {
+	"company": "the company security policy",
+	"agent": "this Agent's policy",
+}
+
+# Every policy rule that covers the Agent, the company's first, each with the
+# policy it comes from; none for an Agent with Sentry off.
+policy_rules := array.concat(
+	[object.union(r, {"policy": "company"}) | some r in company_rules; agent_covered(r)],
+	[object.union(r, {"policy": "agent"}) | some r in agent_policy_rules],
+) if sentry_on
+
+else := []
+
+kind_of(rule) := object.get(rule, "kind", "restrict")
+
+grant_rules := [r | some r in policy_rules; kind_of(r) == "grant"]
+
+restrict_rules := [r | some r in policy_rules; kind_of(r) == "restrict"]
+
+# The operations of the call a rule can name: each operation it does, or the
+# whole tool (null) for a call of no operation.
+call_operations := operations if count(operations) > 0
+
+else := [null]
+
+names_tool(o) if {
+	lower(o.host) == lower(input.host)
+	o.tool == input.tool
+}
+
+# A restrict's operation covers an operation of the call: the whole tool covers
+# every one; one operation covers itself, and the unknown operation, which may
+# be any of them.
+op_covers(o, _) if {
+	names_tool(o)
+	o.operation == null
+}
+
+op_covers(o, op) if {
+	names_tool(o)
+	o.operation != null
+	o.operation == op
+}
+
+op_covers(o, op) if {
+	names_tool(o)
+	o.operation != null
+	op == unknown_operation
+}
+
+covered_operations(rule) := call_operations if count(rule.operations) == 0
+
+else := [op |
+	some op in call_operations
+	some o in rule.operations
+	op_covers(o, op)
+]
+
+# A grant covers an operation of the call it names exactly, or every
+# operation where it names the whole tool or no operation at all; a grant of
+# one operation never opens the unknown operation, which may be another one.
+grant_covers(g, _) if count(g.operations) == 0
+
+grant_covers(g, _) if {
+	some o in g.operations
+	names_tool(o)
+	o.operation == null
+}
+
+grant_covers(g, op) if {
+	some o in g.operations
+	names_tool(o)
+	o.operation != null
+	o.operation == op
+}
+
+agent_covered(rule) if count(object.get(rule, "agents", [])) == 0
+
+agent_covered(rule) if input.agent in rule.agents
+
+people := input.people if is_array(input.people)
+
+else := []
+
+holds_one(person, roles) if {
+	some role in roles
+	role in person.roles
+}
+
+# A grant applies when every person behind the call holds one of its roles,
+# and never when nobody is.
+grant_met(g) if {
+	count(people) > 0
+	every p in people {
+		holds_one(p, g.roles)
+	}
+}
+
+opening_grants(op) := [g |
+	some g in grant_rules
+	grant_covers(g, op)
+	grant_met(g)
+]
+
+operation_own_rows(rows, op) := [r |
+	some r in rows
+	r.tool == input.tool
+	r.operation == op
+]
+
+# The grant's own rows of a tool or an operation that decide an operation of
+# the call: the
+# operation's own row, where it has one; else, the tool's own row; for a call
+# of no operation, the tool's own row and those of its operations. A group's
+# row (a Default) is not one: a grant opens what a Default gave.
+owner_rows(rows, op) := operation_own_rows(rows, op) if {
+	op != null
+	op != unknown_operation
+	count(operation_own_rows(rows, op)) > 0
+} else := operation_own_rows(rows, null) if {
+	op != null
+} else := [r |
+	some r in rows
+	r.tool == input.tool
+]
+
+# A grant's rule of one operation (or of the whole tool, op null) with the
+# policies' grants applied: a grant that opens it lifts it to allow, unless
+# the grant's own rule of the tool or the operation is stricter, which then
+# decides.
+policied(rule, rows, op) := rule if {
+	count(opening_grants(op)) == 0
+} else := rule if {
+	rule.verdict == "allow"
+} else := opened(rule, rows, op, opening_grants(op)[0])
+
+opened(rule, rows, op, g) := object.union(
+	{
+		"verdict": "allow",
+		"scope": "granted",
+		"mode": null,
+		"rows": [],
+		"granted": {"policy": g.policy, "rule": object.get(g, "id", null), "text": g.text, "roles": g.roles},
+	},
+	operation_of(op),
+) if {
+	strictest_owner(rows, op) == "allow"
+} else := rule if {
+	strictest_owner(rows, op) == rule.verdict
+} else := object.union(
+	{
+		"verdict": row_verdict(r),
+		"scope": row_scope(r),
+		"mode": r.mode,
+		"rows": [r],
+	},
+	operation_of(op),
+) if {
+	v := strictest_owner(rows, op)
+	r := [x | some x in owner_rows(rows, op); row_verdict(x) == v][0]
+}
+
+strictest_owner(rows, op) := strictest(array.concat(["allow"], [row_verdict(r) | some r in owner_rows(rows, op)]))
+
+row_scope(r) := "operation" if r.operation != null
+
+else := "tool"
+
+# A Connection's tool mode, with no grant rows, is opened by grants only when
+# every operation of the call is.
+mode_policied(rule) := rule if {
+	rule.verdict == "allow"
+} else := object.union(rule, {
+	"verdict": "allow",
+	"granted": {"policy": g.policy, "rule": object.get(g, "id", null), "text": g.text, "roles": g.roles},
+}) if {
+	every op in call_operations {
+		count(opening_grants(op)) > 0
+	}
+	g := opening_grants(call_operations[0])[0]
+} else := rule
+
+restrict_denials := [denial |
+	some rule in restrict_rules
+	ops := covered_operations(rule)
+	count(ops) > 0
+	some person in unmet(rule)
+	denial := restrict_denial(rule, ops[0], person)
+]
+
+# The people who do not meet a restrict: each person without one of its
+# roles, or nobody at all (null) when no person is behind the call.
+unmet(_) := [null] if count(people) == 0
+
+unmet(rule) := [p.username |
+	some p in people
+	not holds_one(p, rule.roles)
+] if count(people) > 0
+
+policy_subject(op) := subject_of({}) if op == null
+
+else := subject_of({"operation": op})
+
+who_fails(_, null) := "nobody signed in is behind this call"
+
+who_fails(rule, person) := sprintf("%s does not hold %s", [person, rule.roles[0]]) if {
+	person != null
+	count(rule.roles) == 1
+}
+
+who_fails(rule, person) := sprintf("%s holds none of %s", [person, concat(", ", rule.roles)]) if {
+	person != null
+	count(rule.roles) > 1
+}
+
+# A restrict's refusal names its policy: a company rule under `company`, as
+# before agent policies, and an agent policy's under `agent_policy`.
+refusal_key := {"company": "company", "agent": "agent_policy"}
+
+restrict_denial(rule, op, person) := object.union_n([
+	{
+		"verdict": "deny",
+		"source": refusal_key[rule.policy],
+		"scope": refusal_key[rule.policy],
+		"mode": null,
+		"remember": [],
+		"reason": sprintf("%s is blocked by %s, which says: %q, and %s", [policy_subject(op), policy_name[rule.policy], rule.text, who_fails(rule, person)]),
+	},
+	{refusal_key[rule.policy]: {"rule": object.get(rule, "id", null), "text": rule.text, "person": person, "roles": rule.roles}},
+	operation_of(op),
+])
+
+operation_of(null) := {}
+
+operation_of(op) := {"operation": op} if op != null
+
+policy_decision := {
+	"verdict": "deny",
+	"reason": first.reason,
+	"rules": [object.union(first, {"connection": tool_decision.rules[0].connection})],
+	"version": tool_access.version,
+} if {
+	first := restrict_denials[0]
+}
+
+decision := tool_decision if stale
+
+decision := tool_decision if {
+	not stale
+	tool_decision.verdict == "deny"
+}
+
+decision := tool_decision if {
+	not stale
+	tool_decision.verdict != "deny"
+	count(restrict_denials) == 0
+}
+
+decision := policy_decision if {
+	not stale
+	tool_decision.verdict != "deny"
+	count(restrict_denials) > 0
+}

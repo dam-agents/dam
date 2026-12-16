@@ -31,6 +31,7 @@ import {
   agentSetWhisperInputSchema,
   agentSetWebSearchControlInputSchema,
   agentLinkTicketInputSchema,
+  agentSetSentryInputSchema,
   agentSleepInputSchema,
   agentSetDisabledInputSchema,
   agentUpgradeInputSchema,
@@ -235,6 +236,13 @@ export const agentsRouter = t.router({
       permission: "egressAllowances:manage",
       when: (input) => !input.webSearchControl,
     },
+  }).mutation(({ ctx, input }) => updated(ctx, input)),
+
+  /* UNIT_BOUNDARY_DESCRIPTION: turns Sentry on or off for an Agent: on, the rules of the company security policy and of the Agent's own policy decide the Agent's tool calls. Only who may set the Agent's tool access may turn it: the owner, never an editor or an Agent. */
+  setSentry: onAgent({
+    permission: "credentials:manage",
+    input: agentSetSentryInputSchema,
+    agent: (input) => agentRef(input.id),
   }).mutation(({ ctx, input }) => updated(ctx, input)),
 
   // UNIT_BOUNDARY_DESCRIPTION: deleting an Agent is decided on what holds it, its parent or its account, so no Agent deletes itself.

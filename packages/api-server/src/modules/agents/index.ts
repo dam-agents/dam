@@ -5,6 +5,7 @@ export {
   composeParentPayer,
   composeParentRowsCleanup,
   composeStoredParents,
+  composeSentryAgents,
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,
@@ -29,6 +30,7 @@ export { createAgentRegistrySecretPort } from "./infrastructure/agent-registry-s
 export { createKeycloakUserDirectory } from "./infrastructure/keycloak-user-directory.js";
 export type { InfraAgent } from "./infrastructure/agent-mappers.js";
 export { createImageUpdate } from "./services/image-update.js";
+export { type SentryAgents } from "./services/sentry-agents.js";
 export { createIdleOverrideSweep } from "./services/idle-override-sweep.js";
 export { agentServiceIsIdle } from "./infrastructure/agent-service-status-client.js";
 export {

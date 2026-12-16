@@ -175,6 +175,9 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     spendHold,
     userBudgetsForOperator,
     loginTestimonials,
+    companyPolicy,
+    agentPolicy,
+    toolPolicyChanged,
     providerStatus,
     outageAlerts,
     wrapperFrameSender,
@@ -290,6 +293,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       ownerId: owner,
       signedIn,
       parentOf: storedParentOf(db),
+      sentryOn: boot.agentHasSentry,
       grantCheck: { ...acting, reaches: composeBoundaryReach(db) },
       maxSharedKbConnections: config.kbShareMaxConnectionsPerOwner,
       db,
@@ -377,6 +381,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     const { agents, isOwnedAgent } = composeAgentsModule({
       clearDmOptOut: createSlackDmBridgesRepository(db).clearOptOut,
       api,
+      sentryChanged: toolPolicyChanged,
+      sentryTurningOn: (agentIds) => connections.askForRequestBodies(agentIds),
       resolveSlackWorkspace: boot.resolveSlackWorkspace,
       slackChannelMembership: (keycloakSub, slackChannelId, teamId) =>
         channelManager.slackChannelMembership(
@@ -917,6 +923,15 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       spendCeilings: spendCeilingsForOperator(owner),
       userBudgets: userBudgetsForOperator(owner),
       loginTestimonials: loginTestimonials.forOperator(owner),
+      companyPolicy: companyPolicy.forOperator({
+        sub: actor,
+        email: signedInEmailOf(caller),
+      }),
+      companyRules: companyPolicy.forAgent,
+      agentPolicy: agentPolicy.forUser({
+        sub: actor,
+        email: signedInEmailOf(caller),
+      }),
       providerStatus,
       caller,
       access,
@@ -932,6 +947,14 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       e2eEnabled: config.e2eEnabled,
       featureModes: config.featureModes,
       telemetryBackend: telemetryReader !== null,
+      ...(config.sentryEnabled && {
+        sentry: {
+          name: config.sentryName,
+          ...(config.sentryDescription !== undefined && {
+            description: config.sentryDescription,
+          }),
+        },
+      }),
       enforce: before.enforce,
     };
     return ctx;

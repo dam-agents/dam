@@ -42,6 +42,8 @@ The api-server marks those entries when it delivers them to the runtime, and the
 Any other entry carries no token, so its calls act for nobody.
 That is the entry of a Connection with no credential, of an OAuth Connection nobody has signed in to yet, or of one with a plain `http` address.
 Its requests pass the gateway unread, as a TLS tunnel or as plain HTTP, so a token on them would reach the server the Connection names.
+No rule of the company or an agent policy decides such a call.
+The calls of a Connection with no credential pass whatever a restrict says; those of the other two are all refused once the Agent has Sentry on.
 The platform's own entry carries the plain reference, which the platform's own MCP server reads for its tools.
 A harness that takes MCP servers in its `session/new`, `session/load` and `session/resume` gets every entry there with its header.
 A harness whose entries name variables, as Pi's do, gets the reference on the platform's entry of its file.
@@ -73,7 +75,7 @@ It does not separate the Sessions of one Agent from each other.
 They share the Agent's machine, so a process there can read the tokens of all its Sessions.
 It can also ask the Agent's harness route for the token of any reference it knows.
 So this attributes calls correctly for an Agent that behaves, and it is not a boundary between Sessions of one Agent.
-No rule reads the people yet.
+The company security policy's rules read the people.
 
 ## Guarantees
 

@@ -27,7 +27,7 @@ interface Props {
   testId?: string;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the Allow, Ask always, Ask once or Block choice for a group of tools or for one tool, as one row of four. A quiet control is a tool that only follows its group, so its choice does not stand out from the group's.
+// UNIT_BOUNDARY_DESCRIPTION: the Allow, Ask always, Ask once or Block choice for a group of tools or for one tool, as one row of four. A quiet control is a tool that only follows its group, so its choice does not stand out from the group's; a click on the mode it shows makes that mode the row's own rule.
 export function ToolRuleControl({
   value,
   onChange,
@@ -52,6 +52,7 @@ export function ToolRuleControl({
           key={rule}
           value={rule}
           data-testid={testId && `${testId}-${rule}`}
+          onClick={quiet && rule === value ? () => onChange(rule) : undefined}
           className={cn(
             "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-sm font-medium text-muted-foreground ring-offset-background transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             "data-[state=checked]:text-foreground",

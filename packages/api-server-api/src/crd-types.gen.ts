@@ -222,6 +222,12 @@ export interface AgentSpecCR {
    */
   secretRef?: string;
   /**
+   * Sentry puts the agent's tool calls under the rules of the company
+   * security policy. The api-server reads the switch from its own records;
+   * the gateway and the agent's machine do not read this field.
+   */
+  sentry?: boolean;
+  /**
    * StorageClass pins the storage class this Agent's workspace volumes
    * provision on, and the destination its storage migration targets — an
    * Agent pinned to the class its workspaces already sit on is exempt from

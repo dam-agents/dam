@@ -71,6 +71,9 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 38. As a developer of DAM, I want the operations of a call to be read from its arguments in one place, so that adding a tool's operations is one change.
 39. As a developer of Sentry, I want onboarding to write tool rules through one api-server endpoint, so that Sentry never needs DAM's database.
 40. As a developer of Sentry, I want the company policy's split to write its rules the same way, so that both kinds of rule reach OPA by one path.
+41. As an owner, I want to see on my Agent's tool access screen the company rules that cover it, with the policy's own sentence, so that I know a tool I allowed is still limited by the company policy.
+42. As an owner, I want the company rules on that screen to be read-only, so that it is clear they change only through the company security policy.
+43. As an Operator, I want the company's rules to change only when I change the policy's text, so that the text is the one place that says them.
 
 ## Implementation Decisions
 
@@ -89,6 +92,10 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 - **Remembered answers** belong to an Ask once tool rule, cover exactly what the rule covers, hold until reset, and record the verdict (allow, deny), who gave it and when.
 
 - **Company rules** belong to a version of the company security policy: the sentence they come from, the operations or Agents they cover, and the realm roles any one of which a person must hold.
+  They are stored in DAM's database but cannot be edited: they change only when the policy's text changes, and a new version replaces its rules.
+  Their one writer is Sentry's split, through the internal endpoint; no API, CLI or screen creates, edits or deletes a single company rule, and no tool rule overrides one.
+
+- **The company policy's data rules** (which data may leave) are not stored in DAM and do not appear in its screens; they stay with Sentry's data check.
 
 - **Migration:** today's grant tool access and the Connection's tool mode map one to one onto tool rules with origin "migrated"; ask maps to Ask always.
 
@@ -126,7 +133,15 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 
 - **The UI** keeps the tool access screen and the approval card.
   A tool with operations expands into them; each rule shows its mode, its origin and, for Ask once, its remembered answer with "Ask again".
-  The Operator page shows the company security policy and the rules split from it.
+  The Operator page shows the company security policy and, read-only, the rules split from it.
+  The tool access screen shows, read-only, the company rules that cover the Agent: under the operation or tool a rule covers, unless that row is blocked anyway, or once at the top for a rule that covers the whole Agent.
+  Each shows a lock, the roles it needs ("Company policy · only testers"), the policy's sentence and "can't be changed here", with no mode control; the owner's own rule for the same operation stays beside it, captioned "Your rule", and stays editable.
+  Under it an "In effect" line takes the two together ("In effect: a tester, allowed", "In effect: blocked").
+
+- **An owner can make a covered rule stricter, never looser, and back again.**
+  On a tool or an operation a company rule covers, the owner may set any mode, in any order (Allow, Ask always, Ask once, Allow), and each save is taken, because each is at least as strict as the company rule.
+  The check is against the company rule, not against the rule before, and it needs no lock or refusal: a company rule is a condition on the person's realm roles, not a mode, and the strictest verdict wins across sources, so no owner rule loosens a company rule.
+  The company rule changes only with the policy's text.
 
 - **Sentry's onboarding and the company policy's split** write through an internal api-server endpoint, authenticated with the install's service token, reachable in the cluster only.
 
@@ -144,7 +159,7 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 - **The sync** is tested between the api-server and a real OPA: a change reaches the sidecar with a new version, a restarted sidecar is filled again, and a decision on old data is refused.
 - **The migration** is tested on every combination of today's grant access and Connection tool mode, and checks that no Agent gains or loses a tool.
   Prior art: the existing grant tool access and Connection tool access tests.
-- **The UI** is tested on the tool access rows and dialog: operations under a tool, the four modes, origins, a remembered answer and "Ask again".
+- **The UI** is tested on the tool access rows and dialog: operations under a tool, the four modes, origins, a remembered answer and "Ask again", and the company rules covering the Agent, read-only, under their operation or at the top.
   Prior art: the existing grant tool access UI tests.
 - **The onboarding endpoint** is tested through HTTP: it refuses without the token, writes description rules, and leaves user rules alone.
 - **End to end,** a clean install runs the Sentry on DAM demo's three acts live, plus an Ask once moment: the first call asks, the answer is given, and the next call goes through without asking.
@@ -163,3 +178,4 @@ Tool access keeps its look and feel, and its decision moves to OPA, filled in fo
 - This replaces the decision of the tool access built in `mcp-tool-approval`, not its screens, its approvals or its egress rules.
 - The separate MCP policy enforcement point of the earlier `sentry-dam` branch is not carried over: the gate is the one place a call is decided.
 - The full design, with its decisions, is in the user's handoff notes of 2026-12-06.
+- [Agent policy, and policies that grant](agent-policy.md) extends this plan: a policy per Agent, policy rules that grant as well as restrict, and their precedence over the description.

@@ -16,6 +16,12 @@ const server = vi.hoisted(() => ({
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: ReactNode }) => children,
 }));
+vi.mock("../../modules/company-policy/api/agent-rules.js", () => ({
+  useCompanyRulesForAgent: () => ({ data: undefined }),
+}));
+vi.mock("../../modules/agent-policy/api/agent-rules.js", () => ({
+  useAgentPolicyRulesForConnection: () => ({ data: undefined }),
+}));
 vi.mock("../../modules/connections/api/mutations.js", () => ({
   useResetToolAnswer: () => ({
     isPending: false,
@@ -313,12 +319,11 @@ describe("the Tool access dialog", () => {
     pick("tool-rule-issue_write-rule", "block");
     expect(
       byTestId("tool-operation-issue_write-close")!.dataset.exception,
-    ).toBe(undefined);
+    ).toBe("true");
     expect(
       byTestId("tool-operation-issue_write-label")!.dataset.exception,
     ).toBe("true");
-    pick("tool-rule-issue_write-rule", "ask");
-    pick("tool-operation-issue_write-close-rule", "block");
+    act(() => byTestId("tool-rule-issue_write-reset")!.click());
     pick("tool-operation-issue_write-edit-rule", "block");
     act(() => byTestId("tool-operation-issue_write-edit-reset")!.click());
     expect(byTestId("tool-operation-issue_write-edit")!.dataset.exception).toBe(

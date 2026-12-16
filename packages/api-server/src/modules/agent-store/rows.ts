@@ -529,6 +529,7 @@ export function rowsFromResource(
         nestedVirtualization: nestedVirtualizationOf(spec),
         requireConnectionAddress: spec.requireConnectionAddress === true,
         webSearchControl: spec.webSearchControl === true,
+        sentry: spec.sentry === true,
         cpuLimit,
         memoryLimit,
         diskSize,
@@ -709,6 +710,7 @@ export function resourceFromRows(
     spec.requireConnectionAddress = agent.requireConnectionAddress;
   if (agent.webSearchControl || complete)
     spec.webSearchControl = agent.webSearchControl;
+  if (agent.sentry || complete) spec.sentry = agent.sentry;
   putSpec("environmentOf", agent.environmentOf);
   putSpec("linkFrom", agent.linkFrom);
   putSpec("storageSize", agent.diskSize);

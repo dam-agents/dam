@@ -7,7 +7,7 @@ export type SessionOfRef = (
   ref: string,
 ) => Promise<string | null>;
 
-/* UNIT_BOUNDARY_DESCRIPTION: whom an Agent acts for in the Session that made a call. The call carries its Session token; the token's signature is checked and its Agent must be the calling Agent, and the Session reference it names is mapped to the Session the relay knows by asking the Agent's runtime; the record answers the people of that Session's open turns. A call without a token, with one that does not verify or names another Agent, with a reference the runtime does not know, or whose runtime cannot be asked acts for nobody. A plain reference is never read. The runtime is asked at every call, since a rewind gives the reference to a new Session. */
+/* UNIT_BOUNDARY_DESCRIPTION: whom an Agent acts for in the Session that made a call. The call carries its Session token; the token's signature is checked and its Agent must be the calling Agent, and the Session reference it names is mapped to the Session the relay knows by asking the Agent's runtime; the record answers the people of that Session's open turns. A call without a token, with one that does not verify or names another Agent, with a reference the runtime does not know, or whose runtime cannot be asked acts for nobody, which a company rule that covers the call refuses. A plain reference is never read. The runtime is asked at every call, since a rewind gives the reference to a new Session. */
 export function createSessionPeople(deps: {
   actingFor: Pick<ActingFor, "of">;
   tokens: Pick<SessionTokens, "verify">;

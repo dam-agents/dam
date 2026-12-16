@@ -32,6 +32,11 @@ import { createAgentsRuntimeRepo } from "../runtime-delivery/infrastructure/outb
 import { createAgentEnvRepository } from "./infrastructure/agent-env-repository.js";
 import { createAgentEditorsRepository } from "./infrastructure/agent-editors-repository.js";
 import { createAgentParentsRepository } from "./infrastructure/agent-parents-repository.js";
+import {
+  createSentryAgents,
+  type SentryAgents,
+  type SentryAgentsDeps,
+} from "./services/sentry-agents.js";
 import { agentResource } from "./domain/agent-resource.js";
 import {
   parentFactsReader,
@@ -136,6 +141,8 @@ export function composeAgentsModule(deps: {
   refuseUndecidable: RefuseUndecidable;
   actor?: string;
   resolveUserEmail: (sub: string) => Promise<string | null>;
+  sentryChanged?: AgentsServiceDeps["sentryChanged"];
+  sentryTurningOn?: AgentsServiceDeps["sentryTurningOn"];
 }): {
   agents: AgentsService;
   isOwnedAgent: (agentId: string) => Promise<boolean>;
@@ -211,6 +218,8 @@ export function composeAgentsModule(deps: {
       subAgentsMax: deps.install.subAgentsMax,
       viewer: deps.viewer,
       resolveUserEmail: deps.resolveUserEmail,
+      ...(deps.sentryChanged && { sentryChanged: deps.sentryChanged }),
+      ...(deps.sentryTurningOn && { sentryTurningOn: deps.sentryTurningOn }),
     }),
     isOwnedAgent: (agentId) =>
       deps.owner ? repo.isOwnedBy(agentId, deps.owner) : Promise.resolve(true),
@@ -591,6 +600,19 @@ export function composeParentRowsCleanup(db: Db): {
     listAgentIds: () => parents.namedAgentIds(),
     cleanup: (agentId) => parents.forget(agentId),
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: which Agents have Sentry on, read from the stored Agents and the table of parents. */
+export function composeSentryAgents(deps: {
+  db: Db;
+  enabled: boolean;
+  agents: SentryAgentsDeps["agents"];
+}): SentryAgents {
+  return createSentryAgents({
+    enabled: deps.enabled,
+    agents: deps.agents,
+    parents: createAgentParentsRepository(deps.db),
+  });
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: which of some Agents have a stored parent. A path that grants an Agent something by itself, such as a provider just connected, asks it first and grants a sub-agent nothing: a sub-agent holds only what its parent held when it was made, and what the owner grants it by name. */

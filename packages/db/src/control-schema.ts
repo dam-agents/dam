@@ -52,6 +52,7 @@ export const controlAgents = control.table(
       .notNull()
       .default(false),
     webSearchControl: boolean("web_search_control").notNull().default(false),
+    sentry: boolean("sentry").notNull().default(false),
     telemetryAttributionId: text("telemetry_attribution_id"),
     cpuLimit: text("cpu_limit").notNull(),
     memoryLimit: text("memory_limit").notNull(),

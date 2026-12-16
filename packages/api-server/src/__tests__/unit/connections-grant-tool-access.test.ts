@@ -235,8 +235,8 @@ describe("setting the tool access of one grant", () => {
       ).rejects.toThrow(/no MCP server whose requests the platform reads/);
   });
 
-  // TEST_SCENARIO: a client sends an override for every tool, also for tools whose rule equals their group's. Only the overrides that differ are stored: a read tool that asks while reads are allowed, and a tool the list does not name that is allowed while writes ask.
-  it("drops an override equal to its group's rule", async () => {
+  // TEST_SCENARIO: the owner chose a rule for every tool, also for tools whose rule equals their group's Default. Each is the owner's own rule and is stored, since only leaving it out removes one.
+  it("keeps an override equal to its group's rule", async () => {
     const h = harness();
     const notes = await connectNotes(h);
     await h.svc.setAgentConnections("agent-1", [notes.id]);
@@ -257,11 +257,16 @@ describe("setting the tool access of one grant", () => {
     expect(h.grantAccess.get(`${notes.id}|agent-1`)).toEqual({
       read: "allow",
       write: "ask",
-      overrides: { notes_search: "ask", notes_new: "allow" },
+      overrides: {
+        notes_search: "ask",
+        notes_write: "ask",
+        notes_new: "allow",
+        notes_other: "ask",
+      },
     });
   });
 
-  // TEST_SCENARIO: the owner blocks closing issues and allows relabelling them, on one tool that does both. The two rules of operations are stored and come back with the Agent's Connections; a rule of an operation equal to its tool's rule says nothing, so it is dropped, as an override equal to its group's is.
+  // TEST_SCENARIO: the owner blocks closing issues and allows relabelling them, on one tool that does both. The rules of operations are stored and come back with the Agent's Connections, the edit operation's Ask too, though it equals its tool's rule, since the owner chose it.
   it("sets a rule for one operation of a tool", async () => {
     const h = harness();
     const notes = await connectNotes(h);
@@ -282,7 +287,9 @@ describe("setting the tool access of one grant", () => {
       read: "allow",
       write: "ask",
       overrides: {},
-      operations: { issue_write: { close: "block", label: "allow" } },
+      operations: {
+        issue_write: { close: "block", label: "allow", edit: "ask" },
+      },
     };
     expect(h.grantAccess.get(`${notes.id}|agent-1`)).toEqual(stored);
     expect(await accessOf(h, "agent-1", notes.id)).toEqual(stored);
@@ -311,7 +318,7 @@ describe("setting the tool access of one grant", () => {
     expect(await accessOf(h, "agent-1", notes.id)).toEqual(ASK_WRITES);
   });
 
-  // TEST_SCENARIO: the access is stored on the grant row and read on every tool call, so its size is capped: a tool name longer than 256 characters, an empty one, and more than 500 overrides that differ from their group are refused.
+  // TEST_SCENARIO: the access is stored on the grant row and read on every tool call, so its size is capped: a tool name longer than 256 characters, an empty one, and more than 500 rules of their own are refused, those equal to their group's included.
   it("caps the overrides and the length of a tool name", async () => {
     const h = harness();
     const notes = await connectNotes(h);
@@ -330,16 +337,17 @@ describe("setting the tool access of one grant", () => {
       Array.from({ length: 501 }, (_, i) => [`tool_${i}`, "block" as const]),
     );
     await expect(set(many)).rejects.toThrow(/at most 500/);
+    const equal = Object.fromEntries(
+      Array.from({ length: 501 }, (_, i) => [`tool_${i}`, "ask" as const]),
+    );
+    await expect(set(equal)).rejects.toThrow(/at most 500/);
     const fine = Object.fromEntries(
-      Array.from({ length: 501 }, (_, i) => [
-        `tool_${i}`,
-        i === 0 ? ("block" as const) : ("ask" as const),
-      ]),
+      Array.from({ length: 500 }, (_, i) => [`tool_${i}`, "ask" as const]),
     );
     await set(fine);
-    expect(h.grantAccess.get(`${notes.id}|agent-1`)?.overrides).toEqual({
-      tool_0: "block",
-    });
+    expect(
+      Object.keys(h.grantAccess.get(`${notes.id}|agent-1`)!.overrides),
+    ).toHaveLength(500);
   });
 
   // TEST_SCENARIO: the Connection was made before every MCP Connection with a Secret asked the gateway for request bodies. A rule that limits tool calls writes its Secret again with the flag before it is stored, so the gate can read the calls instead of refusing every one.

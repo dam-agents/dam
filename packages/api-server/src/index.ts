@@ -3,8 +3,10 @@ import { bootstrap } from "./bootstrap.js";
 import { startApiServerApp } from "./apps/api-server/app.js";
 import { startHarnessApiServerApp } from "./apps/harness-api-server/app.js";
 import { startExtAuthzGrpcApp } from "./apps/ext-authz/grpc.js";
+import { startSentryApi } from "./apps/sentry-api/app.js";
 
-const { apiServerDeps, harnessDeps, extAuthzDeps, cleanup } = await bootstrap();
+const { apiServerDeps, harnessDeps, extAuthzDeps, sentryDeps, cleanup } =
+  await bootstrap();
 
 const {
   server: apiServer,
@@ -13,6 +15,7 @@ const {
 } = startApiServerApp(apiServerDeps);
 const { server: harnessApiServer } = startHarnessApiServerApp(harnessDeps);
 const extAuthzGrpc = await startExtAuthzGrpcApp(extAuthzDeps);
+const sentryApi = sentryDeps ? startSentryApi(sentryDeps) : null;
 
 const EXT_AUTHZ_STOP_DEADLINE_MS = 20_000;
 
@@ -29,6 +32,7 @@ const onSignal = (): void => {
     const listenersClosed = Promise.all([
       closed(apiServer),
       closed(harnessApiServer),
+      ...(sentryApi ? [closed(sentryApi)] : []),
       extAuthzGrpc.stop(EXT_AUTHZ_STOP_DEADLINE_MS),
     ]);
     trpcWs.drain();

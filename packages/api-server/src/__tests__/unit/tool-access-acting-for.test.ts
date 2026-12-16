@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the gate's tool-access step tells the policy whom the Agent acts for: the people of the open turns of the Session that made the call, in the ACP relay's record, each by Keycloak username with their realm roles. The call names its Session by the Session token every Connection's MCP entry of the runtime carries: the gate checks its signature and that its Agent is the calling Agent, and the Agent's runtime maps the reference it names to the Session the relay knows. A call with no token, a malformed, altered or wrongly signed one, another Agent's, a plain reference in its place, or one whose reference the runtime does not know or cannot answer for, acts for nobody, as does a scheduled run's call while someone's turn is open in another Session. Alice and Bob in separate Sessions are each decided for themselves; two people in one Session (one steered the other's turn) are both named. With no company rule the chart's policy gives the same decision for one person, two people and nobody.
+// TEST_OVERVIEW: the gate's tool-access step tells the policy whom the Agent acts for: the people of the open turns of the Session that made the call, in the ACP relay's record, each by Keycloak username with their realm roles. The call names its Session by the Session token every Connection's MCP entry of the runtime carries: the gate checks its signature and that its Agent is the calling Agent, and the Agent's runtime maps the reference it names to the Session the relay knows. A call with no token, a malformed, altered or wrongly signed one, another Agent's, a plain reference in its place, or one whose reference the runtime does not know or cannot answer for, acts for nobody, as does a scheduled run's call while someone's turn is open in another Session, so a company rule that covers it refuses it. Alice and Bob in separate Sessions are each decided for themselves; two people in one Session (one steered the other's turn) get only what both may do. With no company rule the chart's policy gives the same decision for one person, two people and nobody.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Connection } from "api-server-api";
 import {
@@ -18,7 +18,9 @@ import {
 } from "../../modules/tool-policy/domain/acting-for.js";
 import { createSessionPeople } from "../../modules/tool-policy/services/session-people.js";
 import { createSessionTokens } from "../../modules/tool-policy/domain/session-token.js";
+import type { ToolAccessData } from "../../modules/connections/domain/tool-access-data.js";
 import {
+  companyDataOf,
   fakeOpaDecisionsOf,
   opaDecisionsOf,
   startOpa,
@@ -93,6 +95,7 @@ const SESSIONS: Record<string, string> = {
 function world(
   decisionsOf: () => ToolAccessDecisions = () =>
     fakeOpaDecisionsOf(() => ({ "agent-1": [grant] }), templateOf),
+  opts: { everyGrant?: boolean } = {},
 ) {
   const actingFor: ActingFor = createActingFor({ ttlMs: 60_000 });
   const lookups: string[] = [];
@@ -114,9 +117,11 @@ function world(
   const gate = createToolAccessGate({
     connections: {
       forAgent: async () => ({
-        limiting: (request) => toolAccessFor([grant], templateOf, request),
-        held: () => heldToolAccess([grant], templateOf),
+        limiting: (request) =>
+          toolAccessFor([grant], templateOf, request, opts),
+        held: () => heldToolAccess([grant], templateOf, opts),
         granted: (id) => id === grant.connection.id,
+        sentry: opts.everyGrant === true,
       }),
     },
     decisions: {
@@ -283,5 +288,61 @@ describe("the chart's policy given the people", () => {
     expect(nobody).toEqual(["hold", "pass"]);
     expect(one).toEqual(nobody);
     expect(two).toEqual(nobody);
+  });
+
+  // TEST_SCENARIO: the company policy reserves the write tool for testers. A scheduled run's call, made while Alice's turn is open in another Session, acts for nobody and is refused; Bob's call in his own Session is held as the tool rules ask, while a call that presents Bob's plain reference, or a token of Bob's Session signed with another key, is refused as nobody's; Alice's own call is refused naming her.
+  it("refuses a scheduled run's covered call while someone's turn is open elsewhere", async () => {
+    const company = companyDataOf({
+      rules: [
+        {
+          id: "r-1",
+          text: "Only testers may write notes.",
+          operations: [{ host: HOST, tool: "notes_write", operation: null }],
+          agents: [],
+          roles: ["tester"],
+        },
+      ],
+      sentryAgents: ["agent-1"],
+    });
+    const w = world(
+      () =>
+        opaDecisionsOf(
+          opa,
+          () =>
+            ({
+              ...toolAccessDataOfGrants({ "agent-1": [grant] }, templateOf),
+              ...company,
+            }) as ToolAccessData,
+        ),
+      { everyGrant: true },
+    );
+    w.actingFor.promptRelayed("agent-1", "1:1", "s-alice", alice);
+    w.actingFor.promptRelayed("agent-1", "2:1", "s-bob", bob);
+    const scheduled = await w.call("ref-schedule");
+    expect(scheduled.kind).toBe("refuse");
+    expect(
+      scheduled.kind === "refuse" &&
+        JSON.parse(scheduled.response.body).error.message,
+    ).toContain(
+      'the company security policy says: "Only testers may write notes." and nobody signed in is behind this call',
+    );
+    expect((await w.call("ref-bob")).kind).toBe("hold");
+    const nobodys = (decision: Awaited<ReturnType<typeof w.call>>) =>
+      decision.kind === "refuse" &&
+      JSON.parse(decision.response.body).error.message.includes(
+        "nobody signed in is behind this call",
+      );
+    expect(nobodys(await w.callWith("ref-bob"))).toBe(true);
+    expect(
+      nobodys(
+        await w.callWith(
+          await createSessionTokens("another key").issue("agent-1", "ref-bob"),
+        ),
+      ),
+    ).toBe(true);
+    const own = await w.call("ref-alice");
+    expect(
+      own.kind === "refuse" && JSON.parse(own.response.body).error.message,
+    ).toContain("and alice does not hold tester");
   });
 });

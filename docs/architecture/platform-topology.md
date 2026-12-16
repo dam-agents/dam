@@ -34,11 +34,12 @@ The startup probe reads readiness, which waits for no list or sweep; a worker we
 
 ### api-server
 
-The `api-server` is a TypeScript server with two listeners:
+The `api-server` is a TypeScript server; among its listeners:
 
 - The **public port** serves the web app's static files, user-authenticated tRPC over HTTP and WebSocket, OAuth callbacks, and the relays to agents.
 - The **harness port** is reachable only inside the cluster and carries no user authentication.
   Agents call it for their MCP tools, the runtime channel's `hello` and trigger hand-off.
+- The **Sentry port** (Helm `apiServer.sentry.port`) serves the Sentry API inside the cluster, when Sentry is on ([company-security-policy](company-security-policy.md)).
 
 The router enforces Terms of Use on every procedure except the terms procedures themselves.
 Two public reads need no sign-in: the version, for the CLI, and `/api/public/*` for the [public agent page](public-agent-page.md).

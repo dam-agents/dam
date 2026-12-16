@@ -4,6 +4,10 @@ import { createClient as createClickHouseClient } from "@clickhouse/client";
 import { createRemoteJWKSet } from "jose";
 import { readFileSync } from "node:fs";
 import { composeLoginTestimonialsModule } from "./modules/login-testimonials/index.js";
+import { composeCompanyPolicyModule } from "./modules/company-policy/index.js";
+import { composeAgentPolicyModule } from "./modules/agent-policy/index.js";
+import { companyRulesDataOf } from "./modules/company-policy/domain/company-rules-data.js";
+import { agentPoliciesDataOf } from "./modules/agent-policy/domain/agent-policies-data.js";
 import { sweepTestimonialPhotos } from "./modules/login-testimonials/infrastructure/testimonial-photos.js";
 import {
   agentChatFormPreferences,
@@ -27,6 +31,8 @@ import {
   authorize,
   ChannelType,
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
+  type AgentPolicyRuleInput,
+  type CompanyRuleInput,
 } from "api-server-api";
 import {
   createAgentInformer,
@@ -95,6 +101,7 @@ import {
   composeParentPayer,
   composeParentRowsCleanup,
   composeStoredParents,
+  composeSentryAgents,
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,
@@ -411,12 +418,15 @@ import {
   createProviderEgressScopes,
   createToolAccessConnections,
   createToolAccessData,
+  sentryToolTargetsOf,
   createToolAnswerWriter,
   createToolCallLabels,
   listConnectionGrantAgentIds,
   listConnectionTemplateIds,
   listManagedConnectionOwners,
 } from "./modules/connections/compose.js";
+import { createConnectionsRepository } from "./modules/connections/index.js";
+import { mcpServerOf } from "./modules/connections/domain/tool-access.js";
 import { composeToolPolicy } from "./modules/tool-policy/compose.js";
 import { createActingFor } from "./modules/tool-policy/domain/acting-for.js";
 import { createSessionPeople } from "./modules/tool-policy/services/session-people.js";
@@ -1331,9 +1341,55 @@ export async function bootstrap() {
         : {}),
     },
   });
+  const sentryAgents = composeSentryAgents({
+    db,
+    enabled: config.sentryEnabled,
+    agents: agentsRepo,
+  });
+  const agentHasSentry = sentryAgents.has;
+  const mcpHostOfGrant = async (agentId: string, connectionId: string) => {
+    const granted =
+      await createConnectionsRepository(db).listGrantedConnections(agentId);
+    const held = granted.find((grant) => grant.connection.id === connectionId);
+    return held ? (mcpServerOf(held.connection)?.host ?? null) : null;
+  };
+  const companyPolicy = composeCompanyPolicyModule({
+    db,
+    agentNames: async () =>
+      new Map(
+        (await agentsRepo.list()).map(
+          (agent) => [agent.id, agent.spec.name ?? agent.name] as const,
+        ),
+      ),
+    changed: () => toolPolicy.sync.changed(),
+    sentryOn: agentHasSentry,
+    mcpHostOf: mcpHostOfGrant,
+  });
+  const agentPolicy = composeAgentPolicyModule({
+    db,
+    changed: () => toolPolicy.sync.changed(),
+    targetsOf: (agentId) => sentryToolRules.targets(agentId),
+    sentryOn: agentHasSentry,
+    mcpHostOf: mcpHostOfGrant,
+  });
+  const toolAccessData = createToolAccessData(db, connectionsBoot.templates);
   const toolPolicy = composeToolPolicy({
     opaUrl: config.opaUrl,
-    data: createToolAccessData(db, connectionsBoot.templates),
+    data: {
+      read: async () => {
+        const [tools, rules, agentRules, sentryOn] = await Promise.all([
+          toolAccessData.read(),
+          companyPolicy.readRules(),
+          agentPolicy.readAllRules(),
+          sentryAgents.now(),
+        ]);
+        return {
+          ...tools,
+          ...companyRulesDataOf(rules, sentryOn),
+          ...agentPoliciesDataOf(agentRules),
+        };
+      },
+    },
     log: (message) => getLogger().warn(message),
   });
   const toolAccessChangesSub = connectionsBoot.toolAccessChanges.subscribe(
@@ -1350,6 +1406,7 @@ export async function bootstrap() {
       signedIn: false,
       db,
       parentOf: storedParentOf(db),
+      sentryOn: agentHasSentry,
       grantCheck: {
         principal: { kind: "user", id: ownerId },
         parentOf: storedParentOf(db),
@@ -1751,6 +1808,7 @@ export async function bootstrap() {
     viewer: null,
     refuseUndecidable: platformRefuseUndecidable("platform"),
     resolveUserEmail: (sub) => userDirectory.resolveBySub(sub),
+    sentryChanged: () => void toolPolicy.sync.changed(),
     db,
     readTemplateSpec: async () => null,
     runtimeMutator: runtimeDelivery.runtimeMutator,
@@ -2630,6 +2688,7 @@ export async function bootstrap() {
     toolAccessConnections: createToolAccessConnections(
       db,
       connectionsBoot.templates,
+      agentHasSentry,
     ),
     toolAccessDecisions: toolPolicy.decisions,
     toolAccessPeople: createSessionPeople({
@@ -2848,6 +2907,7 @@ export async function bootstrap() {
 
   const agentCleanupSources: AgentCleanupSource[] = [
     environments.cleanupSource,
+    agentPolicy.cleanupSource,
     agentKeys.cleanupSource,
     {
       name: "egress-rules",
@@ -3139,6 +3199,9 @@ export async function bootstrap() {
         harnessCatalog,
       ),
       agentAccess: agentKeys.access,
+      sentryChanged: () => void toolPolicy.sync.changed(),
+      sentryTurningOn: (agentIds) =>
+        connectionsServiceFor(owner).askForRequestBodies(agentIds),
     }).agents;
 
   const readAgentCapabilities = (agentId: string) =>
@@ -3217,6 +3280,10 @@ export async function bootstrap() {
     spendCeilingsForOperator: spend.ceilingsForOperator,
     spendHold,
     loginTestimonials,
+    companyPolicy,
+    agentPolicy,
+    toolPolicyChanged: () => void toolPolicy.sync.changed(),
+    agentHasSentry,
     userBudgetsForOperator: composeUserBudgetsAdmin({
       k8s: k8sClient,
       agentStore: { authority: config.agentStore, db },
@@ -3359,6 +3426,39 @@ export async function bootstrap() {
     artifactLibraryFor,
     spendCalls: spend.agentSpend,
   };
+  const sentryToolRules = sentryToolTargetsOf({
+    db,
+    templates: connectionsBoot.templates,
+    agentExists: async (agentId) =>
+      Boolean((await agentsRepo.get(agentId).catch(() => null))?.owner),
+  });
+  const sentryDeps =
+    config.sentryServiceToken === undefined
+      ? null
+      : {
+          port: config.sentryPort,
+          token: config.sentryServiceToken,
+          toolRules: sentryToolRules,
+          companyPolicy: {
+            read: companyPolicy.read,
+            write: (version: number, rules: readonly CompanyRuleInput[]) =>
+              companyPolicy.rules.write(version, rules),
+          },
+          agentPolicy: {
+            read: async (agentId: string) => {
+              const agent = await agentsRepo.get(agentId).catch(() => null);
+              if (!agent?.owner) return "not-found" as const;
+              if (!(await agentHasSentry(agentId)))
+                return "sentry-off" as const;
+              return agentPolicy.read(agentId);
+            },
+            write: (
+              agentId: string,
+              version: number,
+              rules: readonly AgentPolicyRuleInput[],
+            ) => agentPolicy.rules.write(agentId, version, rules),
+          },
+        };
   const extAuthzDeps = {
     port: config.extAuthzPort,
     holdSeconds: config.approvalHoldSeconds,
@@ -3418,7 +3518,7 @@ export async function bootstrap() {
     await sql.end();
   };
 
-  return { apiServerDeps, harnessDeps, extAuthzDeps, cleanup };
+  return { apiServerDeps, harnessDeps, extAuthzDeps, sentryDeps, cleanup };
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: how many different host names one Restricted Agent's gateway gets certificates for between two starts of the server. A gateway keeps one stream open per name, and Envoy allows a cluster 1024 concurrent requests by default, so the cap stays well under that. */

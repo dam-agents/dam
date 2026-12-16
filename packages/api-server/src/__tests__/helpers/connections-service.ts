@@ -169,6 +169,7 @@ export function serviceHarness(opts: {
   isOwnedAgent?: (agentId: string) => Promise<boolean>;
   agentHasEditors?: (agentId: string) => Promise<boolean>;
   parentOf?: (agentId: string) => Promise<string | null>;
+  sentryOn?: (agentId: string) => Promise<boolean>;
   grantCheck?: GrantCheck;
   store?: ConnectionsStore;
   lock?: XactLock;
@@ -237,6 +238,7 @@ export function serviceHarness(opts: {
     agentHasEditors: opts.agentHasEditors ?? (async () => false),
     signedIn: opts.signedIn ?? true,
     parentOf: opts.parentOf ?? noConnectionsParent,
+    ...(opts.sentryOn && { sentryOn: opts.sentryOn }),
     grantCheck: opts.grantCheck ?? ownerGrantCheck(opts.ownerId ?? "owner"),
     harnesses: { default: "claude-code", harnesses: [] },
     isOwnedAgent: opts.isOwnedAgent ?? (async () => true),
