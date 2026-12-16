@@ -39,7 +39,6 @@
   --color-kit-line: var(--c-kit-line);
   --color-kit-rule: var(--c-kit-rule);
   --color-featured-surface: var(--c-featured-surface);
-  --color-featured-line: var(--c-featured-line);
   --color-icon-blue: #5b738b;
   --color-icon-clay: #996c59;
   --color-icon-green: #5d7d70;
@@ -181,8 +180,7 @@
   --c-kit-surface: #f6f2ff80;
   --c-kit-line: #e8daff80;
   --c-kit-rule: #e8daff4d;
-  --c-featured-surface: #fafaf9;
-  --c-featured-line: #eadccb;
+  --c-featured-surface: #f9f6f5; /* Carbon Warm Gray 10 @ 75% */
 
   /* shadcn tokens — mapped to brand palette above */
   --radius: 0.5rem;
@@ -233,7 +231,6 @@
   --c-kit-line: #6929c44d;
   --c-kit-rule: #6929c433;
   --c-featured-surface: var(--secondary);
-  --c-featured-line: var(--border-ui);
   color-scheme: dark;
 
   /* shadcn tokens — dark. Surface colors that are pure #ffffff in light
