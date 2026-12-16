@@ -20,6 +20,7 @@ async function harness(opts?: {
   bindOutcome?: "bound" | "conflict";
   racedTo?: string | null;
   postError?: string;
+  restricted?: boolean;
 }) {
   const store = createFlowStore<TelegramPendingBind>({
     now: () => 1_000,
@@ -62,6 +63,7 @@ async function harness(opts?: {
     getAgent: async (id) =>
       id === "agent-1" ? { id: "agent-1", name: "my-agent" } : null,
     binding,
+    isRestricted: async () => opts?.restricted === true,
   });
 
   return { run, store, flowId, binding };
@@ -102,6 +104,17 @@ describe("telegram bind flow", () => {
       "telegram:-100777",
       expect.stringContaining("my-agent"),
     );
+  });
+
+  /**
+   * TEST_SCENARIO: A Restricted Agent is bound to no Telegram chat (#7610):
+   * nothing there carries its owner's approval of what it posts.
+   */
+  it("refuses a Restricted Agent and binds nothing", async () => {
+    const h = await harness({ restricted: true });
+    const res = await h.run("agent-1", h.flowId);
+    expect(res).toEqual({ ok: false, error: { type: "RestrictedAgentReach" } });
+    expect(h.binding.bind).not.toHaveBeenCalled();
   });
 
   it("rejects an unknown flow id", async () => {

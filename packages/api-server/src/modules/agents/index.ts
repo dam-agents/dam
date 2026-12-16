@@ -10,6 +10,7 @@ export {
   attachProviderToBareAgents,
   turnOnRestrictedModelChecks,
   connectionGrantProvisioner,
+  composeRestrictedBindingsSweep,
   storedParentOf,
 } from "./compose.js";
 export type {

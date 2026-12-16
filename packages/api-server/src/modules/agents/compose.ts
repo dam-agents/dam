@@ -65,6 +65,7 @@ import {
   handSlackDefaultToFirstReachableTx,
   upsertChannelTx,
   listChannelsByAgentTx,
+  confineRestrictedAgentBindings,
 } from "./infrastructure/channel-bindings-repository.js";
 import {
   getProfile,
@@ -104,6 +105,7 @@ export function composeAgentsModule(deps: {
   api: k8s.CoreV1Api;
   resolveSlackWorkspace: AgentsServiceDeps["resolveSlackWorkspace"];
   slackChannelMembership?: AgentsServiceDeps["slackChannelMembership"];
+  isRestricted?: AgentsServiceDeps["isRestricted"];
   agentStateCache: AgentStateCache;
   agentStore: { authority: AgentStoreMode };
   namespace: string;
@@ -203,6 +205,7 @@ export function composeAgentsModule(deps: {
       findSlackBindings: findSlackBindingsByChannelId(deps.db),
       resolveSlackWorkspace: deps.resolveSlackWorkspace,
       slackChannelMembership: deps.slackChannelMembership,
+      ...(deps.isRestricted ? { isRestricted: deps.isRestricted } : {}),
       telegramBinding: deps.telegramBinding,
       slackBinding: deps.slackBinding,
       resolveSlackConversationLabels: deps.resolveSlackConversationLabels,
@@ -636,6 +639,29 @@ export function composeStoredParents(
   const parents = createAgentParentsRepository(db);
   return async (agentIds) =>
     new Set((await parents.parentsOf(agentIds)).keys());
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: holds every Restricted Agent's bindings, and those of each sub-agent or App whose parent is restricted, to the rule a bind of one keeps (#7610). The mark is set only when an Agent is made, so the bindings made before that rule existed are the only ones it ever changes; it runs at each start because the mark lives in the store of record, custom resources or rows, which no SQL migration reads in every install. */
+export function composeRestrictedBindingsSweep(deps: {
+  db: Db;
+  listAgents: () => Promise<
+    readonly { id: string; restricted?: boolean | undefined }[]
+  >;
+}): () => Promise<{ slack: number; telegram: number }> {
+  const parents = createAgentParentsRepository(deps.db);
+  const confine = confineRestrictedAgentBindings(deps.db);
+  return async () => {
+    const agents = await deps.listAgents();
+    const marked = new Set(
+      agents.filter((agent) => agent.restricted === true).map((a) => a.id),
+    );
+    if (marked.size === 0) return { slack: 0, telegram: 0 };
+    const parentOf = await parents.parentsOf(agents.map((agent) => agent.id));
+    const held = agents
+      .map((agent) => agent.id)
+      .filter((id) => marked.has(id) || marked.has(parentOf.get(id) ?? ""));
+    return confine(held);
+  };
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, or null for every other Agent. A grant to a sub-agent that is not the owner's, signed in, is held to what this parent holds. The row is not checked against the parent's account here: a parent in another account holds none of this account's Connections, so such a row grants nothing. */

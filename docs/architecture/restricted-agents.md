@@ -43,6 +43,7 @@ A person's choice of a Restricted Agent in the create menu is recorded as the sa
 - Only the calls that make an Agent take the mark.
 - The mark of an Agent never changes.
 - Every sub-agent and App of a Restricted Agent carries the mark.
+- In Slack, a Restricted Agent talks only with its owner, in the owner's DM, and posts elsewhere only what its owner approved ([slack-outbound-reach](slack-outbound-reach.md#a-restricted-agent)).
 - The web UI offers a Restricted Agent only to a person with the feature on.
 
 ## Known limits

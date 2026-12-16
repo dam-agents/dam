@@ -96,6 +96,7 @@ export function AgentMenu({
       {binding && (
         <MessengerBindDialog
           messenger={binding}
+          restricted={agent.restricted}
           onClose={() => setBinding(null)}
         />
       )}
@@ -149,10 +150,12 @@ export function AgentMenu({
               {mayBind && available.slack && (
                 <DropdownMenuItem onSelect={() => setBinding("slack")}>
                   <ConnectionIcon iconSlug="slack" alt="" size={13} />
-                  Add to Slack channel
+                  {agent.restricted
+                    ? "Talk to it in Slack"
+                    : "Add to Slack channel"}
                 </DropdownMenuItem>
               )}
-              {mayBind && available.telegram && (
+              {mayBind && available.telegram && !agent.restricted && (
                 <DropdownMenuItem onSelect={() => setBinding("telegram")}>
                   <ConnectionIcon iconSlug="telegram" alt="" size={13} />
                   Add to Telegram chat

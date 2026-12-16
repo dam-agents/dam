@@ -2,10 +2,23 @@ import { getBrand } from "../../../../brand.js";
 import type { AgentView } from "../../../../types.js";
 import { useSetWhisper } from "../../../agents/api/mutations.js";
 import { holds } from "../../../agents/lib/agent-permissions.js";
+import { RESTRICTED_WHISPERS } from "../../../agents/lib/restricted-agent-copy.js";
 import { ChannelSwitchCard } from "./channel-switch-card.js";
 
 export function WhisperCard({ agent }: { agent: AgentView }) {
   const update = useSetWhisper();
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent takes no whispers, so its switch stays off and says why. */
+  if (agent.restricted)
+    return (
+      <ChannelSwitchCard
+        label="Whispers"
+        checked={false}
+        disabled
+        onChange={() => {}}
+      >
+        {RESTRICTED_WHISPERS}
+      </ChannelSwitchCard>
+    );
   const checked =
     (update.isPending ? update.variables.whisper : undefined) ?? agent.whisper;
   return (

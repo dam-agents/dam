@@ -20,12 +20,18 @@ function hoursLeft(expiresAt: Date, now: number): string {
  * send it again nor send it somewhere else, so an unattended run does not
  * pick another conversation on its own. */
 export function outsidePostAnswer(
-  target: { conversationId: string; label?: string | undefined },
+  target: {
+    conversationId: string;
+    label?: string | undefined;
+    restricted?: true | undefined;
+  },
   requested: OutsidePostRequested,
   now: number = Date.now(),
 ): string {
   const name = target.label ?? target.conversationId;
-  const notConnected = `Not posted. ${name} is not a conversation you are connected to, so your owner has to approve this post.`;
+  const notConnected = target.restricted
+    ? `Not posted. You are a restricted agent, and ${name} is not your owner's DM, so your owner has to approve this post.`
+    : `Not posted. ${name} is not a conversation you are connected to, so your owner has to approve this post.`;
   return match(requested)
     .with({ kind: "filed" }, ({ joined, expiresAt, approvalId }) =>
       [

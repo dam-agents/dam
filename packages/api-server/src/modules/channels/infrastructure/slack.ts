@@ -1413,6 +1413,36 @@ async function resolveOutboundTarget(
 const APPROVED_OUTSIDE_LINE =
   "_This agent is not connected here. Its owner approved this one post._";
 
+const APPROVED_BOUND_LINE = "_Its owner approved this post._";
+
+/* UNIT_BOUNDARY_DESCRIPTION: Slack fetches a link or image of a post from its
+ * own servers to preview it, a request no network rule or approval sees, so a
+ * Restricted Agent's posts never preview (#7593). */
+const RESTRICTED_UNFURL = { unfurlLinks: false, unfurlMedia: false } as const;
+
+const RESTRICTED_POST_HELD =
+  "you are a restricted agent: outside your owner's DM, every post waits " +
+  "for your owner's approval";
+
+const RESTRICTED_GROUP_DM_ERROR =
+  "you are a restricted agent, and a restricted agent posts into no group " +
+  "DM, even with your owner's approval: everyone in it would read the post. " +
+  "Say that you could not post there";
+
+const RESTRICTED_PLAIN_TEXT_ERROR =
+  "you are a restricted agent: outside your owner's DM you may post only " +
+  "plain text, which your owner approves before it is sent — no blocks, " +
+  "cards or files";
+
+function restrictedRefusal(tool: string): { error: string } {
+  return {
+    error:
+      `you are a restricted agent: ${tool} is available only in your ` +
+      `owner's DM. Elsewhere, use post: your owner approves each post ` +
+      `before it is sent`,
+  };
+}
+
 function notConnectedError(
   conversationId: string,
   bound: SlackBoundConversation[],
@@ -1778,6 +1808,10 @@ export type SlackWorkerDeps = {
   oauthConfig: KeycloakOAuthConfig;
   pendingOAuthFlows: TtlStore<SlackOAuthPending>;
   getInstanceOwner: (agentId: string) => Promise<string | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the Agent is a Restricted Agent, by its
+   * own mark or its parent's. Its words then reach only its owner's DM unless
+   * the owner approved them. Absent, no Agent is restricted. */
+  isRestricted?: (agentId: string) => Promise<boolean>;
   ownerDisplayName: (sub: string) => Promise<string | null>;
   channelRegistry: ChannelRegistry;
   unbindSlackChannel: (
@@ -1896,6 +1930,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     oauthConfig,
     pendingOAuthFlows,
     getInstanceOwner,
+    isRestricted = async () => false,
     ownerDisplayName,
     channelRegistry,
     unbindSlackChannel,
@@ -1994,6 +2029,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       const ownerUsers = await identityLinks.externalUsersOf("slack", owner);
       if (ownerUsers.includes(userId)) return true;
     }
+    if (await restrictedAgent(instanceName)) return false;
     const bound = (
       await channelRegistry.resolveSlackChannelsByInstance(instanceName)
     ).filter((c) => c.teamId === teamId && !c.postOnly);
@@ -2044,6 +2080,62 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   ): RefuseDirectMessage {
     return (conversationId, teamId, user) =>
       refuseOutsideDirectReach(gw, instanceName, conversationId, teamId, user);
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a mark that cannot be read counts as
+   * restricted, so a lookup failure never opens a conversation. */
+  const restrictedAgent = (agentId: string): Promise<boolean> =>
+    isRestricted(agentId).catch((err: unknown) => {
+      getLogger().warn(
+        { agentId, err },
+        "slack.restricted_lookup.failed; treating the agent as restricted",
+      );
+      return true;
+    });
+
+  /* UNIT_BOUNDARY_DESCRIPTION: whether a Restricted Agent's words would reach
+   * someone other than its owner at this target: anything but a 1:1 DM with
+   * one of the owner's linked Slack accounts in that workspace. A target that
+   * cannot be checked counts as outside. Always false for an Agent without
+   * the mark. */
+  async function restrictedOutside(
+    gw: SlackGateway,
+    instanceName: string,
+    target: { id: string; teamId: SlackWorkspace },
+  ): Promise<boolean> {
+    if (!(await restrictedAgent(instanceName))) return false;
+    /* UNIT_BOUNDARY_DESCRIPTION: a DM bound to a Restricted Agent so that
+     * people talk to it is its owner's own, since no other DM is ever bound so
+     * (the bind checks, and the start-up confinement of older bindings), so it
+     * is known without asking Slack, which needs a scope to look at a DM. */
+    if (isDirectMessageId(target.id)) {
+      const bound = (
+        await channelRegistry
+          .resolveSlackChannelsByInstance(instanceName)
+          .catch(() => [])
+      ).find((c) => c.id === target.id && c.teamId === target.teamId);
+      if (bound && bound.postOnly !== true) return false;
+    }
+    const owner = await getInstanceOwner(instanceName).catch(() => null);
+    if (owner === null) return true;
+    return !(await isOwnerDirectMessage(gw, owner, target).catch(() => false));
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: whether a target is a group DM, where a
+   * Restricted Agent never posts, approved or not: every member would read
+   * it. One that cannot be checked counts as one. */
+  async function isGroupDirectMessageTarget(
+    gw: SlackGateway,
+    target: { id: string; teamId: SlackWorkspace },
+  ): Promise<boolean> {
+    if (isDirectMessageId(target.id) || /^[UW][A-Z0-9]+$/.test(target.id))
+      return false;
+    try {
+      const info = await gw.getConversationInfo(target.id, target.teamId);
+      return info.kind !== "found" || info.isGroupDirectMessage;
+    } catch {
+      return true;
+    }
   }
 
   async function isOwnerDirectMessage(
@@ -2185,6 +2277,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   async function outsidePostRequest(
     gw: SlackGateway,
     refused: { error: string; unbound: { id: string; teamId: SlackWorkspace } },
+    restricted = false,
   ): Promise<ChannelSendResult> {
     const member = await memberConversation(gw, refused.unbound);
     if ("error" in member) return member;
@@ -2194,6 +2287,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         conversationId: refused.unbound.id,
         teamId: refused.unbound.teamId,
         ...(member.label ? { label: member.label } : {}),
+        ...(restricted ? { restricted: true as const } : {}),
       },
     };
   }
@@ -5324,6 +5418,58 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     return answer === "absent";
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: a channel the bot is not in takes no bind:
+   * an agent bound there could neither hear a mention nor post, and the
+   * person would learn it only when nothing happens. Slack answers a private
+   * channel the bot is not in as not found, which counts as absent; an
+   * answer that does not come in time lets the bind go on, as before. */
+  async function botIsAbsentFromChannel(
+    command: SlackSlashCommand,
+  ): Promise<boolean> {
+    if (
+      !gateway ||
+      isDirectMessageId(command.channelId) ||
+      isGroupDirectMessageName(command.channelName)
+    )
+      return false;
+    const asked = gateway.getConversationInfo(
+      command.channelId,
+      command.teamId,
+    );
+    const timedOut = new Promise<"unknown">((resolve) =>
+      setTimeout(() => resolve("unknown"), MEMBERSHIP_CHECK_BUDGET_MS).unref(),
+    );
+    const answer = await Promise.race([
+      asked.then(
+        (lookup) =>
+          match(lookup)
+            .with({ kind: "found" }, (found) =>
+              found.isMember ? ("present" as const) : ("absent" as const),
+            )
+            .with({ kind: "not-found" }, () => "absent" as const)
+            .with({ kind: "no-credential" }, () => "unknown" as const)
+            .exhaustive(),
+        () => "unknown" as const,
+      ),
+      timedOut,
+    ]);
+    return answer === "absent";
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: names the app by its own Slack user, which Slack renders as the name it has in that workspace: another install's app, or a renamed one, may share the brand's name. Without the id it says "this app". */
+  async function channelWithoutBotCopy(
+    teamId: SlackWorkspace,
+  ): Promise<string> {
+    const botUserId = await gateway?.getBotUserId(teamId).catch(() => null);
+    const invite = botUserId
+      ? `Invite me with /invite <@${botUserId}>`
+      : "Invite this app to the channel";
+    return (
+      `I'm not in this channel yet, so an agent connected here couldn't hear a mention or post. ` +
+      `${invite}, then run \`/${brandShort} bind\` again.`
+    );
+  }
+
   function groupDmUnreachableCopy(): string {
     return (
       `I can't be added to this group DM: Slack only lets an app into a group DM that was started with it. ` +
@@ -5657,6 +5803,14 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
             "slack.bind.refused_group_dm_without_bot",
           );
           await ack({ text: groupDmUnreachableCopy() });
+          return;
+        }
+        if (await botIsAbsentFromChannel(command)) {
+          getLogger().info(
+            { channelId: command.channelId, teamId: command.teamId },
+            "slack.bind.refused_channel_without_bot",
+          );
+          await ack({ text: await channelWithoutBotCopy(command.teamId) });
           return;
         }
         await ack({
@@ -7552,8 +7706,12 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     );
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent takes no whispers: a
+   * whisper lets anyone in a conversation drive it and read its answer, which
+   * only its owner may. */
   async function takesWhispers(instanceName: string): Promise<boolean | null> {
     try {
+      if (await isRestricted(instanceName)) return false;
       const agent = await agents().get(instanceName);
       return agent !== null && agent.spec.whispersOff !== true;
     } catch (err) {
@@ -7969,6 +8127,23 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       return;
     }
     const where = event.channelType === "mpim" ? "group" : "channel";
+    /* UNIT_BOUNDARY_DESCRIPTION: a conversation whose only agents post here
+     * still answers a mention, saying who is here and why nobody can talk to
+     * them, rather than reading as empty: the person who just connected one
+     * learns it worked and what it does. */
+    const posters = await postOnlyEntries(event.channel).catch(() => []);
+    if (posters.length > 0) {
+      await reply(await postOnlyHereCopy(posters, where), {
+        label: "Connect an agent",
+        url: await authorizeUrl(
+          "bind",
+          slackUserId,
+          event.channel,
+          event.teamId,
+        ),
+      });
+      return;
+    }
     const text = `No agent is connected to this ${where} yet. Connect one of your agents, then @-mention it here.`;
     await reply(text, {
       label: "Connect an agent",
@@ -8766,6 +8941,23 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       await Promise.all(
         posters.map((poster) => resolveAgentName(poster.instanceName)),
       ),
+    );
+  }
+
+  async function postOnlyHereCopy(
+    posters: RosterEntry[],
+    where: string,
+  ): Promise<string> {
+    const lines = await Promise.all(
+      posters.map(async (poster) =>
+        (await restrictedAgent(poster.instanceName))
+          ? `\`${poster.name}\` is a restricted agent: it only posts here, and only its owner talks to it, in their own DM.`
+          : `\`${poster.name}\` only posts here: nobody here can talk to it.`,
+      ),
+    );
+    return (
+      `${lines.join(" ")} ` +
+      `For an agent people here can talk to, connect one to this ${where}, then @-mention it.`
     );
   }
 
@@ -10475,13 +10667,16 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         return { error: "slack bot not running" };
       }
 
-      const { conversationId, attachment, card, unfurlLinks, unfurlMedia } =
-        options ?? {};
+      const { conversationId, attachment, card } = options ?? {};
       if (!text && !card && !attachment) {
         return {
           error: "nothing to send — pass text, blocks or an attachment",
         };
       }
+      const restricted = await restrictedAgent(instanceName);
+      const { unfurlLinks, unfurlMedia } = restricted
+        ? RESTRICTED_UNFURL
+        : (options ?? {});
       const approved = options?.approvedOutside;
       const target = approved
         ? await approvedOutsideTarget(gw, approved)
@@ -10496,18 +10691,37 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if ("error" in target) {
         const { unbound } = target as RefusedTarget;
         if (!unbound || !options?.byAgent) return { error: target.error };
+        if (restricted && (await isGroupDirectMessageTarget(gw, unbound)))
+          return { error: RESTRICTED_GROUP_DM_ERROR };
+        if (restricted && (card || attachment))
+          return { error: RESTRICTED_PLAIN_TEXT_ERROR };
         return (
           sentElsewhere(instanceName, text, unbound.id) ??
-          outsidePostRequest(gw, { error: target.error, unbound })
+          outsidePostRequest(gw, { error: target.error, unbound }, restricted)
         );
       }
       const byAgent = options?.byAgent === true;
       if (byAgent && !approved) {
         const elsewhere = sentElsewhere(instanceName, text, target.id);
         if (elsewhere) return elsewhere;
+        if (restricted && (await restrictedOutside(gw, instanceName, target))) {
+          if (await isGroupDirectMessageTarget(gw, target))
+            return { error: RESTRICTED_GROUP_DM_ERROR };
+          if (card || attachment) return { error: RESTRICTED_PLAIN_TEXT_ERROR };
+          return outsidePostRequest(
+            gw,
+            { error: RESTRICTED_POST_HELD, unbound: target },
+            true,
+          );
+        }
       }
+      const approvedLine = approved
+        ? boundChannelIds.some((c) => c.id === approved.conversationId)
+          ? APPROVED_BOUND_LINE
+          : APPROVED_OUTSIDE_LINE
+        : null;
       const linked = await linkForTarget(gw, instanceName, target, {
-        text: approved ? `${text}\n\n${APPROVED_OUTSIDE_LINE}` : text,
+        text: approvedLine ? `${text}\n\n${approvedLine}` : text,
         ...(card ? { card } : {}),
       });
       if ("error" in linked) return linked;
@@ -10668,6 +10882,20 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if (target.instanceName === instanceName)
         return {
           error: "That is you. Hand off to a different agent, or answer it.",
+        };
+      /* UNIT_BOUNDARY_DESCRIPTION: a handed-off turn carries the message and
+       * the thread to the other agent, so a Restricted Agent hands only to an
+       * Agent bound by the same mark; any other could answer in places, and
+       * on models, the mark keeps it from. */
+      if (
+        (await restrictedAgent(instanceName)) &&
+        !(await restrictedAgent(target.instanceName))
+      )
+        return {
+          error:
+            `"${target.name}" is not a restricted agent, and you are: you may ` +
+            "hand a message only to another restricted agent. Answer it " +
+            "yourself, or say you can't.",
         };
       if (!(await isTermsAccepted(target.owner)))
         return {
@@ -10868,6 +11096,12 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if ("error" in target) return target;
       const postOnly = refusePostOnly(boundChannelIds, target.id, "reply");
       if (postOnly) return postOnly;
+      const restricted = await restrictedAgent(instanceName);
+      if (restricted && (await restrictedOutside(gw, instanceName, target)))
+        return restrictedRefusal("reply");
+      const { unfurlLinks, unfurlMedia } = restricted
+        ? RESTRICTED_UNFURL
+        : args;
       const bridged = await bridgeClosed(
         instanceName,
         target.teamId,
@@ -10938,17 +11172,13 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
                 blocks,
                 metadata: agentPostMetadata(fileIds, true),
                 ...(args.alsoSendToChannel ? { replyBroadcast: true } : {}),
-                ...(args.unfurlLinks !== undefined
-                  ? { unfurlLinks: args.unfurlLinks }
-                  : {}),
-                ...(args.unfurlMedia !== undefined
-                  ? { unfurlMedia: args.unfurlMedia }
-                  : {}),
+                ...(unfurlLinks !== undefined ? { unfurlLinks } : {}),
+                ...(unfurlMedia !== undefined ? { unfurlMedia } : {}),
               }),
             ),
           args.alsoSendToChannel ||
-            args.unfurlLinks === false ||
-            args.unfurlMedia === false
+            unfurlLinks === false ||
+            unfurlMedia === false
             ? null
             : fileShareOf(
                 post,
@@ -11002,6 +11232,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         target.id,
       );
       if (bridged) return bridged;
+      if (await restrictedOutside(gw, instanceName, target))
+        return restrictedRefusal("edit_post");
       const waiting = postEdits.check(target.teamId, instanceName);
       if (!waiting.admitted)
         return { error: tooManyPostEdits(waiting.retryAfterMs) };
@@ -11126,6 +11358,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if ("error" in target) return target;
       const postOnly = refusePostOnly(boundChannelIds, target.id, "react");
       if (postOnly) return postOnly;
+      if (await restrictedOutside(gw, instanceName, target))
+        return restrictedRefusal("react");
 
       try {
         await gw.addReaction({
@@ -11563,6 +11797,17 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         conversationId: start.conversationId,
         ...(start.card ? { card: start.card } : {}),
       });
+      /* UNIT_BOUNDARY_DESCRIPTION: a thread is a conversation people answer
+       * into, so a Restricted Agent starts one only in its owner's DM: the
+       * post an owner could approve elsewhere would open a thread nobody
+       * approved the replies of. */
+      if (
+        "error" in posted &&
+        "outside" in posted &&
+        posted.outside &&
+        (await restrictedAgent(instanceName))
+      )
+        return restrictedRefusal("start_thread");
       if ("error" in posted)
         return {
           error: posted.error,

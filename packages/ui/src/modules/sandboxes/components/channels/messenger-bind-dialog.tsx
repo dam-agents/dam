@@ -17,9 +17,12 @@ const TITLE: Record<BindMessenger, string> = {
 // UNIT_BOUNDARY_DESCRIPTION: the steps that bind an agent to a Slack channel or a Telegram chat, opened from places that have no room for them inline, such as a sidebar row's menu.
 export function MessengerBindDialog({
   messenger,
+  restricted = false,
   onClose,
 }: {
   messenger: BindMessenger;
+  /* UNIT_BOUNDARY_DESCRIPTION: the agent is a Restricted Agent, which the steps lead to its owner's own DM. */
+  restricted?: boolean;
   onClose: () => void;
 }) {
   const installRequestUrl = useSlackInstallRequestUrl();
@@ -29,13 +32,15 @@ export function MessengerBindDialog({
         title={
           <span className="flex items-center gap-2">
             <ConnectionIcon iconSlug={messenger} alt="" size={20} />
-            {TITLE[messenger]}
+            {restricted && messenger === "slack"
+              ? "Talk to it in Slack"
+              : TITLE[messenger]}
           </span>
         }
         onClose={onClose}
       />
       <DialogBody>
-        <MessengerInstructions messenger={messenger} />
+        <MessengerInstructions messenger={messenger} restricted={restricted} />
       </DialogBody>
       <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-3 px-5 pb-5 md:px-6 md:pb-6">
         {messenger === "slack" && installRequestUrl && (

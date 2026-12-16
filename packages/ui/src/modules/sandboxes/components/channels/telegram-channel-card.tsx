@@ -12,6 +12,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { AddRow, ListSection } from "@/components/ui/list-section";
 import { externalLinkProps } from "@/lib/external-link";
 
+import { RESTRICTED_TELEGRAM } from "../../../agents/lib/restricted-agent-copy.js";
 import { ConnectionIcon } from "../../../connections/components/connection-icon.js";
 import { useUnbindTelegramChat } from "../../../telegram/api/mutations.js";
 import {
@@ -23,13 +24,17 @@ import { ChannelRow } from "./channel-row.js";
 
 export function TelegramChannelCard({
   agentId,
-  readOnly = false,
+  readOnly: readOnlyGiven = false,
   compact = false,
+  restricted = false,
 }: {
   agentId: string;
   readOnly?: boolean;
   compact?: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent is bound to no Telegram chat, so the card offers none and says why. */
+  restricted?: boolean;
 }) {
+  const readOnly = readOnlyGiven || restricted;
   const chats = useTelegramChats(agentId);
   const unbind = useUnbindTelegramChat();
   const [instructionsOpen, setInstructionsOpen] = useState(false);
@@ -51,7 +56,7 @@ export function TelegramChannelCard({
         loading={chats.isPending}
         error={chats.isError && "Couldn't load the connected chats."}
         isEmpty={list.length === 0}
-        empty="No chats connected yet."
+        empty={restricted ? RESTRICTED_TELEGRAM : "No chats connected yet."}
         addRow={
           !readOnly && (
             <AddRow

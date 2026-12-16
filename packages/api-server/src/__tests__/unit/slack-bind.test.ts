@@ -84,6 +84,21 @@ async function harness(opts?: {
 }
 
 describe("slack bind flow", () => {
+  // TEST_SCENARIO: a link minted in a DM by one of the owner's own linked Slack accounts, and opened by the owner, proves the DM is the owner's own, so the bind says so and the connect does not ask Slack whose DM it is (#7610).
+  it("tells the connect a DM from the owner's own account is the owner's", async () => {
+    const h = await harness({ onboardDm: true });
+    h.binding.ownsSlackAccount = async () => true;
+    await h.run("agent-1", h.flowId);
+    expect(h.connectShared).toHaveBeenCalledWith(
+      "agent-1",
+      "D-7",
+      "T-HERE",
+      false,
+      { slackUserId: "U-7", mintedAt: 1_000 },
+      true,
+    );
+  });
+
   it("binds shared (ambient off), consumes the flow, posts a plain confirmation, returns the title", async () => {
     const h = await harness();
     const res = await h.run("agent-1", h.flowId);
@@ -97,6 +112,7 @@ describe("slack bind flow", () => {
       "T-HERE",
       false,
       undefined,
+      false,
     );
     expect(await h.store.peek(h.flowId)).toBe(null);
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
@@ -115,6 +131,7 @@ describe("slack bind flow", () => {
       "T-HERE",
       true,
       undefined,
+      false,
     );
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
     expect(text).toContain("can now post here");
@@ -164,6 +181,7 @@ describe("slack bind flow", () => {
       "T-HERE",
       false,
       undefined,
+      false,
     );
     const [, , text] = vi.mocked(h.binding.postMessage).mock.calls[0]!;
     expect(text).toContain("Send `@DAM my-agent` to talk to it.");
@@ -257,6 +275,7 @@ describe("slack bind flow", () => {
       "T-HERE",
       false,
       { slackUserId: "U-7", mintedAt: 1_000 },
+      false,
     );
     expect(h.binding.welcome).toHaveBeenCalledWith("agent-1", "T-HERE", "D-7");
     expect(h.binding.postMessage).not.toHaveBeenCalled();
@@ -290,6 +309,7 @@ describe("slack bind flow", () => {
       "T-HERE",
       false,
       { slackUserId: "U-7", mintedAt: 1_000 },
+      false,
     );
   });
 
@@ -305,6 +325,7 @@ describe("slack bind flow", () => {
       "T-HERE",
       true,
       { slackUserId: "U-7", mintedAt: 1_000 },
+      false,
     );
     expect(h.binding.welcome).toHaveBeenCalledWith("agent-1", "T-HERE", "D-7");
     expect(h.binding.postMessage).not.toHaveBeenCalled();
@@ -323,6 +344,7 @@ describe("slack bind flow", () => {
       "T-HERE",
       false,
       { slackUserId: "U-7", mintedAt: 1_000 },
+      false,
     );
     expect(h.binding.welcome).toHaveBeenCalled();
 
@@ -336,6 +358,7 @@ describe("slack bind flow", () => {
       "T-HERE",
       false,
       undefined,
+      false,
     );
   });
 

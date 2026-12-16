@@ -413,6 +413,18 @@ export const agentsRouter = t.router({
           message:
             "Slack could not be asked whether you are in that channel. Try again",
         });
+      case "RestrictedAgentReach":
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "A restricted agent talks only with you, in your own Slack DM with the app, so it is connected to no other conversation. To have it post here, ask it in that DM: you approve each post",
+        });
+      case "RestrictedAgentForeignDirectMessage":
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "A restricted agent talks only with you, in your own Slack DM with the app, and this DM could not be confirmed as yours. Run the bind command in your own DM with the app and open the link while signed in as yourself",
+        });
     }
   }),
 
@@ -482,6 +494,18 @@ export const agentsRouter = t.router({
           code: "PRECONDITION_FAILED",
           message:
             "No Slack workspace is connected yet — an operator connects one under Settings → Slack workspaces",
+        });
+      case "RestrictedAgentReach":
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "A restricted agent talks only with you, in your own Slack DM with the app, so it is connected to no other conversation. To have it post here, ask it in that DM: you approve each post",
+        });
+      case "RestrictedAgentForeignDirectMessage":
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "A restricted agent talks only with you, in your own Slack DM with the app, and this DM could not be confirmed as yours. Run the bind command in your own DM with the app and open the link while signed in as yourself",
         });
     }
   }),
@@ -556,6 +580,11 @@ export const agentsRouter = t.router({
         throw new TRPCError({
           code: "CONFLICT",
           message: "This chat is already connected to another agent",
+        });
+      case "RestrictedAgentReach":
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "A restricted agent cannot be connected to Telegram",
         });
     }
   }),

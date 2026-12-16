@@ -73,6 +73,10 @@ const post = (text: string, conversationId = "C-GENERAL") => ({
 });
 
 describe("requests to post outside the connected conversations", () => {
+  /**
+   * TEST_SCENARIO: The approval takes the background route, so the owner's
+   * Slack card sweep places it like any request no turn waits for.
+   */
   it("files one approval that keeps the exact text and the target", async () => {
     const h = requests();
     const filed = await h.posts.request(post("release is out"));
@@ -82,6 +86,7 @@ describe("requests to post outside the connected conversations", () => {
         type: "slack_post",
         agentId: "agent-1",
         status: "pending",
+        ownerRoute: "background",
         payload: {
           kind: "slack_post",
           conversationId: "C-GENERAL",

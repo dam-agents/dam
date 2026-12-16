@@ -90,6 +90,7 @@ import {
 } from "./modules/agents/infrastructure/labels.js";
 import {
   storedParentOf,
+  composeRestrictedBindingsSweep,
   composeAgentEditors,
   composeAgentResources,
   composeParentPayer,
@@ -2221,6 +2222,19 @@ export async function bootstrap() {
   };
   let ownerRequestPorts: OwnerRequestPorts | null = null;
   let heldPrompts: HeldPrompts | null = null;
+  /* UNIT_BOUNDARY_DESCRIPTION: what the egress gate reads for a Restricted Agent. An Agent counts as restricted when it carries the mark or its parent does, so a sub-agent or an App, which keeps rules of its own, is held to its parent's constraint. The hosts inside the organization are read once, when the server starts. */
+  const restrictedParentOf = storedParentOf(db);
+  const restrictedEgress = {
+    insideHosts: loadTrustedHosts(config.insideHostsPath),
+    isRestricted: async (agentId: string) => {
+      const marked = async (id: string | null) =>
+        id !== null && (await agentsRepo.get(id))?.restricted === true;
+      return (
+        (await marked(agentId)) ||
+        (await marked(await restrictedParentOf(agentId)))
+      );
+    },
+  };
   const slackOwnerRequestPorts: OwnerRequestPortsForSlack = {
     view: async (id) => (ownerRequestPorts ? ownerRequestPorts.view(id) : null),
     refuseUnreachable: async (id) =>
@@ -2262,6 +2276,17 @@ export async function bootstrap() {
         ),
         webSearchRuleWriter: createWebSearchRuleWriter(db),
         wrapperFrameSender,
+        approvedPostSender: {
+          send: async ({ agentId, conversationId, teamId, text }) => {
+            const posted = await channelManager.postMessage(
+              agentId,
+              ChannelType.Slack,
+              text,
+              { approvedOutside: { conversationId, teamId } },
+            );
+            return "error" in posted ? { error: posted.error } : { ok: true };
+          },
+        },
       });
       try {
         const outcome = await match(answer)
@@ -2306,6 +2331,7 @@ export async function bootstrap() {
         },
         pendingOAuthFlows: pendingSlackOAuthFlows,
         getInstanceOwner: (agentId) => agentsRepo.getOwner(agentId),
+        isRestricted: restrictedEgress.isRestricted,
         ownerRequestReach: async (agentId, teamId) => {
           const owner = await agentsRepo.getOwner(agentId);
           return owner ? ownerCardReach.reachOf(owner, teamId) : "off";
@@ -2391,10 +2417,30 @@ export async function bootstrap() {
       channelManager.slackConversationStanding(slackChannelId, teamId),
   });
 
+  /* UNIT_BOUNDARY_DESCRIPTION: at each start, the bindings Restricted Agents got before their binds were checked are held to the rule (#7610). A failure is logged and the next start tries again; meanwhile the bind checks hold every new binding to it, and the send path every post. */
+  void composeRestrictedBindingsSweep({
+    db,
+    listAgents: () => agentsRepo.list(),
+  })()
+    .then(({ slack, telegram }) => {
+      if (slack + telegram > 0)
+        getLogger().info(
+          { slack, telegram },
+          "restricted agent bindings confined: Slack channels and Telegram chats released",
+        );
+    })
+    .catch((err: unknown) =>
+      getLogger().warn(
+        { err },
+        "restricted agent bindings could not be confined; the next start tries again",
+      ),
+    );
+
   const telegramWorker =
     config.telegramBotToken && chatSdkState
       ? createTelegramWorker({
           botToken: config.telegramBotToken,
+          isRestricted: restrictedEgress.isRestricted,
           channelPair,
           configuredBotUsername: config.telegramBotUsername,
           makeAcpClient,
@@ -2548,19 +2594,6 @@ export async function bootstrap() {
   });
 
   const trustedHosts = loadTrustedHosts(config.trustedHostsPath);
-  /* UNIT_BOUNDARY_DESCRIPTION: what the egress gate reads for a Restricted Agent. An Agent counts as restricted when it carries the mark or its parent does, so a sub-agent or an App, which keeps rules of its own, is held to its parent's constraint. The hosts inside the organization are read once, when the server starts. */
-  const restrictedParentOf = storedParentOf(db);
-  const restrictedEgress = {
-    insideHosts: loadTrustedHosts(config.insideHostsPath),
-    isRestricted: async (agentId: string) => {
-      const marked = async (id: string | null) =>
-        id !== null && (await agentsRepo.get(id))?.restricted === true;
-      return (
-        (await marked(agentId)) ||
-        (await marked(await restrictedParentOf(agentId)))
-      );
-    },
-  };
   const presetSeeder = createPresetSeederAdapter(db, trustedHosts);
   let egressIdentity: ReturnType<typeof createEgressIdentityResolver> | null =
     null;

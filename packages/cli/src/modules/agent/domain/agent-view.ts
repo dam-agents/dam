@@ -29,6 +29,8 @@ export interface AgentView {
   access?: AgentAccess;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent this one is a sub-agent of; null or absent for an Agent its account holds. */
   parentId?: string | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent; absent from a server older than the mark. */
+  restricted?: boolean;
 }
 
 export function displayState(agent: AgentView): string {

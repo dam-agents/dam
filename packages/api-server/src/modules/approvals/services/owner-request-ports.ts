@@ -53,6 +53,11 @@ export interface OwnerRequestViewData {
   } | null;
   readOnWeb?: true;
   noRememberedAllow?: true;
+  post?: {
+    conversationId: string;
+    targetLabel: string | null;
+    text: string | null;
+  };
   search: {
     query: string | null;
     followUps: number;
@@ -277,6 +282,15 @@ export function createOwnerRequestPorts(deps: {
         decidedBy: row.decidedBy,
         call: callOf(row),
         network: networkOf(row),
+        ...(row.payload.kind === "slack_post"
+          ? {
+              post: {
+                conversationId: row.payload.conversationId,
+                targetLabel: row.payload.targetLabel ?? null,
+                text: row.payload.text ?? null,
+              },
+            }
+          : {}),
         ...(row.payload.kind === "ext_authz" && row.payload.contentKey
           ? { readOnWeb: true as const }
           : {}),

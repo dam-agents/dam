@@ -4,6 +4,7 @@ import { CopyableCommand } from "@/components/copyable-command";
 import { Button } from "@/components/ui/button";
 
 import { getBrand } from "../../../../brand.js";
+import { RESTRICTED_TELEGRAM } from "../../../agents/lib/restricted-agent-copy.js";
 import { useTelegramBot } from "../../../telegram/api/queries.js";
 
 export type BindMessenger = "slack" | "telegram";
@@ -34,6 +35,26 @@ function slackSteps(brandName: string, brandShort: string): BindStep[] {
   ];
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent talks only with its owner, in their own DM with the app, so its steps lead there; it is connected to no channel, and posts into one only what its owner approved. */
+function restrictedSlackSteps(brandShort: string): BindStep[] {
+  return [
+    {
+      title: "Open a DM with this install's app in Slack",
+      body: "Find the app under Apps in Slack's sidebar. Your own DM with it is where you talk to a restricted agent. Nobody else can.",
+    },
+    {
+      title: "Run the bind command there",
+      body: "In that DM, run:",
+      command: `/${brandShort} bind`,
+    },
+    {
+      title: "Pick this agent on the page Slack opens",
+      body: "Then message it in that DM.",
+      note: "To have it post in a channel the app is in, ask it there: you approve each post.",
+    },
+  ];
+}
+
 function telegramSteps(): BindStep[] {
   return [
     {
@@ -55,15 +76,23 @@ function telegramSteps(): BindStep[] {
 
 export function MessengerInstructions({
   messenger,
+  restricted = false,
 }: {
   messenger: BindMessenger;
+  restricted?: boolean;
 }) {
   const brand = getBrand();
   const telegramBot = useTelegramBot();
   const handle = telegramBot.data?.username;
+  if (restricted && messenger === "telegram")
+    return (
+      <p className="text-sm text-muted-foreground">{RESTRICTED_TELEGRAM}</p>
+    );
   const steps =
     messenger === "slack"
-      ? slackSteps(brand.name, brand.short)
+      ? restricted
+        ? restrictedSlackSteps(brand.short)
+        : slackSteps(brand.name, brand.short)
       : telegramSteps();
 
   return (

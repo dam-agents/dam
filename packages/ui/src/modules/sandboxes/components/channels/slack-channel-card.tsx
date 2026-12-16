@@ -10,6 +10,7 @@ import { getBrand } from "../../../../brand.js";
 import { useStore } from "../../../../store.js";
 import type { AgentView } from "../../../../types.js";
 import { useDisconnectSlack } from "../../../agents/api/mutations.js";
+import { RestrictedSlackNotice } from "../../../agents/components/restricted-slack-notice.js";
 import { ConnectionIcon } from "../../../connections/components/connection-icon.js";
 import type { SlackChannelBinding } from "../../lib/slack-channels.js";
 import {
@@ -37,14 +38,24 @@ export function SlackChannelCard({
   const slackChannels = findSlackChannels(agent);
   const [modalTarget, setModalTarget] = useState<ModalTarget>(null);
   const openAgentSettings = useStore((s) => s.openAgentSettings);
+  const restricted = agent?.restricted === true;
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent is connected only to its owner's own DM, which is made from that DM in Slack, so its card adds no channel and says where it is reached. */
+  const canAdd = !readOnly && !restricted;
 
   return (
     <>
+      {restricted && agent && (
+        <RestrictedSlackNotice
+          agentName={agent.name}
+          howToTalk
+          className="mb-3"
+        />
+      )}
       <ListSection
         label={
           <span className="flex items-center gap-2">
             <ConnectionIcon iconSlug="slack" alt="" size={14} />
-            Slack channels
+            {restricted ? "Slack DM" : "Slack channels"}
             <SlackChannelExplainer
               onGoToConnections={
                 agent
@@ -54,15 +65,19 @@ export function SlackChannelCard({
             />
           </span>
         }
-        onNew={readOnly ? undefined : () => setModalTarget("new")}
+        onNew={canAdd ? () => setModalTarget("new") : undefined}
         newDisabled={!agent}
         newTestId="slack-connect"
         newLabel="Add Slack channel"
         addInHeader={withWhisper}
         isEmpty={!agent || slackChannels.length === 0}
-        empty="No channels connected yet. Mentions of the bot in a connected channel drive this agent."
+        empty={
+          restricted
+            ? "Not in Slack yet. Connect it from your own DM with the app, as above."
+            : "No channels connected yet. Mentions of the bot in a connected channel drive this agent."
+        }
         addRow={
-          !readOnly && (
+          canAdd && (
             <AddRow
               onClick={() => setModalTarget("new")}
               testId="slack-connect"

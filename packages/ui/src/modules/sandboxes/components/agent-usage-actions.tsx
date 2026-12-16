@@ -95,10 +95,15 @@ export function AgentUsageActions({
             icon: <LogoSlack />,
             kind: "expand" as const,
             title: "Slack",
-            description: "Mention the agent in a Slack channel or DM it.",
+            description: agent.restricted
+              ? "Talk to it in your own Slack DM."
+              : "Mention the agent in a Slack channel or DM it.",
             content: (
               <div className="flex flex-col gap-4">
-                <MessengerInstructions messenger="slack" />
+                <MessengerInstructions
+                  messenger="slack"
+                  restricted={agent.restricted}
+                />
                 {slackInstallUrl && (
                   <SlackInstallRequest
                     href={slackInstallUrl}
@@ -110,7 +115,7 @@ export function AgentUsageActions({
           },
         ]
       : []),
-    ...(available.telegram
+    ...(available.telegram && !agent.restricted
       ? [
           {
             icon: <TelegramIcon />,
