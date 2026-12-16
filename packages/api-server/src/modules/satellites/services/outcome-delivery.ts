@@ -51,6 +51,14 @@ async function describe(
   return lines.join("\n");
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: Tells an Agent about its finished Jobs, one turn
+ * per Session that started them, so each outcome goes back to the Session that
+ * asked for it. Jobs with no Session share one turn, which opens a new Session.
+ * Each turn is written, released and woken for on its own: one that fails, in
+ * composing it or in writing it, gives back only its own claim, and the turns
+ * after it are still told.
+ */
 export function createOutcomeDelivery(deps: OutcomeDeliveryDeps) {
   return async (agentId: string): Promise<boolean> => {
     const claimed = await deps.repo.claimUndeliveredOutcomes(
@@ -59,45 +67,74 @@ export function createOutcomeDelivery(deps: OutcomeDeliveryDeps) {
     );
     if (claimed.length === 0) return false;
 
-    const { told, task } = composeOutcomeTurn({
-      descriptions: await Promise.all(
-        claimed.map((job) => describe(deps, agentId, job)),
-      ),
-      subject: (count) =>
-        count === 1
-          ? "A satellite job you started has finished."
-          : `${count} satellite jobs you started have finished.`,
-      trimHint: "read the rest with the satellite job tools",
-      maxPerTurn: MAX_OUTCOMES_PER_TURN,
-    });
-    const toldJobs = claimed.slice(0, told);
-    const overflow = claimed.slice(told);
-    if (overflow.length > 0) await releaseClaim(deps, overflow);
-
-    const refs = toldJobs.map((job) =>
-      formatJobRef(job.satellite, job.sequence),
-    );
-    const firedAt = Date.now();
-    return deliverOutcomeTurn(deps, {
-      tag: "satellites",
-      agentId,
-      task,
-      firedAt,
-      event: {
-        id: `satellite-outcome:${agentId}:${refs[0]!}:${firedAt}`,
-        kind: "satellite-outcome",
-        payloadKey: "refs",
-        payloadValues: refs,
-      },
-      release: () => releaseClaim(deps, toldJobs),
-      wake: () =>
-        wakeOutcomeTurn(deps, {
-          tag: "satellites",
-          agentId,
-          markWoken: () => deps.repo.markWoken(agentId, jobRefs(toldJobs)),
-        }),
-    });
+    let delivered = false;
+    for (const [sessionId, jobs] of bySession(claimed)) {
+      try {
+        if (await deliverTurn(deps, agentId, sessionId, jobs)) delivered = true;
+      } catch (err) {
+        deps.log(
+          `[satellites] the outcome turn for ${agentId} was not written: ${String(err)}`,
+        );
+        await releaseClaim(deps, jobs);
+      }
+    }
+    return delivered;
   };
+}
+
+function bySession(jobs: JobRow[]): Map<string | null, JobRow[]> {
+  const groups = new Map<string | null, JobRow[]>();
+  for (const job of jobs) {
+    const group = groups.get(job.sessionId);
+    if (group) group.push(job);
+    else groups.set(job.sessionId, [job]);
+  }
+  return groups;
+}
+
+async function deliverTurn(
+  deps: OutcomeDeliveryDeps,
+  agentId: string,
+  sessionId: string | null,
+  claimed: JobRow[],
+): Promise<boolean> {
+  const { told, task } = composeOutcomeTurn({
+    descriptions: await Promise.all(
+      claimed.map((job) => describe(deps, agentId, job)),
+    ),
+    subject: (count) =>
+      count === 1
+        ? "A satellite job you started has finished."
+        : `${count} satellite jobs you started have finished.`,
+    trimHint: "read the rest with the satellite job tools",
+    maxPerTurn: MAX_OUTCOMES_PER_TURN,
+  });
+  const toldJobs = claimed.slice(0, told);
+  const overflow = claimed.slice(told);
+  if (overflow.length > 0) await releaseClaim(deps, overflow);
+
+  const refs = toldJobs.map((job) => formatJobRef(job.satellite, job.sequence));
+  const firedAt = Date.now();
+  return deliverOutcomeTurn(deps, {
+    tag: "satellites",
+    agentId,
+    task,
+    firedAt,
+    event: {
+      id: `satellite-outcome:${agentId}:${refs[0]!}:${firedAt}`,
+      kind: "satellite-outcome",
+      payloadKey: "refs",
+      payloadValues: refs,
+      ...(sessionId === null ? {} : { extra: { sessionId } }),
+    },
+    release: () => releaseClaim(deps, toldJobs),
+    wake: () =>
+      wakeOutcomeTurn(deps, {
+        tag: "satellites",
+        agentId,
+        markWoken: () => deps.repo.markWoken(agentId, jobRefs(toldJobs)),
+      }),
+  });
 }
 
 /**

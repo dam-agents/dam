@@ -176,6 +176,13 @@
       "when": 1797338825921,
       "tag": "0024_api_key_egress_allowances",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797421407019,
+      "tag": "0025_satellite_job_session",
+      "breakpoints": true
     }
   ]
 }
