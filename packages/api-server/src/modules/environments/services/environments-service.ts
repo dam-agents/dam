@@ -18,6 +18,7 @@ import {
   type Principal,
   type SharedEnvironmentView,
 } from "api-server-api";
+import { isUniqueViolation } from "../../../core/db-errors.js";
 import { securityLog } from "../../../core/security-log.js";
 import {
   clampExpiry,
@@ -494,13 +495,14 @@ export function createEnvironmentsService(
       return Promise.all(all.map(forAgent));
     },
 
-    // UNIT_BOUNDARY_DESCRIPTION: a change of name, expiry, idle timeout or readiness paths, by the owner, an editor or the owning Agent; the last change wins. A new name renames the App's Agent too and keeps the App's address.
+    // UNIT_BOUNDARY_DESCRIPTION: a change of name, expiry, idle timeout or readiness paths, by the owner, an editor or the owning Agent; the last change wins. A new name renames the App's Agent too and keeps the App's address; the App's row takes it first, so its unique index settles a race, and goes back to the old name when the Agent cannot take it.
     async update(id, input) {
       const record = await ownRecord(id);
       const patch: Partial<
         Pick<EnvironmentRecord, "name" | "expiresAt" | "endpoints">
       > = {};
-      const newName = input.name === record.name ? undefined : input.name;
+      const oldName = record.name;
+      const newName = input.name === oldName ? undefined : input.name;
       if (newName !== undefined) {
         if (await deps.repo.findByName(record.owningAgentId, newName))
           refuse(`an App named ${newName} already exists`, "CONFLICT");
@@ -525,11 +527,21 @@ export function createEnvironmentsService(
               newName,
             )),
       };
-      const agent =
+      if (Object.keys(patch).length > 0)
+        await deps.repo.update(id, patch).catch((err: unknown) => {
+          if (isUniqueViolation(err, "environments_owning_agent_name_idx"))
+            refuse(`an App named ${newName ?? ""} already exists`, "CONFLICT");
+          throw err;
+        });
+      const agent = await (
         Object.keys(agentPatch).length === 0
-          ? await deps.agents.get(id)
-          : await deps.agents.update({ id, ...agentPatch });
-      if (Object.keys(patch).length > 0) await deps.repo.update(id, patch);
+          ? deps.agents.get(id)
+          : deps.agents.update({ id, ...agentPatch })
+      ).catch(async (err: unknown) => {
+        if (newName !== undefined)
+          await deps.repo.update(id, { name: oldName });
+        throw err;
+      });
       return forAgent(await viewOf({ ...record, ...patch }, agent));
     },
 

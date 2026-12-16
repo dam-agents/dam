@@ -39,7 +39,7 @@ It is created with nothing that would let it act as its parent:
 - **Expiry.** An App is deleted when its **App Expiry** passes: a week by default, at most an install maximum ahead.
   With one it is a **Preview**; with `never` it is **Published**.
   The parent and the owner both set it; the last change wins.
-- **Rename.** The owner renames it; addresses stay.
+- **Rename.** The parent and the owner rename it; addresses stay.
 - **Delete.** The parent or the owner deletes it.
   Deleting the parent deletes its Apps.
 
@@ -93,7 +93,7 @@ The parent neither sets nor reads them, so a prompt the agent reads cannot share
 A browser without a session goes to the [share host](artifact-library.md), which signs the visitor in once for Apps and restricted artifacts.
 The share host checks the lists and hands the address a code that works once, for that address and that browser.
 The address trades it for a session cookie scoped to its own origin.
-In an App with several endpoints, one sign-in passes through each, so software whose pages call its own API finds a session there.
+In an App with several endpoints, one sign-in passes through each, so software whose pages call its own API finds a session.
 The address checks the lists again on every request, so a person taken off a list is refused at their next request.
 
 A person's own OAuth client, such as an MCP client in an IDE, signs in with their platform account through the MCP authorization standard.
@@ -125,7 +125,7 @@ Once the software answers, every response is its own.
 
 ### An install inside an App
 
-An agent can install the platform itself in an App, so a reviewer tries a change of the platform at its addresses.
+An agent can install the platform itself in an App, so a reviewer tries a platform change at its addresses.
 The `cluster-ops` skill has the steps.
 An optional **backchannel** gives the installing agent its own addresses, reached only over the App Link.
 The [end-to-end suite](e2e.md) can run against such an install.

@@ -277,6 +277,7 @@ describe("Environments in the Artifacts list", () => {
       "Share",
       "Publish",
       "Set expiration",
+      "Rename",
       "Keep awake",
       "Delete App",
     ]);
