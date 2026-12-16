@@ -30,6 +30,7 @@ export interface CreateEgressRulesServiceDeps {
   l7Hosts: AgentL7HostsPort;
   presetSeeder?: PresetSeeder;
   trustedHosts: readonly string[];
+  insideHosts?: readonly string[];
   isAgentOwnedBy(agentId: string, ownerSub: string): Promise<boolean>;
   ownerSub: string;
   actor: string;
@@ -154,6 +155,10 @@ export function createEgressRulesService(
 
     async trustedHosts() {
       return deps.trustedHosts;
+    },
+
+    async insideHosts() {
+      return deps.insideHosts ?? [];
     },
 
     async create(input: EgressRuleCreateInput) {

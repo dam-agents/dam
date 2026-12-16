@@ -18,6 +18,12 @@ Given(
 );
 
 Given(
+  "{word} has a running restricted agent called {string}",
+  async ({ setup }, persona: Persona, name: string) =>
+    setup.restrictedAgent(persona, name),
+);
+
+Given(
   "{word} has an agent called {string}",
   async ({ setup }, persona: Persona, name: string) =>
     setup.agent(persona, name),

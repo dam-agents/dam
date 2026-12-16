@@ -28,7 +28,7 @@ export function uiDriver(world: World, pages: Pages): Driver {
     editors: uiEditors(),
     schedules: uiSchedules(),
     chat: uiChat(world, pages),
-    artifacts: uiArtifacts(pages),
+    artifacts: uiArtifacts(world, pages),
     connections: uiConnections(world, pages),
     sessions: uiSessions(world, pages),
     live: uiLive(world, pages),

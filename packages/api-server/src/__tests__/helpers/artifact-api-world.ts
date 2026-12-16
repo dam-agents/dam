@@ -189,6 +189,7 @@ export function createArtifactApiWorld() {
           return Promise.resolve(promptOutcome);
         },
       },
+      sealed: () => Promise.resolve(false),
     });
   }
 

@@ -151,6 +151,10 @@ interface ComposeApprovalsSystemDeps {
   promotionRulesOf: (
     agentId: string,
   ) => Promise<readonly (PromotionRule & { id: string })[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the access decision on the permission that opens an Agent's network, for a request's owner. A view of a request carries its answer, so a channel offers a remembered allowance only to an owner who holds it. */
+  opensNetwork?: (ownerSub: string, agentId: string) => Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent is a Restricted Agent, for the hold of its web searches. */
+  isRestricted?: (agentId: string) => Promise<boolean>;
   sessionCategoryOf?: (
     agentId: string,
     sessionId: string,
@@ -192,6 +196,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     inspector: deps.webSearch.inspector ?? createPatternQueryInspector(),
     holdSeconds: deps.holdSeconds,
     allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
+    ...(deps.isRestricted ? { isRestricted: deps.isRestricted } : {}),
   };
   const gate = createExtAuthzGate({
     repo,
@@ -231,6 +236,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     releaseTurnWaits: (agentId, release) =>
       releaseTurnWaits({ bus: deps.bus, releases }, agentId, release),
     promotionRulesOf: deps.promotionRulesOf,
+    ...(deps.opensNetwork ? { opensNetwork: deps.opensNetwork } : {}),
     ...(deps.sessionCategoryOf
       ? { sessionCategoryOf: deps.sessionCategoryOf }
       : {}),
@@ -314,12 +320,14 @@ export function composeEgressProposals(deps: {
   ruleMatcher: EgressRuleMatcher;
   agentId: string;
   ownerSub: string;
+  isRestricted?: (agentId: string) => Promise<boolean>;
 }): EgressProposals {
   return createEgressProposals({
     repo: createApprovalsRepository(deps.db),
     ruleMatcher: deps.ruleMatcher,
     agentId: deps.agentId,
     ownerSub: deps.ownerSub,
+    ...(deps.isRestricted ? { isRestricted: deps.isRestricted } : {}),
   });
 }
 
@@ -328,6 +336,7 @@ export function composeEgressProposalsForOwner(deps: {
   db: Db;
   ruleMatcher: EgressRuleMatcher;
   ownerSub: string;
+  isRestricted?: (agentId: string) => Promise<boolean>;
 }): EgressProposalsService {
   const forAgent = (agentId: string) =>
     composeEgressProposals({ ...deps, agentId });

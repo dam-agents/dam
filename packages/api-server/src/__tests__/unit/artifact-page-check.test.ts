@@ -205,12 +205,48 @@ describe("the publish check — warnings", () => {
     expect(messages[0]).toMatch(/GET \/status/);
   });
 
-  it("warns about a script it loads from the web", () => {
-    const { verdict: v } = verdict(
-      `<script src="https://cdn.example.com/lib.js"></script>` +
+  /**
+   * TEST_SCENARIO: A page loads a script from one of the three library hosts
+   * that a sealed page allows. The check cannot read the script, so it warns
+   * that the snapshot runs it from the web.
+   */
+  it.each([
+    "https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js",
+    "https://esm.sh/react@18",
+    "https://cdn.tailwindcss.com",
+    "//esm.sh/preact",
+  ])("warns about a script from an allowed library host: %s", (src) => {
+    const { verdict: v, messages } = verdict(
+      `<script src="${src}"></script>` +
         page(`platform.data.get("report.md");`),
     );
     expect(v).toBe("warn");
+    expect(messages[0]).toBe(
+      `loads a script from ${src}; the check cannot read it, and the snapshot runs it from the web.`,
+    );
+  });
+
+  /**
+   * TEST_SCENARIO: A page loads a script from a host that a sealed page does
+   * not allow, including one whose address only starts like an allowed host,
+   * and one whose address does not parse. The warning says a sealed page
+   * blocks it and names the three allowed hosts.
+   */
+  it.each([
+    "https://cdn.example.com/lib.js",
+    "https://cdnjs.cloudflare.com.evil.example/x.js",
+    "http://esm.sh/react",
+    "lib/local.js",
+    "http://[bad/x.js",
+  ])("warns that a sealed page blocks a script from %s", (src) => {
+    const { verdict: v, messages } = verdict(
+      `<script src="${src}"></script>` +
+        page(`platform.data.get("report.md");`),
+    );
+    expect(v).toBe("warn");
+    expect(messages[0]).toBe(
+      `loads a script from ${src}; a sealed page blocks it. A sealed page loads scripts only from https://cdnjs.cloudflare.com, https://esm.sh, https://cdn.tailwindcss.com: move the script to one of them or put it into the page.`,
+    );
   });
 
   it("ignores JSON and other data blocks", () => {

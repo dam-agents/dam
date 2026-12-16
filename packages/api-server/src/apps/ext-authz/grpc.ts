@@ -23,6 +23,14 @@ import {
 } from "../../proto-gen/external_auth.gen.js";
 import { AccessLogServiceService } from "../../proto-gen/accesslog.gen.js";
 import { createSpendRecordStreams } from "./spend-records.js";
+import { SecretDiscoveryServiceService } from "../../proto-gen/secret_discovery.gen.js";
+import type { CertificateIssuer } from "../../modules/gateway-certificates/index.js";
+import { createCertificateStreams } from "./certificates.js";
+
+/* UNIT_BOUNDARY_DESCRIPTION: the issuer of a server started with none: it signs for no gateway. */
+const NO_CERTIFICATES: CertificateIssuer = {
+  issue: async () => ({ ok: false, reason: "no-authority" }),
+};
 
 const GRPC_STATUS_OK = 0;
 const GRPC_STATUS_PERMISSION_DENIED = 7;
@@ -36,6 +44,7 @@ export interface ExtAuthzGrpcAppDeps {
   holdSeconds: number;
   gate: ExtAuthzGate;
   spend: SpendIngest;
+  certificates?: CertificateIssuer;
   releaseName: string;
 }
 
@@ -54,6 +63,12 @@ export async function startExtAuthzGrpcApp(
     agentFromAuthority: (authority) =>
       parseInstanceFromAuthority(authority, expectedPrefix),
     ingest: deps.spend,
+  });
+
+  const certificates = createCertificateStreams({
+    agentFromAuthority: (authority) =>
+      parseInstanceFromAuthority(authority, expectedPrefix),
+    issuer: deps.certificates ?? NO_CERTIFICATES,
   });
 
   const impl: AuthorizationServer = {
@@ -78,7 +93,12 @@ export async function startExtAuthzGrpcApp(
           return;
         }
 
-        const httpReq = call.request.attributes?.request?.http;
+        const sentHttp = call.request.attributes?.request?.http;
+        const raw = sentHttp?.headerMap
+          ? readRawHeaders(sentHttp.headerMap.headers)
+          : null;
+        const httpReq =
+          sentHttp && raw ? { ...sentHttp, headers: raw.headers } : sentHttp;
         const sni = call.request.attributes?.tlsSession?.sni ?? null;
         const rawHost = httpReq?.host || sni;
         const host = rawHost ? stripPort(rawHost) : null;
@@ -142,10 +162,19 @@ export async function startExtAuthzGrpcApp(
           tls,
           method,
           path: httpReq?.path ? stripConnectionEgressPrefix(httpReq.path) : "*",
+          whole: raw
+            ? {
+                readable:
+                  raw.readable &&
+                  stripConnectionEgressPrefix(httpReq?.path ?? "") ===
+                    (httpReq?.path ?? ""),
+              }
+            : undefined,
           modelCall: meter
             ? { sessionId: spend?.sessionId ?? null }
             : undefined,
           body: httpReq ? gatewayBodyOf(httpReq) : undefined,
+          headers: httpReq?.headers,
           connectionId:
             httpReq?.headers[CONNECTION_EGRESS_ADDRESS_HEADER] ?? null,
           tlsHost: sni ? stripPort(sni) : null,
@@ -182,6 +211,7 @@ export async function startExtAuthzGrpcApp(
 
   server.addService(AuthorizationService, impl);
   server.addService(AccessLogServiceService, spendRecords.service);
+  server.addService(SecretDiscoveryServiceService, certificates.service);
 
   const port = await new Promise<number>((res, rej) => {
     server.bindAsync(
@@ -205,6 +235,7 @@ export async function startExtAuthzGrpcApp(
       server.tryShutdown(() => res(true)),
     );
     spendRecords.endAll();
+    certificates.endAll();
     const deadline = new Promise<boolean>((res) =>
       setTimeout(() => res(false), deadlineMs).unref(),
     );
@@ -226,6 +257,30 @@ function parseInstanceFromAuthority(
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the body a Check carries, as the gateway sent it. Only a gateway that reads bodies fills it, and the agent can set any header but never the body field, so an empty body on a request whose length headers say it has one is a body the gateway did not read. A body shorter than its declared length, or one Envoy marks as partial, was read in part.
+const headerDecoder = new TextDecoder("utf-8", { fatal: true });
+
+// UNIT_BOUNDARY_DESCRIPTION: the headers of a check that carries them raw, as one value per name: lines of one name are joined with a comma, as the gateway joins them on a chain that does not send them raw. `readable` is false when a value is not UTF-8 text: such a value cannot be shown to a person as the bytes the upstream gets.
+export function readRawHeaders(
+  lines: readonly { key: string; value: string; rawValue: Uint8Array }[],
+): { headers: Record<string, string>; readable: boolean } {
+  const headers: Record<string, string> = {};
+  let readable = true;
+  for (const line of lines) {
+    let value = line.value;
+    if (line.rawValue.length > 0) {
+      try {
+        value = headerDecoder.decode(line.rawValue);
+      } catch {
+        readable = false;
+        value = Buffer.from(line.rawValue).toString("latin1");
+      }
+    }
+    const name = line.key.toLowerCase();
+    headers[name] = name in headers ? `${headers[name]},${value}` : value;
+  }
+  return { headers, readable };
+}
+
 export function gatewayBodyOf(httpReq: {
   headers: Record<string, string>;
   rawBody: Uint8Array;
@@ -278,7 +333,7 @@ function checkResponseOf(decision: ExtAuthzDecision): CheckResponse {
       deniedResponse: {
         status: { code: response.status },
         headers: Object.entries(response.headers).map(([key, value]) => ({
-          header: { key, value },
+          header: { key, value, rawValue: new Uint8Array() },
         })),
         body: response.body,
       },

@@ -11,6 +11,7 @@ export const featureIdSchema = z.enum([
   "security-check",
   "nav-tree",
   "restricted-agents",
+  "sealed-artifacts",
   "slack-owner-requests",
 ]);
 

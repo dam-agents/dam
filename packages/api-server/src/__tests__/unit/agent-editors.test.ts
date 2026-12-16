@@ -19,9 +19,15 @@ import {
 } from "../helpers/agents-service-stub.js";
 import { signedIn } from "../helpers/caller-context.js";
 
-const infra = (id: string, owner: string) =>
+const infra = (id: string, owner: string, restricted = false) =>
   parseInfraAgent({
-    metadata: { name: id, labels: { "agent-platform.ai/owner": owner } },
+    metadata: {
+      name: id,
+      labels: { "agent-platform.ai/owner": owner },
+      ...(restricted
+        ? { annotations: { "agent-platform.ai/restricted": "true" } }
+        : {}),
+    },
     spec: { name: id, image: "example.com/agent:latest" },
   });
 
@@ -29,6 +35,7 @@ const AGENTS = [
   infra("alice-bot", "alice"),
   infra("alice-other", "alice"),
   infra("bob-bot", "bob"),
+  infra("vault", "dana", true),
 ];
 
 const OWNS = ALL_PERMISSIONS.filter((p) => p !== "install:manage");
@@ -170,6 +177,24 @@ describe("listing agents with their access", () => {
         { role: "owner", editors: ["bob@example.com"], permissions: OWNS },
       ],
       ["alice-other", { role: "owner", editors: [], permissions: OWNS }],
+    ]);
+  });
+
+  // TEST_SCENARIO: the web UI shows a control when the list it is sent holds its permission, so the owner of a Restricted Agent must be told they lack the one that opens its network; told otherwise, they are offered an allow rule the server refuses.
+  it("tells the owner of a restricted agent that they cannot open its network", async () => {
+    const all = await serviceFor(
+      signedIn("dana", { email: "dana@example.com" }),
+      inMemoryEditors({}),
+    ).listWithAccess("all");
+    expect(all.map((l) => [l.agent.id, l.access])).toEqual([
+      [
+        "vault",
+        {
+          role: "owner",
+          editors: [],
+          permissions: OWNS.filter((p) => p !== "egressAllowances:manage"),
+        },
+      ],
     ]);
   });
 

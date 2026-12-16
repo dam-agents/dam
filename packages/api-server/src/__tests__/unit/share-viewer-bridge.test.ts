@@ -190,6 +190,7 @@ function world(overrides: Partial<World> = {}) {
     pageData: pageDataStub(),
     agentState: () => Promise.resolve("live" as const),
     agentFavicon: () => Promise.resolve(null),
+    sealed: () => Promise.resolve(false),
   });
   return { w, app };
 }
@@ -696,6 +697,7 @@ describe("the share page relay", () => {
       slug: "slug-a",
       version: 1,
       downloadName: "dashboard.html",
+      sealed: false,
       ...(relay
         ? {
             relay: {
