@@ -1,6 +1,6 @@
 # Apps
 
-Last verified: 2026-12-11
+Last verified: 2026-12-16
 
 An **App** is a sandbox an Agent creates and controls to run software for other people and agents to open, typically one pull request's build.
 It is a [sub-agent](sub-agents.md) of the Agent that creates it, its **parent**.
@@ -35,11 +35,12 @@ It is created with nothing that would let it act as its parent:
 - **Start.** The parent gives a start command, which becomes a [Startup Item](agent-processes.md) that runs at every boot.
 - **Sleep.** An idle App sleeps and keeps its disk, after an idle timeout of its own, since Docker and k3s are slow to come back.
   The parent sets the timeout, up to an install maximum, or `never` for a server people rely on.
-  The owner can also keep one awake.
+  The owner can keep one awake.
 - **Expiry.** An App is deleted when its **App Expiry** passes: a week by default, at most an install maximum ahead.
   With one it is a **Preview**; with `never` it is **Published**.
-  The parent and the owner both set it, and the last change wins.
-- **Delete.** The parent or the owner deletes it at any time.
+  The parent and the owner both set it; the last change wins.
+- **Rename.** The owner renames it; addresses stay.
+- **Delete.** The parent or the owner deletes it.
   Deleting the parent deletes its Apps.
 
 ### The App Link
@@ -92,7 +93,7 @@ The parent neither sets nor reads them, so a prompt the agent reads cannot share
 A browser without a session goes to the [share host](artifact-library.md), which signs the visitor in once for Apps and restricted artifacts.
 The share host checks the lists and hands the address a code that works once, for that address and that browser.
 The address trades it for a session cookie scoped to its own origin.
-In an App with several endpoints, one sign-in passes through each of them, so software whose pages call its own API finds a session there.
+In an App with several endpoints, one sign-in passes through each, so software whose pages call its own API finds a session there.
 The address checks the lists again on every request, so a person taken off a list is refused at their next request.
 
 A person's own OAuth client, such as an MCP client in an IDE, signs in with their platform account through the MCP authorization standard.

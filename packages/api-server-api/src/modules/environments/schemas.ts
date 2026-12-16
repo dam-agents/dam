@@ -176,10 +176,11 @@ export const environmentCreateInputSchema = z.object({
   idleTimeoutMin: environmentIdleTimeoutSchema.optional(),
 });
 
-// UNIT_BOUNDARY_DESCRIPTION: what changes on an App: its expiry, its idle timeout, and readiness paths by endpoint name, where null removes one. At least one is given.
+// UNIT_BOUNDARY_DESCRIPTION: what changes on an App: its name, its expiry, its idle timeout, and readiness paths by endpoint name, where null removes one. At least one is given.
 export const environmentUpdateInputSchema = z
   .object({
     id: z.string().min(1),
+    name: environmentNameSchema.optional(),
     expiresAt: environmentExpirySchema.optional(),
     idleTimeoutMin: environmentIdleTimeoutSchema.optional(),
     ready: z
@@ -191,10 +192,11 @@ export const environmentUpdateInputSchema = z
   })
   .refine(
     (input) =>
+      input.name !== undefined ||
       input.expiresAt !== undefined ||
       input.idleTimeoutMin !== undefined ||
       input.ready !== undefined,
-    "nothing to change: give an expiry, an idle timeout or readiness paths",
+    "nothing to change: give a name, an expiry, an idle timeout or readiness paths",
   );
 
 // UNIT_BOUNDARY_DESCRIPTION: the Agent whose shared Apps are listed: the Apps of other Agents whose lists name it.
