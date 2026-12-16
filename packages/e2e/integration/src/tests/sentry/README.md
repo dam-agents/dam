@@ -9,7 +9,7 @@ They run against a real LLM, the GitHub MCP server and a GitHub repository, so t
 - **The LLM Secret** the onboarder decides with, `sentry-llm` in the release namespace, with the keys `LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL`.
 - **A GitHub token**, only when the setup has to create the `github-mcp` Connection, that may read issue #1 of the story's repository, comment on it, label it and close it: `SENTRY_E2E_GITHUB_PAT`, which the setup puts in the `github-mcp` Connection's `Authorization` header.
 - **`gh`, signed in** to an account that may do the same, which the specs reset issue #1 with and read it back.
-- **A model provider** for the agents' harness: `SENTRY_E2E_PROVIDER`, the provider's name as its Connect button reads (such as `IBM ETE LiteLLM Proxy`), and `SENTRY_E2E_PROVIDER_KEY`, its key.
+- **A model provider** for the agents' harness: `SENTRY_E2E_PROVIDER`, the name, as its Connect button reads, of a provider with an OpenAI-compatible model endpoint, and `SENTRY_E2E_PROVIDER_KEY`, its key.
   Without `SENTRY_E2E_PROVIDER` the setup connects none, and Alice's must be connected already.
 - **The story's people**, which `values-local.yaml`'s realm import makes: `dev` (the Operator), `alice` (a developer) and `bob` (a tester).
 
@@ -21,7 +21,7 @@ They run against a real LLM, the GitHub MCP server and a GitHub repository, so t
 mise run cluster:kubectl -- -n default create secret generic sentry-llm \
   --from-literal=LLM_BASE_URL=... --from-literal=LLM_MODEL=... --from-literal=LLM_API_KEY=...
 mise run cluster:install -- --helm-values helm/values-sentry.yaml
-E2E_SENTRY=1 SENTRY_E2E_GITHUB_PAT=... SENTRY_E2E_PROVIDER='IBM ETE LiteLLM Proxy' SENTRY_E2E_PROVIDER_KEY=... \
+E2E_SENTRY=1 SENTRY_E2E_GITHUB_PAT=... SENTRY_E2E_PROVIDER=... SENTRY_E2E_PROVIDER_KEY=... \
   mise run //packages/e2e/integration:run -- --project=sentry
 ```
 
