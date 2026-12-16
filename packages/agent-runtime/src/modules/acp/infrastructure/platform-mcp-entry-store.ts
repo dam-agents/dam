@@ -13,7 +13,7 @@ const entrySchema = z.object({
   carriesSessionToken: z.boolean().optional(),
 });
 
-const entriesSchema = z.array(entrySchema).catch([]);
+const entriesSchema = z.array(entrySchema).nullable().catch(null);
 
 const SESSION_HEADERS = new Set([SESSION_REF_HEADER, SESSION_TOKEN_HEADER]);
 
@@ -22,6 +22,8 @@ export type SessionMcpEntry = z.infer<typeof entrySchema>;
 
 export interface PlatformMcpEntryStore {
   set(entries: readonly SessionMcpEntry[]): void;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the mcp-entry driver has written its entries into this home, also when it wrote none. A home from a release that kept the platform's entry under another name has not, and neither has one whose document cannot be read. */
+  written(): boolean;
   sessionServers(ref: string, token: string | null): unknown[];
 }
 
@@ -31,14 +33,15 @@ export function createPlatformMcpEntryStore(
 ): PlatformMcpEntryStore {
   const store = backend.open("session-mcp-entries", {
     schema: entriesSchema,
-    initial: () => [],
+    initial: () => null,
   });
   return {
     set(entries) {
       store.write([...entries]);
     },
+    written: () => store.read() !== null,
     sessionServers(ref, token) {
-      const entries = [...store.read()].sort(
+      const entries = [...(store.read() ?? [])].sort(
         (a, b) =>
           Number(b.name === PLATFORM_MCP_ENTRY_NAME) -
           Number(a.name === PLATFORM_MCP_ENTRY_NAME),
