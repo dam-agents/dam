@@ -830,6 +830,17 @@ spec:
             - --skip-version-check
             - --log-level=error
             - /etc/platform/tool-access-policy/tool_access.rego
+          {{- $q := toString (((.Values.apiServer.opa.resources | default dict).limits | default dict).memory | default "") }}
+          {{- /* A limit in another spelling (+2Gi, millibytes) gets no GOMEMLIMIT rather than a failed upgrade. */}}
+          {{- if regexMatch `^([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?(Ki|Mi|Gi|Ti|Pi|k|M|G|T|P)?$` $q }}
+          {{- $unit := regexFind `(Ki|Mi|Gi|Ti|Pi|k|M|G|T|P)$` $q }}
+          {{- $scale := get (dict "" 1 "Ki" 1024 "Mi" 1048576 "Gi" 1073741824 "Ti" 1099511627776 "Pi" 1125899906842624 "k" 1000 "M" 1000000 "G" 1000000000 "T" 1000000000000 "P" 1000000000000000) $unit }}
+          # Nine tenths of the memory limit, so Go collects the copy a push
+          # replaced before the kernel kills the container.
+          env:
+            - name: GOMEMLIMIT
+              value: {{ printf "%d" (int64 (floor (mulf (mulf (float64 (trimSuffix $unit $q)) $scale) 0.9))) | quote }}
+          {{- end }}
           securityContext:
             runAsNonRoot: true
             allowPrivilegeEscalation: false
