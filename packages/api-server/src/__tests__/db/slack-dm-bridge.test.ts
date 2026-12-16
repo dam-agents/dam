@@ -749,6 +749,7 @@ describe("the bind through production", () => {
         owner,
         actor: owner,
         viewer: null,
+        isRestricted: async () => false,
         repo: unused<AgentsServiceDeps["repo"]>({
           get: async () => infra,
           isOwnedBy: async () => true,
