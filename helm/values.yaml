@@ -2073,7 +2073,8 @@ apiServer:
     # presents as a bearer to read the company security policy and each
     # Agent's policy and write the rules split from them through the in-cluster API
     # `/internal/sentry` on the api-server. Empty, or the Secret missing: that
-    # API is not served.
+    # API is not served. A token shorter than 16 characters stops the
+    # api-server from starting.
     serviceTokenSecret: ""
     # The port that API is served on, apart from the app's: the api-server's
     # Service publishes it as `sentry`, and no ingress routes to it, so it is
