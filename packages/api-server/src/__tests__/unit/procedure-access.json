@@ -138,6 +138,7 @@
   "connections.refreshTools": "mutation credentials:manage on account",
   "connections.requestAgentSecret": "mutation ownerRequests:manage on agent",
   "connections.requestSecret": "mutation credentials:manage on account",
+  "connections.restrictedOffer": "query connections:read on agent",
   "connections.rotateDam": "mutation credentials:manage on account",
   "connections.secretRequestStatus": "query credentials:manage on account",
   "connections.setAgentConnections": "mutation connections:manage on agent",

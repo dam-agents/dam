@@ -140,6 +140,10 @@ vi.mock("../../modules/sandboxes/hooks/use-agent-connection-grants.js", () => ({
     revokeGrants: vi.fn(),
   }),
 }));
+vi.mock("../../modules/connections/api/queries.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useRestrictedOffer: () => null,
+}));
 vi.mock("../../modules/connections/hooks/use-grant-row-tool-access.js", () => ({
   useGrantRowToolAccess: () => undefined,
 }));
