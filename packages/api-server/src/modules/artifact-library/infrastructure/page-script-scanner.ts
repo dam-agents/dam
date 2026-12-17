@@ -21,7 +21,15 @@ const USER_EVENTS = new Set([
   "touchend",
 ]);
 
-const BRIDGE_NAMES = new Set(["request", "sendPrompt", "whoami", "data"]);
+const CALLED_BRIDGE_FUNCTIONS = new Set([
+  "request",
+  "sendPrompt",
+  "whoami",
+  "conversation",
+  "conversations",
+]);
+
+const BRIDGE_NAMES = new Set([...CALLED_BRIDGE_FUNCTIONS, "data"]);
 
 const GLOBALS = new Set(["window", "globalThis", "self", "top", "parent"]);
 
@@ -112,10 +120,27 @@ function isPlatformRef(node: AnyNode): boolean {
   if (node.type === "Identifier") return node.name === "platform";
   return (
     node.type === "MemberExpression" &&
-    !node.computed &&
     isGlobal(node.object as AnyNode) &&
-    (node.property as AnyNode).name === "platform"
+    propertyName(node) === "platform"
   );
+}
+
+function patternSource(
+  pattern: AnyNode,
+  parent: AnyNode | undefined,
+): AnyNode | undefined {
+  if (parent?.type === "VariableDeclarator" && parent.id === pattern)
+    return (parent.init as AnyNode | null) ?? undefined;
+  if (parent?.type === "AssignmentExpression" && parent.left === pattern)
+    return parent.right as AnyNode;
+  return undefined;
+}
+
+function patternKey(property: AnyNode): string | undefined {
+  const key = property.key as AnyNode;
+  if (!property.computed && key.type === "Identifier")
+    return key.name as string;
+  return literal(key);
 }
 
 function isKeyName(node: AnyNode, parent: AnyNode | undefined): boolean {
@@ -204,6 +229,7 @@ export function scanPageScripts(html: string): PageScriptFacts {
     requests: [],
     dataReads: [],
     prompts: 0,
+    conversations: [],
     hiddenBridge: [],
     unreadable: [],
     externalScripts: [],
@@ -255,10 +281,30 @@ export function scanPageScripts(html: string): PageScriptFacts {
           how: "a global looked up by a computed name",
         });
 
+      if (node.type === "ObjectPattern") {
+        const source = patternSource(node, parent);
+        const fromGlobal = source !== undefined && isGlobal(source);
+        for (const property of node.properties as AnyNode[]) {
+          if (property.type !== "Property") continue;
+          const key = patternKey(property);
+          if (key === "platform" && property.shorthand !== true)
+            facts.hiddenBridge.push({
+              line: lineOf(property),
+              how: fromGlobal
+                ? "the bridge taken out of the window by destructuring"
+                : "the bridge reached through another name for the window",
+            });
+          else if (property.computed && key === undefined && fromGlobal)
+            facts.hiddenBridge.push({
+              line: lineOf(property),
+              how: "a global looked up by a computed name",
+            });
+        }
+      }
+
       if (
         node.type === "MemberExpression" &&
-        !node.computed &&
-        (node.property as AnyNode).name === "platform" &&
+        propertyName(node) === "platform" &&
         !isGlobal(node.object as AnyNode)
       ) {
         const usedAsBridge =
@@ -319,11 +365,7 @@ export function scanPageScripts(html: string): PageScriptFacts {
         } else if (member) {
           const name = (member.property as AnyNode).name as string;
           const grand = parents[parents.length - 2];
-          if (
-            name === "request" ||
-            name === "sendPrompt" ||
-            name === "whoami"
-          ) {
+          if (CALLED_BRIDGE_FUNCTIONS.has(name)) {
             const called =
               grand?.type === "CallExpression" && grand.callee === member;
             if (!called)
@@ -351,6 +393,8 @@ export function scanPageScripts(html: string): PageScriptFacts {
                 onLoad: !handler,
               });
             } else if (name === "sendPrompt") facts.prompts += 1;
+            else if (name === "conversation" || name === "conversations")
+              facts.conversations.push({ line: lineOf(node) });
           } else if (name === "data") {
             const reader = grand;
             const fn =

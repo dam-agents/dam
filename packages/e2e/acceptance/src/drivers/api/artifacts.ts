@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { LibraryArtifact } from "api-server-api";
 
 import { attempt } from "../../keys.js";
 import type { Person } from "../../people.js";
@@ -14,6 +15,7 @@ export function apiArtifacts(world: World): ArtifactsDriver {
     world.note({ step: "library listed", persona: person.persona, items });
     return items;
   };
+  const warnings = new Map<string, string[]>();
   return {
     async expectInLibrary(person, title) {
       expect((await library(person)).map((a) => a.title)).toContain(title);
@@ -108,6 +110,40 @@ export function apiArtifacts(world: World): ArtifactsDriver {
     expectChatBesideWithout: pageChatOnly,
     expectChatUnavailable: pageChatOnly,
     expectApprovalNotice: pageChatOnly,
+    async publishPage(person, agentName, title, html) {
+      const unique = world.unique(title);
+      const published: LibraryArtifact & { pageWarnings?: string[] } =
+        await person.api.artifactLibrary.create.mutate({
+          title: unique,
+          content: html,
+          kind: "html",
+          agentId: world.agent(agentName).id,
+          interactive: true,
+        });
+      world.artifacts.set(title, {
+        owner: person.persona,
+        title: unique,
+        id: published.id,
+      });
+      world.made.push({
+        kind: "artifact",
+        owner: person.persona,
+        id: published.id,
+      });
+      warnings.set(title, published.pageWarnings ?? []);
+      world.note({
+        step: "page published",
+        persona: person.persona,
+        title: unique,
+        id: published.id,
+        warnings: warnings.get(title),
+      });
+    },
+    async expectPublishWarning(title, text) {
+      const told = warnings.get(title);
+      expect(told, `no step published "${title}"`).toBeDefined();
+      expect(told).toContainEqual(expect.stringContaining(text));
+    },
   };
 }
 
