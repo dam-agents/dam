@@ -102,7 +102,6 @@ export function hintFor(event: DomainEvent): {
       };
     case EventType.UserAuthenticated:
     case EventType.AgentRestarted:
-    case EventType.AgentWoken:
     case EventType.ChannelTurnRelayed:
     case EventType.ChannelMessageSent:
     case EventType.ConnectionCreated:

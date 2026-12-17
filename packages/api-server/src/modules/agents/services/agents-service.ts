@@ -2909,7 +2909,6 @@ export function createAgentsService(deps: {
         agentId: id,
         result: "success",
       });
-      emit({ type: EventType.AgentWoken, agentId: id });
       return ok(await project(infra));
     },
 

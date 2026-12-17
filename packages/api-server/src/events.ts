@@ -24,7 +24,6 @@ export enum EventType {
   AgentDeleted = "AgentDeleted",
   AgentEditorsChanged = "AgentEditorsChanged",
   AgentRestarted = "AgentRestarted",
-  AgentWoken = "AgentWoken",
   SlackConnected = "SlackConnected",
   SlackDisconnected = "SlackDisconnected",
   TelegramChatBound = "TelegramChatBound",
@@ -121,11 +120,6 @@ export type AgentEditorsChanged = {
 
 export type AgentRestarted = {
   type: EventType.AgentRestarted;
-  agentId: string;
-};
-
-export type AgentWoken = {
-  type: EventType.AgentWoken;
   agentId: string;
 };
 
@@ -630,7 +624,6 @@ export type DomainEvent =
   | AgentDeleted
   | AgentEditorsChanged
   | AgentRestarted
-  | AgentWoken
   | SlackConnected
   | SlackDisconnected
   | TelegramChatBound

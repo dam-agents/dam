@@ -22,7 +22,6 @@ They will not appear in `activity_events`, so they answer nothing about usage.
 | `AgentDeleted` | _elsewhere_ | agents, agent-artifacts-sweeper |
 | `AgentEditorsChanged` | _elsewhere_ | agents |
 | `AgentRestarted` | _elsewhere_ | agents |
-| `AgentWoken` | _elsewhere_ | agents |
 | `SlackConnected` | `slack_channel_bound` | agents |
 | `SlackDisconnected` | _elsewhere_ | agents, channels |
 | `TelegramChatBound` | _elsewhere_ | agents |
