@@ -101,7 +101,6 @@ describe("an agent's web search control", () => {
           .for("agent-1", {
             agentName: null,
             webSearchControl: control,
-            sharedKnowledgeBases: false,
             harnesses: [],
           })
           .filter((c) => c.kind === "env"),

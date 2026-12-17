@@ -30,7 +30,6 @@ import type {
 import type { KubeObject } from "./k8s.js";
 import {
   ANN_AGENT_KIND,
-  ANN_KB_SHARE_ROOTS,
   ANN_KB_TEMPLATE,
   ANN_RESTRICTED,
   GROUP,
@@ -105,7 +104,6 @@ export interface InfraAgent {
   restricted: boolean;
   kind?: AgentKind;
   kbTemplateId?: string;
-  kbShareRoots?: string[];
   starterKit?: string;
   starterKitOnboarded?: string;
   starterKitSeed?: SeedStamp;
@@ -241,7 +239,6 @@ export function parseInfraAgent(obj: KubeObject): InfraAgent {
   const hibernated =
     ready?.status === "False" && ready.reason === READY_REASON_HIBERNATED;
   const annotations = obj.metadata?.annotations ?? {};
-  const kbShareRoots = splitRoots(annotations[ANN_KB_SHARE_ROOTS]);
   const disabledAt = validDate(annotations[DISABLED_KEY]);
   const kindParse = agentKindSchema.safeParse(annotations[ANN_AGENT_KIND]);
   const hibernatedSince = hibernated
@@ -295,7 +292,6 @@ export function parseInfraAgent(obj: KubeObject): InfraAgent {
     ...(annotations[ANN_KB_TEMPLATE]
       ? { kbTemplateId: annotations[ANN_KB_TEMPLATE] }
       : {}),
-    ...(kbShareRoots ? { kbShareRoots } : {}),
     ...(annotations[ANN_STARTER_KIT_ONBOARDED]
       ? { starterKitOnboarded: annotations[ANN_STARTER_KIT_ONBOARDED] }
       : {}),
@@ -461,7 +457,6 @@ export function assembleAgent(
     kind: infra.kind,
     restricted: infra.restricted,
     kbTemplateId: infra.kbTemplateId,
-    kbShareRoots: infra.kbShareRoots,
     starterKit: infra.starterKit,
     starterKitOnboarded: infra.starterKitOnboarded,
     starterKitSeed: infra.starterKitSeed,
@@ -498,13 +493,4 @@ export function buildAgentObject(
     },
     spec,
   };
-}
-
-function splitRoots(raw: string | undefined): string[] | undefined {
-  if (!raw) return undefined;
-  const roots = raw
-    .split(",")
-    .map((root) => root.trim())
-    .filter((root) => root.length > 0);
-  return roots.length > 0 ? roots : undefined;
 }

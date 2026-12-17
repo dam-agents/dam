@@ -22,7 +22,6 @@ import { startMemReaper, startRuntimeMetrics } from "./core/mem-reaper.js";
 import { expandHome } from "./core/expand-home.js";
 import { createFilesService } from "./modules/files.js";
 import { composeArtifactApi } from "./modules/artifact-api/compose.js";
-import { composeKbPublish } from "./modules/kb-publish/compose.js";
 import { createFileUploadHandler } from "./modules/file-upload.js";
 import { createImportHandlers, sweepStaging } from "./modules/import/index.js";
 import { composeSkills, resolveGitHubToken } from "./modules/skills/index.js";
@@ -156,12 +155,6 @@ const harnessClient = createHarnessClient({
   agentId: platformAgentId,
 });
 
-const kbPublish = composeKbPublish({
-  workDir,
-  homeDir,
-  harness: harnessClient,
-  log: (msg) => process.stderr.write(`[kb-publish] ${msg}\n`),
-});
 const artifactApi = composeArtifactApi();
 const readSidePaths = skillRefPaths(runtimeManifest, homeDir);
 const readSideSet = new Set(readSidePaths);
@@ -699,7 +692,6 @@ const createTrpcContext = (): AgentRuntimeContext => ({
   browser: browser.preview,
   changes,
   files: filesService,
-  kbPublish: kbPublish.service,
   sessions: sessionsService,
   skills: skillsService,
   runtime: runtimeChannel.service,
@@ -796,7 +788,7 @@ const server = http.createServer((req, res) => {
   if (req.url === "/api/status") {
     const acp = acpRuntime.status();
     const status = {
-      idle: acp.idle && !kbPublish.isBusy() && !fileUpload.isBusy(),
+      idle: acp.idle && !fileUpload.isBusy(),
       backgroundWork: acp.backgroundWork,
       keptProcesses: acp.keptProcesses,
       openLinks: acp.openLinks,

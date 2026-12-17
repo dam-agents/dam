@@ -389,7 +389,6 @@ export function serviceHarness(opts: {
     oauthCallbackUrl: "https://example.com/callback",
     brandName: opts.brandName,
     connectionLock: opts.lock ?? keyedMutex(),
-    resolveKbShare: unused(),
     curveBenderDeploymentKey: opts.curveBenderDeploymentKey ?? null,
     ...(opts.damKey ? { damKey: opts.damKey } : {}),
     mcpToolLister: opts.mcpToolLister ?? fakeMcpToolLister(),

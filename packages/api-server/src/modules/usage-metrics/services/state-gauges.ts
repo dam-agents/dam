@@ -32,18 +32,15 @@ export function createStateGauges(deps: {
 
   async function refresh(forGeneration: number): Promise<void> {
     try {
-      const [liveAgents, slackWorkspaces, sharedKnowledgeBases, skillSets] =
-        await Promise.all([
-          deps.reader.liveAgents(),
-          deps.reader.slackWorkspacesByState(),
-          deps.reader.activeKbShares(),
-          deps.reader.skillSets(),
-        ]);
+      const [liveAgents, slackWorkspaces, skillSets] = await Promise.all([
+        deps.reader.liveAgents(),
+        deps.reader.slackWorkspacesByState(),
+        deps.reader.skillSets(),
+      ]);
       if (forGeneration !== generation) return;
       snapshot = {
         agents: countAgents(liveAgents, deps.harnessOf, deps.harnesses),
         slackWorkspaces: countSlackWorkspaces(slackWorkspaces),
-        sharedKnowledgeBases,
         skillSets,
       };
     } catch (err) {

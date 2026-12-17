@@ -24,11 +24,11 @@ export function resourceNameSchema(example: string) {
 }
 
 export const PLATFORM_OUTBOUND_MCP_SERVER = "platform-outbound";
-export const KB_AGGREGATE_MCP_SERVER = "knowledge-bases";
 
 export const RESERVED_MCP_SERVER_NAMES: readonly string[] = [
   PLATFORM_OUTBOUND_MCP_SERVER,
-  KB_AGGREGATE_MCP_SERVER,
+  // UNIT_BOUNDARY_DESCRIPTION: a platform server that no longer exists. Claude Code images built while it did allow every tool of a server so named without asking, so no granted server takes the name.
+  "knowledge-bases",
 ];
 
 export const ENV_NAME_RE = /^[A-Z_][A-Z0-9_]*$/;

@@ -143,7 +143,6 @@ function setup(
     oauthCallbackUrl: "https://example.com/callback",
     brandName: "Test",
     connectionLock,
-    resolveKbShare: async () => null,
   });
   return { service, grants, grant, setPreferred, fanOut };
 }

@@ -12,8 +12,6 @@ import {
   type DomainEvent,
   type EntryPointChosen,
   type FilesImported,
-  type KbSharePublished,
-  type KbSharePublishFailed,
   type ScheduleFired,
   type SessionTurnRelayed,
   type SkillSetDeleted,
@@ -134,14 +132,6 @@ export function startUsageMetricsSaga(
 
   on<ApprovalResolved>(EventType.ApprovalResolved, (e) =>
     deps.recorder.approvalResolution({ resolution: e.resolution }),
-  );
-
-  on<KbSharePublished>(EventType.KbSharePublished, () =>
-    deps.recorder.kbShare({ outcome: "success" }),
-  );
-
-  on<KbSharePublishFailed>(EventType.KbSharePublishFailed, () =>
-    deps.recorder.kbShare({ outcome: "failure" }),
   );
 
   on<SkillSetSaved>(EventType.SkillSetSaved, () =>

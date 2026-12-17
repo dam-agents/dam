@@ -98,7 +98,7 @@ Their telemetry carries no trusted agent id, which is how the read path tells it
 
 The `api-server` also sends **usage counters**, fed from the same events that [usage-tracking](usage-tracking.md) stores.
 They count events such as turns, active people per day, schedule fires, Connection changes and approval outcomes.
-**State gauges** report how many exist now: agents, Slack workspaces, shared knowledge bases and skill sets.
+**State gauges** report how many exist now: agents, Slack workspaces and skill sets.
 Only the leader `api-server` replica reports the gauges.
 No platform read path serves these counters; operators read them in the exploration UI.
 

@@ -14,13 +14,6 @@ import {
 } from "../../modules/satellites/index.js";
 import type { AgentStateCache } from "../../modules/agents/infrastructure/agent-state-cache.js";
 import type { ArtifactLibraryFor } from "../../modules/artifact-library/index.js";
-import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
-import {
-  composeKbPublishGate,
-  composeKbShareServing,
-} from "../../modules/kb-shares/index.js";
-import { createConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
-import type { SecretStore } from "../../modules/secret-store/index.js";
 import { mountMcpRoutes } from "./mcp-endpoint.js";
 import {
   slackRules,
@@ -28,7 +21,6 @@ import {
 } from "../../modules/channels/infrastructure/slack-rules-copy.js";
 import type { OutsidePostRequests } from "../../modules/approvals/services/outside-post-requests.js";
 import type { AgentWebSearch } from "../../modules/web-search/services/platform-search.js";
-import { mountAgentKbRoutes } from "./kb-endpoint.js";
 import { resolveAgent } from "./agent-auth.js";
 import { mountRuntimeTrpc } from "./runtime-trpc.js";
 import {
@@ -45,11 +37,9 @@ export interface HarnessApiServerAppDeps {
   channelManager: ChannelManager;
   runtimeHello: RuntimeDeliveryService;
   sessionDirectory: SessionDirectoryService;
-  artifacts: ArtifactService;
   artifactLibraryFor: ArtifactLibraryFor;
   spendCalls: SpendCallCostReader;
   satellitesBoot: SatellitesComposition;
-  secretStore: SecretStore;
   toolApprovalsFor: (owner: string) => ToolApprovalReports;
   outsidePostRequestsFor: (
     owner: string,
@@ -65,29 +55,8 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     channelManager,
     runtimeHello,
     sessionDirectory,
-    artifacts,
     artifactLibraryFor,
-    secretStore,
   } = deps;
-
-  const publishLimits = {
-    perFileMaxBytes: config.kbSharePerFileMaxBytes,
-    totalMaxBytes: config.kbShareTotalMaxBytes,
-    maxFiles: config.kbShareMaxFiles,
-  };
-
-  const connectionsRepo = createConnectionsRepository(db);
-  const kbMcp = composeKbShareServing({
-    db,
-    store: artifacts,
-    getAgent: (id) => deps.agentStateCache.get(id),
-    grepDeadlineMs: config.kbShareGrepDeadlineMs,
-  });
-  const kbPublishGate = composeKbPublishGate({
-    db,
-    store: artifacts,
-    publishLimits,
-  });
 
   const readsChannelHistory = hasSlackChannelHistory(db);
   const app = new Hono();
@@ -130,17 +99,10 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
           })
         : null,
   });
-  mountAgentKbRoutes(app, {
-    readAgent: (id) => deps.agentStateCache.get(id),
-    kbMcp,
-    connections: connectionsRepo,
-    secretStore,
-  });
   mountRuntimeTrpc(app, {
     readAgent: (id) => deps.agentStateCache.get(id),
     hello: runtimeHello,
     sessionDirectory,
-    kbPublish: kbPublishGate,
     toolApprovalsFor: deps.toolApprovalsFor,
     spendCalls: deps.spendCalls,
   });

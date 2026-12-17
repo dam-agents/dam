@@ -7,7 +7,6 @@ import {
   ANN_AGENT_KIND,
   ANN_IMAGE_UPDATE_FROM,
   ANN_IMAGE_UPDATE_REFUSED,
-  ANN_KB_SHARE_ROOTS,
   ANN_KB_TEMPLATE,
   ANN_KIT_UPDATE_PENDING,
   ANN_KIT_UPDATE_SKIPPED,
@@ -33,7 +32,7 @@ import {
 
 export type AgentRecord = Omit<
   typeof controlAgents.$inferSelect,
-  "sweepable" | "lifetimeMs" | "telemetryAttributionId"
+  "sweepable" | "lifetimeMs" | "telemetryAttributionId" | "kbShareRoots"
 >;
 
 export interface SignalRecord {
@@ -132,7 +131,6 @@ const KNOWN_ANNOTATIONS = new Set([
   ANN_AGENT_KIND,
   ANN_IMAGE_UPDATE_FROM,
   ANN_IMAGE_UPDATE_REFUSED,
-  ANN_KB_SHARE_ROOTS,
   ANN_KB_TEMPLATE,
   ANN_KIT_UPDATE_PENDING,
   ANN_KIT_UPDATE_SKIPPED,
@@ -538,10 +536,6 @@ export function rowsFromResource(
         restricted: annotations[ANN_RESTRICTED] === "true",
         kind: nullable(annotations[ANN_AGENT_KIND]),
         kbTemplateId: nullable(annotations[ANN_KB_TEMPLATE]),
-        kbShareRoots: (annotations[ANN_KB_SHARE_ROOTS] ?? "")
-          .split(",")
-          .map((root) => root.trim())
-          .filter((root) => root !== ""),
         imageUpdateFrom: nullable(annotations[ANN_IMAGE_UPDATE_FROM]),
         imageUpdateRefused: nullable(annotations[ANN_IMAGE_UPDATE_REFUSED]),
         generation: Number(metadata.generation ?? 1),
@@ -642,12 +636,6 @@ export function resourceFromRows(
   if (agent.restricted) put(ANN_RESTRICTED, "true");
   put(ANN_AGENT_KIND, agent.kind ?? undefined);
   put(ANN_KB_TEMPLATE, agent.kbTemplateId ?? undefined);
-  put(
-    ANN_KB_SHARE_ROOTS,
-    agent.kbShareRoots === null || agent.kbShareRoots.length === 0
-      ? undefined
-      : agent.kbShareRoots.join(","),
-  );
   put(ANN_IMAGE_UPDATE_FROM, agent.imageUpdateFrom ?? undefined);
   put(ANN_IMAGE_UPDATE_REFUSED, agent.imageUpdateRefused ?? undefined);
   if (kit) {

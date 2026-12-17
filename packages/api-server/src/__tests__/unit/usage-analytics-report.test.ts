@@ -25,7 +25,6 @@ function facts(overrides: Partial<AnalyticsFacts> = {}): AnalyticsFacts {
     agentsCreated: [],
     liveAgents: [],
     oomRestarts: [],
-    knowledgeBaseConnectionIds: new Set(),
     providerConnectionIds: new Set(),
     sizing: {
       slot: { cpu: "1", memory: "2Gi" },
@@ -248,7 +247,7 @@ describe("usage analytics report", () => {
             cpu: "2",
             memory: "2Gi",
             hibernationTimeout: "0s",
-            grantedConnectionIds: ["kb", "c", "provider-key"],
+            grantedConnectionIds: ["b", "c", "provider-key"],
           }),
           live("core-agent", { cpu: "4", memory: "8Gi" }),
         ],
@@ -258,7 +257,6 @@ describe("usage analytics report", () => {
           { agentId: "gone", cpu: "2", memory: "4Gi" },
           { agentId: "x1", cpu: "4", memory: "8Gi" },
         ],
-        knowledgeBaseConnectionIds: new Set(["kb"]),
         providerConnectionIds: new Set(["provider-key"]),
       }),
       NOW,
@@ -293,9 +291,6 @@ describe("usage analytics report", () => {
         outOfMemoryEvents: 0,
         outOfMemoryAgents: 0,
       },
-    ]);
-    expect(r.agentsNow.knowledgeBases.map((s) => s.count)).toEqual([
-      2, 1, 0, 0,
     ]);
     expect(r.agentsNow.connections.map((s) => s.count)).toEqual([2, 0, 1, 0]);
   });

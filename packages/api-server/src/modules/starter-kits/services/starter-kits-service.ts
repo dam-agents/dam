@@ -519,9 +519,6 @@ export function createStarterKitsService(
               templateId: input.templateId,
               ...(kitHarness ? { harness: kitHarness } : {}),
             }),
-        ...(kit.knowledgeBase
-          ? { kbShareRoots: kit.knowledgeBase.shareRoots }
-          : {}),
         ...createInputFromSetup(kit),
         ...(kit.egressPreset ? { egressPreset: kit.egressPreset } : {}),
         ...(input.restricted ? { restricted: true } : {}),

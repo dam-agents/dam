@@ -110,7 +110,7 @@ The edges inside, by who calls:
 
 - **Web app and CLI to api-server:** tRPC, and ACP over WebSocket for chat (JSON-RPC 2.0).
 - **api-server to agent-runtime:** the same streams relayed one hop, the runtime's tRPC surface, file imports and runtime state deliveries.
-- **agent-runtime to api-server:** MCP tool calls, `hello` and knowledge-base publishing, on the harness port through the gateway and the mesh waypoint.
+- **agent-runtime to api-server:** MCP tool calls and `hello`, on the harness port through the gateway and the mesh waypoint.
 - **gateway to api-server:** the egress check and the [spend meter](spend-limits.md)'s record of each model call, over gRPC.
 - **controller and api-server to the Agent Store and the Kubernetes API:** each writes its own half of the record; the api-server also writes the owners' credential Secrets.
 

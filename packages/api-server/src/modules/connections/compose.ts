@@ -20,7 +20,6 @@ import { damKeyPortFor, type DamKeyLedger } from "./domain/dam-connection.js";
 import type { AgentKeyIssuer } from "../api-keys/index.js";
 import { derivedCredentialsOf } from "./domain/derived-credentials.js";
 import { getLogger } from "../../core/logger.js";
-import { createKbShareResolver } from "../kb-shares/index.js";
 import {
   createConnectionsRepository,
   listDerivedKeys,
@@ -134,7 +133,6 @@ export interface ComposeConnectionsAtBootOpts {
   pendingFlowStore: TtlStore<PendingFlow>;
   secretRequestStores: SecretRequestStores;
   operatorCredentials?: OperatorCredentials;
-  shareBaseUrl?: string;
   curveBenderDeployment?: boolean;
   damBaseUrl?: string;
   brandName?: string;
@@ -147,7 +145,6 @@ export function composeConnectionsAtBoot(
 ): ConnectionsBootCompose {
   const templates = createConnectionTemplateRegistry(
     buildCatalog(opts.operatorCredentials, {
-      ...(opts.shareBaseUrl ? { shareBaseUrl: opts.shareBaseUrl } : {}),
       ...(opts.damBaseUrl ? { damBaseUrl: opts.damBaseUrl } : {}),
       ...(opts.brandName ? { brandName: opts.brandName } : {}),
       ...(opts.damSkill ? { damSkill: opts.damSkill } : {}),
@@ -470,7 +467,6 @@ export function composeConnectionsForOwner(opts: {
   connectionRulesSync: ConnectionRulesSync;
   oauthCallbackUrl: string;
   brandName: string;
-  maxSharedKbConnections?: number;
   damKey: DamKeyPort;
   mcpToolLister: McpToolLister;
   curveBenderDeploymentKey: string | null;
@@ -549,14 +545,10 @@ export function composeConnectionsForOwner(opts: {
       (await opts.agentsRepo.get(agentId))?.restricted === true,
     agentHasEditors: async (agentId) =>
       (await editors.list(agentId)).length > 0,
-    resolveKbShare: createKbShareResolver(opts.db),
     curveBenderDeploymentKey: opts.curveBenderDeploymentKey,
     harnesses: opts.harnesses,
     providerModelCatalog: opts.providerModelCatalog,
     newAgentProvider: opts.newAgentProvider,
-    ...(opts.maxSharedKbConnections !== undefined
-      ? { maxSharedKbConnections: opts.maxSharedKbConnections }
-      : {}),
   });
 }
 

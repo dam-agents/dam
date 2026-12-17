@@ -578,7 +578,6 @@ export const capabilities = z.object({
   sessionModel: z.boolean().optional(),
   defaultHarness: z.string().optional(),
   harnesses: z.array(harnessCapability).optional(),
-  kbPublish: z.number().int().optional(),
   costReview: z.number().int().optional(),
   liveUpdates: z.boolean().optional(),
   modelRouter: z.boolean().optional(),

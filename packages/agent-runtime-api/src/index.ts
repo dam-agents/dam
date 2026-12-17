@@ -295,14 +295,6 @@ export {
   type Plugin,
   type PluginModule,
 } from "./modules/plugin/types.js";
-export { type KbPublishSyncInput } from "./modules/kb-publish/schemas.js";
-export type {
-  KbPublishExecuteReport,
-  KbPublishPlan,
-  KbPublishPlanFile,
-  KbPublishSegmentReport,
-  KbPublishService,
-} from "./modules/kb-publish/types.js";
 export {
   ARTIFACT_API_CALLER_EMAIL_HEADER,
   ARTIFACT_API_CALLER_ROLE_HEADER,

@@ -149,7 +149,6 @@ export interface McpSessionDeps {
   namespace: string;
   artifactLibrary: ArtifactLibraryServiceImpl;
   requestSignal?: AbortSignal;
-  knowledgeBase: boolean;
   agentHome: string;
   sessionRef?: string;
   readsChannelHistory?: boolean;
@@ -171,9 +170,6 @@ const SESSION_SETTINGS_INSTRUCTIONS =
   "Your model, effort, tool approval and other session settings are not set in your harness's own settings file: a chat session runs on what was picked in it, else on what the last chat picked, and a Slack, Telegram or scheduled session on the profile its channel or schedule names. Editing the settings file does not change them. When someone asks you to change your model or effort, tell them to pick it in this session's model menu.";
 
 const BOB_INSTRUCTIONS_CAP = 8192;
-
-const KB_SHARE_INSTRUCTIONS =
-  'This agent is a knowledge base. Knowledge base sharing is paused while it is redesigned: do not offer to share this knowledge base and do not start a new share. If it is already shared, run `dam kb refresh` after substantial edits and `dam kb status "$PLATFORM_AGENT_ID"` to check it. The share link is never available to you.';
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: What a session is told about the file Satellites it
@@ -252,7 +248,6 @@ export function createMcpSession(
   const { agentHome } = deps;
   const instructions = [
     SESSION_SETTINGS_INSTRUCTIONS,
-    ...(deps.knowledgeBase ? [KB_SHARE_INSTRUCTIONS] : []),
     ...(deps.mountInstructions ? [deps.mountInstructions] : []),
     ...(deps.slackRules ? [deps.slackRules] : []),
   ].join("\n\n");
@@ -1350,7 +1345,6 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       namespace: deps.namespace,
       artifactLibrary,
       requestSignal: c.req.raw.signal,
-      knowledgeBase: verified.kbShareRoots !== undefined,
       agentHome: deps.agentHome,
       ...(deps.outsidePostRequestsFor && {
         outsidePostRequests: deps.outsidePostRequestsFor(

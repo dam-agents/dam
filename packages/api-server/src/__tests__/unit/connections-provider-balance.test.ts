@@ -176,7 +176,6 @@ describe("provider balance source", () => {
       connectionLock: (_key, fn) => fn(),
       isRestrictedAgent: async () => false,
       isOwnedAgent: async () => true,
-      resolveKbShare: unused(),
     });
 
     await expect(svc.getProviderBalance("conn-bob")).rejects.toMatchObject({

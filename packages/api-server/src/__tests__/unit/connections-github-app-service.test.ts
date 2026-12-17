@@ -128,7 +128,6 @@ function makeService(
       lockKeys.push(key);
       return fn();
     },
-    resolveKbShare: unused(),
   });
   /* UNIT_BOUNDARY_DESCRIPTION: a connection made from an installation by an earlier release, as it lies at rest: its reach on its own auth and its token in a Secret of its own. Nothing makes one any more; the platform renews and removes those that are left until they are converted into grants. */
   async function leftOver(

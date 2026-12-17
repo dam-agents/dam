@@ -63,7 +63,6 @@ export function toAgentView(agent: Agent) {
     kind: agent.kind,
     restricted: agent.restricted,
     kbTemplateId: agent.kbTemplateId ?? null,
-    ...(agent.kbShareRoots ? { kbShareRoots: agent.kbShareRoots } : {}),
     starterKit: agent.starterKit ?? null,
     starterKitOnboarded: agent.starterKitOnboarded ?? null,
     kitUpdatePending: agent.kitUpdatePending ?? null,

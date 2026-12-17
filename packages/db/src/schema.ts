@@ -1675,6 +1675,7 @@ export const libraryArtifactSnapshotsDue = pgTable(
   ],
 );
 
+// UNIT_BOUNDARY_DESCRIPTION: no longer read or written, and emptied; knowledge base sharing is gone. Kept for one release, so a rollback still finds it.
 export const kbShares = pgTable(
   "kb_shares",
   {

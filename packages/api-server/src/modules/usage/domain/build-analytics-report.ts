@@ -584,20 +584,6 @@ function buildAgentsNow(facts: AnalyticsFacts): AnalyticsReport["agentsNow"] {
         { label: "4+", max: Infinity },
       ],
     ),
-    knowledgeBases: bucketCounts(
-      agents.map(
-        (a) =>
-          a.grantedConnectionIds.filter((id) =>
-            facts.knowledgeBaseConnectionIds.has(id),
-          ).length,
-      ),
-      [
-        { label: "0", max: 0 },
-        { label: "1", max: 1 },
-        { label: "2", max: 2 },
-        { label: "3+", max: Infinity },
-      ],
-    ),
   };
 }
 

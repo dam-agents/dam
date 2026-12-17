@@ -2,7 +2,6 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import type { Hono } from "hono";
 import type {
   HarnessContext,
-  KbPublishGate,
   RuntimeDeliveryService,
   SessionDirectoryService,
   SpendCallCostReader,
@@ -17,7 +16,6 @@ export interface RuntimeTrpcDeps {
   readAgent: (id: string) => Promise<KubeObject | null>;
   hello: RuntimeDeliveryService;
   sessionDirectory: SessionDirectoryService;
-  kbPublish: KbPublishGate;
   toolApprovalsFor: (owner: string) => ToolApprovalReports;
   spendCalls: SpendCallCostReader;
 }
@@ -53,7 +51,6 @@ export function mountRuntimeTrpc(app: Hono, deps: RuntimeTrpcDeps): void {
         agentId,
         runtimeDelivery: deps.hello,
         sessionDirectory: deps.sessionDirectory,
-        kbPublish: deps.kbPublish,
         toolApprovals: deps.toolApprovalsFor(verified.owner),
         spendCalls: deps.spendCalls,
       }),

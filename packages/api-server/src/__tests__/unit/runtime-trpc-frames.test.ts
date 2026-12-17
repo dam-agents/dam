@@ -63,7 +63,7 @@ describe("a caller on the runtime's tRPC socket", () => {
       JSON.stringify({
         id: 3,
         method: "subscription",
-        params: { path: "kbPublish.sync" },
+        params: { path: "skills.writeLocal" },
       }),
       mayCall,
     );

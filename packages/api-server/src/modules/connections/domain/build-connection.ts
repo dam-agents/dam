@@ -1,13 +1,11 @@
 import crypto from "node:crypto";
 import {
   BEDROCK_TEMPLATE_ID,
-  SHARED_KB_TEMPLATE_ID,
   type ConnectionAuthConfig,
   type ConnectionCreateInput,
   type Contribution,
   type SecretRef,
 } from "api-server-api";
-import { parseShareString, tokenHeaderName } from "../../kb-shares/index.js";
 import {
   hostnameOf,
   isRetiredHost,
@@ -102,14 +100,6 @@ export async function buildConnection(
   if (inputHost && isRetiredHost(template, inputHost)) {
     throw new Error(
       `${hostnameOf(inputHost)} is retired on this platform. Pick another GitHub Enterprise host.`,
-    );
-  }
-
-  if (template.id === SHARED_KB_TEMPLATE_ID && input.authKind === "header") {
-    return buildSharedKnowledgeBase(
-      template as Extract<ConnectionTemplate, { authKind: "header" }>,
-      input,
-      mintSecretRef,
     );
   }
 
@@ -929,35 +919,6 @@ function buildSigv4(
           [AWS_CREDENTIALS_SECRET_FIELD]: awsCredentialsFile(keys),
         },
       ],
-    ]),
-  };
-}
-
-function buildSharedKnowledgeBase(
-  template: Extract<ConnectionTemplate, { authKind: "header" }>,
-  input: Extract<ConnectionCreateInput, { authKind: "header" }>,
-  mintSecretRef: (purpose: string) => SecretRef,
-): BuildResult {
-  const parsed = parseShareString(input.value);
-  if (!parsed) {
-    throw new Error(
-      "that does not look like a share link — expected a kbshare_… string",
-    );
-  }
-  const headerName = tokenHeaderName(parsed.shareId);
-  const contributions: Contribution[] = [];
-  const secretPath = mintSecretRef(`connection:${template.id}`);
-  const sdsFields = buildConnectionSdsFields(contributions, parsed.secret);
-  return {
-    auth: {
-      kind: "header",
-      valueRef: { ...secretPath, field: "value" },
-      headerName,
-      valueFormat: "{value}",
-    },
-    contributions,
-    secrets: new Map([
-      [secretPath.path, { value: parsed.secret, ...sdsFields }],
     ]),
   };
 }

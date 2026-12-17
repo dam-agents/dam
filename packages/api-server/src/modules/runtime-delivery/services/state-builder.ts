@@ -16,7 +16,6 @@ import {
 import {
   PROVIDER_TEMPLATE_IDS,
   RESERVED_MCP_SERVER_NAMES,
-  SHARED_KB_TEMPLATE_ID,
   applyConnectionEgressAddressing,
   composeAwsProfiles,
   composeGitHubAccounts,
@@ -86,7 +85,6 @@ export function createStateBuilder(deps: {
       const builtin = deps.builtin.for(agentId, {
         agentName,
         webSearchControl,
-        sharedKnowledgeBases: granted.templateIds.has(SHARED_KB_TEMPLATE_ID),
         harnesses: capabilities.harnesses ?? [],
       });
       const rawContribs = [
@@ -149,7 +147,7 @@ async function readGrantedContributions(
   db: Db,
   agentId: string,
   damSkill: readonly DamSkillFile[],
-): Promise<{ contributions: Contribution[]; templateIds: Set<string> }> {
+): Promise<{ contributions: Contribution[] }> {
   const rows = (await db
     .select({
       id: connectionsTable.id,
@@ -175,9 +173,7 @@ async function readGrantedContributions(
   }[];
 
   const sources: GitHubAccountSource[] = [];
-  const templateIds = new Set<string>();
   for (const row of rows) {
-    templateIds.add(row.templateId);
     if (!Array.isArray(row.contributions)) continue;
     const provider = PROVIDER_TEMPLATE_IDS.has(row.templateId);
     const parsed: Contribution[] = [];
@@ -210,7 +206,6 @@ async function readGrantedContributions(
       ...composeGitHubAccounts(sources),
       ...composeAwsProfiles(sources),
     ],
-    templateIds,
   };
 }
 
