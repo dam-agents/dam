@@ -46,6 +46,27 @@ export function turnOpenIn(lines: readonly CachedLine[]): boolean {
 }
 
 /**
+ * UNIT_BOUNDARY_DESCRIPTION: Whether the last turn in a Session's lines ended
+ * with an error. The runtime's end-of-turn line carries the error, and a
+ * failed turn that wrote nothing leaves no reply to mark, so only the turn
+ * lines tell. A turn that started after it clears the mark, as the runtime's
+ * own failed mark clears.
+ */
+export function lastTurnFailed(lines: readonly CachedLine[]): boolean {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const { update } = lines[i]!;
+    if (update.sessionUpdate === "platform_turn_ended")
+      return update.error !== undefined;
+    if (
+      update.sessionUpdate === "platform_turn_started" ||
+      update.sessionUpdate === "platform_prompt_started"
+    )
+      return false;
+  }
+  return false;
+}
+
+/**
  * UNIT_BOUNDARY_DESCRIPTION: The conversation a return draws from the
  * browser's copy before its load answers. A turn the copy left open, or one
  * the Session list shows running, keeps its reply working, and a turn with no

@@ -1,6 +1,6 @@
 import { type QueuedPrompt, separateRendererBlocks } from "api-server-api";
 
-import type { Attachment } from "../../../types.js";
+import type { Attachment, Message } from "../../../types.js";
 import type { SessionDraft } from "./draft-key.js";
 
 export interface HeldFromQueue {
@@ -62,4 +62,26 @@ export function mergeHeldIntoDraft(
       ...held.droppedAttachmentNames,
     ],
   };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: Stop leaves the reply to the turn's end, which the harness sends once it has flushed what it was streaming; past this wait the reply is closed locally, for a turn that never reports an end.
+export const STOP_SETTLE_MS = 10_000;
+
+export function stoppingReplies(messages: readonly Message[]): Set<string> {
+  return new Set(
+    messages
+      .filter((m) => m.role === "assistant" && m.streaming && !m.queued)
+      .map((m) => m.id),
+  );
+}
+
+export function settleStoppedReplies(
+  messages: Message[],
+  stopping: ReadonlySet<string>,
+): Message[] {
+  return messages.map((m) =>
+    stopping.has(m.id) && m.streaming
+      ? { ...m, streaming: false, queued: false }
+      : m,
+  );
 }

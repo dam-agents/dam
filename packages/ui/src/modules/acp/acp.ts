@@ -89,9 +89,15 @@ const asExtParams = {
       : {},
 };
 
+export type PermissionObserver = (request: {
+  sessionId: string;
+  toolCallId: string;
+}) => void;
+
 function awaitPermission(
   params: RequestPermissionRequest,
   ws: WebSocket,
+  observe?: PermissionObserver,
 ): Promise<PermissionOutcome> {
   if (params.sessionId.startsWith(SYNTH_EGRESS_PREFIX)) {
     return new Promise<PermissionOutcome>(() => {});
@@ -111,13 +117,18 @@ function awaitPermission(
         return true;
       },
     });
+    observe?.({ sessionId: params.sessionId, toolCallId });
   });
 }
 
 export async function openInitializedConnection(
   agentId: string,
   onUpdate: UpdateHandler,
-  opts?: { passive?: boolean; clientInfo?: { name: string; version: string } },
+  opts?: {
+    passive?: boolean;
+    clientInfo?: { name: string; version: string };
+    onPermission?: PermissionObserver;
+  },
 ): Promise<{
   connection: ClientConnection;
   ws: WebSocket;
@@ -171,14 +182,14 @@ function forksSessionsIn(init: unknown): boolean {
 export async function openConnection(
   agentId: string,
   onUpdate: UpdateHandler,
-  opts?: { passive?: boolean },
+  opts?: { passive?: boolean; onPermission?: PermissionObserver },
 ): Promise<{ connection: ClientConnection; ws: WebSocket }> {
   const { stream, ws, closeReason, closeCode } = await wsStream(
     await wsUrl(agentId, opts?.passive ?? false),
   );
   const app = client()
     .onRequest("session/request_permission", (ctx) =>
-      awaitPermission(ctx.params, ws),
+      awaitPermission(ctx.params, ws, opts?.onPermission),
     )
     .onNotification("session/update", ({ params }) => {
       onUpdate(params.update, params.sessionId, frameMetaOf(params._meta));
