@@ -236,6 +236,24 @@ export function limitsToolCalls(access: GrantToolAccess): boolean {
   );
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the tool access a grant has on a Restricted Agent: every tool that is not a read tool asks where its rule would allow it, so no write through a tool goes without its owner's approval, whatever the grant stores. A read tool keeps its rule, and so does a block. */
+export function writesAsk(
+  access: GrantToolAccess,
+  readTools: readonly string[],
+): GrantToolAccess {
+  const ask = (rule: ToolRule): ToolRule => (rule === "allow" ? "ask" : rule);
+  return {
+    read: access.read,
+    write: ask(access.write),
+    overrides: Object.fromEntries(
+      Object.entries(access.overrides).map(([tool, rule]) => [
+        tool,
+        readTools.includes(tool) ? rule : ask(rule),
+      ]),
+    ),
+  };
+}
+
 function blocksAny(access: GrantToolAccess): boolean {
   return [access.read, access.write, ...Object.values(access.overrides)].some(
     (rule) => rule === "block",
@@ -302,12 +320,28 @@ function templateMcpHost(
   return null;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the host of a Connection's MCP server, whatever its auth. A Restricted Agent's gateway reads every request, so even a server with no Secret has its tool calls checked there. */
+function mcpHostOf(connection: Connection): string | undefined {
+  for (const entry of connection.contributions) {
+    if (entry.kind !== "mcp-entry") continue;
+    try {
+      return new URL(entry.url).hostname;
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: the Hosts a grant limits a request on, or null when nothing places it so it limits every request. Those are the MCP server the stored Connection reads and, for a grant that carries a channel limit, the MCP server its Template names, since the Template is what says where the limit applies and a stored row that disagrees must not move it off. A grant with no readable server and no channel limit limits nothing. */
 function placedHosts(
   grant: GrantedConnection,
   template: ToolAccessTemplate | null | undefined,
+  restricted: boolean,
 ): readonly string[] | null {
-  const server = mcpServerOf(grant.connection)?.host;
+  const server = restricted
+    ? mcpHostOf(grant.connection)
+    : mcpServerOf(grant.connection)?.host;
   if (grant.channels === null) return server === undefined ? [] : [server];
   const templateHost = templateMcpHost(template);
   if (server === undefined)
@@ -324,23 +358,37 @@ function limitingConnectionOf(connection: Connection): LimitingConnection {
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: one grant as the tool-access check reads it. On a Restricted Agent every write asks. */
+function grantOnHost(
+  grant: GrantedConnection,
+  template: ToolAccessTemplate | null | undefined,
+  restricted: boolean,
+): GrantOnHost {
+  const readTools = readToolsOf(grant.connection, template);
+  const access = grantAccessOf(grant, template);
+  return {
+    connection: limitingConnectionOf(grant.connection),
+    access: restricted ? writesAsk(access, readTools) : access,
+    readTools,
+    channelReads: template?.toolAccess?.channelReads,
+    channels: grant.channels,
+  };
+}
+
 function grantsOnHost(
   granted: readonly GrantedConnection[],
   templateOf: (templateId: string) => ToolAccessTemplate | null | undefined,
   host: string,
+  restricted: boolean,
 ): (GrantOnHost & { readonly id: string })[] {
   return granted.flatMap((grant) => {
     const template = templateOf(grant.connection.templateId);
-    const placed = placedHosts(grant, template);
+    const placed = placedHosts(grant, template, restricted);
     if (placed !== null && !placed.includes(host)) return [];
     return [
       {
         id: grant.connection.id,
-        connection: limitingConnectionOf(grant.connection),
-        access: grantAccessOf(grant, template),
-        readTools: readToolsOf(grant.connection, template),
-        channelReads: template?.toolAccess?.channelReads,
-        channels: grant.channels,
+        ...grantOnHost(grant, template, restricted),
       },
     ];
   });
@@ -363,8 +411,9 @@ export function toolAccessFor(
   granted: readonly GrantedConnection[],
   templateOf: (templateId: string) => ToolAccessTemplate | null | undefined,
   request: { host: string; connectionId: string | null },
+  restricted = false,
 ): ToolAccessLimit | null {
-  const onHost = grantsOnHost(granted, templateOf, request.host);
+  const onHost = grantsOnHost(granted, templateOf, request.host, restricted);
   const named = onHost.find((grant) => grant.id === request.connectionId);
   const subjects = [
     ...new Set([
@@ -419,18 +468,13 @@ export function toolAccessFor(
 export function heldToolAccess(
   granted: readonly GrantedConnection[],
   templateOf: (templateId: string) => ToolAccessTemplate | null | undefined,
+  restricted = false,
 ): LimitingConnection | null {
   const limiting = granted.flatMap((grant) => {
     const template = templateOf(grant.connection.templateId);
-    const placed = placedHosts(grant, template);
+    const placed = placedHosts(grant, template, restricted);
     if (placed !== null && placed.length === 0) return [];
-    const onHost: GrantOnHost = {
-      connection: limitingConnectionOf(grant.connection),
-      access: grantAccessOf(grant, template),
-      readTools: readToolsOf(grant.connection, template),
-      channelReads: template?.toolAccess?.channelReads,
-      channels: grant.channels,
-    };
+    const onHost = grantOnHost(grant, template, restricted);
     return limitsCalls(onHost) ? [onHost] : [];
   });
   return shownGrant(limiting)?.connection ?? null;

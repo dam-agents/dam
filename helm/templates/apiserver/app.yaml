@@ -637,6 +637,8 @@ spec:
               value: /etc/platform/trusted-hosts
             - name: INSIDE_HOSTS_PATH
               value: /etc/platform/inside-hosts
+            - name: RESTRICTED_CONNECTIONS_PATH
+              value: /etc/platform/restricted-connections
             - name: GATEWAY_INTERMEDIATE_CERT_PATH
               value: /etc/platform/gateway-intermediate/tls.crt
             - name: GATEWAY_INTERMEDIATE_KEY_PATH
@@ -718,6 +720,10 @@ spec:
             - name: trusted-hosts
               mountPath: /etc/platform/inside-hosts
               subPath: inside-hosts
+              readOnly: true
+            - name: trusted-hosts
+              mountPath: /etc/platform/restricted-connections
+              subPath: restricted-connections
               readOnly: true
             - name: gateway-intermediate
               mountPath: /etc/platform/gateway-intermediate
@@ -818,6 +824,8 @@ spec:
                 path: trusted-hosts
               - key: inside-hosts
                 path: inside-hosts
+              - key: restricted-connections
+                path: restricted-connections
         # Optional: the api-server starts before cert-manager has issued it,
         # and signs no gateway certificate until the files are there.
         - name: gateway-intermediate

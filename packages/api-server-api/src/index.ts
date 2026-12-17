@@ -749,6 +749,8 @@ export type {
   TemplateInput as ConnectionTemplateInput,
   ConnectionCategory,
   AgentConnections,
+  RestrictedConnectionOffer,
+  RestrictedConnectionRefusal,
   AuthConfig as ConnectionAuthConfig,
   AuthKind as ConnectionAuthKind,
   SecretRequestDestination,

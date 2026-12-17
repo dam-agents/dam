@@ -528,6 +528,9 @@ func chainHeadersToRemoveFor(p bootstrapParams, c envoyHostChain) []any {
 	if c.InCluster {
 		headers = append(headers, "x-forwarded-for", "x-real-ip")
 	}
+	if p.DecryptEveryHost {
+		headers = append(headers, decryptAnyGatewayHeaders...)
+	}
 	return headers
 }
 
@@ -545,10 +548,16 @@ func buildChainHTTPFilters(p bootstrapParams, c envoyHostChain) []any {
 	if p.checksAnyBody() {
 		extAuthz = withServerName(extAuthz)
 	}
+	if p.DecryptEveryHost {
+		extAuthz = handsOverWholeRequest(extAuthz)
+	}
 	if c.Metered() {
 		filters = append(filters, spendMeterHTTPFilter(p, c), withSpendMetadata(extAuthz))
 	} else {
 		filters = append(filters, extAuthz)
+	}
+	if p.DecryptEveryHost {
+		filters = append(filters, noRequestTrailersHTTPFilter())
 	}
 	for _, cred := range c.Credentials {
 		sdsFile, sdsDir := p.credentialFile(cred.VolumeName, cred.SDSFileKey)
@@ -1080,16 +1089,25 @@ const decryptAnyBodyLimitBytes = 64 << 10
 // UNIT_BOUNDARY_DESCRIPTION: the headers the gateway writes itself before the check, which the check therefore does not show to the owner. The chain removes them from the request it sends on, so a value the agent wrote under one of these names never reaches the upstream.
 var decryptAnyGatewayHeaders = []any{"x-envoy-auth-partial-body", "x-request-id", "x-forwarded-proto"}
 
+// UNIT_BOUNDARY_DESCRIPTION: makes a check hand over the whole request, as the decrypt-any chain does: the server name, every header line as the agent sent it, and the body. A Restricted Agent's Connection chains do this too, since a Connection's host that the Connection does not open for it waits for its owner like any outside host, and the api-server holds a request only when it got it whole. A chain that already sends its whole body for another check keeps that body limit; any other sends the start of the body, marked when there was more.
+func handsOverWholeRequest(extAuthz ev) ev {
+	extAuthz = withServerName(extAuthz)
+	config := extAuthz["typed_config"].(ev)
+	config["encode_raw_headers"] = true
+	if _, set := config["with_request_body"]; !set {
+		config["with_request_body"] = ev{
+			"max_request_bytes":     decryptAnyBodyLimitBytes,
+			"allow_partial_message": true,
+			"pack_as_bytes":         true,
+		}
+	}
+	return extAuthz
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the chain of a Restricted Agent's gateway for every host no other chain names. It terminates TLS with a certificate for the server name the agent asked for, which the gateway fetches from the api-server the first time that name is seen, and then checks and forwards each request like any other terminating chain: the check gets the server name, so a Host header that names another host is refused, and the upstream is dialled over TLS and verified. Envoy takes the on-demand certificate selector only with both kinds of session resumption off.
 func buildDecryptAnyChain(p bootstrapParams) ev {
-	extAuthz := withServerName(extAuthzHTTPFilter(p))
 	// UNIT_BOUNDARY_DESCRIPTION: the check gets every header line as the agent sent it, bytes that are not text included. The api-server takes this as the mark of a chain that hands over the whole request, and holds a request for its owner only with it.
-	extAuthz["typed_config"].(ev)["encode_raw_headers"] = true
-	extAuthz["typed_config"].(ev)["with_request_body"] = ev{
-		"max_request_bytes":     decryptAnyBodyLimitBytes,
-		"allow_partial_message": true,
-		"pack_as_bytes":         true,
-	}
+	extAuthz := handsOverWholeRequest(extAuthzHTTPFilter(p))
 	hcm := ev{
 		"@type":           "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager",
 		"stat_prefix":     p.named("terminate_any"),

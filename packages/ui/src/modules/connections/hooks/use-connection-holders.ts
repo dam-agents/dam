@@ -8,6 +8,7 @@ import { useAgents } from "../../agents/api/queries.js";
 export interface ConnectionHolder {
   id: string;
   name: string;
+  restricted?: boolean;
   toolAccess?: GrantToolAccess;
 }
 
@@ -39,6 +40,7 @@ export function useConnectionHolders(): ConnectionHolders | null {
             {
               id: agent.id,
               name: agent.name,
+              ...(agent.restricted && { restricted: true }),
               ...(toolAccess && { toolAccess }),
             },
           ]);

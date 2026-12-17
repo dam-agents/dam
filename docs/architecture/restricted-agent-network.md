@@ -1,6 +1,6 @@
 # Restricted Agent network
 
-Last verified: 2026-12-15
+Last verified: 2026-12-17
 
 A [Restricted Agent](restricted-agents.md)'s network is held to the organization.
 Nobody widens it, its gateway decrypts every request, and a request to a host outside the organization waits for its owner, who sees all of it.
@@ -33,7 +33,7 @@ A Restricted Agent is made with web search control on.
 The egress gate ([credential gateway](credential-gateway.md)) answers a Restricted Agent's request from four things only.
 
 - A deny rule of the Agent refuses the request.
-- A rule that one of its Connections gives allows that Connection's host.
+- A rule that one of its Connections gives allows that Connection's host, where the Connection opens that host for a Restricted Agent ([restricted-agent-connections](restricted-agent-connections.md#the-hosts-a-connection-opens)).
 - The platform's own rule allows the Agent's Apps, until the owner removes it.
 - A host inside the organization is allowed, on the default port of its scheme.
 
@@ -84,6 +84,8 @@ A certificate is for that one name, for server authentication, with a key of its
 ### Its gateway decrypts every host
 
 An ordinary gateway decrypts only the hosts of the Agent's Connections and passes every other host through by its server name.
+A Restricted Agent's gateway hands the egress check the whole request on the chains of its Connections too.
+So a Connection's host that the Connection does not open waits for the owner as any outside host does.
 A Restricted Agent's gateway has no pass-through: it terminates TLS for any host, with a certificate it fetches the first time the agent names that host.
 So the egress check reads the method, address and every header line of each request, and the first 64 KiB of its body with a mark when there was more.
 The check gets the TLS server name too, and refuses a request whose Host header names another host.

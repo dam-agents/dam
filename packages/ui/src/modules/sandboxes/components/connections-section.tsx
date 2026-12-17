@@ -6,7 +6,9 @@ import { useAgent } from "../../agents/api/queries.js";
 import { OwnerOnlyNotice } from "../../agents/components/owner-only-notice.js";
 import { SubAgentReachNotice } from "../../agents/components/sub-agent-parent-notice.js";
 import { ownerName } from "../../agents/lib/agent-permissions.js";
+import { RESTRICTED_CONNECTIONS_NOTE } from "../../agents/lib/restricted-agent-copy.js";
 import { useSetPreferredConnection } from "../../connections/api/mutations.js";
+import { useRestrictedOffer } from "../../connections/api/queries.js";
 import { ConnectionAudienceNotice } from "../../connections/components/connection-audience-notice.js";
 import { ConnectionAudienceSentence } from "../../connections/components/connection-audience-sentence.js";
 import { ConnectionCatalogModal } from "../../connections/components/connection-catalog-modal.js";
@@ -61,6 +63,7 @@ export function ConnectionsSection({
   const scopeAgent = useGrantScopeAgent(agentId);
   const openAgentSettings = useStore((st) => st.openAgentSettings);
   const satellites = useAgentSatellites(agentId);
+  const restrictedOffer = useRestrictedOffer(agentId);
 
   const listed = useMemo(() => excludeProviderConnections(granted), [granted]);
   const { populated: groups, templateById } = useCatalogGroups(listed);
@@ -100,6 +103,14 @@ export function ConnectionsSection({
             audience={audience}
             uses="these connections"
           />
+        </ConnectionAudienceNotice>
+      )}
+      {agent?.restricted && (
+        <ConnectionAudienceNotice
+          className="mb-6"
+          testId="connections-restricted-notice"
+        >
+          {RESTRICTED_CONNECTIONS_NOTE}
         </ConnectionAudienceNotice>
       )}
       {leading}
@@ -144,6 +155,7 @@ export function ConnectionsSection({
             onRevoke: revokeGrants,
             ...(catalogScope ? { grantScope: catalogScope } : {}),
             ...(scopeAgent ? { scopeFor: scopeAgent } : {}),
+            restrictedOffer,
           }}
           sharing={shareConfirm}
           satelliteGrant={satellites.grantControls}

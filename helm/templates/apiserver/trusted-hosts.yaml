@@ -9,6 +9,9 @@ modify existing agents (intentional; mirrors a one-shot grant).
 The same ConfigMap carries the hosts inside the organization, mounted at
 /etc/platform/inside-hosts. That list is read at boot and never copied to an
 agent, so it speaks for every Restricted Agent.
+
+It carries the Connections the operator allows for Restricted Agents too, as
+JSON at /etc/platform/restricted-connections, read at boot the same way.
 */}}
 apiVersion: v1
 kind: ConfigMap
@@ -28,3 +31,11 @@ data:
     {{- if eq . "*" }}{{ fail "apiServer.insideHosts: \"*\" would make every host inside the organization" }}{{ end }}
     {{ . }}
     {{- end }}
+  restricted-connections: |
+    {{- range .Values.apiServer.restrictedConnections }}
+    {{- if not .template }}{{ fail "apiServer.restrictedConnections: every entry names a template" }}{{ end }}
+    {{- if not (kindIs "slice" .hosts) }}{{ fail (printf "apiServer.restrictedConnections: the hosts of %s are a list" .template) }}{{ end }}
+    {{- if not .hosts }}{{ fail (printf "apiServer.restrictedConnections: the entry of %s names no hosts" .template) }}{{ end }}
+    {{- range .hosts }}{{ if eq . "*" }}{{ fail "apiServer.restrictedConnections: \"*\" would let a connection open every host" }}{{ end }}{{ end }}
+    {{- end }}
+    {{ .Values.apiServer.restrictedConnections | default list | toJson }}

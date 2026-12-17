@@ -460,6 +460,18 @@ export interface SlackChannelChoices {
   truncated?: true;
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: a Connection a Restricted Agent may not hold: a model provider that serves no In-house Model, one the install's operator did not allow for Restricted Agents, or a custom MCP server outside the organization.
+export interface RestrictedConnectionRefusal {
+  connectionId: string;
+  reason: "provider-not-in-house" | "not-allowed" | "mcp-outside";
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what the catalog offers a Restricted Agent: only Connections of these Templates, and none of the refused ones.
+export interface RestrictedConnectionOffer {
+  templates: string[];
+  refused: RestrictedConnectionRefusal[];
+}
+
 export interface ConnectionsService {
   listTemplates(): Promise<ConnectionTemplateView[]>;
 
@@ -581,6 +593,9 @@ export interface ConnectionsService {
   deleteConnection(id: string): Promise<void>;
 
   getAgentConnections(agentId: string): Promise<AgentConnections>;
+
+  /** UNIT_BOUNDARY_DESCRIPTION: what a Restricted Agent is offered: the Templates whose Connections it may hold, and the owner's Connections it may not, each with why. Null for any other Agent, which is offered everything. */
+  restrictedOffer(agentId: string): Promise<RestrictedConnectionOffer | null>;
   /** UNIT_BOUNDARY_DESCRIPTION: sets the Connections an Agent holds. With `scopes`, a Connection it names is held with that scope, new or held. A set never takes a scope away: a grant it does not name a scope for keeps the scope it has. A grant of the platform Connection that the set adds is held as the Agent itself, unless `asOwner` names it, which only the platform's own provisioning of the assistant's Agent passes; no API caller can, and it is ignored for an Agent that took its connections from another. */
   setAgentConnections(
     agentId: string,

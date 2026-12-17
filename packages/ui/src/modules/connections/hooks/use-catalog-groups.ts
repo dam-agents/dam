@@ -7,7 +7,10 @@ import {
 import { useMemo } from "react";
 
 import { useFeatures } from "../../features/api/queries.js";
-import { useConnectionTemplates } from "../api/queries.js";
+import {
+  type RestrictedOffer,
+  useConnectionTemplates,
+} from "../api/queries.js";
 import { filterOfferedTemplates } from "../internal-only.js";
 import {
   type CatalogProviderGroup,
@@ -17,7 +20,11 @@ import {
 
 const NO_TEMPLATES: ConnectionTemplateView[] = [];
 
-export function useCatalogGroups(connections: readonly ConnectionView[]): {
+/* UNIT_BOUNDARY_DESCRIPTION: the catalog's groups. For a Restricted Agent's catalog, `offer` keeps only the Templates it may hold a Connection of and drops the Connections it may not hold, so it is shown nothing it could not take. */
+export function useCatalogGroups(
+  connections: readonly ConnectionView[],
+  offer?: RestrictedOffer | null,
+): {
   byTab: Map<CatalogTab, CatalogProviderGroup[]>;
   populated: CatalogProviderGroup[];
   templateById: Map<string, ConnectionTemplateView>;
@@ -33,15 +40,18 @@ export function useCatalogGroups(connections: readonly ConnectionView[]): {
       groupCatalog({
         offeredTemplates: filterOfferedTemplates(allTemplates, showInternal)
           .filter((t) => !PROVIDER_TEMPLATE_IDS.has(t.id))
-          .filter((t) => t.id !== SHARED_KB_TEMPLATE_ID),
+          .filter((t) => t.id !== SHARED_KB_TEMPLATE_ID)
+          .filter((t) => !offer || offer.templates.has(t.id)),
         allTemplates,
         connections: connections.filter(
           (c) =>
             !PROVIDER_TEMPLATE_IDS.has(c.templateId) &&
-            c.templateId !== SHARED_KB_TEMPLATE_ID,
+            c.templateId !== SHARED_KB_TEMPLATE_ID &&
+            (!offer ||
+              (offer.templates.has(c.templateId) && !offer.refused.has(c.id))),
         ),
       }),
-    [allTemplates, connections, showInternal],
+    [allTemplates, connections, showInternal, offer],
   );
   const populated = useMemo(
     () => [...byTab.values()].flat().filter((g) => g.connections.length > 0),

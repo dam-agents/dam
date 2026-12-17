@@ -12,6 +12,7 @@ interface Props {
   exception: boolean;
   onChange: (rule: ToolRule) => void;
   onReset: () => void;
+  rules?: readonly ToolRule[];
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: one tool in the tool access dialog with its Allow, Ask or Block control. A tool with its own rule that the tool list does not name is marked as such and can always be reset, because its rule holds at the gateway even though the list does not show the tool.
@@ -22,6 +23,7 @@ export function ToolRuleRow({
   exception,
   onChange,
   onReset,
+  rules,
 }: Props) {
   return (
     <li
@@ -65,6 +67,7 @@ export function ToolRuleRow({
         onChange={onChange}
         label={name}
         quiet={!exception}
+        {...(rules ? { rules } : {})}
         testId={`tool-rule-${name}-rule`}
       />
     </li>

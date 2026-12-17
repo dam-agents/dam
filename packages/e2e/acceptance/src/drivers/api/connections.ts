@@ -15,6 +15,10 @@ async function grantsOf(person: Person, agentId: string): Promise<string[]> {
 export function apiConnections(world: World): ConnectionsDriver {
   const listings = new Map<string, string[]>();
   let refusal: string | undefined;
+  const offers = new Map<
+    string,
+    { templates: string[]; refused: { connectionId: string }[] } | null
+  >();
   return {
     async lookAt(person) {
       const names = (await person.api.connections.list.query()).map(
@@ -46,6 +50,41 @@ export function apiConnections(world: World): ConnectionsDriver {
         refusal = error instanceof Error ? error.message : String(error);
       }
       world.note({ step: "grant", connectionName, agentName, refusal });
+    },
+    async lookForConnectionsToAdd(person, agentName) {
+      const agentId = world.agent(agentName).id;
+      offers.set(
+        agentId,
+        await person.api.connections.restrictedOffer.query({ agentId }),
+      );
+      world.note({ step: "connections to add looked at", agentName });
+    },
+    async expectNotOffered(_person, connectionName, agentName) {
+      const agentId = world.agent(agentName).id;
+      expect(
+        offers.has(agentId),
+        `nobody looked at ${agentName}'s connections`,
+      ).toBe(true);
+      const offer = offers.get(agentId);
+      expect(offer, `${agentName} is offered every connection`).not.toBeNull();
+      expect(offer!.refused.map((r) => r.connectionId)).toContain(
+        world.connection(connectionName).id,
+      );
+    },
+    async tryToAllowWrites(person, connectionName, agentName) {
+      world.outcome = await attempt(() =>
+        person.api.connections.setGrantToolAccess.mutate({
+          agentId: world.agent(agentName).id,
+          connectionId: world.connection(connectionName).id,
+          access: { read: "allow", write: "allow", overrides: {} },
+        }),
+      );
+      world.note({
+        step: "writes allowed",
+        connectionName,
+        agentName,
+        refused: world.outcome.refused,
+      });
     },
     async take(person, connectionName, agentName) {
       await person.api.connections.updateAgentConnections.mutate({

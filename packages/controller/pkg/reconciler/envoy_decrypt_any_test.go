@@ -63,3 +63,34 @@ func TestDecryptAny_ChecksEachRequestWithItsBody(t *testing.T) {
 	route := hcm["route_config"].(map[string]any)["virtual_hosts"].([]any)[0].(map[string]any)["routes"].([]any)[0].(map[string]any)["route"].(map[string]any)
 	assert.Equal(t, "dynamic_forward_proxy_https", route["cluster"])
 }
+
+// TEST_SCENARIO: a Restricted Agent's Connection chain hands its check the whole request too, as the chain for any other host does: a host of a Connection that the Connection does not open for the Agent waits for its owner like any outside host, which the api-server allows only on a request it got whole. Trailers are removed, and the headers the gateway writes itself never reach the upstream. An ordinary Agent's chain renders as before.
+func TestDecryptAny_ConnectionChainsHandOverTheWholeRequest(t *testing.T) {
+	extAuthzOf := func(filters []map[string]any) map[string]any {
+		for _, f := range filters {
+			if f["name"] == "envoy.filters.http.ext_authz" {
+				return f["typed_config"].(map[string]any)
+			}
+		}
+		t.Fatal("no ext_authz filter")
+		return nil
+	}
+	restricted := httpFiltersForHost(t, renderWithChoices(t, gatewayChoicesOf(restrictedAgent()), githubSecret()), "api.github.com")
+	cfg := extAuthzOf(restricted)
+	assert.Equal(t, true, cfg["encode_raw_headers"])
+	assert.Equal(t, true, cfg["include_tls_session"])
+	assert.Equal(t, map[string]any{
+		"max_request_bytes":     float64(64 << 10),
+		"allow_partial_message": true,
+		"pack_as_bytes":         true,
+	}, cfg["with_request_body"])
+	var names []any
+	for _, f := range restricted {
+		names = append(names, f["name"])
+	}
+	assert.Contains(t, names, "envoy.filters.http.header_mutation")
+
+	ordinary := extAuthzOf(httpFiltersForHost(t, renderWithChoices(t, gatewayChoicesOf(&apiv1.Agent{}), githubSecret()), "api.github.com"))
+	assert.NotContains(t, ordinary, "encode_raw_headers")
+	assert.NotContains(t, ordinary, "with_request_body")
+}

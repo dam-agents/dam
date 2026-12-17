@@ -4,6 +4,7 @@ export const RESTRICTED_AGENT_INSIDE = "inside your organization";
 export const RESTRICTED_AGENT_POINTS = [
   "Runs internal models only",
   "Reaches sites outside your organization only with your approval",
+  "Holds only the connections your organization allows for restricted agents",
   "Asks you before it writes through a tool, such as sending mail",
   "Talks with people only in your own Slack DM, and posts anywhere else only with your approval",
   "Anything it starts, such as a sub-agent, an App or a schedule, is restricted too",
@@ -28,3 +29,6 @@ export const RESTRICTED_TELEGRAM =
 
 export const RESTRICTED_WHISPERS =
   "Off for restricted agents: a whisper would let someone else talk to it.";
+
+export const RESTRICTED_CONNECTIONS_NOTE =
+  "Restricted agent is offered only the connections your organization allows, and asks you before any tool sends or changes something.";

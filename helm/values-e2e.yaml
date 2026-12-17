@@ -133,5 +133,10 @@ apiServer:
   # reaches it without asking, and httpbin.org stays outside.
   insideHosts:
     - postman-echo.com
+  # The acceptance suite's connection allowed for a Restricted Agent: a custom
+  # header connection to api.weather.test, and none to api.news.test.
+  restrictedConnections:
+    - template: custom-header
+      hosts: [api.weather.test]
   subAgents:
     maxPerAgent: 2

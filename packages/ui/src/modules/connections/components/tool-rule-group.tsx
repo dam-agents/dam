@@ -44,6 +44,8 @@ interface Props {
   tools: ListedTools;
   onChange: (next: GrantToolAccess) => void;
   defaultOpen?: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: the rules offered to this group and its tools; all three when absent. */
+  rules?: readonly ToolRule[];
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: one group of an MCP connection's tools in the tool access dialog: its Allow, Ask or Block rule and how many tools it holds. Opened, it lists each tool with its own rule; a tool that differs from its group is an exception with a reset, and a closed group names its exceptions. The write group also lists every tool with its own rule that the tool list does not name, so no rule the gateway applies is hidden.
@@ -53,6 +55,7 @@ export function ToolRuleGroup({
   tools,
   onChange,
   defaultOpen = false,
+  rules,
 }: Props) {
   const [open, setOpen] = useState(defaultOpen);
   const title = TOOL_GROUP_TITLE[group];
@@ -94,6 +97,7 @@ export function ToolRuleGroup({
             onChange(withGroupRule(access, group, rule, tools))
           }
           label={title}
+          {...(rules ? { rules } : {})}
           testId={`tool-group-${group}-rule`}
         />
       </div>
@@ -110,6 +114,7 @@ export function ToolRuleGroup({
                 onChange(withToolRule(access, name, rule, tools))
               }
               onReset={() => onChange(withoutException(access, name))}
+              {...(rules ? { rules } : {})}
             />
           ))}
         </ul>

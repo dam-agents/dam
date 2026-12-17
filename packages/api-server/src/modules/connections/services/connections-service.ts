@@ -1,4 +1,9 @@
 import { earliestExpiry } from "../domain/github-user-token-scope.js";
+import {
+  restrictedConnectionVerdict,
+  restrictedTemplates,
+  type RestrictedConnectionEntry,
+} from "../domain/restricted-connections.js";
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { TRPCError } from "@trpc/server";
@@ -8,7 +13,6 @@ import {
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
   displayNameForTemplate,
   PROVIDER_TEMPLATE_IDS,
-  inHouseModels,
   providerTypeForTemplateId,
   type ConnectionStatus,
   SHARED_KB_TEMPLATE_ID,
@@ -87,6 +91,7 @@ import {
   mcpServerOf,
   normalizedAccess,
   readToolsOf,
+  writesAsk,
   startingAccessOf,
   toolModeOf,
   toolModesOf,
@@ -352,6 +357,10 @@ export function createConnectionsService(deps: {
   connectionLock: XactLock;
   isOwnedAgent: (agentId: string) => Promise<boolean>;
   isRestrictedAgent: (agentId: string) => Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Connections the install's operator allows for Restricted Agents, read once at start; none when absent. */
+  restrictedConnections?: readonly RestrictedConnectionEntry[];
+  /* UNIT_BOUNDARY_DESCRIPTION: the install's hosts inside the organization, where a Restricted Agent's custom MCP server must be; none when absent. */
+  insideHosts?: readonly string[];
   /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent's Editor List names anyone, read as stored now. A write that makes the Agent act as its owner asks it under the Agent's grant lock, which naming an editor holds too. */
   agentHasEditors: (agentId: string) => Promise<boolean>;
   resolveKbShare: (
@@ -1807,32 +1816,40 @@ export function createConnectionsService(deps: {
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent runs only In-house Models, so it is never given a model provider that serves none: Anthropic, OpenAI, Bedrock or Bob. This holds for every principal that grants, the owner included. Taking a grant back is never refused. */
-  async function refuseOutsideProviders(
+  /* UNIT_BOUNDARY_DESCRIPTION: refuses a grant that a Restricted Agent may not hold: a model provider that serves no In-house Model, a Connection the install's operator did not allow for Restricted Agents, or a custom MCP server outside the organization. The refusal names the Connection and why. */
+  async function refuseUnallowedConnections(
     agentId: string,
     added: readonly Connection[],
     restricted: boolean,
   ): Promise<void> {
     if (!restricted) return;
-    const outside = added.find(
-      (c) =>
-        PROVIDER_TEMPLATE_IDS.has(c.templateId) &&
-        !inHouseModels.servedBy(c.templateId),
-    );
-    if (outside === undefined) return;
-    securityLog("warn", "connection.restricted_grant_refused", {
-      category: "authz-list",
-      actor: deps.grantCheck.principal.id,
-      actorKind: deps.grantCheck.principal.kind,
-      agentId,
-      target: outside.id,
-      decision: "deny",
-      result: "failure",
-      reason: "provider-not-in-house",
-    });
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: `This agent is restricted, so it runs internal models only, and "${outside.name}" serves none. It was not added.`,
-    });
+    for (const connection of added) {
+      const verdict = restrictedConnectionVerdict(
+        connection,
+        deps.restrictedConnections ?? [],
+        deps.insideHosts ?? [],
+      );
+      if (verdict.allowed) continue;
+      securityLog("warn", "connection.restricted_grant_refused", {
+        category: "authz-list",
+        actor: deps.grantCheck.principal.id,
+        actorKind: deps.grantCheck.principal.kind,
+        agentId,
+        target: connection.id,
+        decision: "deny",
+        result: "failure",
+        reason: verdict.reason,
+      });
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          verdict.reason === "provider-not-in-house"
+            ? `This agent is restricted, so it runs internal models only, and "${connection.name}" serves none. It was not added.`
+            : verdict.reason === "mcp-outside"
+              ? `This agent is restricted, so it holds a custom MCP server only inside the organization, and "${connection.name}" is outside it. It was not added.`
+              : `This agent is restricted, so it holds only the connections this install allows for restricted agents, and "${connection.name}" is not one of them. It was not added.`,
+      });
+    }
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: the one check of every write that makes an Agent act as its owner on this install: refused while the Agent has Agent Editors, since each of them could then act as the owner too. The caller holds the Agent's grant lock, under which naming an editor is checked against the same grants, so the two writes never pass each other. */
@@ -2097,7 +2114,7 @@ export function createConnectionsService(deps: {
     const beforeGrants = await deps.repo.listAgentGrants(agentId);
     const before = new Set(beforeGrants.map((g) => g.connectionId));
     const desired = new Set(desiredFrom([...before]));
-    await refuseOutsideProviders(
+    await refuseUnallowedConnections(
       agentId,
       [...desired]
         .filter((id) => !before.has(id))
@@ -3532,6 +3549,24 @@ export function createConnectionsService(deps: {
       await removeConnection(conn);
     },
 
+    async restrictedOffer(agentId) {
+      if (!(await deps.isRestrictedAgent(agentId))) return null;
+      const entries = deps.restrictedConnections ?? [];
+      return {
+        templates: restrictedTemplates(entries),
+        refused: (await deps.repo.listByOwner(deps.ownerId)).flatMap((c) => {
+          const verdict = restrictedConnectionVerdict(
+            c,
+            entries,
+            deps.insideHosts ?? [],
+          );
+          return verdict.allowed
+            ? []
+            : [{ connectionId: c.id, reason: verdict.reason }];
+        }),
+      };
+    },
+
     async getAgentConnections(agentId: string): Promise<AgentConnections> {
       const [grants, library, granted] = await Promise.all([
         deps.repo.listAgentGrants(agentId),
@@ -4375,6 +4410,28 @@ export function createConnectionsService(deps: {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: `The tool access can name at most ${MAX_TOOL_ACCESS_OVERRIDES} tools whose rule differs from their group's.`,
+        });
+      }
+      if (
+        !isDeepStrictEqual(
+          access,
+          writesAsk(access, readToolsOf(conn, template)),
+        ) &&
+        (await deps.isRestrictedAgent(input.agentId))
+      ) {
+        securityLog("warn", "connection.restricted_write_allow_refused", {
+          category: "authz-list",
+          actor: deps.ownerId,
+          actorKind: "user",
+          agentId: input.agentId,
+          target: conn.id,
+          decision: "deny",
+          result: "failure",
+          reason: "restricted-write-allow",
+        });
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: `This agent is restricted, so every tool of "${conn.name}" that sends or changes something asks before it runs. Nobody can set such a tool to allow.`,
         });
       }
       const notGranted = () =>

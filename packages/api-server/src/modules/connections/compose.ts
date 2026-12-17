@@ -1,4 +1,9 @@
 import type { GrantCheck } from "./domain/grant-escalation.js";
+import {
+  restrictedConnectionOpens,
+  restrictedConnectionVerdict,
+  type RestrictedConnectionEntry,
+} from "./domain/restricted-connections.js";
 import type { Db } from "db";
 import {
   canonicalEgressHost,
@@ -402,10 +407,40 @@ export function createRestrictedModelConnections(
   };
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which hosts the Connections of a Restricted Agent open, from the Connections the Agent holds now and the operator's list. A Connection the Agent no longer holds opens nothing.
+export function createRestrictedConnectionHosts(
+  db: Db,
+  entries: readonly RestrictedConnectionEntry[],
+  insideHosts: readonly string[],
+): {
+  forAgent(
+    agentId: string,
+  ): Promise<(connectionId: string, host: string) => boolean>;
+} {
+  const repo = createConnectionsRepository(db);
+  return {
+    async forAgent(agentId) {
+      const verdicts = new Map(
+        (await repo.listConnectionsForAgent(agentId)).map((c) => [
+          c.id,
+          restrictedConnectionVerdict(c, entries, insideHosts),
+        ]),
+      );
+      return (connectionId, host) => {
+        const verdict = verdicts.get(connectionId);
+        return (
+          verdict !== undefined && restrictedConnectionOpens(verdict, host)
+        );
+      };
+    },
+  };
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which grant limits the tool calls of a request of an Agent to a host, and the rule of each tool. Any MCP Connection with a Secret can limit its own MCP host, so it reads the Agent's granted Connections with each grant's tool access once for each request, with no cache, and the owner's change holds from the next request. The one read answers every host the check looks up, and whether the Agent holds a limiting grant on any host, for a request whose real host the gateway did not say.
 export function createToolAccessConnections(
   db: Db,
   templates: Pick<ConnectionTemplateRegistry, "get">,
+  isRestricted: (agentId: string) => Promise<boolean>,
 ): {
   forAgent(agentId: string): Promise<{
     limiting(request: {
@@ -421,9 +456,11 @@ export function createToolAccessConnections(
   return {
     async forAgent(agentId) {
       const granted = await repo.listGrantedConnections(agentId);
+      const restricted = await isRestricted(agentId);
       return {
-        limiting: (request) => toolAccessFor(granted, templateOf, request),
-        held: () => heldToolAccess(granted, templateOf),
+        limiting: (request) =>
+          toolAccessFor(granted, templateOf, request, restricted),
+        held: () => heldToolAccess(granted, templateOf, restricted),
         granted: (connectionId) =>
           granted.some((grant) => grant.connection.id === connectionId),
       };
@@ -467,6 +504,9 @@ export function composeConnectionsForOwner(opts: {
   secretStore: SecretStore;
   runtimeMutator: RuntimeMutator;
   agentsRepo: AgentsRepository;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Connections the install's operator allows for Restricted Agents. */
+  restrictedConnections: readonly RestrictedConnectionEntry[];
+  insideHosts: readonly string[];
   connectionRulesSync: ConnectionRulesSync;
   oauthCallbackUrl: string;
   brandName: string;
@@ -547,6 +587,8 @@ export function composeConnectionsForOwner(opts: {
     isOwnedAgent: (agentId) => opts.agentsRepo.isOwnedBy(agentId, opts.ownerId),
     isRestrictedAgent: async (agentId) =>
       (await opts.agentsRepo.get(agentId))?.restricted === true,
+    restrictedConnections: opts.restrictedConnections,
+    insideHosts: opts.insideHosts,
     agentHasEditors: async (agentId) =>
       (await editors.list(agentId)).length > 0,
     resolveKbShare: createKbShareResolver(opts.db),

@@ -9,6 +9,7 @@ import { SlackAccountExplainer } from "@/components/channel-connection-explainer
 import { Button } from "@/components/ui/button";
 import { CARD_SURFACE } from "@/components/ui/card";
 
+import type { RestrictedOffer } from "../api/queries.js";
 import type { ConnectionHolders } from "../hooks/use-connection-holders.js";
 import type { CatalogProviderGroup } from "../lib/catalog-providers.js";
 import type {
@@ -27,6 +28,8 @@ export interface SandboxGrantControls {
   grantScope?: (connection: ConnectionView) => RowToolAccess | undefined;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent the catalog grants to, when the viewer may set the scope of its grants. A GitHub sign-in or installation is added to it through the dialog that asks what the Agent reaches; without it such an account is not offered. */
   scopeFor?: GrantAgent;
+  /* UNIT_BOUNDARY_DESCRIPTION: what a Restricted Agent is offered; the catalog shows nothing else. */
+  restrictedOffer?: RestrictedOffer | null;
   /* UNIT_BOUNDARY_DESCRIPTION: the same choice for an Agent that does not exist yet, such as one a starter kit is about to create: the account is added to the setup with the scope chosen, and the setup grants it with that scope. */
   chooseScope?: {
     agentName: string;
