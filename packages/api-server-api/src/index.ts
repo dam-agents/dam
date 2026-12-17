@@ -750,7 +750,6 @@ export type {
   ConnectionCategory,
   AgentConnections,
   RestrictedConnectionOffer,
-  RestrictedConnectionRefusal,
   AuthConfig as ConnectionAuthConfig,
   AuthKind as ConnectionAuthKind,
   SecretRequestDestination,

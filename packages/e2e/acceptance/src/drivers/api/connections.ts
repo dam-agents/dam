@@ -17,7 +17,7 @@ export function apiConnections(world: World): ConnectionsDriver {
   let refusal: string | undefined;
   const offers = new Map<
     string,
-    { templates: string[]; refused: { connectionId: string }[] } | null
+    { templates: string[]; allowed: string[] } | null
   >();
   return {
     async lookAt(person) {
@@ -67,9 +67,7 @@ export function apiConnections(world: World): ConnectionsDriver {
       ).toBe(true);
       const offer = offers.get(agentId);
       expect(offer, `${agentName} is offered every connection`).not.toBeNull();
-      expect(offer!.refused.map((r) => r.connectionId)).toContain(
-        world.connection(connectionName).id,
-      );
+      expect(offer!.allowed).not.toContain(world.connection(connectionName).id);
     },
     async tryToAllowWrites(person, connectionName, agentName) {
       world.outcome = await attempt(() =>

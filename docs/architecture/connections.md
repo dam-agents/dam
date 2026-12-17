@@ -1,6 +1,6 @@
 # Connections
 
-Last verified: 2026-12-10
+Last verified: 2026-12-17
 
 A **Connection** is everything an agent needs to talk to one external service: a credential, the hosts to reach, config files, MCP entries and skills.
 An owner makes it from a **Connection Template**, a catalog entry in code, and **grants** it to an Agent.
@@ -103,14 +103,14 @@ A read that fails keeps the old list and says why.
 
 ### Tool access
 
-**Tool access** is what one Agent may do with the tools of one MCP Connection, and it lives on the grant.
+**Tool access** is what one Agent may do with the tools of one MCP Connection, and lives on the grant.
 Each tool has a **tool rule**: allow sends the call, ask holds it for the owner, and block refuses it.
+A [Restricted Agent's](restricted-agent-connections.md#every-write-through-a-tool-asks) writes always ask.
 A grant holds one rule for the read tools, one for every other tool, and any tool with its own rule.
 A tool the server adds later follows the rule for every other tool.
 
 A grant that sets no access follows the Connection's **tool mode**: read only, needs approval, or allow all.
-A new grant starts at the stricter of a safe start and that mode.
-The safe start allows the read tools and asks for the rest.
+A new grant starts at the stricter of that mode and a safe start: reads allowed, the rest asking.
 Setting the mode clears each grant's own access, so all Agents follow it.
 
 The gateway enforces tool access on the Connection's MCP host ([security-and-credentials](security-and-credentials.md)).
@@ -118,7 +118,7 @@ A blocked tool gets an error the agent can read.
 A tool that asks creates a **tool-call approval**, beside network approvals and in Slack ([slack-owner-requests](slack-owner-requests.md)).
 The owner approves or denies once; nothing is remembered.
 No answer within the hold window refuses the call.
-A custom MCP server with no auth has no Secret: every tool passes.
+A custom MCP server with no auth has no Secret: every tool passes, except on a Restricted Agent.
 
 ### Channel limit
 

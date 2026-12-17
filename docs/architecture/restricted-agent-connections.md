@@ -48,9 +48,10 @@ So a request there can wait for the owner with all it carries.
 
 ### Every write through a tool asks
 
-The egress check holds a Restricted Agent's MCP tool calls to its tool access ([tool-approval](tool-approval.md)).
+The egress check holds a Restricted Agent's MCP tool calls to its tool access ([connections](connections.md#tool-access)).
 A tool that is not a read tool asks where its rule would allow it, whatever the grant stores or the Connection's tool mode says.
 Nobody sets such a tool to allow: the call that stores a grant's tool access refuses it, and the tool access dialog offers only ask and block for it.
+A grant's tool access is answered as enforced, so its rows and summaries show that a write asks, also when the stored access or the tool mode says allow.
 A read tool keeps its rule, and so does a block.
 
 The read tools come from the Template's own list, else from the tool list the api-server read from the server.
@@ -61,12 +62,15 @@ Its tool calls are checked anyway, since a Restricted Agent's gateway reads ever
 
 The web UI offers a Restricted Agent only what it may hold.
 Its connection catalog shows the Templates it may hold a Connection of, and only the owner's Connections it may hold.
+A Connection made or changed after the catalog read what is offered stays hidden until it reads again.
 A Connection of an offered Template can still be refused when it is granted, for its host.
 Its connections settings say that it is offered only the Connections the organization allows, and that every write through a tool asks.
 
 ## Guarantees
 
 - A Restricted Agent is granted no Connection that this page does not allow, by any principal.
+  A held Connection that is edited afterwards is not checked again as a grant.
+  The gate reads the verdict on each request, so it opens no host this page does not name.
 - A Connection opens on a Restricted Agent only the hosts this page names for it.
 - A write through an MCP tool of a Restricted Agent leaves only after its owner allowed that one call.
 
@@ -81,6 +85,5 @@ Its connections settings say that it is offered only the Connections the organiz
 
 - [restricted-agents](restricted-agents.md): the mark, and what else it constrains.
 - [restricted-agent-network](restricted-agent-network.md): the hosts inside the organization, and the outside requests that wait.
-- [connections](connections.md): Connections and their Templates.
-- [tool-approval](tool-approval.md): the tool access of a grant.
+- [connections](connections.md): Connections, their Templates, and the tool access of a grant.
 - [credential-gateway](credential-gateway.md): the egress gate and the gateway.

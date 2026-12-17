@@ -3554,16 +3554,12 @@ export function createConnectionsService(deps: {
       const entries = deps.restrictedConnections ?? [];
       return {
         templates: restrictedTemplates(entries),
-        refused: (await deps.repo.listByOwner(deps.ownerId)).flatMap((c) => {
-          const verdict = restrictedConnectionVerdict(
-            c,
-            entries,
-            deps.insideHosts ?? [],
-          );
-          return verdict.allowed
-            ? []
-            : [{ connectionId: c.id, reason: verdict.reason }];
-        }),
+        allowed: (await deps.repo.listByOwner(deps.ownerId)).flatMap((c) =>
+          restrictedConnectionVerdict(c, entries, deps.insideHosts ?? [])
+            .allowed
+            ? [c.id]
+            : [],
+        ),
       };
     },
 
@@ -3575,6 +3571,15 @@ export function createConnectionsService(deps: {
       ]);
       const views = new Map(library.map((view) => [view.id, view]));
       const connections = new Map(granted.map((conn) => [conn.id, conn]));
+      /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's grants answer with the tool access the egress gate enforces, where every write asks, so every place that shows a grant's tool access says what really happens. */
+      const restricted = await deps.isRestrictedAgent(agentId);
+      const enforced = (conn: Connection, access: GrantToolAccess) =>
+        restricted
+          ? writesAsk(
+              access,
+              readToolsOf(conn, deps.templates.get(conn.templateId)),
+            )
+          : access;
       return {
         agentId,
         connections: grants.map((g) => {
@@ -3582,13 +3587,16 @@ export function createConnectionsService(deps: {
           const conn = connections.get(g.connectionId);
           const toolAccess =
             conn && mcpServerOf(conn)
-              ? grantAccessOf(
-                  {
-                    connection: conn,
-                    toolAccess: g.toolAccess,
-                    channels: g.channels,
-                  },
-                  deps.templates.get(conn.templateId),
+              ? enforced(
+                  conn,
+                  grantAccessOf(
+                    {
+                      connection: conn,
+                      toolAccess: g.toolAccess,
+                      channels: g.channels,
+                    },
+                    deps.templates.get(conn.templateId),
+                  ),
                 )
               : null;
           return {

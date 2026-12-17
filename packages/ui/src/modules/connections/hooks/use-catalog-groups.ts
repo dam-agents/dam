@@ -20,7 +20,7 @@ import {
 
 const NO_TEMPLATES: ConnectionTemplateView[] = [];
 
-/* UNIT_BOUNDARY_DESCRIPTION: the catalog's groups. For a Restricted Agent's catalog, `offer` keeps only the Templates it may hold a Connection of and drops the Connections it may not hold, so it is shown nothing it could not take. */
+/* UNIT_BOUNDARY_DESCRIPTION: the catalog's groups. For a Restricted Agent's catalog, `offer` keeps only the Templates it may hold a Connection of and only the Connections the offer lists as allowed, so it is shown nothing it could not take: a Connection the offer does not know yet stays hidden. */
 export function useCatalogGroups(
   connections: readonly ConnectionView[],
   offer?: RestrictedOffer | null,
@@ -48,7 +48,7 @@ export function useCatalogGroups(
             !PROVIDER_TEMPLATE_IDS.has(c.templateId) &&
             c.templateId !== SHARED_KB_TEMPLATE_ID &&
             (!offer ||
-              (offer.templates.has(c.templateId) && !offer.refused.has(c.id))),
+              (offer.templates.has(c.templateId) && offer.allowed.has(c.id))),
         ),
       }),
     [allTemplates, connections, showInternal, offer],
