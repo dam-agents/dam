@@ -13,6 +13,7 @@ export const sessionTypeSchema = z.enum([
   "cli_run",
   "invocation",
   "artifact",
+  "page_conversation",
 ]);
 
 export const sessionPurposeSchema = z.enum(["cost-review"]);

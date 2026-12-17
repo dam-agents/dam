@@ -55,6 +55,7 @@ const SESSION_TYPE: Record<Session["type"], SessionType> = {
   cli_run: SessionType.CliRun,
   invocation: SessionType.Invocation,
   artifact: SessionType.Artifact,
+  page_conversation: SessionType.PageConversation,
 };
 
 const SESSION_MODE: Record<Session["mode"], SessionMode> = {

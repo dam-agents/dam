@@ -1582,6 +1582,7 @@ function defaultKindOfType(
       "channel_slack",
       "channel_telegram",
       "artifact",
+      "page_conversation",
       () => "channel" as const,
     )
     .with("schedule_cron", "schedule_once", () => "scheduled" as const)

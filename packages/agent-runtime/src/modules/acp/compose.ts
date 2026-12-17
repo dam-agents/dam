@@ -14,6 +14,7 @@ import {
 } from "agent-runtime-api";
 import { createChildAgentProcess } from "./infrastructure/create-child-agent-process.js";
 import { nonClaudeModelEnv } from "./domain/non-claude-env.js";
+import { unattendedType } from "./domain/unattended-type.js";
 import {
   createWorkerHistoryProvider,
   type HistoryProvider,
@@ -175,14 +176,6 @@ const canonicalSetting = (value: string): string => {
   const parsed = parseQualifiedModel(value, { claudePrefix: true });
   return parsed ? `${parsed.alias}/${parsed.upstreamId}` : value;
 };
-
-const UNATTENDED_TYPES = new Set([
-  "channel_slack",
-  "channel_telegram",
-  "artifact",
-  "schedule_cron",
-  "schedule_once",
-]);
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the manifest's own value for each setting a
@@ -463,7 +456,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
       const settingInput = (sessionId: string) => {
         const model = runtime.sessionChoice(sessionId).model;
         const meta = sessionMetadata.get(sessionId)?.meta;
-        const unattended = UNATTENDED_TYPES.has(meta?.type ?? "");
+        const unattended = unattendedType(meta?.type);
         return {
           sessionId,
           harness,
@@ -493,9 +486,7 @@ export function composeAcp(opts: ComposeAcpOptions): {
         channelFor: scoped.channelFor,
         unattended: (sessionId) => {
           const meta = sessionMetadata.get(sessionId)?.meta;
-          return (
-            UNATTENDED_TYPES.has(meta?.type ?? "") || Boolean(meta?.scheduleId)
-          );
+          return unattendedType(meta?.type) || Boolean(meta?.scheduleId);
         },
         servedSteers,
         ...(opts.beforeSpawn && { beforeSpawn: opts.beforeSpawn }),
