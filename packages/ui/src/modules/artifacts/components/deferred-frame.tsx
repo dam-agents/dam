@@ -3,6 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
 import { useArtifactBlocked } from "../hooks/use-artifact-blocked.js";
+import {
+  type ArtifactConversations,
+  useArtifactConversations,
+} from "../hooks/use-artifact-conversations.js";
 import { useArtifactData } from "../hooks/use-artifact-data.js";
 import { useArtifactPrint } from "../hooks/use-artifact-print.js";
 import {
@@ -11,6 +15,7 @@ import {
 } from "../hooks/use-artifact-prompt.js";
 import { useArtifactRequest } from "../hooks/use-artifact-request.js";
 import { useArtifactStorage } from "../hooks/use-artifact-storage.js";
+import type { WaitingApproval } from "../lib/page-conversation-host.js";
 
 const MODAL_ANIMATION_MS = 220;
 
@@ -23,7 +28,9 @@ export function DeferredFrame({
   onNewSessionPrompt,
   agentApiArtifactId,
   pageDataArtifactId,
+  conversations,
   onBlocked,
+  onApprovalWaiting,
 }: {
   html: string;
   title: string;
@@ -33,13 +40,16 @@ export function DeferredFrame({
   onNewSessionPrompt?: ArtifactSessionPrompt;
   agentApiArtifactId?: string;
   pageDataArtifactId?: string;
+  conversations?: ArtifactConversations;
   onBlocked?: () => void;
+  onApprovalWaiting?: (waiting: readonly WaitingApproval[]) => void;
 }) {
   const [mounted, setMounted] = useState(deferMs === 0);
   const [loaded, setLoaded] = useState(false);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   useArtifactPrompt(frameRef, onSendPrompt, onNewSessionPrompt);
   useArtifactRequest(frameRef, agentApiArtifactId);
+  useArtifactConversations(frameRef, conversations, html, onApprovalWaiting);
   useArtifactData(frameRef, pageDataArtifactId);
   const frameName = useArtifactStorage(frameRef, pageDataArtifactId);
   useArtifactPrint(frameRef);

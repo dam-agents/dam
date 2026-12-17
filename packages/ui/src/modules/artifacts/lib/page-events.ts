@@ -1,4 +1,15 @@
-import { type QueuedPrompt, separateRendererBlocks } from "api-server-api";
+import {
+  type PageConversationEvent,
+  type PageConversationHistory,
+  type PageConversationState,
+  type PageConversationView,
+  type PageMessage,
+  type PageQueueItem,
+  type PageStep,
+  pageStepKindSchema,
+  type QueuedPrompt,
+  separateRendererBlocks,
+} from "api-server-api";
 import { match } from "ts-pattern";
 
 import type { Message, MessagePart } from "../../../types.js";
@@ -11,64 +22,7 @@ import {
 } from "../../acp/session-projection.js";
 import type { FollowerSnapshot } from "../../sessions/lib/session-follower.js";
 
-export interface PageMessage {
-  id: string;
-  role: "user" | "agent";
-  text: string;
-  streaming: boolean;
-  at: string | null;
-}
-
-const PAGE_STEP_KINDS = [
-  "read",
-  "edit",
-  "delete",
-  "move",
-  "search",
-  "execute",
-  "think",
-  "fetch",
-  "switch_mode",
-  "other",
-] as const;
-
-export type PageStepKind = (typeof PAGE_STEP_KINDS)[number];
-
-export type PageStepStatus =
-  "pending" | "running" | "done" | "failed" | "cancelled";
-
-export interface PageStep {
-  id: string;
-  messageId: string;
-  title: string;
-  kind: PageStepKind;
-  status: PageStepStatus;
-}
-
-export interface PageQueueItem {
-  promptId: string;
-  text: string;
-}
-
-export type PageState =
-  "idle" | "working" | "waiting-approval" | "failed" | "stopped";
-
-export interface PageHistory {
-  messages: PageMessage[];
-  steps: PageStep[];
-  older: string | null;
-}
-
-export interface PageView extends PageHistory {
-  queue: PageQueueItem[];
-  state: PageState;
-}
-
-export type PageEvent =
-  | { kind: "message"; message: PageMessage }
-  | { kind: "step"; step: PageStep }
-  | { kind: "queue"; queue: PageQueueItem[] }
-  | { kind: "state"; state: PageState };
+export type PageView = PageConversationView;
 
 type FollowedFacts = Pick<
   FollowerSnapshot,
@@ -80,7 +34,7 @@ type FollowedFacts = Pick<
   | "status"
 >;
 
-const STEP_STATUSES: ReadonlyMap<string, PageStepStatus> = new Map([
+const STEP_STATUSES: ReadonlyMap<string, PageStep["status"]> = new Map([
   ["pending", "pending"],
   ["in_progress", "running"],
   ["running", "running"],
@@ -127,7 +81,7 @@ function stepOf(part: MessagePart, messageId: string): PageStep[] {
       id,
       messageId,
       title: typeof title === "string" ? title : "",
-      kind: PAGE_STEP_KINDS.find((k) => k === toolKind) ?? "other",
+      kind: pageStepKindSchema.options.find((k) => k === toolKind) ?? "other",
       status:
         (typeof status === "string" ? STEP_STATUSES.get(status) : undefined) ??
         "pending",
@@ -155,7 +109,9 @@ function olderOf(messages: readonly Message[]): string | null {
  * Each field is read once and checked before it is copied, so what is
  * checked is what the page gets.
  */
-export function pageHistory(messages: readonly Message[]): PageHistory {
+export function pageHistory(
+  messages: readonly Message[],
+): PageConversationHistory {
   const shown: PageMessage[] = [];
   const steps: PageStep[] = [];
   for (const m of messages) {
@@ -208,7 +164,7 @@ function queueOf(
   });
 }
 
-function stateOf(facts: FollowedFacts): PageState {
+function stateOf(facts: FollowedFacts): PageConversationState {
   if (facts.status === "failed") return "failed";
   if (facts.waitingApproval) return "waiting-approval";
   if (facts.turnRunning || hasWorkingReply(facts.messages)) return "working";
@@ -281,7 +237,7 @@ function sameQueue(
 export function diffPageEvents(
   previous: PageView,
   next: PageView,
-): PageEvent[] {
+): PageConversationEvent[] {
   const told = new Map(previous.messages.map((m) => [m.id, m]));
   const firstTold = next.messages.findIndex((m) => told.has(m.id));
   const older = new Set(
@@ -291,7 +247,7 @@ export function diffPageEvents(
       .map((m) => m.id),
   );
   const toldSteps = new Map(previous.steps.map((s) => [s.id, s]));
-  const events: PageEvent[] = [];
+  const events: PageConversationEvent[] = [];
   for (const message of next.messages) {
     if (older.has(message.id)) continue;
     const before = told.get(message.id);

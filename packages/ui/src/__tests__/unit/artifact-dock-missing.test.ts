@@ -64,6 +64,9 @@ vi.mock("../../modules/artifacts/hooks/use-confirm-delete-artifact.js", () => ({
 vi.mock("../../modules/artifacts/hooks/use-start-artifact-session.js", () => ({
   useStartArtifactSession: () => ({ available: false, start: vi.fn() }),
 }));
+vi.mock("../../modules/agents/api/queries.js", () => ({
+  useIsAgentOperable: () => true,
+}));
 
 const { DockedArtifactPanel } =
   await import("../../modules/artifacts/components/docked-artifact-panel.js");
