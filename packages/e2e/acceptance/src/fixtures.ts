@@ -194,6 +194,8 @@ interface Setup {
       data?: { name: string; content: string }[];
     },
   ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a newer version of an artifact of the example, published by its owner through the API, so the version the artifact was made with becomes a past version. */
+  artifactVersion(title: string): Promise<void>;
   grant(persona: Persona, connection: string, agent: string): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: a new agent of its own, never a warm one, so nothing an earlier example did with it counts, such as its spend that day. A running one is waited for, as a running sub-agent is. */
   agent(
@@ -1010,6 +1012,15 @@ export const test = base.extend<
         world.artifacts.set(title, { owner: persona, title: unique, id });
         world.made.push({ kind: "artifact", owner: persona, id });
         world.note({ step: "artifact made", persona, title: unique, id });
+      },
+      artifactVersion: async (title) => {
+        const artifact = world.artifact(title);
+        const owner = await cast.person(artifact.owner);
+        const { version } = await owner.api.artifactLibrary.update.mutate({
+          id: artifact.id,
+          content: `<h1>${artifact.title}</h1><p>A newer version.</p>`,
+        });
+        world.note({ step: "artifact version", id: artifact.id, version });
       },
       runningAgent: async (
         persona,

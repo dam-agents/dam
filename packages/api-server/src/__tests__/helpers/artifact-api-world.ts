@@ -3,13 +3,20 @@ import type {
   ArtifactApiRequestInput,
   ArtifactApiRequestResult,
 } from "agent-runtime-api";
+import { pageConversationNameSchema } from "api-server-api";
 import type {
   ArtifactCallAgentApiResult,
   ArtifactKind,
+  ArtifactListConversationsResult,
+  ArtifactOpenConversationResult,
   ArtifactSendPromptResult,
   ArtifactVisibility,
+  SessionPair,
 } from "api-server-api";
 
+import type { PageAgentState } from "../../modules/artifact-library/domain/page-data.js";
+import type { ArtifactPromptPair } from "../../modules/artifact-library/infrastructure/artifact-prompt-profile.js";
+import type { PageConversationAgent } from "../../modules/artifact-library/infrastructure/page-conversation-agent.js";
 import type { AgentApiClient } from "../../modules/artifact-library/infrastructure/agent-api-client.js";
 import type {
   ArtifactLibraryRepository,
@@ -26,12 +33,26 @@ import { scanPageScripts } from "../../modules/artifact-library/infrastructure/p
 
 type AppAnswer = { status: number; contentType: string | null; body: string };
 
+/** UNIT_BOUNDARY_DESCRIPTION: a Session as an Agent's runtime lists it: `startedBy` is the sub of the person whose prompt started it, and `updatedAt` is null until the Session has had a prompt. */
+export interface ListedAgentSession {
+  sessionId: string;
+  type: string;
+  key: string;
+  createdAt: string;
+  updatedAt: string | null;
+  startedBy: string | null;
+}
+
 interface FakeAgent {
   awake: boolean;
   reachable: boolean;
   oldRuntime: boolean;
   app: ((request: ArtifactApiRelayInput) => AppAnswer) | null;
   received: string[];
+  sessions: ListedAgentSession[];
+  listing: "answers" | "fails";
+  spendHold: "limit" | null;
+  state: PageAgentState;
 }
 
 export interface AgentHandle {
@@ -39,6 +60,10 @@ export interface AgentHandle {
   failToWake(): AgentHandle;
   runOldRuntime(): AgentHandle;
   serve(app: (request: ArtifactApiRelayInput) => AppAnswer): AgentHandle;
+  holdSessions(...sessions: ListedAgentSession[]): AgentHandle;
+  failToListSessions(): AgentHandle;
+  reachSpendLimit(): AgentHandle;
+  be(state: PageAgentState): AgentHandle;
   isAwake(): boolean;
   received(): string[];
 }
@@ -85,6 +110,14 @@ export function createArtifactApiWorld() {
     ok: true,
     sessionId: "session-1",
   };
+  const picks = new Map<string, Awaited<ReturnType<ArtifactPromptPair>>>();
+  let channelPair: SessionPair | null | undefined = {
+    harness: "claude-code",
+    provider: "provider-1",
+    model: "channel-model",
+  };
+  const settled: Record<string, string> = {};
+  let automatic: { provider: string; model: string } | null = null;
 
   function fakeAgent(agentId: string): FakeAgent {
     let agent = agents.get(agentId);
@@ -95,6 +128,10 @@ export function createArtifactApiWorld() {
         oldRuntime: false,
         app: null,
         received: [],
+        sessions: [],
+        listing: "answers",
+        spendHold: null,
+        state: "live",
       };
       agents.set(agentId, agent);
     }
@@ -130,6 +167,10 @@ export function createArtifactApiWorld() {
       ),
       runOldRuntime: () => ((state.oldRuntime = true), handle),
       serve: (app) => ((state.app = app), handle),
+      holdSessions: (...sessions) => (state.sessions.push(...sessions), handle),
+      failToListSessions: () => ((state.listing = "fails"), handle),
+      reachSpendLimit: () => ((state.spendHold = "limit"), handle),
+      be: (agentState) => ((state.state = agentState), handle),
       isAwake: () => state.awake,
       received: () => [...state.received],
     };
@@ -164,6 +205,38 @@ export function createArtifactApiWorld() {
     return id;
   }
 
+  function publishVersion(artifactId: string): number {
+    const row = rows.find((r) => r.id === artifactId);
+    if (!row) throw new Error(`no artifact ${artifactId}`);
+    row.version += 1;
+    return row.version;
+  }
+
+  const conversations: PageConversationAgent = {
+    spendHeld: (agentId) =>
+      Promise.resolve(fakeAgent(agentId).spendHold !== null),
+    pagePick: (_agentId, artifactId) =>
+      Promise.resolve(picks.get(artifactId) ?? { pair: null }),
+    channelPair: () => Promise.resolve(channelPair),
+    settled: (_agentId, pair) => {
+      const named =
+        pair.model === null && automatic ? { ...pair, ...automatic } : pair;
+      return Promise.resolve(
+        Object.keys(settled).length > 0
+          ? { ...named, settings: { ...named.settings, ...settled } }
+          : named,
+      );
+    },
+    sessions: (agentId) => {
+      const agent = fakeAgent(agentId);
+      return Promise.resolve(
+        agent.listing === "fails"
+          ? null
+          : agent.sessions.map((s) => ({ ...s })),
+      );
+    },
+  };
+
   interface Caller {
     as?: string;
     keyBoundTo?: readonly string[];
@@ -190,6 +263,8 @@ export function createArtifactApiWorld() {
         },
       },
       sealed: () => Promise.resolve(false),
+      conversations,
+      agentState: (agentId) => Promise.resolve(fakeAgent(agentId).state),
     });
   }
 
@@ -220,11 +295,53 @@ export function createArtifactApiWorld() {
     );
   }
 
+  function openConversation(
+    artifactId: string,
+    conversation: string,
+    caller: Caller = {},
+    version?: number,
+  ): Promise<ArtifactOpenConversationResult> {
+    return library(caller).openConversation(
+      {
+        artifactId,
+        conversation: pageConversationNameSchema.parse(conversation),
+        ...(version === undefined ? {} : { version }),
+      },
+      { agentIds: caller.keyBoundTo ?? "*" },
+    );
+  }
+
+  function listConversations(
+    artifactId: string,
+    caller: Caller = {},
+    version?: number,
+  ): Promise<ArtifactListConversationsResult> {
+    return library(caller).listConversations(
+      { artifactId, ...(version === undefined ? {} : { version }) },
+      { agentIds: caller.keyBoundTo ?? "*" },
+    );
+  }
+
   return {
     agent,
     publish,
+    publishVersion,
     call,
     prompt,
+    openConversation,
+    listConversations,
+    pickModel: (
+      artifactId: string,
+      choice: Awaited<ReturnType<ArtifactPromptPair>>,
+    ) => picks.set(artifactId, choice),
+    setChannelPair: (pair: SessionPair | null | undefined) => {
+      channelPair = pair;
+    },
+    settleSettings: (settings: Record<string, string>) =>
+      Object.assign(settled, settings),
+    listModels: (model: { provider: string; model: string }) => {
+      automatic = model;
+    },
     prompts: () => [...prompts],
     refusePromptsWith: (
       reason: Extract<ViewerPromptOutcome, { ok: false }>["reason"],

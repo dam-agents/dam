@@ -17,6 +17,7 @@ import {
   artifactScopeOf,
   createArtifactLibraryService,
 } from "../../modules/artifact-library/services/artifact-library-service.js";
+import type { PageConversationAgent } from "../../modules/artifact-library/infrastructure/page-conversation-agent.js";
 import {
   renderSealedShell,
   renderTextKindInner,
@@ -365,6 +366,7 @@ function idleAgentApiDeps(): {
   ensureReady: (agentId: string) => Promise<void>;
   agentApi: AgentApiClient;
   prompts: ViewerPromptDelivery;
+  conversations: PageConversationAgent;
 } {
   return {
     ensureReady: () => Promise.resolve(),
@@ -373,6 +375,13 @@ function idleAgentApiDeps(): {
     },
     prompts: {
       deliver: () => Promise.reject(new Error("prompt not expected")),
+    },
+    conversations: {
+      spendHeld: () => Promise.reject(new Error("conversation not expected")),
+      pagePick: () => Promise.reject(new Error("conversation not expected")),
+      channelPair: () => Promise.reject(new Error("conversation not expected")),
+      settled: () => Promise.reject(new Error("conversation not expected")),
+      sessions: () => Promise.reject(new Error("conversation not expected")),
     },
   };
 }

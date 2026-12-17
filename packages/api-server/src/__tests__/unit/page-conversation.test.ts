@@ -6,7 +6,11 @@
  * the parts read back from a key must be the ones it was made of. Its title
  * tells it apart from the page's prompt Sessions. The server opens a
  * conversation only for the owner of a live, interactive page that an Agent
- * published, on its latest version, and reads no feature flag for it.
+ * published, on its latest version, and reads no feature flag for it. Among
+ * the Agent's Sessions, a conversation is the oldest Session of the Page
+ * Conversation type with exactly its key that the owner started with a
+ * prompt, and a page's list holds one such Session per name, newest first. A
+ * conversation with no Session yet starts on a pair whose model is named.
  */
 import { describe, expect, it } from "vitest";
 
@@ -18,8 +22,12 @@ import {
 } from "api-server-api";
 
 import {
+  findPageConversation,
   pageConversationAccess,
+  pageConversationsOf,
+  pageConversationStart,
   pageConversationTitle,
+  type ListedSession,
 } from "../../modules/artifact-library/domain/page-conversation.js";
 import {
   ownerSessionTitle,
@@ -163,5 +171,191 @@ describe("when a page's conversation may open", () => {
         pageAgent: "deleted",
       }),
     ).toEqual({ allowed: false, reason: "invalid-request" });
+  });
+});
+
+describe("finding a page's conversation among the agent's sessions", () => {
+  const key = pageConversationKey("a1", name("main"), "ada-sub");
+  const session = (change: Partial<ListedSession>): ListedSession => ({
+    sessionId: "s-1",
+    type: "page_conversation",
+    key,
+    createdAt: "2026-12-01T10:00:00.000Z",
+    updatedAt: "2026-12-01T10:00:05.000Z",
+    startedBy: "ada-sub",
+    ...change,
+  });
+  const find = (sessions: ListedSession[]) =>
+    findPageConversation(sessions, key, "ada-sub");
+
+  // TEST_SCENARIO: the conversation is the Session of the Page Conversation type whose key is exactly the conversation's key, started by the owner.
+  it("finds the session of its key", () => {
+    expect(find([session({})])?.sessionId).toBe("s-1");
+  });
+
+  // TEST_SCENARIO: a Session that never had a prompt has no transcript in some harnesses and cannot be loaded later, so it is never the conversation.
+  it("skips a session that never had a prompt", () => {
+    expect(find([session({ updatedAt: null })])).toBeNull();
+    expect(find([session({ updatedAt: null, startedBy: null })])).toBeNull();
+  });
+
+  // TEST_SCENARIO: an editor of a Shared Agent, or an Agent with a key, started a Session of the right type through the chat relay that spells Ada's key. The key is only what a client asked for, so a Session that someone else started is never her page's conversation, even when it is the older one.
+  it("never finds a session that someone else started with the key", () => {
+    expect(find([session({ startedBy: "ben-sub" })])).toBeNull();
+    expect(find([session({ startedBy: null })])).toBeNull();
+    expect(
+      find([
+        session({ sessionId: "s-ben", startedBy: "ben-sub" }),
+        session({ sessionId: "s-ada", createdAt: "2026-12-01T11:00:00.000Z" }),
+      ])?.sessionId,
+    ).toBe("s-ada");
+  });
+
+  // TEST_SCENARIO: two tabs sent a first message at the same moment and made two Sessions; every open answers the older one, also when it is listed second, and the Session id settles a tie.
+  it("answers the oldest of two sessions of one conversation", () => {
+    const newer = session({
+      sessionId: "s-newer",
+      createdAt: "2026-12-01T10:00:01.000Z",
+    });
+    const older = session({ sessionId: "s-older" });
+    expect(find([newer, older])?.sessionId).toBe("s-older");
+    expect(
+      find([session({ sessionId: "s-b" }), session({ sessionId: "s-a" })])
+        ?.sessionId,
+    ).toBe("s-a");
+  });
+
+  // TEST_SCENARIO: a key of another page, name or person never finds this conversation's Session, nor does a page's blind prompt Session, of type `artifact`, with the same name or even the same key.
+  it("never finds a session of another page, name, person or kind", () => {
+    const others = [
+      session({ key: pageConversationKey("a2", name("main"), "ada-sub") }),
+      session({ key: pageConversationKey("a1", name("help"), "ada-sub") }),
+      session({ key: pageConversationKey("a1", name("main"), "ben-sub") }),
+      session({
+        type: "artifact",
+        key: viewerSessionKey("a1", "ada-sub", "main"),
+      }),
+      session({ type: "artifact" }),
+      session({ type: null }),
+    ];
+    expect(find(others)).toBeNull();
+  });
+});
+
+describe("listing a page's conversations", () => {
+  const entry = (
+    sessionId: string,
+    conversation: string,
+    updatedAt: string | null,
+    change: Partial<ListedSession> = {},
+  ): ListedSession => ({
+    sessionId,
+    type: "page_conversation",
+    key: pageConversationKey("a1", name(conversation), "ada-sub"),
+    createdAt: "2026-12-01T10:00:00.000Z",
+    updatedAt,
+    startedBy: updatedAt === null ? null : "ada-sub",
+    ...change,
+  });
+
+  // TEST_SCENARIO: the page lists only its own conversations of its owner that hold a message, newest first, with the Session an open of each name finds; a Session someone else started with one of its keys is not one of them.
+  it("lists this page's conversations of this owner, newest first", () => {
+    const listed = pageConversationsOf(
+      [
+        entry("s-old", "old", "2026-12-01T10:00:00.000Z"),
+        entry("s-main", "main", "2026-12-03T10:00:00.000Z"),
+        entry("s-main-later", "main", "2026-12-04T10:00:00.000Z", {
+          createdAt: "2026-12-02T10:00:00.000Z",
+        }),
+        entry("s-help", "help", "2026-12-02T10:00:00.000Z"),
+        entry("s-empty", "empty", null),
+        entry("s-planted", "planted", "2026-12-05T10:00:00.000Z", {
+          startedBy: "ben-sub",
+        }),
+        entry("s-other-page", "main", "2026-12-05T10:00:00.000Z", {
+          key: pageConversationKey("a2", name("main"), "ada-sub"),
+        }),
+        entry("s-other-owner", "mine", "2026-12-05T10:00:00.000Z", {
+          key: pageConversationKey("a1", name("mine"), "ben-sub"),
+          startedBy: "ben-sub",
+        }),
+        entry("s-blind", "main", "2026-12-05T10:00:00.000Z", {
+          type: "artifact",
+          key: viewerSessionKey("a1", "ada-sub", "main"),
+        }),
+      ],
+      "a1",
+      "ada-sub",
+    );
+    expect(listed).toEqual([
+      {
+        name: "main",
+        sessionId: "s-main",
+        updatedAt: "2026-12-03T10:00:00.000Z",
+      },
+      {
+        name: "help",
+        sessionId: "s-help",
+        updatedAt: "2026-12-02T10:00:00.000Z",
+      },
+      {
+        name: "old",
+        sessionId: "s-old",
+        updatedAt: "2026-12-01T10:00:00.000Z",
+      },
+    ]);
+  });
+});
+
+describe("starting a page's conversation", () => {
+  const key = pageConversationKey("a1", name("main"), "ada-sub");
+  const start = (
+    pair: Parameters<typeof pageConversationStart>[0]["pair"],
+    followsChannel: boolean,
+  ) =>
+    pageConversationStart({
+      key,
+      title: "Board · chat · main",
+      pair,
+      followsChannel,
+    });
+
+  // TEST_SCENARIO: the start names the key, the title and the whole pair with its model, and marks a channel pair as followed, so the browser's session/new needs nothing filled in.
+  it("names the pair and its model, and whether it follows the channel", () => {
+    const pair = {
+      harness: "claude-code",
+      provider: "p-1",
+      model: "anthropic/claude-haiku-5",
+      settings: { "subagent-model": "small" },
+    };
+    expect(start(pair, true)).toEqual({
+      platform: {
+        type: "page_conversation",
+        threadTs: key,
+        customTitle: "Board · chat · main",
+        follows: "channel",
+        ...pair,
+      },
+    });
+    expect(start(pair, false)?.platform).not.toHaveProperty("follows");
+  });
+
+  // TEST_SCENARIO: a pair with no model, or no pair at all because no provider can run the harness, cannot start a conversation: the chat relay would fill in the chat default.
+  it("starts nothing when no model can be named", () => {
+    expect(
+      start({ harness: "claude-code", provider: "p-1", model: null }, true),
+    ).toBeNull();
+    expect(start(null, true)).toBeNull();
+  });
+
+  // TEST_SCENARIO: a runtime that routes no Session Pairs gets no pair, and the relay fills none in for it either.
+  it("names no pair for a runtime that routes none", () => {
+    expect(start(undefined, true)).toEqual({
+      platform: {
+        type: "page_conversation",
+        threadTs: key,
+        customTitle: "Board · chat · main",
+      },
+    });
   });
 });

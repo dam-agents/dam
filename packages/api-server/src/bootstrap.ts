@@ -304,6 +304,7 @@ import {
   composeArtifactExpirySweeper,
   composeArtifactSnapshotSweeper,
   composeArtifactLibraryForOwner,
+  composePageConversationAgent,
   composePageDataReader,
   composeShareAuth,
   composeShareRelayTokens,
@@ -2051,6 +2052,18 @@ export async function bootstrap() {
     resolveProfile,
     boundary: runBoundary,
   });
+  const pageConversationAgent = composePageConversationAgent({
+    namespace: config.namespace,
+    spendHold: channelSpendHold,
+    channelPair: (agentId) =>
+      channelFirePair(agentId, "channel").catch((err: unknown) => {
+        if (isNoDefaultModelError(err)) return null;
+        throw err;
+      }),
+    db,
+    resolveProfile,
+    boundary: runBoundary,
+  });
   const shareBridge = composeShareBridge({
     ensureReady: (agentId) => agentsRepo.ensureReady(agentId),
     agentApi: agentApiClient,
@@ -2131,6 +2144,7 @@ export async function bootstrap() {
       sessionHeld: (agentId, sessionId) =>
         sessionDirectory.has(agentId, sessionId),
       sealed: sealedArtifactsOnFor,
+      conversations: pageConversationAgent,
     }).artifactLibrary;
 
   const linkChannelArtifacts: LinkOutboundArtifacts = ({

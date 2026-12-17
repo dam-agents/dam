@@ -72,6 +72,41 @@ Given(
     }),
 );
 
+Given(
+  "{string} has published an interactive page {string}",
+  async ({ setup, world }, agent: string, title: string) =>
+    setup.artifact(world.agent(agent).owner, title, {
+      agent,
+      html: `<h1>${world.unique(title)}</h1><p>Ask the agent about the board.</p>`,
+    }),
+);
+
+Given("{string} has a newer version", async ({ setup }, title: string) =>
+  setup.artifactVersion(title),
+);
+
+When(
+  "{word} opens the conversation {string} of {string}",
+  async ({ driver, person }, persona: Persona, name: string, title: string) =>
+    driver.artifacts.openConversation(
+      await person(persona),
+      title,
+      name,
+      "latest",
+    ),
+);
+
+When(
+  "{word} opens the conversation {string} on the first version of {string}",
+  async ({ driver, person }, persona: Persona, name: string, title: string) =>
+    driver.artifacts.openConversation(
+      await person(persona),
+      title,
+      name,
+      "first",
+    ),
+);
+
 When(
   "{word} opens the artifact {string}",
   async ({ driver, person }, persona: Persona, title: string) =>
@@ -140,5 +175,42 @@ Then(
       await person(world.artifact(title).owner),
       title,
       agent,
+    ),
+);
+
+Then(
+  "{word} gets the conversation {string} of {string} with {string}, with no message yet",
+  async (
+    { driver, person },
+    persona: Persona,
+    name: string,
+    title: string,
+    agent: string,
+  ) =>
+    driver.artifacts.expectConversationOpened(
+      await person(persona),
+      title,
+      name,
+      agent,
+    ),
+);
+
+Then(
+  "{word} is told that chat is not available on a past version of {string}",
+  async ({ driver, person }, persona: Persona, title: string) =>
+    driver.artifacts.expectConversationRefused(
+      await person(persona),
+      title,
+      "past-version",
+    ),
+);
+
+Then(
+  "{word} is refused the conversation {string} of {string}",
+  async ({ driver, person }, persona: Persona, _name: string, title: string) =>
+    driver.artifacts.expectConversationRefused(
+      await person(persona),
+      title,
+      "invalid-request",
     ),
 );

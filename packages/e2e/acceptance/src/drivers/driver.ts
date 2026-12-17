@@ -1,4 +1,4 @@
-import type { KeySwitchSide } from "api-server-api";
+import type { KeySwitchSide, PageConversationRefusal } from "api-server-api";
 
 import type { Person } from "../people.js";
 
@@ -336,6 +336,26 @@ export interface ArtifactsDriver {
     person: Person,
     title: string,
     agentName: string,
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a person opens a page's conversation by its name, on the page's latest version or on its first, and the answer is kept for the next step, refused or not. */
+  openConversation(
+    person: Person,
+    title: string,
+    name: string,
+    version: "latest" | "first",
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the kept answer opens the conversation with the page's agent, and no message of it is there yet, so it names how its first message starts it. */
+  expectConversationOpened(
+    person: Person,
+    title: string,
+    name: string,
+    agentName: string,
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the kept answer refuses the person a conversation of the page with the reason the page is told. */
+  expectConversationRefused(
+    person: Person,
+    title: string,
+    reason: PageConversationRefusal,
   ): Promise<void>;
 }
 
