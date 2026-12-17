@@ -6,8 +6,9 @@ description: >
   platform keeps, versions and shares by link.
   Also write interactive HTML
   artifacts: pages that show content the platform keeps for them (page data),
-  buttons that send prompts to the open chat, and live state shared with the
-  agent through a small HTTP server the agent runs.
+  buttons that send prompts to the open chat, a chat with the agent inside the
+  page, and live state shared with the agent through a small HTTP server the
+  agent runs.
   Use whenever you hand a
   work product to a person as an artifact, or a page must act or keep state
   with the agent.
@@ -177,11 +178,109 @@ It splits only the caller's own Sessions for this page, the owner's or each view
 The agent replies in chat and may publish a new artifact version normally.
 The function returns no answer or delivery receipt; do not await a result or claim the task is complete.
 Never show a busy state, such as "Refreshing…", that waits for the prompt to end, since nothing tells the page; to show progress, write it as page data or keep it in your Artifact API, and have the page read it again.
+A chat, or a question box where the owner types and reads your answer, holds a conversation instead ([A chat in the page](#a-chat-in-the-page)).
 
 Buttons do not send prompts from historical versions, nor from library previews or another agent's chat unless they pass `{ newSession: true }`.
 Keep the page readable without this capability.
 Send prompts only in response to user actions, never automatically on load or on a timer.
 Prompts must be nonempty strings of at most 16,384 characters.
+
+## A chat in the page
+
+A page can hold a conversation with you: the owner types in the page, reads your reply while you write it, sees each step you take, can stop the reply, and finds the conversation again after a reload.
+The platform gives the page operations, not a ready chat, so the page draws the chat itself; [A complete chat](#a-complete-chat) names the page to start from.
+
+Use a conversation for a chat, or a question box beside a report, where the owner types and reads your answer.
+A button that only hands you work, such as "Refresh this dashboard", stays a blind `platform.sendPrompt`: it works for every owner and for the people the page is shared with, and a conversation does not.
+Never build a chat from `sendPrompt` and a page that polls page data or your server for the answer.
+A conversation works only when the owner has the **Sealed artifacts** and **Page conversations** features on ([Where a chat works](#where-a-chat-works)), so when the owner asks for a chat, say in your reply that it needs both turned on, and that a page already open must be reloaded after that.
+
+### The operations
+
+```js
+const chat = platform.conversation("main");
+chat.on("message", (m) => showMessage(m)); // { id, role, text, streaming, at }
+chat.on("step", (s) => showStep(s));       // { id, messageId, title, kind, status }
+chat.on("queue", (q) => showQueue(q));     // [{ promptId, text }, …]
+chat.on("state", (s) => showState(s));     // "idle", "working", "waiting-approval", "failed" or "stopped"
+const { messages, steps, queue, state, older } = await chat.open();
+const { promptId, queued } = await chat.send("Why did revenue drop in March?");
+const earlier = await chat.history(older); // { messages, steps, older }
+await chat.stop();
+await chat.close();
+const all = await platform.conversations(); // [{ name, updatedAt }, …]
+```
+
+- **A name picks the conversation.**
+  `platform.conversation(name)` takes 1 to 64 letters, digits, dots, underscores or hyphens, and throws on any other; called again with the same name, it returns the same object.
+  The same name on the same page continues the same conversation, also after a reload; another name is a conversation of its own, so a page can keep one per row or topic.
+  `platform.conversations()` lists the page's own conversations that hold a message, newest first, each with its `name` and `updatedAt`, when it last changed, as an ISO 8601 string.
+- **Handlers first, then `open()`.**
+  Events start after `open()` answers, so a handler added with `on` before it misses nothing.
+  `on(event, handler)` takes `message`, `step`, `queue` or `state`, throws on any other, and returns nothing; `off(event, handler)` removes the handler.
+  `open()` resolves with the newest messages and their steps, the queue, the state, and `older`: a cursor for the messages before them, or `null`.
+  A conversation nobody wrote in yet opens empty, in state `idle`.
+  Opening wakes you when you sleep, which can take up to 2 minutes, so show that the chat is opening.
+- **A message event replaces, never appends.**
+  Each `message` event carries the whole text so far, and a later event with the same `id` replaces the earlier one, so the reply grows in place while you write it.
+  `streaming` is `true` until you finish the message, and `at` is its time as an ISO 8601 string, or `null`.
+  `role` is `user` for the owner's messages, as typed, and `agent` for yours.
+  A `step` event replaces the earlier one with the same `id` too; `messageId` names the reply it belongs to, `kind` is `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode` or `other`, and `status` is `pending`, `running`, `done`, `failed` or `cancelled`.
+  A `queue` event carries the whole queue, and a `state` event the new state.
+- **`send(text)` is a chat message from the owner.**
+  Call it only when the owner sends a message, never on load or on a timer.
+  An empty text, or one over 16,384 characters, throws at once, as in `sendPrompt`.
+  While a reply runs, it waits in the queue or goes into the running reply, as in the app's chat, and `queued` says which.
+  The page does not draw a sent message itself: a `queue` event lists it while it waits, and a `message` event brings it once it runs.
+- **`history(older)`** resolves with the messages before that cursor, their steps and the next `older`; offer "Load earlier" while `older` is not `null`.
+- **`stop()`** stops the running reply, and the state turns `stopped`.
+  **`close()`** ends the events of a conversation the page no longer shows; the reply goes on, and the next `open()` shows it.
+
+### What the page reads
+
+- **The owner reads everything you write in a page's conversation**, as in the app's chat, and each of its turns tells you it comes from the page.
+  Write for the owner.
+- **Of a step, the page gets its title, kind and status**, never what the step read, ran or returned, and never your thinking.
+  To show the page data, such as a table or a chart, change its page data (`dam artifact data set`) or publish a new version, and say so in your reply; the page can read its page data again when the state turns `idle`.
+- **Draw every text with `textContent`, never `innerHTML`**: a reply or a step title can hold anything you read.
+- **A conversation is a Session of its own.**
+  It is never the chat that is open beside the page, nor the Session of a `sendPrompt` with `{ conversation }`, also under the same name.
+  The owner finds it in the app's session list from its first message on, titled with the page and the conversation's name.
+- **An approval waits for the owner, in the app.**
+  When a step needs the owner's approval, the reply waits, as in the app's chat: the state is `waiting-approval`, and the app shows the owner a notice outside the page with a way to the Session, where they answer.
+  The page never answers an approval: show that the reply waits, and offer no control for it.
+
+### Where a chat works
+
+A conversation is for the page's owner, in the app, on the latest version of a page shown sealed: the owner has the **Sealed artifacts** and **Page conversations** features on, and the page on screen was opened while sealing was on.
+That is the page docked beside any chat, in the Artifacts library, and on the page that Open in new tab opens; it needs no chat with you.
+A page that opened before the owner turned sealing on stays unsealed until it is reloaded, and refuses chat until then.
+Everywhere else, `open()` and the other calls reject at once with an `Error` whose `reason` names the place:
+
+- `share-link`: a person the page is shared with; chat is only for its owner.
+- `snapshot`: the snapshot of a public link.
+- `past-version`: a past version; the latest one chats.
+- `not-sealed`: the page on screen is not sealed, because the owner does not seal their artifacts or turned sealing on after the page opened; chat needs a sealed page, reloaded after sealing is on.
+- `feature-off`: the owner does not have **Page conversations** on.
+
+Where chat works, a call can still reject:
+
+- `agent-gone`: the agent that published the page no longer exists.
+- `agent-unreachable`: the platform cannot reach you now.
+- `spend-limit`: you are at your spend limit; chat works again when the owner continues it or the day ends.
+- `profile-unavailable`: the model the page is set to use cannot run; the owner picks another with **Set model**.
+- `too-many-open`: the page has too many conversations open; `close()` one first.
+- `invalid-request`: the call itself is wrong, such as a cursor that neither `open()` nor `history()` gave.
+- `timeout`: no answer within 3 minutes.
+
+Show each refusal as a line in the page that says why chat is not available, offer to try again after `agent-unreachable` and `timeout`, and keep the rest of the page working.
+The publish check warns about every page with a conversation to remind you of this; that warning is expected.
+
+### A complete chat
+
+[`references/chat-page.html`](references/chat-page.html), relative to this file, is one whole chat page: the reply grows while you write it, each step shows as a line under its reply, a message sent during a reply shows as queued, **Stop** ends a reply, earlier messages load on demand, and every refusal shows as a line that says why.
+It loads nothing from outside, so it works on a sealed page, and it never sends a message twice.
+Read it before you build a chat, and start the page from it: change the title, the name and the texts to fit the page, and show the page's own content beside it from page data.
 
 ## Sharing state with the agent through `platform.request`
 
@@ -299,9 +398,10 @@ In the snapshot:
 - `platform.data` reads work, from the snapshot.
 - `platform.request` rejects at once with reason `snapshot`, and `platform.sendPrompt` throws.
   When a person clicked, the platform shows a short notice that the page is a snapshot.
+- A conversation's calls and `platform.conversations()` reject at once with reason `snapshot` too, so the page shows that chat is not available.
 - `platform.whoami()` resolves with `{ role: "public", email: null, sub: null }`.
 
-So handle every refusal: put a `catch` on every `request` and every `sendPrompt` that shows a message in the page, and never let a refused save become a page error or a blank page.
+So handle every refusal: put a `catch` on every `request`, every `sendPrompt` and every conversation call that shows a message in the page, and never let a refused save become a page error or a blank page.
 The live page keeps everything it can do today: it may still load extras from your server when it opens or on a timer; in the snapshot those parts stay empty.
 
 ## The check at publish
@@ -318,7 +418,10 @@ The refusal names each line and how to fix it; fix the page and publish again.
 A refused publish changes nothing: the previous version and its snapshot stay as they were.
 If you cannot fix it, tell the owner what is wrong.
 A publish that goes through can still carry `page_check_warnings`, for example a call to your server while the page opens: read them, and move the page's main content into page data when they apply to it.
+A page with a conversation always gets one, that its chat works only for the owner in the app on a sealed page: check that the page shows something useful when `open()` rejects.
+A conversation's `open()` while the page loads never counts as loading from your server.
 
-Call the bridge only as `platform.…` directly: `platform.request(...)`, `platform.sendPrompt(...)`, `platform.whoami()`, `platform.data.get(...)`.
+Call the bridge only as `platform.…` directly: `platform.request(...)`, `platform.sendPrompt(...)`, `platform.whoami()`, `platform.conversation(...)`, `platform.conversations()`, `platform.data.get(...)`.
 Never store it under another name, look it up by a computed name (`window["plat" + "form"]`), pass it to a function or wrap it in your own helper object: the check cannot see such calls and refuses the page.
 Checking it first with `typeof platform !== "undefined"` or `if (platform.live)` is fine.
+What `platform.conversation(name)` returns is a conversation, not the bridge, so keep it in a variable and call its functions, as [`references/chat-page.html`](references/chat-page.html) does.

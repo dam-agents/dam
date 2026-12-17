@@ -240,5 +240,17 @@ export function uiArtifacts(world: World, pages: Pages): ArtifactsDriver {
     async expectConversationRefused() {
       test.skip(true, "a page opens its conversation from its own script");
     },
+    async publishPage() {
+      test.skip(
+        true,
+        "an agent publishes through the API, never in the web UI",
+      );
+    },
+    async expectPublishWarning() {
+      test.skip(
+        true,
+        "an agent publishes through the API, never in the web UI",
+      );
+    },
   };
 }
