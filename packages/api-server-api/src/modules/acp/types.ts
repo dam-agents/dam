@@ -601,6 +601,7 @@ export const platformQueueRecordParamsSchema = z.object({
   steerable: z.boolean().optional(),
   unattended: z.boolean().optional(),
   sender: senderSchema.optional(),
+  channelRules: z.string().min(1).optional(),
 });
 export type PlatformQueueRecordParams = z.infer<
   typeof platformQueueRecordParamsSchema

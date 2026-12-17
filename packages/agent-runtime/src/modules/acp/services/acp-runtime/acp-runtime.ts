@@ -1527,6 +1527,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       steerable?: boolean;
       unattended?: boolean;
       sender?: Sender;
+      channelRules?: string;
     } = {},
   ): void {
     if (promptId === null) return;
@@ -1549,6 +1550,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
             unattended: detail.unattended,
           }),
           ...(detail.sender !== undefined && { sender: detail.sender }),
+          ...(detail.channelRules !== undefined && {
+            channelRules: detail.channelRules,
+          }),
         }),
       ),
     );
@@ -1672,12 +1676,21 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           steerable: record.steerable,
           unattended: record.unattended,
           ...(record.sender !== undefined && { sender: record.sender }),
+          ...(record.channelRules !== undefined && {
+            channelRules: record.channelRules,
+          }),
         });
       const source = {
         jsonrpc: "2.0",
         id: null,
         method: "session/prompt",
-        params: { sessionId, prompt: record.prompt },
+        params: {
+          sessionId,
+          prompt: record.prompt,
+          ...(record.channelRules !== undefined && {
+            _meta: { platform: { channelRules: record.channelRules } },
+          }),
+        },
       };
       promptScheduler.submit({
         sessionId,
@@ -3425,12 +3438,14 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           (isMachineSession(promptSessionId) ||
             surface === SCHEDULE_SURFACE ||
             surface === MESSAGE_SURFACE);
+        const channelRules = platformString(frame, "channelRules");
         recordQueue(promptSessionId, promptId, "queued", {
           prompt: typedPrompt,
           editable,
           steerable,
           unattended,
           ...(sender !== null && { sender }),
+          ...(channelRules !== null && { channelRules }),
         });
         const fate = submitPrompt(rewritten, {
           sessionId: promptSessionId,

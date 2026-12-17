@@ -8,6 +8,7 @@ export interface WaitingPrompt {
   steerable: boolean;
   unattended: boolean;
   sender?: Sender;
+  channelRules?: string;
 }
 
 interface QueueRecordParams {
@@ -19,6 +20,7 @@ interface QueueRecordParams {
   steerable?: unknown;
   unattended?: unknown;
   sender?: unknown;
+  channelRules?: unknown;
 }
 
 function parsed(line: string): {
@@ -83,6 +85,8 @@ export function waitingFromLog(lines: readonly string[]): WaitingPrompt[] {
       unattended: params.unattended === true,
       ...(typeof params.sender === "object" &&
         params.sender !== null && { sender: params.sender as Sender }),
+      ...(typeof params.channelRules === "string" &&
+        params.channelRules !== "" && { channelRules: params.channelRules }),
     });
   }
   return [...waiting.values()];
