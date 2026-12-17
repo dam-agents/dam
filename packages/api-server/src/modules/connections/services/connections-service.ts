@@ -5,6 +5,7 @@ import { TRPCError } from "@trpc/server";
 import {
   parseKbShareString,
   SHARED_NOT_AS_OWNER,
+  RESTRICTED_NOT_AS_OWNER,
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
   displayNameForTemplate,
   PROVIDER_TEMPLATE_IDS,
@@ -1835,12 +1836,17 @@ export function createConnectionsService(deps: {
     });
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the one check of every write that makes an Agent act as its owner on this install: refused while the Agent has Agent Editors, since each of them could then act as the owner too. The caller holds the Agent's grant lock, under which naming an editor is checked against the same grants, so the two writes never pass each other. */
-  async function refuseAsOwnerWhileShared(
+  /* UNIT_BOUNDARY_DESCRIPTION: the one check of every write that makes an Agent act as its owner on this install: refused for a Restricted Agent, which could then open a way out for what it holds, and while the Agent has Agent Editors, since each of them could then act as the owner too. The caller holds the Agent's grant lock, under which naming an editor is checked against the same grants, so the two writes never pass each other. */
+  async function refuseAsOwner(
     agentId: string,
     connectionId: string,
   ): Promise<void> {
-    if (!(await deps.agentHasEditors(agentId))) return;
+    const refusal = (await deps.isRestrictedAgent(agentId))
+      ? { reason: "agent-restricted", message: RESTRICTED_NOT_AS_OWNER }
+      : (await deps.agentHasEditors(agentId))
+        ? { reason: "agent-has-editors", message: SHARED_NOT_AS_OWNER }
+        : null;
+    if (refusal === null) return;
     securityLog("warn", "connection.as_owner_refused", {
       category: "authz-list",
       actor: deps.grantCheck.principal.id,
@@ -1849,11 +1855,11 @@ export function createConnectionsService(deps: {
       target: connectionId,
       decision: "deny",
       result: "failure",
-      reason: "agent-has-editors",
+      reason: refusal.reason,
     });
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
-      message: SHARED_NOT_AS_OWNER,
+      message: refusal.message,
     });
   }
 
@@ -1970,7 +1976,7 @@ export function createConnectionsService(deps: {
         isDamConnection(ownerById.get(id)!.templateId) &&
         !input.issued.has(id)
       )
-        await refuseAsOwnerWhileShared(input.agentId, id);
+        await refuseAsOwner(input.agentId, id);
     const given = new Set(toGrant);
     const fanOutInput = {
       agentId: input.agentId,
@@ -2660,7 +2666,7 @@ export function createConnectionsService(deps: {
     }
     await deps.connectionLock(agentGrantLockKey(agentId), async () => {
       if (isDamConnection(conn.templateId))
-        await refuseAsOwnerWhileShared(agentId, conn.id);
+        await refuseAsOwner(agentId, conn.id);
       await deps.repo.setGrantScope(conn.id, agentId, null, null);
     });
     await fanOutToAgents(

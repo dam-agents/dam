@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
+import { refuseWithheld } from "../access/denial-error.js";
 import { hiddenHarnessesFor } from "../features/modes.js";
 import { onAgent, agentRef, onAccount } from "../../access-procedures.js";
 import {
@@ -151,7 +152,10 @@ export const connectionsRouter = t.router({
 
   setGrantToolAccess: onAccount({ permission: "credentials:manage" })
     .input(connectionSetGrantToolAccessInputSchema)
-    .mutation(({ ctx, input }) => ctx.connections.setGrantToolAccess(input)),
+    .mutation(({ ctx, input }) => {
+      refuseWithheld(ctx.access, "credentials:manage", input.agentId);
+      return ctx.connections.setGrantToolAccess(input);
+    }),
 
   setGrantScope: onAccount({ permission: "grantScopes:manage" })
     .input(connectionSetGrantScopeInputSchema)

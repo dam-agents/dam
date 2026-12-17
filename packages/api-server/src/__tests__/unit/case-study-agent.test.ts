@@ -56,6 +56,7 @@ function setup(
     inspection,
     carriesInspectorRole,
     agentImage: async (agentId) => `image-of-${agentId}`,
+    isRestrictedAgent: async (agentId) => agentId === "vault",
     readArtifactText: async () => null,
   });
   const ctx = callerContext({ caseStudyAgent }, caller, options.world);
@@ -74,6 +75,17 @@ const ownKey = agentKeyCaller("agent-a", [
 ]);
 
 describe("an Agent's case studies", () => {
+  // TEST_SCENARIO: a Restricted Agent submits no case study, so none of it is ever there to release; nothing reaches the submissions.
+  it("refuses the submission of a Restricted Agent", async () => {
+    const { api, submissions } = setup(
+      agentKeyCaller("vault", ["artifacts:manage"]),
+    );
+    await expect(
+      api.submit({ ...SUBMISSION, agentId: "vault" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(submissions.submit).not.toHaveBeenCalled();
+  });
+
   // TEST_SCENARIO: the Agent's own key submits the edition of the Agent the input names, stamped with that Agent's image and without the Agent in what is stored, and reads its baseline.
   it("submits and reads the baseline of the Agent the input names", async () => {
     const { api, submissions } = setup(ownKey);

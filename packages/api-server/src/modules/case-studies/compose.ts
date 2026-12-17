@@ -51,6 +51,7 @@ export function composeCaseStudiesForOwner(deps: {
   readArtifactText: (artifactId: string) => Promise<string | null>;
   carriesInspectorRole: (sub: string) => Promise<boolean>;
   agentImage: (agentId: string) => Promise<string | null>;
+  isRestrictedAgent: (agentId: string) => Promise<boolean>;
 }): { caseStudies: CaseStudiesService; caseStudyAgent: CaseStudyAgentService } {
   const repo = createCaseStudiesRepository(deps.db);
   return {
@@ -66,6 +67,7 @@ export function composeCaseStudiesForOwner(deps: {
       inspection: createCaseStudyInspection({ repo }),
       carriesInspectorRole: deps.carriesInspectorRole,
       agentImage: deps.agentImage,
+      isRestrictedAgent: deps.isRestrictedAgent,
       readArtifactText: deps.readArtifactText,
     }),
   };

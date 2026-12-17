@@ -25,6 +25,7 @@ import {
 import { type TriggerEventPayload } from "agent-runtime-api";
 import {
   authorize,
+  canonicalEgressHost,
   ChannelType,
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
 } from "api-server-api";
@@ -410,6 +411,7 @@ import {
   listAgentIdsWithDerivedCredentials,
   listConnectionsDerivedForAgent,
   listGitHubParentsGrantedTo,
+  createPlatformConnectionCheck,
   createProviderEgressScopes,
   createRestrictedModelConnections,
   listRestrictedHarnesses,
@@ -1204,6 +1206,8 @@ export async function bootstrap() {
     agentName: async (agentId) => (await agentsRepo.get(agentId))?.name ?? null,
     isAgentOwnedBy: (agentId, ownerSub) =>
       agentsRepo.isOwnedBy(agentId, ownerSub),
+    isRestrictedAgent: async (agentId) =>
+      (await agentsRepo.get(agentId))?.restricted === true,
     spillLog: async (agentId, ref, output) => {
       try {
         return await createAgentWorkspaceFiles(agentId, config.namespace).write(
@@ -2146,6 +2150,8 @@ export async function bootstrap() {
       sessionHeld: (agentId, sessionId) =>
         sessionDirectory.has(agentId, sessionId),
       sealed: sealedArtifactsOnFor,
+      isRestrictedAgent: async (agentId) =>
+        (await agentsRepo.get(agentId))?.restricted === true,
     }).artifactLibrary;
 
   const linkChannelArtifacts: LinkOutboundArtifacts = ({
@@ -2683,6 +2689,15 @@ export async function bootstrap() {
           `${objectStoreAgentUrl.hostname}:${objectStoreAgentUrl.port || (objectStoreAgentUrl.protocol === "https:" ? 443 : 80)}`,
         ]
       : [],
+    platformItself: {
+      ...createPlatformConnectionCheck(db, config.apiserverUrl),
+      signInHosts: new Set(
+        [config.uiBaseUrl, config.keycloakExternalUrl, config.keycloakUrl].map(
+          (url) => canonicalEgressHost(new URL(url).hostname),
+        ),
+      ),
+      isRestricted: restrictedEgress.isRestricted,
+    },
   });
   ownerRequestPorts = approvalsOwnerRequests;
   heldPrompts = approvalsHeldPrompts;
@@ -2851,6 +2866,7 @@ export async function bootstrap() {
           .resolveDisplayNameBySub(agent.owner)
           .catch(() => null),
         environment: Boolean(agent.spec.environmentOf),
+        restricted: agent.restricted === true,
       };
     },
     config: {

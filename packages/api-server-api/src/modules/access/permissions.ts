@@ -5,9 +5,16 @@
  * includes another. A permission marked `signedInOnly` is used only by a
  * person signed in: no API key ever holds it. A permission marked `opens`
  * gives an Agent more to reach than it is made with, so no role holds it on
- * a Restricted Agent. Nothing else names a right.
+ * a Restricted Agent. A permission marked `publishes` lets what an Agent
+ * holds leave it, so on a Restricted Agent only a person signed in uses it.
+ * Nothing else names a right.
  */
-type PermissionRow = { about: string; signedInOnly?: true; opens?: true };
+type PermissionRow = {
+  about: string;
+  signedInOnly?: true;
+  opens?: true;
+  publishes?: true;
+};
 
 type PermissionName = `${string}:${"read" | "manage"}`;
 
@@ -46,7 +53,7 @@ export const PERMISSIONS = permissionTable({
     about: "disable an Agent, so nothing starts it, and enable it again",
   },
   "backgroundWork:read": { about: "what an Agent runs in the background" },
-  "caseStudies:manage": { about: "release a case study" },
+  "caseStudies:manage": { about: "release a case study", publishes: true },
   "caseStudies:read": { about: "case studies" },
   "channelLinks:manage": {
     about: "the flows that link the owner's Slack or Telegram identity",
@@ -98,6 +105,7 @@ export const PERMISSIONS = permissionTable({
   },
   "appMembers:manage": {
     about: "who may open an Agent's Apps: people and other Agents",
+    publishes: true,
   },
   "apps:manage": {
     about:
@@ -179,7 +187,10 @@ export const PERMISSIONS = permissionTable({
       "open an artifact at its share link as someone it is shared with, signed in on the share host; on a live interactive page, also send its Agent prompts and requests",
     signedInOnly: true,
   },
-  "skillPublish:manage": { about: "publish a skill an Agent made" },
+  "skillPublish:manage": {
+    about: "publish a skill an Agent made",
+    publishes: true,
+  },
   "skills:manage": { about: "skills, skill sets and skill sources" },
   "skills:read": { about: "skills" },
   "spend:read": { about: "spend and its limits" },

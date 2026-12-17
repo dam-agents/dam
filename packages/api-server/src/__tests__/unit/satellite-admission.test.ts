@@ -249,6 +249,7 @@ describe("revocation", () => {
       maxConcurrentCeiling: 64,
       ownerOf: async () => "alice",
       isAgentOwnedBy: async () => true,
+      isRestrictedAgent: async () => false,
       spillLog: async () => null,
       deliverOutcome: async ({ satellite, sequence }) => {
         delivered.push(`${satellite}#${sequence}`);
@@ -289,6 +290,7 @@ describe("a cancel that races the worker's claim", () => {
       maxConcurrentCeiling: 64,
       ownerOf: async () => "alice",
       isAgentOwnedBy: async () => true,
+      isRestrictedAgent: async () => false,
       spillLog: async () => null,
       deliverOutcome: async () => {},
     });
@@ -335,6 +337,7 @@ describe("a job that finishes while its agent is waiting", () => {
       maxConcurrentCeiling: 64,
       ownerOf: async () => "alice",
       isAgentOwnedBy: async () => true,
+      isRestrictedAgent: async () => false,
       spillLog: async () => null,
       deliverOutcome: async () => {},
     });

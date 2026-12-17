@@ -5,6 +5,7 @@ import {
 } from "../../../core/escalation.js";
 import {
   accountOfUser,
+  accountWideAgents,
   ChannelType,
   signedInEmailOf,
   featureOnForUser,
@@ -241,6 +242,11 @@ export function createApiContextFactory(boot: ApiServerDeps) {
   const enforcement = createEnforcement({
     agentResource,
     subAgentsOf: composeSubAgentsOf(db),
+    agentsOfAccount: async (account) =>
+      (await agentsRepo.list(ownerOfAccount(account))).map((agent) => ({
+        id: agent.id,
+        restricted: agent.restricted === true,
+      })),
     resourcesOf: createResourceResolver({
       agent: agentResource,
       schedule: (id) => schedulesBoot.repo.getById(id),
@@ -358,7 +364,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         db,
         subPseudonymizer,
         owner: owner,
-        agentBinding: access.agents,
+        agentBinding: accountWideAgents(access),
         catalog: harnesses,
         sharedCurveBender: config.curveBenderDeployment !== null,
         // UNIT_BOUNDARY_DESCRIPTION: the deployment owns that Connection only while its key is set, so only then does a create reconcile it.
@@ -666,9 +672,14 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       ownsApproval: async (approvalId) =>
         (await createApprovalsRepository(db).getPending(approvalId))
           ?.ownerSub === owner,
-      ownsAgent: (agentId) => agentsRepo.isOwnedBy(agentId, owner),
+      ownsAgent: async (agentId) =>
+        !access.withheld?.includes(agentId) &&
+        (await agentsRepo.isOwnedBy(agentId, owner)),
       ownedAgentIds: async () =>
-        (await agentsRepo.list(owner)).map((agent) => agent.id),
+        (await agentsRepo.list(owner))
+          .map((agent) => agent.id)
+          .filter((id) => !access.withheld?.includes(id)),
+      ...(access.withheld ? { withheld: access.withheld } : {}),
       pinnedKeys: () => sessionPins.pinnedKeysOf(owner),
       defaultModelNotices: async () =>
         createDefaultModelNoticeReader(
@@ -716,7 +727,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       isRestricted: async (agentId) =>
         (await agentsRepo.get(agentId))?.restricted === true,
     });
-    const scope = artifactScopeOf(access.agents);
+    const scope = artifactScopeOf(access.agents, access.withheld);
     const artifactLibrary = artifactLibraryFor(owner, surface, {
       ...(scope ? { scope } : {}),
       agentExists,
@@ -745,6 +756,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       },
       carriesInspectorRole: inspectorRole,
       agentImage: createAgentImageReader((id) => boot.agentStateCache.get(id)),
+      isRestrictedAgent: async (agentId) =>
+        (await agentsRepo.get(agentId))?.restricted === true,
     });
     const metrics = telemetryReader
       ? createMetricsService({

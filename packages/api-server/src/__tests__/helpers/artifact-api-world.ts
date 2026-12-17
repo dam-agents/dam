@@ -190,6 +190,7 @@ export function createArtifactApiWorld() {
         },
       },
       sealed: () => Promise.resolve(false),
+      isRestrictedAgent: async () => false,
     });
   }
 

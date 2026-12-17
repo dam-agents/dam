@@ -40,6 +40,7 @@ import {
   type ExtAuthzDecision,
   type ExtAuthzGate,
   type AgentIdentityResolver,
+  type PlatformItself,
 } from "./services/ext-authz-gate.js";
 import {
   createToolAccessGate,
@@ -151,6 +152,7 @@ interface ComposeApprovalsSystemDeps {
   /* UNIT_BOUNDARY_DESCRIPTION: whether an owner's approve once outlives the client that asked, for a hold window after the answer: so for an owner with owner requests in Slack on; false keeps the rule from before that feature. */
   allowOnceOutlivesClient: (ownerSub: string) => Promise<boolean>;
   platformAllowedAuthorities: readonly string[];
+  platformItself?: PlatformItself;
   promotionRulesOf: (
     agentId: string,
   ) => Promise<readonly (PromotionRule & { id: string })[]>;
@@ -231,6 +233,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     holdSeconds: deps.holdSeconds,
     allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
     platformAllowedAuthorities: deps.platformAllowedAuthorities,
+    ...(deps.platformItself ? { platformItself: deps.platformItself } : {}),
   });
   const sweeper = createDeliverySweeper({
     repo,

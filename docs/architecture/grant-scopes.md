@@ -53,7 +53,7 @@ A grant made by any other path starts as itself too.
 Only the owner, signed in, clears the scope, with `dam connection scope`; the web app offers no way to.
 The Agent then acts **as its owner**, with the Connection's own key.
 The agent the [assistant](assistant.md) creates acts as its owner from the start.
-Neither is allowed while the Agent has Agent Editors, and an Agent that acts as its owner takes none ([agent-editors](agent-editors.md#an-agent-that-acts-as-its-owner)).
+Neither is allowed while the Agent has Agent Editors or is a [Restricted Agent](restricted-agents.md#who-acts-on-it), and an Agent that acts as its owner takes none ([agent-editors](agent-editors.md#an-agent-that-acts-as-its-owner)).
 A grant without the Agent's own scope or key counts as acting as its owner, a grant from before scopes included.
 
 The platform issues this key when the scope is set.
