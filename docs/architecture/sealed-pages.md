@@ -1,6 +1,6 @@
 # Sealed pages
 
-Last verified: 2026-12-15
+Last verified: 2026-12-17
 
 An [artifact](artifact-library.md) runs in the browser of whoever opens it, outside every network rule of the platform.
 A **Sealed Page** is an artifact shown under a policy that keeps what it shows and reads inside the page.
@@ -20,6 +20,10 @@ The browser blocks everything else.
 That covers requests to other sites, outside images, outside frames and form posts.
 It also covers the page sending itself to another address.
 The rule holds for every kind of artifact the platform renders as a page: HTML, React, Markdown and code, interactive or not.
+
+A [Page Conversation](page-conversations.md) relies on this: it opens only on a Sealed Page, because the page reads what the Agent writes.
+An unsealed page could send that to any server.
+A page shown before the feature was on chats only once it is shown again.
 
 ### Who decides
 
@@ -84,6 +88,7 @@ A Restricted Agent gets no rule of its own: the feature alone decides for its ar
 ## Known limits
 
 - A new tab still opens another site: from a link that a person clicks, or from the page's own script after any click on the page.
+  On a page that holds a [Page Conversation](page-conversations.md), such a tab can carry what the Agent wrote and the titles of its steps.
 - A blocked form post can open an empty tab that shows the address it was meant for.
   Nothing is sent to that address.
 - A page that tries to send itself to another address reaches nothing, but the browser empties its frame.
@@ -100,5 +105,6 @@ A Restricted Agent gets no rule of its own: the feature alone decides for its ar
 
 - [artifact-library](artifact-library.md): artifacts, the share host and the content host.
 - [interactive-pages](interactive-pages.md): the bridge, page data and the publish check.
+- [page-conversations](page-conversations.md): the owner's chat in a page, which needs a Sealed Page.
 - [features](features.md): internal features and who reads them.
 - [security-and-credentials](security-and-credentials.md): the trust boundaries a Sealed Page closes for artifacts.

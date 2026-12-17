@@ -1,6 +1,6 @@
 # Features
 
-Last verified: 2026-12-15
+Last verified: 2026-12-17
 
 A **feature** is a per-user switch for a pre-release surface.
 It lets a person try a surface before it is part of the product.
@@ -32,7 +32,8 @@ The internal features today:
 - the assistant's security check ([assistant](assistant.md#the-security-check));
 - the left nav tree, one group of pinned and recent Sessions for each Agent ([sidebar](sidebar.md#the-tree));
 - Restricted Agents, offered when a person creates an Agent ([restricted-agents](restricted-agents.md));
-- sealed artifacts, which shows the person's artifacts as Sealed Pages ([sealed-pages](sealed-pages.md)).
+- sealed artifacts, which shows the person's artifacts as Sealed Pages ([sealed-pages](sealed-pages.md));
+- page conversations, the owner's chat with the Agent inside a sealed interactive page ([page-conversations](page-conversations.md)).
 
 ### Life of a feature
 
@@ -70,6 +71,8 @@ A flag may decide:
 - **How an owner's artifacts are shown to everyone who opens them**, as Sealed Pages or not.
   That flag is read from the artifact's owner when the artifact is shown, never from the person who opens it.
   It limits what the page does in the browser, and refuses no call to the platform.
+- **Whether the app serves a page's conversation.** In the app the person who sees a page is its owner, so the app reads the feature itself.
+  While it is off, the app tells the page so, and the `api-server` decides only who may open one ([page-conversations](page-conversations.md)).
 
 ## Guarantees
 
