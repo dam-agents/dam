@@ -1,6 +1,6 @@
 # Channel turns
 
-Last verified: 2026-12-02
+Last verified: 2026-12-17
 
 A **channel turn** is a message in a bound Slack or Telegram conversation becoming a turn of one of the Agent's Sessions.
 The channel worker relays the message over ACP, and the agent answers by calling a tool, never with plain text.
@@ -24,8 +24,8 @@ This page covers the relay, the tools an agent answers with, and how the platfor
    A resumed session keeps the settings it already runs on.
 4. Sending the prompt wakes a sleeping Agent, on the same path the web UI uses ([agent-lifecycle](agent-lifecycle.md)).
    A failed wake answers in plain words, never with an internal error.
-5. The prompt carries a **turn contract**: answer with a tool, which thread to answer in, and where the message came from.
-   It names the Agent's owner, and says that the owner's messages carry no extra authority.
+5. The prompt carries a **turn contract** with this turn's values, such as the thread to answer in and the Agent's owner.
+   Slack's rules for them come once per Session ([slack](slack.md#slack-rules)), Telegram's with a fresh session's contract.
 6. The agent calls `reply` or another tool, and the worker posts it.
    Text the agent writes outside a tool call is discarded.
 

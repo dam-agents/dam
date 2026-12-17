@@ -33,11 +33,15 @@ import {
   type AmbientPeerReply,
   type SlackTurnRoster,
   type SlackTurnWhisper,
-  type SlackWebLinks,
   postDeletedNotice,
   supersededTurnNote,
-  webAppBase,
 } from "./slack-turn-copy.js";
+import {
+  slackRules,
+  slackWebLinks,
+  webAppBase,
+  type SlackWebLinks,
+} from "./slack-rules-copy.js";
 import { match, P } from "ts-pattern";
 import type { SlackConversationStanding } from "../services/slack-workspace-probe.js";
 import {
@@ -1967,6 +1971,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
   } = deps;
   const brandShort = brand.short;
   const webBase = webAppBase(uiBaseUrl);
+  const channelRules = slackRules({
+    brand,
+    webLinks: slackWebLinks(uiBaseUrl),
+  });
   let gateway: SlackGateway | null = null;
 
   /* UNIT_BOUNDARY_DESCRIPTION: A DM the Bridge revoked admits no turn and takes
@@ -4375,6 +4383,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         args.legacyThreadKey,
       );
       const sendOpts = {
+        channelRules,
         onImagesDropped: args.onImagesDropped,
         onUpdate: args.onUpdate,
         onSession: args.onSession,
@@ -4653,7 +4662,6 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       roster: rosterCopy(args.roster, instanceName),
       owner,
       ownerRequests,
-      webLinks: webPages(),
       ...contractContext,
     });
     const guidance = await match(args)
@@ -4681,8 +4689,6 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       .with({ mode: "ambient" }, (a) =>
         [
           ambientGuidance(
-            brand,
-            agentName,
             rosterCopy(a.readers ?? a.roster, instanceName),
             a.answeredAlready ?? [],
             hasThread,
@@ -6430,13 +6436,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
    * person to, built on the one base URL the server knows, so nothing an agent
    * holds has to name an address. */
   function webPages(): SlackWebLinks {
-    return {
-      agents: `${webBase}/`,
-      settings: `${webBase}/settings`,
-      connections: `${webBase}/settings/connections`,
-      apiKeys: `${webBase}/settings/api-keys`,
-      agentPage: `${webBase}/sandboxes/`,
-    };
+    return slackWebLinks(uiBaseUrl);
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: the app's own Home tab setting is this page's
@@ -8392,10 +8392,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     return framePrompt({
       contract: ownedThreadGuidance({
         owner,
-        brandName: brand.name,
         steered: false,
         several: batches.length > 1,
-        webLinks: webPages(),
       }),
       text: ownedThreadMessages(batches) + files.withheldNote,
       images: batch.flatMap((m) => m.images),
@@ -8412,10 +8410,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     return [
       ownedThreadGuidance({
         owner: await resolveChannelOwner(instanceName, batch[0]!.teamId),
-        brandName: brand.name,
         steered: true,
         several: batches.length > 1,
-        webLinks: webPages(),
       }),
       ownedThreadMessages(batches),
     ].join("\n\n");
@@ -8526,6 +8522,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
             await acp.sendPrompt(prompt, {
               resumeSessionId: sessionId,
               surface: MESSAGE_SURFACE,
+              channelRules,
               onSession,
             });
           }, wakeWait);
@@ -8580,7 +8577,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           makeAcpClient(instanceName),
           target,
           await ownedSteerText(gw, instanceName, admitted),
-          request,
+          { ...request, channelRules },
           {
             surface: "slack",
             fields: { agentId: instanceName, sessionId },

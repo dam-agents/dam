@@ -54,6 +54,10 @@ import {
 } from "../../../changes/index.js";
 import { frameDirectTurn, isDirectSurface } from "../../domain/direct-turn.js";
 import {
+  withChannelRules,
+  withLeadingText,
+} from "../../domain/channel-rules.js";
+import {
   isNonNullObject,
   isRequest,
   isResponse,
@@ -247,6 +251,7 @@ export interface AcpRuntimeDeps {
   sessionCut?: SessionCutProvider;
   harnessForks?: boolean;
   steering?: SessionSteering;
+  mcpServerInstructions?: boolean;
   servedSteers?: ServedSteers;
   terminalSessionPins?: () => PlatformSessionOf;
   sessionMetadata?: SessionMetadataStore;
@@ -1744,7 +1749,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     sessionId: string,
     outboundId: number,
   ): object {
-    const forward = stripPlatformMeta(source);
+    const forward = withChannelRules(
+      stripPlatformMeta(source),
+      deps.mcpServerInstructions
+        ? null
+        : platformString(source, "channelRules"),
+    );
     const framed =
       isDirectSurface(platformString(source, "surface")) &&
       deps.sessionMetadata?.get(sessionId)?.meta.threadTs !== undefined
@@ -1903,7 +1913,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       return;
     }
     const { sessionId, prompt } = parsed.data;
-    const { promptId, targetPromptId } = parsed.data._meta.platform;
+    const { promptId, targetPromptId, channelRules } =
+      parsed.data._meta.platform;
+    const forwarded =
+      channelRules && !deps.mcpServerInstructions
+        ? withLeadingText(prompt, channelRules)
+        : prompt;
     if (servedSteers.join(sessionId, promptId, { channel, id })) {
       promptScheduler.adoptSteer(sessionId, promptId, channel);
       return;
@@ -1944,7 +1959,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         jsonrpc: "2.0",
         id: outboundId,
         method: "session/prompt",
-        params: { sessionId, prompt },
+        params: { sessionId, prompt: forwarded },
       },
       promptId,
       typed: prompt,

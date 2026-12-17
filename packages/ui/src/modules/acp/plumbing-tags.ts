@@ -7,6 +7,8 @@
 export const PLUMBING_TAGS = [
   "continued-from",
   "how-to-respond",
+  "slack-rules",
+  "slack-turn",
   "addressed-to-you",
   "reading-along",
   "network-access",

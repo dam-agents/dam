@@ -5,6 +5,16 @@ export interface ChannelOwner {
   slackUserId: string | null;
 }
 
+export function channelOwnerLine(owner: ChannelOwner | null): string {
+  if (!owner) return "Owner: not on record";
+  return (
+    `Owner: ${escapeFrameText(owner.name)}` +
+    (owner.slackUserId
+      ? `, tagged <@${owner.slackUserId}> in this workspace`
+      : "")
+  );
+}
+
 function namedOwnerSentences(owner: ChannelOwner): string {
   const tag = owner.slackUserId
     ? `, tagged <@${owner.slackUserId}> in this workspace`

@@ -236,19 +236,18 @@ describe("slack ambient inbound", () => {
     expect(h.prompts).toHaveLength(1);
     const prompt = String(h.prompts[0]);
     expect(prompt).toContain("<reading-along>");
-    expect(prompt).toContain("<how-to-respond>");
-    expect(prompt).toContain("no_reply_needed");
+    expect(prompt).toContain("<slack-turn>");
     expect(prompt).toContain(`<@${STRANGER}>: what is our deploy process?`);
-    expect(prompt).toContain('the bot "DAM"');
-    expect(prompt).toContain("@dam");
-    expect(prompt).toContain("answer it as you would a mention");
-    expect(prompt).toContain("with a reaction or a reply, not both");
-    expect(prompt).toContain("React instead of replying when an emoji says");
-    expect(prompt).toContain("Both together is the exception");
-    expect(prompt).not.toContain("before you do anything else");
-    expect(prompt).not.toContain("acknowledgement");
-    expect(prompt).toContain("in place of a reply when the emoji says enough");
     expect(prompt).not.toContain("agent-1");
+    const rules = h.sendOpts[0]!.channelRules ?? "";
+    expect(rules).toContain("no_reply_needed");
+    expect(rules).toContain('the bot "DAM"');
+    expect(rules).toContain("@dam");
+    expect(rules).toContain("One that calls you by name is for you: answer it");
+    expect(rules).toContain("react with the React value");
+    expect(rules).toContain("Never react just to show you saw a message");
+    expect(rules).not.toContain("before you do anything else");
+    expect(rules).not.toContain("acknowledgement");
 
     expect(h.gw.readOutbound()).toHaveLength(0);
   });
@@ -466,10 +465,10 @@ describe("slack ambient inbound", () => {
     expect(batched).toContain("[ts 2.2] <@U-B>: two");
     expect(batched).toContain("[ts 3.3] <@U-C>: three");
 
-    expect(batched).toContain("You're reading 2 messages from");
-    expect(batched).not.toContain("You're answering a message sent");
+    expect(batched).toContain("Messages: 2,");
+    expect(batched).not.toContain("Sent: ");
     expect(batched).not.toContain("permalink");
-    expect(String(h.prompts[0])).toContain("You're answering a message sent");
+    expect(String(h.prompts[0])).toContain("Sent: ");
 
     const refused = await h.worker.reply("agent-1", { text: "on it" });
     expect(refused).toMatchObject({
@@ -693,10 +692,10 @@ describe("slack ambient inbound", () => {
     expect(h.prompts).toHaveLength(1);
     const prompt = String(h.prompts[0]);
     expect(prompt).not.toContain("<reading-along>");
-    expect(prompt).toContain("<how-to-respond>");
+    expect(prompt).toContain("<slack-turn>");
     expect(prompt).toContain("<addressed-to-you>");
     expect(prompt).toContain("You were @-mentioned");
-    expect(prompt).toContain("Slack user id U-BOT");
+    expect(prompt).toContain("Bot id: U-BOT");
     expect(h.reactions()).toHaveLength(0);
     expect(h.messages()).toHaveLength(0);
     expect(h.openedTurns[0]).toEqual({ channel: "slack", addressed: true });
@@ -704,19 +703,21 @@ describe("slack ambient inbound", () => {
 
   /**
    * TEST_SCENARIO: a plain message reaches the agent only where the binding is
-   * ambient (or in a DM), so the contract states the untagged-name form there
-   * and nowhere else — a prompt must not promise an inbound path the router
-   * drops.
+   * ambient (or in a DM). The turn says it reads along there, and the rules
+   * give the untagged-name form only where the turn says so. A prompt must
+   * not promise an inbound path the router drops.
    */
   it("states the untagged-name form where a plain message is actually delivered", async () => {
     const h = harness({ binding: ambient });
     await h.message(STRANGER, "anyone around?", { ts: "9.1" });
     await h.settled(() => h.turnEvents().length === 1);
 
-    const prompt = String(h.prompts[0]);
-    expect(prompt).toContain("People address you three ways");
-    expect(prompt).toContain('by typing "dam" with no tag');
-    expect(prompt).not.toContain("only a tag reaches you");
+    expect(String(h.prompts[0])).toContain("reads along here: yes");
+    const rules = h.sendOpts[0]!.channelRules ?? "";
+    expect(rules).toContain(
+      "A <reading-along> message did not @-mention you. One that calls you " +
+        "by name is for you",
+    );
   });
 
   it("read-along turns are framed as read-along, never as addressed", async () => {
@@ -727,7 +728,7 @@ describe("slack ambient inbound", () => {
     const prompt = String(h.prompts[0]);
     expect(prompt).toContain("<reading-along>");
     expect(prompt).not.toContain("<addressed-to-you>");
-    expect(prompt).toContain("Slack user id U-BOT");
+    expect(prompt).toContain("Bot id: U-BOT");
     expect(h.openedTurns).toEqual([{ channel: "slack", addressed: false }]);
   });
 });

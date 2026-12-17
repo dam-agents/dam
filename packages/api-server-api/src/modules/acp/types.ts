@@ -108,6 +108,7 @@ export const steerRequestParamsSchema = z.object({
     platform: z.object({
       promptId: z.string().min(1),
       targetPromptId: z.string().min(1),
+      channelRules: z.string().min(1).optional(),
     }),
   }),
 });

@@ -2,6 +2,10 @@
 # (`copilot --acp`). Other drivers keep the defaults of the base manifest.
 manifestVersion: 1
 
+# The model sees the platform MCP server's instructions, so the standing rules
+# of a channel come from there and its turns carry only their own values.
+mcpServerInstructions: true
+
 # Copilot's BYOK provider speaks one wire API per process; Chat Completions
 # reaches the most providers. Its ACP takes the model as a session config
 # option, one of the models its providers file lists, each under the file's

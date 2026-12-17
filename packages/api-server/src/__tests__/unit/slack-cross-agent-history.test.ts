@@ -4,6 +4,10 @@ import {
   formatSlackTs,
 } from "../../modules/channels/infrastructure/agent-footer.js";
 import { configureLogger } from "../../core/logger.js";
+import {
+  slackRules,
+  slackWebLinks,
+} from "../../modules/channels/infrastructure/slack-rules-copy.js";
 import { slackWorkerHarness } from "../helpers/slack-worker.js";
 
 configureLogger({ level: "error", write: () => {} });
@@ -308,7 +312,7 @@ describe("slack cross-agent history attribution", () => {
     );
   });
 
-  it("points the legend and the turn contract at describe_channel_users by default (scopes unknown)", async () => {
+  it("points the legend and the rules at describe_channel_users, with user lookup left on, by default (scopes unknown)", async () => {
     const h = harness();
     h.gw.setHistory([
       {
@@ -337,9 +341,13 @@ describe("slack cross-agent history attribution", () => {
     expect(prompt).toContain(
       "call mcp__platform-outbound__describe_channel_users to find out who they are",
     );
-    expect(prompt).toContain(
-      'call mcp__platform-outbound__describe_channel_users with channel="slack"',
-    );
+    expect(prompt).not.toContain("User lookup: off");
+    expect(
+      slackRules({
+        brand: { name: "DAM", short: "dam" },
+        webLinks: slackWebLinks("http://ui"),
+      }),
+    ).toContain("or by the name you looked up, never as a bare id");
   });
 
   it("drops the describe_channel_users pointer once the app's users:read scope is confirmed missing", async () => {
@@ -386,7 +394,7 @@ describe("slack cross-agent history attribution", () => {
     });
 
     const prompt = String(h.prompts[0]);
-    expect(prompt).toContain("in a shared channel or group DM");
+    expect(prompt).toContain("Where: a shared channel or group DM");
     expect(prompt).toContain(
       "permalink: https://fake-workspace.slack.com/archives/C1/p11",
     );
@@ -404,7 +412,7 @@ describe("slack cross-agent history attribution", () => {
     });
 
     const prompt = String(h.prompts[0]);
-    expect(prompt).toContain("in a 1:1 direct message");
+    expect(prompt).toContain("Where: a 1:1 direct message");
     expect(prompt).not.toContain("shared channel or group DM");
   });
 
@@ -421,7 +429,7 @@ describe("slack cross-agent history attribution", () => {
     });
 
     const prompt = String(h.prompts[0]);
-    expect(prompt).toContain("in a shared channel or group DM");
+    expect(prompt).toContain("Where: a shared channel or group DM");
     expect(prompt).not.toContain("permalink");
   });
 
@@ -441,7 +449,7 @@ describe("slack cross-agent history attribution", () => {
 
     expect(h.prompts).toHaveLength(1);
     const prompt = String(h.prompts[0]);
-    expect(prompt).toContain("You're answering a message sent");
+    expect(prompt).toContain("Sent: ");
     expect(prompt).not.toContain("permalink");
   });
 });

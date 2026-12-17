@@ -45,6 +45,7 @@ type Prompt = {
   text: string;
   resumed: string | null;
   surface: string | undefined;
+  rules: string | undefined;
 };
 
 function textOf(prompt: string | ContentBlock[]): string {
@@ -117,6 +118,7 @@ function harness(
           text: textOf(prompt),
           resumed,
           surface: sendOpts.surface,
+          rules: sendOpts.channelRules,
         };
         prompts.push(record);
         await opts.onPrompt?.(record);
@@ -267,13 +269,14 @@ describe("a reply under a thread a session started", () => {
     expect(turn!.text).toContain(`chatId="${OTHER}"`);
     expect(turn!.text).toContain(`threadTs="${started.threadTs}"`);
     expect(turn!.text).toContain(
-      "it is not a message from the person you work with in this session",
+      "a message arrived in a Slack thread you started from this session.",
     );
+    expect(turn!.rules).toContain("not from the person you work with here");
     /* TEST_SCENARIO: AC-50 — a session started outside Slack is told the web
      * app's pages here too, so a reply in a thread can still send the person to
      * the page where a request is done. */
-    expect(turn!.text).toContain("http://ui/settings/connections");
-    expect(turn!.text).toContain("http://ui/settings/api-keys");
+    expect(turn!.rules).toContain("http://ui/settings/connections");
+    expect(turn!.rules).toContain("http://ui/settings/api-keys");
     expect(h.created).toEqual([]);
   });
 

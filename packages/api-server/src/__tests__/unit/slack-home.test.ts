@@ -16,10 +16,9 @@ import { homeActionOf } from "../../modules/channels/infrastructure/bolt-slack-g
 import { createSlackOwnerRequests } from "../../modules/channels/infrastructure/slack-owner-requests.js";
 import type { OwnerCard } from "../../modules/channels/infrastructure/owner-request-cards-repository.js";
 import {
-  slackTurnContract,
-  slackWebLinkSentences,
+  slackRules,
   webAppBase,
-} from "../../modules/channels/infrastructure/slack-turn-copy.js";
+} from "../../modules/channels/infrastructure/slack-rules-copy.js";
 import type { SlackOAuthPending } from "../../modules/channels/infrastructure/slack.js";
 import { configureLogger } from "../../core/logger.js";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
@@ -322,10 +321,18 @@ describe("the addresses the Home tab and a Slack answer carry", () => {
     expect(h.page()).not.toContain("http://ui//");
   });
 
-  it("carries one slash in a turn's links", async () => {
+  it("carries one slash in the links of a turn's rules", async () => {
+    const rules: string[] = [];
     const h = slackWorkerHarness({
       channels: [{ id: "C1", name: "team", botIsMember: true }],
       deps: { uiBaseUrl: "http://ui/" },
+      makeAcp: (base) => ({
+        ...base,
+        sendPrompt: (prompt, sendOpts) => {
+          rules.push(sendOpts.channelRules ?? "");
+          return base.sendPrompt(prompt, sendOpts);
+        },
+      }),
     });
     await h.worker.connect();
     await h.gw.fireMention({
@@ -336,10 +343,10 @@ describe("the addresses the Home tab and a Slack answer carry", () => {
       text: "<@U-BOT> add a GitHub connection",
     });
 
-    const prompt = JSON.stringify(h.prompts[0]);
-    expect(prompt).toContain("http://ui/settings/connections");
-    expect(prompt).toContain("http://ui/settings/api-keys");
-    expect(prompt).not.toContain("http://ui//");
+    expect(h.prompts).toHaveLength(1);
+    expect(rules[0]).toContain("http://ui/settings/connections");
+    expect(rules[0]).toContain("http://ui/settings/api-keys");
+    expect(rules[0]).not.toContain("http://ui//");
   });
 });
 
@@ -478,29 +485,17 @@ describe("what a Slack answer is told about the web app", () => {
     agentPage: "http://ui/sandboxes/",
   };
 
-  // TEST_SCENARIO: AC-50 — every Slack turn carries the web app's own addresses as Markdown, not as Slack link markup, so a request that is done in the browser is answered with the page that does it.
+  // TEST_SCENARIO: AC-50 — the Slack rules an agent gets once per Session carry the web app's own addresses as Markdown, not as Slack link markup, so a request that is done in the browser is answered with the page that does it.
   it("carries the pages a person is sent to", () => {
-    const contract = slackTurnContract({
-      replyThreadTs: "1.1",
-      eventTs: "1.1",
-      canLookupUsers: false,
-      permalink: null,
-      identity: {
-        brand: { name: "DAM", short: "dam" },
-        botUserId: null,
-        agentName: "Dammy",
-      },
-      reach: { isDirectMessage: true, ambient: false, channelHistory: null },
-      owner: null,
+    const rules = slackRules({
+      brand: { name: "DAM", short: "dam" },
       webLinks: links,
     });
 
-    const sentences = slackWebLinkSentences(links);
-    expect(contract).toContain(sentences);
-    expect(sentences).toContain("http://ui/settings/connections");
-    expect(sentences).toContain("http://ui/settings/api-keys");
-    expect(sentences).toContain("as a Markdown link or the bare address");
-    expect(sentences).not.toContain("<http://ui/settings|Settings>");
+    expect(rules).toContain("http://ui/settings/connections");
+    expect(rules).toContain("http://ui/settings/api-keys");
+    expect(rules).toContain("link the page as Markdown or a bare address");
+    expect(rules).not.toContain("<http://ui/settings|Settings>");
   });
 
   // TEST_SCENARIO: AC-50 — the DM's hello links the assistant's own page the same way, so a person who wants to change what it does is one press from the page that does it.

@@ -22,6 +22,10 @@ import {
 import { createConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
 import { mountMcpRoutes } from "./mcp-endpoint.js";
+import {
+  slackRules,
+  slackWebLinks,
+} from "../../modules/channels/infrastructure/slack-rules-copy.js";
 import type { OutsidePostRequests } from "../../modules/approvals/services/outside-post-requests.js";
 import type { AgentWebSearch } from "../../modules/web-search/services/platform-search.js";
 import { mountAgentKbRoutes } from "./kb-endpoint.js";
@@ -118,6 +122,13 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
     satelliteWaitDeadlineMs: config.satelliteWaitDeadlineMs,
     outsidePostRequestsFor: deps.outsidePostRequestsFor,
     ...(deps.webSearchFor ? { webSearchFor: deps.webSearchFor } : {}),
+    slackRules: () =>
+      channelManager.availableChannels().slack
+        ? slackRules({
+            brand: config.brand,
+            webLinks: slackWebLinks(config.uiBaseUrl),
+          })
+        : null,
   });
   mountAgentKbRoutes(app, {
     readAgent: (id) => deps.agentStateCache.get(id),

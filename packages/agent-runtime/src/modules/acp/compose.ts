@@ -159,6 +159,7 @@ export interface HarnessRuntime extends SessionHarness {
   initialize?: Record<string, unknown>;
   harnessState?: HarnessStateDialect;
   steering?: SessionSteering;
+  mcpServerInstructions?: boolean;
   loadTimeoutMs?: number;
   nonClaudeModelEnv?: Record<string, string>;
 }
@@ -548,6 +549,9 @@ export function composeAcp(opts: ComposeAcpOptions): {
           harnessState: HARNESS_STATE_PORTS[harness.harnessState],
         }),
         ...(harness?.steering && { steering: harness.steering }),
+        ...(harness?.mcpServerInstructions && {
+          mcpServerInstructions: true,
+        }),
         ...(harness?.loadTimeoutMs && {
           harnessLoadTimeoutMs: harness.loadTimeoutMs,
         }),

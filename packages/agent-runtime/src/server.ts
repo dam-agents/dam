@@ -514,6 +514,9 @@ const {
             harnessState: manifest.harnessState,
           }),
           ...(manifest.steering && { steering: manifest.steering }),
+          ...(manifest.mcpServerInstructions && {
+            mcpServerInstructions: true,
+          }),
           ...(manifest.sessionLoadTimeoutSeconds && {
             loadTimeoutMs: manifest.sessionLoadTimeoutSeconds * 1000,
           }),

@@ -4,6 +4,10 @@
 # defaults of the base manifest.
 manifestVersion: 1
 
+# The model sees the platform MCP server's instructions, so the standing rules
+# of a channel come from there and its turns carry only their own values.
+mcpServerInstructions: true
+
 # Bob has no per-session model switch, so the router sets each session's
 # model by Bob's X-Task-Id and maps the tier aliases its subagents ask for to
 # the session's subagent model. bobGateway: the runtime points

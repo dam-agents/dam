@@ -353,7 +353,7 @@ describe("what a turn is told", () => {
    * TEST_SCENARIO: An Agent asked inside a thread is handed only that thread,
    * so it learns that it can look further back only from its turn's contract.
    */
-  it("names read_channel_history with the conversation's chatId only where history is on", async () => {
+  it("says channel history is on, with the conversation's chatId, only where it is", async () => {
     const on = harness({ history: true });
     await on.worker.connect();
     await on.gw.fireMention({
@@ -364,7 +364,7 @@ describe("what a turn is told", () => {
       text: "what did we decide about shipping",
     });
     expect(String(on.prompts[0])).toContain(
-      `read_channel_history (chatId="${BOUND}")`,
+      `Channel history: on, chatId="${BOUND}"`,
     );
 
     const off = harness();
@@ -375,7 +375,7 @@ describe("what a turn is told", () => {
       ts: tsAt(200),
       text: "what did we decide about shipping",
     });
-    expect(String(off.prompts[0])).not.toContain("read_channel_history");
+    expect(String(off.prompts[0])).not.toContain("Channel history:");
   });
 
   it("hands a top-level turn the newest 100 top-level messages", async () => {
