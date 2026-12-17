@@ -431,6 +431,22 @@ export {
   type ArtifactWhoamiResponseMessage,
 } from "./modules/artifact-library/prompt.js";
 export {
+  pageConversationRefusalSchema,
+  pageConversationStartSchema,
+  pageConversationEntrySchema,
+  artifactOpenConversationInputSchema,
+  artifactListConversationsInputSchema,
+  artifactOpenConversationResultSchema,
+  artifactListConversationsResultSchema,
+  type PageConversationRefusal,
+  type PageConversationStart,
+  type PageConversationEntry,
+  type ArtifactOpenConversationInput,
+  type ArtifactListConversationsInput,
+  type ArtifactOpenConversationResult,
+  type ArtifactListConversationsResult,
+} from "./modules/artifact-library/conversation.js";
+export {
   PAGE_DATA_PIECE_MAX_BYTES,
   PAGE_DATA_TOTAL_MAX_BYTES,
   PAGE_DATA_MAX_PIECES,

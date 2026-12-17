@@ -3,8 +3,32 @@ Feature: Page conversations
   The owner chats from the page in the app, sees the reply while the agent writes it and the title of each step, can stop it, and finds the conversation again later.
   A conversation opens only for the owner, on a sealed page, with the page conversations feature on; everywhere else the page is told why.
 
-  @todo
   Rule: A page's conversation opens only for its owner, on a sealed page
+
+    Example: Ada opens the conversation "main" of her sealed board
+      Given Ada has the page conversations feature turned on
+      And Ada has the sealed artifacts feature turned on
+      And Ada has a running agent called "helper"
+      And "helper" has published an interactive page "board"
+      When Ada opens the conversation "main" of "board"
+      Then Ada gets the conversation "main" of "board" with "helper", with no message yet
+
+    Example: Ben is refused a conversation of Ada's board
+      Given Ada has the page conversations feature turned on
+      And Ada has the sealed artifacts feature turned on
+      And Ada has a running agent called "helper"
+      And "helper" has published an interactive page "board"
+      When Ben opens the conversation "main" of "board"
+      Then Ben is refused the conversation "main" of "board"
+
+    Example: Ada cannot open a conversation on a past version of her board
+      Given Ada has the page conversations feature turned on
+      And Ada has the sealed artifacts feature turned on
+      And Ada has a running agent called "helper"
+      And "helper" has published an interactive page "board"
+      And "board" has a newer version
+      When Ada opens the conversation "main" on the first version of "board"
+      Then Ada is told that chat is not available on a past version of "board"
 
   @todo
   Rule: A page chats with its agent in a conversation of its own
