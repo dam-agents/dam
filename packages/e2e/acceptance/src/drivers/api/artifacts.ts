@@ -100,5 +100,18 @@ export function apiArtifacts(world: World): ArtifactsDriver {
       expect(world.outcome?.refused).toBeUndefined();
       expect(world.outcome?.value).toEqual({ ok: false, reason });
     },
+    openShareLink: pageChatOnly,
+    openBesideChat: pageChatOnly,
+    sendFromPage: pageChatOnly,
+    expectChatReads: pageChatOnly,
+    expectChatWithout: pageChatOnly,
+    expectChatBesideWithout: pageChatOnly,
+    expectChatUnavailable: pageChatOnly,
+    expectApprovalNotice: pageChatOnly,
   };
+}
+
+function pageChatOnly(): Promise<void> {
+  test.skip(true, "a page's chat runs only in a browser");
+  return Promise.resolve();
 }

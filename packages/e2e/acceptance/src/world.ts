@@ -49,6 +49,7 @@ interface ArtifactRecord {
   owner: Persona;
   title: string;
   id: string;
+  shareUrl?: string;
 }
 
 interface AgentRecord {

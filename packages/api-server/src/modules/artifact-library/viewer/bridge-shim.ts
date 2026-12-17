@@ -14,6 +14,8 @@ import {
   SNAPSHOT_EXPLORE_LIMIT_MS,
   ARTIFACT_STORAGE_TYPE,
   ARTIFACT_STORAGE_NAME_PREFIX,
+  ARTIFACT_CONVERSATION_TYPE,
+  ARTIFACT_CONVERSATION_EVENT_TYPE,
 } from "api-server-api";
 import { artifactApiMethodSchema } from "agent-runtime-api";
 
@@ -76,6 +78,73 @@ const PAGE_CALL = `
   };
 `;
 
+const CONVERSATION_NAME_CHECK = `
+  const conversationName = (name) => {
+    if (typeof name !== "string" || !${ARTIFACT_PROMPT_CONVERSATION_PATTERN}.test(name))
+      throw new Error("Provide the conversation as 1 to 64 letters, digits, dots, underscores or hyphens.");
+    return name;
+  };
+`;
+
+const PAGE_CONVERSATIONS = `
+${CONVERSATION_NAME_CHECK}
+  const conversationEvents = ["message", "step", "queue", "state"];
+  const conversations = new Map();
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (event.source !== window.parent || !data || data.type !== ${JSON.stringify(ARTIFACT_CONVERSATION_EVENT_TYPE)}) return;
+    const held = conversations.get(data.conversation);
+    const handlers = held && held.open ? held.handlers.get(data.kind) : undefined;
+    if (!handlers) return;
+    const payload = data[data.kind];
+    for (const handler of [...handlers]) {
+      try { handler(payload); } catch (error) { setTimeout(() => { throw error; }); }
+    }
+  });
+  const conversation = (name) => {
+    const known = conversations.get(conversationName(name));
+    if (known) return known.api;
+    const held = { open: false, handlers: new Map(conversationEvents.map((kind) => [kind, new Set()])) };
+    const ask = (op, fields, pick) =>
+      call(Object.assign({ type: ${JSON.stringify(ARTIFACT_CONVERSATION_TYPE)}, op, conversation: name }, fields), pick);
+    held.api = Object.freeze({
+      open: () => ask("open", {}, (data) => {
+        held.open = true;
+        return { messages: data.messages, steps: data.steps, queue: data.queue, state: data.state, older: data.older };
+      }),
+      send(text) {
+        if (typeof text !== "string" || !text.trim() || text.length > ${ARTIFACT_PROMPT_MAX_LENGTH})
+          throw new Error("Provide a nonempty message of at most ${ARTIFACT_PROMPT_MAX_LENGTH} characters.");
+        return ask("send", { text }, (data) => ({ promptId: data.promptId, queued: data.queued }));
+      },
+      history(before) {
+        if (before === null) return Promise.resolve({ messages: [], steps: [], older: null });
+        if (typeof before !== "string" || !before)
+          throw new Error("Provide the older cursor that open or history gave.");
+        return ask("history", { before }, (data) => ({ messages: data.messages, steps: data.steps, older: data.older }));
+      },
+      stop: () => ask("stop", {}, () => undefined),
+      close() {
+        held.open = false;
+        return ask("close", {}, () => undefined);
+      },
+      on(kind, handler) {
+        if (!held.handlers.has(kind)) throw new Error("Use one of these events: " + conversationEvents.join(", ") + ".");
+        if (typeof handler !== "function") throw new Error("Provide the handler as a function.");
+        held.handlers.get(kind).add(handler);
+      },
+      off(kind, handler) {
+        const handlers = held.handlers.get(kind);
+        if (handlers) handlers.delete(handler);
+      },
+    });
+    conversations.set(name, held);
+    return held.api;
+  };
+  const conversationList = () =>
+    call({ type: ${JSON.stringify(ARTIFACT_CONVERSATION_TYPE)}, op: "list" }, (data) => data.conversations);
+`;
+
 export const PAGE_STORAGE_FALLBACK = `<script>(() => {
   try { window.localStorage.getItem("platform-storage-probe"); return; } catch {}
   const prefix = ${JSON.stringify(ARTIFACT_STORAGE_NAME_PREFIX)};
@@ -111,18 +180,18 @@ export const ARTIFACT_BRIDGE_SHIM_BODY = `
 window.platform = (() => {
 ${PAGE_CALL}
 ${PAGE_DATA_FACADE}
+${PAGE_CONVERSATIONS}
   return Object.freeze({
     sendPrompt(prompt, options) {
       if (typeof prompt !== "string" || !prompt.trim() || prompt.trim().length > ${ARTIFACT_PROMPT_MAX_LENGTH})
         throw new Error("Provide a nonempty prompt of at most ${ARTIFACT_PROMPT_MAX_LENGTH} characters.");
       if (options !== undefined && (options === null || typeof options !== "object"))
         throw new Error("Provide the options as an object, such as { newSession: true }.");
-      const conversation = options ? options.conversation : undefined;
-      if (conversation !== undefined && (typeof conversation !== "string" || !${ARTIFACT_PROMPT_CONVERSATION_PATTERN}.test(conversation)))
-        throw new Error("Provide the conversation as 1 to 64 letters, digits, dots, underscores or hyphens.");
+      const named = options ? options.conversation : undefined;
+      if (named !== undefined) conversationName(named);
       const message = { type: ${JSON.stringify(ARTIFACT_PROMPT_TYPE)}, prompt };
       if (options && options.newSession === true) message.newSession = true;
-      if (conversation !== undefined) message.conversation = conversation;
+      if (named !== undefined) message.conversation = named;
       window.parent.postMessage(message, "*");
     },
     request({ method, path, body, contentType } = {}) {
@@ -140,6 +209,8 @@ ${PAGE_DATA_FACADE}
     whoami() {
       return call({ type: ${JSON.stringify(ARTIFACT_WHOAMI_TYPE)} }, (data) => ({ role: data.role, email: data.email, sub: data.sub }));
     },
+    conversation,
+    conversations: conversationList,
     data,
     live: true,
   });
@@ -253,6 +324,7 @@ ${PAGE_CALL}
 ${PAGE_DATA_FACADE}
 ${check ? SNAPSHOT_CHECK : "  const exploring = false;\n  const report = () => {};"}
 ${SNAPSHOT_PIECE_ADDRESSES}
+${CONVERSATION_NAME_CHECK}
   const message = ${JSON.stringify(SNAPSHOT_BRIDGE_REFUSAL)};
   let notice = null;
   let hideTimer;
@@ -282,6 +354,14 @@ ${SNAPSHOT_PIECE_ADDRESSES}
     },
     whoami() {
       return Promise.resolve({ role: "public", email: null, sub: null });
+    },
+    conversation(name) {
+      conversationName(name);
+      const refused = () => Promise.reject(refuse());
+      return Object.freeze({ open: refused, send: refused, history: refused, stop: refused, close: refused, on() {}, off() {} });
+    },
+    conversations() {
+      return Promise.reject(refuse());
     },
     data: pageData,
     live: false,

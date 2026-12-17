@@ -48,20 +48,109 @@ Feature: Page conversations
       When Ada opens the conversation "main" on the first version of "board"
       Then Ada is told that chat is not available on a past version of "board"
 
-  @todo
+    @ui
+    Example: Ada is told at once that chat on her unsealed board needs a sealed page
+      Given Ada has the page conversations feature turned on
+      And Ada has the sealed artifacts feature turned off
+      And Ada has a running agent called "helper"
+      And "helper" has published a chat page "board"
+      When Ada opens the artifact "board"
+      Then Ada is told at once that chat on "board" needs a sealed page
+
+    @ui
+    Example: Ada, with page conversations off, is told at once that chat on her board is turned off
+      Given Ada has the page conversations feature turned off
+      And Ada has the sealed artifacts feature turned on
+      And Ada has a running agent called "helper"
+      And "helper" has published a chat page "board"
+      When Ada opens the artifact "board"
+      Then Ada is told at once that chat on "board" is turned off for her
+
+    @ui
+    Example: Ben is told on the share link of Ada's board that chat is not available there
+      Given Ada has the page conversations feature turned on
+      And Ada has the sealed artifacts feature turned on
+      And Ada has a running agent called "helper"
+      And "helper" has published a chat page "board"
+      And Ada has named Ben a viewer of "board"
+      When Ben opens the share link of "board"
+      Then Ben is told on "board" at once that chat is not available on a share link
+
+    @ui
+    Example: Jo, signed out, is told on Ada's public board that chat is not available in its snapshot
+      Given Ada has the page conversations feature turned on
+      And Ada has the sealed artifacts feature turned on
+      And Ada has a running agent called "helper"
+      And "helper" has published a chat page "board"
+      And Ada has made "board" public
+      When Jo opens the share link of "board" without signing in
+      Then Jo is told on "board" at once that chat is not available in a snapshot
+
   Rule: A page chats with its agent in a conversation of its own
 
-  @todo
+    @ui
+    Example: Ada says Hello from her board and reads helper's answer there, not in the chat beside it
+      Given Ada has the page conversations feature turned on
+      And Ada has the sealed artifacts feature turned on
+      And Ada has a running agent called "helper" that answers "Hello Ada"
+      And "helper" has published a chat page "board"
+      And Ada has an answer from "helper" to "Good morning" in the chat
+      When Ada sends "Hello" from "board" beside her chat with "helper"
+      Then Ada reads "Hello Ada" in the chat of "board"
+      And the chat beside "board" does not show "Hello"
+
   Rule: The owner finds a conversation again
 
-  @todo
+    @ui
+    Example: Ada opens her board again and finds what she and helper said
+      Given Ada has the page conversations feature turned on
+      And Ada has the sealed artifacts feature turned on
+      And Ada has a running agent called "helper" that answers "Hello Ada"
+      And "helper" has published a chat page "board"
+      And Ada has sent "Hello" from "board" and read the answer "Hello Ada"
+      When Ada opens the artifact "board"
+      Then Ada reads her "Hello" and the answer "Hello Ada" in the chat of "board"
+
   Rule: The owner can stop a reply
 
-  @todo
+    # The suite's mock agent answers session/cancel and goes on writing its
+    # scripted reply, so a reply it writes never ends stopped. Stop is checked
+    # with a real harness in the smoke test.
+    @ui @skip
+    Example: Ada stops helper's long reply on her board
+      Given Ada has the page conversations feature turned on
+      And Ada has the sealed artifacts feature turned on
+      And Ada has a running agent called "helper"
+      And "helper" writes a long reply that starts with "Counting"
+      And "helper" has published a chat page "board"
+      And Ada has sent "Count to sixty" from "board", and its reply runs
+      When Ada stops the reply on "board"
+      Then Ada is told on "board" that the reply stopped
+
   Rule: A page reads what the agent writes and the title of each step, never a step's result
 
-  @todo
+    @ui
+    Example: Ada's board shows the step "Read sales.csv" and helper's answer, never what the step read
+      Given Ada has the page conversations feature turned on
+      And Ada has the sealed artifacts feature turned on
+      And Ada has a running agent called "helper"
+      And "helper" answers "March fell by 4%" after a step "Read sales.csv" that read "the secret figures"
+      And "helper" has published a chat page "board"
+      When Ada sends "Why did March drop?" from "board"
+      Then Ada reads the step "Read sales.csv" done and the answer "March fell by 4%" in the chat of "board"
+      And the chat of "board" never shows "the secret figures"
+
   Rule: A reply that needs an approval waits for the owner
+
+    @ui
+    Example: Ada is told that helper's reply on her board waits for her approval
+      Given Ada has the page conversations feature turned on
+      And Ada has the sealed artifacts feature turned on
+      And Ada has a running agent called "helper"
+      And "helper" has published a chat page "board"
+      When Ada sends from "board" a message whose reply needs her approval
+      Then Ada is told on "board" that the reply waits for her approval
+      And Ada is told beside "board" that the agent waits for her approval, with a way to its session
 
   Rule: Where a page cannot chat, its prompts reach its agent as before
 

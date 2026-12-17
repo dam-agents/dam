@@ -26,6 +26,7 @@ export function useSetFeature() {
         trpc.features.flags.queryKey(),
         trpc.connections.list.queryKey(),
         trpc.harnessConfig.status.pathKey(),
+        trpc.artifactLibrary.preview.queryKey(),
       ],
       errorToast: "Couldn't update the feature flag",
     },

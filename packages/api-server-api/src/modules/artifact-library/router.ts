@@ -75,7 +75,7 @@ export const artifactLibraryRouter = t.router({
     input: artifactContentInputSchema,
     agent: (input) => ({ kind: "artifact", artifactId: input.id }),
   }).query(({ ctx, input }) =>
-    ctx.artifactLibrary.getPreviewHtml(input.id, input.version),
+    ctx.artifactLibrary.getPreview(input.id, input.version),
   ),
 
   pageData: onAgent({

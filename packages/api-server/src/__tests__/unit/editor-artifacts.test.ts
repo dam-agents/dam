@@ -32,7 +32,7 @@ function setup(caller: Authenticated) {
     list: vi.fn(async () => []),
     get: vi.fn(async (id: string) => ({ id })),
     getContent: vi.fn(async (id: string) => ({ id })),
-    getPreviewHtml: vi.fn(async () => "<p></p>"),
+    getPreview: vi.fn(async () => ({ html: "<p></p>", sealed: false })),
     listVersions: vi.fn(async () => []),
     openConversation: vi.fn(async () => ({
       ok: false,
@@ -100,7 +100,7 @@ describe("an Agent Editor and the Shared Agent's artifacts", () => {
         });
       expect(artifactLibrary.get).not.toHaveBeenCalled();
       expect(artifactLibrary.getContent).not.toHaveBeenCalled();
-      expect(artifactLibrary.getPreviewHtml).not.toHaveBeenCalled();
+      expect(artifactLibrary.getPreview).not.toHaveBeenCalled();
       expect(artifactLibrary.listVersions).not.toHaveBeenCalled();
     },
   );

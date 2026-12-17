@@ -18,6 +18,7 @@ import {
 import { useArtifactEditor } from "../hooks/use-artifact-editor.js";
 import { useArtifactSessionPrompt } from "../hooks/use-artifact-session-prompt.js";
 import { useConfirmDeleteArtifact } from "../hooks/use-confirm-delete-artifact.js";
+import { useFrameConversations } from "../hooks/use-frame-conversations.js";
 import { useStartArtifactSession } from "../hooks/use-start-artifact-session.js";
 import {
   canSendArtifactChatPrompt,
@@ -35,6 +36,7 @@ import {
 } from "./artifact-bar-actions.js";
 import { ArtifactSourceView } from "./artifact-source-view.js";
 import { BlockedNotice } from "./blocked-notice.js";
+import { ConversationApprovalNotice } from "./conversation-approval-notice.js";
 import { DeferredFrame } from "./deferred-frame.js";
 import { MoveArtifactDialog } from "./move-artifact-dialog.js";
 import { RenameArtifactDialog } from "./rename-artifact-dialog.js";
@@ -140,11 +142,18 @@ export function ArtifactPanel({
   const frameKey = `${artifactId}@${shownVersion}${agentGone ? ":snapshot" : ""}`;
   const [blockedFrame, setBlockedFrame] = useState<string | null>(null);
   const onBlocked = useCallback(() => setBlockedFrame(frameKey), [frameKey]);
+  const conversations = useFrameConversations(
+    artifact,
+    shownVersion,
+    agentGone,
+    frameKey,
+    preview.data?.sealed ?? false,
+  );
   const frame =
     artifact && preview.data ? (
       <DeferredFrame
         key={frameKey}
-        html={preview.data}
+        html={preview.data.html}
         title={artifact.title}
         className="h-full w-full bg-white"
         deferMs={0}
@@ -152,7 +161,9 @@ export function ArtifactPanel({
         onNewSessionPrompt={sessionPrompt}
         agentApiArtifactId={agentApiOpen ? artifact.id : undefined}
         pageDataArtifactId={artifact.interactive ? artifact.id : undefined}
+        conversations={conversations.conversations}
         onBlocked={onBlocked}
+        onApprovalWaiting={conversations.onApprovalWaiting}
       />
     ) : null;
   const frameFallback = (
@@ -263,6 +274,9 @@ export function ArtifactPanel({
               </p>
             )}
             {blockedFrame === frameKey && <BlockedNotice artifact={artifact} />}
+            {conversations.waiting && (
+              <ConversationApprovalNotice waiting={conversations.waiting} />
+            )}
             <div className="min-h-0 flex-1">{frame ?? frameFallback}</div>
           </div>
         ) : (
