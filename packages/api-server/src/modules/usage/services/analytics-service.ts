@@ -33,7 +33,6 @@ export function createAnalyticsService(
         kitAgents,
         agentsCreated,
         oomRestarts,
-        knowledgeBaseConnectionIds,
         providerConnectionIds,
         liveAgents,
       ] = await Promise.all([
@@ -44,7 +43,6 @@ export function createAnalyticsService(
         deps.repo.kitAgents(),
         deps.repo.agentsCreated(),
         deps.repo.outOfMemoryRestarts(OUT_OF_MEMORY_WINDOW_DAYS),
-        deps.repo.knowledgeBaseConnectionIds(),
         deps.repo.providerConnectionIds(),
         deps.listLiveAgents(),
       ]);
@@ -58,7 +56,6 @@ export function createAnalyticsService(
           agentsCreated,
           liveAgents,
           oomRestarts,
-          knowledgeBaseConnectionIds,
           providerConnectionIds,
           sizing: deps.sizing,
         },

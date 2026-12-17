@@ -15,7 +15,6 @@ import {
   IBM_LITELLM_HOST,
   CURVE_BENDER_HOST,
   BOB_HOST,
-  SHARED_KB_TEMPLATE_ID,
   S3_COMPATIBLE_TEMPLATE_ID,
   DAM_TEMPLATE_ID,
 } from "api-server-api";
@@ -1037,23 +1036,6 @@ const CUSTOM_MCP_NONE: NoneConnectionTemplate = {
   contributions: [],
 };
 
-function sharedKnowledgeBase(shareBaseUrl?: string): HeaderConnectionTemplate {
-  const url = shareBaseUrl ? new URL(shareBaseUrl) : null;
-  const host = url ? `${url.hostname}${url.port ? `:${url.port}` : ""}` : "";
-  return {
-    id: SHARED_KB_TEMPLATE_ID,
-    name: "Shared knowledge base",
-    category: "mcp",
-    isCustom: false,
-    description:
-      "Read-only access to a knowledge base someone shared with you, via its share link.",
-    iconSlug: "mcp",
-    authKind: "header",
-    host,
-    contributions: [],
-  };
-}
-
 function dam(
   baseUrl: string,
   brandName: string,
@@ -1095,7 +1077,6 @@ function assertContributionsParse(
 export function buildCatalog(
   creds: OperatorCredentials = {},
   opts: {
-    shareBaseUrl?: string;
     curveBenderDeployment?: boolean;
     damBaseUrl?: string;
     brandName?: string;
@@ -1110,7 +1091,6 @@ export function buildCatalog(
   return assertContributionsParse([
     ...(damTemplate ? [damTemplate] : []),
     ...(opts.curveBenderDeployment ? [CURVE_BENDER_DEPLOYMENT] : []),
-    sharedKnowledgeBase(opts.shareBaseUrl),
     ANTHROPIC,
     ANTHROPIC_OAUTH,
     OPENAI,

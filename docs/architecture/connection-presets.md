@@ -27,16 +27,6 @@ With OAuth, the entry carries a placeholder in its authorization header.
 With a static header credential, the gateway adds the header instead, as for a Custom Header credential.
 How the OAuth client and scopes are found is on [connections](connections.md#mcp-servers).
 
-### Shared knowledge base
-
-A hidden template behind [knowledge-base sharing](knowledge-bases.md#sharing-a-snapshot), shown only in an agent's Knowledge settings.
-The owner pastes a share string, and the platform checks it against a live share.
-The Connection is identified by the knowledge base it reaches, not by the link it came from.
-So a fresh link to a knowledge base already connected updates the existing Connection, one per knowledge base per owner.
-These Connections add no MCP entry of their own.
-One built-in entry serves all of an agent's shares, and the platform serves the reads inside the cluster, so the agent needs no egress for them.
-An owner may hold only a limited number of them.
-
 ### App preset: Kubernetes / OpenShift
 
 The owner supplies the cluster's API endpoint, a service account token and, only when the cluster's certificate is not publicly trusted, its CA.
@@ -138,4 +128,3 @@ It sets no env, so the agent holds no placeholder for it ([connections](connecti
 - [github-connections](github-connections.md): the GitHub presets.
 - [credential-gateway](credential-gateway.md): header injection, request signing and the chain to the install's own Service.
 - [harness-config](harness-config.md): the model catalog and the Model Router.
-- [knowledge-bases](knowledge-bases.md): sharing a knowledge base.

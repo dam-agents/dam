@@ -2,11 +2,7 @@
 import type { AddressInfo } from "node:net";
 import { createServer, type Server } from "node:http";
 import { serve } from "@hono/node-server";
-import {
-  OVERSIZED_ARRAY_MESSAGE,
-  type ApiContext,
-  type KbPublishGate,
-} from "api-server-api";
+import { OVERSIZED_ARRAY_MESSAGE, type ApiContext } from "api-server-api";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -162,11 +158,10 @@ describe("request body bounds", () => {
       hello: {} as never,
       spendCalls: {} as never,
       sessionDirectory: {} as never,
-      kbPublish: {} as KbPublishGate,
       toolApprovalsFor: () => ({}) as never,
     });
     const url = (size: number) =>
-      `http://h/api/agents/a1/trpc/${batchPath("kbPublish.request", size)}`;
+      `http://h/api/agents/a1/trpc/${batchPath("spend.v1.callCosts", size)}`;
 
     const over = await app.request(url(MAX_TRPC_BATCH_SIZE + 1), post("{}"));
     expect(over.status).toBe(400);

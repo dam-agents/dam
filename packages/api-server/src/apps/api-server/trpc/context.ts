@@ -70,7 +70,6 @@ import {
   composeStarterKitsForOwner,
   createKitSeedDelivery,
 } from "../../../modules/starter-kits/index.js";
-import { composeKbSharesForOwner } from "../../../modules/kb-shares/index.js";
 import { composeCaseStudiesForOwner } from "../../../modules/case-studies/index.js";
 import { carriesInspectorRole } from "../../../modules/usage/infrastructure/actor-role-flags.js";
 import { createAgentImageReader } from "../agent-image.js";
@@ -201,7 +200,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     terms,
     isTermsAccepted,
     e2e,
-    artifacts,
     k8sClient,
     agentsRepo,
     templatesRepo,
@@ -290,7 +288,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       signedIn,
       parentOf: storedParentOf(db),
       grantCheck: { ...acting, reaches: composeBoundaryReach(db) },
-      maxSharedKbConnections: config.kbShareMaxConnectionsPerOwner,
       db,
       templates: connectionsBoot.templates,
       oauthEngine: connectionsBoot.oauthEngine,
@@ -478,19 +475,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       owner: owner,
       agentBinding: access.agents,
       agentExists,
-    });
-    const { kbShares } = composeKbSharesForOwner({
-      owner: owner,
-      db,
-      agents,
-      namespace: config.namespace,
-      store: artifacts,
-      ensureReady: (agentId) => agentsRepo.ensureReady(agentId),
-      publishLimits: {
-        perFileMaxBytes: config.kbSharePerFileMaxBytes,
-        totalMaxBytes: config.kbShareTotalMaxBytes,
-        maxFiles: config.kbShareMaxFiles,
-      },
     });
     const provisioning = assistantProvisioningGuard();
     const { assistants, ensure: ensureAssistant } = composeAssistantsForOwner({
@@ -898,7 +882,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       ),
       starterKits,
       kitReports,
-      kbShares,
       artifactLibrary,
       caseStudies,
       caseStudyAgent,

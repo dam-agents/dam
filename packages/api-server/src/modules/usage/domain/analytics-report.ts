@@ -59,7 +59,6 @@ export type AnalyticsFacts = {
   agentsCreated: ReadonlyArray<AgentCreatedFact>;
   liveAgents: ReadonlyArray<LiveAgentFact>;
   oomRestarts: ReadonlyArray<OutOfMemoryRestart>;
-  knowledgeBaseConnectionIds: ReadonlySet<string>;
   providerConnectionIds: ReadonlySet<string>;
   sizing: AgentSizing;
 };
@@ -140,6 +139,5 @@ export type AnalyticsReport = {
     sizes: SizeRow[];
     disk: Share[];
     connections: Share[];
-    knowledgeBases: Share[];
   };
 };

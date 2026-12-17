@@ -27,7 +27,6 @@ const stored: KubeObject = {
       "agent-platform.ai/roll-rev": "rev-7",
       "agent-platform.ai/agent-kind": "stock",
       "agent-platform.ai/kb-template": "kb-1",
-      "agent-platform.ai/kb-share-roots": "/home/agent/work,/home/agent/notes",
       "agent-platform.ai/starter-kit": "python-service",
       "agent-platform.ai/starter-kit-onboarded": "2026-10-02T09:00:00Z",
       "agent-platform.ai/starter-kit-seed": JSON.stringify({
@@ -98,7 +97,6 @@ describe("an Agent crossing to rows and back", () => {
       stopRequested: true,
       disabled: false,
       kbTemplateId: "kb-1",
-      kbShareRoots: ["/home/agent/work", "/home/agent/notes"],
       starterKit: "python-service",
       starterKitDefaultModel: "claude",
       imageUpdateFrom: "agent:0",

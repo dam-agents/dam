@@ -520,11 +520,11 @@ describe("starter kits: apply", () => {
     });
   });
 
-  it("creates a knowledge-base kit as a regular kit: its share roots stamped, its install queued before its first session", async () => {
+  it("creates a knowledge-base kit as a regular kit: its install queued before its first session", async () => {
     const wiki = kit({
       schedules: [],
       seed: undefined,
-      knowledgeBase: { shareRoots: ["wiki", "sources"] },
+      knowledgeBase: {},
       install: {
         command: "curl -fsSL https://example.com/bootstrap.sh | bash",
       },
@@ -535,7 +535,6 @@ describe("starter kits: apply", () => {
     expect(calls.created[0]).toMatchObject({
       name: "team wiki",
       templateId: "codex",
-      kbShareRoots: ["wiki", "sources"],
       starterKit: "platform/code-reviewer@abc123",
     });
     const events = calls.bumped.flatMap((b) => b.events);

@@ -3,7 +3,7 @@
 
 The stream is the one the DAM web app itself listens to: tRPC subscription `events.owner` (SSE) at
 $DAM_SERVER/api/trpc/events.owner. Each event only says *what* changed for *which* agent
-(topics: sync, agents, approvals, schedules, harnessConfig, attention, artifacts, kbShares, gettingStarted);
+(topics: sync, agents, approvals, schedules, harnessConfig, attention, artifacts, gettingStarted);
 the details are then read with the usual NON-waking calls:
 
   approvals            -> approvals.collect(light)  (+ the model run that explains a new web request)

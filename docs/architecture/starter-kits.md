@@ -56,7 +56,7 @@ A kit may declare:
 - **Channels**, as suggestions only: a channel never blocks apply.
 - **External Skills** from other repositories, installed through the Skill Set apply ([skills](skills.md#skill-set)).
 - **Bundled Skills** inside the definition, listed for display only; the harness finds them in the checkout.
-- Knowledge base **share roots**, when what the kit creates publishes a [knowledge base](knowledge-bases.md).
+- A **knowledge-base** mark, when what the kit creates is a [knowledge base](knowledge-bases.md).
 - An **onboarding** choice for the first session.
 
 The seed, install command and external skills are one setup definition.

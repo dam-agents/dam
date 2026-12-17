@@ -3,7 +3,6 @@ import { artifactApiRouter } from "./modules/artifact-api/router.js";
 import { browserRouter } from "./modules/browser/router.js";
 import { changesRouter } from "./modules/changes/router.js";
 import { filesRouter } from "./modules/files/router.js";
-import { kbPublishRouter } from "./modules/kb-publish/router.js";
 import { sessionsRouter } from "./modules/sessions/router.js";
 import { skillsRouter } from "./modules/skills/router.js";
 import { runtimeRouter } from "./modules/runtime/router.js";
@@ -15,7 +14,6 @@ export const appRouter = t.router({
   browser: browserRouter,
   changes: changesRouter,
   files: filesRouter,
-  kbPublish: kbPublishRouter,
   sessions: sessionsRouter,
   skills: skillsRouter,
   runtime: runtimeRouter,

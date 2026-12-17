@@ -29,7 +29,6 @@ type KitToApply = Omit<LoadedKit, "publisher">;
 
 export interface KitStamp {
   starterKit: string;
-  kbShareRoots?: string[];
 }
 
 export type KitSeedAnswer =
@@ -387,16 +386,8 @@ export function createKitApplyToAgent(deps: KitApplyToAgentDeps) {
       input.skipSchedules,
       input.scheduleOverrides,
     );
-    const shareRoots = kit.knowledgeBase?.shareRoots ?? [];
     await deps.stampKit(agent.id, {
       starterKit: kitRef(loaded.catalog, kit.id, version),
-      ...(shareRoots.length > 0
-        ? {
-            kbShareRoots: [
-              ...new Set([...(agent.kbShareRoots ?? []), ...shareRoots]),
-            ],
-          }
-        : {}),
     });
     onRecorded();
     await steps.onboard(

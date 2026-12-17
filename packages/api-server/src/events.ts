@@ -74,8 +74,6 @@ export enum EventType {
   FeatureFlagChanged = "FeatureFlagChanged",
   ApiKeyChanged = "ApiKeyChanged",
   EntryPointChosen = "EntryPointChosen",
-  KbSharePublished = "KbSharePublished",
-  KbSharePublishFailed = "KbSharePublishFailed",
   StarterKitOnboarded = "StarterKitOnboarded",
   IdentityLinked = "IdentityLinked",
   AgentOutOfMemory = "AgentOutOfMemory",
@@ -547,19 +545,6 @@ export type EntryPointChosen = {
   restricted?: boolean;
 };
 
-export type KbSharePublished = {
-  type: EventType.KbSharePublished;
-  agentId: string;
-  ownerSub: string;
-};
-
-export type KbSharePublishFailed = {
-  type: EventType.KbSharePublishFailed;
-  agentId: string;
-  ownerSub: string;
-  reason: string;
-};
-
 export type StarterKitOnboarded = {
   type: EventType.StarterKitOnboarded;
   agentId: string;
@@ -695,8 +680,6 @@ export type DomainEvent =
   | FeatureFlagChanged
   | ApiKeyChanged
   | EntryPointChosen
-  | KbSharePublished
-  | KbSharePublishFailed
   | StarterKitOnboarded
   | IdentityLinked
   | AgentOutOfMemory

@@ -90,12 +90,6 @@ export function hintFor(event: DomainEvent): {
       };
     case EventType.ArtifactFolderChanged:
       return { ownerSub: event.ownerSub, hint: { topic: "artifacts" } };
-    case EventType.KbSharePublished:
-    case EventType.KbSharePublishFailed:
-      return {
-        ownerSub: event.ownerSub,
-        hint: { topic: "kbShares", agentId: event.agentId },
-      };
     case EventType.AvatarUnlocked:
     case EventType.GettingStartedReset:
       return { ownerSub: event.ownerSub, hint: { topic: "gettingStarted" } };

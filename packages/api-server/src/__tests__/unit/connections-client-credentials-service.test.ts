@@ -113,7 +113,6 @@ function makeService(
     oauthCallbackUrl: "https://cb.example/oauth/callback",
     brandName: "Test",
     connectionLock: (_key, fn) => fn(),
-    resolveKbShare: unused(),
   });
   return { svc, repo, rows, stored, deleted, tokenCalls };
 }

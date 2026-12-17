@@ -18,7 +18,6 @@ import { egressRulesRouter } from "./modules/egress-rules/router.js";
 import { webSearchRouter } from "./modules/web-search/router.js";
 import { environmentsRouter } from "./modules/environments/router.js";
 import { eventsRouter } from "./modules/events/router.js";
-import { kbSharesRouter } from "./modules/kb-shares/router.js";
 import { operatorRouter } from "./modules/operator/router.js";
 import { profilesRouter } from "./modules/profiles/router.js";
 import { providerStatusRouter } from "./modules/provider-status/router.js";
@@ -58,7 +57,6 @@ export const appRouter = t.router({
   webSearch: webSearchRouter,
   apps: environmentsRouter,
   starterKits: starterKitsRouter,
-  kbShares: kbSharesRouter,
   artifactLibrary: artifactLibraryRouter,
   caseStudies: caseStudiesRouter,
   features: featuresRouter,

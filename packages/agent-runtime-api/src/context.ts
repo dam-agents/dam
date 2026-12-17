@@ -2,7 +2,6 @@ import type { ArtifactApiService } from "./modules/artifact-api/types.js";
 import type { BrowserService } from "./modules/browser/types.js";
 import type { ChangesService } from "./modules/changes/types.js";
 import type { FilesService } from "./modules/files/types.js";
-import type { KbPublishService } from "./modules/kb-publish/types.js";
 import type { SessionsService } from "./modules/sessions/types.js";
 import type { SkillsService } from "./modules/skills/types.js";
 import type { RuntimeChannelService } from "./modules/runtime/service.js";
@@ -14,7 +13,6 @@ export interface AgentRuntimeContext {
   browser: BrowserService;
   changes: ChangesService;
   files: FilesService;
-  kbPublish: KbPublishService;
   sessions: SessionsService;
   skills: SkillsService;
   runtime: RuntimeChannelService;

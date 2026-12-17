@@ -214,7 +214,6 @@ export interface Agent {
   kind?: AgentKind;
   restricted: boolean;
   kbTemplateId?: string;
-  kbShareRoots?: string[];
   starterKit?: string;
   starterKitOnboarded?: string;
   starterKitSeed?: SeedStamp;

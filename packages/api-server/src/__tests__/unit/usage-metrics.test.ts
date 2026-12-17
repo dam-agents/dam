@@ -80,7 +80,6 @@ describe("usage metrics", () => {
         { id: "agent-3", starterKit: null, spawnedByAgentId: "agent-1" },
       ],
       slackWorkspacesByState: async () => [{ state: "active", count: 2 }],
-      activeKbShares: async () => 3,
       skillSets: async () => 4,
     };
     reader = new PeriodicExportingMetricReader({
@@ -499,22 +498,11 @@ describe("usage metrics", () => {
     );
   });
 
-  /** TEST_SCENARIO: knowledge base sharing and skill sets had no counter, so
-   *  their use was only guessable from request volume. */
-  it("counts knowledge base share publishes and skill set changes", async () => {
+  /** TEST_SCENARIO: skill sets had no counter, so their use was only
+   *  guessable from request volume. */
+  it("counts skill set changes", async () => {
     start();
 
-    emit({
-      type: EventType.KbSharePublished,
-      agentId: "agent-1",
-      ownerSub: "user-1",
-    });
-    emit({
-      type: EventType.KbSharePublishFailed,
-      agentId: "agent-1",
-      ownerSub: "user-1",
-      reason: "free-form text that must not become a dimension",
-    });
     emit({
       type: EventType.SkillSetSaved,
       actorSub: "user-1",
@@ -527,17 +515,6 @@ describe("usage metrics", () => {
       surface: "ui",
     });
 
-    expect(
-      await seriesOf(
-        "platform.kb_share.publish.total",
-        "platform.kb_share.outcome",
-      ),
-    ).toEqual(
-      new Map([
-        ["success", 1],
-        ["failure", 1],
-      ]),
-    );
     expect(
       await seriesOf(
         "platform.skill_set.change.total",
@@ -562,9 +539,6 @@ describe("usage metrics", () => {
 
     expect(await points("platform.skill_sets")).toEqual([
       { attributes: {}, value: 4 },
-    ]);
-    expect(await points("platform.knowledge_bases.shared")).toEqual([
-      { attributes: {}, value: 3 },
     ]);
 
     await usageMetrics.stateGaugesRole.onLost();
@@ -682,11 +656,6 @@ describe("usage metrics", () => {
       resolution: "allow",
     });
     emit({
-      type: EventType.KbSharePublished,
-      agentId: "agent-1",
-      ownerSub: "user-1",
-    });
-    emit({
       type: EventType.SkillSetSaved,
       actorSub: "user-1",
       surface: "ui",
@@ -721,11 +690,9 @@ describe("usage metrics", () => {
       ],
       "platform.entry_point.choice.total": ["platform.entry_point.choice"],
       "platform.approval.resolution.total": ["platform.approval.resolution"],
-      "platform.kb_share.publish.total": ["platform.kb_share.outcome"],
       "platform.skill_set.change.total": ["platform.skill_set.action"],
       "platform.agents": ["platform.agent.harness", "platform.agent.origin"],
       "platform.slack.workspaces": ["platform.slack.credential_state"],
-      "platform.knowledge_bases.shared": [],
       "platform.skill_sets": [],
     };
 

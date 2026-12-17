@@ -72,7 +72,6 @@ export const agentNameSchema = z
   });
 
 export const agentCreateInputSchema = z.object({
-  kbShareRoots: z.array(z.string().min(1)).min(1).max(20).optional(),
   name: agentNameSchema,
   templateId: z.string().optional(),
   image: z.string().optional(),

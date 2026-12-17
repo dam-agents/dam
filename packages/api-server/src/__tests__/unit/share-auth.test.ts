@@ -27,7 +27,7 @@ import {
   type ShareIdentityProvider,
 } from "../../modules/artifact-library/services/share-auth-service.js";
 import { createShareAuthRoutes } from "../../modules/artifact-library/viewer/share-auth-routes.js";
-import { createShareHostApp } from "../../modules/kb-shares/serving/compose.js";
+import { createShareHostApp } from "../../modules/artifact-library/viewer/share-host-app.js";
 import { createBrandIconRoutes } from "../../apps/api-server/routes/brand.js";
 
 const SHARE = "https://share.example.test";
@@ -80,7 +80,6 @@ function setup(identity: IdentityFn = alice, shareBaseUrl = SHARE) {
   });
   const host = createShareHostApp({
     viewer: new Hono().all("*", (c) => c.text("viewer", 200)),
-    kbMcp: new Hono(),
     auth: createShareAuthRoutes({
       auth,
       brandName: "Acme",
@@ -537,7 +536,6 @@ describe("Keycloak share identity", () => {
     });
     const host = createShareHostApp({
       viewer: new Hono().all("*", (c) => c.text("viewer", 200)),
-      kbMcp: new Hono(),
       auth: createShareAuthRoutes({
         auth,
         brandName: "Acme",

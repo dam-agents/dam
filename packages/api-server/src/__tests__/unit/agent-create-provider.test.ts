@@ -148,7 +148,6 @@ function setup(
     oauthCallbackUrl: "https://example.com/callback",
     brandName: "Test",
     connectionLock: (_key, fn) => fn(),
-    resolveKbShare: async () => null,
   });
   // TEST_OVERVIEW: the store refuses a duplicate id and lists what it holds, so a retry resumes the Agent it already has under the same name rather than making a second one.
   const persisted = new Map<string, InfraAgent>();

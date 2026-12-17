@@ -103,10 +103,9 @@ export function createFilesWatcher(workingDir: string) {
   }
 
   /**
-   * UNIT_BOUNDARY_DESCRIPTION: recursive subtree watch for whole share roots —
+   * UNIT_BOUNDARY_DESCRIPTION: recursive subtree watch for a whole tree —
    * unlike watchDirs (entry-list churn of explicit directories) it reacts to
-   * content edits anywhere under the tree, because its consumer treats any
-   * change as "republish soon". Platform-unsupported recursive watch degrades
+   * content edits anywhere under the tree. Platform-unsupported recursive watch degrades
    * to silence rather than an error: the caller's turn/wake backstops keep
    * correctness, the watch only adds freshness.
    */

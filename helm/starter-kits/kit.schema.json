@@ -152,20 +152,7 @@
     },
     "knowledgeBase": {
       "type": "object",
-      "properties": {
-        "shareRoots": {
-          "minItems": 1,
-          "maxItems": 20,
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
-      },
-      "required": [
-        "shareRoots"
-      ]
+      "properties": {}
     },
     "install": {
       "type": "object",

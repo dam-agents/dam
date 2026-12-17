@@ -67,7 +67,6 @@ export const controlAgents = control.table(
     lifetimeMs: bigint("lifetime_ms", { mode: "number" }),
     kind: text("kind"),
     kbTemplateId: text("kb_template_id"),
-    kbShareRoots: text("kb_share_roots").array(),
     imageUpdateFrom: text("image_update_from"),
     imageUpdateRefused: text("image_update_refused"),
     generation: bigint("generation", { mode: "number" }).notNull().default(1),

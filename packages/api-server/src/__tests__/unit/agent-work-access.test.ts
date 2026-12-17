@@ -81,7 +81,6 @@ function services() {
         released: record([]),
         releasedEdition: record(null),
       },
-      kbShares: { refresh: record({ agentId: "x" }) },
       agentSessions: {
         list: record({ sessions: [] }),
         rename: record({ sessionId: "s-1", title: "t" }),
@@ -166,14 +165,6 @@ const ROWS: Row[] = [
     subAgentSwitch: null,
     parent: false,
     call: (api, agentId) => api.caseStudies.submit({ agentId, ...SUBMISSION }),
-  },
-  {
-    procedure: "kbShares.republish",
-    permission: "artifacts:manage",
-    ownSwitch: "artifacts",
-    subAgentSwitch: null,
-    parent: false,
-    call: (api, agentId) => api.kbShares.republish({ agentId }),
   },
   ...(
     [

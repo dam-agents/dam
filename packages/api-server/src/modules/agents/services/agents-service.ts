@@ -79,7 +79,6 @@ import {
 } from "../domain/spec-assembly.js";
 import {
   ANN_AGENT_KIND,
-  ANN_KB_SHARE_ROOTS,
   ANN_RESTRICTED,
   ANN_STARTER_KIT,
   ANN_STARTER_KIT_DEFAULT_MODEL,
@@ -2329,8 +2328,6 @@ export function createAgentsService(deps: {
       const createAnnotations: Record<string, string> = {};
       if (input.kind) createAnnotations[ANN_AGENT_KIND] = input.kind;
       if (restricted) createAnnotations[ANN_RESTRICTED] = "true";
-      if (input.kbShareRoots && input.kbShareRoots.length > 0)
-        createAnnotations[ANN_KB_SHARE_ROOTS] = input.kbShareRoots.join(",");
       if (input.starterKit)
         createAnnotations[ANN_STARTER_KIT] = input.starterKit;
       if (input.starterKitDefaultModel)

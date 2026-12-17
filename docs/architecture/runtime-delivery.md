@@ -127,7 +127,6 @@ The api-server drops the kinds an agent does not advertise when it builds the pa
 The Agent then shows its owner what its runtime refused, and the update that fixes it when one exists.
 A `hello` that advertises other kinds raises the version, so an image update delivers the parts the old image refused.
 A dropped workspace event is recorded as failed at once, so the agent never waits for it.
-A capability can also gate a whole flow, such as publishing a knowledge base, which then fails visibly with a hint to update the agent.
 
 ## Guarantees
 

@@ -1,5 +1,5 @@
 import { sql, type Db } from "db";
-import { PROVIDER_TEMPLATE_IDS, SHARED_KB_TEMPLATE_ID } from "api-server-api";
+import { PROVIDER_TEMPLATE_IDS } from "api-server-api";
 import {
   CORE_FEATURES,
   type ActiveDayFact,
@@ -30,7 +30,6 @@ export type AnalyticsRepository = {
   kitAgents(): Promise<KitAgentFact[]>;
   agentsCreated(): Promise<AgentCreatedFact[]>;
   outOfMemoryRestarts(sinceDays: number): Promise<OutOfMemoryRestart[]>;
-  knowledgeBaseConnectionIds(): Promise<Set<string>>;
   providerConnectionIds(): Promise<Set<string>>;
 };
 
@@ -134,12 +133,6 @@ export function createAnalyticsRepository(db: Db): AnalyticsRepository {
       const rows = await db.execute<{ id: string }>(sql`
         SELECT id FROM connections
         WHERE template_id IN ${sql.raw(`(${[...PROVIDER_TEMPLATE_IDS].map((id) => `'${id.replace(/'/g, "''")}'`).join(", ")})`)}`);
-      return new Set(rows.map((r) => r.id));
-    },
-
-    async knowledgeBaseConnectionIds() {
-      const rows = await db.execute<{ id: string }>(sql`
-        SELECT id FROM connections WHERE template_id = ${SHARED_KB_TEMPLATE_ID}`);
       return new Set(rows.map((r) => r.id));
     },
   };

@@ -116,20 +116,6 @@ The chart's default is still `crd`, which serves an install that has not switche
 An install that never had a custom resource can skip the switch and take `authority: contract` with `contract.emptyArchive: true`.
 The CRDs stay on the cluster and are not touched: another install in another namespace may still read them.
 
-## Knowledge base sharing
-
-Sharing a knowledge base as a read-only MCP endpoint needs object storage configured (above) — snapshot bytes live in the store.
-Caps are set under `apiServer.kbShares`:
-
-- `perFileMaxBytes` (default 2 MiB) — largest single text file a publish includes.
-- `totalMaxBytes` (default 200 MiB) — total text content per published snapshot.
-- `maxFiles` (default 5000) — most files a publish includes before it fails loudly.
-- `grepDeadlineMs` (default 2000) — hard deadline for one consumer grep or glob call; the worker thread running the consumer-supplied regex/glob is terminated when it lapses.
-- `maxConnectionsPerOwner` (default 20) — most shared-knowledge-base connections one account may hold.
-
-Consumers read shared snapshots over the **in-cluster harness route** (`/api/agents/:id/kb`), not the egress gateway, so the cluster's own service DNS must resolve (the standard CoreDNS setup — no extra configuration).
-The same serving app is also reachable on the share host as a by-link endpoint for external MCP clients.
-
 ## Slack Integration
 
 Platform runs a single Slack app (Socket Mode) for the entire installation.

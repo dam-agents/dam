@@ -54,7 +54,6 @@ function makeService() {
     connectionLock: (_key, fn) => fn(),
     isRestrictedAgent: async () => false,
     isOwnedAgent: async () => true,
-    resolveKbShare: unused(),
   });
 }
 
