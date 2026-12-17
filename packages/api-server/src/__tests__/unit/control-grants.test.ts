@@ -134,6 +134,7 @@ describe("control grant reconcile", () => {
       "avatar",
       "description",
       "kb_template_id",
+      "kb_share_roots",
       "image_update_from",
       "image_update_refused",
     ]) {

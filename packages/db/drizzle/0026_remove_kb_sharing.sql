@@ -6,8 +6,12 @@
 -- nothing. The secret each one held lives outside Postgres, in a Kubernetes
 -- Secret labelled with its purpose, and the operator deletes those with the
 -- published snapshots in the object store. The two permission names go from
--- stored keys, the shares go with their secrets and snapshot records, and so
--- do the share roots a kit stamped on an Agent.
+-- stored keys, and every share goes with its secret and snapshot record.
+--
+-- The emptied kb_shares table and control.agents.kb_share_roots stay,
+-- unread and unwritten, because the released api-server still selects them: a
+-- drop would break it while the new one rolls out, and after an image
+-- rollback. A later release drops them.
 DELETE FROM egress_rules r
 USING connections c
 WHERE c.template_id = 'shared-knowledge-base'
@@ -23,5 +27,4 @@ UPDATE api_keys
 SET sub_agent_scopes = array_remove(array_remove(sub_agent_scopes, 'kbShares:read'), 'kbShares:manage')
 WHERE sub_agent_scopes && ARRAY['kbShares:read', 'kbShares:manage']::text[];
 --> statement-breakpoint
-DROP TABLE "kb_shares" CASCADE;--> statement-breakpoint
-ALTER TABLE "control"."agents" DROP COLUMN "kb_share_roots";
+DELETE FROM kb_shares;

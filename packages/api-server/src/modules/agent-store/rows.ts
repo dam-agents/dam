@@ -32,7 +32,7 @@ import {
 
 export type AgentRecord = Omit<
   typeof controlAgents.$inferSelect,
-  "sweepable" | "lifetimeMs" | "telemetryAttributionId"
+  "sweepable" | "lifetimeMs" | "telemetryAttributionId" | "kbShareRoots"
 >;
 
 export interface SignalRecord {
