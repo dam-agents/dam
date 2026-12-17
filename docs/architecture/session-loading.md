@@ -1,6 +1,6 @@
 # Session loading
 
-Last verified: 2026-12-10
+Last verified: 2026-12-17
 
 Session loading is how `agent-runtime` gives a client the history of a Session it opens, returns to or scrolls back through.
 It serves the history from memory or from the Session's **Replay Log**, so an open costs the same at any length and starts no harness.
@@ -85,6 +85,7 @@ They show only when the catch-up takes longer than most, so an unchanged convers
 A reply working at the end is grey too until the catch-up confirms it.
 The copy never holds a reply still streaming as whole: that reply comes again with the catch-up, so nothing is drawn twice.
 A Session the tab has not shown waits for its load.
+A [Page Conversation](page-conversations.md), which the app follows outside the chat view, loads and catches up the same way, from the tab's copy when it holds one.
 The view stays on the message being read while older pages arrive or content above it grows.
 While the chat follows the newest message, it puts the view back at the bottom after every change of the messages.
 

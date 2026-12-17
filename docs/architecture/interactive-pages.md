@@ -1,6 +1,6 @@
 # Interactive pages
 
-Last verified: 2026-12-15
+Last verified: 2026-12-17
 
 An **interactive page** is an HTML [artifact](artifact-library.md) that talks to the Agent that published it.
 It shows content the platform keeps for it, sends the Agent prompts, and shares live state with the Agent's own server.
@@ -22,13 +22,17 @@ The page holds no credential: the host checks the sending frame and makes every 
   The `api-server` reads the Agent from the artifact, never from the caller, so a page reaches only the Agent that published it.
   Every request names who is calling, owner or viewer, in headers the page cannot set.
   That identity tells the server whose data to serve and grants nothing, because every call runs under the owner's grant.
+- **A conversation.** On a Sealed Page the owner can chat with the Agent from the page, in a [Page Conversation](page-conversations.md).
+  The page sends messages and reads the replies, the title of each step and the state, never a step's result.
+  It works only for the owner, in the app, on the latest version.
 
 The bridge tells the page whether it is live, so a page can hide controls that need the Agent.
 A frame that has no browser storage of its own gets storage that the surrounding page keeps for it, per page.
 
-A Session that a page's prompt opens runs unattended, as a channel turn: nobody answers its permission prompts.
+A Session that a page's one-way prompt opens runs unattended, as a channel turn: nobody answers its permission prompts.
 The owner gets a notice when their own page prompt opens such a Session, and the security log records every prompt without its text.
-Past versions cannot send prompts or requests.
+A Page Conversation is attended instead, so an approval there waits for the owner.
+Past versions cannot send prompts or requests, nor chat.
 
 ### Page data
 
@@ -54,7 +58,7 @@ The owner and the people on its viewer list then get the page with its bridge, a
 Everyone else with a public link gets the snapshot.
 While the Agent is disabled or deleted, everyone gets the snapshot, the owner's preview in the app included.
 
-In a snapshot the page reads the snapshot's pieces, and every request and prompt is refused at once.
+In a snapshot the page reads the snapshot's pieces, and every request, prompt and conversation call is refused at once.
 The share page says that it is a snapshot and when it was taken, outside the page, where the page cannot hide it.
 The content host serves each piece of a public snapshot at its own address, named by a hash of the stored object.
 Such a piece is sandboxed like raw bytes and cacheable for good, because the object behind an address never changes.
@@ -67,9 +71,13 @@ It is also refused when it reaches the bridge in a way the check cannot follow, 
 A page that loads from the Agent when it opens and reads no page data at all is refused too.
 The refusal names each line and the fix, and the previous version stays.
 Calls to the Agent while the page loads only get a warning, because they work live and stay empty in the snapshot.
+A page that holds a conversation gets one warning too.
+Its chat works only for the owner, in the app, on a sealed page, so the page must show something where chat is refused.
+A conversation never counts as loading from the Agent when the page opens, since its snapshot rightly shows that chat is not available.
 
 When the owner makes a page public, their own browser opens the snapshot and tries its controls.
 The Share dialog then shows what stays empty, before the link is shared.
+A refused chat is not listed there, because a snapshot never chats.
 
 ### On a Sealed Page
 
@@ -113,3 +121,4 @@ Every call is in the security log under the viewer, never with its content ([log
 - [channel-turns](channel-turns.md): how an unattended page Session is gated.
 - [profiles](profiles.md): the profile a page's model names.
 - [sealed-pages](sealed-pages.md): what a sealed interactive page may load.
+- [page-conversations](page-conversations.md): the owner's chat with the Agent inside a sealed page.
