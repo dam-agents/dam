@@ -54,6 +54,10 @@ import {
 } from "../../../changes/index.js";
 import { frameDirectTurn, isDirectSurface } from "../../domain/direct-turn.js";
 import {
+  withChannelRules,
+  withLeadingText,
+} from "../../domain/channel-rules.js";
+import {
   isNonNullObject,
   isRequest,
   isResponse,
@@ -247,6 +251,7 @@ export interface AcpRuntimeDeps {
   sessionCut?: SessionCutProvider;
   harnessForks?: boolean;
   steering?: SessionSteering;
+  mcpServerInstructions?: boolean;
   servedSteers?: ServedSteers;
   terminalSessionPins?: () => PlatformSessionOf;
   sessionMetadata?: SessionMetadataStore;
@@ -1522,6 +1527,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       steerable?: boolean;
       unattended?: boolean;
       sender?: Sender;
+      channelRules?: string;
     } = {},
   ): void {
     if (promptId === null) return;
@@ -1544,6 +1550,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
             unattended: detail.unattended,
           }),
           ...(detail.sender !== undefined && { sender: detail.sender }),
+          ...(detail.channelRules !== undefined && {
+            channelRules: detail.channelRules,
+          }),
         }),
       ),
     );
@@ -1667,12 +1676,21 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           steerable: record.steerable,
           unattended: record.unattended,
           ...(record.sender !== undefined && { sender: record.sender }),
+          ...(record.channelRules !== undefined && {
+            channelRules: record.channelRules,
+          }),
         });
       const source = {
         jsonrpc: "2.0",
         id: null,
         method: "session/prompt",
-        params: { sessionId, prompt: record.prompt },
+        params: {
+          sessionId,
+          prompt: record.prompt,
+          ...(record.channelRules !== undefined && {
+            _meta: { platform: { channelRules: record.channelRules } },
+          }),
+        },
       };
       promptScheduler.submit({
         sessionId,
@@ -1744,7 +1762,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     sessionId: string,
     outboundId: number,
   ): object {
-    const forward = stripPlatformMeta(source);
+    const forward = withChannelRules(
+      stripPlatformMeta(source),
+      deps.mcpServerInstructions
+        ? null
+        : platformString(source, "channelRules"),
+    );
     const framed =
       isDirectSurface(platformString(source, "surface")) &&
       deps.sessionMetadata?.get(sessionId)?.meta.threadTs !== undefined
@@ -1903,7 +1926,12 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       return;
     }
     const { sessionId, prompt } = parsed.data;
-    const { promptId, targetPromptId } = parsed.data._meta.platform;
+    const { promptId, targetPromptId, channelRules } =
+      parsed.data._meta.platform;
+    const forwarded =
+      channelRules && !deps.mcpServerInstructions
+        ? withLeadingText(prompt, channelRules)
+        : prompt;
     if (servedSteers.join(sessionId, promptId, { channel, id })) {
       promptScheduler.adoptSteer(sessionId, promptId, channel);
       return;
@@ -1944,7 +1972,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         jsonrpc: "2.0",
         id: outboundId,
         method: "session/prompt",
-        params: { sessionId, prompt },
+        params: { sessionId, prompt: forwarded },
       },
       promptId,
       typed: prompt,
@@ -3410,12 +3438,14 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           (isMachineSession(promptSessionId) ||
             surface === SCHEDULE_SURFACE ||
             surface === MESSAGE_SURFACE);
+        const channelRules = platformString(frame, "channelRules");
         recordQueue(promptSessionId, promptId, "queued", {
           prompt: typedPrompt,
           editable,
           steerable,
           unattended,
           ...(sender !== null && { sender }),
+          ...(channelRules !== null && { channelRules }),
         });
         const fate = submitPrompt(rewritten, {
           sessionId: promptSessionId,

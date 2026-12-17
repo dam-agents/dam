@@ -165,6 +165,8 @@ export const runtimeManifestSchema = z.object({
 
   harnessState: z.enum(["claude-code"]).optional(),
 
+  mcpServerInstructions: z.boolean().optional(),
+
   steering: sessionSteeringSchema.optional(),
 
   drivers: z.record(z.string(), driverEntry).default({}),

@@ -175,7 +175,7 @@ import {
 } from "./modules/channels/services/slack-dm-bridge-service.js";
 import { createSlackDmBridgesRepository } from "./modules/channels/infrastructure/slack-dm-bridges-repository.js";
 import { ownerLinkedIn } from "./modules/channels/domain/slack-dm-bridge.js";
-import { webAppBase } from "./modules/channels/infrastructure/slack-turn-copy.js";
+import { webAppBase } from "./modules/channels/infrastructure/slack-rules-copy.js";
 import {
   findIdentityByExternalUser,
   findExternalUsersByIdentity,

@@ -1,6 +1,6 @@
 # Agent images
 
-Last verified: 2026-12-11
+Last verified: 2026-12-17
 
 These are the images an agent's machine boots.
 The **default image**, which the default Template boots, carries the agent-runtime, every harness and their tools.
@@ -25,6 +25,7 @@ It also ships what every image needs: the shared skills and their [Shipped-Skill
 The default image is every harness over the base at once.
 The agent-runtime loads every harness's runtime manifest, and the harness is chosen per session ([sessions](sessions.md)).
 The Agent's own harness is the default for a session that names none.
+Where a manifest does not say that its model sees an MCP server's instructions, agent-runtime puts the [Slack rules](slack.md#slack-rules) in front of each Slack prompt.
 
 The tools of the base and of every harness are baked into one root-owned layer of their own, pinned by one lockfile.
 Nothing installs lazily, and no tool runs through a shim.

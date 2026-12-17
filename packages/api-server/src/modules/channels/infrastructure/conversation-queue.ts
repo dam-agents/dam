@@ -7,6 +7,9 @@ import {
 import type { AcpClient, SteerOpts } from "../../../core/acp-client.js";
 import { getLogger } from "../../../core/logger.js";
 
+type SteerRequest = Required<
+  Pick<SteerOpts, "promptId" | "targetPromptId" | "signal">
+>;
 export type SteerResult = "injected" | "refused" | "unsupported" | "failed";
 
 const STEER_GRACE_MS = 15_000;
@@ -69,7 +72,7 @@ export interface ConversationQueueDeps<T> {
   steer: (
     sessionId: string,
     batch: T[],
-    request: Required<SteerOpts>,
+    request: SteerRequest,
   ) => Promise<SteerResult>;
   onSteered?: (batch: T[]) => void;
   onTurnSettled?: (batch: T[]) => void;
@@ -136,7 +139,7 @@ export function createConversationQueue<T>(
 
   async function steerOnce(
     target: string,
-    request: Omit<Required<SteerOpts>, "signal">,
+    request: Omit<SteerRequest, "signal">,
     batch: T[],
     signal: AbortSignal,
   ): Promise<SteerResult> {
@@ -150,7 +153,7 @@ export function createConversationQueue<T>(
 
   async function steerBatch(
     target: string,
-    request: Omit<Required<SteerOpts>, "signal">,
+    request: Omit<SteerRequest, "signal">,
     batch: T[],
   ): Promise<SteerResult> {
     const steer = { batch, abort: new AbortController(), withdrawn: false };

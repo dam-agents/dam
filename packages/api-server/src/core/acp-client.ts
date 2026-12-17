@@ -350,6 +350,7 @@ export interface SteerOpts {
   promptId: string;
   targetPromptId: string;
   signal?: AbortSignal;
+  channelRules?: string;
 }
 
 type SessionAttach =
@@ -417,6 +418,7 @@ export type SendPromptOpts = (
   onSession?: (sessionId: string, promptId?: string) => void;
   signal?: AbortSignal;
   surface?: string;
+  channelRules?: string;
   holdPermission?: PermissionHolder;
 };
 
@@ -944,6 +946,9 @@ export function createAcpClient(opts: {
                   ...(sendOpts.surface !== undefined && {
                     surface: sendOpts.surface,
                   }),
+                  ...(sendOpts.channelRules !== undefined && {
+                    channelRules: sendOpts.channelRules,
+                  }),
                 },
               },
             });
@@ -989,7 +994,7 @@ export function createAcpClient(opts: {
     ): Promise<SteerOutcome> {
       const blocks: ContentBlock[] =
         typeof prompt === "string" ? [{ type: "text", text: prompt }] : prompt;
-      const { promptId, targetPromptId, signal } = steerOpts;
+      const { promptId, targetPromptId, signal, channelRules } = steerOpts;
       try {
         signal?.throwIfAborted();
         return await withAcpConnection(
@@ -1006,7 +1011,11 @@ export function createAcpClient(opts: {
               prompt: blocks,
               _meta: {
                 steering: { idleBehavior: "promptRequired" },
-                platform: { promptId, targetPromptId },
+                platform: {
+                  promptId,
+                  targetPromptId,
+                  ...(channelRules !== undefined && { channelRules }),
+                },
               },
             });
             const aborted = new Promise<never>((_, reject) => {

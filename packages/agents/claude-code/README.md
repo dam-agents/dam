@@ -12,6 +12,9 @@ Claude Code can list the other Claude sessions on its host and message them with
 `SendMessage` stays for the session's own subagents.
 [`managed-settings.json`](rootfs/etc/claude-code/managed-settings.json) also sets `crossSessionInbound: refuse`, so a session turns away a peer message that gets through anyway.
 
+Claude Code cuts an MCP server's instructions at 4,096 characters by default, and the platform server's instructions carry a channel's standing rules.
+Both launchers set `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH=16384`, which lifts that cap and keeps the default cap on a tool description loaded through tool search.
+
 The model cannot put a session into plan mode.
 In plan mode every edit and command waits for an approval, and nobody is there to give one on a Slack or scheduled turn.
 `managed-settings.json` denies `EnterPlanMode`, so Claude Code leaves the tool out of the model's tool list, whatever the permission mode, and user or project settings cannot allow it again.

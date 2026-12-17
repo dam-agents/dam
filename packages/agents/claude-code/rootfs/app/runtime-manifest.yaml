@@ -4,6 +4,10 @@
 # never Claude's `default` alias — that resolves to a model the account can't reach.
 manifestVersion: 1
 
+# The model sees the platform MCP server's instructions, so the standing rules
+# of a channel come from there and its turns carry only their own values.
+mcpServerInstructions: true
+
 # Offered to a Restricted Agent: it runs on the In-house Models the agent holds.
 restricted: true
 

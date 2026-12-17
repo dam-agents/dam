@@ -3,4 +3,7 @@
 . /usr/local/lib/copilot-agents-md.sh
 # The session's model is sent over ACP (session/set_config_option) before each
 # prompt, so one process serves every model the router routes.
-exec copilot --acp --stdio "$@"
+# Copilot puts only allowlisted MCP servers' instructions in its system prompt
+# unless told to take every server's; the platform server's carry the channel
+# rules (mcpServerInstructions in the runtime manifest).
+exec copilot --acp --stdio --allow-all-mcp-server-instructions "$@"

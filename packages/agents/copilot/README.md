@@ -96,6 +96,7 @@ The checks below ran on 2026-10-29 against this image's pin.
 `COPILOT_CUSTOM_INSTRUCTIONS_DIRS=/etc/copilot` makes Copilot load every `instructions/*.instructions.md` there.
 [`platform.instructions.md`](rootfs/etc/copilot/instructions/platform.instructions.md) is a link to `/etc/AGENTS.md`, so each Copilot process gets the instructions of the image it runs in.
 A user's `~/.copilot/copilot-instructions.md` and `work/AGENTS.md` still load beside them.
+Copilot puts an MCP server's instructions in its system prompt only for servers on its own allowlist, so `harness-chat` passes `--allow-all-mcp-server-instructions` and the platform MCP server's instructions, the Slack rules among them, reach the model (`mcpServerInstructions` in the [manifest](rootfs/app/runtime-manifest.yaml)).
 
 The agent's own instructions are `~/AGENTS.md` ([agent instructions](../../../docs/architecture/agent-images.md#agent-instructions)).
 Copilot walks up from the work directory for `AGENTS.md`, but it stops at a git root, so it misses `~/AGENTS.md` when the work directory is a repository of its own.

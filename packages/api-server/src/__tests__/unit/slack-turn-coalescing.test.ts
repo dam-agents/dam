@@ -285,7 +285,10 @@ describe("slack addressed turns — coalescing", () => {
     const prompt = String(h.prompts[0]);
     expect(prompt).toContain("can you look at the deploy");
     expect(prompt).toContain("the migration one specifically");
-    expect(prompt).toContain("an id-less reply is refused");
+    expect(prompt).toContain("Messages: 2,");
+    expect(prompt).toContain(
+      "Reply: separate reply targets, pass each message's [ts …] tag",
+    );
   });
 
   /**

@@ -120,11 +120,10 @@ describe("slack 1:1 DM", () => {
 
     const prompt = String(h.prompts[0]);
     expect(prompt).toContain("<addressed-to-you>");
-    expect(prompt).toContain("every message here is addressed to you");
+    expect(prompt).toContain("A 1:1 direct message with you.");
     expect(prompt).not.toContain("You were @-mentioned");
-    expect(prompt).toContain("Slack user id U-BOT");
-    expect(prompt).toContain('by typing "dam" with no tag');
-    expect(prompt).not.toContain("only a tag reaches you");
+    expect(prompt).toContain("Bot id: U-BOT");
+    expect(prompt).toContain("Where: a 1:1 direct message");
   });
 
   it("logs a basis:'place' allow keyed on the DM conversation", async () => {

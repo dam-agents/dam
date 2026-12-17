@@ -1,9 +1,8 @@
 # Slack
 
-Last verified: 2026-12-08
+Last verified: 2026-12-17
 
-This page says how an Agent behaves in Slack beyond a single turn.
-Its Guarantees say what the platform guarantees, what is the agent's judgement, and what depends on setup.
+This page says how an Agent behaves in Slack beyond a single turn, and what the platform guarantees.
 Bindings are on [channels](channels.md), and a message becoming a turn on [channel-turns](channel-turns.md).
 
 ## How it works
@@ -17,9 +16,16 @@ No other road of that Agent takes it, and the Agent's own posts never come back 
 
 The messages of all of a Session's owned threads share one queue, so two threads never prompt the Session at once.
 A message that arrives mid-turn is steered into the running turn, a web chat turn included.
-The prompt says the text is channel content from the thread's members, not from the Session's own user.
+The prompt marks the text as channel content from the thread's members, not from the Session's own user.
 No nudge runs for an owned thread, because nobody there summoned the Session.
 Ownership ends when the Session calls `leave_thread`, or when a reply finds the Session gone.
+
+### Slack rules
+
+The **Slack rules** say how to answer with tools and what each turn's values mean.
+They come once per Session in the platform MCP server's instructions, on every Agent of an install with Slack.
+Where a harness's model does not see those, agent-runtime puts them before each Slack prompt instead.
+Harnesses cut long instructions, so the rules skip what tool descriptions say, and a whisper's rules come with the whisper.
 
 ### Channel history
 
@@ -39,7 +45,6 @@ Telegram has no such mode, because its bot cannot read history.
 An owner may limit a grant of the Slack Account to some channels, by their ids ([connections](connections.md#channel-limit)).
 A call that names another channel is refused, and so is every other tool, search included.
 Only a person signed in changes the limit or gives the Slack Account again ([granting](granting.md#a-slack-connection)).
-The template alone names those tools and the argument that carries the channel, and the picker reads the channels with the Connection's own user token.
 
 ### Edits
 
@@ -91,7 +96,6 @@ The app also has a **Home tab** ([slack-home](slack-home.md)).
 
 Where the Slack app has token rotation on, each token lives for hours and comes with a single-use refresh token.
 The platform renews a token well before it expires, under a lock, re-reading the Secret inside it, so two replicas never spend one refresh token.
-A rotating App-Level Token is a one-time import of a refresh token from Helm values into an install-wide Secret.
 A failed renewal keeps the current token while it is valid.
 A dead App-Level refresh token stops Slack until an operator sets a new one; a dead bot token marks its workspace's credential.
 

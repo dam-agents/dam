@@ -1,6 +1,6 @@
 # Slack Home tab
 
-Last verified: 2026-12-08
+Last verified: 2026-12-17
 
 The app's **Home tab** is the platform's own page inside Slack, drawn for one person at a time.
 It is never a conversation: no Agent writes it, and opening it starts no turn.
@@ -61,7 +61,7 @@ An explicit, authorized connect of an Agent to that DM afterwards is a separate 
 
 Slack cannot do everything the web app does, and some of it must never happen there.
 A credential is entered, an API key is made, and the Terms of Use accepted, in the browser only.
-So every Slack turn carries the web app's addresses, built by the server from the one base URL it knows ([channel-turns](channel-turns.md)).
+So the Slack rules an Agent gets once per Session carry the web app's addresses, built by the server from the one base URL it knows ([slack](slack.md#slack-rules)).
 The agent is guided with the pages for Connections, API keys and Settings, and with the shape of an Agent's own page.
 It is told to link the page where a request is done, and never to ask for the secret.
 That guidance is a rule of the skill; the platform enforces only that the addresses it hands out are its own, so an answer still names a page itself.

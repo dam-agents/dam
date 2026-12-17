@@ -1197,68 +1197,73 @@ describe("slack turn — contract framing and attendance", () => {
 
   it("tells the agent what a refusal is, and that the conversation cannot approve it", async () => {
     let prompt = "";
+    let rules = "";
     const h = harness({
-      sendPrompt: async (p) => {
+      sendPrompt: async (p, o) => {
         prompt = typeof p === "string" ? p : JSON.stringify(p);
+        rules = o.channelRules ?? "";
         return "ok";
       },
     });
     await h.mention();
     await tick();
 
-    expect(prompt).toContain("<network-access>");
-    expect(prompt).toContain("cannot be approved from this conversation");
-    expect(prompt).toContain("only your owner can allow a host, in DAM");
-    expect(prompt).toContain("don't retry the same host in a loop");
-    expect(prompt).toContain("<permission-check>");
-    expect(prompt).toContain("every tool but the platform's own");
-    expect(prompt).toContain(
-      "the agent's tool approval, which only the agent's owner changes",
-    );
+    expect(prompt).toContain("<slack-turn>");
+    expect(rules).toContain("say the owner allows it in DAM");
+    expect(rules).toContain("Never retry a refused request in a loop");
+    expect(rules).toContain("a tool call your permission mode asks about");
   });
 
   it("scopes the reply contract to the message it arrives with", async () => {
     let prompt = "";
+    let rules = "";
     const h = harness({
-      sendPrompt: async (p) => {
+      sendPrompt: async (p, o) => {
         prompt = typeof p === "string" ? p : JSON.stringify(p);
+        rules = o.channelRules ?? "";
         return "ok";
       },
     });
     await h.mention();
     await tick();
 
-    expect(prompt).toContain(
-      "apply to the message they arrive with, not to this conversation",
+    expect(prompt).toContain("<slack-turn>");
+    expect(rules).toContain(
+      "These rules apply only to a message with a <slack-turn> or " +
+        "<slack-thread-reply> block",
     );
-    expect(prompt).toContain("a later message carries its own");
-    expect(prompt).toContain("didn't come from Slack");
-    expect(prompt).toContain("post to Slack for it only if you're asked to");
+    expect(rules).toContain("A message with neither did not come from Slack");
   });
 
   it("bans raw ids in a reply and keeps the answer in the thread", async () => {
     let prompt = "";
+    let rules = "";
     const h = harness({
-      sendPrompt: async (p) => {
+      sendPrompt: async (p, o) => {
         prompt = typeof p === "string" ? p : JSON.stringify(p);
+        rules = o.channelRules ?? "";
         return "ok";
       },
     });
     await h.mention();
     await tick();
 
-    expect(prompt).toContain("never write the bare id as visible text");
-    expect(prompt).toContain("<@U024BE7LH>");
-    expect(prompt).not.toContain(
-      "thread is old enough that people watching the channel",
+    expect(rules).toContain("never as a bare id");
+    expect(rules).toContain("<@U…>");
+    expect(rules).toContain(
+      "Answer with mcp__platform-outbound__reply and the turn's Reply value",
     );
+    expect(prompt).toContain('Reply: threadTs="');
+    expect(prompt).not.toContain("separate reply targets");
   });
 
   it("names the bot's own Slack id, so a tag of it reads as self", async () => {
     let prompt = "";
+    let rules = "";
     const h = harness({
-      sendPrompt: async (p) => {
+      sendPrompt: async (p, o) => {
         prompt = typeof p === "string" ? p : JSON.stringify(p);
+        rules = o.channelRules ?? "";
         return "ok";
       },
     });
@@ -1266,21 +1271,18 @@ describe("slack turn — contract framing and attendance", () => {
     await h.mention({ text: "<@U-BOT> say hi" });
     await tick();
 
-    expect(prompt).toContain(
-      'the bot "DAM" (mentioned as @dam, Slack user id U-BOT)',
-    );
-    expect(prompt).toContain("by tagging the bot (U-BOT in the text)");
-    expect(prompt).toContain("the name your posts are signed with");
-    expect(prompt).toContain("People address you two ways");
-    expect(prompt).not.toContain('by typing "dam" with no tag');
-    expect(prompt).toContain("only a tag reaches you");
-    expect(prompt).toContain(
-      "a post from it is yours only if the conversation history marks that " +
-        'line "you (this agent)"',
+    expect(prompt).toContain("Bot id: U-BOT");
+    expect(prompt).toContain("reads along here: no");
+    expect(rules).toContain('You are the bot "DAM" (@dam)');
+    expect(rules).toContain("the turn's Bot id is that tag");
+    expect(rules).toContain("One that calls you by name is for you");
+    expect(rules).toContain(
+      'A bot post is yours only where the history marks it "you (this agent)"',
     );
     expect(prompt).toContain("<addressed-to-you>");
-    expect(prompt).toContain("You were @-mentioned");
-    expect(prompt).toContain("the mention of U-BOT in it is you");
+    expect(prompt).toContain(
+      "You were @-mentioned, and the mention of U-BOT is you.",
+    );
     expect(prompt).not.toContain("<reading-along>");
   });
 
@@ -1291,10 +1293,12 @@ describe("slack turn — contract framing and attendance", () => {
    */
   it("delivers the name the agent's posts are signed with, and makes it the authorship test", async () => {
     let prompt = "";
+    let rules = "";
     const h = harness({
       agentName: "Buginator",
-      sendPrompt: async (p) => {
+      sendPrompt: async (p, o) => {
         prompt = typeof p === "string" ? p : JSON.stringify(p);
+        rules = o.channelRules ?? "";
         return "ok";
       },
     });
@@ -1302,12 +1306,10 @@ describe("slack turn — contract framing and attendance", () => {
     await h.mention({ text: "Buginator can you look at this" });
     await tick();
 
-    expect(prompt).toContain(
-      'by the name your posts here are signed with, "Buginator"',
-    );
-    expect(prompt).toContain("any other name you know yourself by");
-    expect(prompt).toContain(
-      'yours only if the conversation history marks that line "you (this agent)"',
+    expect(prompt).toContain('You: "Buginator"');
+    expect(rules).toContain("One that calls you by name is for you");
+    expect(rules).toContain(
+      'yours only where the history marks it "you (this agent)"',
     );
     expect(prompt).not.toContain("agent-1");
   });
@@ -1323,12 +1325,8 @@ describe("slack turn — contract framing and attendance", () => {
     await h.mention();
     await tick();
 
-    expect(prompt).toContain(
-      "the name your posts are signed with, the one you know yourself by",
-    );
-    expect(prompt).toContain(
-      'the conversation history marks that line "you (this agent)"',
-    );
+    expect(prompt).toContain("<slack-turn>");
+    expect(prompt).not.toContain('You: "');
     expect(prompt).not.toContain("agent-1");
   });
 
@@ -1344,12 +1342,9 @@ describe("slack turn — contract framing and attendance", () => {
     await h.mention();
     await tick();
 
-    expect(prompt).toContain('the bot "DAM" (mentioned as @dam).');
     expect(prompt).toContain("<addressed-to-you>");
-    expect(prompt).toContain(
-      "You were @-mentioned: this message is addressed to you.",
-    );
-    expect(prompt).not.toContain("Slack user id");
+    expect(prompt).toContain("You were @-mentioned.");
+    expect(prompt).not.toContain("Bot id:");
   });
 
   it("warns when an addressed turn ends without a reply or a reaction", async () => {

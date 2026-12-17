@@ -6,6 +6,9 @@
 # defaults of the base manifest.
 manifestVersion: 1
 
+# No mcpServerInstructions: Codex keeps an MCP server's instructions from its
+# model, so the agent-runtime puts a channel's standing rules before each turn.
+
 # Offered to a Restricted Agent: it runs on the In-house Models the agent holds.
 restricted: true
 

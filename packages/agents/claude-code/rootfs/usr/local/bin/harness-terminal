@@ -4,6 +4,11 @@
 # off, so the sessions of one agent stay independent; managed-settings.json
 # also refuses inbound messages.
 export CLAUDE_CODE_HARBOR_KITE=0
+# The platform MCP server's instructions carry a channel's standing rules, and
+# Claude Code cuts a server's instructions at 4,096 characters by default. The
+# same value is also the cap on a tool description loaded through tool search,
+# whose default is 16,384, so 16,384 raises the one and keeps the other.
+export CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH=16384
 node /usr/local/lib/sync-claude-settings.mjs || true
 node /usr/local/lib/forget-platform-mcp-auth.mjs || true
 . /usr/local/lib/claude-web-search.sh
