@@ -24,16 +24,18 @@ export async function showAllAgents(page: Page): Promise<void> {
   await expect(allAgents(page)).toBeHidden();
 }
 
-/** UNIT_BOUNDARY_DESCRIPTION: the left nav showing one agent and its own sessions, the view a click on the agent opens. The click also opens the agent's new-session page, so a caller that needs a session open opens it from the list afterwards. Returns whether the page had to enter the view. */
+/** UNIT_BOUNDARY_DESCRIPTION: the left nav narrowed to one agent, with its own sessions, the view a click on the agent opens. The view lists the agent's family, its parent and sub-agents, so a click on a listed row moves within it and any other agent goes back through All agents first. The click also opens the agent's new-session page, so a caller that needs a session open opens it from the list afterwards. Returns whether the page had to enter the view. */
 export async function showAgentView(
   page: Page,
   agentId: string,
 ): Promise<boolean> {
   await showNav(page);
   if (await allAgents(page).isVisible()) {
-    const shown = await agentRows(page).first().getAttribute("data-agent-id");
-    if (shown === agentId) return false;
-    await allAgents(page).click();
+    const listed = await agentRows(page).evaluateAll((rows) =>
+      rows.map((row) => row.getAttribute("data-agent-id")),
+    );
+    if (listed.length === 1 && listed[0] === agentId) return false;
+    if (!listed.includes(agentId)) await allAgents(page).click();
   }
   await page
     .getByTestId("sidebar-agents")

@@ -18,7 +18,7 @@ import { findAgent, useAgents } from "../api/queries.js";
 import { useSidebarAgents } from "../hooks/use-sidebar-agents.js";
 import { useSidebarOrderActions } from "../hooks/use-sidebar-order-actions.js";
 import { levelScope } from "../lib/sidebar-order.js";
-import { nestSubAgents } from "../lib/sub-agents.js";
+import { familyOf, nestSubAgents } from "../lib/sub-agents.js";
 import { CreateAgentMenu } from "./create-agent-menu.js";
 import { SidebarAgentActions } from "./sidebar-agent-actions.js";
 import { SidebarAgentRow } from "./sidebar-agent-row.js";
@@ -27,8 +27,11 @@ import { SidebarAgentRow } from "./sidebar-agent-row.js";
  * UNIT_BOUNDARY_DESCRIPTION: the sidebar's Agents section. In All agents it
  * lists every one of the person's own Agents in their manual order; a click on one narrows the sidebar to that Agent and
  * opens its new chat. In an agent view it shows "All agents", which goes
- * back, and the selected Agent alone; a click on it opens its new chat
- * again. A sub-agent's row sits under its parent's, one level in, and only an
+ * back, and the selected Agent's family: its parent when it is a sub-agent,
+ * else the Agent itself, with that one's sub-agents under it. The family
+ * stays when the user picks another of its Agents, so they always see where
+ * they are: the selected row is highlighted, and a click on any row narrows
+ * to that Agent and opens its new chat. A sub-agent's row sits under its parent's, one level in, and only an
  * Agent with sub-agents has rows under it; Alt+Up and Alt+Down move a row
  * among the rows at its own level. Sessions are never listed here: the
  * Sessions section lists them.
@@ -73,7 +76,8 @@ export function SidebarAgents({
     sidebarAgent === null
       ? undefined
       : agents.find((agent) => agent.id === sidebarAgent);
-  const shownAgents = sidebarAgent === null ? agents : viewed ? [viewed] : [];
+  const shownAgents =
+    sidebarAgent === null ? agents : familyOf(sidebarAgent, agents);
   const nested = nestSubAgents(shownAgents);
   const topIds = nested.map(({ agent }) => agent.id);
   const row = (

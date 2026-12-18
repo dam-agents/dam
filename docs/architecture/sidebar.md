@@ -1,6 +1,6 @@
 # Sidebar
 
-Last verified: 2026-12-10
+Last verified: 2026-12-18
 
 The **sidebar** is the web UI's left nav: the destinations, then the user's Agents and their Sessions.
 It shows one of two navs.
@@ -25,6 +25,8 @@ The server's value wins once it arrives.
 The sidebar has one list of Sessions and two views of it.
 In **All agents**, the default, the Agents section lists every Agent and the Sessions section lists the record's rows for every Agent the user owns.
 A click on an Agent opens its **agent view**: the Sessions section lists only that Agent's own list, and opening the view wakes a sleeping Agent.
+The agent view keeps the Agent's family in the Agents section: its parent when it is a sub-agent, else the Agent itself, with that one's sub-agents under it.
+Picking another Agent of the family keeps the same rows and highlights the picked one, so the user always sees where they are.
 
 The Agents are in one manual order the user sets, kept per user on the server.
 **Shared with me** lists the Shared Agents of an [Agent Editor](agent-editors.md), whose Sessions show only in their agent view.
@@ -121,6 +123,7 @@ A disabled Agent, or one the editor may not use Sessions on, does not unfold: it
 ### Sub-agents
 
 Both navs show a [sub-agent](sub-agents.md) under its parent, one level in, and only an Agent with one has anything under it.
+In today's nav that holds in All agents and in an agent view, where the parent and its sub-agents stay listed together.
 A screen reader names that list or group as the parent's sub-agents.
 A sub-agent whose parent the user does not list shows at the top level.
 
