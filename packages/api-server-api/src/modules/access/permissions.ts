@@ -127,11 +127,6 @@ export const PERMISSIONS = permissionTable({
     about: "the install's budgets, spend ceilings and login page",
     signedInOnly: true,
   },
-  "kbShares:manage": {
-    about: "make, change and revoke shared knowledge bases",
-    signedInOnly: true,
-  },
-  "kbShares:read": { about: "shared knowledge bases" },
   "kits:manage": {
     about: "make Starter Kits, apply them and update Agents made from them",
   },

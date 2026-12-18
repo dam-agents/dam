@@ -132,14 +132,6 @@ import {
   parseSeedSources,
   scanPublicGithubArchive,
 } from "./modules/skills/index.js";
-import {
-  composeKbShareServing,
-  createKbShareAgentCleanup,
-  createShareHostApp,
-  findKbShareOwnerByAgent,
-  listKbShareAgentIds,
-  startKbShareSync,
-} from "./modules/kb-shares/index.js";
 import { createAcpClient, type AcpClientFactory } from "./core/acp-client.js";
 import { retryWhileUnreachable } from "./core/retry-unreachable.js";
 import { provisionBucketInBackground } from "./modules/artifacts/services/provision-bucket.js";
@@ -323,6 +315,7 @@ import {
   loginPath,
   readShareSignIn,
   createShareViewerApp,
+  createShareHostApp,
   shareSessionCookie,
   type ArtifactLibraryFor,
 } from "./modules/artifact-library/index.js";
@@ -1270,7 +1263,6 @@ export async function bootstrap() {
   const SLACK_INSTALL_HANDOFF_TTL_MS = 24 * 60 * 60 * 1000;
   const connectionsBoot = composeConnectionsAtBoot({
     db,
-    shareBaseUrl: config.shareBaseUrl,
     damBaseUrl: config.apiserverUrl,
     brandName: config.brand.name,
     damSkill,
@@ -1482,10 +1474,6 @@ export async function bootstrap() {
     },
   );
   const agentSkillsRepo = createAgentSkillsRepository(db);
-  const kbShareAutoRefresh = startKbShareSync({
-    db,
-    namespace: config.namespace,
-  });
   const usageMetrics = composeUsageMetricsModule({
     meter: metrics.getMeter("platform-apiserver"),
     stateCounts: createStateCountsRepository(db),
@@ -2087,12 +2075,6 @@ export async function bootstrap() {
     agentApi: agentApiClient,
     prompts: artifactPrompts,
   });
-  const kbShareServing = composeKbShareServing({
-    db,
-    store: artifacts,
-    getAgent: (id) => agentStateCache.get(id),
-    grepDeadlineMs: config.kbShareGrepDeadlineMs,
-  });
   const brandIcon = createBrandIconRoutes();
   const agentFavicon = createAgentFavicon({
     getAgent: (id, owner) => agentsRepo.get(id, owner),
@@ -2126,7 +2108,6 @@ export async function bootstrap() {
           }),
           environments:
             signIn === publicShareSignIn ? environmentFrontDoor : null,
-          kbMcp: kbShareServing,
         }),
       },
       content: {
@@ -3033,11 +3014,6 @@ export async function bootstrap() {
       cleanup: (agentId: string) => agentSkillsRepo.deleteByAgent(agentId),
     },
     {
-      name: "kb-shares",
-      listAgentIds: () => listKbShareAgentIds(db),
-      cleanup: createKbShareAgentCleanup({ db, store: artifacts }),
-    },
-    {
       name: "usage-agents",
       listAgentIds: () => listUsageAgentIds(db),
       cleanup: createUsageAgentsCleanupHook(db),
@@ -3053,7 +3029,6 @@ export async function bootstrap() {
   const orphanOwnerLookups = [
     findChannelOwnerByAgent(db),
     (agentId: string) => schedulesBoot.repo.findOwnerByAgent(agentId),
-    findKbShareOwnerByAgent(db),
   ];
   const agentArtifactsSweeper = createAgentArtifactsSweeper({
     listAgentIds: async () =>
@@ -3379,14 +3354,12 @@ export async function bootstrap() {
         }
       : {}),
     satellitesBoot,
-    secretStore,
     agentStateCache,
     config,
     db,
     channelManager,
     runtimeHello: runtimeDelivery.hello,
     sessionDirectory,
-    artifacts,
     artifactLibraryFor,
     spendCalls: spend.agentSpend,
   };
@@ -3414,7 +3387,6 @@ export async function bootstrap() {
     agentKeysSub.unsubscribe();
     attachFirstProviderSub.unsubscribe();
     usageMetrics.stop();
-    kbShareAutoRefresh.unsubscribe();
     approvalsWakeSaga.unsubscribe();
     ownerRequestCardsSaga.unsubscribe();
     spend.extendSaga.unsubscribe();

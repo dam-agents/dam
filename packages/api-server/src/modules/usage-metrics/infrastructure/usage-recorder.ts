@@ -39,7 +39,6 @@ export interface UsageRecorder {
   relayAttach(input: { relay: RelayKind; surface: UsageSurface }): void;
   entryPointChoice(input: { choice: EntryPointChoice }): void;
   approvalResolution(input: { resolution: ApprovalResolution }): void;
-  kbShare(input: { outcome: UsageOutcome }): void;
   skillSetChange(input: { action: SkillSetChangeAction }): void;
 }
 
@@ -81,9 +80,6 @@ export function createOtelUsageRecorder(meter: Meter): UsageRecorder {
     "platform.approval.resolution.total",
     { description: "Approval requests closed, by how they were closed" },
   );
-  const kbShares = meter.createCounter("platform.kb_share.publish.total", {
-    description: "Knowledge base share publishes, by outcome",
-  });
   const skillSetChanges = meter.createCounter(
     "platform.skill_set.change.total",
     { description: "Skill sets saved and deleted" },
@@ -140,9 +136,6 @@ export function createOtelUsageRecorder(meter: Meter): UsageRecorder {
       approvalResolutions.add(1, {
         "platform.approval.resolution": resolution,
       });
-    },
-    kbShare({ outcome }) {
-      kbShares.add(1, { "platform.kb_share.outcome": outcome });
     },
     skillSetChange({ action }) {
       skillSetChanges.add(1, { "platform.skill_set.action": action });

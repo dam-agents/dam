@@ -24,7 +24,7 @@ assert.match(bin("harness-terminal"), /\nnode \/usr\/local\/lib\/forget-platform
 // TEST_SCENARIO: the servers this drops are the platform's own, named once in api-server-api; a rename there must reach this script.
 const shared = readFileSync(new URL("../../../../../packages/api-server-api/src/modules/shared.ts", import.meta.url), "utf8");
 const scriptText = readFileSync(script, "utf8");
-for (const constant of ["PLATFORM_OUTBOUND_MCP_SERVER", "KB_AGGREGATE_MCP_SERVER"]) {
+for (const constant of ["PLATFORM_OUTBOUND_MCP_SERVER"]) {
   const name = new RegExp(`export const ${constant} = "([^"]+)"`).exec(shared)?.[1];
   assert.ok(name, constant);
   assert.match(scriptText, new RegExp(`"${name}"`), `${constant} = ${name}`);
@@ -47,11 +47,10 @@ const run = (content) => {
   }
 };
 
-// TEST_SCENARIO: one mesh blip cached both platform servers as needing auth, and the agent's own server must keep its entry, or a person has to sign it in again.
+// TEST_SCENARIO: one mesh blip cached the platform's server as needing auth, and the agent's own server must keep its entry, or a person has to sign it in again.
 {
   const cache = {
     "platform-outbound": { timestamp: 1763066141847 },
-    "knowledge-bases": { timestamp: 1763066141847 },
     "my-connector": { timestamp: 1763066000000 },
   };
   const { text } = run(JSON.stringify(cache));

@@ -69,7 +69,7 @@ The commands cover what the web UI does, in groups that each belong to a subsyst
 - Files: upload folders into an Agent's workspace, and get, put and list single files.
 - [Connections](connections.md), [channels](channels.md), [skills](skills.md) and [schedules](schedules.md).
 - Network rules, approvals and proposals ([security-and-credentials](security-and-credentials.md)), [spend limits](spend-limits.md), and [artifacts](artifact-library.md).
-- [Chat forms](chat-forms.md), [case studies](case-studies.md) and [knowledge-base](knowledge-bases.md) shares.
+- [Chat forms](chat-forms.md) and [case studies](case-studies.md).
 - Operator tasks, such as each user's [Budget](budgets.md) and Spend Ceiling.
 - The reports the [assistant](assistant.md) makes about a person's onboarding and security check.
 - The [Satellite](satellites.md) worker, which turns this machine into a tool surface an Agent can call.

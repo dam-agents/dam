@@ -12,10 +12,6 @@ export function registerOtelStateGauges(
     "platform.slack.workspaces",
     { description: "Slack workspaces the platform is installed in" },
   );
-  const sharedKnowledgeBases = meter.createObservableGauge(
-    "platform.knowledge_bases.shared",
-    { description: "Knowledge bases with an active share" },
-  );
   const skillSets = meter.createObservableGauge("platform.skill_sets", {
     description: "Saved skill sets",
   });
@@ -33,9 +29,8 @@ export function registerOtelStateGauges(
         result.observe(slackWorkspaces, count, {
           "platform.slack.credential_state": state,
         });
-      result.observe(sharedKnowledgeBases, snapshot.sharedKnowledgeBases);
       result.observe(skillSets, snapshot.skillSets);
     },
-    [agents, slackWorkspaces, sharedKnowledgeBases, skillSets],
+    [agents, slackWorkspaces, skillSets],
   );
 }

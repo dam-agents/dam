@@ -162,7 +162,6 @@ describe("MCP URL credential rejection and redaction", () => {
         connectionLock: (_key, fn) => fn(),
         isRestrictedAgent: async () => false,
         isOwnedAgent: async () => true,
-        resolveKbShare: unused(),
       });
 
       const url = "https://mcp-user:mcp-secret-pw@mcp.example.com/mcp";
@@ -326,7 +325,6 @@ describe("MCP URL credential rejection and redaction", () => {
       connectionLock: (_key, fn) => fn(),
       isRestrictedAgent: async () => false,
       isOwnedAgent: async () => true,
-      resolveKbShare: unused(),
     });
 
     const badHost = await svc

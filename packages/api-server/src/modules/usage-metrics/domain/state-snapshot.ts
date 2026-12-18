@@ -19,7 +19,6 @@ export interface StateCountsReader {
   slackWorkspacesByState(): Promise<
     { state: SlackCredentialState; count: number }[]
   >;
-  activeKbShares(): Promise<number>;
   skillSets(): Promise<number>;
 }
 
@@ -32,7 +31,6 @@ export interface AgentCount {
 export interface StateSnapshot {
   agents: AgentCount[];
   slackWorkspaces: { state: SlackCredentialState; count: number }[];
-  sharedKnowledgeBases: number;
   skillSets: number;
 }
 

@@ -71,7 +71,6 @@ A grant change reaches the agent without a restart.
 Removing a Connection takes it from every Agent it is granted to.
 
 Every agent gets Contributions for the platform MCP entry and its display name.
-Agents holding shared knowledge bases get one MCP entry ([knowledge-bases](knowledge-bases.md)).
 
 ### Addressing a Connection
 

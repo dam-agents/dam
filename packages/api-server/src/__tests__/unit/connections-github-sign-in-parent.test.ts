@@ -378,7 +378,6 @@ function makeService(
     brandName: "Test",
     connectionLock:
       opts.lock ?? (<T>(_key: string, fn: () => Promise<T>) => fn()),
-    resolveKbShare: unused(),
   });
   return { svc, repo, rows, grants, own, fannedOut, ...secrets, github };
 }

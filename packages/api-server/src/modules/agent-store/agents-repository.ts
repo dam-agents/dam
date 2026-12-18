@@ -21,7 +21,6 @@ import {
   ANN_AGENT_KIND,
   ANN_IMAGE_UPDATE_FROM,
   ANN_IMAGE_UPDATE_REFUSED,
-  ANN_KB_SHARE_ROOTS,
   ANN_KB_TEMPLATE,
   ANN_KIT_UPDATE_PENDING,
   ANN_KIT_UPDATE_SKIPPED,
@@ -63,15 +62,6 @@ const timeOf = (value: string | undefined): Date | null => {
   if (value === undefined) return null;
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
-};
-
-const splitRoots = (raw: string | null): string[] | null => {
-  if (raw === null) return null;
-  const roots = raw
-    .split(",")
-    .map((root) => root.trim())
-    .filter((root) => root !== "");
-  return roots.length > 0 ? roots : null;
 };
 
 const specOf = (patch: Spec): Spec => (patch.spec as Spec | undefined) ?? patch;
@@ -165,9 +155,6 @@ export function createControlAgentsRepository(
           break;
         case ANN_KB_TEMPLATE:
           agents.kbTemplateId = value;
-          break;
-        case ANN_KB_SHARE_ROOTS:
-          agents.kbShareRoots = splitRoots(value);
           break;
         case ANN_IMAGE_UPDATE_FROM:
           agents.imageUpdateFrom = value;

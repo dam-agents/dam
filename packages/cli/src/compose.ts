@@ -73,10 +73,6 @@ import {
   buildReportUpdateCommand as buildKitReportUpdateCommand,
 } from "./modules/kit/commands/report.js";
 import {
-  buildRefreshCommand as buildKbRefreshCommand,
-  buildStatusCommand as buildKbStatusCommand,
-} from "./modules/kb/commands/kb.js";
-import {
   buildChangesCommand as buildKitChangesCommand,
   buildSkipCommand as buildKitSkipCommand,
   buildUpdateCommand as buildKitUpdateCommand,
@@ -229,11 +225,6 @@ export function compose(): Command {
         buildCaseStudyBaselineCommand(base),
         buildCaseStudyReleasedCommand(base),
       ],
-    ),
-    group(
-      "kb",
-      "A knowledge base's share: its state, and publishing it again",
-      [buildKbStatusCommand(base), buildKbRefreshCommand(base)],
     ),
     group(
       "network",

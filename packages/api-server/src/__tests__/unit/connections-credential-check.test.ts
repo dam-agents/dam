@@ -95,7 +95,6 @@ function makeService(initial: CredentialProbeOutcome) {
     oauthCallbackUrl: "https://example.com/callback",
     brandName: "Test",
     connectionLock: (_key, fn) => fn(),
-    resolveKbShare: unused(),
   });
   return { svc, rows, secrets, probed, answer };
 }

@@ -29,14 +29,14 @@ describe("what a call into an Agent's runtime needs", () => {
     ).toEqual(new Set(["sessions:manage"]));
   });
 
-  // TEST_SCENARIO: skill writes, publishing and the platform's own runtime calls are not listed, so they need `terminal:manage`, and a batch that hides one among allowed calls needs it too.
+  // TEST_SCENARIO: skill writes and the platform's own runtime calls are not listed, so they need `terminal:manage`, and a batch that hides one among allowed calls needs it too.
   it("asks terminal:manage for everything else", () => {
     expect(runtimePermissionOf("skills.writeLocal")).toBe("terminal:manage");
     expect(runtimePermissionOf("runtime.v1.applyState")).toBe(
       "terminal:manage",
     );
     expect(
-      runtimeCallNeeds(["harnessConfig.current", "kbPublish.sync"]),
+      runtimeCallNeeds(["harnessConfig.current", "skills.writeLocal"]),
     ).toEqual(
       new Set(["sessions:manage", "harnessConfig:read", "terminal:manage"]),
     );

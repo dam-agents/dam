@@ -349,17 +349,11 @@ const PAGE_BODY = `<header class="top">
         <div class="chart" id="disk"></div>
         <div class="base">Users can't resize disk; kits set smaller disks, the team sets larger ones on request</div>
       </div>
-      <div class="card c6">
+      <div class="card c12">
         <h3>Connections per agent</h3>
         <p class="q">How many connections does each agent hold?</p>
         <div class="chart" id="conns"></div>
-        <div class="base">Includes knowledge-base connections · the provider key every agent needs is not counted</div>
-      </div>
-      <div class="card c6">
-        <h3>Knowledge bases per agent</h3>
-        <p class="q">How many shared knowledge bases is each agent connected to?</p>
-        <div class="chart" id="kbs"></div>
-        <div class="base">Knowledge-base connections granted to the agent</div>
+        <div class="base">The provider key every agent needs is not counted</div>
       </div>
     </div>
   </section>
@@ -760,7 +754,6 @@ function renderAll() {
   matrix(N.sizes);
   columns("disk", N.disk, { unit: "agents", h: 200 });
   columns("conns", N.connections, { unit: "agents" });
-  columns("kbs", N.knowledgeBases, { unit: "agents" });
 }
 
 renderText();

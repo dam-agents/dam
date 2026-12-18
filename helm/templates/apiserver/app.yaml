@@ -410,16 +410,6 @@ spec:
             - name: BACKCHANNEL_CONTENT_BASE_URL
               value: {{ include "platform.backchannel.url" (dict "root" . "sub" "content") | quote }}
             {{- end }}
-            - name: KB_SHARE_PER_FILE_MAX_BYTES
-              value: {{ .Values.apiServer.kbShares.perFileMaxBytes | quote }}
-            - name: KB_SHARE_TOTAL_MAX_BYTES
-              value: {{ .Values.apiServer.kbShares.totalMaxBytes | quote }}
-            - name: KB_SHARE_MAX_FILES
-              value: {{ .Values.apiServer.kbShares.maxFiles | quote }}
-            - name: KB_SHARE_GREP_DEADLINE_MS
-              value: {{ .Values.apiServer.kbShares.grepDeadlineMs | quote }}
-            - name: KB_SHARE_MAX_CONNECTIONS_PER_OWNER
-              value: {{ .Values.apiServer.kbShares.maxConnectionsPerOwner | quote }}
             - name: COST_REVIEW_MIN_WEEKLY_USD
               value: {{ .Values.apiServer.costReview.minWeeklyUsd | quote }}
             - name: COST_REVIEW_MIN_WEEKLY_BOBCOINS
@@ -465,9 +455,9 @@ spec:
             {{- end }}
             # The agent home is fixed at /home/agent (the defaults layer's
             # retired agentHome is gone). The controller substitutes `$HOME` mount paths with
-            # this same literal at render time; the api-server resolves KB share
-            # roots beneath the work dir, so it must see the identical absolute
-            # paths the controller and agent runtime use.
+            # this same literal at render time; the api-server names paths in the
+            # agent's home to its agent tools, so it must see the identical
+            # absolute paths the controller and agent runtime use.
             - name: AGENT_HOME
               value: "/home/agent"
             - name: AGENT_IDLE_TIMEOUT

@@ -433,7 +433,6 @@ export async function composeRuntimeChannel(
             ...(nativeTemplates?.length && { nativeTemplates }),
           };
         }),
-        kbPublish: 2,
         costReview: 1,
         liveUpdates: true,
         modelRouter: opts.modelRouter === true,

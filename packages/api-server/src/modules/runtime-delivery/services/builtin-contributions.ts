@@ -1,5 +1,4 @@
 import {
-  KB_AGGREGATE_MCP_SERVER,
   PLATFORM_OUTBOUND_MCP_SERVER,
   type Contribution,
   type EnvVar,
@@ -17,7 +16,6 @@ export interface BuiltinContributions {
     opts: {
       agentName: string | null;
       webSearchControl: boolean;
-      sharedKnowledgeBases: boolean;
       harnesses: readonly string[];
     },
   ): Contribution[];
@@ -62,15 +60,6 @@ export function createBuiltinContributions(opts: {
                 kind: "env",
                 name: WEB_SEARCH_TOOL_ENV,
                 placeholder: "1",
-              } satisfies Contribution,
-            ]
-          : []),
-        ...(contributionOpts.sharedKnowledgeBases
-          ? [
-              {
-                kind: "mcp-entry",
-                name: KB_AGGREGATE_MCP_SERVER,
-                url: `${agentPath}/kb`,
               } satisfies Contribution,
             ]
           : []),

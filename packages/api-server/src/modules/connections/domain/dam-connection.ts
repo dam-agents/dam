@@ -94,7 +94,6 @@ export const DAM_KEY_PERMISSIONS: readonly Permission[] = [
   "firstResult:manage",
   "harnessConfig:manage",
   "harnessConfig:read",
-  "kbShares:read",
   "kits:manage",
   "kits:read",
   "knowledge:read",

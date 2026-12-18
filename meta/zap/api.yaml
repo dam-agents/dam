@@ -409,50 +409,6 @@ jobs:
         name: starterKits.create
         headers: ["Content-Type: application/json"]
         data: "{\"catalog\": \"zap\", \"kitId\": \"zap\", \"name\": \"zap\", \"templateId\": \"zap\", \"connectionIds\": [\"zap\"], \"skipSchedules\": [\"zap\"], \"scheduleOverrides\": []}"
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/kbShares.status?input=%7B%22agentId%22%3A%20%22zap%22%7D"
-        method: GET
-        name: kbShares.status
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/kbShares.list"
-        method: GET
-        name: kbShares.list
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/kbShares.defaults?input=%7B%22agentId%22%3A%20%22zap%22%7D"
-        method: GET
-        name: kbShares.defaults
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/kbShares.create"
-        method: POST
-        name: kbShares.create
-        headers: ["Content-Type: application/json"]
-        data: "{\"agentId\": \"zap\", \"roots\": [\"zap\"]}"
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/kbShares.reveal"
-        method: POST
-        name: kbShares.reveal
-        headers: ["Content-Type: application/json"]
-        data: "{\"agentId\": \"zap\"}"
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/kbShares.rotate"
-        method: POST
-        name: kbShares.rotate
-        headers: ["Content-Type: application/json"]
-        data: "{\"agentId\": \"zap\"}"
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/kbShares.revoke"
-        method: POST
-        name: kbShares.revoke
-        headers: ["Content-Type: application/json"]
-        data: "{\"agentId\": \"zap\"}"
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/kbShares.refresh"
-        method: POST
-        name: kbShares.refresh
-        headers: ["Content-Type: application/json"]
-        data: "{\"agentId\": \"zap\", \"roots\": [\"zap\"]}"
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/kbShares.setName"
-        method: POST
-        name: kbShares.setName
-        headers: ["Content-Type: application/json"]
-        data: "{\"agentId\": \"zap\", \"name\": \"zap\"}"
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/kbShares.resolveLink"
-        method: POST
-        name: kbShares.resolveLink
-        headers: ["Content-Type: application/json"]
-        data: "{\"shareString\": \"zap\"}"
       - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/artifactLibrary.list?input=%7B%22folderId%22%3A%20%22zap%22%2C%20%22agentId%22%3A%20%22zap%22%2C%20%22search%22%3A%20%22zap%22%7D"
         method: GET
         name: artifactLibrary.list

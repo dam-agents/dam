@@ -210,7 +210,6 @@ interface Setup {
     shell: string | ((self: string) => string),
   ): Promise<void>;
   sleep(agent: string): Promise<void>;
-  knowledgeBase(persona: Persona, name: string, folder: string): Promise<void>;
   freshBrowser(agent: string): Promise<void>;
   browserTabs(agent: string, titles: string[], front: string): Promise<void>;
   closedTab(agent: string, title: string): Promise<void>;
@@ -699,27 +698,6 @@ export const test = base.extend<
           world.unique(text),
         );
         world.opened(persona, agent, text, turn.sessionId);
-      },
-      knowledgeBase: async (persona, name, folder) => {
-        const owner = await cast.person(persona);
-        const made = await owner.api.agents.create.mutate({
-          name: world.unique(name),
-          templateId: mockTemplateId,
-          kbShareRoots: [folder],
-        });
-        world.agents.set(name, {
-          owner: persona,
-          name: made.name,
-          id: made.id,
-        });
-        world.made.push({ kind: "agent", owner: persona, id: made.id });
-        world.note({
-          step: "knowledge base made",
-          persona,
-          name: made.name,
-          id: made.id,
-          folder,
-        });
       },
       freshBrowser: async (agent) => {
         const record = world.agent(agent);

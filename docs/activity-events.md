@@ -22,7 +22,6 @@ They will not appear in `activity_events`, so they answer nothing about usage.
 | `AgentDeleted` | _elsewhere_ | agents, agent-artifacts-sweeper |
 | `AgentEditorsChanged` | _elsewhere_ | agents |
 | `AgentRestarted` | _elsewhere_ | agents |
-| `AgentWoken` | _elsewhere_ | agents |
 | `SlackConnected` | `slack_channel_bound` | agents |
 | `SlackDisconnected` | _elsewhere_ | agents, channels |
 | `TelegramChatBound` | _elsewhere_ | agents |
@@ -72,8 +71,6 @@ They will not appear in `activity_events`, so they answer nothing about usage.
 | `FeatureFlagChanged` | `feature_flag_changed` | features |
 | `ApiKeyChanged` | `api_key_<action>` | api-keys |
 | `EntryPointChosen` | `entry_point_chosen` | usage |
-| `KbSharePublished` | _elsewhere_ | kb-shares |
-| `KbSharePublishFailed` | _elsewhere_ | kb-shares |
 | `StarterKitOnboarded` | `starter_kit_onboarded` | starter-kits |
 | `IdentityLinked` | _elsewhere_ | channels |
 | `AgentOutOfMemory` | `agent_oom` | agents |

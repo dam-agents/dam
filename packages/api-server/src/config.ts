@@ -439,19 +439,6 @@ const configSchema = z.object({
   shareBaseUrl: z.url({ error: "SHARE_BASE_URL must be a valid URL" }),
   contentBaseUrl: z.url({ error: "CONTENT_BASE_URL must be a valid URL" }),
   backchannel: backchannelSchema,
-  kbSharePerFileMaxBytes: z.coerce
-    .number()
-    .int()
-    .positive()
-    .default(2 * 1024 * 1024),
-  kbShareTotalMaxBytes: z.coerce
-    .number()
-    .int()
-    .positive()
-    .default(200 * 1024 * 1024),
-  kbShareMaxFiles: z.coerce.number().int().positive().default(5000),
-  kbShareGrepDeadlineMs: z.coerce.number().int().positive().default(2000),
-  kbShareMaxConnectionsPerOwner: z.coerce.number().int().positive().default(20),
   costReviewMinWeeklyUsd: z.coerce.number().nonnegative().default(25),
   costReviewMinWeeklyBobcoins: z.coerce.number().nonnegative().default(20),
   brand: brandSchema,
@@ -691,12 +678,6 @@ export function loadConfig(): Config {
       shareBaseUrl: process.env.BACKCHANNEL_SHARE_BASE_URL || undefined,
       contentBaseUrl: process.env.BACKCHANNEL_CONTENT_BASE_URL || undefined,
     },
-    kbSharePerFileMaxBytes: process.env.KB_SHARE_PER_FILE_MAX_BYTES,
-    kbShareTotalMaxBytes: process.env.KB_SHARE_TOTAL_MAX_BYTES,
-    kbShareMaxFiles: process.env.KB_SHARE_MAX_FILES,
-    kbShareGrepDeadlineMs: process.env.KB_SHARE_GREP_DEADLINE_MS,
-    kbShareMaxConnectionsPerOwner:
-      process.env.KB_SHARE_MAX_CONNECTIONS_PER_OWNER,
     costReviewMinWeeklyUsd: process.env.COST_REVIEW_MIN_WEEKLY_USD,
     costReviewMinWeeklyBobcoins: process.env.COST_REVIEW_MIN_WEEKLY_BOBCOINS,
     brand: {

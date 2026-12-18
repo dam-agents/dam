@@ -2,7 +2,6 @@ import {
   type ConnectionTemplateView,
   type ConnectionView,
   PROVIDER_TEMPLATE_IDS,
-  SHARED_KB_TEMPLATE_ID,
 } from "api-server-api";
 import { useMemo } from "react";
 
@@ -40,13 +39,11 @@ export function useCatalogGroups(
       groupCatalog({
         offeredTemplates: filterOfferedTemplates(allTemplates, showInternal)
           .filter((t) => !PROVIDER_TEMPLATE_IDS.has(t.id))
-          .filter((t) => t.id !== SHARED_KB_TEMPLATE_ID)
           .filter((t) => !offer || offer.templates.has(t.id)),
         allTemplates,
         connections: connections.filter(
           (c) =>
             !PROVIDER_TEMPLATE_IDS.has(c.templateId) &&
-            c.templateId !== SHARED_KB_TEMPLATE_ID &&
             (!offer ||
               (offer.templates.has(c.templateId) && offer.allowed.has(c.id))),
         ),

@@ -150,7 +150,6 @@ describe("createS3CredentialProbe", () => {
       connectionLock: (_key, fn) => fn(),
       isRestrictedAgent: async () => false,
       isOwnedAgent: async () => true,
-      resolveKbShare: unused(),
     });
 
     const err = await svc

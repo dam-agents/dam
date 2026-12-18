@@ -117,7 +117,6 @@ describe("an Agent that acts as its owner, on a real database", () => {
       providerKeyProbe: unused(),
       credentialProbe: unused(),
       oauthCallbackUrl: "https://example.com/callback",
-      resolveKbShare: unused(),
       mcpToolLister: unused(),
       slackChannelLister: unused(),
       harnesses: { default: "claude-code", harnesses: [] },

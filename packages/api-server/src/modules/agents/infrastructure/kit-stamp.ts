@@ -1,30 +1,18 @@
 import type { SeedStamp } from "api-server-api";
 import type { AgentsRepository } from "./agents-repository.js";
-import {
-  ANN_KB_SHARE_ROOTS,
-  ANN_STARTER_KIT,
-  ANN_STARTER_KIT_SEED,
-} from "./labels.js";
+import { ANN_STARTER_KIT, ANN_STARTER_KIT_SEED } from "./labels.js";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: records on an existing Agent the Starter Kit
- * applied to it, in the annotations a create from a kit writes: the Kit
- * Version and the knowledge-base share roots the kit declares. The Seed
- * Stamp is the runtime's to report, through `createSeedStamp`.
+ * applied to it, in the annotation a create from a kit writes: the Kit
+ * Version. The Seed Stamp is the runtime's to report, through
+ * `createSeedStamp`.
  */
 export function createKitStamp(
   repo: Pick<AgentsRepository, "patchAnnotations">,
 ) {
-  return (
-    agentId: string,
-    stamp: { starterKit: string; kbShareRoots?: string[] },
-  ) =>
-    repo.patchAnnotations(agentId, {
-      [ANN_STARTER_KIT]: stamp.starterKit,
-      ...(stamp.kbShareRoots
-        ? { [ANN_KB_SHARE_ROOTS]: stamp.kbShareRoots.join(",") }
-        : {}),
-    });
+  return (agentId: string, stamp: { starterKit: string }) =>
+    repo.patchAnnotations(agentId, { [ANN_STARTER_KIT]: stamp.starterKit });
 }
 
 /**

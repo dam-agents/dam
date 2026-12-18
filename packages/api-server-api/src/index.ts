@@ -386,18 +386,6 @@ export { isKitUpdateSession } from "./modules/starter-kits/kit-update-session.js
 export { requirementAccepts } from "./modules/starter-kits/types.js";
 export { resolveKitSchedulePrecheck } from "./modules/starter-kits/types.js";
 export type {
-  KbShareCreateInput,
-  KbSharePublishState,
-  KbShareRefreshInput,
-  KbShareStringResult,
-  KbSharesService,
-  KbShareView,
-} from "./modules/kb-shares/types.js";
-export {
-  KB_SHARE_STRING_PREFIX,
-  parseKbShareString,
-} from "./modules/kb-shares/schemas.js";
-export type {
   ArtifactKind,
   ArtifactVisibility,
   ArtifactFolder,
@@ -595,7 +583,6 @@ export {
 export type { ProviderListing } from "./modules/connections/preferred-models.js";
 export { ENV_NAME_RE, isValidEnvName } from "./modules/shared.js";
 export {
-  KB_AGGREGATE_MCP_SERVER,
   PLATFORM_OUTBOUND_MCP_SERVER,
   RESERVED_MCP_SERVER_NAMES,
 } from "./modules/shared.js";
@@ -624,7 +611,6 @@ export {
   BOB_HOST,
   BOB_INFERENCE_PREFIX_REWRITE,
   PROVIDER_TEMPLATE_IDS,
-  SHARED_KB_TEMPLATE_ID,
   S3_COMPATIBLE_TEMPLATE_ID,
   DAM_TEMPLATE_ID,
   damKeyName,
@@ -1203,16 +1189,6 @@ export type {
   ApiKeysService,
 } from "./modules/api-keys/types.js";
 export { apiKeyCreateInputSchema } from "./modules/api-keys/schemas.js";
-export {
-  contentHashSchema,
-  type KbPublishCompleteReport,
-  type KbPublishCompleteResult,
-  type KbPublishGate,
-  type KbPublishInventoryFile,
-  type KbPublishRequestInput,
-  type KbPublishRequestResult,
-  type KbPublishWorkOrder,
-} from "./modules/kb-publish/harness.js";
 
 export { telemetryExportQuerySchema } from "./modules/telemetry/schemas.js";
 export {

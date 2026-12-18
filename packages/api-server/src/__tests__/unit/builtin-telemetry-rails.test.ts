@@ -19,7 +19,6 @@ const envOf = (harnesses: string[]) =>
     .for("a1", {
       agentName: null,
       webSearchControl: false,
-      sharedKnowledgeBases: false,
       harnesses,
     })
     .filter((c) => c.kind === "env");
