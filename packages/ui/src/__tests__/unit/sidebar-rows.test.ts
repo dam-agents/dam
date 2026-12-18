@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: The classic sidebar marks unread work in blue with a text equivalent: on an unread Session row, and on the row of an Agent with an unread Session. An Activity row names its Agent with the Agent's avatar beside the name. An Agent row whose Sessions are closed keeps its unread marker and is not highlighted when its chat shows a Session. A revealed Agent row hides its blue dot, so it never sits on an action, and a filtered row keeps the dot at the right end with the filter icon next to it. An Agent that a limit stopped shows a red dot in the same place, named by its label, and no blue dot even with unread Sessions; the unread text stays for screen readers.
+// TEST_OVERVIEW: The classic sidebar marks unread work once, with a text equivalent: an unread Session row by its bold title, and the row of an Agent with an unread Session by text a screen reader hears, with no dot. An Activity row names its Agent with the Agent's avatar beside the name. An Agent row whose Sessions are closed is not highlighted when its chat shows a Session. A revealed Agent row makes room for its actions, and a filtered row keeps the filter icon at the right end. An Agent that a limit stopped shows a red dot, named by its label; the unread text stays for screen readers.
 import { SessionMode, SessionType } from "api-server-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -111,20 +111,20 @@ describe("unread markers", () => {
     expect(html).toContain("(unread)");
   });
 
-  it("TEST_SCENARIO: an Agent with an unread Session shows a blue dot and says so to a screen reader", () => {
-    const html = agentRow({ viewing: false, selected: false });
-    expect(html).toContain("bg-accent");
-    expect(html).toContain("(unread)");
+  it("TEST_SCENARIO: an Agent with an unread Session shows no blue dot, since the Session's bold title marks it, and says so to a screen reader", () => {
+    for (const html of [
+      agentRow({ viewing: false, selected: false }),
+      agentRow({ viewing: true, selected: true }),
+    ]) {
+      expect(html).not.toContain("bg-accent");
+      expect(html).toContain("(unread)");
+    }
   });
 
-  it("TEST_SCENARIO: the Agent the sidebar is narrowed to keeps its blue dot visible, because its unread Session may sit below the five rows it lists", () => {
-    const html = agentRow({ viewing: true, selected: true });
-    expect(html).toMatch(
-      /<span aria-hidden="true" class="[^"]*"><span class="[^"]*bg-accent/,
-    );
-    expect(html).not.toMatch(
-      /<span aria-hidden="true" class="[^"]*\bhidden\b[^"]*"><span class="[^"]*bg-accent/,
-    );
+  it("TEST_SCENARIO: an Agent with no unread Session says nothing about unread to a screen reader", () => {
+    expect(
+      agentRow({ viewing: false, selected: false, unread: false }),
+    ).not.toContain("(unread)");
   });
 
   it("TEST_SCENARIO: an Agent the sidebar is not narrowed to is not highlighted and keeps its actions hidden until hover", () => {
@@ -137,18 +137,13 @@ describe("unread markers", () => {
     expect(agentRow({ viewing: true, selected: true })).toContain("pr-[34px]");
   });
 
-  const unreadDotClass = (html: string) =>
-    /<span aria-hidden="true" class="([^"]*)"><span class="[^"]*bg-accent/.exec(
-      html,
-    )?.[1] ?? "";
-  it("TEST_SCENARIO: an unselected Agent whose actions show because it has focus or an open menu hides its blue dot and makes room for them, so the dot never sits on the Agent actions menu", () => {
+  it("TEST_SCENARIO: an unselected Agent whose actions show because it has focus or an open menu makes room for them", () => {
     const html = agentRow({ viewing: false, selected: false });
     for (const reveal of [
       "group-hover/agent",
       "group-focus-within/agent",
       "group-has-[[data-state=open]]/agent",
     ]) {
-      expect(unreadDotClass(html)).toContain(`${reveal}:hidden`);
       expect(html).toContain(`${reveal}:pr-[34px]`);
     }
   });

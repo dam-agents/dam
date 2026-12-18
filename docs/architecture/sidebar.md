@@ -1,6 +1,6 @@
 # Sidebar
 
-Last verified: 2026-12-10
+Last verified: 2026-12-18
 
 The **sidebar** is the web UI's left nav: the destinations, then the user's Agents and their Sessions.
 It shows one of two navs.
@@ -31,6 +31,7 @@ The Agents are in one manual order the user sets, kept per user on the server.
 
 Sessions are listed by last activity, newest first.
 A row shows its title in bold while it is unread, and a dot while an approval waits on the user.
+An Agent row carries no unread mark: a Session's bold title is the only one, and a screen reader hears that the Agent has unread Sessions.
 
 ### Pins
 
