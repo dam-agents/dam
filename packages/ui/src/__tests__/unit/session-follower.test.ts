@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: A page's conversation is followed outside the chat view, over one connection the page frame's followers share, built from the chat's own load, projection, prompt delivery and Send Records. A follower shows its Session's reply live and nothing of another Session, catches up by the Address of its last whole line after the socket drops without drawing the reply twice, starts a Session with its first send from the platform metadata the server chose, sends a prompt the runtime runs once also across a reconnect, stops a turn without emptying the queue, pages back through older history, and reports a waiting approval it never answers. A page holds at most eight followers, on one socket that closes with the last of them.
+// TEST_OVERVIEW: A page's conversation is followed outside the chat view, over one connection the page frame's followers share, built from the chat's own load, projection, prompt delivery and Send Records. A follower shows its Session's reply live and nothing of another Session, catches up by the Address of its last whole line after the socket drops without drawing the reply twice, starts a Session with its first send from the platform metadata the server chose, sends a prompt the runtime runs once also across a reconnect, reports a prompt the runtime refuses as failed and never sends it again, stops a turn without emptying the queue, pages back through older history, and reports a waiting approval it never answers. A page holds at most eight followers, on one socket that closes with the last of them.
 import type { ClientConnection } from "@agentclientprotocol/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -704,6 +704,34 @@ describe("sending", () => {
     await follower.ready;
     await expect(follower.send("hi")).rejects.toThrow("The queue is full");
     expect(readUndelivered(draftKey("agent", "s1"))).toEqual([]);
+  });
+
+  // TEST_SCENARIO: only the owner's prompts reach a Page Conversation, so the runtime answers a prompt from anyone else with an error. The follower reports that send as failed, as the chat reports a refused prompt, and drops its Send Record; neither a new socket nor a new follower after a reload sends it again.
+  it("never sends again a prompt the runtime refuses for its Sender", async () => {
+    h.answer = (call) => {
+      if (call.method !== "session/prompt") return false;
+      call.reject(
+        Object.assign(
+          new Error("Only the owner of this page's chat can write in it."),
+          { code: -32602 },
+        ),
+      );
+      return true;
+    };
+    const follower = follow({ agentId: "agent", sessionId: "s1" });
+    await follower.ready;
+    await expect(follower.send("hi")).rejects.toThrow(
+      "Only the owner of this page's chat can write in it.",
+    );
+    expect(readUndelivered(draftKey("agent", "s1"))).toEqual([]);
+
+    h.sockets[0]!.drop();
+    await flush(1_000);
+    follower.close();
+    const again = follow({ agentId: "agent", sessionId: "s1" });
+    await again.ready;
+    await flush(1_000);
+    expect(callsOf("session/prompt")).toHaveLength(1);
   });
 
   // TEST_SCENARIO: a Send Record still sending from before a reload was never confirmed; after its load the follower sends it again under its id, as the chat does.
