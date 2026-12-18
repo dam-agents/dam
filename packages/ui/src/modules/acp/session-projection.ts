@@ -185,7 +185,8 @@ function applyUpdateOf(
       if (update.steered) return withSteeredSend(confirmed, update.promptId);
       if (!update.queued)
         return setQueuedByPromptId(confirmed, update.promptId, false);
-      return waitsBehindAnotherReply(confirmed, update.promptId)
+      return waitsBehindAnotherReply(confirmed, update.promptId) &&
+        !enteredConversation(confirmed, update.promptId)
         ? setQueuedByPromptId(confirmed, update.promptId, true)
         : confirmed;
     }
@@ -258,6 +259,24 @@ export function hasWorkingReply(messages: Message[]): boolean {
       m.role === "assistant" &&
       m.streaming &&
       !(m.unconfirmed !== undefined && m.parts.length === 0),
+  );
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: Whether a prompt's message is already in the
+ * conversation. The runtime echoes a prompt where its turn starts or its steer
+ * lands, and that echo replaces the sender's own copy, so a user message with
+ * the prompt's id that the runtime wrote, or that was steered in, has
+ * started. The runtime says it queued a prompt only once the prompt's queue
+ * record is on disk, which can be after the prompt started; that late notice
+ * must not send a started prompt back to the queue.
+ */
+function enteredConversation(messages: Message[], promptId: string): boolean {
+  return messages.some(
+    (m) =>
+      m.role === "user" &&
+      m.id === promptId &&
+      (m.sentHere !== true || m.steered === true),
   );
 }
 

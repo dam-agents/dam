@@ -158,6 +158,64 @@ describe("session state after a switch between chats", () => {
       }
     },
   );
+  // TEST_SCENARIO: the user returns to a session while a prompt of theirs is still marked waiting on screen, and the load answers with that prompt already started and answered. The prompt shows once, where the history has it, and nothing of it stays behind as waiting; a send the history does not hold yet is kept.
+  it("keeps no waiting copy of a prompt the load shows as started", async () => {
+    let resumed!: Promise<void>;
+    act(() => {
+      resumed = chat.resumeSession("s1");
+    });
+    h.state.messages = [
+      {
+        id: "p-2",
+        role: "user",
+        parts: [{ kind: "text", text: "answered" }],
+        streaming: false,
+        sentHere: true,
+        queued: true,
+      },
+      {
+        id: "a-2",
+        role: "assistant",
+        parts: [],
+        streaming: true,
+        promptId: "p-2",
+        queued: true,
+      },
+      {
+        id: "p-3",
+        role: "user",
+        parts: [{ kind: "text", text: "still waiting" }],
+        streaming: false,
+        sentHere: true,
+        queued: true,
+      },
+    ];
+    const history = [
+      {
+        id: "p-2",
+        role: "user",
+        parts: [{ kind: "text", text: "answered" }],
+        streaming: false,
+      },
+      {
+        id: "r-2",
+        role: "assistant",
+        parts: [{ kind: "text", text: "the answer" }],
+        streaming: false,
+      },
+    ] as Message[];
+
+    h.loads.get("s1")!.resolve(history);
+    await resumed;
+    await settle();
+
+    expect(h.state.messages.map((m) => [m.id, m.queued])).toEqual([
+      ["p-2", undefined],
+      ["r-2", undefined],
+      ["p-3", true],
+    ]);
+  });
+
   // TEST_SCENARIO: the user switches to a session and clicks New session while it still loads. The new-session page shows at once, and the load, which fails when its connection is closed, does not bring the spinner back.
   it("ends when New session is clicked while the session loads", async () => {
     let resumed!: Promise<void>;
