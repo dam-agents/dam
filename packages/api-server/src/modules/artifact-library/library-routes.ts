@@ -92,7 +92,7 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
         },
       );
 
-    const scope = artifactScopeOf(access.agents);
+    const scope = artifactScopeOf(access.agents, access.withheld);
     const ref = await deps
       .artifactLibraryFor(
         ownerOfAccount(access.account),

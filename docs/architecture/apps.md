@@ -81,12 +81,12 @@ It relays HTTP and WebSocket to the App's runtime, which forwards to that endpoi
 Who may open an App, as the [access decision](access.md) answers for `appAddresses:read` on it:
 
 - its owner and the parent's [Agent Editors](agent-editors.md), by their role on the parent;
-- the agent's **Agent App Members**, who open every App of that agent;
-- the App's own **App Members**, who open that one alone.
+- the agent's **Agent App Members**, who open all its Apps;
+- the App's own **App Members**, who open that one.
 
-Members are people by verified email, or Agents of any owner by id, each a `viewer` of what it opens.
+Members are people by verified email, or Agents of any owner by id, never a [Restricted Agent](restricted-agents.md#who-acts-on-it), each a `viewer` of what it opens.
 Only the owner sets them, and each only adds people.
-The parent neither sets nor reads them, so a prompt the agent reads cannot share the owner's App with a stranger.
+The parent neither sets nor reads them, so a prompt it reads cannot share the owner's App with a stranger.
 
 ### Signing in
 

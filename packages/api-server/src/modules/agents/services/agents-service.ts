@@ -2130,6 +2130,17 @@ export function createAgentsService(deps: {
       if (launcherAgent?.spec.webSearchControl === true)
         spec.webSearchControl = true;
       /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent or an App of a Restricted Agent is restricted too, so every limit that reads the mark holds on it and it is never a way around one. The mark is inherited from the parent, not chosen: no caller can make the child unrestricted, and no feature of the caller decides it. */
+      /* UNIT_BOUNDARY_DESCRIPTION: only a top-level create chooses the mark. A parent holds the `parentAgent` role on its child and drives its work, so a Restricted Agent under a parent that is not one would be read by an Agent with an open network. */
+      if (
+        input.restricted === true &&
+        launcherAgent !== null &&
+        launcherAgent.restricted !== true
+      )
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "A sub-agent or an App is restricted only when its parent is: an agent that is not restricted would read what it holds. Make the restricted agent on its own.",
+        });
       const restricted =
         input.restricted === true || launcherAgent?.restricted === true;
       /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's gateway sends the body of every model call to the egress check, which refuses a call on a model that is not in-house; web search control is the switch that makes the gateway send them. A create marked restricted also starts on the shared CurveBender: no provider or model is picked for it by default, so its first hello grants that CurveBender, and a model the create names is not used. A restricted child keeps the provider and model its parent gives it. */

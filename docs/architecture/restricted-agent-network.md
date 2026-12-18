@@ -39,7 +39,8 @@ The egress gate ([credential gateway](credential-gateway.md)) answers a Restrict
 
 Any other host is outside: the request is refused, or waits for the owner with its content, as described below.
 An allow rule in the store is never read, whichever path wrote it.
-The platform's own services pass as they do for every Agent.
+The platform's own services pass as they do for every Agent, with one exception.
+The api-server is reached only through the Agent's platform Connection, and the web app and the sign-in service are refused ([restricted-agents](restricted-agents.md#who-acts-on-it)).
 
 The install lists the hosts inside the organization in the chart, as host names and `*.parent` wildcards.
 The list is never copied to an Agent: the api-server reads it at start, so a change reaches every Restricted Agent with the next rollout.

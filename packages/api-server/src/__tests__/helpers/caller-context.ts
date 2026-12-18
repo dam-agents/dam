@@ -74,6 +74,8 @@ export interface AccessWorld {
   actingAsOwner?: readonly string[];
   /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of each sub-agent, by the sub-agent's id. */
   parents?: Record<string, string>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agents that carry the restricted mark, which the world then also lists as the account's Agents. */
+  restricted?: readonly string[];
   records?: Partial<Omit<RecordOwners, "agent">>;
 }
 
@@ -97,7 +99,11 @@ export function worldEnforcement(
       actsAsOwner: world.actingAsOwner?.includes(id) ?? false,
     });
     return agentResource(
-      { id: agentId, owner },
+      {
+        id: agentId,
+        owner,
+        restricted: world.restricted?.includes(agentId) ?? false,
+      },
       sharing(agentId),
       parentId === undefined
         ? null
@@ -118,6 +124,8 @@ export function worldEnforcement(
   return createEnforcement({
     agentResource: agent,
     subAgentsOf,
+    agentsOfAccount: async () =>
+      (world.restricted ?? []).map((id) => ({ id, restricted: true })),
     resourcesOf: createResourceResolver({
       agent,
       schedule: world.records?.schedule ?? none,

@@ -59,6 +59,7 @@ The two that have a link share one URL on the share host, keyed by an unguessabl
 A restricted artifact stays restricted until the owner changes it in the Share dialog.
 A person signed in to the CLI can add and remove its viewers, but cannot make it private or public.
 An API key, an Agent's own included, sets no viewer list and leaves a restricted artifact alone: it only makes an artifact private or public.
+No key makes an artifact of a [Restricted Agent](restricted-agents.md#what-only-a-person-publishes) public.
 Nor can they clear the viewer list a private artifact keeps, or make that artifact public.
 So no sequence of calls from those surfaces turns an owner's restriction into a public link.
 An artifact an agent creates is private unless the agent asks for public, and the agent changes sharing only when the user asks.

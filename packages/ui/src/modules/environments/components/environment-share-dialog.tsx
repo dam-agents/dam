@@ -145,23 +145,25 @@ export function EnvironmentShareDialog({
               })}
             />
           </div>
-          <div className="flex flex-col gap-2">
-            <p className="text-sm font-medium text-foreground">
-              Agents that may open it
-            </p>
-            <p className="text-xs text-muted-foreground">
-              An agent you add opens this App from its own sandbox, as itself.
-              It shares nothing with that agent&apos;s owner.
-            </p>
-            <AgentMembersEditor
-              agents={memberAgents}
-              onAdd={agentEdits.onAdd}
-              onRemove={agentEdits.onRemove}
-              disabled={save.isPending}
-              draft={agentDraft}
-              onDraftChange={setAgentDraft}
-            />
-          </div>
+          {agent?.restricted !== true && (
+            <div className="flex flex-col gap-2">
+              <p className="text-sm font-medium text-foreground">
+                Agents that may open it
+              </p>
+              <p className="text-xs text-muted-foreground">
+                An agent you add opens this App from its own sandbox, as itself.
+                It shares nothing with that agent&apos;s owner.
+              </p>
+              <AgentMembersEditor
+                agents={memberAgents}
+                onAdd={agentEdits.onAdd}
+                onRemove={agentEdits.onRemove}
+                disabled={save.isPending}
+                draft={agentDraft}
+                onDraftChange={setAgentDraft}
+              />
+            </div>
+          )}
           {pendingDraft && (
             <p role="status" className="text-xs text-muted-foreground">
               Add what you typed to its list or clear it before saving.

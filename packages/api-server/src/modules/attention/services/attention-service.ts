@@ -99,6 +99,8 @@ export function createAttentionService(deps: {
   ownsApproval: (approvalId: string) => Promise<boolean>;
   ownsAgent: (agentId: string) => Promise<boolean>;
   ownedAgentIds: () => Promise<string[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Restricted Agents a user's key is withheld from: none of their Sessions is shown to it. */
+  withheld?: readonly string[];
   pinnedKeys: () => Promise<ReadonlySet<string>>;
   defaultModelNotices: () => Promise<DefaultModelNotice[]>;
   outageAlerts: () => Promise<OutageAlertNotice[]>;
@@ -115,6 +117,9 @@ export function createAttentionService(deps: {
         return null;
       },
     );
+
+  const shown = (row: AttentionRecordRow): boolean =>
+    !deps.withheld?.includes(row.agentId);
 
   return {
     async listForOwner(): Promise<AttentionList> {
@@ -168,7 +173,7 @@ export function createAttentionService(deps: {
         outageAlerts: alerts ?? [],
         costReviews,
         securityChecks: securityChecks ?? [],
-        items: records.map(toItem),
+        items: records.filter(shown).map(toItem),
         dismissed: dismissals.map((d) => ({
           kind: d.kind,
           id: d.itemId,
@@ -187,7 +192,7 @@ export function createAttentionService(deps: {
       const page = rows.slice(0, limit);
       const last = page.at(-1);
       return {
-        items: page.map(toItem),
+        items: page.filter(shown).map(toItem),
         nextCursor:
           rows.length > limit && last
             ? {

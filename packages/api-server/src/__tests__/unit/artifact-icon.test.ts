@@ -148,6 +148,7 @@ function serviceOver(rows: ArtifactRow[]) {
     agentApi: { request: () => Promise.reject(new Error("unused")) },
     prompts: { deliver: () => Promise.reject(new Error("unused")) },
     sealed: () => Promise.resolve(false),
+    isRestrictedAgent: async () => false,
   });
 }
 

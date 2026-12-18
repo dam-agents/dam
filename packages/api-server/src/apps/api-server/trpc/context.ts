@@ -1,10 +1,16 @@
-import type { ApiContext, Authenticated, RequestAccess } from "api-server-api";
+import type {
+  ApiContext,
+  Authenticated,
+  Permission,
+  RequestAccess,
+} from "api-server-api";
 import {
   refuseUndecidable,
   type ActingPrincipal,
 } from "../../../core/escalation.js";
 import {
   accountOfUser,
+  accountWideAgents,
   ChannelType,
   signedInEmailOf,
   featureOnForUser,
@@ -28,7 +34,7 @@ import { assistantProvisioningGuard } from "../../../modules/assistants/services
 import { createEgressRulesRepository } from "../../../modules/egress-rules/infrastructure/egress-rules-repository.js";
 import { createEnvironmentsRepository } from "../../../modules/environments/infrastructure/environments-repository.js";
 import { appsGatedByFeature } from "../../../modules/environments/services/apps-feature-gate.js";
-import { createEnforcement } from "../access/enforcement.js";
+import { createEnforcement, refuseWithheld } from "../access/enforcement.js";
 import { createResourceResolver } from "../access/resources.js";
 import { contextBeforeDecision } from "./before-decision.js";
 import { ANN_STARTER_KIT_ONBOARDED } from "../../../modules/agents/infrastructure/labels.js";
@@ -235,6 +241,11 @@ export function createApiContextFactory(boot: ApiServerDeps) {
   const enforcement = createEnforcement({
     agentResource,
     subAgentsOf: composeSubAgentsOf(db),
+    agentsOfAccount: async (account) =>
+      (await agentsRepo.list(ownerOfAccount(account))).map((agent) => ({
+        id: agent.id,
+        restricted: agent.restricted === true,
+      })),
     resourcesOf: createResourceResolver({
       agent: agentResource,
       schedule: (id) => schedulesBoot.repo.getById(id),
@@ -254,6 +265,17 @@ export function createApiContextFactory(boot: ApiServerDeps) {
   ): ApiContext => {
     const owner = ownerOfAccount(access.account);
     const actor = access.actor.id;
+    const wholeAccount = accountWideAgents(access) === "*";
+    /* UNIT_BOUNDARY_DESCRIPTION: asked by the calls that are decided on the account and name its Agents in their input: a user's key is refused there for a Restricted Agent, as it is on a call decided on the Agent, and the refusal is recorded. */
+    const notWithheld = (
+      permission: Permission,
+      agentIds: string | readonly string[],
+      path: string,
+    ) =>
+      refuseWithheld(caller, access, permission, agentIds, {
+        path,
+        type: "mutation",
+      });
     /* UNIT_BOUNDARY_DESCRIPTION: whether a person signed in asks for themselves, on their own account. Only then does a switch give or take away a Schedule, and only then is the assistant provisioned: a key, an Agent and an editor on someone else's Agent may write the flag, and nothing follows from it. */
     const personRequest =
       caller.credential.kind === "session" &&
@@ -351,7 +373,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         db,
         subPseudonymizer,
         owner: owner,
-        agentBinding: access.agents,
+        agentBinding: accountWideAgents(access),
         catalog: harnesses,
         sharedCurveBender: config.curveBenderDeployment !== null,
         // UNIT_BOUNDARY_DESCRIPTION: the deployment owns that Connection only while its key is set, so only then does a create reconcile it.
@@ -594,6 +616,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       actor: actor,
       actorEmail: signedInEmailOf(caller),
       agentBinding: access.agents,
+      wholeAccount,
       isAgentOwnedBy: (agentId, ownerSub) =>
         agentsRepo.isOwnedBy(agentId, ownerSub),
       egressRuleWriter,
@@ -646,9 +669,14 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       ownsApproval: async (approvalId) =>
         (await createApprovalsRepository(db).getPending(approvalId))
           ?.ownerSub === owner,
-      ownsAgent: (agentId) => agentsRepo.isOwnedBy(agentId, owner),
+      ownsAgent: async (agentId) =>
+        !access.withheld?.includes(agentId) &&
+        (await agentsRepo.isOwnedBy(agentId, owner)),
       ownedAgentIds: async () =>
-        (await agentsRepo.list(owner)).map((agent) => agent.id),
+        (await agentsRepo.list(owner))
+          .map((agent) => agent.id)
+          .filter((id) => !access.withheld?.includes(id)),
+      ...(access.withheld ? { withheld: access.withheld } : {}),
       pinnedKeys: () => sessionPins.pinnedKeysOf(owner),
       defaultModelNotices: async () =>
         createDefaultModelNoticeReader(
@@ -696,7 +724,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       isRestricted: async (agentId) =>
         (await agentsRepo.get(agentId))?.restricted === true,
     });
-    const scope = artifactScopeOf(access.agents);
+    const scope = artifactScopeOf(access.agents, access.withheld);
     const artifactLibrary = artifactLibraryFor(owner, surface, {
       ...(scope ? { scope } : {}),
       agentExists,
@@ -838,13 +866,30 @@ export function createApiContextFactory(boot: ApiServerDeps) {
           );
         },
       },
-      connections,
+      connections: {
+        ...connections,
+        setGrantToolAccess: async (input) => {
+          const call = "connections.setGrantToolAccess";
+          notWithheld("credentials:manage", input.agentId, call);
+          return connections.setGrantToolAccess(input);
+        },
+      },
       secretRequests,
       agentSecretRequests,
       skills,
       approvals,
       attention,
-      costReviews,
+      costReviews: {
+        ...costReviews,
+        start: async (agentId) => {
+          notWithheld("costReviews:manage", agentId, "costReviews.start");
+          return costReviews.start(agentId);
+        },
+        dismiss: async (agentIds) => {
+          notWithheld("costReviews:manage", agentIds, "costReviews.dismiss");
+          return costReviews.dismiss(agentIds);
+        },
+      },
       securityChecks: {
         ...securityChecks,
         enable: async () => {
@@ -864,7 +909,25 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         environmentsFor(owner),
         featureOn("apps"),
       ),
-      starterKits,
+      starterKits: {
+        ...starterKits,
+        applyToAgent: async (input) => {
+          notWithheld("kits:manage", input.agentId, "starterKits.applyToAgent");
+          return starterKits.applyToAgent(input);
+        },
+        updateChanges: async (agentId) => {
+          notWithheld("kits:read", agentId, "starterKits.updateChanges");
+          return starterKits.updateChanges(agentId);
+        },
+        startUpdate: async (agentId) => {
+          notWithheld("kits:manage", agentId, "starterKits.startUpdate");
+          return starterKits.startUpdate(agentId);
+        },
+        skipUpdate: async (agentId) => {
+          notWithheld("kits:manage", agentId, "starterKits.skipUpdate");
+          return starterKits.skipUpdate(agentId);
+        },
+      },
       kitReports,
       artifactLibrary,
       profiles,
@@ -896,6 +959,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         acting,
         signedIn,
         agentBinding: access.agents,
+        wholeAccount,
         isAgentOwnedBy: (agentId, ownerSub) =>
           agentsRepo.isOwnedBy(agentId, ownerSub),
       }),

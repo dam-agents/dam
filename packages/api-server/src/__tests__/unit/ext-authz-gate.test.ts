@@ -1503,3 +1503,63 @@ describe("ext-authz gate", () => {
     });
   });
 });
+
+describe("ext-authz gate: the platform itself, from a Restricted Agent", () => {
+  // TEST_SCENARIO: a Restricted Agent's machine reaches the platform with its own key only. Its request to the api-server goes on when it names its platform Connection, and is refused when it names none or another one, so a person's sign-in sent from that machine never arrives; the web app and the sign-in service are refused outright, even where a rule would allow them. An Agent that is not restricted is not held to any of it.
+  it("lets only the Agent's platform Connection through", async () => {
+    const gateFor = (restricted: boolean) =>
+      createExtAuthzGate({
+        toolAccess: noToolAccessLimit,
+        toolCallLabels: noToolCallLabels,
+        repo: makeFakeRepo().repo,
+        bus: makeFakeBus().bus,
+        cardReach: unlinkedReach,
+        attendance: withTurnKinds(attended),
+        identityResolver,
+        ruleMatcher: {
+          match: async () => ({ verdict: "allow", rule: anyRule }),
+        },
+        providerScopes: noProviderScopes,
+        holdSeconds: 30,
+        spend: noSpend,
+        questions: noQuestions,
+        platformAllowedAuthorities: [],
+        platformItself: {
+          apiHost: "platform-apiserver.default.svc",
+          signInHosts: new Set(["app.example.test", "keycloak.example.test"]),
+          isRestricted: async () => restricted,
+          isPlatformConnection: async (id) => id === "conn-dam",
+        },
+      });
+    const ask = (
+      gate: ReturnType<typeof gateFor>,
+      host: string,
+      connectionId: string | null,
+    ) =>
+      gate.gateRequest({
+        agentId: "inst-1",
+        host,
+        port: 443,
+        tls: true,
+        method: "GET",
+        path: "/api/trpc/agents.list",
+        connectionId,
+      });
+    const refused = { verdict: "refuse", basis: "restricted-platform" };
+    const vault = gateFor(true);
+
+    expect(await ask(vault, "platform-apiserver.default.svc", "conn-dam")).toBe(
+      "allow",
+    );
+    for (const connectionId of [null, "conn-other"])
+      expect(
+        await ask(vault, "platform-apiserver.default.svc", connectionId),
+      ).toMatchObject(refused);
+    for (const host of ["app.example.test", "keycloak.example.test"])
+      expect(await ask(vault, host, "conn-dam")).toMatchObject(refused);
+    expect(await ask(vault, "api.x", null)).toBe("allow");
+    expect(
+      await ask(gateFor(false), "platform-apiserver.default.svc", null),
+    ).toBe("allow");
+  });
+});

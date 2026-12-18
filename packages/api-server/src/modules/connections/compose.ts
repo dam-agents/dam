@@ -16,7 +16,12 @@ import {
 } from "api-server-api";
 import { createXactLock } from "../../core/xact-lock.js";
 import { connectionEnv } from "./domain/connection-env.js";
-import { damKeyPortFor, type DamKeyLedger } from "./domain/dam-connection.js";
+import {
+  damKeyPortFor,
+  damTargetOf,
+  isDamConnection,
+  type DamKeyLedger,
+} from "./domain/dam-connection.js";
 import type { AgentKeyIssuer } from "../api-keys/index.js";
 import { derivedCredentialsOf } from "./domain/derived-credentials.js";
 import { getLogger } from "../../core/logger.js";
@@ -352,6 +357,27 @@ export function createProviderEgressScopes(db: Db): {
 
 const bareHost = (host: string): string =>
   canonicalEgressHost(host).replace(/\.$/, "");
+
+/* UNIT_BOUNDARY_DESCRIPTION: answers the egress gate where the platform Connection points, and whether a Connection a request names is one: the one way a Restricted Agent's machine reaches the platform. */
+export function createPlatformConnectionCheck(
+  db: Db,
+  apiserverUrl: string | undefined,
+): {
+  apiHost: string | null;
+  isPlatformConnection(connectionId: string): Promise<boolean>;
+} {
+  const repo = createConnectionsRepository(db);
+  return {
+    apiHost:
+      apiserverUrl === undefined
+        ? null
+        : (damTargetOf(apiserverUrl)?.host ?? null),
+    isPlatformConnection: async (connectionId) => {
+      const connection = await repo.getById(connectionId);
+      return connection !== null && isDamConnection(connection.templateId);
+    },
+  };
+}
 
 // UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which provider Connection serving In-house Models a Restricted Agent's request goes to, and whether the models it names are in-house there. The gateway's address step names the agent's grant when the request carries its address; otherwise the request's host picks it, from the hosts each of the owner's such Connections reaches, granted or not, read from the Connection itself. So a request that another Connection adds a key to is still checked. The verdict comes from the same listing the model pickers read.
 export function createRestrictedModelConnections(
