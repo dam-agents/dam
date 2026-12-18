@@ -162,3 +162,11 @@ Feature: Page conversations
       And "helper" has published an interactive page "board" that shows its page data "all green" and asks "refresh the board"
       When Ada opens the artifact "board"
       Then "helper" gets the prompt of "board"
+
+  Rule: A page that uses a conversation is published, and its agent is told that the chat works only for the owner, in the app, on a sealed page
+
+    Example: helper's ask page opens a conversation and is published with a warning
+      Given Ada has an agent called "helper"
+      When "helper" publishes an interactive page "ask" that opens a conversation while it loads and reads no page data
+      Then Ada sees the artifact "ask" in the library
+      And "helper" is told that the chat of "ask" works only for its owner, in the app, on a sealed page

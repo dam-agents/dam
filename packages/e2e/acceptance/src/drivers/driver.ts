@@ -396,6 +396,14 @@ export interface ArtifactsDriver {
   ): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: one line outside the opened page says that the agent waits for the owner's approval, with an action that opens the Session. */
   expectApprovalNotice(person: Person, title: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: an interactive page of the agent is published with the page's source as the example writes it, through the API with the owner's session and the agent's id, as the artifact Given step does, and the publish check's warnings of that publish are kept for a later step. */
+  publishPage(
+    person: Person,
+    agentName: string,
+    title: string,
+    html: string,
+  ): Promise<void>;
+  expectPublishWarning(title: string, text: string): Promise<void>;
 }
 
 /**

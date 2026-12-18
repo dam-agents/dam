@@ -108,6 +108,17 @@ When(
 );
 
 When(
+  "{string} publishes an interactive page {string} that opens a conversation while it loads and reads no page data",
+  async ({ driver, person, world }, agent: string, title: string) =>
+    driver.artifacts.publishPage(
+      await person(world.agent(agent).owner),
+      agent,
+      title,
+      `<h1>${world.unique(title)}</h1><p id="chat">Opening the chat…</p><script>const chat = platform.conversation("main"); chat.open().then(() => { document.getElementById("chat").textContent = "Ask the agent."; }, (error) => { document.getElementById("chat").textContent = "Chat is not available here (" + error.reason + ")."; });</script>`,
+    ),
+);
+
+When(
   "{word} opens the artifact {string}",
   async ({ driver, person }, persona: Persona, title: string) =>
     driver.artifacts.open(await person(persona), title),
@@ -166,6 +177,15 @@ Then(
   "{word} sees {string} on {string}",
   async ({ driver, person }, persona: Persona, text: string, title: string) =>
     driver.artifacts.expectShows(await person(persona), title, text),
+);
+
+Then(
+  "{string} is told that the chat of {string} works only for its owner, in the app, on a sealed page",
+  async ({ driver }, _agent: string, title: string) =>
+    driver.artifacts.expectPublishWarning(
+      title,
+      "Its chat works only for the page's owner, in the app, on a sealed page",
+    ),
 );
 
 Then(
