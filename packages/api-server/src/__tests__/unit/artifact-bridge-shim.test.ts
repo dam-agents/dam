@@ -12,6 +12,7 @@ import {
   ARTIFACT_CONVERSATION_TYPE,
   ARTIFACT_CONVERSATION_EVENT_TYPE,
   ARTIFACT_SNAPSHOT_MISS_TYPE,
+  ARTIFACT_PROMPT_CONVERSATION_PATTERN,
 } from "api-server-api";
 
 import {
@@ -36,6 +37,7 @@ import { sealPolicy } from "../../modules/artifact-library/domain/page-seal.js";
 import { escapeHtml } from "../../core/escape-html.js";
 
 interface PageConversation {
+  name: string;
   open(): Promise<unknown>;
   send(text: unknown): Promise<unknown>;
   history(before: unknown): Promise<unknown>;
@@ -49,10 +51,13 @@ interface PageApi {
   sendPrompt(prompt: unknown, options?: unknown): void;
   request(input?: unknown): Promise<unknown>;
   conversation(name: unknown): PageConversation;
+  newConversation(): PageConversation;
   conversations(): Promise<unknown>;
 }
 
-function page() {
+type RandomValues = (array: Uint8Array<ArrayBuffer>) => Uint8Array<ArrayBuffer>;
+
+function page(crypto: { getRandomValues: RandomValues } = globalThis.crypto) {
   const postMessage = vi.fn();
   const listeners: ((event: { source: unknown; data: unknown }) => void)[] = [];
   const parent = { postMessage };
@@ -67,6 +72,7 @@ function page() {
     setTimeout,
     performance,
     clearTimeout,
+    crypto,
   });
   const deliver = (data: unknown, source: unknown = parent) => {
     for (const listener of listeners) listener({ source, data });
@@ -156,6 +162,7 @@ describe("artifact prompt buttons", () => {
       "request",
       "whoami",
       "conversation",
+      "newConversation",
       "conversations",
       "data",
       "live",
@@ -312,6 +319,7 @@ describe("a page's conversations", () => {
     const { platform } = page();
     const chat = platform.conversation("main");
     expect(Object.keys(chat)).toEqual([
+      "name",
       "open",
       "send",
       "history",
@@ -320,8 +328,64 @@ describe("a page's conversations", () => {
       "on",
       "off",
     ]);
+    expect(chat.name).toBe("main");
     expect(platform.conversation("main")).toBe(chat);
     expect(platform.conversation("other")).not.toBe(chat);
+  });
+
+  /**
+   * TEST_SCENARIO: A page shows a list of chats, and "New chat" starts one
+   * that no page names itself. The platform makes a fresh name that fits a
+   * conversation name, and a new one each time. Nothing reaches the app
+   * until the page uses the chat, so nothing is made yet. The page can keep
+   * the name and get the same chat again, as when the person picks it from
+   * the list.
+   */
+  it("starts a new conversation under a fresh name the platform makes", () => {
+    const { platform, postMessage } = page();
+    const chat = platform.newConversation();
+    const other = platform.newConversation();
+
+    expect(chat.name).toMatch(ARTIFACT_PROMPT_CONVERSATION_PATTERN);
+    expect(chat.name).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(other.name).not.toBe(chat.name);
+    expect(other).not.toBe(chat);
+    expect(Object.keys(chat)).toEqual(
+      Object.keys(platform.conversation("main")),
+    );
+    expect(platform.conversation(chat.name)).toBe(chat);
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  /**
+   * TEST_SCENARIO: The sealed page runs in a sandboxed srcdoc frame. When the
+   * app is not on a secure origin, that frame has no crypto.randomUUID, but
+   * it has crypto.getRandomValues. A new conversation needs only the second,
+   * and its first call names the fresh name to the app.
+   */
+  it("makes a fresh name without crypto.randomUUID", async () => {
+    const getRandomValues = vi.fn<RandomValues>((array) =>
+      globalThis.crypto.getRandomValues(array),
+    );
+    const { platform, postMessage, deliver } = page({ getRandomValues });
+    const chat = platform.newConversation();
+    const opened = chat.open();
+
+    expect(getRandomValues).toHaveBeenCalledOnce();
+    expect(sentCall(postMessage)).toMatchObject({
+      type: ARTIFACT_CONVERSATION_TYPE,
+      op: "open",
+      conversation: chat.name,
+    });
+    deliver({
+      type: ARTIFACT_RESPONSE_TYPE,
+      id: sentRequestId(postMessage),
+      ok: true,
+      ...view,
+    });
+    await expect(opened).resolves.toEqual(view);
   });
 
   it.each(["", "a b", "x".repeat(65), "thread/1", "ün", 7, null, {}])(
@@ -463,7 +527,13 @@ describe("a page's conversations", () => {
       type: ARTIFACT_CONVERSATION_TYPE,
       op: "list",
     });
-    const conversations = [{ name: "main", updatedAt: "2026-12-17T08:00:00Z" }];
+    const conversations = [
+      {
+        name: "main",
+        updatedAt: "2026-12-17T08:00:00Z",
+        title: "Why did revenue drop?",
+      },
+    ];
     deliver({
       type: ARTIFACT_RESPONSE_TYPE,
       id: sentRequestId(postMessage),
@@ -622,6 +692,7 @@ function snapshotPage(
     clearTimeout,
     Math,
     Object,
+    crypto: globalThis.crypto,
   });
   const fire = (type: string, event: unknown) => {
     for (const [t, listener] of listeners) if (t === type) listener(event);
@@ -716,7 +787,9 @@ describe("artifact bridge on a page's public snapshot", () => {
     try {
       const { platform, postMessage } = snapshotPage(false);
       const chat = platform.conversation("main");
+      const fresh = platform.newConversation();
       expect(Object.keys(chat)).toEqual([
+        "name",
         "open",
         "send",
         "history",
@@ -725,6 +798,8 @@ describe("artifact bridge on a page's public snapshot", () => {
         "on",
         "off",
       ]);
+      expect(Object.keys(fresh)).toEqual(Object.keys(chat));
+      expect(fresh.name).toMatch(ARTIFACT_PROMPT_CONVERSATION_PATTERN);
       expect(chat.on("message", () => {})).toBeUndefined();
       for (const refused of [
         chat.open(),
@@ -732,6 +807,8 @@ describe("artifact bridge on a page's public snapshot", () => {
         chat.history("cursor"),
         chat.stop(),
         chat.close(),
+        fresh.open(),
+        fresh.send("Hello"),
         platform.conversations(),
       ])
         await expect(refused).rejects.toMatchObject({ reason: "snapshot" });
@@ -774,6 +851,7 @@ describe("artifact bridge on a page's public snapshot", () => {
       "request",
       "whoami",
       "conversation",
+      "newConversation",
       "conversations",
       "data",
       "live",

@@ -366,6 +366,7 @@ export function createPageConversationHost(deps: {
                 conversations: listed.conversations.map((c) => ({
                   name: c.name,
                   updatedAt: c.updatedAt,
+                  title: c.title,
                 })),
               }
             : refused(listed.reason),

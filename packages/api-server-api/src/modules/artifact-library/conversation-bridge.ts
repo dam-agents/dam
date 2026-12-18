@@ -110,6 +110,7 @@ export const pageConversationSentSchema = z.object({
 export const pageConversationListedSchema = z.object({
   name: artifactPromptConversationSchema,
   updatedAt: z.string(),
+  title: z.string().nullable(),
 });
 
 export const pageConversationEventSchema = z.discriminatedUnion("kind", [
@@ -137,8 +138,9 @@ export type PageConversationEvent = z.infer<typeof pageConversationEventSchema>;
  * UNIT_BOUNDARY_DESCRIPTION: what the app answers a page's conversation call
  * with, under the call's id: `open` gives the conversation as it is now,
  * `history` a page of it before a cursor, `send` the prompt's id and whether
- * it waits in the queue, `list` the page's conversations of its owner, and
- * `stop` and `close` nothing. A call that cannot be served gets the reason
+ * it waits in the queue, `list` the page's conversations of its owner, each
+ * with its name, the start of its first message as its title and when it
+ * last changed, and `stop` and `close` nothing. A call that cannot be served gets the reason
  * the page is told.
  */
 export type ArtifactConversationResult =
