@@ -83,6 +83,7 @@ function AgentEnvironmentMembers({ agentId }: { agentId: string }) {
   const [draft, setDraft] = useState("");
   const [agentDraft, setAgentDraft] = useState("");
   const agentEdits = useAgentEdits(saved.data?.agents ?? NO_AGENTS);
+  const restricted = useAgent(agentId)?.restricted === true;
 
   return (
     <div className="mb-6 flex flex-col gap-2" data-testid="environment-access">
@@ -107,6 +108,7 @@ function AgentEnvironmentMembers({ agentId }: { agentId: string }) {
           agentDraft={agentDraft}
           setAgentDraft={setAgentDraft}
           saving={save.isPending}
+          agentsAllowed={!restricted}
           onSave={(emails, agentIds) =>
             save.mutate(
               { owningAgentId: agentId, emails, agentIds },
@@ -124,7 +126,7 @@ function AgentEnvironmentMembers({ agentId }: { agentId: string }) {
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the loaded list, its edits and their Save. The shared editor says how full the list is, and the empty list says who may open them without it. Save waits while an email or an agent id is typed but not added, as the Share dialog's does, so nothing typed is dropped unseen.
+// UNIT_BOUNDARY_DESCRIPTION: the loaded list, its edits and their Save. The shared editor says how full the list is, and the empty list says who may open them without it. A Restricted Agent's list names people only, so its Agents part is not shown. Save waits while an email or an agent id is typed but not added, as the Share dialog's does, so nothing typed is dropped unseen.
 function MembersForm({
   savedEmails,
   edited,
@@ -135,6 +137,7 @@ function MembersForm({
   agentDraft,
   setAgentDraft,
   saving,
+  agentsAllowed,
   onSave,
 }: {
   savedEmails: string[];
@@ -146,6 +149,7 @@ function MembersForm({
   agentDraft: string;
   setAgentDraft: (draft: string) => void;
   saving: boolean;
+  agentsAllowed: boolean;
   onSave: (emails: string[], agentIds: string[]) => void;
 }) {
   const emails = edited ?? savedEmails;
@@ -168,20 +172,32 @@ function MembersForm({
             "Only you and the agent's editors can open this agent's Apps.",
         })}
       />
-      <p className="mt-2 text-sm font-medium text-foreground">Agents</p>
-      <p className="text-xs text-muted-foreground">
-        An agent named here opens every App this agent creates, from its own
-        sandbox, as itself — another user&apos;s too. This agent always opens
-        its own.
-      </p>
-      <AgentMembersEditor
-        agents={agents}
-        onAdd={agentEdits.onAdd}
-        onRemove={agentEdits.onRemove}
-        disabled={saving}
-        draft={agentDraft}
-        onDraftChange={setAgentDraft}
-      />
+      {agentsAllowed ? (
+        <>
+          <p className="mt-2 text-sm font-medium text-foreground">Agents</p>
+          <p className="text-xs text-muted-foreground">
+            An agent named here opens every App this agent creates, from its own
+            sandbox, as itself — another user&apos;s too. This agent always
+            opens its own.
+          </p>
+          <AgentMembersEditor
+            agents={agents}
+            onAdd={agentEdits.onAdd}
+            onRemove={agentEdits.onRemove}
+            disabled={saving}
+            draft={agentDraft}
+            onDraftChange={setAgentDraft}
+          />
+        </>
+      ) : (
+        <p
+          className="mt-2 text-xs text-muted-foreground"
+          data-testid="restricted-app-members-note"
+        >
+          This agent is restricted, so no other agent opens its Apps: only the
+          people you name here do.
+        </p>
+      )}
       {dirty && (
         <div className="flex gap-2">
           <Button

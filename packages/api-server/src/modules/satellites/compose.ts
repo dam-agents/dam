@@ -48,6 +48,7 @@ export function composeSatellitesModule(deps: {
   maxConcurrentCeiling: number;
   ownerOf: AgentOpsDeps["ownerOf"];
   isAgentOwnedBy: (agentId: string, owner: string) => Promise<boolean>;
+  isRestrictedAgent: (agentId: string) => Promise<boolean>;
   spillLog: AgentOpsDeps["spillLog"];
   deliverOutcome: WorkerOpsDeps["deliverOutcome"];
   agentName?: WorkerOpsDeps["agentName"];
@@ -107,6 +108,7 @@ export function composeSatellitesModule(deps: {
         owner,
         agentBinding,
         isAgentOwnedBy: deps.isAgentOwnedBy,
+        isRestrictedAgent: deps.isRestrictedAgent,
         deliverOutcome: deps.deliverOutcome,
         stopDispatch: (scope, reason) =>
           stopDispatch({ ...scope, owner }, reason),

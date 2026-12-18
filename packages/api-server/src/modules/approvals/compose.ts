@@ -40,6 +40,7 @@ import {
   type ExtAuthzDecision,
   type ExtAuthzGate,
   type AgentIdentityResolver,
+  type PlatformItself,
 } from "./services/ext-authz-gate.js";
 import {
   createToolAccessGate,
@@ -95,6 +96,7 @@ interface ComposeApprovalsServiceDeps {
   actor: string;
   actorEmail: string | null;
   agentBinding: readonly string[] | "*";
+  wholeAccount?: boolean;
   via?: { surface: "slack"; slackUserId: string; teamId: string };
   isAgentOwnedBy(agentId: string, ownerSub: string): Promise<boolean>;
   egressRuleWriter: EgressRuleWriter;
@@ -118,6 +120,9 @@ export function composeApprovalsService(deps: ComposeApprovalsServiceDeps): {
     actor: deps.actor,
     actorEmail: deps.actorEmail,
     agentBinding: deps.agentBinding,
+    ...(deps.wholeAccount === undefined
+      ? {}
+      : { wholeAccount: deps.wholeAccount }),
     ...(deps.approvedPostSender
       ? { approvedPostSender: deps.approvedPostSender }
       : {}),
@@ -151,6 +156,7 @@ interface ComposeApprovalsSystemDeps {
   /* UNIT_BOUNDARY_DESCRIPTION: whether an owner's approve once outlives the client that asked, for a hold window after the answer: so for an owner with owner requests in Slack on; false keeps the rule from before that feature. */
   allowOnceOutlivesClient: (ownerSub: string) => Promise<boolean>;
   platformAllowedAuthorities: readonly string[];
+  platformItself?: PlatformItself;
   promotionRulesOf: (
     agentId: string,
   ) => Promise<readonly (PromotionRule & { id: string })[]>;
@@ -231,6 +237,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     holdSeconds: deps.holdSeconds,
     allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
     platformAllowedAuthorities: deps.platformAllowedAuthorities,
+    ...(deps.platformItself ? { platformItself: deps.platformItself } : {}),
   });
   const sweeper = createDeliverySweeper({
     repo,

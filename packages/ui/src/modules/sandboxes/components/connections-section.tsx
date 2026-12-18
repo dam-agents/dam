@@ -158,7 +158,9 @@ export function ConnectionsSection({
             restrictedOffer,
           }}
           sharing={shareConfirm}
-          satelliteGrant={satellites.grantControls}
+          {...(agent?.restricted === true
+            ? {}
+            : { satelliteGrant: satellites.grantControls })}
           oauthReturnView={oauthReturnView}
         />
       )}

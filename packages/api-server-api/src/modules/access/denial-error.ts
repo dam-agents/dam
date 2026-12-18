@@ -25,6 +25,10 @@ export function denialError(denial: Denial): TRPCError {
     switch (reason) {
       case "restricted":
         return `This agent is restricted: nobody holds "${permission}" on it.`;
+      case "restrictedSignedInOnly":
+        return principal.kind === "agent"
+          ? `This agent is restricted: only a person signed in may use "${permission}" on it.`
+          : `This agent is restricted: no API key acts on it. Sign in to the web app, or use \`dam login\`, to use "${permission}" on it.`;
       case "signedInOnly":
         return `Only a person signed in may use "${permission}".`;
       case "scopeLacks":

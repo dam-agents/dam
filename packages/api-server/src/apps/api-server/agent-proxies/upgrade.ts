@@ -4,6 +4,7 @@ import type { Duplex } from "node:stream";
 import { URLPattern } from "node:url";
 import {
   accountableUser,
+  accountWideAgents,
   signedInEmailOf,
   type Authenticated,
   type Permission,
@@ -197,7 +198,7 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
 
 /* UNIT_BOUNDARY_DESCRIPTION: whether what a socket shows marks the owner's sessions seen. Read state is the owner's, so only a socket that acts through the owner's role, the one role that reaches the whole account, marks it; an editor's or an Agent's view leaves a session unread for the owner. */
 function viewsAsOwner(access: RequestAccess): boolean {
-  return access.agents === "*";
+  return accountWideAgents(access) === "*";
 }
 
 interface UpgradeTarget {

@@ -61,12 +61,13 @@ export interface UpdateEnvironmentInput {
   ready?: Record<string, string | null>;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: an Agent of any owner, by its id, as a list shows it: its name, its owner's display name, and whether it is an Environment, which no list may name.
+// UNIT_BOUNDARY_DESCRIPTION: an Agent of any owner, by its id, as a list shows it: its name, its owner's display name, whether it is an Environment, which no list may name, and whether it is a Restricted Agent, which no list may name either.
 export interface AgentDirectory {
   describe(agentId: string): Promise<{
     name: string;
     ownerName: string | null;
     environment: boolean;
+    restricted: boolean;
   } | null>;
   // UNIT_BOUNDARY_DESCRIPTION: an Environment's parent and owner by name, for an Agent it is shared with; the Agents of another owner are read here, never through that owner's agents service.
   environmentState(agentId: string): Promise<string>;
@@ -274,13 +275,27 @@ export function createEnvironmentsService(
     });
   }
 
-  // UNIT_BOUNDARY_DESCRIPTION: the Agent ids a person saves on a list, each checked to name an Agent that exists and is not an Environment, of any owner; the first that does not refuses the whole list, so nothing is saved that would open nothing.
-  async function checkedAgentIds(agentIds: string[]): Promise<string[]> {
+  // UNIT_BOUNDARY_DESCRIPTION: the Agent ids a person saves on a list, each checked to name an Agent that exists and is neither an Environment nor a Restricted Agent, of any owner; the first that does not refuses the whole list, so nothing is saved that would open nothing, and no Restricted Agent opens an App it did not start. The lists of a Restricted Agent's Apps name no Agent at all: only people open them.
+  async function checkedAgentIds(
+    owningAgentId: string,
+    agentIds: string[],
+  ): Promise<string[]> {
     const unique = [...new Set(agentIds.map((id) => id.trim()))];
+    if (
+      unique.length > 0 &&
+      (await deps.directory.describe(owningAgentId))?.restricted === true
+    )
+      refuse(
+        "This agent is restricted, so no other agent opens its Apps: only people do.",
+      );
     for (const id of unique) {
       const described = await deps.directory.describe(id);
       if (!described || described.environment)
         refuse(`${id} is not an agent that can open an App`);
+      if (described.restricted)
+        refuse(
+          `${id} is a restricted agent, so it opens no App it did not start`,
+        );
     }
     return unique;
   }
@@ -578,7 +593,7 @@ export function createEnvironmentsService(
       const agentIds =
         update.agentIds === undefined
           ? undefined
-          : await checkedAgentIds(update.agentIds);
+          : await checkedAgentIds(owningAgentId, update.agentIds);
       await deps.members.setOfAgent(owningAgentId, unique);
       if (agentIds !== undefined)
         await deps.members.setAgentsOfAgent(owningAgentId, agentIds);
@@ -602,7 +617,7 @@ export function createEnvironmentsService(
       const agentIds =
         update.agentIds === undefined
           ? undefined
-          : await checkedAgentIds(update.agentIds);
+          : await checkedAgentIds(record.owningAgentId, update.agentIds);
       await deps.members.setOfEnvironment(id, unique);
       if (agentIds !== undefined)
         await deps.members.setAgentsOfEnvironment(id, agentIds);

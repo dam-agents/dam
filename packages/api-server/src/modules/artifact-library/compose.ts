@@ -89,6 +89,7 @@ export interface ComposeArtifactLibraryForOwnerOpts {
   agentState?: ArtifactLibraryDeps["agentState"];
   sessionHeld?: ArtifactLibraryDeps["sessionHeld"];
   sealed: ArtifactLibraryDeps["sealed"];
+  isRestrictedAgent: ArtifactLibraryDeps["isRestrictedAgent"];
 }
 
 export type ArtifactLibraryFor = (
@@ -129,6 +130,7 @@ export function composeArtifactLibraryForOwner(
       ...(opts.validateChoice ? { validateChoice: opts.validateChoice } : {}),
       ...(opts.sessionHeld ? { sessionHeld: opts.sessionHeld } : {}),
       sealed: opts.sealed,
+      isRestrictedAgent: opts.isRestrictedAgent,
     }),
   };
 }

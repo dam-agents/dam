@@ -52,6 +52,7 @@ export {
 export {
   actingAgentOf,
   agentRef,
+  accountWideAgents,
   reachesAgent,
   type AgentRef,
   type Call,

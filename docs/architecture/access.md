@@ -100,10 +100,11 @@ Every API procedure declares the one permission it needs and the kind of resourc
 A procedure that only needs a read permission is never a change.
 
 The enforcement point resolves the resource from the records and asks the decision.
-Allowed, it builds the request's access: who acts, the account whose data, budget and connections the request uses, and which Agents it reaches.
+Allowed, it builds the request's access: who acts, the account it uses, and which Agents it reaches.
 The owner reaches every Agent of the account; any other role reaches only the Agents the call named.
+Its API key reaches no [Restricted Agent](restricted-agents.md#who-acts-on-it).
 A list across Agents reaches, for an Agent, itself and each sub-agent its role there allows the permission on.
-The services are then composed for that account, and attribution names who acts.
+The services are composed for that account, and attribution names who acts.
 
 HTTP routes and file transfers use the same decision.
 A call into an Agent's own runtime needs `sessions:manage`, and each runtime procedure it names its own permission too.

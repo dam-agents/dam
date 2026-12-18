@@ -47,16 +47,27 @@ export interface Call {
  * the request reaches: every one (`*`) for a role held on the account, else
  * only those the call named, or those the caller holds a role on. No
  * principal is ever turned into another: an editor's change is the editor's,
- * made on the owner's account.
+ * made on the owner's account. A user's key never reaches a Restricted
+ * Agent, so where its role reaches every Agent, `agents` lists the others
+ * and `withheld` names the Restricted Agents it leaves out, for a service
+ * that keeps the whole account in view, such as the owner's own artifacts.
  */
 export interface RequestAccess {
   actor: Principal;
   account: AccountId;
   agents: "*" | readonly string[];
+  withheld?: readonly string[];
 }
 
 export function reachesAgent(access: RequestAccess, agentId: string): boolean {
   return access.agents === "*" || access.agents.includes(agentId);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the Agents a request reaches, as the scope of a service that keeps the whole account in view: every one (`*`) when its role is held on the account, even if a user's key leaves its Restricted Agents out, which `withheld` then names. */
+export function accountWideAgents(
+  access: RequestAccess,
+): "*" | readonly string[] {
+  return access.withheld !== undefined ? "*" : access.agents;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the Agent that acts in a request, when an Agent acts: what it writes is attributed to it, not to its owner. */

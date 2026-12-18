@@ -392,24 +392,74 @@ describe("the access decision", () => {
     ).toMatchObject({ allowed: false, denial: { reason: "scopeLacks" } });
   });
 
-  // TEST_SCENARIO: a Restricted Agent carries a constraint that no role lifts. The permission that opens an Agent's network is held by nobody on it, its owner included, signed in or by key, while the owner still holds the permission that only takes away, so a deny rule is added and removed there. On an Agent that is not restricted the owner holds both.
+  // TEST_SCENARIO: a Restricted Agent carries a constraint that no role lifts. The permission that opens an Agent's network is held by nobody on it, its owner included, signed in or by key, while the owner signed in still holds the permission that only takes away, so a deny rule is added and removed there. On an Agent that is not restricted the owner holds both.
   it("gives nobody the opening permission on a Restricted Agent", () => {
     const vault: AgentResource = { ...builder, id: "vault", restricted: true };
-    for (const owner of [
-      signedIn(user("ada")),
-      userKey(user("ada"), ["egressAllowances:manage", "egressRules:manage"]),
-    ]) {
+    const scopes: Permission[] = [
+      "egressAllowances:manage",
+      "egressRules:manage",
+    ];
+    for (const owner of [signedIn(user("ada")), userKey(user("ada"), scopes)]) {
       expect(authorize(owner, "egressAllowances:manage", vault)).toMatchObject({
         allowed: false,
         denial: { reason: "restricted" },
-      });
-      expect(authorize(owner, "egressRules:manage", vault)).toMatchObject({
-        allowed: true,
       });
       expect(
         authorize(owner, "egressAllowances:manage", builder),
       ).toMatchObject({ allowed: true });
     }
+    expect(
+      authorize(signedIn(user("ada")), "egressRules:manage", vault),
+    ).toMatchObject({ allowed: true });
+  });
+
+  // TEST_SCENARIO: only a person signed in acts on a Restricted Agent from outside it. A user's key is refused on the Agent, on its Environments and on its artifacts, whatever its scopes, so an Agent that acts as its owner reaches none of them; the Agent's own key still works on itself, but not for a permission that publishes, and no other Agent opens its Environment from a list.
+  it("lets no key but its own act on a Restricted Agent, and no key publish", () => {
+    const vault: AgentResource = { ...scratch, id: "vault", restricted: true };
+    const vaultApp: EnvironmentResource = {
+      kind: "environment",
+      id: "vault-app",
+      agent: vault,
+      members: { emails: [], agents: ["builder"] },
+    };
+    const vaultReport = artifactOf(vault, "private", []);
+    const key = userKey(user("ada"), ["sessions:read", "artifacts:read"]);
+    for (const resource of [vault, vaultApp, vaultReport])
+      expect(
+        authorize(
+          key,
+          resource === vaultReport ? "artifacts:read" : "sessions:read",
+          resource,
+        ),
+      ).toMatchObject({
+        allowed: false,
+        denial: { reason: "restrictedSignedInOnly" },
+      });
+    expect(authorize(key, "sessions:read", scratch)).toMatchObject({
+      allowed: true,
+    });
+    expect(
+      authorize(signedIn(user("ada")), "sessions:read", vault),
+    ).toMatchObject({ allowed: true });
+
+    const itself = agentKey("vault", {
+      itself: ["artifacts:manage", "skillPublish:manage"],
+      subAgents: [],
+    });
+    expect(authorize(itself, "artifacts:manage", vault)).toMatchObject({
+      allowed: true,
+    });
+    expect(authorize(itself, "skillPublish:manage", vault)).toMatchObject({
+      allowed: false,
+      denial: { reason: "restrictedSignedInOnly" },
+    });
+    expect(
+      authorize(signedIn(user("ada")), "skillPublish:manage", vault),
+    ).toMatchObject({ allowed: true });
+
+    expect(
+      rolesOn({ kind: "agent", id: "builder", account: ada }, vaultApp),
+    ).toEqual([]);
   });
 
   // TEST_SCENARIO: the constraint only takes away, and it is read after the roles: whoever holds no right on a Restricted Agent is told so, not that the Agent is restricted, so the refusal shows nothing the caller could not see before.

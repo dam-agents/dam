@@ -110,14 +110,16 @@ export interface ArtifactLibraryServiceImpl extends ArtifactLibraryService {
 }
 
 export type ArtifactScope =
-  | { kind: "library" }
+  | { kind: "library"; withheld?: readonly string[] }
   | { kind: "agent"; agentId: string }
   | { kind: "agents"; agentIds: readonly string[] };
 
-/* UNIT_BOUNDARY_DESCRIPTION: the part of the owner's library a caller bound to some Agents reads: that one Agent's artifacts, or those of the Agents it is bound to; a caller bound to every Agent reads the whole library. */
+/* UNIT_BOUNDARY_DESCRIPTION: the part of the owner's library a caller bound to some Agents reads: that one Agent's artifacts, or those of the Agents it is bound to; a caller bound to every Agent reads the whole library, but for the artifacts of the Restricted Agents a user's key is withheld from. */
 export function artifactScopeOf(
   agentIds: readonly string[] | "*",
+  withheld?: readonly string[],
 ): ArtifactScope | undefined {
+  if (withheld !== undefined) return { kind: "library", withheld };
   if (agentIds === "*") return undefined;
   return agentIds.length === 1
     ? { kind: "agent", agentId: agentIds[0]! }
@@ -139,6 +141,8 @@ export interface ArtifactLibraryDeps {
   scanPage: (html: string) => PageScriptFacts;
   agentState?: (agentId: string) => Promise<PageAgentState>;
   promptChoices?: ArtifactPromptChoices;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent carries the restricted mark. A key never makes a Restricted Agent's artifact public: only a person signed in lets it leave the Agent. */
+  isRestrictedAgent: (agentId: string) => Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an owner's artifacts are shown as sealed pages, read for the artifact's owner and never for the caller. */
   sealed: (ownerSub: string) => Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent's runtime reported holding this Session in its session directory; a version is tied only to a Session its own Agent holds, never to one a caller merely names. */
@@ -280,7 +284,11 @@ export function createArtifactLibraryService(
 
   function inScope(row: ArtifactRow): boolean {
     return match(scope)
-      .with({ kind: "library" }, () => true)
+      .with(
+        { kind: "library" },
+        ({ withheld }) =>
+          row.agentId === null || !withheld?.includes(row.agentId),
+      )
       .with({ kind: "agent" }, ({ agentId }) => row.agentId === agentId)
       .with(
         { kind: "agents" },
@@ -361,7 +369,7 @@ export function createArtifactLibraryService(
 
   function inAgentScope(agentId: string): boolean {
     return match(scope)
-      .with({ kind: "library" }, () => true)
+      .with({ kind: "library" }, ({ withheld }) => !withheld?.includes(agentId))
       .with({ kind: "agent" }, (s) => s.agentId === agentId)
       .with({ kind: "agents" }, (s) => s.agentIds.includes(agentId))
       .exhaustive();
@@ -484,6 +492,26 @@ export function createArtifactLibraryService(
           });
       })
       .exhaustive();
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's artifact is made public only from the web app or the signed-in CLI, the two surfaces a person signed in uses; every other surface, a key's and the Agent's own tools included, is refused. */
+  async function refusePublicByKey(
+    agentId: string | null | undefined,
+    visibility: ArtifactVisibility | undefined,
+  ): Promise<void> {
+    if (
+      visibility !== "public" ||
+      surface === "ui" ||
+      surface === "cli" ||
+      !agentId ||
+      !(await deps.isRestrictedAgent(agentId))
+    )
+      return;
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "This artifact belongs to a restricted agent: only a person signed in makes it public, in the app's Share dialog or with `dam artifact share` after `dam login`.",
+    });
   }
 
   function viewerAllowlistFor(
@@ -637,6 +665,7 @@ export function createArtifactLibraryService(
         )
       )
         .flat()
+        .filter(inScope)
         .slice(0, LIST_LIMIT);
       const viewers = await repo.listViewersForMany(rows.map((r) => r.id));
       return rows.map((r) =>
@@ -826,6 +855,7 @@ export function createArtifactLibraryService(
             "an interactive artifact can talk to your agent, so it cannot be public",
         });
       }
+      await refusePublicByKey(attribution?.agentId, input.visibility);
       const id = randomUUID();
       const key = versionKey(owner, id, 1, fileName);
       const stored = await ingestBytes({
@@ -1072,6 +1102,11 @@ export function createArtifactLibraryService(
       if (parsed.visibility !== undefined) patch.visibility = parsed.visibility;
       if (parsed.expiresInHours !== undefined)
         patch.expiresAt = expiresAtFrom(parsed.expiresInHours);
+      if (parsed.visibility === "public")
+        await refusePublicByKey(
+          (await findArtifact(id))?.agentId,
+          parsed.visibility,
+        );
       const change = await repo.updateSharing(
         id,
         owner,
