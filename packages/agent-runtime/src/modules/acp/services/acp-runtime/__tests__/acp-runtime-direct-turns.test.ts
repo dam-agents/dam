@@ -31,7 +31,7 @@ function openThreadSession(world: ReturnType<typeof createWorld>) {
   return client;
 }
 
-function uiPrompt(id: number, text: string): object {
+function uiPrompt(id: number, text: string, sender?: { sub: string }): object {
   return {
     jsonrpc: "2.0",
     id,
@@ -39,7 +39,13 @@ function uiPrompt(id: number, text: string): object {
     params: {
       sessionId: SESSION,
       prompt: [{ type: "text", text }],
-      _meta: { platform: { promptId: `p-${id}`, surface: "ui" } },
+      _meta: {
+        platform: {
+          promptId: `p-${id}`,
+          surface: "ui",
+          ...(sender !== undefined && { sender }),
+        },
+      },
     },
   };
 }
@@ -132,7 +138,7 @@ describe("acp-runtime: direct turns in a thread Session", () => {
     });
     world.harness().replyTo("session/new", { sessionId: SESSION });
 
-    client.send(uiPrompt(2, "why is it red?"));
+    client.send(uiPrompt(2, "why is it red?", { sub: "ada-sub" }));
 
     const contract = pageConversationContract({
       threadTs: "page-conversation:a1:main:ada-sub",

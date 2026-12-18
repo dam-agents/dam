@@ -56,6 +56,7 @@ import {
   frameDirectPrompt,
   isDirectSurface,
 } from "../../domain/direct-turn.js";
+import { takesSender } from "../../domain/page-conversation-writer.js";
 import {
   withChannelRules,
   withLeadingText,
@@ -168,6 +169,12 @@ export const DEFAULT_LOG_BYTES_CAP = 10 * 1024 * 1024;
 export const DEFAULT_REPLAY_TAIL_EVENTS = 200;
 
 const DEFAULT_HARNESS_LOAD_TIMEOUT_MS = 30 * 1000;
+
+const SENDER_WRITES = new Set([
+  "session/prompt",
+  STEER_METHOD,
+  "platform/updateQueued",
+]);
 
 const SESSION_SETTING_METHODS = new Set([
   "session/set_config_option",
@@ -3055,6 +3062,31 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           ? (frame as { method: string }).method
           : "";
       const paramsSid = extractParamsSessionId(frame);
+
+      if (
+        SENDER_WRITES.has(method) &&
+        paramsSid &&
+        !takesSender(
+          deps.sessionMetadata?.get(paramsSid)?.meta,
+          stampedSenderOf((frame as { params?: unknown }).params, "sender"),
+        )
+      ) {
+        deps.log?.(
+          `refused ${method} into ${paramsSid}: only the owner of a page's conversation writes in it`,
+        );
+        sendToChannel(
+          channel,
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: frame.id,
+            error: {
+              code: -32602,
+              message: "Only the owner of this page's chat can write in it.",
+            },
+          }),
+        );
+        return;
+      }
 
       if (method === "platform/updateQueued" && paramsSid) {
         const parsed = platformUpdateQueuedParamsSchema.safeParse(
