@@ -12,6 +12,7 @@ import { TRPCError } from "@trpc/server";
 import type {
   ArtifactCallAgentApiResult,
   ArtifactContent,
+  ArtifactPreview,
   ArtifactFolder,
   ArtifactKind,
   ArtifactLibraryService,
@@ -343,10 +344,10 @@ export function createArtifactLibraryService(
   async function shownAs(
     row: ArtifactRow,
     render: (sealed: boolean) => string,
-  ): Promise<string> {
+  ): Promise<ArtifactPreview> {
     const sealed = await deps.sealed(row.owner);
     const page = render(sealed);
-    return sealed ? renderSealedShell(page) : page;
+    return { html: sealed ? renderSealedShell(page) : page, sealed };
   }
 
   async function findArtifact(id: string): Promise<ArtifactRow | null> {
@@ -834,7 +835,7 @@ export function createArtifactLibraryService(
       } satisfies ArtifactContent;
     },
 
-    async getPreviewHtml(id, version) {
+    async getPreview(id, version) {
       const row = await findArtifact(id);
       if (!row || row.kind === "binary") return null;
       if (
@@ -928,7 +929,7 @@ export function createArtifactLibraryService(
       if (row.sizeBytes > PREVIEW_MAX_BYTES) return null;
       const blob = await artifacts.get(row.storageRef);
       if (!blob) return null;
-      return shownAs(row, (sealed) =>
+      const shown = await shownAs(row, (sealed) =>
         renderTextKindInner("html", blob.content.toString("utf8"), {
           title: row.title,
           icon: row.icon,
@@ -937,6 +938,7 @@ export function createArtifactLibraryService(
           sealed,
         }),
       );
+      return shown.html;
     },
 
     async listVersions(id) {

@@ -33,7 +33,10 @@ vi.mock("../../modules/artifacts/api/queries.js", () => ({
     },
     isLoading: false,
   }),
-  useArtifactPreview: () => ({ data: "<p>hi</p>", isLoading: false }),
+  useArtifactPreview: () => ({
+    data: { html: "<p>hi</p>", sealed: false },
+    isLoading: false,
+  }),
   useArtifactPageState: () => ({ data: undefined }),
 }));
 vi.mock("../../modules/artifacts/api/mutations.js", () => ({
@@ -49,6 +52,7 @@ vi.mock("../../modules/agents/api/queries.js", () => ({
   useAgentsList: () =>
     fake.agentListed ? [{ id: "agent-1", name: "Jeeves" }] : [],
   cachedAgent: () => undefined,
+  useIsAgentOperable: () => true,
 }));
 
 const { useStore } = await import("../../store.js");
