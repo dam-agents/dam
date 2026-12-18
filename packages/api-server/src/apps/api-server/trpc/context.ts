@@ -903,11 +903,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       connections: {
         ...connections,
         setGrantToolAccess: async (input) => {
-          notWithheld(
-            "credentials:manage",
-            input.agentId,
-            "connections.setGrantToolAccess",
-          );
+          const call = "connections.setGrantToolAccess";
+          notWithheld("credentials:manage", input.agentId, call);
           return connections.setGrantToolAccess(input);
         },
       },
