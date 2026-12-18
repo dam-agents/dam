@@ -201,6 +201,27 @@ function refusedRestricted(
   throw denialError(denial);
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The refusal of a call that is decided on the
+ * account and names Agents of it in its input, when the request's user key
+ * is withheld from one of them because it is a Restricted Agent. Such a call
+ * reaches the Agent through the owner's role on the account, never through a
+ * decision on the Agent, so the services of the request ask here before they
+ * act, and the refusal is recorded like every other denial.
+ */
+export function refuseWithheld(
+  caller: Authenticated,
+  access: RequestAccess,
+  permission: Permission,
+  agentIds: string | readonly string[],
+  call: Call,
+): void {
+  const named = typeof agentIds === "string" ? [agentIds] : agentIds;
+  const withheld = named.find((id) => access.withheld?.includes(id));
+  if (withheld !== undefined)
+    refusedRestricted(caller, permission, call, withheld);
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: a call decided on what holds an Agent acts on the Agent it named, so the request reaches that Agent too, beside its holder. */
 function reachingHeld(access: RequestAccess, agentId: string): RequestAccess {
   return access.agents === "*" || access.agents.includes(agentId)

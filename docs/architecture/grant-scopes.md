@@ -1,6 +1,6 @@
 # Grant scopes
 
-Last verified: 2026-12-11
+Last verified: 2026-12-18
 
 A **grant** gives one Agent one [Connection](connections.md).
 A grant may carry a **scope**: what this Agent reaches through the Connection, which is less than the Connection's own credential reaches.

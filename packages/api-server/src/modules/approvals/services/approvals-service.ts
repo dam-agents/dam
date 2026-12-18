@@ -92,6 +92,8 @@ interface CreateApprovalsServiceDeps {
   actor: string;
   actorEmail: string | null;
   agentBinding: readonly string[] | "*";
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the request holds the owner's role on the whole account, which `agentBinding` alone does not say: a user's key on an account with a Restricted Agent is bound to the other Agents by name and still acts for the whole account. Absent, a binding to every Agent says so. */
+  wholeAccount?: boolean;
   // UNIT_BOUNDARY_DESCRIPTION: where the verdicts come from when they do not come from the web or the CLI: a click on an owner request card in Slack, by that Slack user in that workspace. The audit line of each verdict names them.
   via?: { surface: "slack"; slackUserId: string; teamId: string };
 }
@@ -419,7 +421,7 @@ async function answerSpendQuestion(
   verdict: "allow",
 ): Promise<ApprovalActionOutcome> {
   if (row.status !== "pending") return NOT_ACTIONABLE;
-  if (deps.agentBinding !== "*") {
+  if (!(deps.wholeAccount ?? deps.agentBinding === "*")) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message:

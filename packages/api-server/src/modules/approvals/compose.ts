@@ -96,6 +96,7 @@ interface ComposeApprovalsServiceDeps {
   actor: string;
   actorEmail: string | null;
   agentBinding: readonly string[] | "*";
+  wholeAccount?: boolean;
   via?: { surface: "slack"; slackUserId: string; teamId: string };
   isAgentOwnedBy(agentId: string, ownerSub: string): Promise<boolean>;
   egressRuleWriter: EgressRuleWriter;
@@ -119,6 +120,9 @@ export function composeApprovalsService(deps: ComposeApprovalsServiceDeps): {
     actor: deps.actor,
     actorEmail: deps.actorEmail,
     agentBinding: deps.agentBinding,
+    ...(deps.wholeAccount === undefined
+      ? {}
+      : { wholeAccount: deps.wholeAccount }),
     ...(deps.approvedPostSender
       ? { approvedPostSender: deps.approvedPostSender }
       : {}),

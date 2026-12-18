@@ -60,7 +60,7 @@ export {
   type Target,
   type TargetKind,
 } from "./targets.js";
-export { denialError, refuseWithheld } from "./denial-error.js";
+export { denialError } from "./denial-error.js";
 export {
   ALL_KEY_SWITCH_IDS,
   APPS_SWITCH,

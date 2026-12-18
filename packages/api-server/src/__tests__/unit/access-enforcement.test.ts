@@ -14,7 +14,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const securityLog = vi.hoisted(() => vi.fn());
 vi.mock("../../core/security-log.js", () => ({ securityLog }));
 
-import { createEnforcement } from "../../apps/api-server/access/enforcement.js";
+import {
+  createEnforcement,
+  refuseWithheld,
+} from "../../apps/api-server/access/enforcement.js";
 import { createResourceResolver } from "../../apps/api-server/access/resources.js";
 import { contextBeforeDecision } from "../../apps/api-server/trpc/before-decision.js";
 
@@ -384,5 +387,46 @@ describe("a user's key on an account with a Restricted Agent", () => {
     );
     expect(signedInAccess.agents).toBe("*");
     expect(signedInAccess.withheld).toBeUndefined();
+  });
+
+  // TEST_SCENARIO: a call decided on the account that names the Restricted Agent in its input is refused for the key and recorded as a denial; one that names another Agent, and the same call by the owner signed in, go on.
+  it("refuses and records an account call that names the Restricted Agent", async () => {
+    const key = userKey("ada", ["kits:manage"]);
+    const access = await decide(
+      key,
+      "kits:manage",
+      { on: "account" },
+      mutation,
+    );
+    const call = { path: "starterKits.startUpdate", type: "mutation" as const };
+    expect(() =>
+      refuseWithheld(key, access, "kits:manage", "vault", call),
+    ).toThrowError(expect.objectContaining({ code: "FORBIDDEN" }));
+    expect(securityLog).toHaveBeenCalledWith(
+      "warn",
+      "access.deny",
+      expect.objectContaining({
+        agentId: "vault",
+        reason: "restrictedSignedInOnly",
+      }),
+    );
+    expect(() =>
+      refuseWithheld(key, access, "kits:manage", ["triage"], call),
+    ).not.toThrow();
+    const signedInAccess = await decide(
+      signedIn("ada"),
+      "kits:manage",
+      { on: "account" },
+      mutation,
+    );
+    expect(() =>
+      refuseWithheld(
+        signedIn("ada"),
+        signedInAccess,
+        "kits:manage",
+        "vault",
+        call,
+      ),
+    ).not.toThrow();
   });
 });

@@ -105,6 +105,7 @@ export interface SpendSystem {
   forOwner(deps: {
     ownerSub: string;
     agentBinding: readonly string[] | "*";
+    wholeAccount?: boolean;
     isAgentOwnedBy(agentId: string, ownerSub: string): Promise<boolean>;
     acting: ActingPrincipal;
     signedIn: boolean;

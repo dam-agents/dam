@@ -1,8 +1,8 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
-import { refuseWithheld } from "../access/denial-error.js";
 import { hiddenHarnessesFor } from "../features/modes.js";
 import { onAgent, agentRef, onAccount } from "../../access-procedures.js";
+import { accountWideAgents } from "../access/targets.js";
 import {
   connectionCreateInputSchema,
   connectionListSlackChannelsInputSchema,
@@ -61,7 +61,8 @@ export const connectionsRouter = t.router({
   }).query(async ({ ctx, input }) => {
     if (!(await ctx.agents.isOwned(input.agentId)))
       throw new TRPCError({ code: "NOT_FOUND" });
-    const unattached = input.unattached && ctx.access.agents === "*";
+    const unattached =
+      input.unattached && accountWideAgents(ctx.access) === "*";
     return ctx.connections.modelCatalog(
       unattached ? undefined : input.agentId,
       unattached && (await ctx.agents.get(input.agentId))?.restricted === true
@@ -152,10 +153,7 @@ export const connectionsRouter = t.router({
 
   setGrantToolAccess: onAccount({ permission: "credentials:manage" })
     .input(connectionSetGrantToolAccessInputSchema)
-    .mutation(({ ctx, input }) => {
-      refuseWithheld(ctx.access, "credentials:manage", input.agentId);
-      return ctx.connections.setGrantToolAccess(input);
-    }),
+    .mutation(({ ctx, input }) => ctx.connections.setGrantToolAccess(input)),
 
   setGrantScope: onAccount({ permission: "grantScopes:manage" })
     .input(connectionSetGrantScopeInputSchema)

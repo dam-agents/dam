@@ -1,6 +1,5 @@
 import { TRPCError } from "@trpc/server";
 import { t } from "../../trpc.js";
-import { refuseWithheld } from "../access/denial-error.js";
 import {
   agentRef,
   onAccount,
@@ -59,7 +58,6 @@ export const starterKitsRouter = t.router({
   applyToAgent: onAccount({ permission: "kits:manage" })
     .input(starterKitApplyToAgentInputSchema)
     .mutation(async ({ ctx, input }) => {
-      refuseWithheld(ctx.access, "kits:manage", input.agentId);
       const result = await ctx.starterKits.applyToAgent(input);
       return { ...result, agent: toAgentView(result.agent) };
     }),
@@ -70,24 +68,15 @@ export const starterKitsRouter = t.router({
 
   updateChanges: onAccount({ permission: "kits:read" })
     .input(kitUpdateAgentInputSchema)
-    .query(({ ctx, input }) => {
-      refuseWithheld(ctx.access, "kits:read", input.agentId);
-      return ctx.starterKits.updateChanges(input.agentId);
-    }),
+    .query(({ ctx, input }) => ctx.starterKits.updateChanges(input.agentId)),
 
   startUpdate: onAccount({ permission: "kits:manage" })
     .input(kitUpdateAgentInputSchema)
-    .mutation(({ ctx, input }) => {
-      refuseWithheld(ctx.access, "kits:manage", input.agentId);
-      return ctx.starterKits.startUpdate(input.agentId);
-    }),
+    .mutation(({ ctx, input }) => ctx.starterKits.startUpdate(input.agentId)),
 
   skipUpdate: onAccount({ permission: "kits:manage" })
     .input(kitUpdateAgentInputSchema)
-    .mutation(({ ctx, input }) => {
-      refuseWithheld(ctx.access, "kits:manage", input.agentId);
-      return ctx.starterKits.skipUpdate(input.agentId);
-    }),
+    .mutation(({ ctx, input }) => ctx.starterKits.skipUpdate(input.agentId)),
 
   /* UNIT_BOUNDARY_DESCRIPTION: an Agent's onboarding holds its schedules until it is complete, so what is reported of its onboarding, and of a Kit Update, which brings the kit's schedules too, is decided on `schedules:manage` on the Agent the input names: whoever may manage its schedules may report it. */
   setOnboardingChecklist: onAgent({
