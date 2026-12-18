@@ -109,6 +109,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
   Answer in the session and the reply goes on.*, with *Open session*, which opens that session, where the approval is answered.
   A step asks only when the session's tool approval asks: after the first message, open the conversation's session, pick *Always ask* in the tool approval picker below the message box, then send from the page a message whose reply runs a command.
   On a past version, on a share link and in a public link's snapshot, the page's chat is refused at once, and the rest of the page behaves as it would without a chat.
+  Only the owner writes in a page's chat: an editor of the agent can open its session from the agent's session list, but a message the editor sends there fails, and the page never shows it.
 - **DAM connection** — the connection an agent reaches the install through; an account's own, which every new agent holds from its create, acting as itself.
   On the Connections page, and on a card an agent does not hold, its line reads *Agents act as themselves on <brand>*, and adding it to an agent asks no question.
   On an agent's **Connections** its row reads *Acts as itself on <brand>*, or *Acts as you on <brand>* in the warning colour for an agent that was given that before or with the CLI.
