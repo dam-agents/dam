@@ -30,6 +30,7 @@ The parts every sub-issue assumes:
   The blind `sendPrompt`, also with a `conversation`, keeps its own Sessions and does not change.
 - **The owner, in the app, only.**
   A viewer on a share link, a snapshot and a past version get a refusal with a reason, never a silent timeout.
+  An Agent Editor of a Shared Agent can open Sessions on the agent, but never a Page Conversation: only the owner starts one (sub-issue 01), only the owner's Sessions are found (02), and only the owner's prompts reach one (04).
 - **Sealed pages only.**
   A conversation opens only when the artifact's owner has the internal feature `sealed-artifacts` on, because an unsealed page can send what it reads to any server.
   Only the server knows whether a page is sealed, so the server decides whether a conversation may open.

@@ -27,6 +27,9 @@ Apply the `/react-ui-engineering` skill.
    - `replayBefore` for `loadOlder`.
    Where a seam is tied to the global store, move the pure part out so both the chat and the follower call it; do not fork it.
    Reconnect with the chat's backoff, and after a reconnect load again from the last address.
+   `send` goes out as the person signed in on the socket, and the relay stamps that person as the Sender.
+   Only the owner's prompts reach a Page Conversation: the runtime refuses a prompt, a steer or a queue edit from anyone else (sub-issue 04).
+   So the follower does not hide such a refusal or send the prompt again: it reports the send as failed, as the chat does for a refused prompt.
 2. **Permissions.**
    `awaitPermission` in `acp.ts` puts every request into the global `pendingPermissions` store, keyed by Session.
    The follower's connection uses it unchanged, so a request of the followed Session is in that store, the chat's own prompt component ignores it by Session id, and the follower reports `waitingApproval` from it.
@@ -59,6 +62,7 @@ Apply the `/react-ui-engineering` skill.
 - [ ] `loadOlder` returns the page of history before the cursor, and `older` is null at the start of the conversation.
 - [ ] A permission request of the followed Session sets `waitingApproval`, does not show in the open chat of another Session, and clears when it is answered in the Session's own chat view.
 - [ ] After the socket drops and comes back, the follower catches up without duplicated text.
+- [ ] A prompt that the runtime answers with an error is reported as failed and is not sent again.
 - [ ] `pageEvents` never returns a thought, a tool's input, a tool's result or a tagged platform block, and its tests fail when the allow-list is replaced by a pass-through.
 - [ ] The chat view behaves as before for every case its own tests cover.
 

@@ -325,6 +325,30 @@ describe("applyUpdate — turn boundaries", () => {
     expect(out[0].parts).toEqual([{ kind: "text", text: "why that name?" }]);
   });
 
+  /**
+   * TEST_SCENARIO: The runtime puts a `<page-conversation>` block in front of
+   * each prompt the owner types into a page's conversation. A reload from the
+   * harness's own history replays it whole; the bubble must still show only
+   * what the owner typed.
+   */
+  test("a Page Conversation's block never shows in the owner's bubble", () => {
+    const out = applyUpdate([], {
+      sessionUpdate: "user_message_chunk" as const,
+      messageId: "u1",
+      content: {
+        type: "text" as const,
+        text: [
+          "<page-conversation>",
+          'This Session is the conversation "main" of an interactive page you published, the artifact with id a1.',
+          "</page-conversation>",
+          "",
+          "why is it red?",
+        ].join("\n"),
+      },
+    });
+    expect(out[0].parts).toEqual([{ kind: "text", text: "why is it red?" }]);
+  });
+
   test("replayed channel history shows as a history part, the frame does not", () => {
     const out = applyUpdate([], {
       sessionUpdate: "user_message_chunk" as const,

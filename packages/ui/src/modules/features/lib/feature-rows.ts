@@ -60,6 +60,11 @@ export function featureRows(brand: Brand): Record<FeatureId, FeatureRow> {
       description:
         "Your artifacts load nothing from other sites and cannot send data to them. An artifact that needs an outside image or library shows gaps until its agent fixes it.",
     },
+    "page-conversations": {
+      label: "Page conversations",
+      description:
+        "Your interactive artifacts can chat with the agent that published them, once Sealed artifacts is on too.",
+    },
     "slack-owner-requests": {
       label: "Owner requests in Slack",
       description:

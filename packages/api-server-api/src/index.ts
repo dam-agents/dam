@@ -488,6 +488,14 @@ export {
   isArtifactIcon,
 } from "./modules/artifact-library/icon.js";
 export {
+  pageConversationNameSchema,
+  pageConversationKey,
+  parsePageConversationKey,
+  conversationNameOf,
+  type PageConversationName,
+  type PageConversationKeyParts,
+} from "./modules/artifact-library/page-conversation-key.js";
+export {
   artifactKindSchema,
   artifactVisibilitySchema,
   artifactSharingInputSchema,

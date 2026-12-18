@@ -4,8 +4,8 @@ import { match } from "ts-pattern";
 /**
  * UNIT_BOUNDARY_DESCRIPTION: which of the agent's three defaults a session
  * starts from and saves with "Set as default": chats and CLI runs use
- * the chat default, Slack and Telegram threads and an artifact's prompt
- * sessions the channel default, schedule runs the scheduled default. A stored session of the
+ * the chat default, Slack and Telegram threads, an artifact's prompt
+ * sessions and its Page Conversations the channel default, schedule runs the scheduled default. A stored session of the
  * `invocation` type, which nothing starts any more, has no default.
  */
 export function defaultKindOf(
@@ -22,6 +22,7 @@ export function defaultKindOf(
       SessionType.ChannelSlack,
       SessionType.ChannelTelegram,
       SessionType.Artifact,
+      SessionType.PageConversation,
       () => "channel" as const,
     )
     .with(
