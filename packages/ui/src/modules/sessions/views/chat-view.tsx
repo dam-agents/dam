@@ -416,9 +416,11 @@ export function ChatView() {
   const [providersModal, setProvidersModal] = useState<boolean | null>(null);
   const { openSettings } = useAgentSettingsModal(agentView);
   const dialog = useStore((s) => s.dialog);
+  const settingsOpen = useStore((s) => s.agentSettings !== null);
   const welcome = useAssistantWelcome(selectedAgent);
-  /* UNIT_BOUNDARY_DESCRIPTION: the prompt for a provider covers the chat, whether it opened by itself — the agent holds none — or the composer asked for it, and the unlock celebration waits behind it. The welcome comes first: the prompt waits until it closes. */
-  const providerPromptOpen = !welcome.open && (providersModal ?? noProviders);
+  /* UNIT_BOUNDARY_DESCRIPTION: the prompt for a provider covers the chat, whether it opened by itself — the agent holds none — or the composer asked for it, and the unlock celebration waits behind it. The welcome comes first: the prompt waits until it closes. It never opens by itself over an agent's settings, which the person opened on purpose: it waits until they close. */
+  const providerPromptOpen =
+    !welcome.open && (providersModal ?? (noProviders && !settingsOpen));
 
   const view = useStore((s) => s.view);
   const chatIdle = !sessionId && messages.length === 0;
