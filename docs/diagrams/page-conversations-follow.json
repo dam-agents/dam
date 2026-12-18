@@ -1,0 +1,70 @@
+{
+  "title": "How a page chats in its Page Conversation",
+  "desc": "The page opens a conversation by its name. The app refuses it at once in a page it showed without the seal, or with the feature off; otherwise it asks the api-server, which decides who may open it, wakes the Agent, lists its Sessions and answers the Session that is this conversation, or how to start it. The app follows that Session through the chat relay, as its chat does, and gives the page only what a page may read. A message from the page goes into the Session as the owner's chat prompt, and the first one creates the Session. The reply and its steps come back to the app as the Agent writes them, and the app passes each change on to the page, filtered.",
+  "numbered": true,
+  "participants": [
+    {
+      "id": "page",
+      "title": "Page",
+      "text": "untrusted code",
+      "kind": "neutral",
+      "code": "packages/api-server/src/modules/artifact-library/viewer/bridge-shim.ts#const PAGE_CONVERSATIONS"
+    },
+    {
+      "id": "app",
+      "title": "App",
+      "text": "follows the Session",
+      "kind": "neutral",
+      "code": "packages/ui/src/modules/artifacts/lib/page-conversation-host.ts#export function createPageConversationHost("
+    },
+    {
+      "id": "api",
+      "title": "api-server",
+      "text": "Artifact Library",
+      "kind": "control",
+      "code": "packages/api-server/src/modules/artifact-library/domain/page-conversation.ts#export function findPageConversation("
+    },
+    {
+      "id": "runtime",
+      "title": "agent-runtime",
+      "kind": "workspace",
+      "code": "packages/agent-runtime/src/modules/acp/domain/page-conversation-turn.ts#export function pageConversationContract("
+    }
+  ],
+  "messages": [
+    {
+      "from": "page",
+      "to": "app",
+      "label": "open",
+      "sub": "a name",
+      "code": "packages/api-server-api/src/modules/artifact-library/conversation-bridge.ts#export const artifactConversationMessageSchema"
+    },
+    { "note": "refuses: page unsealed, feature off", "over": "app" },
+    {
+      "from": "app",
+      "to": "api",
+      "label": "open the conversation",
+      "sub": "page, name, owner",
+      "code": "packages/api-server-api/src/modules/artifact-library/conversation.ts#export const artifactOpenConversationInputSchema"
+    },
+    { "from": "api", "to": "runtime", "label": "list Sessions", "sub": "wakes the Agent" },
+    { "from": "api", "to": "app", "label": "its Session", "sub": "or how to start it", "dashed": true },
+    { "from": "app", "to": "runtime", "label": "load", "sub": "through the chat relay" },
+    {
+      "from": "app",
+      "to": "page",
+      "label": "what a page may read",
+      "dashed": true,
+      "code": "packages/ui/src/modules/artifacts/lib/page-events.ts#export function pageEvents("
+    },
+    { "from": "page", "to": "app", "label": "send", "sub": "a message" },
+    { "from": "app", "to": "runtime", "label": "chat prompt", "sub": "the first creates the Session" },
+    { "from": "runtime", "to": "app", "label": "reply and steps", "sub": "as the Agent writes", "dashed": true },
+    { "from": "app", "to": "page", "label": "events", "sub": "filtered", "dashed": true }
+  ],
+  "legend": [
+    { "kind": "neutral", "label": "The owner's browser" },
+    { "kind": "control", "label": "Platform services" },
+    { "kind": "workspace", "label": "Agent workspace" }
+  ]
+}

@@ -1,6 +1,6 @@
 # Agent editors
 
-Last verified: 2026-12-11
+Last verified: 2026-12-18
 
 An Agent has exactly one owner, who can name **Agent Editors**: other people who work on the Agent with them.
 The Agent's **Editor List** holds them, and an Agent with at least one editor is a **Shared Agent**, shown as **Shared**.
@@ -63,6 +63,7 @@ The chat, the runtime's own calls and the browser stream need `sessions:manage`,
 A runtime call the server does not list, such as a skill write, needs `terminal:manage`, which only the owner holds.
 A session is full access to the Agent's machine anyway, so the side panels give an editor nothing more.
 Read state stays the owner's: only the owner's view marks a session seen ([home feed](home-feed.md)).
+The owner's chat inside a page is the exception: an editor gets no chat in the page, and the runtime refuses an editor's prompt, steer or queue edit in its Session ([page-conversations](page-conversations.md)).
 
 ### Who did what
 

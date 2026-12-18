@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 732 672" width="732" height="672" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">How a page chats in its Page Conversation</title><desc id="d">The page opens a conversation by its name. The app refuses it at once in a page it showed without the seal, or with the feature off; otherwise it asks the api-server, which decides who may open it, wakes the Agent, lists its Sessions and answers the Session that is this conversation, or how to start it. The app follows that Session through the chat relay, as its chat does, and gives the page only what a page may read. A message from the page goes into the Session as the owner's chat prompt, and the first one creates the Session. The reply and its steps come back to the app as the Agent writes them, and the app passes each change on to the page, filtered.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="732" height="672" rx="14" fill="#0d0d0d"/>
+<path d="M84.45 82 V620" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M280.13 82 V620" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M479.53 82 V620" stroke="#484843" stroke-dasharray="3 4"/>
+<path d="M636.98 82 V620" stroke="#484843" stroke-dasharray="3 4"/>
+<rect x="24" y="24" width="120.91" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="40" y="49" font-size="14.5" font-weight="600" fill="#f0efec">Page</text>
+<text x="40" y="68" font-size="12" fill="#b5b4aa">untrusted code</text>
+<rect x="206.62" y="24" width="147.03" height="58" rx="10" fill="#1a1a19" stroke="#484843" stroke-width="1.25"/>
+<text x="222.62" y="49" font-size="14.5" font-weight="600" fill="#f0efec">App</text>
+<text x="222.62" y="68" font-size="12" fill="#b5b4aa">follows the Session</text>
+<rect x="420.21" y="24" width="118.63" height="58" rx="10" fill="#192737" stroke="#3987e5" stroke-width="1.25"/>
+<text x="436.21" y="49" font-size="14.5" font-weight="600" fill="#f0efec">api-server</text>
+<text x="436.21" y="68" font-size="12" fill="#b5b4aa">Artifact Library</text>
+<rect x="566.84" y="24" width="140.27" height="58" rx="10" fill="#33251e" stroke="#d95926" stroke-width="1.25"/>
+<text x="582.84" y="51" font-size="14.5" font-weight="600" fill="#f0efec">agent-runtime</text>
+<path d="M84.45 122 H279.13" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="164.96" cy="110" r="9" fill="#c3c2b7"/><text x="164.96" y="113.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">1</text>
+<text x="194.29" y="114" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">open</text>
+<text x="182.29" y="137" font-size="11" text-anchor="middle" fill="#b5b4aa">a name</text>
+<rect x="164.28" y="151" width="231.7" height="31" rx="6" fill="#1a1a19" stroke="#484843"/>
+<text x="280.13" y="170" font-size="12" text-anchor="middle" fill="#f0efec">refuses: page unsealed, feature off</text>
+<path d="M280.13 214 H478.53" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="312.82" cy="202" r="9" fill="#c3c2b7"/><text x="312.82" y="205.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">2</text>
+<text x="391.83" y="206" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">open the conversation</text>
+<text x="379.83" y="229" font-size="11" text-anchor="middle" fill="#b5b4aa">page, name, owner</text>
+<path d="M479.53 263 H635.98" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="518.57" cy="251" r="9" fill="#c3c2b7"/><text x="518.57" y="254.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">3</text>
+<text x="570.25" y="255" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">list Sessions</text>
+<text x="558.25" y="278" font-size="11" text-anchor="middle" fill="#b5b4aa">wakes the Agent</text>
+<path d="M479.53 312 H281.13" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="345.15" cy="300" r="9" fill="#c3c2b7"/><text x="345.15" y="303.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">4</text>
+<text x="391.83" y="304" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">its Session</text>
+<text x="379.83" y="327" font-size="11" text-anchor="middle" fill="#b5b4aa">or how to start it</text>
+<path d="M280.13 361 H635.98" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="443.22" cy="349" r="9" fill="#c3c2b7"/><text x="443.22" y="352.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">5</text>
+<text x="470.56" y="353" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">load</text>
+<text x="458.56" y="376" font-size="11" text-anchor="middle" fill="#b5b4aa">through the chat relay</text>
+<path d="M280.13 410 H85.45" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="116.94" cy="398" r="9" fill="#c3c2b7"/><text x="116.94" y="401.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">6</text>
+<text x="194.29" y="402" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">what a page may read</text>
+<path d="M84.45 444 H279.13" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="165.29" cy="432" r="9" fill="#c3c2b7"/><text x="165.29" y="435.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">7</text>
+<text x="194.29" y="436" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">send</text>
+<text x="182.29" y="459" font-size="11" text-anchor="middle" fill="#b5b4aa">a message</text>
+<path d="M280.13 493 H635.98" fill="none" stroke="#c3c2b7" stroke-width="1.25" marker-end="url(#arrow)"/>
+<circle cx="420.89" cy="481" r="9" fill="#c3c2b7"/><text x="420.89" y="484.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">8</text>
+<text x="470.56" y="485" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">chat prompt</text>
+<text x="458.56" y="508" font-size="11" text-anchor="middle" fill="#b5b4aa">the first creates the Session</text>
+<path d="M636.98 542 H281.13" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="411.54" cy="530" r="9" fill="#c3c2b7"/><text x="411.54" y="533.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">9</text>
+<text x="470.56" y="534" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">reply and steps</text>
+<text x="458.56" y="557" font-size="11" text-anchor="middle" fill="#b5b4aa">as the Agent writes</text>
+<path d="M280.13 591 H85.45" fill="none" stroke="#c3c2b7" stroke-width="1.25" stroke-dasharray="4 4" marker-end="url(#arrow)"/>
+<circle cx="160.29" cy="579" r="9" fill="#c3c2b7"/><text x="160.29" y="582.7" font-size="10.5" font-weight="700" text-anchor="middle" fill="#0d0d0d">10</text>
+<text x="194.29" y="583" font-size="12" font-weight="600" text-anchor="middle" fill="#f0efec">events</text>
+<text x="182.29" y="606" font-size="11" text-anchor="middle" fill="#b5b4aa">filtered</text>
+<path d="M24 628 H708" stroke="#484843"/>
+<rect x="24" y="642" width="9" height="9" rx="2" fill="#484843"/>
+<text x="40" y="651" font-size="11.5" fill="#b5b4aa">The owner's browser</text>
+<rect x="187.13" y="642" width="9" height="9" rx="2" fill="#3987e5"/>
+<text x="203.13" y="651" font-size="11.5" fill="#b5b4aa">Platform services</text>
+<rect x="329.89" y="642" width="9" height="9" rx="2" fill="#d95926"/>
+<text x="345.89" y="651" font-size="11.5" fill="#b5b4aa">Agent workspace</text>
+</svg>

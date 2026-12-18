@@ -1,6 +1,6 @@
 # Sessions
 
-Last verified: 2026-12-11
+Last verified: 2026-12-18
 
 A **Session** is one conversation with an agent's harness, with its own lifecycle and metadata.
 agent-runtime serves every Session inside the agent's machine: it runs the harness processes, decides when each prompt reaches the harness, and keeps the log viewers read.
@@ -12,8 +12,9 @@ The UI, the CLI and the channels all reach a Session through the same relays.
 
 One **Session Controller** per agent owns every Session's data: its state, its log in memory, its Replay Log and the prompts that wait.
 Below it, agent-runtime holds one harness process, a **Harness Lease**, per harness and per set of process-scoped [session settings](harness-config.md#the-session-pair-and-its-settings).
-A lease is a pipe to that process: it runs turns and reports what its harness holds, and keeps no Session data of its own.
-A lease router sends each frame to its lease by the Session id it carries, and the session metadata routes a Session back to the same lease after a restart.
+A lease is a pipe to that process: it runs turns and reports what its harness holds, and keeps no Session data.
+A lease router sends each frame to its lease by the Session id it carries.
+The session metadata, which a client's resume never rewrites, routes a Session back to the same lease after a restart.
 
 A Session is Unknown, Loading, Ready, Rewriting or Deleted, and only loading brings it into memory; each lease has it closed, opening or open in its harness.
 A lease starts on the first frame for it, and one that held no Session for a while shuts down.
@@ -40,8 +41,9 @@ An image may declare a **session-history provider**, which fills the log from th
 The runtime also keeps who did what in a Session ([agent editors](agent-editors.md#who-did-what)).
 The api-server's relay stamps each prompt with its **Sender**, and the runtime records it with the prompt; the harness never sees it.
 The first Sender is the Session's **Session Starter**.
+A [Page Conversation](page-conversations.md) takes a prompt, a steer or a queue edit only from the owner that its key names.
 The session list reports when each Sender last sent a prompt.
-A search of the list by name keeps the Sessions whose title contains the text.
+A search by name keeps the Sessions whose title contains the text.
 
 ### Rewind, fork and take-back
 
@@ -49,7 +51,7 @@ A user can edit an earlier message of an idle chat Session and **rewind** the co
 A session-cut provider cuts in place under the same id; otherwise the harness copies the Session up to that message, and a rewind replaces the original with the copy.
 Files the agent changed stay changed.
 A **take-back** rewinds with no edit: it takes back the newest message the agent has not answered, and its text returns to the input.
-None of these runs while work is pending, or on a Session a Schedule or a channel holds.
+None of these runs while work is pending, or on a Session a Schedule, a channel or a [page](interactive-pages.md) holds.
 
 A **follow-up chat** is a chat Session that starts from a finished sub-agent's prompt and result, which the harness gets once.
 
