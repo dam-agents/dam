@@ -21,12 +21,17 @@ const USER_EVENTS = new Set([
   "touchend",
 ]);
 
+const CONVERSATION_FUNCTIONS = new Set([
+  "conversation",
+  "newConversation",
+  "conversations",
+]);
+
 const CALLED_BRIDGE_FUNCTIONS = new Set([
   "request",
   "sendPrompt",
   "whoami",
-  "conversation",
-  "conversations",
+  ...CONVERSATION_FUNCTIONS,
 ]);
 
 const BRIDGE_NAMES = new Set([...CALLED_BRIDGE_FUNCTIONS, "data"]);
@@ -393,7 +398,7 @@ export function scanPageScripts(html: string): PageScriptFacts {
                 onLoad: !handler,
               });
             } else if (name === "sendPrompt") facts.prompts += 1;
-            else if (name === "conversation" || name === "conversations")
+            else if (CONVERSATION_FUNCTIONS.has(name))
               facts.conversations.push({ line: lineOf(node) });
           } else if (name === "data") {
             const reader = grand;

@@ -49,7 +49,7 @@ export function checkInteractivePage(
   for (const h of facts.hiddenBridge)
     blocking.push({
       line: h.line,
-      message: `${h.how}. Call the bridge directly as platform.request(...), platform.sendPrompt(...), platform.whoami(), platform.conversation(...), platform.conversations() or platform.data.get(...), so the check can see every call.`,
+      message: `${h.how}. Call the bridge directly as platform.request(...), platform.sendPrompt(...), platform.whoami(), platform.conversations(), platform.newConversation(), platform.conversation(...) or platform.data.get(...), so the check can see every call.`,
     });
   for (const read of facts.dataReads) {
     if (!DATA_FUNCTIONS.has(read.fn)) {

@@ -7,7 +7,15 @@
 <style>
   [hidden] { display: none !important; }
   body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: #1c1917; background: #fafaf9; }
-  main { box-sizing: border-box; max-width: 760px; height: 100vh; margin: 0 auto; display: flex; flex-direction: column; }
+  main { box-sizing: border-box; max-width: 1000px; height: 100vh; margin: 0 auto; display: flex; }
+  #chats { width: 240px; flex: none; display: flex; flex-direction: column; border-right: 1px solid #e7e5e4; }
+  #new { margin: 12px 16px; }
+  #list { flex: 1; overflow-y: auto; margin: 0; padding: 0 8px; list-style: none; }
+  #list button { display: block; width: 100%; padding: 8px; border: 0; border-radius: 6px; background: none; font: inherit; text-align: left; cursor: pointer; }
+  #list button[aria-current="true"] { background: #e7e5e4; }
+  #list .title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #list time { font-size: 12px; color: #57534e; }
+  #chat { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   #log { flex: 1; overflow-y: auto; padding: 16px; }
   #earlier { display: block; margin: 0 auto 8px; }
   .msg { margin: 8px 0; padding: 8px 12px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -21,26 +29,36 @@
   #unavailable { margin: 16px; padding: 12px; border-radius: 8px; background: #fef3c7; }
   form { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid #e7e5e4; }
   textarea { flex: 1; resize: none; font: inherit; padding: 8px; }
+  @media (max-width: 640px) {
+    main { flex-direction: column; }
+    #chats { width: auto; max-height: 35vh; border-right: 0; border-bottom: 1px solid #e7e5e4; }
+  }
 </style>
 </head>
 <body>
 <main>
-  <div id="log" role="log" aria-live="polite">
-    <button id="earlier" type="button" hidden disabled>Load earlier messages</button>
-    <div id="messages"></div>
-    <div id="queue"></div>
-  </div>
-  <p id="status" class="line" role="status">Opening the conversation…</p>
-  <p id="error" class="line" role="alert"></p>
-  <div id="unavailable" hidden>
-    <span id="why"></span>
-    <button id="retry" type="button" hidden disabled>Try again</button>
-  </div>
-  <form id="composer">
-    <textarea id="text" rows="2" maxlength="16384" placeholder="Ask the agent…" aria-label="Message" disabled></textarea>
-    <button id="send" type="submit" disabled>Send</button>
-    <button id="stop" type="button" hidden disabled>Stop</button>
-  </form>
+  <nav id="chats" aria-label="Chats">
+    <button id="new" type="button" disabled>New chat</button>
+    <ul id="list"></ul>
+  </nav>
+  <section id="chat">
+    <div id="log" role="log" aria-live="polite">
+      <button id="earlier" type="button" hidden disabled>Load earlier messages</button>
+      <div id="messages"></div>
+      <div id="queue"></div>
+    </div>
+    <p id="status" class="line" role="status">Loading your chats…</p>
+    <p id="error" class="line" role="alert"></p>
+    <div id="unavailable" hidden>
+      <span id="why"></span>
+      <button id="retry" type="button" hidden disabled>Try again</button>
+    </div>
+    <form id="composer" hidden>
+      <textarea id="text" rows="2" maxlength="16384" placeholder="Ask the agent…" aria-label="Message" disabled></textarea>
+      <button id="send" type="submit" disabled>Send</button>
+      <button id="stop" type="button" hidden disabled>Stop</button>
+    </form>
+  </section>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -71,8 +89,11 @@ const why = (error) => UNAVAILABLE[error && error.reason] || "Chat is not availa
 
 const nodes = new Map();
 const stepNodes = new Map();
+let listed = [];
 let older = null;
 let chat = null;
+let picks = 0;
+let retry = loadChats;
 
 function messageNode(id, atStart) {
   let node = nodes.get(id);
@@ -143,33 +164,105 @@ function setComposer(on) {
   $("send").disabled = !on;
 }
 
-function unavailable(error) {
+function unavailable(error, again) {
   setComposer(false);
   $("status").textContent = "";
   $("why").textContent = why(error);
-  const retry = RETRY.has(error && error.reason);
-  $("retry").hidden = !retry;
-  $("retry").disabled = !retry;
+  const canRetry = RETRY.has(error && error.reason);
+  retry = again;
+  $("retry").hidden = !canRetry;
+  $("retry").disabled = !canRetry;
   $("unavailable").hidden = false;
 }
 
-async function openChat() {
+function showList() {
+  const current = chat && chat.name;
+  const entries = listed.some((c) => c.name === current) || !current
+    ? listed
+    : [{ name: current, title: null, updatedAt: null }, ...listed];
+  $("list").replaceChildren(...entries.map((c) => {
+    const item = document.createElement("li");
+    const pick = document.createElement("button");
+    pick.type = "button";
+    pick.setAttribute("aria-current", String(c.name === current));
+    const title = document.createElement("span");
+    title.className = "title";
+    title.textContent = c.title || (c.updatedAt ? "Untitled chat" : "New chat");
+    pick.append(title);
+    if (c.updatedAt) {
+      const at = document.createElement("time");
+      at.dateTime = c.updatedAt;
+      at.textContent = new Date(c.updatedAt).toLocaleString();
+      pick.append(at);
+    }
+    pick.addEventListener("click", () => {
+      if (c.name !== current) openChat(platform.conversation(c.name));
+    });
+    item.append(pick);
+    return item;
+  }));
+}
+
+async function loadChats() {
   $("retry").disabled = true;
   $("unavailable").hidden = true;
-  $("status").textContent = "Opening the conversation…";
+  if (!chat) $("status").textContent = "Loading your chats…";
+  try {
+    listed = await platform.conversations();
+    showList();
+    $("new").disabled = false;
+    if (!chat) $("status").textContent = listed.length ? "Pick a chat, or start a new one." : "Start a new chat.";
+  } catch (error) {
+    if (!chat) unavailable(error, loadChats);
+  }
+}
+
+function onMessage(m) { follow(() => showMessage(m)); }
+function onStep(s) { follow(() => showStep(s)); }
+function onQueue(queue) { follow(() => showQueue(queue)); }
+function onState(state) {
+  showState(state);
+  if (state === "idle") loadChats();
+}
+const HANDLERS = { message: onMessage, step: onStep, queue: onQueue, state: onState };
+
+async function openChat(next) {
+  const pick = ++picks;
+  if (chat) {
+    for (const [event, handler] of Object.entries(HANDLERS)) chat.off(event, handler);
+    chat.close().catch(() => {});
+  }
+  chat = next;
+  nodes.clear();
+  stepNodes.clear();
+  $("messages").replaceChildren();
+  showQueue([]);
+  showState("idle");
+  showOlder(null);
+  setComposer(false);
+  $("error").textContent = "";
+  $("retry").disabled = true;
+  $("unavailable").hidden = true;
+  $("status").textContent = "Opening the chat…";
+  showList();
+  for (const [event, handler] of Object.entries(HANDLERS)) chat.on(event, handler);
   try {
     const opened = await chat.open();
+    if (pick !== picks) return;
     opened.messages.forEach((m) => showMessage(m));
     opened.steps.forEach(showStep);
     showQueue(opened.queue);
     showState(opened.state);
     showOlder(opened.older);
     setComposer(true);
+    $("text").focus();
     $("log").scrollTop = $("log").scrollHeight;
   } catch (error) {
-    unavailable(error);
+    if (pick === picks) unavailable(error, () => openChat(next));
   }
 }
+
+$("new").addEventListener("click", () => openChat(platform.newConversation()));
 
 $("composer").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -208,8 +301,10 @@ $("stop").addEventListener("click", async () => {
 $("earlier").addEventListener("click", async () => {
   if (!older) return;
   $("earlier").disabled = true;
+  const shown = chat;
   try {
-    const page = await chat.history(older);
+    const page = await shown.history(older);
+    if (shown !== chat) return;
     const log = $("log");
     const fromEnd = log.scrollHeight - log.scrollTop;
     [...page.messages].reverse().forEach((m) => showMessage(m, true));
@@ -217,23 +312,16 @@ $("earlier").addEventListener("click", async () => {
     log.scrollTop = log.scrollHeight - fromEnd;
     showOlder(page.older);
   } catch (error) {
+    if (shown !== chat) return;
     $("error").textContent = `Earlier messages did not load. ${why(error)}`;
     $("earlier").disabled = false;
   }
 });
 
-$("retry").addEventListener("click", openChat);
+$("retry").addEventListener("click", () => retry());
 
-try {
-  chat = platform.conversation("main");
-  chat.on("message", (m) => follow(() => showMessage(m)));
-  chat.on("step", (s) => follow(() => showStep(s)));
-  chat.on("queue", (queue) => follow(() => showQueue(queue)));
-  chat.on("state", showState);
-  openChat();
-} catch (error) {
-  unavailable(error);
-}
+if (typeof platform === "undefined") unavailable(null, loadChats);
+else loadChats();
 </script>
 </body>
 </html>

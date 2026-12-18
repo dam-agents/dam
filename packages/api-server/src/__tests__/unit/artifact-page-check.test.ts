@@ -192,6 +192,18 @@ describe("the publish check — pages it refuses", () => {
       `const chat = platform.conversation; chat("main").open();`,
     ],
     [
+      "a new conversation through a renamed window",
+      `!function (w) { w.platform.newConversation().open(); }(window);`,
+    ],
+    [
+      "the new conversation function used as a value",
+      `const start = platform.newConversation; start().send("Hello");`,
+    ],
+    [
+      "the new conversation function taken out of the bridge",
+      `const { newConversation } = platform; newConversation().open();`,
+    ],
+    [
       "the bridge taken out of the window by destructuring",
       `const { platform: p } = window; p.request({ method: "GET", path: "/" });`,
     ],
@@ -219,10 +231,10 @@ describe("the publish check — pages it refuses", () => {
 
   it("names the conversation calls among the calls to make directly", () => {
     const { messages } = verdict(
-      page(`!function (w) { w.platform.conversation("main"); }(window);`),
+      page(`!function (w) { w.platform.conversation("ticket-42"); }(window);`),
     );
     expect(messages[0]).toMatch(
-      /platform\.conversation\(\.\.\.\), platform\.conversations\(\)/,
+      /platform\.conversations\(\), platform\.newConversation\(\), platform\.conversation\(\.\.\.\)/,
     );
   });
 
@@ -295,6 +307,22 @@ describe("the publish check — warnings", () => {
     [
       "lists its conversations",
       page(`platform.conversations().then((all) => render(all));`),
+    ],
+    [
+      "lists its chats and starts a new one on a click",
+      page(
+        `platform.conversations().then((all) => render(all));
+         document.getElementById("new").onclick = () => show(platform.newConversation());
+         document.getElementById("list").onclick = (e) => show(platform.conversation(e.target.dataset.name));`,
+        `<button id="new"></button><ul id="list"></ul>`,
+      ),
+    ],
+    [
+      "starts a new conversation while it loads",
+      page(
+        `const chat = platform.newConversation();
+         chat.open().then(showAll, (e) => showUnavailable(e.reason));`,
+      ),
     ],
     [
       "opens a conversation under a literal key on the window",

@@ -187,8 +187,9 @@ Prompts must be nonempty strings of at most 16,384 characters.
 
 ## A chat in the page
 
-A page can hold a conversation with you: the owner types in the page, reads your reply while you write it, sees each step you take, can stop the reply, and finds the conversation again after a reload.
-The platform gives the page operations, not a ready chat, so the page draws the chat itself; [A complete chat](#a-complete-chat) names the page to start from.
+A page can hold conversations with you: the owner types in the page, reads your reply while you write it, sees each step you take, and can stop the reply.
+As in any chat app, the page shows a list of the owner's chats: the owner picks an earlier chat or starts a new one.
+The platform gives the page operations, not a ready chat, so the page draws the list and the chat itself; [A complete chat](#a-complete-chat) names the page to start from.
 
 Use a conversation for a chat, or a question box beside a report, where the owner types and reads your answer.
 A button that only hands you work, such as "Refresh this dashboard", stays a blind `platform.sendPrompt`: it works for every owner and for the people the page is shared with, and a conversation does not.
@@ -198,7 +199,9 @@ A conversation works only when the owner has the **Sealed artifacts** and **Page
 ### The operations
 
 ```js
-const chat = platform.conversation("main");
+const all = await platform.conversations();      // [{ name, title, updatedAt }, …], newest first
+const chat = platform.conversation(all[0].name); // when the owner picks a chat in the list
+// or: const chat = platform.newConversation();  // when the owner clicks "New chat"
 chat.on("message", (m) => showMessage(m)); // { id, role, text, streaming, at }
 chat.on("step", (s) => showStep(s));       // { id, messageId, title, kind, status }
 chat.on("queue", (q) => showQueue(q));     // [{ promptId, text }, …]
@@ -208,19 +211,31 @@ const { promptId, queued } = await chat.send("Why did revenue drop in March?");
 const earlier = await chat.history(older); // { messages, steps, older }
 await chat.stop();
 await chat.close();
-const all = await platform.conversations(); // [{ name, updatedAt }, …]
 ```
 
-- **A name picks the conversation.**
-  `platform.conversation(name)` takes 1 to 64 letters, digits, dots, underscores or hyphens, and throws on any other; called again with the same name, it returns the same object.
-  The same name on the same page continues the same conversation, also after a reload; another name is a conversation of its own, so a page can keep one per row or topic.
-  `platform.conversations()` lists the page's own conversations that hold a message, newest first, each with its `name` and `updatedAt`, when it last changed, as an ISO 8601 string.
+- **Show the list of chats first.**
+  When the page loads, call `platform.conversations()` and show each chat with its `title` and its time, and open none of them yet.
+  The list holds the page's own conversations that hold a message, newest first.
+  `title` is the start of the owner's first message in the chat, up to 80 characters, or `null` when there is none: then show "Untitled chat" and the time.
+  `updatedAt` is when the chat last changed, as an ISO 8601 string.
+- **"New chat" calls `platform.newConversation()`.**
+  It returns a conversation under a fresh name that the platform makes, and makes nothing yet: the chat begins with its first `send()`, so a new chat the owner leaves empty never shows in the list.
+  Once it holds a message, it is in the list: call `platform.conversations()` again when its state turns `idle`.
+- **Open a chat only when the owner picks it.**
+  `platform.conversation(entry.name)` gives the conversation of a list entry; then `open()` it, and `close()` the chat the page showed before.
+  Every conversation has its `name`, so the page finds the chat it shows in the list.
+  `platform.conversation(name)` takes 1 to 64 letters, digits, dots, underscores or hyphens, and throws on any other; called again with the same name, it returns the same object, and the same name on the same page continues the same conversation, also after a reload.
+- **Name a chat yourself only for a topic or a row.**
+  When a chat belongs to one thing on the page, such as a ticket or a row of a table, give it that thing's key, such as `platform.conversation("ticket-42")`, so the row opens its own chat.
+  Never give the page's chat one fixed name of your own: a page shows the list, and the owner starts as many chats as they want.
+- **The list and an open wake you.**
+  Listing and opening both wake you when you sleep, which can take up to 2 minutes, so show that the list or the chat is loading.
+  A list-first page wakes you once, when it loads, and loads the history of a chat only when the owner picks it.
 - **Handlers first, then `open()`.**
   Events start after `open()` answers, so a handler added with `on` before it misses nothing.
   `on(event, handler)` takes `message`, `step`, `queue` or `state`, throws on any other, and returns nothing; `off(event, handler)` removes the handler.
   `open()` resolves with the newest messages and their steps, the queue, the state, and `older`: a cursor for the messages before them, or `null`.
-  A conversation nobody wrote in yet opens empty, in state `idle`.
-  Opening wakes you when you sleep, which can take up to 2 minutes, so show that the chat is opening.
+  A new chat, or one nobody wrote in yet, opens empty, in state `idle`.
 - **A message event replaces, never appends.**
   Each `message` event carries the whole text so far, and a later event with the same `id` replaces the earlier one, so the reply grows in place while you write it.
   `streaming` is `true` until you finish the message, and `at` is its time as an ISO 8601 string, or `null`.
@@ -242,7 +257,7 @@ const all = await platform.conversations(); // [{ name, updatedAt }, …]
   Write for the owner.
 - **Of a step, the page gets its title, kind and status**, never what the step read, ran or returned, and never your thinking.
   To show the page data, such as a table or a chart, change its page data (`dam artifact data set`) or publish a new version, and say so in your reply; the page can read its page data again when the state turns `idle`.
-- **Draw every text with `textContent`, never `innerHTML`**: a reply or a step title can hold anything you read.
+- **Draw every text with `textContent`, never `innerHTML`**: a reply or a step title can hold anything you read, and a chat's title anything the owner typed.
 - **A conversation is a Session of its own.**
   It is never the chat that is open beside the page, nor the Session of a `sendPrompt` with `{ conversation }`, also under the same name.
   The owner finds it in the app's session list from its first message on, titled with the page and the conversation's name.
@@ -278,9 +293,11 @@ The publish check warns about every page with a conversation to remind you of th
 
 ### A complete chat
 
-[`references/chat-page.html`](references/chat-page.html), relative to this file, is one whole chat page: the reply grows while you write it, each step shows as a line under its reply, a message sent during a reply shows as queued, **Stop** ends a reply, earlier messages load on demand, and every refusal shows as a line that says why.
+[`references/chat-page.html`](references/chat-page.html), relative to this file, is one whole chat page.
+It shows the list of chats first, each with its title and time, opens a chat when the owner picks it, and starts one with **New chat**.
+In a chat, the reply grows while you write it, each step shows as a line under its reply, a message sent during a reply shows as queued, **Stop** ends a reply, earlier messages load on demand, and every refusal shows as a line that says why.
 It loads nothing from outside, so it works on a sealed page, and it never sends a message twice.
-Read it before you build a chat, and start the page from it: change the title, the name and the texts to fit the page, and show the page's own content beside it from page data.
+Read it before you build a chat, and start the page from it: change the title and the texts to fit the page, and show the page's own content beside it from page data.
 
 ## Sharing state with the agent through `platform.request`
 
@@ -421,7 +438,7 @@ A publish that goes through can still carry `page_check_warnings`, for example a
 A page with a conversation always gets one, that its chat works only for the owner in the app on a sealed page: check that the page shows something useful when `open()` rejects.
 A conversation's `open()` while the page loads never counts as loading from your server.
 
-Call the bridge only as `platform.…` directly: `platform.request(...)`, `platform.sendPrompt(...)`, `platform.whoami()`, `platform.conversation(...)`, `platform.conversations()`, `platform.data.get(...)`.
+Call the bridge only as `platform.…` directly: `platform.request(...)`, `platform.sendPrompt(...)`, `platform.whoami()`, `platform.conversations()`, `platform.newConversation()`, `platform.conversation(...)`, `platform.data.get(...)`.
 Never store it under another name, look it up by a computed name (`window["plat" + "form"]`), pass it to a function or wrap it in your own helper object: the check cannot see such calls and refuses the page.
 Checking it first with `typeof platform !== "undefined"` or `if (platform.live)` is fine.
-What `platform.conversation(name)` returns is a conversation, not the bridge, so keep it in a variable and call its functions, as [`references/chat-page.html`](references/chat-page.html) does.
+What `platform.conversation(name)` and `platform.newConversation()` return is a conversation, not the bridge, so keep it in a variable and call its functions, as [`references/chat-page.html`](references/chat-page.html) does.
