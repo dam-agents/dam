@@ -5,6 +5,7 @@ import {
   VIEWER_ALLOWLIST_MAX,
   ARTIFACT_ICON_RULE,
   isArtifactIcon,
+  pageConversationKey,
 } from "api-server-api";
 import { artifactApiCallerEmail } from "agent-runtime-api";
 import { TRPCError } from "@trpc/server";
@@ -14,7 +15,9 @@ import type {
   ArtifactFolder,
   ArtifactKind,
   ArtifactLibraryService,
+  ArtifactListConversationsResult,
   ArtifactListFilter,
+  ArtifactOpenConversationResult,
   ArtifactPromptChoiceInput,
   ArtifactSendPromptResult,
   ArtifactSharingInput,
@@ -25,6 +28,9 @@ import type {
   ArtifactWriteAttribution,
   FolderUpdateInput,
   LibraryArtifact,
+  PageConversationName,
+  PageConversationStart,
+  Principal,
   SessionChoiceReferences,
   SessionChoiceSlots,
   SessionPair,
@@ -58,6 +64,15 @@ import {
   viewerSessionKey,
 } from "../domain/viewer-bridge.js";
 import {
+  findPageConversation,
+  pageConversationAccess,
+  pageConversationsOf,
+  pageConversationStart,
+  pageConversationTitle,
+  type ListedSession,
+  type PageConversationAccess,
+} from "../domain/page-conversation.js";
+import {
   isOwnStagingKey,
   stagingKey,
   versionKey,
@@ -70,6 +85,7 @@ import type {
   SharingPatch,
 } from "../infrastructure/artifact-library-repository.js";
 import type { AgentApiClient } from "../infrastructure/agent-api-client.js";
+import type { PageConversationAgent } from "../infrastructure/page-conversation-agent.js";
 import type { ArtifactPromptChoices } from "../infrastructure/artifact-prompt-profile.js";
 import { renderSealedShell, renderTextKindInner } from "../viewer/renderer.js";
 import type { PageAgentState } from "../domain/page-data.js";
@@ -141,6 +157,7 @@ export interface ArtifactLibraryDeps {
   promptChoices?: ArtifactPromptChoices;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an owner's artifacts are shown as sealed pages, read for the artifact's owner and never for the caller. */
   sealed: (ownerSub: string) => Promise<boolean>;
+  conversations: PageConversationAgent;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent's runtime reported holding this Session in its session directory; a version is tied only to a Session its own Agent holds, never to one a caller merely names. */
   sessionHeld?: (agentId: string, sessionId: string) => Promise<boolean>;
   validateChoice?: (
@@ -149,6 +166,11 @@ export interface ArtifactLibraryDeps {
     references: SessionChoiceReferences,
   ) => Promise<void>;
 }
+
+type ConversationCaller = {
+  agentIds: readonly string[] | "*";
+  actor: Principal;
+};
 
 type AgentApiAccess =
   | { allowed: true; agentId: string }
@@ -534,6 +556,138 @@ export function createArtifactLibraryService(
     if (!row.interactive || row.kind !== "html") return "live";
     if (row.agentId === null) return "deleted";
     return deps.agentState ? deps.agentState(row.agentId) : "live";
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the caller may open or list the conversations of a page. The library finds only the artifacts of the account the call runs in, and a page's chat is its owner's alone, so the person acting must be the page's owner too: an Agent Editor whose call runs in the owner's account, or an Agent's own key, is refused. Anyone but the owner, and a key bound to another Agent, gets the same `invalid-request` as a page that is not there, and learns nothing more. */
+  async function conversationAccess(
+    row: ArtifactRow | null,
+    version: number | undefined,
+    { agentIds, actor }: ConversationCaller,
+  ): Promise<
+    | { allowed: true; agentId: string; row: ArtifactRow }
+    | Extract<PageConversationAccess, { allowed: false }>
+  > {
+    if (
+      row === null ||
+      (agentIds !== "*" &&
+        row.agentId !== null &&
+        !agentIds.includes(row.agentId))
+    )
+      return { allowed: false, reason: "invalid-request" };
+    const decided = pageConversationAccess({
+      kind: row.kind,
+      interactive: row.interactive,
+      agentId: row.agentId,
+      latestVersion: version === undefined || version === row.version,
+      callerIsOwner: actor.kind === "user" && actor.id === row.owner,
+      pageAgent: await pageAgent(row),
+    });
+    return decided.allowed ? { ...decided, row } : decided;
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: an open or a list as the security log records it, after it is decided: allowed, or refused with the reason the page is told. It names the conversation, and never any message text. */
+  function logConversationCall(
+    call: "open" | "list",
+    artifactId: string,
+    row: ArtifactRow | null,
+    outcome: { ok: true } | { ok: false; reason: string },
+    actor: Principal,
+    conversation?: string,
+  ): void {
+    securityLog(outcome.ok ? "info" : "warn", `artifact.conversation_${call}`, {
+      category: "authz",
+      actor: actor.id,
+      actorKind: actor.kind,
+      surface: securitySurface(surface),
+      decision: outcome.ok ? "allow" : "deny",
+      target: artifactId,
+      ...(row?.agentId ? { agentId: row.agentId } : {}),
+      ...(outcome.ok ? {} : { reason: outcome.reason }),
+      ...(conversation === undefined ? {} : { detail: { conversation } }),
+    });
+  }
+
+  async function awakeSessions(
+    agentId: string,
+  ): Promise<ListedSession[] | null> {
+    try {
+      await deps.ensureReady(agentId);
+    } catch {
+      return null;
+    }
+    return deps.conversations.sessions(agentId);
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: how the browser starts a conversation that has no Session yet: on the page's own pick, else on the agent's channel pair, which the Session then follows. The channel pair is read only here, when no Session was found. */
+  async function conversationStart(
+    agentId: string,
+    key: string,
+    title: string,
+    pick: SessionPair | null,
+  ): Promise<PageConversationStart | null> {
+    const chosen = pick ?? (await deps.conversations.channelPair(agentId));
+    return pageConversationStart({
+      key,
+      title,
+      pair: chosen ? await deps.conversations.settled(agentId, chosen) : chosen,
+      followsChannel: pick === null,
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a page's conversation as its owner opens it, refused in this order: the page and the caller, a spend limit, the page's profile, an Agent that does not wake or answer; a profile that cannot run refuses before the Agent wakes, as a page's prompt does. It never makes a Session. */
+  async function openedConversation(
+    row: ArtifactRow | null,
+    conversation: PageConversationName,
+    version: number | undefined,
+    caller: ConversationCaller,
+  ): Promise<ArtifactOpenConversationResult> {
+    const access = await conversationAccess(row, version, caller);
+    if (!access.allowed) return { ok: false, reason: access.reason };
+    const { agentId, row: page } = access;
+    if (await deps.conversations.spendHeld(agentId))
+      return { ok: false, reason: "spend-limit" };
+    const choice = await deps.conversations.pagePick(agentId, page.id);
+    if ("refused" in choice) {
+      getLogger().warn(
+        { agentId, artifactId: page.id, ...choice.refused },
+        "artifact.prompt.profile_refused",
+      );
+      return { ok: false, reason: "profile-unavailable" };
+    }
+    const sessions = await awakeSessions(agentId);
+    if (sessions === null) return { ok: false, reason: "agent-unreachable" };
+    const key = pageConversationKey(page.id, conversation, owner);
+    const found = findPageConversation(sessions, key, owner);
+    if (found !== null)
+      return { ok: true, agentId, sessionId: found.sessionId };
+    const start = await conversationStart(
+      agentId,
+      key,
+      pageConversationTitle(page.title, conversation),
+      choice.pair,
+    );
+    return start === null
+      ? { ok: false, reason: "profile-unavailable" }
+      : { ok: true, agentId, sessionId: null, start };
+  }
+
+  async function listedConversations(
+    row: ArtifactRow | null,
+    version: number | undefined,
+    caller: ConversationCaller,
+  ): Promise<ArtifactListConversationsResult> {
+    const access = await conversationAccess(row, version, caller);
+    if (!access.allowed) return { ok: false, reason: access.reason };
+    const { agentId, row: page } = access;
+    if (await deps.conversations.spendHeld(agentId))
+      return { ok: false, reason: "spend-limit" };
+    const sessions = await awakeSessions(agentId);
+    if (sessions === null) return { ok: false, reason: "agent-unreachable" };
+    return {
+      ok: true,
+      agentId,
+      conversations: pageConversationsOf(sessions, page.id, owner),
+    };
   }
 
   async function pageSnapshot(row: ArtifactRow) {
@@ -1343,6 +1497,38 @@ export function createArtifactLibraryService(
       return outcome.ok
         ? { ok: true, agentId: access.agentId, sessionId: outcome.sessionId }
         : outcome;
+    },
+
+    async openConversation(
+      { artifactId, conversation, version },
+      caller,
+    ): Promise<ArtifactOpenConversationResult> {
+      const row = await findArtifact(artifactId);
+      const opened = await openedConversation(
+        row,
+        conversation,
+        version,
+        caller,
+      );
+      logConversationCall(
+        "open",
+        artifactId,
+        row,
+        opened,
+        caller.actor,
+        conversation,
+      );
+      return opened;
+    },
+
+    async listConversations(
+      { artifactId, version },
+      caller,
+    ): Promise<ArtifactListConversationsResult> {
+      const row = await findArtifact(artifactId);
+      const listed = await listedConversations(row, version, caller);
+      logConversationCall("list", artifactId, row, listed, caller.actor);
+      return listed;
     },
 
     async promptChoice(id, { agentIds }): Promise<SessionChoiceSlots> {

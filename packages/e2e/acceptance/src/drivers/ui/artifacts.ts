@@ -101,5 +101,17 @@ export function uiArtifacts(world: World, pages: Pages): ArtifactsDriver {
         timeout: 60_000,
       });
     },
+    async openConversation() {
+      test.skip(true, "a page opens its conversation from its own script");
+    },
+    async listConversations() {
+      test.skip(true, "a page lists its conversations from its own script");
+    },
+    async expectConversationOpened() {
+      test.skip(true, "a page opens its conversation from its own script");
+    },
+    async expectConversationRefused() {
+      test.skip(true, "a page opens its conversation from its own script");
+    },
   };
 }

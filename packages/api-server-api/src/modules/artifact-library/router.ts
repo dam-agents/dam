@@ -25,6 +25,10 @@ import {
   folderUpdateInputSchema,
 } from "./schemas.js";
 import {
+  artifactListConversationsInputSchema,
+  artifactOpenConversationInputSchema,
+} from "./conversation.js";
+import {
   pageDataListInputSchema,
   pageDataReadInputSchema,
   pageDataWriteInputSchema,
@@ -231,6 +235,24 @@ export const artifactLibraryRouter = t.router({
     .input(artifactSendPromptInputSchema)
     .mutation(({ ctx, input }) =>
       ctx.artifactLibrary.sendPrompt(input, { agentIds: ctx.access.agents }),
+    ),
+
+  openConversation: onAgents({ permission: "sessions:manage" })
+    .input(artifactOpenConversationInputSchema)
+    .mutation(({ ctx, input }) =>
+      ctx.artifactLibrary.openConversation(input, {
+        agentIds: ctx.access.agents,
+        actor: ctx.access.actor,
+      }),
+    ),
+
+  listConversations: onAgents({ permission: "sessions:manage" })
+    .input(artifactListConversationsInputSchema)
+    .query(({ ctx, input }) =>
+      ctx.artifactLibrary.listConversations(input, {
+        agentIds: ctx.access.agents,
+        actor: ctx.access.actor,
+      }),
     ),
 
   promptChoice: onAgents({ permission: "artifacts:read" })

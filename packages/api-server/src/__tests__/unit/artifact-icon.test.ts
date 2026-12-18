@@ -148,6 +148,13 @@ function serviceOver(rows: ArtifactRow[]) {
     agentApi: { request: () => Promise.reject(new Error("unused")) },
     prompts: { deliver: () => Promise.reject(new Error("unused")) },
     sealed: () => Promise.resolve(false),
+    conversations: {
+      spendHeld: () => Promise.reject(new Error("unused")),
+      pagePick: () => Promise.reject(new Error("unused")),
+      channelPair: () => Promise.reject(new Error("unused")),
+      settled: () => Promise.reject(new Error("unused")),
+      sessions: () => Promise.reject(new Error("unused")),
+    },
   });
 }
 

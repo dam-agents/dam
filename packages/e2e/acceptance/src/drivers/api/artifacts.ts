@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { attempt } from "../../keys.js";
 import type { Person } from "../../people.js";
 import type { World } from "../../world.js";
 import type { ArtifactsDriver } from "../driver.js";
@@ -39,6 +40,65 @@ export function apiArtifacts(world: World): ArtifactsDriver {
     },
     async expectPromptSent() {
       test.skip(true, "an artifact's page runs only in a browser");
+    },
+    async openConversation(person, title, name, version) {
+      const artifact = world.artifact(title);
+      world.outcome = await attempt(() =>
+        person.api.artifactLibrary.openConversation.mutate({
+          artifactId: artifact.id,
+          conversation: name,
+          ...(version === "first" ? { version: 1 } : {}),
+        }),
+      );
+      world.note({
+        step: "conversation opened",
+        persona: person.persona,
+        artifactId: artifact.id,
+        name,
+        outcome: world.outcome,
+      });
+    },
+    async listConversations(person, title) {
+      const artifact = world.artifact(title);
+      world.outcome = await attempt(() =>
+        person.api.artifactLibrary.listConversations.query({
+          artifactId: artifact.id,
+        }),
+      );
+      world.note({
+        step: "conversations listed",
+        persona: person.persona,
+        artifactId: artifact.id,
+        outcome: world.outcome,
+      });
+    },
+    async expectConversationOpened(_person, title, name, agentName) {
+      const artifact = world.artifact(title);
+      expect(world.outcome?.refused).toBeUndefined();
+      expect(world.outcome?.value).toMatchObject({
+        ok: true,
+        agentId: world.agent(agentName).id,
+        sessionId: null,
+        start: {
+          platform: {
+            type: "page_conversation",
+            customTitle: `${artifact.title} · chat · ${name}`,
+            threadTs: expect.stringContaining(
+              `page-conversation:${artifact.id}:${name}:`,
+            ),
+          },
+        },
+      });
+    },
+    async expectConversationRefused(person, title, reason) {
+      world.note({
+        step: "conversation refused",
+        persona: person.persona,
+        artifactId: world.artifact(title).id,
+        reason,
+      });
+      expect(world.outcome?.refused).toBeUndefined();
+      expect(world.outcome?.value).toEqual({ ok: false, reason });
     },
   };
 }

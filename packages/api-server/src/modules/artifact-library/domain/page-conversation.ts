@@ -1,6 +1,12 @@
 import {
+  conversationNameOf,
+  pageConversationKey,
   parsePageConversationKey,
+  SessionType,
+  type PageConversationEntry,
   type PageConversationName,
+  type PageConversationStart,
+  type SessionPair,
 } from "api-server-api";
 import { match } from "ts-pattern";
 
@@ -78,4 +84,148 @@ export function mayStartPageConversation(
 ): boolean {
   if (starterSub !== agentOwner || typeof key !== "string") return false;
   return parsePageConversationKey(key)?.ownerSub === starterSub;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: one Session as the Agent's session list names it,
+ * with the fields a Page Conversation is found by. `key` is the Session's
+ * `threadTs`, which the client that made the Session wrote. `startedBy` is
+ * the sub of the person who sent its first prompt, as the platform stamped
+ * it, and `updatedAt` is null until the Session has had a prompt. `title` is
+ * the start of the first message typed into it, as the runtime saved it, and
+ * never a title the harness gave, which can sum up tool output. It is null
+ * before the first message and from a runtime too old to give it.
+ */
+export interface ListedSession {
+  sessionId: string;
+  type: string | null;
+  key: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  startedBy: string | null;
+  title: string | null;
+}
+
+function instant(at: string | null): number {
+  const parsed = at === null ? Number.NaN : Date.parse(at);
+  return Number.isNaN(parsed) ? Number.POSITIVE_INFINITY : parsed;
+}
+
+function olderThan(a: ListedSession, b: ListedSession): boolean {
+  const [atA, atB] = [instant(a.createdAt), instant(b.createdAt)];
+  return atA < atB || (atA === atB && a.sessionId < b.sessionId);
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the Session that is a page's conversation: a
+ * Session of the Page Conversation type whose key is exactly this key, so no
+ * Session of a page's prompt and no Session of another page, name or person
+ * is ever returned. The key is only what a client asked for, and any client
+ * that may make Sessions on the Agent, an editor of a Shared Agent too, can
+ * spell it; so the Session must also have been started by the page's owner.
+ * That keeps out a Session that another person started through the chat
+ * relay, and nothing more: others may still write into the owner's Session
+ * later. The runtime keeps a Session's type and key as it was created. A Session that never had a prompt is skipped: some harnesses keep no
+ * transcript for it, so it cannot be loaded later. When two Sessions match, as when two tabs send a
+ * first message at the same moment, the older one is the conversation, so
+ * every open answers the same one.
+ */
+export function findPageConversation(
+  sessions: readonly ListedSession[],
+  key: string,
+  ownerSub: string,
+): ListedSession | null {
+  return sessions
+    .filter(
+      (s) =>
+        s.type === SessionType.PageConversation &&
+        s.key === key &&
+        s.startedBy === ownerSub &&
+        s.updatedAt !== null,
+    )
+    .reduce<ListedSession | null>(
+      (oldest, s) => (oldest === null || olderThan(s, oldest) ? s : oldest),
+      null,
+    );
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: a page's conversations for its owner, newest
+ * first, one entry per name. Each entry is the Session that
+ * `findPageConversation` finds for its name, so the list and an open never
+ * name two Sessions for one conversation, and a conversation with no message
+ * yet is not listed. Each entry has the title of its Session's first
+ * message, so a page can show a list a person reads.
+ */
+export function pageConversationsOf(
+  sessions: readonly ListedSession[],
+  artifactId: string,
+  ownerSub: string,
+): PageConversationEntry[] {
+  const names = new Set(
+    sessions.flatMap((s) => {
+      if (s.type !== SessionType.PageConversation || s.key === null) return [];
+      const name = conversationNameOf(s.key, artifactId, ownerSub);
+      return name === null ? [] : [name];
+    }),
+  );
+  return [...names]
+    .flatMap((name): PageConversationEntry[] => {
+      const found = findPageConversation(
+        sessions,
+        pageConversationKey(artifactId, name, ownerSub),
+        ownerSub,
+      );
+      return found?.updatedAt
+        ? [
+            {
+              name,
+              sessionId: found.sessionId,
+              updatedAt: found.updatedAt,
+              title: found.title,
+            },
+          ]
+        : [];
+    })
+    .sort(
+      (a, b) =>
+        instant(b.updatedAt) - instant(a.updatedAt) ||
+        (a.name < b.name ? -1 : 1),
+    );
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the `_meta.platform` of the `session/new` that
+ * starts a Page Conversation with its first message. It always names the
+ * model: the chat relay gives a frame that names none the agent's chat
+ * default, and a page runs on its own pick or on the channel pair. A Session
+ * on the channel pair is marked as following it, so it takes a later change
+ * of that pair. Null when no model can be named: no provider can run the
+ * agent's harness, or the pair has no model. A runtime that routes no
+ * Session Pairs gets no pair, since the relay fills none in for it either.
+ */
+export function pageConversationStart(input: {
+  key: string;
+  title: string;
+  pair: SessionPair | null | undefined;
+  followsChannel: boolean;
+}): PageConversationStart | null {
+  const platform = {
+    type: SessionType.PageConversation,
+    threadTs: input.key,
+    customTitle: input.title,
+  };
+  const { pair } = input;
+  if (pair === undefined) return { platform };
+  if (pair === null || pair.model === null) return null;
+  return {
+    platform: {
+      ...platform,
+      ...(input.followsChannel && { follows: "channel" as const }),
+      harness: pair.harness,
+      ...(pair.provider !== null && { provider: pair.provider }),
+      model: pair.model,
+      ...(pair.settings && { settings: pair.settings }),
+    },
+  };
 }

@@ -17,6 +17,7 @@ export { createByLinkHostGate } from "./viewer/by-link-host-gate.js";
 export { createArtifactLibraryRoutes } from "./library-routes.js";
 export {
   composeArtifactPromptDelivery,
+  composePageConversationAgent,
   composeShareAuth,
   composeShareBridge,
   composeShareRelayTokens,

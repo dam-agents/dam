@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Db } from "db";
-import type { AgentResource } from "api-server-api";
+import type { AgentResource, SessionPair } from "api-server-api";
 import type { Redis } from "ioredis";
 import { createRemoteJWKSet } from "jose";
 
@@ -56,6 +56,11 @@ import {
 } from "./services/share-bridge-service.js";
 import { createViewerPromptDelivery } from "./infrastructure/viewer-prompt-delivery.js";
 import {
+  createPageConversationAgent,
+  type PageConversationAgent,
+} from "./infrastructure/page-conversation-agent.js";
+import { createAgentSessionList } from "./infrastructure/agent-session-list.js";
+import {
   createArtifactExpirySweeper,
   type ArtifactExpirySweeper,
 } from "./services/expiry-sweeper.js";
@@ -89,6 +94,7 @@ export interface ComposeArtifactLibraryForOwnerOpts {
   agentState?: ArtifactLibraryDeps["agentState"];
   sessionHeld?: ArtifactLibraryDeps["sessionHeld"];
   sealed: ArtifactLibraryDeps["sealed"];
+  conversations: ArtifactLibraryDeps["conversations"];
 }
 
 export type ArtifactLibraryFor = (
@@ -129,6 +135,7 @@ export function composeArtifactLibraryForOwner(
       ...(opts.validateChoice ? { validateChoice: opts.validateChoice } : {}),
       ...(opts.sessionHeld ? { sessionHeld: opts.sessionHeld } : {}),
       sealed: opts.sealed,
+      conversations: opts.conversations,
     }),
   };
 }
@@ -274,6 +281,22 @@ export function composeArtifactPromptDelivery(opts: {
   return createViewerPromptDelivery({
     ...rest,
     promptPair: createArtifactPromptPair(db, resolveProfile, boundary),
+  });
+}
+
+export function composePageConversationAgent(opts: {
+  namespace: string;
+  spendHold: (agentId: string) => Promise<SpendHoldReason | null>;
+  channelPair: (agentId: string) => Promise<SessionPair | null | undefined>;
+  db: Db;
+  resolveProfile: ProfileResolver;
+  boundary: RunBoundary;
+}): PageConversationAgent {
+  const { namespace, db, resolveProfile, ...rest } = opts;
+  return createPageConversationAgent({
+    ...rest,
+    listSessions: createAgentSessionList(namespace),
+    promptPair: createArtifactPromptPair(db, resolveProfile, opts.boundary),
   });
 }
 

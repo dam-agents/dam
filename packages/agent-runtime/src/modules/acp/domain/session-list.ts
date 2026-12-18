@@ -89,6 +89,7 @@ function fromEntry(
     title: entry.meta.customTitle ?? listed?.title ?? entry.meta.title ?? null,
     customTitle: entry.meta.customTitle ?? null,
     autoTitle: listed?.title ?? entry.meta.title ?? null,
+    promptTitle: entry.meta.title ?? null,
     scheduleId: entry.meta.scheduleId ?? null,
     ...(entry.continuedScheduleIds !== undefined && {
       continuedScheduleIds: entry.continuedScheduleIds,
@@ -130,6 +131,7 @@ function fromHarnessOnly(
     title: listed.title ?? null,
     customTitle: null,
     autoTitle: listed.title ?? null,
+    promptTitle: null,
     scheduleId: null,
     initialization: false,
     threadTs: null,
