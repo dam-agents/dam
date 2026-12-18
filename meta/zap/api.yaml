@@ -465,17 +465,6 @@ jobs:
       - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/artifactLibrary.folderShareUrl?input=%7B%22id%22%3A%20%22zap%22%7D"
         method: GET
         name: artifactLibrary.folderShareUrl
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/caseStudies.list"
-        method: GET
-        name: caseStudies.list
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/caseStudies.get?input=%7B%22id%22%3A%20%22zap%22%7D"
-        method: GET
-        name: caseStudies.get
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/caseStudies.release"
-        method: POST
-        name: caseStudies.release
-        headers: ["Content-Type: application/json"]
-        data: "{\"id\": \"zap\"}"
       - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/features.flags"
         method: GET
         name: features.flags

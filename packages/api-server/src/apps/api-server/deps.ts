@@ -155,7 +155,6 @@ export interface ApiServerDeps {
   schedulesBoot: SchedulesBoot;
   mountTelemetryRoutes: (app: Hono<{ Variables: ApiVariables }>) => void;
   mountUsageRoutes: (app: Hono<{ Variables: ApiVariables }>) => void;
-  mountCaseStudiesRoutes: (app: Hono<{ Variables: ApiVariables }>) => void;
   listRegisteredAgentIds: (rawSub: string) => Promise<string[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: `agents` keeps its owner pseudonymised, so a
    * module that joins it by owner hashes the caller's subject the same way. */

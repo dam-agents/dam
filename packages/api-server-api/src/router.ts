@@ -9,7 +9,6 @@ import { attentionRouter } from "./modules/attention/router.js";
 import { costReviewsRouter } from "./modules/cost-reviews/router.js";
 import { securityChecksRouter } from "./modules/security-checks/router.js";
 import { approvalsRouter } from "./modules/approvals/router.js";
-import { caseStudiesRouter } from "./modules/case-studies/router.js";
 import { channelsRouter } from "./modules/channels/router.js";
 import { chatFormsRouter } from "./modules/chat-forms/router.js";
 import { connectionsRouter } from "./modules/connections/router.js";
@@ -58,7 +57,6 @@ export const appRouter = t.router({
   apps: environmentsRouter,
   starterKits: starterKitsRouter,
   artifactLibrary: artifactLibraryRouter,
-  caseStudies: caseStudiesRouter,
   features: featuresRouter,
   chatForms: chatFormsRouter,
   files: filesRouter,

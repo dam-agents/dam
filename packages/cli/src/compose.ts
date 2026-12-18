@@ -7,11 +7,6 @@ import { composeArtifactModule } from "./modules/artifact/compose.js";
 import { composeAuthModule } from "./modules/auth/compose.js";
 import { createBrowserOpener } from "./modules/auth/index.js";
 import { buildBudgetCommand } from "./modules/budget/commands/budget.js";
-import {
-  buildBaselineCommand as buildCaseStudyBaselineCommand,
-  buildReleasedCommand as buildCaseStudyReleasedCommand,
-  buildSubmitCommand as buildCaseStudySubmitCommand,
-} from "./modules/case-study/commands/case-study.js";
 import { buildCheckCommand as buildChatFormCheckCommand } from "./modules/chat-form/commands/check.js";
 import { buildAvailableCommand as buildChannelAvailableCommand } from "./modules/channel/commands/available.js";
 import { buildListCommand as buildChannelListCommand } from "./modules/channel/commands/list.js";
@@ -216,15 +211,6 @@ export function compose(): Command {
       "chat-form",
       "Check an A2UI chat form the way the agent's web chat renders it",
       [buildChatFormCheckCommand(base)],
-    ),
-    group(
-      "case-study",
-      "An agent's weekly case study: submit it, read its baseline, and, for an inspector's agent, read the released ones",
-      [
-        buildCaseStudySubmitCommand(base),
-        buildCaseStudyBaselineCommand(base),
-        buildCaseStudyReleasedCommand(base),
-      ],
     ),
     group(
       "network",

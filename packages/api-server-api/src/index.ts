@@ -672,27 +672,6 @@ export type {
 } from "./modules/profiles/types.js";
 export { PROFILE_NAME_MAX_LENGTH } from "./modules/profiles/schemas.js";
 
-export type {
-  CaseStudyStatus,
-  CaseStudyContentSource,
-  CaseStudySubmitInput,
-  CaseStudyInspectionFilter,
-  CaseStudyEditionSummary,
-  CaseStudyEdition,
-  CaseStudiesService,
-  CaseStudyAgentService,
-  CaseStudySubmissionReceipt,
-} from "./modules/case-studies/types.js";
-export {
-  caseStudyStatusSchema,
-  caseStudyContentSourceSchema,
-  caseStudyContentSchema,
-  caseStudySubmitInputSchema,
-  caseStudyInspectionFilterSchema,
-  toCaseStudyInspectionFilter,
-  CASE_STUDY_CONTENT_MAX_CHARS,
-} from "./modules/case-studies/schemas.js";
-
 export {
   METRICS_MAX_LIMIT,
   METRICS_MAX_SINCE_HOURS,

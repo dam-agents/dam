@@ -23,10 +23,6 @@ import type {
   SatellitesService,
   SatelliteWorkerOps,
 } from "./modules/satellites/types.js";
-import type {
-  CaseStudiesService,
-  CaseStudyAgentService,
-} from "./modules/case-studies/types.js";
 import type { ChannelsService } from "./modules/channels/types.js";
 import type { ChatFormPreferencesService } from "./modules/chat-forms/preferences.js";
 import type {
@@ -94,8 +90,6 @@ export interface ApiContext {
   starterKits: StarterKitsService;
   kitReports: KitReportsService;
   artifactLibrary: ArtifactLibraryService;
-  caseStudies: CaseStudiesService;
-  caseStudyAgent: CaseStudyAgentService;
   features: FeaturesService;
   chatFormPreferences: ChatFormPreferencesService;
   gettingStarted: GettingStartedService;

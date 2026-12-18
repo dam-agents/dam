@@ -66,7 +66,6 @@ export {
   libraryArtifactPieces,
   libraryArtifactSnapshots,
   libraryArtifactSnapshotsDue,
-  agentCaseStudies,
   attentionRecords,
   attentionState,
   starterKitCatalogEntries,

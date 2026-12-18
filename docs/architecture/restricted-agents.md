@@ -53,10 +53,9 @@ Only its owner, signed in, names those people.
 
 ### What only a person publishes
 
-A permission marked `publishes` lets what an Agent holds leave it: publishing a skill, releasing a case study, and naming who opens its Apps.
+A permission marked `publishes` lets what an Agent holds leave it: publishing a skill and naming who opens its Apps.
 On a Restricted Agent no key holds one, so only a person signed in uses it.
 Its own key never makes one of its artifacts public; the Share dialog, or `dam artifact share` after `dam login`, does.
-It submits no case study, so none of it is ever released.
 
 It is given no [Satellite](satellites.md): what it sent there would reach a machine outside the platform's network control.
 Editors are people signed in, so they still work with it as the owner does, publishing included.

@@ -46,8 +46,6 @@ Every read has a bounded window and page size, so no call scans the whole retent
 A capped list carries a flag that says so, and rows come with a note that they do not sum to the totals.
 A session that a span read cannot resolve is reported as unresolved, not as empty.
 
-The case-study edition carries no cost, so nothing consent-gated depends on these reads ([case-studies](case-studies.md)).
-
 ### The Session directory
 
 The kind of a Session, such as a chat, a Channel or a schedule, is agent-owned state on the agent's own disk.

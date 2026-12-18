@@ -76,9 +76,6 @@ import {
   composeStarterKitsForOwner,
   createKitSeedDelivery,
 } from "../../../modules/starter-kits/index.js";
-import { composeCaseStudiesForOwner } from "../../../modules/case-studies/index.js";
-import { carriesInspectorRole } from "../../../modules/usage/infrastructure/actor-role-flags.js";
-import { createAgentImageReader } from "../agent-image.js";
 import {
   composeProfileResolverOn,
   composeProfilesForOwner,
@@ -232,7 +229,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
   };
   const readChatFormPreferences = createChatFormPreferencesReader(db);
   const isRegisteredAgentId = ownsRegisteredAgent(db, subPseudonymizer);
-  const inspectorRole = carriesInspectorRole(db, subPseudonymizer);
 
   const agentResource = composeAgentResources({ db, repo: agentsRepo });
   const agentSessions = composeAgentSessions({
@@ -749,20 +745,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         granted: access.agents,
       });
     };
-    const { caseStudies, caseStudyAgent } = composeCaseStudiesForOwner({
-      db,
-      owner: owner,
-      listOwnedAgentIds,
-      readArtifactText: async (artifactId) => {
-        const artifact = await artifactLibrary.getContent(artifactId);
-        if (!artifact || artifact.binary || artifact.tooLarge) return null;
-        return artifact.content;
-      },
-      carriesInspectorRole: inspectorRole,
-      agentImage: createAgentImageReader((id) => boot.agentStateCache.get(id)),
-      isRestrictedAgent: async (agentId) =>
-        (await agentsRepo.get(agentId))?.restricted === true,
-    });
     const metrics = telemetryReader
       ? createMetricsService({
           reader: telemetryReader,
@@ -951,8 +933,6 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       },
       kitReports,
       artifactLibrary,
-      caseStudies,
-      caseStudyAgent,
       profiles,
       features,
       chatFormPreferences,
