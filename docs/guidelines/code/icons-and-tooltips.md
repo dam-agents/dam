@@ -11,7 +11,6 @@ Icons come from `@carbon/icons-react`.
 | ----------------------------------------------------------- | ---------------------------------------------- |
 | Rename (agent name, artifact, file, folder, session, skill) | `Edit`                                         |
 | Edit content (artifact, file, queued prompt, env var value) | `RequestQuote`                                 |
-| Draft marker on a session row                               | `Pen`                                          |
 | Delete, and remove an item from a list                      | `TrashCan` (use `RemoveButton` for a row)      |
 | Close a modal, panel, tab or search                         | `Close`                                        |
 | Composer's + menu (attach, skills, schedules, connections)  | `Add`                                          |
