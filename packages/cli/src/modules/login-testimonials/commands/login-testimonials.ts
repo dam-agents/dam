@@ -40,7 +40,7 @@ export async function uploadPhoto(
 ): Promise<string> {
   const token = await tokenProvider.getValidAccessToken(host);
   if (!token.ok) throw new Error(`not logged in to ${host}`);
-  const res = await fetch(`${host}/api/avatars`, {
+  const res = await fetch(`${host}/api/login-testimonials/photos`, {
     method: "POST",
     redirect: "error",
     headers: {
@@ -61,7 +61,9 @@ async function downloadPhoto(
   host: string,
   photoId: string,
 ): Promise<Uint8Array> {
-  const res = await fetch(`${host}/api/public/avatars/${photoId}`);
+  const res = await fetch(
+    `${host}/api/public/login-testimonials/photos/${photoId}`,
+  );
   if (!res.ok) throw new Error(`photo ${photoId}: HTTP ${res.status}`);
   return new Uint8Array(await res.arrayBuffer());
 }

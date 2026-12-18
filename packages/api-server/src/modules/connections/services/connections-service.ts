@@ -289,19 +289,6 @@ export interface ManagedProvider {
   refusal: string;
 }
 
-/**
- * UNIT_BOUNDARY_DESCRIPTION: the provider templates this release only removes.
- * DAM inference is gone from the catalog, the config and the chart, but a user
- * who held one keeps its Connection, its grants, its egress rules and its copy
- * of the operator's key, and its env would keep pointing the Agent's sessions
- * at a server that nothing prices or lists. As a keyless managed provider it
- * is deleted on each user's next boot sweep or listing. Drop it after that
- * release has rolled out everywhere.
- */
-export const REMOVED_PROVIDER_TEMPLATE_IDS: readonly string[] = [
-  "platform-llm",
-];
-
 export interface ChildConversionResult {
   grants: number;
   removed: number;
@@ -4466,13 +4453,6 @@ export function createConnectionsService(deps: {
       refusal:
         "This provider is managed by the deployment, so it can be neither connected nor changed by hand.",
     },
-    ...REMOVED_PROVIDER_TEMPLATE_IDS.map((templateId): ManagedProvider => ({
-      templateId,
-      name: templateId,
-      key: null,
-      refusal:
-        "This provider is no longer part of the platform, so it can be neither connected nor changed by hand.",
-    })),
   ];
 
   const isManaged = (c: Connection) =>

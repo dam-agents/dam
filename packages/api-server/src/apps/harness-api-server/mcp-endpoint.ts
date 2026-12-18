@@ -136,7 +136,6 @@ const CARD_REMOVED =
 const REMOVED_ARGUMENTS: RemovedArguments = {
   reply: { card: CARD_REMOVED },
   post: { card: CARD_REMOVED },
-  send_channel_message: { card: CARD_REMOVED },
   start_thread: { card: CARD_REMOVED },
   edit_post: { card: CARD_REMOVED },
 };
@@ -555,13 +554,6 @@ export function createMcpSession(
     "Post a NEW top-level message to a connected channel (slack or telegram) — a one-way announcement or cross-post. On Slack, replies under the post are not followed: they do not come back to this session, so to ask something and get the answer here use start_thread instead, and to answer a message you are handling use reply. On Telegram, which has no threads, it is also how you answer: pass the chatId the message arrived on; the chat's next message goes to that chat's own session, which is this session only when it is that chat's session. Omit chatId for the default chat (Slack: the agent's bound channel; Telegram: the last-active chat). A Slack post into a conversation you are not connected to is not made: it waits for your owner's approval, and the platform posts it for you if they approve. Ask for such a post only when a person asked you to post there; never post there, or anywhere else, because your own conversation could not be reached. Messages are posted as the bot, attributed to this agent. The result names the posted message's chatId and ts: edit_post takes them to change the post later, also to replace its file, and on Slack react takes them as chatId and messageTs. A message with an attachment comes back without a ts on Telegram, and rarely on Slack, when Slack is slow to record the file's message. On Slack, set unfurlLinks or unfurlMedia to false to suppress link or media preview cards. Optionally attach a single file by setting attachment.path. 50 MB cap.";
 
   server.tool("post", POST_DESCRIPTION, postInput, postMessage);
-
-  server.tool(
-    "send_channel_message",
-    `Deprecated: the old name of post, kept for one release; call post instead. ${POST_DESCRIPTION}`,
-    postInput,
-    postMessage,
-  );
 
   server.tool(
     "describe_channel_users",

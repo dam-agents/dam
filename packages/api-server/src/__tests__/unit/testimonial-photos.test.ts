@@ -44,7 +44,7 @@ const jpeg = async (width: number, height: number) =>
   );
 
 describe("testimonial photo paths", () => {
-  // TEST_SCENARIO: the release after this one switches every emitter and client to the paths named for the testimonials, and the old ones answer until the release after that. A path removed from this list is a bundle, a CLI or a replica that loses the photos.
+  // TEST_SCENARIO: every emitter and client asks for the paths named for the testimonials, and the old ones answer for one more release, for a bundle, a login page or a CLI from before the switch. A path removed from this list is a bundle, a CLI or a replica that loses the photos.
   it("answers on the new paths and, for one release, the old ones", () => {
     expect(TESTIMONIAL_PHOTO_PATHS).toEqual({
       upload: ["/api/login-testimonials/photos", "/api/avatars"],

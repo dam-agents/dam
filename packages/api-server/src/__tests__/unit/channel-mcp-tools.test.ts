@@ -184,7 +184,7 @@ describe("outbound MCP tools — Slack unfurls (#3499)", () => {
     const { client } = await mcpHarness();
     const { tools } = await client.listTools();
 
-    for (const name of ["send_channel_message", "reply"]) {
+    for (const name of ["post", "reply"]) {
       const tool = tools.find((candidate) => candidate.name === name);
       const properties = tool?.inputSchema.properties as
         Record<string, { type?: string }> | undefined;
@@ -199,7 +199,7 @@ describe("outbound MCP tools — Slack unfurls (#3499)", () => {
     const { client, posts, replies } = await mcpHarness();
 
     await client.callTool({
-      name: "send_channel_message",
+      name: "post",
       arguments: {
         channel: "slack",
         text: "links without cards",
@@ -924,32 +924,6 @@ describe("outbound MCP tools — channel cards", () => {
   });
 });
 
-describe("outbound MCP tools — post and its old name", () => {
-  // TEST_SCENARIO: post is send_channel_message renamed; the old name stays for one release, does the same, and says it is deprecated.
-  it("posts through both names, and marks the old one deprecated", async () => {
-    const { client, posts } = await mcpHarness();
-    const { tools } = await client.listTools();
-
-    expect(tools.find((t) => t.name === "post")?.description).toContain(
-      "start_thread",
-    );
-    expect(
-      tools.find((t) => t.name === "send_channel_message")?.description,
-    ).toMatch(/^Deprecated: .*call post instead/);
-
-    await client.callTool({
-      name: "post",
-      arguments: { channel: "slack", text: "new name" },
-    });
-    await client.callTool({
-      name: "send_channel_message",
-      arguments: { channel: "slack", text: "old name" },
-    });
-
-    expect(posts.map((p) => p.text)).toEqual(["new name", "old name"]);
-  });
-});
-
 describe("outbound MCP tools — activity", () => {
   it("records each post and reply against the agent's owner", async () => {
     const { client } = await mcpHarness();
@@ -959,7 +933,7 @@ describe("outbound MCP tools — activity", () => {
       .subscribe((event) => sent.push(event));
 
     await client.callTool({
-      name: "send_channel_message",
+      name: "post",
       arguments: { channel: "slack", text: "unprompted update" },
     });
     await client.callTool({
@@ -1000,7 +974,7 @@ describe("outbound MCP tools — activity", () => {
       .subscribe((event) => sent.push(event));
 
     await client.callTool({
-      name: "send_channel_message",
+      name: "post",
       arguments: { channel: "slack", text: "lost", chatId: "C-GONE" },
     });
     sub.unsubscribe();
@@ -1023,7 +997,7 @@ describe("outbound MCP tools — the posted message", () => {
     });
 
     const result = await client.callTool({
-      name: "send_channel_message",
+      name: "post",
       arguments: { channel: "slack", text: "kick-off", chatId: "UOWNER" },
     });
 
@@ -1053,7 +1027,7 @@ describe("outbound MCP tools — the posted message", () => {
     });
 
     const result = await client.callTool({
-      name: "send_channel_message",
+      name: "post",
       arguments: { channel: "slack", text: "report", chatId: "C-ALERTS" },
     });
 
@@ -1084,7 +1058,7 @@ describe("outbound MCP tools — artifact links (#5965)", () => {
       },
     });
     await client.callTool({
-      name: "send_channel_message",
+      name: "post",
       arguments: {
         channel: ChannelType.Telegram,
         text: `Report: platform://artifacts/${PUBLIC_ID}`,
