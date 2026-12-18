@@ -3061,6 +3061,7 @@ export async function bootstrap() {
   await periodicJobs.register("skill-pr-state-resolve", 10 * 60_000, () =>
     prStateResolver.tick(),
   );
+  await periodicJobs.retire("case-study-retention-sweep");
   periodicJobs.start();
 
   schedulesBoot.runner.restoreAll().catch((err) => {
