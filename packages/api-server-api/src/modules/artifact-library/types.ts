@@ -209,11 +209,11 @@ export interface ArtifactLibraryService {
   ): Promise<ArtifactSendPromptResult>;
   openConversation(
     input: ArtifactOpenConversationInput,
-    caller: { agentIds: readonly string[] | "*" },
+    caller: { agentIds: readonly string[] | "*"; actor: Principal },
   ): Promise<ArtifactOpenConversationResult>;
   listConversations(
     input: ArtifactListConversationsInput,
-    caller: { agentIds: readonly string[] | "*" },
+    caller: { agentIds: readonly string[] | "*"; actor: Principal },
   ): Promise<ArtifactListConversationsResult>;
   promptChoice(
     id: string,

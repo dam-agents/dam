@@ -21,6 +21,24 @@ Feature: Page conversations
       When Ben opens the conversation "main" of "board"
       Then Ben is refused the conversation "main" of "board"
 
+    Example: Ben, an editor of helper, is refused a conversation of Ada's board
+      Given Ada has the page conversations feature turned on
+      And Ada has the sealed artifacts feature turned on
+      And Ada has a running agent called "helper"
+      And Ada has named Ben an editor of "helper"
+      And "helper" has published an interactive page "board"
+      When Ben opens the conversation "main" of "board"
+      Then Ben is refused the conversation "main" of "board"
+
+    Example: Ben, an editor of helper, is refused the list of conversations of Ada's board
+      Given Ada has the page conversations feature turned on
+      And Ada has the sealed artifacts feature turned on
+      And Ada has a running agent called "helper"
+      And Ada has named Ben an editor of "helper"
+      And "helper" has published an interactive page "board"
+      When Ben lists the conversations of "board"
+      Then Ben is refused the conversations of "board"
+
     Example: Ada cannot open a conversation on a past version of her board
       Given Ada has the page conversations feature turned on
       And Ada has the sealed artifacts feature turned on

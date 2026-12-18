@@ -104,6 +104,9 @@ export function uiArtifacts(world: World, pages: Pages): ArtifactsDriver {
     async openConversation() {
       test.skip(true, "a page opens its conversation from its own script");
     },
+    async listConversations() {
+      test.skip(true, "a page lists its conversations from its own script");
+    },
     async expectConversationOpened() {
       test.skip(true, "a page opens its conversation from its own script");
     },

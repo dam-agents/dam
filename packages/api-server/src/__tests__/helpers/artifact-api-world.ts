@@ -10,6 +10,7 @@ import type {
   ArtifactListConversationsResult,
   ArtifactOpenConversationResult,
   ArtifactSendPromptResult,
+  Principal,
   ArtifactVisibility,
   SessionPair,
 } from "api-server-api";
@@ -242,7 +243,15 @@ export function createArtifactApiWorld() {
     as?: string;
     keyBoundTo?: readonly string[];
     email?: string;
+    inAccountOf?: string;
   }
+
+  const actorOf = (caller: Caller): Principal => ({
+    kind: "user",
+    id: caller.as ?? "alice",
+    verifiedEmail: caller.email ?? null,
+    operator: false,
+  });
 
   function library(caller: Caller) {
     return createArtifactLibraryService({
@@ -252,7 +261,7 @@ export function createArtifactApiWorld() {
       artifacts: new Proxy({} as ArtifactService, {
         get: (_target, method: string) => () => unused(`artifacts.${method}`),
       }),
-      owner: caller.as ?? "alice",
+      owner: caller.inAccountOf ?? caller.as ?? "alice",
       surface: "ui",
       shareBaseUrl: "https://share.example.test",
       ensureReady: cluster.ensureReady,
@@ -309,7 +318,7 @@ export function createArtifactApiWorld() {
         conversation: pageConversationNameSchema.parse(conversation),
         ...(version === undefined ? {} : { version }),
       },
-      { agentIds: caller.keyBoundTo ?? "*" },
+      { agentIds: caller.keyBoundTo ?? "*", actor: actorOf(caller) },
     );
   }
 
@@ -320,7 +329,7 @@ export function createArtifactApiWorld() {
   ): Promise<ArtifactListConversationsResult> {
     return library(caller).listConversations(
       { artifactId, ...(version === undefined ? {} : { version }) },
-      { agentIds: caller.keyBoundTo ?? "*" },
+      { agentIds: caller.keyBoundTo ?? "*", actor: actorOf(caller) },
     );
   }
 

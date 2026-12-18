@@ -242,6 +242,7 @@ export const artifactLibraryRouter = t.router({
     .mutation(({ ctx, input }) =>
       ctx.artifactLibrary.openConversation(input, {
         agentIds: ctx.access.agents,
+        actor: ctx.access.actor,
       }),
     ),
 
@@ -250,6 +251,7 @@ export const artifactLibraryRouter = t.router({
     .query(({ ctx, input }) =>
       ctx.artifactLibrary.listConversations(input, {
         agentIds: ctx.access.agents,
+        actor: ctx.access.actor,
       }),
     ),
 
