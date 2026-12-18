@@ -33,7 +33,7 @@ import { scanPageScripts } from "../../modules/artifact-library/infrastructure/p
 
 type AppAnswer = { status: number; contentType: string | null; body: string };
 
-/** UNIT_BOUNDARY_DESCRIPTION: a Session as an Agent's runtime lists it: `startedBy` is the sub of the person whose prompt started it, and `updatedAt` is null until the Session has had a prompt. */
+/** UNIT_BOUNDARY_DESCRIPTION: a Session as an Agent's runtime lists it: `startedBy` is the sub of the person whose prompt started it, `updatedAt` is null until the Session has had a prompt, and `title` is the start of its first typed prompt. */
 export interface ListedAgentSession {
   sessionId: string;
   type: string;
@@ -41,6 +41,7 @@ export interface ListedAgentSession {
   createdAt: string;
   updatedAt: string | null;
   startedBy: string | null;
+  title: string | null;
 }
 
 interface FakeAgent {

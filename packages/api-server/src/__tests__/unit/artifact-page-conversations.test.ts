@@ -6,12 +6,13 @@
  * always names its model; it never makes a Session itself. A Session is the
  * conversation only when the owner started it, whatever its key says. A
  * list names the page's conversations of its owner that hold a message,
- * newest first. Only the owner of an interactive page an Agent published
+ * newest first, each with the start of its first message as its title and
+ * never a title the harness gave. Only the owner of an interactive page an Agent published
  * gets an answer that names a Session, on its latest version; everyone else
  * is refused with a reason the page can show. No feature switch decides it:
  * the app refuses by the feature and by how it rendered the page. Both wake a sleeping Agent, but not one a spend limit
  * holds, and both are in the security log with their outcome, never with
- * message text.
+ * message text or a title.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,7 +23,10 @@ import {
 } from "api-server-api";
 
 import { viewerSessionKey } from "../../modules/artifact-library/domain/viewer-bridge.js";
-import type { AgentSessionList } from "../../modules/artifact-library/infrastructure/agent-session-list.js";
+import {
+  createAgentSessionList,
+  type AgentSessionList,
+} from "../../modules/artifact-library/infrastructure/agent-session-list.js";
 import { createPageConversationAgent } from "../../modules/artifact-library/infrastructure/page-conversation-agent.js";
 import type { RunBoundary } from "../../modules/harness-config/domain/run-boundary.js";
 import {
@@ -35,6 +39,16 @@ const name = (raw: string) => pageConversationNameSchema.parse(raw);
 
 const securityLog = vi.hoisted(() => vi.fn());
 vi.mock("../../core/security-log.js", () => ({ securityLog }));
+
+const runtimeSessionList = vi.hoisted(() => vi.fn());
+vi.mock("../../core/agent-service-client.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../core/agent-service-client.js")
+  >()),
+  agentServiceClient: () => ({
+    sessions: { list: { query: runtimeSessionList } },
+  }),
+}));
 
 beforeEach(() => securityLog.mockClear());
 
@@ -56,6 +70,7 @@ function prompted(
     createdAt: "2026-12-01T10:00:00.000Z",
     updatedAt: "2026-12-01T10:00:05.000Z",
     startedBy: "alice",
+    title: "Is the board green?",
     ...change,
   };
 }
@@ -528,10 +543,12 @@ describe("Page conversation — listing", () => {
       }),
       prompted("s-help", pageConversationKey(page, name("help"), "alice"), {
         updatedAt: "2026-12-02T10:00:00.000Z",
+        title: "Why is the deploy red?",
       }),
       prompted("s-empty", pageConversationKey(page, name("empty"), "alice"), {
         updatedAt: null,
         startedBy: null,
+        title: null,
       }),
       prompted("s-other", pageConversationKey("other", name("main"), "alice")),
       prompted("s-bob", pageConversationKey(page, name("bobs"), "bob"), {
@@ -547,13 +564,34 @@ describe("Page conversation — listing", () => {
           name: "help",
           sessionId: "s-help",
           updatedAt: "2026-12-02T10:00:00.000Z",
+          title: "Why is the deploy red?",
         },
         {
           name: "main",
           sessionId: "s-main",
           updatedAt: "2026-12-01T10:00:00.000Z",
+          title: "Is the board green?",
         },
       ],
+    });
+  });
+
+  /**
+   * TEST_SCENARIO: Alice's agent runs a runtime too old to give a Session's
+   * first message as a title. Her page still lists the conversation, with no
+   * title, so the page can show its time instead.
+   */
+  it("should list a conversation with no title from an older runtime", async () => {
+    const { world, page } = conversationWorld();
+    world.agent("agent-a").holdSessions(
+      prompted("s-main", pageConversationKey(page, name("a1b2"), "alice"), {
+        title: null,
+      }),
+    );
+
+    await expect(world.listConversations(page)).resolves.toMatchObject({
+      ok: true,
+      conversations: [{ name: "a1b2", sessionId: "s-main", title: null }],
     });
   });
 });
@@ -640,6 +678,27 @@ describe("Page conversation — the security log", () => {
       ["warn", "artifact.conversation_open", "deny", "spend-limit"],
       ["warn", "artifact.conversation_list", "deny", "spend-limit"],
     ]);
+  });
+
+  /**
+   * TEST_SCENARIO: Alice lists her page's conversations, and one has the
+   * start of her first message as its title. The title is message text, so
+   * the record of the list holds no title and no other entry of the list.
+   */
+  it("should never record a conversation's title", async () => {
+    const { world, page } = conversationWorld();
+    world.agent("agent-a").holdSessions(
+      prompted("s-main", pageConversationKey(page, name("main"), "alice"), {
+        title: "Move the payroll to Friday",
+      }),
+    );
+    await expect(world.listConversations(page)).resolves.toMatchObject({
+      conversations: [{ title: "Move the payroll to Friday" }],
+    });
+
+    expect(securityLog).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(securityLog.mock.calls)).not.toContain("payroll");
+    expect(securityLog.mock.calls[0]?.[2]).not.toHaveProperty("detail");
   });
 
   /**
@@ -732,6 +791,50 @@ describe("Page conversation — what the agent's side reads", () => {
         model: "anthropic/claude-sonnet-5",
       }),
     ).resolves.toMatchObject({ model: "anthropic/claude-sonnet-5" });
+  });
+
+  /**
+   * TEST_SCENARIO: the runtime lists a Session with the title the session
+   * list shows, the harness's own title, which can sum up tool output, and
+   * the start of the first typed prompt. A page gets only the start of the
+   * prompt, and no title from a runtime too old to give it.
+   */
+  it("should take a session's title from its first prompt alone", async () => {
+    const session = {
+      sessionId: "s-1",
+      mode: "chat",
+      type: "page_conversation",
+      threadTs: "page-conversation:a1:main:alice",
+      createdAt: "2026-12-01T10:00:00.000Z",
+      updatedAt: "2026-12-01T10:00:05.000Z",
+      title: "Board · chat · main",
+      customTitle: "Board · chat · main",
+      autoTitle: "Read the deploy log",
+      startedBy: { sub: "alice" },
+    };
+    runtimeSessionList.mockResolvedValueOnce({
+      sessions: [
+        { ...session, promptTitle: "Is the board green?" },
+        { ...session, sessionId: "s-2" },
+      ],
+      nextCursor: null,
+    });
+
+    await expect(createAgentSessionList("agents")("agent-a")).resolves.toEqual([
+      {
+        sessionId: "s-1",
+        type: "page_conversation",
+        key: "page-conversation:a1:main:alice",
+        createdAt: "2026-12-01T10:00:00.000Z",
+        updatedAt: "2026-12-01T10:00:05.000Z",
+        startedBy: "alice",
+        title: "Is the board green?",
+      },
+      expect.objectContaining({ sessionId: "s-2", title: null }),
+    ]);
+    expect(runtimeSessionList).toHaveBeenCalledWith({
+      channelTypes: ["artifact"],
+    });
   });
 
   /**

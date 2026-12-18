@@ -91,7 +91,10 @@ export function mayStartPageConversation(
  * with the fields a Page Conversation is found by. `key` is the Session's
  * `threadTs`, which the client that made the Session wrote. `startedBy` is
  * the sub of the person who sent its first prompt, as the platform stamped
- * it, and `updatedAt` is null until the Session has had a prompt.
+ * it, and `updatedAt` is null until the Session has had a prompt. `title` is
+ * the start of the first message typed into it, as the runtime saved it, and
+ * never a title the harness gave, which can sum up tool output. It is null
+ * before the first message and from a runtime too old to give it.
  */
 export interface ListedSession {
   sessionId: string;
@@ -100,6 +103,7 @@ export interface ListedSession {
   createdAt: string | null;
   updatedAt: string | null;
   startedBy: string | null;
+  title: string | null;
 }
 
 function instant(at: string | null): number {
@@ -150,7 +154,8 @@ export function findPageConversation(
  * first, one entry per name. Each entry is the Session that
  * `findPageConversation` finds for its name, so the list and an open never
  * name two Sessions for one conversation, and a conversation with no message
- * yet is not listed.
+ * yet is not listed. Each entry has the title of its Session's first
+ * message, so a page can show a list a person reads.
  */
 export function pageConversationsOf(
   sessions: readonly ListedSession[],
@@ -172,7 +177,14 @@ export function pageConversationsOf(
         ownerSub,
       );
       return found?.updatedAt
-        ? [{ name, sessionId: found.sessionId, updatedAt: found.updatedAt }]
+        ? [
+            {
+              name,
+              sessionId: found.sessionId,
+              updatedAt: found.updatedAt,
+              title: found.title,
+            },
+          ]
         : [];
     })
     .sort(
