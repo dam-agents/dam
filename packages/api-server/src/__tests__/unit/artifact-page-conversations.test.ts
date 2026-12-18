@@ -400,6 +400,43 @@ describe("Page conversation — who may open one", () => {
   });
 
   /**
+   * TEST_SCENARIO: Ben edits Alice's agent. Today his call runs in his own
+   * account and finds no page; a procedure decided on the agent would run it
+   * in Alice's account, as every editor's change runs. Even there he is not
+   * the page's owner, so he is refused an open and a list of her chat, the
+   * agent is not woken, and the record names Ben.
+   */
+  it("should refuse an editor whose call runs in the owner's account", async () => {
+    const { world, page } = conversationWorld();
+    world
+      .agent("agent-a")
+      .hibernate()
+      .holdSessions(
+        prompted("s-main", pageConversationKey(page, name("main"), "alice")),
+      );
+    const ben = { as: "ben", inAccountOf: "alice" };
+
+    await expect(world.openConversation(page, "main", ben)).resolves.toEqual({
+      ok: false,
+      reason: "invalid-request",
+    });
+    await expect(world.listConversations(page, ben)).resolves.toEqual({
+      ok: false,
+      reason: "invalid-request",
+    });
+    expect(world.agent("agent-a").isAwake()).toBe(false);
+    expect(
+      securityLog.mock.calls.map(([, event, fields]) => [event, fields.actor]),
+    ).toEqual([
+      ["artifact.conversation_open", "ben"],
+      ["artifact.conversation_list", "ben"],
+    ]);
+    await expect(
+      world.openConversation(page, "main", { inAccountOf: "alice" }),
+    ).resolves.toMatchObject({ ok: true, sessionId: "s-main" });
+  });
+
+  /**
    * TEST_SCENARIO: Alice opens a past version of her page. Chat belongs to
    * the latest version, so the past one is refused, for an open and a list;
    * the latest opens.

@@ -205,6 +205,22 @@ Then(
     ),
 );
 
+When(
+  "{word} lists the conversations of {string}",
+  async ({ driver, person }, persona: Persona, title: string) =>
+    driver.artifacts.listConversations(await person(persona), title),
+);
+
+Then(
+  "{word} is refused the conversations of {string}",
+  async ({ driver, person }, persona: Persona, title: string) =>
+    driver.artifacts.expectConversationRefused(
+      await person(persona),
+      title,
+      "invalid-request",
+    ),
+);
+
 Then(
   "{word} is refused the conversation {string} of {string}",
   async ({ driver, person }, persona: Persona, _name: string, title: string) =>

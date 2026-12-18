@@ -58,6 +58,20 @@ export function apiArtifacts(world: World): ArtifactsDriver {
         outcome: world.outcome,
       });
     },
+    async listConversations(person, title) {
+      const artifact = world.artifact(title);
+      world.outcome = await attempt(() =>
+        person.api.artifactLibrary.listConversations.query({
+          artifactId: artifact.id,
+        }),
+      );
+      world.note({
+        step: "conversations listed",
+        persona: person.persona,
+        artifactId: artifact.id,
+        outcome: world.outcome,
+      });
+    },
     async expectConversationOpened(_person, title, name, agentName) {
       const artifact = world.artifact(title);
       expect(world.outcome?.refused).toBeUndefined();

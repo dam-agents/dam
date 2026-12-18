@@ -30,6 +30,7 @@ import type {
   LibraryArtifact,
   PageConversationName,
   PageConversationStart,
+  Principal,
   SessionChoiceReferences,
   SessionChoiceSlots,
   SessionPair,
@@ -165,6 +166,11 @@ export interface ArtifactLibraryDeps {
     references: SessionChoiceReferences,
   ) => Promise<void>;
 }
+
+type ConversationCaller = {
+  agentIds: readonly string[] | "*";
+  actor: Principal;
+};
 
 type AgentApiAccess =
   | { allowed: true; agentId: string }
@@ -552,11 +558,11 @@ export function createArtifactLibraryService(
     return deps.agentState ? deps.agentState(row.agentId) : "live";
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: whether the caller may open or list the conversations of a page. The library finds only the caller's own artifacts, so anyone but the owner, and a key bound to another Agent, gets the same `invalid-request` as a page that is not there, and learns nothing more. */
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the caller may open or list the conversations of a page. The library finds only the artifacts of the account the call runs in, and a page's chat is its owner's alone, so the person acting must be the page's owner too: an Agent Editor whose call runs in the owner's account, or an Agent's own key, is refused. Anyone but the owner, and a key bound to another Agent, gets the same `invalid-request` as a page that is not there, and learns nothing more. */
   async function conversationAccess(
     row: ArtifactRow | null,
     version: number | undefined,
-    agentIds: readonly string[] | "*",
+    { agentIds, actor }: ConversationCaller,
   ): Promise<
     | { allowed: true; agentId: string; row: ArtifactRow }
     | Extract<PageConversationAccess, { allowed: false }>
@@ -573,7 +579,7 @@ export function createArtifactLibraryService(
       interactive: row.interactive,
       agentId: row.agentId,
       latestVersion: version === undefined || version === row.version,
-      callerIsOwner: row.owner === owner,
+      callerIsOwner: actor.kind === "user" && actor.id === row.owner,
       pageAgent: await pageAgent(row),
     });
     return decided.allowed ? { ...decided, row } : decided;
@@ -585,12 +591,13 @@ export function createArtifactLibraryService(
     artifactId: string,
     row: ArtifactRow | null,
     outcome: { ok: true } | { ok: false; reason: string },
+    actor: Principal,
     conversation?: string,
   ): void {
     securityLog(outcome.ok ? "info" : "warn", `artifact.conversation_${call}`, {
       category: "authz",
-      actor: owner,
-      actorKind: "user",
+      actor: actor.id,
+      actorKind: actor.kind,
       surface: securitySurface(surface),
       decision: outcome.ok ? "allow" : "deny",
       target: artifactId,
@@ -632,9 +639,9 @@ export function createArtifactLibraryService(
     row: ArtifactRow | null,
     conversation: PageConversationName,
     version: number | undefined,
-    agentIds: readonly string[] | "*",
+    caller: ConversationCaller,
   ): Promise<ArtifactOpenConversationResult> {
-    const access = await conversationAccess(row, version, agentIds);
+    const access = await conversationAccess(row, version, caller);
     if (!access.allowed) return { ok: false, reason: access.reason };
     const { agentId, row: page } = access;
     if (await deps.conversations.spendHeld(agentId))
@@ -667,9 +674,9 @@ export function createArtifactLibraryService(
   async function listedConversations(
     row: ArtifactRow | null,
     version: number | undefined,
-    agentIds: readonly string[] | "*",
+    caller: ConversationCaller,
   ): Promise<ArtifactListConversationsResult> {
-    const access = await conversationAccess(row, version, agentIds);
+    const access = await conversationAccess(row, version, caller);
     if (!access.allowed) return { ok: false, reason: access.reason };
     const { agentId, row: page } = access;
     if (await deps.conversations.spendHeld(agentId))
@@ -1494,26 +1501,33 @@ export function createArtifactLibraryService(
 
     async openConversation(
       { artifactId, conversation, version },
-      { agentIds },
+      caller,
     ): Promise<ArtifactOpenConversationResult> {
       const row = await findArtifact(artifactId);
       const opened = await openedConversation(
         row,
         conversation,
         version,
-        agentIds,
+        caller,
       );
-      logConversationCall("open", artifactId, row, opened, conversation);
+      logConversationCall(
+        "open",
+        artifactId,
+        row,
+        opened,
+        caller.actor,
+        conversation,
+      );
       return opened;
     },
 
     async listConversations(
       { artifactId, version },
-      { agentIds },
+      caller,
     ): Promise<ArtifactListConversationsResult> {
       const row = await findArtifact(artifactId);
-      const listed = await listedConversations(row, version, agentIds);
-      logConversationCall("list", artifactId, row, listed);
+      const listed = await listedConversations(row, version, caller);
+      logConversationCall("list", artifactId, row, listed, caller.actor);
       return listed;
     },
 

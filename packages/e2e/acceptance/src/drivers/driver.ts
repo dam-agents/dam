@@ -344,6 +344,8 @@ export interface ArtifactsDriver {
     name: string,
     version: "latest" | "first",
   ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a person lists a page's conversations, and the answer is kept for the next step, refused or not. */
+  listConversations(person: Person, title: string): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: the kept answer opens the conversation with the page's agent, and no message of it is there yet, so it names how its first message starts it. */
   expectConversationOpened(
     person: Person,
