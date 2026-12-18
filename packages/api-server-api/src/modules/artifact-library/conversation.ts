@@ -89,10 +89,18 @@ export const artifactOpenConversationResultSchema = z.union([
   refusedSchema,
 ]);
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: one conversation in a page's list. `title` is
+ * the start of the owner's first message in it, up to 80 characters, so a
+ * page can show a list of chats a person reads. It is never a title the
+ * harness gave, which can sum up tool output that a page must not read. It is
+ * null when the agent's runtime is too old to give it.
+ */
 export const pageConversationEntrySchema = z.object({
   name: pageConversationNameSchema,
   sessionId: z.string(),
   updatedAt: z.string(),
+  title: z.string().nullable(),
 });
 
 export const artifactListConversationsResultSchema = z.discriminatedUnion(

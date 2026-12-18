@@ -93,6 +93,36 @@ describe("composeSessionList", () => {
     });
   });
 
+  /** TEST_SCENARIO: A page lists its chats by the start of the first message
+   * the person typed. The harness's own title can sum up tool output, which a
+   * page must never read, so the prompt's title is a field of its own that
+   * never takes the harness's title, and a Session the store does not know
+   * has none. */
+  it("gives the first prompt's title apart from the harness's title", () => {
+    const out = composeSessionList(
+      [
+        { sessionId: "listed", title: "harness title", updatedAt: null },
+        { sessionId: "untitled", title: "harness title", updatedAt: null },
+        { sessionId: "harness-only", title: "harness title", updatedAt: null },
+      ],
+      {
+        listed: entry({
+          mode: "chat",
+          title: "first prompt",
+          customTitle: "Board · chat · a1",
+        }),
+        untitled: entry({ mode: "chat" }),
+        fresh: entry({ mode: "chat", title: "first prompt" }),
+      },
+      { isTombstoned: notTombstoned, isRunning: notRunning },
+    );
+    const byId = Object.fromEntries(out.map((s) => [s.sessionId, s]));
+    expect(byId.listed?.promptTitle).toBe("first prompt");
+    expect(byId.untitled?.promptTitle).toBeNull();
+    expect(byId.fresh?.promptTitle).toBe("first prompt");
+    expect(byId["harness-only"]?.promptTitle).toBeNull();
+  });
+
   it("lists a store-only session with a null title", () => {
     const out = composeSessionList(
       [],

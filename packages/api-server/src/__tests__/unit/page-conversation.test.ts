@@ -9,8 +9,9 @@
  * published, on its latest version, and reads no feature flag for it. Among
  * the Agent's Sessions, a conversation is the oldest Session of the Page
  * Conversation type with exactly its key that the owner started with a
- * prompt, and a page's list holds one such Session per name, newest first. A
- * conversation with no Session yet starts on a pair whose model is named.
+ * prompt, and a page's list holds one such Session per name, newest first,
+ * with the title of its first message. A conversation with no Session yet
+ * starts on a pair whose model is named.
  */
 import { describe, expect, it } from "vitest";
 
@@ -183,6 +184,7 @@ describe("finding a page's conversation among the agent's sessions", () => {
     createdAt: "2026-12-01T10:00:00.000Z",
     updatedAt: "2026-12-01T10:00:05.000Z",
     startedBy: "ada-sub",
+    title: "Why is the build red?",
     ...change,
   });
   const find = (sessions: ListedSession[]) =>
@@ -255,6 +257,7 @@ describe("listing a page's conversations", () => {
     createdAt: "2026-12-01T10:00:00.000Z",
     updatedAt,
     startedBy: updatedAt === null ? null : "ada-sub",
+    title: updatedAt === null ? null : `About ${conversation}`,
     ...change,
   });
 
@@ -292,17 +295,44 @@ describe("listing a page's conversations", () => {
         name: "main",
         sessionId: "s-main",
         updatedAt: "2026-12-03T10:00:00.000Z",
+        title: "About main",
       },
       {
         name: "help",
         sessionId: "s-help",
         updatedAt: "2026-12-02T10:00:00.000Z",
+        title: "About help",
       },
       {
         name: "old",
         sessionId: "s-old",
         updatedAt: "2026-12-01T10:00:00.000Z",
+        title: "About old",
       },
+    ]);
+  });
+
+  // TEST_SCENARIO: a page shows its chats by their titles, so each entry has the title of the first message of the Session an open of its name finds, not of a later Session with the same name. An agent whose runtime is too old to give the title lists the chat with no title.
+  it("names each conversation by its first message", () => {
+    const listed = pageConversationsOf(
+      [
+        entry("s-first", "a1b2", "2026-12-01T10:00:00.000Z", {
+          title: "Why is the build red?",
+        }),
+        entry("s-second", "a1b2", "2026-12-02T10:00:00.000Z", {
+          createdAt: "2026-12-01T11:00:00.000Z",
+          title: "A message of the same moment",
+        }),
+        entry("s-old-runtime", "c3d4", "2026-12-01T09:00:00.000Z", {
+          title: null,
+        }),
+      ],
+      "a1",
+      "ada-sub",
+    );
+    expect(listed.map(({ name, title }) => ({ name, title }))).toEqual([
+      { name: "a1b2", title: "Why is the build red?" },
+      { name: "c3d4", title: null },
     ]);
   });
 });

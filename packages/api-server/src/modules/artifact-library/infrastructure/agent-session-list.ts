@@ -13,6 +13,7 @@ function listedSession(session: Session): ListedSession {
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
     startedBy: session.startedBy?.sub ?? null,
+    title: session.promptTitle ?? null,
   };
 }
 
@@ -25,7 +26,9 @@ function listedSession(session: Session): ListedSession {
  * person started through the relay names that person. The runtime takes any
  * Sender on its own loopback socket, so code inside the Agent's machine can
  * write any starter, and a Session's starter says nothing about who wrote in
- * it later.
+ * it later. The title is the runtime's `promptTitle`, the start of the first
+ * typed message, never its `title` or `autoTitle`, which take the harness's
+ * own title first, and a harness title can sum up tool output.
  */
 export function createAgentSessionList(namespace: string): AgentSessionList {
   return async (agentId) => {
