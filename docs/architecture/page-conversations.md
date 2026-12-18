@@ -48,6 +48,7 @@ Each message typed into it tells the Agent that the owner reads everything it wr
    In the app the person who sees a page is its owner, so the app reads the feature itself.
 2. Otherwise the app asks the `api-server`, which decides who may open the conversation.
    It opens only for the owner of an interactive page that an Agent published, on its latest version, while the Agent is live.
+   It checks the person acting, not only the account the call runs in, so an Agent Editor and an Agent's own key are refused.
 3. The `api-server` checks the Agent's spend limit and the page's model, then wakes the Agent and lists its Sessions.
    It answers with the Session that is this conversation, or, when there is none yet, with how to start it.
 4. The app follows that Session, once there is one, and answers the page with the conversation as it is.
@@ -84,6 +85,12 @@ So the queue, steering, Send Records and the Sender stamp work as in every chat 
 A message sent while a reply runs waits in the queue or goes into the running reply, and the page is told which.
 The first message creates the Session with the type, key, title and model that the `api-server` chose.
 Two quick first messages create one Session.
+
+Only the owner writes in a Page Conversation, because the page shows every message in it as the owner's.
+An Agent Editor, a parent Agent or a Schedule can still reach the Session.
+So the runtime takes a prompt, a steer or a queue edit into it only when the Sender that the chat relay stamped is the owner that the Session's key names.
+It answers every other such frame with an error, a frame with no Sender too, and never queues, steers or runs it.
+A client that gets this error reports the send as failed and never sends it again, as for any refused prompt.
 
 Stop takes no message back: once the runtime has taken each message the page sent, started or queued, it cancels the reply that runs, and the state turns stopped.
 
@@ -128,6 +135,7 @@ The security log records each open and list that the `api-server` answers, with 
 - A conversation opens only for the artifact's owner, in the app, on the latest version of a page shown sealed.
 - A page never answers an approval, and the notice of a waiting approval is outside its frame.
 - The server never creates a Page Conversation; the owner's first message does.
+- Only the owner writes in a Page Conversation: a prompt, a steer or a queue edit from anyone else never reaches the harness, and the page never shows it.
 - Closing a conversation or the page, or showing a new document, never stops a reply.
 - A resume never changes a Session's type or key, so an existing chat never turns into a page's conversation.
 
@@ -140,10 +148,9 @@ The security log records each open and list that the `api-server` answers, with 
 - Listing or reading a page's conversations wakes a sleeping Agent, because the platform keeps no copy of them.
   A page that shows the list first wakes it once when it loads, and reads a chat's history only when the owner picks that chat.
 - Viewers of a shared page and editors of a Shared Agent get no chat.
-- Whoever may write in the Agent's Sessions may write in a Page Conversation, and the page shows it.
-  That is a Shared Agent's editor, a parent Agent, a Schedule or a message between Sessions.
+- Whoever may write in the Agent's Sessions can still stop a reply in a Page Conversation, or take a waiting message out of its queue or send it at once, as in any Session.
 - Requiring the owner as Session Starter keeps out only a Session that another person started through the chat relay.
-  Code inside the Agent's machine can claim any Sender.
+  Code inside the Agent's machine can claim any Sender, also the owner, and so write in a Page Conversation.
 - Two tabs that send a first message at the same moment can create two Sessions; the older one wins at the next open.
   An open between a first message and the start of its turn does not find the Session yet.
 - The page is never told that a message went away, as when a retry replaces a failed one, until it opens the conversation again.
