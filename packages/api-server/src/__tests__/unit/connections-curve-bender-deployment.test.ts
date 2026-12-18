@@ -221,6 +221,19 @@ describe("deployment CurveBender connection", () => {
       ).toBe(true);
   });
 
+  // TEST_SCENARIO: a listing checks a settled connection by reading its Secret once, not once for the key and again for a CA CurveBender never has.
+  it("reads the connection's Secret once per listing", async () => {
+    const { svc, secretReads } = makeService();
+    await svc.listAndReconcileConnections();
+
+    secretReads.get = 0;
+    secretReads.getField = 0;
+    await svc.listAndReconcileConnections();
+
+    expect(secretReads.get).toBe(1);
+    expect(secretReads.getField).toBe(0);
+  });
+
   // TEST_SCENARIO: an install without a deployment key has no such template, so a listing creates nothing, and one left over from when it did is removed.
   it("creates nothing and removes a leftover without a deployment key", async () => {
     const store = newConnectionsStore();
