@@ -1,4 +1,7 @@
-import type { PageConversationName } from "api-server-api";
+import {
+  parsePageConversationKey,
+  type PageConversationName,
+} from "api-server-api";
 import { match } from "ts-pattern";
 
 import type { PageAgentState } from "./page-data.js";
@@ -57,4 +60,22 @@ export function pageConversationAccess(input: {
       reason: "agent-gone",
     }))
     .exhaustive();
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: whether a person may start a Session of type
+ * `page_conversation` with this key. The key is what the client sent at
+ * `session/new`, and any client with a chat socket can send it, an Agent
+ * Editor too. So only the Agent's owner may start one, and only with a key
+ * that names them. Else an editor could plant a Session under the owner's key
+ * with its own tool approval setting, and the owner would chat in it from the
+ * page.
+ */
+export function mayStartPageConversation(
+  key: unknown,
+  starterSub: string,
+  agentOwner: string,
+): boolean {
+  if (starterSub !== agentOwner || typeof key !== "string") return false;
+  return parsePageConversationKey(key)?.ownerSub === starterSub;
 }

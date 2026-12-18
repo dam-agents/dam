@@ -23,6 +23,7 @@ import type {
   RunBoundary,
 } from "../../../modules/harness-config/index.js";
 import { prepareRunFrame, sessionNewHarness } from "./saved-default.js";
+import { refusedPageConversationStart } from "./page-conversation-start.js";
 import { stampSender } from "./sender-stamp.js";
 import {
   createWakeGatedRelay,
@@ -38,6 +39,14 @@ interface RelayParams {
 }
 
 const INVALID_PARAMS = -32602;
+
+const PAGE_CONVERSATION_REFUSAL =
+  "only the agent's owner may start a page's conversation, under their own key";
+
+interface StartRefusal {
+  id: string | number | null;
+  message: string;
+}
 
 function tryParse(data: Buffer): JsonRpcFrame | null {
   try {
@@ -66,8 +75,9 @@ function sessionLoad(frame: unknown): string | null {
  * UNIT_BOUNDARY_DESCRIPTION: the chat relay, between the socket a client opens
  * and the runtime's own. It runs on `wake-gated-relay` for socket lifecycle,
  * wake-gating, pending buffering, and send-queue backpressure, and layers ACP
- * frame handling on top: sender stamping, saved-default filling, keeping
- * read state the owner's, and permission mirroring.
+ * frame handling on top: sender stamping, saved-default filling, refusing a
+ * Session that the person signed in may not start, keeping read state the
+ * owner's, and permission mirroring.
  */
 export function createAcpRelay(
   namespace: string,
@@ -204,6 +214,34 @@ export function createAcpRelay(
           .catch(() => {});
       }
 
+      function startRefusal(
+        frame: unknown,
+      ): Promise<StartRefusal | null> | null {
+        const page = refusedPageConversationStart(
+          frame,
+          actor.sub,
+          identity?.owner ?? null,
+        );
+        if (page)
+          return Promise.resolve({
+            id: page.id,
+            message: PAGE_CONVERSATION_REFUSAL,
+          });
+        const started = harnessRefusal ? sessionNewHarness(frame) : null;
+        if (!started) return null;
+        return harnessRefusal!(agentId, started.harness).then(
+          (message) =>
+            message === undefined ? null : { id: started.id, message },
+          (err: unknown) => {
+            getLogger().warn(
+              { err, agentId },
+              "acp relay: harness check failed",
+            );
+            return null;
+          },
+        );
+      }
+
       return {
         refuse: async () => {
           const resolved = await repo.resolveIdentity(agentId);
@@ -228,20 +266,7 @@ export function createAcpRelay(
             live && isResponse(parsed)
               ? () => mirrorPermissionResponse(parsed)
               : undefined;
-          const started = harnessRefusal
-            ? sessionNewHarness(stamped ?? parsed)
-            : null;
-          const refused = started
-            ? harnessRefusal!(agentId, started.harness).catch(
-                (err: unknown) => {
-                  getLogger().warn(
-                    { err, agentId },
-                    "acp relay: harness check failed",
-                  );
-                  return undefined;
-                },
-              )
-            : null;
+          const refused = startRefusal(stamped ?? parsed);
           const filled = prepareRunFrame(
             stamped ?? parsed,
             agentId,
@@ -262,12 +287,12 @@ export function createAcpRelay(
           const sent = before
             .then(async () => {
               const refusal = await refused;
-              if (started && refusal !== undefined) {
+              if (refusal) {
                 sendToClient(
                   JSON.stringify({
                     jsonrpc: "2.0",
-                    id: started.id,
-                    error: { code: INVALID_PARAMS, message: refusal },
+                    id: refusal.id,
+                    error: { code: INVALID_PARAMS, message: refusal.message },
                   }),
                 );
                 return;
