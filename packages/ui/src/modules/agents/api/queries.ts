@@ -13,6 +13,11 @@ import {
   untilAgentReady,
 } from "../lib/agent-start.js";
 import { departedAgents } from "../lib/deleted-agent.js";
+import {
+  keepSlackChannelNames,
+  slackNameRetryMs,
+  slackNamesMissingSince,
+} from "../lib/slack-channel-names.js";
 
 export const agentsKeys = {
   root: ["agents"] as const,
@@ -22,31 +27,44 @@ export const agentsKeys = {
 interface AgentsData {
   list: readonly AgentView[];
   shared: readonly AgentView[];
+  slackNamesMissingSince?: number | undefined;
 }
 
 export function useAgents() {
   return useQuery({
     queryKey: agentsKeys.listWithChannels(),
     queryFn: async () => {
-      const [listed, availableChannels] = await Promise.all([
+      const [fetched, availableChannels] = await Promise.all([
         api.agents.list.query({ scope: "all" }),
         api.channels.available.query(),
       ]);
-      const list = listed.filter((a) => a.access.role === "owner");
-      const shared = listed.filter((a) => a.access.role === "editor");
       const previous = queryClient.getQueryData<AgentsData>(
         agentsKeys.listWithChannels(),
       );
       const before = previous && [...previous.list, ...previous.shared];
+      const listed = keepSlackChannelNames(before, fetched);
+      const list = listed.filter((a) => a.access.role === "owner");
+      const shared = listed.filter((a) => a.access.role === "editor");
       for (const { id, notice } of departedAgents(before, listed)) {
         useStore.getState().markAgentDeparted(id, notice);
         void queryClient.invalidateQueries({
           queryKey: trpc.agents.get.queryKey({ id }),
         });
       }
-      return { list, shared, availableChannels };
+      return {
+        list,
+        shared,
+        availableChannels,
+        slackNamesMissingSince: slackNamesMissingSince(
+          previous?.slackNamesMissingSince,
+          listed,
+          Date.now(),
+        ),
+      };
     },
     staleTime: 5000,
+    refetchInterval: (query) =>
+      slackNameRetryMs(query.state.data?.slackNamesMissingSince, Date.now()),
     meta: { errorToast: "Can't reach the server — agent list may be stale" },
   });
 }
