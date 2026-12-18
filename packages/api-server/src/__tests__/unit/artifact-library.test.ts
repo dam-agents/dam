@@ -467,6 +467,7 @@ describe("library service — getPreviewHtml", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      isRestrictedAgent: async () => false,
       surface: "ui",
       repo: fakeRepo([row]),
       owner: row.owner,
@@ -534,6 +535,7 @@ describe("library service — a sealed owner's preview", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed,
+      isRestrictedAgent: async () => false,
       surface: "ui",
       repo: fakeRepo([row]),
       owner: row.owner,
@@ -648,6 +650,7 @@ describe("library service — the kind cannot move", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      isRestrictedAgent: async () => false,
       surface: "ui",
       repo: {
         ...fakeRepo(rows),
@@ -717,6 +720,7 @@ describe("library service — createUploadUrl", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      isRestrictedAgent: async () => false,
       surface: "other",
       repo: fakeRepo([]),
       owner: "o1",
@@ -739,6 +743,35 @@ describe("library service — createUploadUrl", () => {
   });
 });
 
+describe("library service — a Restricted Agent's artifact", () => {
+  // TEST_SCENARIO: an API key, the Agent's own included, never makes a Restricted Agent's artifact public: the publish is refused before anything is stored. The same publish for an Agent that is not restricted is not refused for it.
+  it("is not made public by a key", async () => {
+    const { createArtifactLibraryService } =
+      await import("../../modules/artifact-library/services/artifact-library-service.js");
+    const service = createArtifactLibraryService({
+      pageData: pageDataStub(),
+      scanPage: scanPageScripts,
+      ...idleAgentApiDeps(),
+      sealed: notSealed,
+      isRestrictedAgent: async (agentId) => agentId === "vault",
+      surface: "other",
+      repo: fakeRepo([]),
+      owner: "o1",
+      shareBaseUrl: "http://share.localhost",
+      artifacts: stubArtifacts(),
+    });
+    const publish = (agentId: string) =>
+      service.create(
+        { title: "Report", content: "# hi", visibility: "public" },
+        { author: "agent", agentId },
+      );
+    await expect(publish("vault")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(publish("builder")).rejects.not.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+});
+
 describe("library service — createAgentDownloadUrl", () => {
   async function serviceOver(
     rows: ArtifactRow[],
@@ -755,6 +788,7 @@ describe("library service — createAgentDownloadUrl", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      isRestrictedAgent: async () => false,
       surface: "ui",
       repo: {
         ...fakeRepo(rows),
@@ -836,6 +870,7 @@ describe("library service — owner scoping", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      isRestrictedAgent: async () => false,
       surface: "ui",
       repo: fakeRepo(rows),
       owner: "intruder",
@@ -914,6 +949,7 @@ describe("library service — an agent sees only what it published (#6181)", () 
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      isRestrictedAgent: async () => false,
       surface: scope ? "mcp" : "ui",
       repo: fakeRepo(rows, folders),
       owner: "o1",
@@ -1048,6 +1084,7 @@ describe("library service — a request reaches only the artifacts of the Agents
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      isRestrictedAgent: async () => false,
       surface: "ui",
       repo: fakeRepo([
         artifactRow({ id: "mine", agentId: "agent-a" }),
@@ -1181,6 +1218,7 @@ describe("restricted sharing permissions", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      isRestrictedAgent: async () => false,
       surface,
       repo,
       owner: "o1",
@@ -1392,6 +1430,7 @@ describe("library service — interactive is settled at create", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      isRestrictedAgent: async () => false,
       surface: "ui",
       repo: {
         ...fakeRepo(rows),
@@ -1485,6 +1524,7 @@ describe("library service — only the owner makes an interactive artifact publi
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      isRestrictedAgent: async () => false,
       surface,
       repo,
       owner: "o1",
@@ -1510,6 +1550,7 @@ describe("library service — only the owner makes an interactive artifact publi
         scanPage: scanPageScripts,
         ...idleAgentApiDeps(),
         sealed: notSealed,
+        isRestrictedAgent: async () => false,
         surface: "ui",
         repo: fakeRepo(rows),
         owner: "o1",
@@ -1630,6 +1671,7 @@ describe("library service — a version records only a Session its own Agent hol
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      isRestrictedAgent: async () => false,
       surface: "cli",
       repo: {
         ...fakeRepo(rows),

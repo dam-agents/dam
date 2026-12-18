@@ -51,6 +51,7 @@ export type ExtAuthzDecision =
         | "outside"
         | "web-search"
         | "restricted-model"
+        | "restricted-platform"
         | "tool-access"
         | "hold-released"
         | "allow-once-taken";
@@ -148,6 +149,27 @@ interface CreateExtAuthzGateDeps {
   holdSeconds: number;
   allowOnceOutlivesClient?: (ownerSub: string) => Promise<boolean>;
   platformAllowedAuthorities: readonly string[];
+  platformItself?: PlatformItself;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The platform's own addresses, as a Restricted
+ * Agent's machine may reach them. Such an Agent acts on the platform with its
+ * own key only, so its gateway sends the platform a request only when that
+ * request names the Agent's platform Connection, whose credential the gateway
+ * then puts in. Every other request to the api-server is refused, whatever
+ * credential it carries: a person's sign-in typed or approved from the
+ * Agent's machine would otherwise let the Agent act as that person. The web
+ * app and the sign-in service are refused outright for the same reason, also
+ * when the install lists them as hosts inside the organization.
+ */
+export interface PlatformItself {
+  /* UNIT_BOUNDARY_DESCRIPTION: the host the platform Connection points at: the api-server's own Service. */
+  apiHost: string | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: the hosts of the web app and of the sign-in service, as a browser and the CLI's sign-in reach them. */
+  signInHosts: ReadonlySet<string>;
+  isRestricted: (agentId: string) => Promise<boolean>;
+  isPlatformConnection: (connectionId: string) => Promise<boolean>;
 }
 
 export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
@@ -187,6 +209,31 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
       }
 
       const via = identity.agentId !== agentId ? agentId : undefined;
+      if (
+        deps.platformItself &&
+        (await refusedOnPlatform(deps.platformItself, {
+          agentId: identity.agentId,
+          host,
+          connectionId: connectionId ?? null,
+        }))
+      ) {
+        securityLog("warn", "egress.decision", {
+          category: "egress",
+          actor: identity.ownerSub,
+          actorKind: "agent",
+          surface: "ext-authz",
+          agentId: identity.agentId,
+          target: host,
+          decision: "deny",
+          reason: "restricted-platform",
+          detail: { method, ...auditPath(path), via },
+        });
+        return {
+          verdict: "refuse",
+          basis: "restricted-platform",
+          response: restrictedPlatformRefusal(host),
+        };
+      }
       /* UNIT_BOUNDARY_DESCRIPTION: the request as the tool-access check reads it, kept so that a released request is checked again whole and not only for the grants it names. */
       const toolAccessInput = {
         agentId,
@@ -804,6 +851,32 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
         };
       return verdict;
     },
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a request to one of the platform's own addresses is refused because its Agent is a Restricted Agent: one to the web app or the sign-in service always, and one to the api-server unless it names the Agent's platform Connection. */
+async function refusedOnPlatform(
+  platform: PlatformItself,
+  request: { agentId: string; host: string; connectionId: string | null },
+): Promise<boolean> {
+  const signIn = platform.signInHosts.has(request.host);
+  if (!signIn && request.host !== platform.apiHost) return false;
+  if (!(await platform.isRestricted(request.agentId))) return false;
+  if (signIn) return true;
+  return (
+    request.connectionId === null ||
+    !(await platform.isPlatformConnection(request.connectionId))
+  );
+}
+
+function restrictedPlatformRefusal(host: string): DeniedResponse {
+  return {
+    status: 403,
+    headers: {
+      "content-type": "text/plain",
+      [PLATFORM_REFUSAL_HEADER]: "egress",
+    },
+    body: `Blocked by the egress gateway, not the upstream: this agent is restricted, so it acts on the platform with its own key only, through its platform connection. A request to ${host} that does not name that connection is not sent, and neither is a sign-in: do not ask anyone to sign in or to approve a sign-in from this machine.`,
   };
 }
 

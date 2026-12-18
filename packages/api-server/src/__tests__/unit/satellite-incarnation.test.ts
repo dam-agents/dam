@@ -369,11 +369,36 @@ describe("writes derived from a snapshot", () => {
       owner: "alice",
       agentBinding: "*",
       isAgentOwnedBy: async () => true,
+      isRestrictedAgent: async () => false,
       deliverOutcome: async () => {},
       stopDispatch: async () => {},
     });
     await service.cancelJob("gpu-box", 1);
     expect(requested[0]?.at(-1)).toBe(OLD);
+  });
+
+  // TEST_SCENARIO: a Restricted Agent is given no Satellite, by anyone: what it sent there would leave the platform's network control. Nothing is written.
+  it("gives a Restricted Agent no Satellite", async () => {
+    const granted: unknown[][] = [];
+    const service = createSatellitesService({
+      repo: {
+        get: async () => satellite(),
+        grant: async (...args: unknown[]) => {
+          granted.push(args);
+        },
+      } as never,
+      fileChannel: stubFileChannel(),
+      owner: "alice",
+      agentBinding: "*",
+      isAgentOwnedBy: async () => true,
+      isRestrictedAgent: async (agentId) => agentId === "vault",
+      deliverOutcome: async () => {},
+      stopDispatch: async () => {},
+    });
+    await expect(service.grant("gpu-box", "vault")).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(granted).toEqual([]);
   });
 });
 

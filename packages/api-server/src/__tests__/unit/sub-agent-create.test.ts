@@ -608,6 +608,21 @@ describe("a child of a Restricted Agent", () => {
     expect(made.restricted).toBe(true);
   });
 
+  // TEST_SCENARIO: a create under an unrestricted builder that says restricted: true is refused: that builder holds the parent's role on its child, and would read what a Restricted Agent holds.
+  it("is never marked under a parent that is not", async () => {
+    const w = world({
+      agents: { builder: { owner: ADA, spec: { harness: "claude-code" } } },
+    });
+
+    await expect(
+      w.agents.create({
+        name: "child",
+        restricted: true,
+        parentAgentId: "builder",
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
   // TEST_SCENARIO: an unrestricted builder makes a sub-agent and an App; neither carries the mark.
   it("is not marked when its parent is not", async () => {
     const w = world();

@@ -48,6 +48,7 @@ Attribution is stamped by the server.
 The agent submits with `dam case-study submit` and reads its baseline with `dam case-study baseline`.
 Each names the Agent, the one it runs in by default.
 Submitting takes `artifacts:manage` on that Agent, so a parent, which holds no such permission on its sub-agent, submits nothing for it.
+A [Restricted Agent](restricted-agents.md#what-only-a-person-publishes) submits nothing.
 The harness image comes from the Agent's definition at submission.
 The caller declares only the content, its window and an artifact.
 Editions carry no owner of their own; the owner comes from the Agent Mirror ([usage-tracking](usage-tracking.md)).

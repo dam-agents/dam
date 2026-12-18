@@ -122,17 +122,30 @@ function memoryMembers(seed: Record<string, string[]> = {}) {
 // UNIT_BOUNDARY_DESCRIPTION: other owners' Agents, by id, as the agent directory reads them across owners.
 const OTHER_AGENTS: Record<
   string,
-  { name: string; ownerName: string | null; environment: boolean }
+  {
+    name: string;
+    ownerName: string | null;
+    environment: boolean;
+    restricted: boolean;
+  }
 > = {
   "agent-qa00000000000001": {
     name: "qa",
     ownerName: "Bob",
     environment: false,
+    restricted: false,
   },
   "agent-env0000000000099": {
     name: "dev · pr-1",
     ownerName: "Bob",
     environment: true,
+    restricted: false,
+  },
+  "agent-vault00000000001": {
+    name: "vault",
+    ownerName: "Bob",
+    environment: false,
+    restricted: true,
   },
 };
 
@@ -230,7 +243,12 @@ function setup(
       describe: async (id) =>
         OTHER_AGENTS[id] ??
         (id === vmOwning.id
-          ? { name: "dev", ownerName: "Alice", environment: false }
+          ? {
+              name: "dev",
+              ownerName: "Alice",
+              environment: false,
+              restricted: false,
+            }
           : null),
       environmentState: async () => "running",
     },
@@ -1036,6 +1054,18 @@ describe("agents on an App's lists", () => {
       name: "qa",
       ownerName: "Bob",
     });
+  });
+
+  // TEST_SCENARIO: no list names a Restricted Agent, which opens no App it did not start; the whole save is refused and nothing is stored.
+  it("refuses a Restricted Agent on a list", async () => {
+    const { service, members } = setup();
+    await expect(
+      service.setAgentMembers(vmOwning.id!, {
+        emails: [],
+        agentIds: ["agent-vault00000000001"],
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(members.agentAgentLists.get(vmOwning.id!)).toBeUndefined();
   });
 
   // TEST_SCENARIO: an older client saves only people. The agents already on the list stay, since an omitted agent list is not an empty one.

@@ -94,6 +94,8 @@ export function createSpendService(deps: {
   ): Promise<ReadonlyMap<string, string>>;
   ownerSub: string;
   agentBinding: readonly string[] | "*";
+  /* UNIT_BOUNDARY_DESCRIPTION: whether the request holds the owner's role on the whole account, which `agentBinding` alone does not say: a user's key on an account with a Restricted Agent is bound to the other Agents by name and still acts for the whole account. Absent, a binding to every Agent says so. */
+  wholeAccount?: boolean;
   /* UNIT_BOUNDARY_DESCRIPTION: who acts in this request, and whether a person signed in. A limit an Agent sets, or a person's API key sets on a sub-agent, is held to the limits of that sub-agent's parent. */
   acting: ActingPrincipal;
   signedIn: boolean;
@@ -435,7 +437,7 @@ export function createSpendService(deps: {
               day,
             })
           : [],
-        deps.agentBinding === "*"
+        (deps.wholeAccount ?? deps.agentBinding === "*")
           ? deps.ledger.byConnection({
               ownerSub: deps.ownerSub,
               agentId: null,

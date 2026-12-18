@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import {
+  type AccountId,
   accountOfUser,
   authorize,
   denialError,
@@ -60,6 +61,10 @@ export function createEnforcement(deps: {
   resourcesOf: (ref: AgentRef) => Promise<readonly Resource[] | null>;
   agentResource: (agentId: string) => Promise<AgentResource | null>;
   subAgentsOf: (agentId: string) => Promise<readonly string[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: every Agent of an account, Apps and sub-agents included, with whether it carries the restricted mark; read only for a call made with a user's key. */
+  agentsOfAccount: (
+    account: AccountId,
+  ) => Promise<readonly { id: string; restricted: boolean }[]>;
 }): Enforcement {
   /* UNIT_BOUNDARY_DESCRIPTION: what a call across Agents names: for a user, their account; for an Agent, itself, and each of its sub-agents the same decision allows the permission on. The Agent itself is decided like any resource, so a permission it lacks on itself denies the call. A sub-agent it lacks the permission on is left out, since such a call asks for whatever the caller reaches: an Agent that makes a sub-agent keeps every call it could make before. */
   const acrossAgents = async (
@@ -143,10 +148,32 @@ export function createEnforcement(deps: {
       if (!inOneAccount(caller.principal, decided))
         return notFound("twoAccounts");
     }
-    const access = allowedOrThrown(caller, permission, call, first, decided);
+    const access = await withoutRestricted(
+      caller,
+      allowedOrThrown(caller, permission, call, first, decided),
+    );
+    if (target.on === "holder" && access.withheld?.includes(target.agentId))
+      return refusedRestricted(caller, permission, call, target.agentId);
     return target.on === "holder"
       ? reachingHeld(access, target.agentId)
       : access;
+  };
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a user's key never reaches a Restricted Agent, also where its role on the account reaches every Agent: such a request reaches the account's other Agents by name, and names the ones it leaves out. An account without a Restricted Agent keeps reaching every Agent. A user signed in and an Agent's key are left as decided: the one decision has already kept an Agent's key to itself and its sub-agents. */
+  const withoutRestricted = async (
+    caller: Authenticated,
+    access: RequestAccess,
+  ): Promise<RequestAccess> => {
+    if (caller.credential.kind !== "userKey" || access.agents !== "*")
+      return access;
+    const agents = await deps.agentsOfAccount(access.account);
+    const withheld = agents.filter((a) => a.restricted).map((a) => a.id);
+    if (withheld.length === 0) return access;
+    return {
+      ...access,
+      agents: agents.filter((a) => !a.restricted).map((a) => a.id),
+      withheld,
+    };
   };
 
   return { decide, permissionsOn };
@@ -155,6 +182,44 @@ export function createEnforcement(deps: {
 interface Decided {
   resource: Resource;
   decision: Decision;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the refusal of a user's key that would rename or delete a Restricted Agent through the owner's role on its account: no key acts on a Restricted Agent. */
+function refusedRestricted(
+  caller: Authenticated,
+  permission: Permission,
+  call: Call,
+  agentId: string,
+): never {
+  const denial: Denial = {
+    principal: caller.principal,
+    permission,
+    resource: { kind: "agent", id: agentId },
+    reason: "restrictedSignedInOnly",
+  };
+  record(caller, call, { denial });
+  throw denialError(denial);
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The refusal of a call that is decided on the
+ * account and names Agents of it in its input, when the request's user key
+ * is withheld from one of them because it is a Restricted Agent. Such a call
+ * reaches the Agent through the owner's role on the account, never through a
+ * decision on the Agent, so the services of the request ask here before they
+ * act, and the refusal is recorded like every other denial.
+ */
+export function refuseWithheld(
+  caller: Authenticated,
+  access: RequestAccess,
+  permission: Permission,
+  agentIds: string | readonly string[],
+  call: Call,
+): void {
+  const named = typeof agentIds === "string" ? [agentIds] : agentIds;
+  const withheld = named.find((id) => access.withheld?.includes(id));
+  if (withheld !== undefined)
+    refusedRestricted(caller, permission, call, withheld);
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: a call decided on what holds an Agent acts on the Agent it named, so the request reaches that Agent too, beside its holder. */

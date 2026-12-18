@@ -28,6 +28,7 @@ export function composeAttentionService(deps: {
   ownsApproval: (approvalId: string) => Promise<boolean>;
   ownsAgent: (agentId: string) => Promise<boolean>;
   ownedAgentIds: () => Promise<string[]>;
+  withheld?: readonly string[];
   pinnedKeys: () => Promise<ReadonlySet<string>>;
   defaultModelNotices: () => Promise<DefaultModelNotice[]>;
   outageAlerts: () => Promise<OutageAlertNotice[]>;
@@ -40,6 +41,7 @@ export function composeAttentionService(deps: {
     ownsApproval: deps.ownsApproval,
     ownsAgent: deps.ownsAgent,
     ownedAgentIds: deps.ownedAgentIds,
+    ...(deps.withheld ? { withheld: deps.withheld } : {}),
     pinnedKeys: deps.pinnedKeys,
     defaultModelNotices: deps.defaultModelNotices,
     outageAlerts: deps.outageAlerts,

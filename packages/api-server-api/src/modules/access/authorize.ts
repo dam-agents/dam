@@ -21,13 +21,23 @@ import { ROLES, type Role } from "./roles.js";
  * - `roleLacks`: no role it holds there includes the permission;
  * - `scopeLacks`: a role includes it, but the key's scopes do not name it;
  * - `restricted`: the resource is a Restricted Agent and the permission is
- *   one that opens, which no role holds there, its owner included.
+ *   one that opens, which no role holds there, its owner included;
+ * - `restrictedSignedInOnly`: the resource is a Restricted Agent, or an
+ *   Environment or artifact of one, and the credential is a user's key, or
+ *   the permission is one that publishes and the credential is any key. No
+ *   key acts on a Restricted Agent but its own and its parent's, and only a
+ *   person signed in lets anything leave it.
  *
  * The constraint only takes away, and it is read after the roles, so a
  * caller with no right there is still told so first.
  */
 export type DenialReason =
-  "signedInOnly" | "noRole" | "roleLacks" | "scopeLacks" | "restricted";
+  | "signedInOnly"
+  | "noRole"
+  | "roleLacks"
+  | "scopeLacks"
+  | "restricted"
+  | "restrictedSignedInOnly";
 
 export interface Denial {
   principal: Principal;
@@ -61,11 +71,29 @@ export function authorize(
     resource.restricted
   )
     return deny("restricted");
+  if (
+    restrictedAgentOf(resource) &&
+    (credential.kind === "userKey" ||
+      (credential.kind !== "session" && PERMISSIONS[permission].publishes))
+  )
+    return deny("restrictedSignedInOnly");
   const role = including.find((r) => scopesName(credential, r, permission));
   return role === undefined ? deny("scopeLacks") : { allowed: true, role };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the roles a principal holds on a resource, from the relationships the resource carries. A role held on an account reaches everything in it; a role held on an Agent covers that Agent, and the Environments and artifacts under it. An Agent holds no role on any account, and roles on Agents only inside its own. The one role it may hold outside its account is `viewer`, on an Environment whose list names it. Nobody is an editor of an Agent that acts as its owner, whatever its Editor List says, so a write that put a name there anyway gives that person nothing, on its Environments and artifacts neither. */
+/* UNIT_BOUNDARY_DESCRIPTION: whether a resource is a Restricted Agent, or an Environment or artifact under one. */
+function restrictedAgentOf(resource: Resource): boolean {
+  return match(resource)
+    .with({ kind: "agent" }, (agent) => agent.restricted)
+    .with({ kind: "environment" }, ({ agent }) => agent.restricted)
+    .with(
+      { kind: "artifact" },
+      ({ holder }) => holder.kind === "agent" && holder.restricted,
+    )
+    .otherwise(() => false);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the roles a principal holds on a resource, from the relationships the resource carries. A role held on an account reaches everything in it; a role held on an Agent covers that Agent, and the Environments and artifacts under it. An Agent holds no role on any account, and roles on Agents only inside its own. The one role it may hold outside its account is `viewer`, on an Environment whose list names it, unless that Environment's Agent is a Restricted Agent, whose Apps no other Agent opens. Nobody is an editor of an Agent that acts as its owner, whatever its Editor List says, so a write that put a name there anyway gives that person nothing, on its Environments and artifacts neither. */
 export function rolesOn(principal: Principal, resource: Resource): Role[] {
   return match(resource)
     .with({ kind: "install" }, () =>
@@ -98,7 +126,7 @@ export function rolesOn(principal: Principal, resource: Resource): Role[] {
       if (
         principal.kind === "user"
           ? listsEmail(emails, principal.verifiedEmail)
-          : agents.includes(principal.id)
+          : !environment.agent.restricted && agents.includes(principal.id)
       )
         roles.push("viewer");
       return roles;

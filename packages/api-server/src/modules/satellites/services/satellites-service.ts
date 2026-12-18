@@ -19,6 +19,8 @@ export interface SatellitesServiceDeps {
   owner: string;
   agentBinding: readonly string[] | "*";
   isAgentOwnedBy: (agentId: string, owner: string) => Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent carries the restricted mark. A Restricted Agent is given no Satellite: what it sent there would reach a machine outside the platform's network control. */
+  isRestrictedAgent: (agentId: string) => Promise<boolean>;
   deliverOutcome: (input: {
     owner: string;
     agentId: string;
@@ -94,6 +96,12 @@ export function createSatellitesService(
       await mustExist(name);
       if (!(await deps.isAgentOwnedBy(agentId, deps.owner)))
         throw new TRPCError({ code: "FORBIDDEN", message: "not your agent" });
+      if (await deps.isRestrictedAgent(agentId))
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "This agent is restricted, so it is given no Satellite: what it sent there would leave the platform's network control.",
+        });
       await deps.repo.grant(deps.owner, name, agentId);
       await deps.fileChannel.clearRevoked(deps.owner, name, agentId);
     },

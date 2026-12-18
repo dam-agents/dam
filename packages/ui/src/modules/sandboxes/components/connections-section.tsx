@@ -146,7 +146,9 @@ export function ConnectionsSection({
             ...(scopeAgent ? { scopeFor: scopeAgent } : {}),
           }}
           sharing={shareConfirm}
-          satelliteGrant={satellites.grantControls}
+          {...(agent?.restricted === true
+            ? {}
+            : { satelliteGrant: satellites.grantControls })}
           oauthReturnView={oauthReturnView}
         />
       )}

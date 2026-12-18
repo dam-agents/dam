@@ -180,6 +180,7 @@ export { listedAgents, toAgentView } from "./modules/agents/view.js";
 export {
   ACTS_AS_OWNER_NOT_SHARED,
   SHARED_NOT_AS_OWNER,
+  RESTRICTED_NOT_AS_OWNER,
 } from "./modules/agents/sharing.js";
 export { agentPageUrl, SANDBOX_SECTIONS } from "./modules/agents/agent-page.js";
 export * from "./modules/access/index.js";

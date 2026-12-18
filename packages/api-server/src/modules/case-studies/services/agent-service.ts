@@ -4,6 +4,9 @@ import { securityLog } from "../../../core/security-log.js";
 import type { CaseStudyInspectionService } from "./inspection-service.js";
 import type { CaseStudySubmissionsService } from "./submissions-service.js";
 
+export const RESTRICTED_SUBMISSION_REFUSED =
+  "This agent is restricted, so it submits no case study: what it holds stays inside it.";
+
 export const INSPECTION_REFUSED =
   "Reading released case studies is for an agent whose owner carries the platform's inspector role.";
 
@@ -12,7 +15,8 @@ export const INSPECTION_REFUSED =
  * one owner. A submission and an inspection are written to the security log
  * as the Agent's. The released editions of the install are read only when
  * the owner carries the inspector role at the moment of the call; every other
- * Agent is refused, and its refusal is logged too.
+ * Agent is refused, and its refusal is logged too. A Restricted Agent submits
+ * nothing, so no edition of it is ever there to release.
  */
 export function createCaseStudyAgent(deps: {
   owner: string;
@@ -20,6 +24,7 @@ export function createCaseStudyAgent(deps: {
   inspection: CaseStudyInspectionService;
   carriesInspectorRole: (sub: string) => Promise<boolean>;
   agentImage: (agentId: string) => Promise<string | null>;
+  isRestrictedAgent: (agentId: string) => Promise<boolean>;
   readArtifactText: (artifactId: string) => Promise<string | null>;
 }): CaseStudyAgentService {
   async function inspector(agentId: string, call: string): Promise<void> {
@@ -38,6 +43,21 @@ export function createCaseStudyAgent(deps: {
 
   return {
     async submit(agentId, input) {
+      if (await deps.isRestrictedAgent(agentId)) {
+        securityLog("warn", "case_study.submit.deny", {
+          category: "resource",
+          actor: agentId,
+          actorKind: "agent",
+          agentId,
+          decision: "deny",
+          result: "failure",
+          reason: "agent-restricted",
+        });
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: RESTRICTED_SUBMISSION_REFUSED,
+        });
+      }
       const harnessImage = await deps.agentImage(agentId);
       try {
         const receipt = await deps.submissions.submit(

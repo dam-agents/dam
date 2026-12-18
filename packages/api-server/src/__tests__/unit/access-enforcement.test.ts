@@ -14,7 +14,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const securityLog = vi.hoisted(() => vi.fn());
 vi.mock("../../core/security-log.js", () => ({ securityLog }));
 
-import { createEnforcement } from "../../apps/api-server/access/enforcement.js";
+import {
+  createEnforcement,
+  refuseWithheld,
+} from "../../apps/api-server/access/enforcement.js";
 import { createResourceResolver } from "../../apps/api-server/access/resources.js";
 import { contextBeforeDecision } from "../../apps/api-server/trpc/before-decision.js";
 
@@ -41,6 +44,7 @@ const AGENTS = new Map(
   [
     agent("triage", "ada", ["ben@example.test"]),
     agent("scratch", "ada"),
+    { ...agent("vault", "ada"), restricted: true },
     agent("kims", "kim"),
     agent("kims-shared", "kim", ["ben@example.test"]),
   ].map((a) => [a.id, a]),
@@ -55,6 +59,8 @@ const SCHEDULES = new Map([
 const { decide, permissionsOn } = createEnforcement({
   agentResource: async (id) => AGENTS.get(id) ?? null,
   subAgentsOf: async () => [],
+  agentsOfAccount: async (account) =>
+    [...AGENTS.values()].filter((a) => a.account.id === account),
   resourcesOf: createResourceResolver({
     agent: async (id) => AGENTS.get(id) ?? null,
     schedule: async (id) => SCHEDULES.get(id) ?? null,
@@ -350,5 +356,77 @@ describe("a request's context before its decision", () => {
     expect(() => ctx.agents).toThrow(/before the request's access was decided/);
     expect(() => ctx.access).toThrow(/before the request's access was decided/);
     expect((ctx as unknown as { then?: unknown }).then).toBeUndefined();
+  });
+});
+
+describe("a user's key on an account with a Restricted Agent", () => {
+  // TEST_SCENARIO: a user's key reaches every Agent of its account but the Restricted ones, also through the owner's role on the account: a call across Agents names the others and what it leaves out, a call that names the Restricted Agent is refused, and so is renaming or deleting it through its holder. The same owner signed in reaches all of them.
+  it("leaves the Restricted Agent out of what the key reaches", async () => {
+    const key = userKey("ada", ["agents:read", "agents:manage"]);
+    expect(
+      await decide(key, "agents:read", { on: "agents" }, query),
+    ).toMatchObject({ agents: ["triage", "scratch"], withheld: ["vault"] });
+    expect(
+      await refusal(decide(key, "agents:read", onAgent("vault"), query)),
+    ).toBe("FORBIDDEN");
+    expect(
+      await refusal(
+        decide(
+          key,
+          "agents:manage",
+          { on: "holder", agentId: "vault" },
+          mutation,
+        ),
+      ),
+    ).toBe("FORBIDDEN");
+    const signedInAccess = await decide(
+      signedIn("ada"),
+      "agents:read",
+      { on: "agents" },
+      query,
+    );
+    expect(signedInAccess.agents).toBe("*");
+    expect(signedInAccess.withheld).toBeUndefined();
+  });
+
+  // TEST_SCENARIO: a call decided on the account that names the Restricted Agent in its input is refused for the key and recorded as a denial; one that names another Agent, and the same call by the owner signed in, go on.
+  it("refuses and records an account call that names the Restricted Agent", async () => {
+    const key = userKey("ada", ["kits:manage"]);
+    const access = await decide(
+      key,
+      "kits:manage",
+      { on: "account" },
+      mutation,
+    );
+    const call = { path: "starterKits.startUpdate", type: "mutation" as const };
+    expect(() =>
+      refuseWithheld(key, access, "kits:manage", "vault", call),
+    ).toThrowError(expect.objectContaining({ code: "FORBIDDEN" }));
+    expect(securityLog).toHaveBeenCalledWith(
+      "warn",
+      "access.deny",
+      expect.objectContaining({
+        agentId: "vault",
+        reason: "restrictedSignedInOnly",
+      }),
+    );
+    expect(() =>
+      refuseWithheld(key, access, "kits:manage", ["triage"], call),
+    ).not.toThrow();
+    const signedInAccess = await decide(
+      signedIn("ada"),
+      "kits:manage",
+      { on: "account" },
+      mutation,
+    );
+    expect(() =>
+      refuseWithheld(
+        signedIn("ada"),
+        signedInAccess,
+        "kits:manage",
+        "vault",
+        call,
+      ),
+    ).not.toThrow();
   });
 });

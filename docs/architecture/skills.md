@@ -63,6 +63,7 @@ While the agent sleeps, the read serves the last list it recorded, dated and mar
 ### Skill Publish Record
 
 An owner, an editor of the Agent, or the Agent itself can **publish** a Local Skill to a GitHub source as a pull request.
+For a [Restricted Agent](restricted-agents.md#what-only-a-person-publishes), only a person signed in can.
 The Agent's own machine opens it, through its gateway with the GitHub access the Agent holds.
 A **Skill Publish Record** logs each publish, and its skill shows a badge with the pull request's state.
 A background job reads that state, and a merged or closed state is final.
