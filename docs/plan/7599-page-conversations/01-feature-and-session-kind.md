@@ -36,6 +36,8 @@ Apply the `/typescript-engineering` skill, and `/react-ui-engineering` for the f
    In the same file, `pageConversationAccess(input)` takes the artifact row's kind, `interactive`, `agentId`, whether the version asked for is the latest, whether the caller is the owner, whether the feature is on for the owner, whether the owner is sealed, and the page state's agent.
    It returns `{ allowed: true, agentId }` or `{ allowed: false, reason }` with the reasons of the README's contract that a server can know: `feature-off`, `not-sealed`, `past-version`, `agent-gone`, and `invalid-request` for a page that is not an interactive, agent-published HTML artifact or a caller who is not its owner.
    The UNIT_BOUNDARY_DESCRIPTION says why sealing is required: an unsealed page can send what it reads to any server.
+   The chat relay refuses a `session/new` of type `page_conversation` unless the person signed in is the Agent's owner and the key parses and names that person (`mayStartPageConversation`).
+   The key is what the client sent, so without this an Agent Editor could plant a Session under the owner's key, with the editor's tool approval setting, and the page would find it.
 5. **What the agent is told.**
    Today `ownerPromptText` in `viewer-bridge.ts` says that the owner sees the page and that nobody answers permission prompts.
    Both are false in a Page Conversation.
@@ -58,6 +60,7 @@ Apply the `/typescript-engineering` skill, and `/react-ui-engineering` for the f
 - [ ] `pageConversationKey` never returns a key that another page, name or person could spell, and never one that `viewerSessionKey` returns.
 - [ ] `pageConversationAccess` refuses with `not-sealed` when the owner's sealing is off, also with the feature on.
 - [ ] A `ui` prompt into a Session of the new type reaches the harness with exactly one hidden block, and the chat view shows the prompt without it.
+- [ ] A `session/new` of type `page_conversation` from anyone but the Agent's owner, or under a key that does not name the owner, gets an error and never reaches the runtime.
 
 ## Smoke test
 

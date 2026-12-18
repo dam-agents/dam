@@ -31,10 +31,14 @@ Apply the `/typescript-engineering` skill.
    1. loads the row and decides with `pageConversationAccess`, with the feature read for the row's owner the way `sealedArtifactsOnFor` reads sealing in `bootstrap.ts` (add `pageConversationsOnFor` there and pass it as a dependency);
    2. refuses with `spend-limit` when `spendHold` holds the agent, and with `profile-unavailable` when the page's profile cannot run, as `createViewerPromptDelivery` does;
    3. wakes the agent with `ensureReady`, and refuses with `agent-unreachable` when that fails;
-   4. lists the agent's Sessions and finds the one whose `platform.threadTs` is the key, as `runTurn` in `infrastructure/viewer-prompt-delivery.ts` does;
+   4. lists the agent's Sessions and finds the one of type `page_conversation` whose `platform.threadTs` is the key and whose `startedBy.sub` is the page's owner, as `runTurn` in `infrastructure/viewer-prompt-delivery.ts` finds by key;
    5. with `create` and no Session found, creates it with type `page_conversation`, the key, the title and the page's pair, inside the same per-key lock that file uses, so two quick calls never open two Sessions.
-   `listConversations` runs steps 1 and 3, lists the Sessions, and keeps those of the new type whose key `conversationNameOf` reads for this page and owner.
+   `listConversations` runs steps 1 and 3, lists the Sessions, and keeps those of the new type whose key `conversationNameOf` reads for this page and owner and whose `startedBy.sub` is the owner.
    Put the ACP work in a new infrastructure file beside `viewer-prompt-delivery.ts`, behind a port the service owns.
+   The `startedBy` filter is a second safety, after the chat relay's check of sub-issue 01.
+   The relay refuses a `session/new` of type `page_conversation` from anyone but the owner, or under a key that does not name the owner.
+   The runtime records `startedBy` from the Sender of the first prompt (`starter` in `session-metadata-store.ts`).
+   So the filter also drops a Session that another person prompted first, before the owner did.
 4. **The security log.**
    Log every `openConversation`, allowed or refused, as `artifact.conversation_open`, with the owner, the artifact, the agent, the conversation's name and the refusal reason, and never any message text.
    The entries `artifact.viewer_prompt` in `services/share-bridge-service.ts` are the model.
@@ -47,6 +51,7 @@ Apply the `/typescript-engineering` skill.
 - [ ] `openConversation` without `create` on a page with no conversation answers `sessionId: null` and creates nothing.
 - [ ] With `create`, two calls at the same moment for one page and name return the same Session id.
 - [ ] The same name on another page, or for another owner, never returns that Session.
+- [ ] A Session with the owner's key that another person started is never returned by `openConversation` or listed by `listConversations`.
 - [ ] A blind `sendPrompt` with the same `conversation` name goes to a different Session, of type `artifact`.
 - [ ] Each refusal reason of the README's contract that the server can know is returned in its case: `feature-off`, `not-sealed`, `past-version`, `agent-gone`, `agent-unreachable`, `spend-limit`, `profile-unavailable`, `invalid-request`.
 - [ ] A sleeping agent wakes for `openConversation` and `listConversations`; an agent at a spend limit is not woken.
