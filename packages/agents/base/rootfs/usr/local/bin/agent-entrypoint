@@ -62,6 +62,18 @@ mkdir -p "$home/work" "$home/.local/state/rc"
 # Homes seeded before the home's AGENTS.md became the owner's carry the image's
 # link to the platform instructions there; every harness now gets those apart.
 [ "$(readlink "$home/AGENTS.md" 2>/dev/null)" != ../../etc/AGENTS.md ] || rm -f "$home/AGENTS.md"
+# Claude Code homes seeded while the image shipped the case-study command keep a
+# copy; one the owner never edited matches a shipped version and goes.
+case_study_cmd="$home/.claude/commands/agent-case-study.md"
+if [ -f "$case_study_cmd" ]; then
+	case "$(sha256sum "$case_study_cmd" 2>/dev/null | cut -d' ' -f1)" in
+	d8bc7994617f48c83ed0bbe93cb3e0c34ee9176ad7045367546dd0bb39ccbc76 | \
+		47382e7c87e0842131898723aff9025a88242198af8cb79920b1ad79cb1cbf9b | \
+		3e53d62704303600b890232e8f59ae9af41106acec27cfd355862655de758349)
+		rm -f "$case_study_cmd"
+		;;
+	esac
+fi
 
 # docker runs only on a machine. Its client passes the agent's gateway, which
 # differs per agent, to every container and build; the rest of the file, logins
