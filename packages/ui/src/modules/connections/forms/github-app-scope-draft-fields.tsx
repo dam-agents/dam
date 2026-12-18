@@ -1,3 +1,4 @@
+import { WarningAlt } from "@carbon/icons-react";
 import type { GitHubAppInstallationProbe } from "api-server-api";
 import { match } from "ts-pattern";
 
@@ -43,9 +44,12 @@ export function GithubAppScopeDraftFields({
     );
   if (probe.isError)
     return (
-      <Callout tone="danger" size="sm">
-        Couldn&rsquo;t read this installation: {probe.error.message}
-      </Callout>
+      <p className="flex gap-2 text-sm text-danger">
+        <WarningAlt size={16} className="mt-0.5 shrink-0" aria-hidden />
+        <span>
+          Couldn&rsquo;t read this installation: {probe.error.message}
+        </span>
+      </p>
     );
   if (!installation) return null;
   return (

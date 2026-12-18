@@ -1,3 +1,5 @@
+import { WarningAlt } from "@carbon/icons-react";
+
 import { Callout } from "@/components/ui/callout";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 
@@ -19,10 +21,13 @@ export function GithubUserTokenScopeFields({
     );
   if (probe.isError)
     return (
-      <Callout tone="danger" size="sm">
-        Couldn&rsquo;t read this sign-in&rsquo;s app installations:{" "}
-        {probe.error.message}
-      </Callout>
+      <p className="flex gap-2 text-sm text-danger">
+        <WarningAlt size={16} className="mt-0.5 shrink-0" aria-hidden />
+        <span>
+          Couldn&rsquo;t read this sign-in&rsquo;s app installations:{" "}
+          {probe.error.message}
+        </span>
+      </p>
     );
   if (!probe.data) return null;
   return (
