@@ -1,6 +1,6 @@
 # Sidebar
 
-Last verified: 2026-12-10
+Last verified: 2026-12-18
 
 The **sidebar** is the web UI's left nav: the destinations, then the user's Agents and their Sessions.
 It shows one of two navs.
@@ -16,15 +16,14 @@ The `nav-tree` [Internal Feature](features.md) decides which nav the sidebar sho
 Off, the default, the sidebar shows today's nav.
 On, the tree takes the place of the Agents, Shared with me and Sessions sections.
 The collapsed sidebar's flyout and the mobile drawer follow the same switch.
-Until the switch is read on a page load, the browser uses the last value it read for the same user.
-So a user with the tree on sees no flash of today's nav.
-The server's value wins once it arrives.
+Until the switch is read on a page load, the browser uses the last value it read for the user, so the tree shows no flash of today's nav.
 
 ### Today's nav
 
 The sidebar has one list of Sessions and two views of it.
 In **All agents**, the default, the Agents section lists every Agent and the Sessions section lists the record's rows for every Agent the user owns.
 A click on an Agent opens its **agent view**: the Sessions section lists only that Agent's own list, and opening the view wakes a sleeping Agent.
+The agent view keeps the Agent's family in the Agents section: the parent, or the Agent itself, with its sub-agents under it and the open one highlighted.
 
 The Agents are in one manual order the user sets, kept per user on the server.
 **Shared with me** lists the Shared Agents of an [Agent Editor](agent-editors.md), whose Sessions show only in their agent view.
@@ -120,7 +119,7 @@ A disabled Agent, or one the editor may not use Sessions on, does not unfold: it
 
 ### Sub-agents
 
-Both navs show a [sub-agent](sub-agents.md) under its parent, one level in, and only an Agent with one has anything under it.
+Both navs show a [sub-agent](sub-agents.md) under its parent, one level in.
 A screen reader names that list or group as the parent's sub-agents.
 A sub-agent whose parent the user does not list shows at the top level.
 
