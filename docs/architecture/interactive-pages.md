@@ -1,6 +1,6 @@
 # Interactive pages
 
-Last verified: 2026-12-17
+Last verified: 2026-12-18
 
 An **interactive page** is an HTML [artifact](artifact-library.md) that talks to the Agent that published it.
 It shows content the platform keeps for it, sends the Agent prompts, and shares live state with the Agent's own server.
@@ -23,6 +23,7 @@ The page holds no credential: the host checks the sending frame and makes every 
   Every request names who is calling, owner or viewer, in headers the page cannot set.
   That identity tells the server whose data to serve and grants nothing, because every call runs under the owner's grant.
 - **A conversation.** On a Sealed Page the owner can chat with the Agent from the page, in a [Page Conversation](page-conversations.md).
+  The page lists the owner's chats with their titles, starts a new chat, or opens the one the owner picks.
   The page sends messages and reads the replies, the title of each step and the state, never a step's result.
   It works only for the owner, in the app, on the latest version.
 
