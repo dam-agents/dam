@@ -888,7 +888,8 @@ export async function bootstrap() {
   );
   const loginTestimonials = composeLoginTestimonialsModule({
     db,
-    photoUrl: (id) => `${addresses.public.uiBaseUrl}/api/public/avatars/${id}`,
+    photoUrl: (id) =>
+      `${addresses.public.uiBaseUrl}/api/public/login-testimonials/photos/${id}`,
   });
   const auth = createAuth(
     {

@@ -30,7 +30,6 @@ const usage: BudgetVmUsage = {
   storage: {
     usedBytes: 95 * GiB,
     usableBytes: 100 * GiB,
-    seedBytes: 0,
     level: "critical",
   },
   agents: [
@@ -287,7 +286,6 @@ describe("agent usage", () => {
     storage: {
       usedBytes: 0,
       usableBytes: 0,
-      seedBytes: 0,
       level: "ok" as const,
     },
     agents: [{ id: "agent", memoryUsedBytes, storageUsedBytes, cpuMilli: 0 }],

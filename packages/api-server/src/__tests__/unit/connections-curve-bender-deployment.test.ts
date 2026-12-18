@@ -221,30 +221,6 @@ describe("deployment CurveBender connection", () => {
       ).toBe(true);
   });
 
-  // TEST_SCENARIO: DAM inference is gone from the catalog, but a user who held it keeps its Connection, grants and key copy; the deployment-owned reconcile, and so the boot sweep, removes it rather than leaving its env to point sessions at a server nothing prices.
-  it("removes a DAM inference Connection left from before the removal", async () => {
-    const store = newConnectionsStore();
-    store.rows.set("conn-old", {
-      id: "conn-old",
-      ownerId: "owner",
-      templateId: "platform-llm",
-      name: "Acme",
-      inputs: {},
-      auth: {
-        kind: "header",
-        valueRef: { storeId: "test", path: "old-secret", field: "" },
-        headerName: "Authorization",
-        valueFormat: "Bearer {value}",
-      },
-      contributions: [],
-    });
-    const { svc, rows } = makeService({ store });
-
-    await svc.listAndReconcileConnections();
-
-    expect(rows.has("conn-old")).toBe(false);
-  });
-
   // TEST_SCENARIO: a listing checks a settled connection by reading its Secret once, not once for the key and again for a CA CurveBender never has.
   it("reads the connection's Secret once per listing", async () => {
     const { svc, secretReads } = makeService();

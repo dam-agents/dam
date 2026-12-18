@@ -72,7 +72,6 @@ import {
 import { buildCatalog, type OperatorCredentials } from "./domain/catalog.js";
 import {
   createConnectionsService,
-  REMOVED_PROVIDER_TEMPLATE_IDS,
   type ManagedProviderConnections,
 } from "./services/connections-service.js";
 import {
@@ -259,12 +258,7 @@ export async function convertGitHubChildConnections(opts: {
 
 export async function listManagedConnectionOwners(db: Db): Promise<string[]> {
   const repo = createConnectionsRepository(db);
-  const owners = await Promise.all(
-    [CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID, ...REMOVED_PROVIDER_TEMPLATE_IDS].map(
-      (templateId) => repo.listOwnersOfTemplate(templateId),
-    ),
-  );
-  return [...new Set(owners.flat())];
+  return repo.listOwnersOfTemplate(CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID);
 }
 
 export function listConnectionTemplateIds(db: Db): () => Promise<string[]> {

@@ -47,7 +47,9 @@ describe("dam login-testimonials photo upload", () => {
         res.end(JSON.stringify({ id: "photo-1" }));
       });
       const moved = await listen((_req, res) => {
-        res.writeHead(status, { location: `${elsewhere}/api/avatars` });
+        res.writeHead(status, {
+          location: `${elsewhere}/api/login-testimonials/photos`,
+        });
         res.end();
       });
 
@@ -67,7 +69,7 @@ describe("dam login-testimonials photo upload", () => {
 
     const id = await uploadPhoto(host, tokenProvider, PHOTO);
 
-    expect(asked).toEqual(["/api/avatars"]);
+    expect(asked).toEqual(["/api/login-testimonials/photos"]);
     expect(id).toBe("photo-1");
   });
 });
