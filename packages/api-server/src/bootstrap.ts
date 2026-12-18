@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import { refuseUndecidable } from "./core/escalation.js";
 import { createClient as createClickHouseClient } from "@clickhouse/client";
 import { createRemoteJWKSet } from "jose";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import {
+  restrictedConnectionEntries,
+  type RestrictedConnectionEntry,
+} from "./modules/connections/domain/restricted-connections.js";
 import { composeLoginTestimonialsModule } from "./modules/login-testimonials/index.js";
 import { sweepTestimonialPhotos } from "./modules/login-testimonials/infrastructure/testimonial-photos.js";
 import {
@@ -408,6 +412,7 @@ import {
   createProviderEgressScopes,
   createRestrictedModelConnections,
   listRestrictedHarnesses,
+  createRestrictedConnectionHosts,
   createToolAccessConnections,
   createToolCallLabels,
   listConnectionGrantAgentIds,
@@ -1325,6 +1330,10 @@ export async function bootstrap() {
   });
   const damKeyFor = (ownerId: string) =>
     damKeyPortOf(apiKeysModule, ownerId, config.brand.name);
+  const restrictedConnections = loadRestrictedConnections(
+    config.restrictedConnectionsPath,
+  );
+  const insideHosts = loadTrustedHosts(config.insideHostsPath);
   const connectionsServiceFor = (ownerId: string) =>
     composeConnectionsForOwner({
       ownerId,
@@ -1344,6 +1353,8 @@ export async function bootstrap() {
       secretStore,
       runtimeMutator: runtimeDelivery.runtimeMutator,
       agentsRepo,
+      restrictedConnections,
+      insideHosts,
       connectionRulesSync: createConnectionRulesSyncAdapter(db),
       oauthCallbackUrl: oauthCallbackUrl(config.uiBaseUrl),
       brandName: config.brand.name,
@@ -1710,10 +1721,15 @@ export async function bootstrap() {
       { principal: { kind: "user", id }, parentOf: storedParentOf(db) },
       false,
     );
-  /* UNIT_BOUNDARY_DESCRIPTION: what the egress gate reads for a Restricted Agent. An Agent counts as restricted when it carries the mark or its parent does, so a sub-agent or an App, which keeps rules of its own, is held to its parent's constraint. The hosts inside the organization are read once, when the server starts. */
+  /* UNIT_BOUNDARY_DESCRIPTION: what the egress gate reads for a Restricted Agent. An Agent counts as restricted when it carries the mark or its parent does, so a sub-agent or an App, which keeps rules of its own, is held to its parent's constraint. The hosts inside the organization and the Connections the operator allows are read once, when the server starts. */
   const restrictedParentOf = storedParentOf(db);
   const restrictedEgress = {
-    insideHosts: loadTrustedHosts(config.insideHostsPath),
+    insideHosts,
+    connectionOpens: createRestrictedConnectionHosts(
+      db,
+      restrictedConnections,
+      insideHosts,
+    ).forAgent,
     isRestricted: async (agentId: string) => {
       const marked = async (id: string | null) =>
         id !== null && (await agentsRepo.get(id))?.restricted === true;
@@ -2642,6 +2658,7 @@ export async function bootstrap() {
     toolAccessConnections: createToolAccessConnections(
       db,
       connectionsBoot.templates,
+      restrictedEgress.isRestricted,
     ),
     toolCallLabels: createToolCallLabels({ db, secretStore }),
     attendance: turnAttendance,
@@ -3247,6 +3264,7 @@ export async function bootstrap() {
     trustedHosts,
     insideHosts: restrictedEgress.insideHosts,
     restrictedEgress,
+    restrictedConnections,
     agentCleanupHooks,
     environmentsFor: environments.environmentsFor,
     secretStore,
@@ -3422,6 +3440,29 @@ export async function bootstrap() {
 
 /* UNIT_BOUNDARY_DESCRIPTION: how many different host names one Restricted Agent's gateway gets certificates for between two starts of the server. A gateway keeps one stream open per name, and Envoy allows a cluster 1024 concurrent requests by default, so the cap stays well under that. */
 const GATEWAY_CERTIFICATE_NAMES_PER_AGENT = 500;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the Connections the install's operator allows for Restricted Agents, from the JSON file the chart mounts. No file means none; a file that is not such a list stops the start, so a typo never leaves the operator believing a list holds that does not. */
+function loadRestrictedConnections(
+  path: string,
+): readonly RestrictedConnectionEntry[] {
+  if (!path || !existsSync(path)) return [];
+  const raw = readFileSync(path, "utf8").trim();
+  if (raw === "") return [];
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(
+      `restricted-connections: ${path} is not JSON: ${err instanceof Error ? err.message : err}`,
+    );
+  }
+  const parsed = restrictedConnectionEntries.safeParse(json);
+  if (!parsed.success)
+    throw new Error(
+      `restricted-connections: ${path} is not a list of {template, hosts}: ${parsed.error.message}`,
+    );
+  return parsed.data;
+}
 
 function loadTrustedHosts(path: string): readonly string[] {
   if (!path) return [];

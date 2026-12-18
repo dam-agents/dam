@@ -6,7 +6,10 @@ import {
 import { useMemo } from "react";
 
 import { useFeatures } from "../../features/api/queries.js";
-import { useConnectionTemplates } from "../api/queries.js";
+import {
+  type RestrictedOffer,
+  useConnectionTemplates,
+} from "../api/queries.js";
 import { filterOfferedTemplates } from "../internal-only.js";
 import {
   type CatalogProviderGroup,
@@ -16,7 +19,11 @@ import {
 
 const NO_TEMPLATES: ConnectionTemplateView[] = [];
 
-export function useCatalogGroups(connections: readonly ConnectionView[]): {
+/* UNIT_BOUNDARY_DESCRIPTION: the catalog's groups. For a Restricted Agent's catalog, `offer` keeps only the Templates it may hold a Connection of and only the Connections the offer lists as allowed, so it is shown nothing it could not take: a Connection the offer does not know yet stays hidden. */
+export function useCatalogGroups(
+  connections: readonly ConnectionView[],
+  offer?: RestrictedOffer | null,
+): {
   byTab: Map<CatalogTab, CatalogProviderGroup[]>;
   populated: CatalogProviderGroup[];
   templateById: Map<string, ConnectionTemplateView>;
@@ -30,16 +37,18 @@ export function useCatalogGroups(connections: readonly ConnectionView[]): {
   const byTab = useMemo(
     () =>
       groupCatalog({
-        offeredTemplates: filterOfferedTemplates(
-          allTemplates,
-          showInternal,
-        ).filter((t) => !PROVIDER_TEMPLATE_IDS.has(t.id)),
+        offeredTemplates: filterOfferedTemplates(allTemplates, showInternal)
+          .filter((t) => !PROVIDER_TEMPLATE_IDS.has(t.id))
+          .filter((t) => !offer || offer.templates.has(t.id)),
         allTemplates,
         connections: connections.filter(
-          (c) => !PROVIDER_TEMPLATE_IDS.has(c.templateId),
+          (c) =>
+            !PROVIDER_TEMPLATE_IDS.has(c.templateId) &&
+            (!offer ||
+              (offer.templates.has(c.templateId) && offer.allowed.has(c.id))),
         ),
       }),
-    [allTemplates, connections, showInternal],
+    [allTemplates, connections, showInternal, offer],
   );
   const populated = useMemo(
     () => [...byTab.values()].flat().filter((g) => g.connections.length > 0),

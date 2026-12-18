@@ -80,13 +80,18 @@ export function createHostCopyAdapter(
     });
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the gate's rule lookup reads for a Restricted Agent: whether an Agent is one, and the install's hosts inside the organization.
+// UNIT_BOUNDARY_DESCRIPTION: what the gate's rule lookup reads for a Restricted Agent: whether an Agent is one, the install's hosts inside the organization, and which hosts each Connection the Agent holds opens there.
 export interface RestrictedEgress {
   isRestricted(agentId: string): Promise<boolean>;
   insideHosts: readonly string[];
+  connectionOpens(
+    agentId: string,
+  ): Promise<(connectionId: string, host: string) => boolean>;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the rule that speaks for a request, as the egress gate reads it. For a Restricted Agent no stored allowance speaks but the ones its Connections and the platform give: a deny rule refuses, a Connection's rule allows its host, the platform's rule allows the Agent's own Environments, a host inside the organization is allowed on its default port, and every other host is answered as outside, whatever allow rule is stored. So an allowance that reached the store by any path opens nothing on a Restricted Agent.
+const CONNECTION_SOURCE_PREFIX = "connection:";
+
+// UNIT_BOUNDARY_DESCRIPTION: the rule that speaks for a request, as the egress gate reads it. For a Restricted Agent no stored allowance speaks but the ones its Connections and the platform give: a deny rule refuses, a Connection's rule allows its host only where the Connection opens it for a Restricted Agent, the platform's rule allows the Agent's own Environments, a host inside the organization is allowed on its default port, and every other host is answered as outside, whatever allow rule is stored. So an allowance that reached the store by any path opens nothing on a Restricted Agent.
 export function createEgressRuleMatchAdapter(
   db: Db,
   restricted?: RestrictedEgress,
@@ -123,15 +128,33 @@ export function createEgressRuleMatchAdapter(
         );
         return row ? { verdict: row.verdict, rule: shown(row) } : null;
       }
-      const row = await repo.findMatch(
-        agentId,
-        host,
-        port,
-        tls,
-        method,
-        path,
-        "restricted",
-      );
+      const lookup = (rowSpeaks?: (rule: EgressRuleRow) => boolean) =>
+        repo.findMatch(
+          agentId,
+          host,
+          port,
+          tls,
+          method,
+          path,
+          "restricted",
+          rowSpeaks,
+        );
+      const fromConnection = (rule: EgressRuleRow) =>
+        rule.verdict === "allow" &&
+        rule.source.startsWith(CONNECTION_SOURCE_PREFIX);
+      /* UNIT_BOUNDARY_DESCRIPTION: the Agent's Connections are read only when a Connection's rule would allow the request, so a request no Connection's rule speaks for costs no more than before. */
+      let row = await lookup();
+      if (row && fromConnection(row)) {
+        const opens = await restricted.connectionOpens(agentId);
+        row = await lookup(
+          (rule) =>
+            !fromConnection(rule) ||
+            opens(
+              rule.source.slice(CONNECTION_SOURCE_PREFIX.length),
+              rule.host,
+            ),
+        );
+      }
       if (row) return { verdict: row.verdict, rule: shown(row) };
       const any = { method: "*", pathPattern: "*" };
       const inside = insideHostFor(restricted.insideHosts, host);

@@ -1,4 +1,4 @@
-import type { ConnectionView, GrantToolAccess } from "api-server-api";
+import type { ConnectionView, GrantToolAccess, ToolRule } from "api-server-api";
 import { useState } from "react";
 
 import {
@@ -17,15 +17,20 @@ import {
   accessSummary,
   sameAccess,
   TOOL_GROUP_TITLE,
+  writesAsk,
 } from "../lib/grant-tool-access.js";
 import { mutationMessage } from "../lib/mutation-message.js";
 import { AccessSummaryBadge } from "./access-summary-label.js";
 import { ToolListStatus } from "./tool-list-status.js";
 import { ToolRuleGroup } from "./tool-rule-group.js";
 
+const RESTRICTED_WRITE_RULES: readonly ToolRule[] = ["ask", "block"];
+
 export interface GrantAgent {
   id: string;
   name: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent is a Restricted Agent, whose tools that post or change always ask. */
+  restricted?: boolean;
 }
 
 interface Props {
@@ -43,10 +48,12 @@ export function GrantToolAccessDialog({
   onClose,
 }: Props) {
   const [draft, setDraft] = useState(access);
+  const restricted = agent.restricted === true;
   const save = useSetGrantToolAccess();
   const refresh = useRefreshConnectionTools();
   const toolAccess = refresh.data ?? connection.toolAccess;
   const tools = toolAccess?.tools ?? null;
+  const shown = restricted ? writesAsk(draft, tools) : draft;
   const saveError = mutationMessage(
     save.error,
     "Couldn't change the tool access. Please try again.",
@@ -61,7 +68,7 @@ export function GrantToolAccessDialog({
       await save.mutateAsync({
         agentId: agent.id,
         connectionId: connection.id,
-        access: draft,
+        access: shown,
       });
       onClose();
     } catch {}
@@ -79,17 +86,26 @@ export function GrantToolAccessDialog({
       <DialogBody className="flex flex-col gap-3">
         <ToolRuleGroup
           group="read"
-          access={draft}
+          access={shown}
           tools={tools}
           onChange={setDraft}
         />
         <ToolRuleGroup
           group="write"
-          access={draft}
+          access={shown}
           tools={tools}
           onChange={setDraft}
           defaultOpen
+          {...(restricted ? { rules: RESTRICTED_WRITE_RULES } : {})}
         />
+        {restricted && (
+          <p
+            className="text-sm text-muted-foreground"
+            data-testid="grant-tool-access-restricted"
+          >
+            {`${agent.name} is restricted, so a tool that posts or changes something always asks you first.`}
+          </p>
+        )}
         <p className="text-sm text-muted-foreground">
           {`A tool the server adds later follows “${TOOL_GROUP_TITLE.write}”.`}
         </p>
@@ -108,7 +124,7 @@ export function GrantToolAccessDialog({
       <DialogActions
         leading={
           <AccessSummaryBadge
-            summary={accessSummary(draft, tools)}
+            summary={accessSummary(shown, tools)}
             testId="grant-tool-access-summary"
           />
         }
@@ -117,7 +133,7 @@ export function GrantToolAccessDialog({
         label="Save"
         pendingLabel="Saving…"
         pending={save.isPending}
-        disabled={sameAccess(draft, access)}
+        disabled={sameAccess(shown, access)}
         onSubmit={() => void submit()}
         testId="grant-tool-access-submit"
       />

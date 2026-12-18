@@ -1,5 +1,6 @@
 import type { FeaturedKitAddress } from "api-server-api";
 import type { RestrictedEgress } from "../../modules/egress-rules/compose.js";
+import type { RestrictedConnectionEntry } from "../../modules/connections/domain/restricted-connections.js";
 import type { SessionMessages } from "../../modules/runtime-delivery/index.js";
 import type { AgentAccess } from "../../modules/agent-keys/index.js";
 import type { CoreV1Api } from "@kubernetes/client-node";
@@ -141,6 +142,8 @@ export interface ApiServerDeps {
   insideHosts: readonly string[];
   // UNIT_BOUNDARY_DESCRIPTION: what says an Agent is a Restricted Agent, for the rule a proposal is checked against and for its refusal.
   restrictedEgress: RestrictedEgress;
+  // UNIT_BOUNDARY_DESCRIPTION: the Connections the install's operator allows for Restricted Agents.
+  restrictedConnections: readonly RestrictedConnectionEntry[];
   agentCleanupHooks: readonly AgentCleanupHook[];
   environmentsFor: (owner: string) => EnvironmentsServiceImpl;
   secretStore: SecretStore;

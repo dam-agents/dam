@@ -71,6 +71,20 @@ export interface ConnectionsDriver {
     agentName: string,
   ): Promise<void>;
   expectGrantRefused(person: Person, reason: RegExp): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a person looks through the connections they could add to an agent. */
+  lookForConnectionsToAdd(person: Person, agentName: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a connection the person holds is not among those offered to the restricted agent they looked at. */
+  expectNotOffered(
+    person: Person,
+    connectionName: string,
+    agentName: string,
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: an owner tries to let an agent call the tools of an MCP connection that post or change something without asking, and the outcome is kept for the next step, refused or not. */
+  tryToAllowWrites(
+    person: Person,
+    connectionName: string,
+    agentName: string,
+  ): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: a person takes one connection from an agent that holds it. */
   take(
     person: Person,

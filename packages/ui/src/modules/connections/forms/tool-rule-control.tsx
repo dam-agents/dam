@@ -22,6 +22,8 @@ interface Props {
   onChange: (rule: ToolRule) => void;
   label: string;
   quiet?: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: the rules offered; all three when absent. A Restricted Agent's write tools are offered no Allow. */
+  rules?: readonly ToolRule[];
   testId?: string;
 }
 
@@ -31,13 +33,14 @@ export function ToolRuleControl({
   onChange,
   label,
   quiet = false,
+  rules = TOOL_RULES,
   testId,
 }: Props) {
   return (
     <RadioGroupPrimitive.Root
       value={value}
       onValueChange={(next) => {
-        const rule = TOOL_RULES.find((r) => r === next);
+        const rule = rules.find((r) => r === next);
         if (rule) onChange(rule);
       }}
       orientation="horizontal"
@@ -45,7 +48,7 @@ export function ToolRuleControl({
       data-testid={testId}
       className="inline-flex shrink-0 gap-0.5 rounded-lg bg-muted p-0.5"
     >
-      {TOOL_RULES.map((rule) => (
+      {rules.map((rule) => (
         <RadioGroupPrimitive.Item
           key={rule}
           value={rule}

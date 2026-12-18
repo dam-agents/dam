@@ -23,6 +23,8 @@ export interface EgressRulesRepository {
     method: string,
     path: string,
     only?: "restricted",
+    /* UNIT_BOUNDARY_DESCRIPTION: whether a matching row speaks for the request; the first row that does wins, in the lookup's order. */
+    rowSpeaks?: (row: EgressRuleRow) => boolean,
   ): Promise<EgressRuleRow | null>;
   listUserRulesForHost(agentId: string, host: string): Promise<EgressRuleRow[]>;
   listConnectionDerivedForAgent(agentId: string): Promise<EgressRuleRow[]>;
@@ -163,7 +165,16 @@ export function createEgressRulesRepository(
       return rows.length ? toRow(rows[0] as RawRule) : null;
     },
 
-    async findMatch(agentId, requestHost, port, tls, method, path, only) {
+    async findMatch(
+      agentId,
+      requestHost,
+      port,
+      tls,
+      method,
+      path,
+      only,
+      rowSpeaks = () => true,
+    ) {
       const host = canonicalEgressHost(requestHost);
       const candidates = sql.join(
         hostMatchCandidates(host).map((h) => sql`${h}`),
@@ -195,7 +206,7 @@ export function createEgressRulesRepository(
       `);
       const match = (rows as unknown as RawRule[])
         .map(toRow)
-        .find((r) => rulePortCovers(r.port, port, tls));
+        .find((r) => rulePortCovers(r.port, port, tls) && rowSpeaks(r));
       return match ?? null;
     },
 

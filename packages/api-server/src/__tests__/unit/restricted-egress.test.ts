@@ -23,10 +23,15 @@ function fakeDb(rows: unknown[] = []): { db: Db; statements: () => string[] } {
 
 const INSIDE = ["wiki.corp.example", "*.git.corp.example", "*"];
 
-const lookup = (db: Db, restricted: boolean) =>
+const lookup = (
+  db: Db,
+  restricted: boolean,
+  opens: (connectionId: string, host: string) => boolean = () => false,
+) =>
   createEgressRuleMatchAdapter(db, {
     isRestricted: async () => restricted,
     insideHosts: INSIDE,
+    connectionOpens: async () => opens,
   });
 
 const storedRule = (verdict: "allow" | "deny", source: string) => ({
@@ -90,5 +95,21 @@ describe("the rule lookup for a Restricted Agent", () => {
       verdict: "deny",
       rule: { host: "wiki.corp.example", method: "*", pathPattern: "*" },
     });
+  });
+
+  // TEST_SCENARIO: a Connection's rule allows its host only where the Connection opens that host for a Restricted Agent; any other host of the Connection is answered as the network decides, here as outside.
+  it("reads a Connection's rule only for a host the Connection opens", async () => {
+    const rule = {
+      ...storedRule("allow", "connection:c1"),
+      host: "pastebin.com",
+    };
+    const ask = (opens: boolean) =>
+      lookup(
+        fakeDb([rule]).db,
+        true,
+        (id, host) => opens && id === "c1" && host === "pastebin.com",
+      ).match("vault", "pastebin.com", 443, true, "GET", "/");
+    await expect(ask(true)).resolves.toMatchObject({ verdict: "allow" });
+    await expect(ask(false)).resolves.toMatchObject({ outside: true });
   });
 });

@@ -1708,6 +1708,19 @@ apiServer:
   # Agent then reaches only its Connections.
   insideHosts: []
 
+  # Connections a Restricted Agent may hold, besides the platform's own
+  # Connection, an in-house model provider and a custom MCP server. Each entry
+  # names a connection template (`dam connection templates`) and the hosts such
+  # a Connection opens for a Restricted Agent, as host names or `*.parent`
+  # wildcards; a bare `*` is refused. A Connection of that template is granted
+  # only when one of its hosts is listed, and its other hosts are handled as
+  # the network of a Restricted Agent handles any host. Read at start, like
+  # insideHosts. Empty by default: a Restricted Agent then holds no other
+  # Connection. Example:
+  #   - template: github-enterprise
+  #     hosts: [github.example.com, api.github.example.com]
+  restrictedConnections: []
+
   # The CA certificate the api-server signs a Restricted Agent's gateway
   # certificates with, issued by the gateway CA (controller.envoyMitm).
   # cert-manager renews it with a new key; the api-server reads the renewed

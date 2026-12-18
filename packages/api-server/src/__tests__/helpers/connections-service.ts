@@ -156,6 +156,9 @@ export function serviceHarness(opts: {
   ownerId?: string;
   signedIn?: boolean;
   isOwnedAgent?: (agentId: string) => Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: which Agents are Restricted Agents, and the install's hosts inside the organization, where such an Agent's custom MCP server must be; none of either when absent. */
+  isRestrictedAgent?: (agentId: string) => Promise<boolean>;
+  insideHosts?: readonly string[];
   agentHasEditors?: (agentId: string) => Promise<boolean>;
   parentOf?: (agentId: string) => Promise<string | null>;
   grantCheck?: GrantCheck;
@@ -221,7 +224,8 @@ export function serviceHarness(opts: {
     parentOf: opts.parentOf ?? noConnectionsParent,
     grantCheck: opts.grantCheck ?? ownerGrantCheck(opts.ownerId ?? "owner"),
     harnesses: { default: "claude-code", harnesses: [] },
-    isRestrictedAgent: async () => false,
+    isRestrictedAgent: opts.isRestrictedAgent ?? (async () => false),
+    ...(opts.insideHosts ? { insideHosts: opts.insideHosts } : {}),
     isOwnedAgent: opts.isOwnedAgent ?? (async () => true),
     ownerId: opts.ownerId ?? "owner",
     templates: opts.templates,

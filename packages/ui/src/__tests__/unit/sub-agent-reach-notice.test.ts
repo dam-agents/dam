@@ -39,6 +39,7 @@ vi.mock("../../modules/connections/api/mutations.js", () => ({
 }));
 vi.mock("../../modules/connections/api/queries.js", () => ({
   useAgentPageConnections: () => ({ data: [] }),
+  useRestrictedOffer: () => null,
 }));
 vi.mock("../../modules/connections/hooks/use-catalog-groups.js", () => ({
   useCatalogGroups: () => ({ populated: [], templateById: new Map() }),

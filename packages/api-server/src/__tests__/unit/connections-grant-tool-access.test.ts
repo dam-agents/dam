@@ -54,6 +54,7 @@ function harness(
     ) => Promise<void>;
     fanOutPublish?: (agentId: string) => Promise<void>;
     fanOutProject?: (agentId: string, connectionIds: string[]) => Promise<void>;
+    restricted?: readonly string[];
   } = {},
 ) {
   const parentOf = async (agentId: string) =>
@@ -72,6 +73,13 @@ function harness(
     ...(opts.fanOutApply ? { fanOutApply: opts.fanOutApply } : {}),
     ...(opts.fanOutPublish ? { fanOutPublish: opts.fanOutPublish } : {}),
     ...(opts.fanOutProject ? { fanOutProject: opts.fanOutProject } : {}),
+    ...(opts.restricted
+      ? {
+          isRestrictedAgent: async (id: string) =>
+            opts.restricted!.includes(id),
+          insideHosts: ["mcp.example.com"],
+        }
+      : {}),
   });
 }
 
@@ -178,6 +186,25 @@ describe("setting the tool access of one grant", () => {
     });
     expect(await accessOf(h, "agent-1", notes.id)).toEqual(ALLOW_ALL);
     expect(await accessOf(h, "agent-2", notes.id)).toEqual(ASK_WRITES);
+  });
+
+  // TEST_SCENARIO: a Restricted Agent and an ordinary Agent hold the same Connection, and the owner sets its tool mode to allow all. The Restricted Agent's grant answers with the access the gate enforces, where every write asks, the ordinary Agent's with the mode's; and nobody sets the Restricted Agent's writes to allow.
+  it("answers a Restricted Agent's grant as enforced, and refuses a write allow", async () => {
+    const h = harness({ restricted: ["vault"] });
+    const notes = await connectNotes(h);
+    await h.svc.setAgentConnections("vault", [notes.id]);
+    await h.svc.setAgentConnections("agent-1", [notes.id]);
+
+    await h.svc.setToolMode({ id: notes.id, mode: "allow-all" });
+    expect(await accessOf(h, "vault", notes.id)).toEqual(ASK_WRITES);
+    expect(await accessOf(h, "agent-1", notes.id)).toEqual(ALLOW_ALL);
+    await expect(
+      h.svc.setGrantToolAccess({
+        agentId: "vault",
+        connectionId: notes.id,
+        access: ALLOW_ALL,
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   // TEST_SCENARIO: someone who is not the Connection's owner sets the access, also an Editor of the Agent, whose own service does not find the owner's Connection. The call is refused and the grant keeps its access.

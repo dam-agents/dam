@@ -93,7 +93,10 @@ export function ConnectionCatalogModal({
     byTab,
     templateById,
     loading: loadingCatalog,
-  } = useCatalogGroups(connectionsQ.data ?? NO_CONNECTIONS);
+  } = useCatalogGroups(
+    connectionsQ.data ?? NO_CONNECTIONS,
+    sandbox?.restrictedOffer,
+  );
   const counts = useMemo(() => {
     const base = catalogTabCounts(byTab);
     return showSatellites

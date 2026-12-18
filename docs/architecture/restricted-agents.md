@@ -4,7 +4,8 @@ Last verified: 2026-12-17
 
 A **Restricted Agent** is an Agent that carries the restricted mark.
 The mark stands for a constraint on where the Agent's data can go.
-Today the constraint is on its network, its models, and the platform's own paths: nothing leaves it through the platform unless a person signed in did it by hand.
+Today the constraint is on its network, its models, its Connections, and the platform's own paths.
+Nothing leaves it through the platform unless a person signed in did it by hand.
 
 ## How it works
 
@@ -28,6 +29,7 @@ Everyone who can open the Agent sees the mark beside its name in its chat, in it
 
 - Its network: nobody widens it, and a request to a host outside the organization waits for its owner ([restricted-agent-network](restricted-agent-network.md)).
 - Its models: it runs only In-house Models, on the harnesses offered to it ([restricted-agent-models](restricted-agent-models.md)).
+- Its Connections: it holds only those the operators allow, they open only the hosts named for them, and every write through a tool asks its owner ([restricted-agent-connections](restricted-agent-connections.md)).
 - Who acts on it: only a person signed in, its own key, and its parent's key ([below](#who-acts-on-it)).
 
 ### Who acts on it
@@ -93,6 +95,7 @@ A person's choice of a Restricted Agent in the create menu is recorded as the sa
 
 - [restricted-agent-network](restricted-agent-network.md): what its network reaches.
 - [restricted-agent-models](restricted-agent-models.md): which models and harnesses it runs.
+- [restricted-agent-connections](restricted-agent-connections.md): which Connections it holds, and its tool calls.
 - [access](access.md): roles and permissions, which the constraint builds on.
 - [grant-scopes](grant-scopes.md): the scope of a grant.
 - [features](features.md): internal features.

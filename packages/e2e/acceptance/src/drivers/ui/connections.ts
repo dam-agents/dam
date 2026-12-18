@@ -54,6 +54,26 @@ export function uiConnections(world: World, pages: Pages): ConnectionsDriver {
     async expectGrantRefused() {
       test.skip(true, "no UI driver for granting a connection yet");
     },
+    async lookForConnectionsToAdd(person, agentName) {
+      const page = await pages.of(person);
+      const agent = world.agent(agentName);
+      await openAgentConnections(page, agent.id, agent.name);
+      await openCustomHeaders(page);
+    },
+    async expectNotOffered(person, connectionName) {
+      const dialog = (await pages.of(person)).getByRole("dialog");
+      await expect(
+        dialog.getByTestId("catalog-provider-custom-header"),
+      ).toBeVisible();
+      await expect(
+        dialog.getByTestId(
+          `catalog-connection-${world.connection(connectionName).id}`,
+        ),
+      ).toHaveCount(0);
+    },
+    async tryToAllowWrites() {
+      test.skip(true, "no UI driver for a connection's tool access yet");
+    },
     async take() {
       test.skip(true, "no UI driver for taking a connection from an agent yet");
     },

@@ -246,6 +246,16 @@ export const connectionsRouter = t.router({
     return ctx.connections.getAgentConnections(input.agentId);
   }),
 
+  restrictedOffer: onAgent({
+    permission: "connections:read",
+    input: connectionGetAgentConnectionsInputSchema,
+    agent: (input) => agentRef(input.agentId),
+  }).query(async ({ ctx, input }) => {
+    if (!(await ctx.agents.isOwned(input.agentId)))
+      throw new TRPCError({ code: "NOT_FOUND" });
+    return ctx.connections.restrictedOffer(input.agentId);
+  }),
+
   setAgentConnections: onAgent({
     permission: "connections:manage",
     input: connectionSetAgentConnectionsInputSchema,

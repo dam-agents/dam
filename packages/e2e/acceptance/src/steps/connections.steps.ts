@@ -137,3 +137,61 @@ Then(
       /provider|alias|openai/i,
     ),
 );
+
+When(
+  "{word} looks for connections to add to {string}",
+  async ({ driver, person }, persona: Persona, agent: string) =>
+    driver.connections.lookForConnectionsToAdd(await person(persona), agent),
+);
+
+When(
+  "{word} allows the tools of {string} that post or change for {string}",
+  async (
+    { driver, person },
+    persona: Persona,
+    connection: string,
+    agent: string,
+  ) =>
+    driver.connections.tryToAllowWrites(
+      await person(persona),
+      connection,
+      agent,
+    ),
+);
+
+Then(
+  "{word} is refused, because the install does not allow {string} for restricted agents",
+  async ({ driver, person, world }, persona: Persona, connection: string) =>
+    driver.connections.expectGrantRefused(
+      await person(persona),
+      new RegExp(
+        `holds only the connections this install allows for restricted agents, and "${world.connection(connection).name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}" is not one of them`,
+      ),
+    ),
+);
+
+Then(
+  "{word} is not offered {string} for {string}",
+  async (
+    { driver, person },
+    persona: Persona,
+    connection: string,
+    agent: string,
+  ) =>
+    driver.connections.expectNotOffered(
+      await person(persona),
+      connection,
+      agent,
+    ),
+);
+
+Then(
+  "{word} is refused, because {string} is outside the organization",
+  async ({ driver, person, world }, persona: Persona, connection: string) =>
+    driver.connections.expectGrantRefused(
+      await person(persona),
+      new RegExp(
+        `holds a custom MCP server only inside the organization, and "${world.connection(connection).name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}" is outside it`,
+      ),
+    ),
+);
