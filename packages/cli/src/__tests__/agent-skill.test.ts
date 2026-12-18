@@ -127,7 +127,6 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const PLATFORM_SKILL_DIRS = [
   "packages/agents/base/rootfs/app/working-dir/.agents/skills/platform-schedules",
   "packages/agents/base/rootfs/app/working-dir/.agents/skills/agent-cost-review",
-  "packages/agents/base/rootfs/usr/local/share/dam-skills/agent-case-study",
   ".agents/skills/dam-agent-creator",
 ];
 

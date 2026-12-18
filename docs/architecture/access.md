@@ -142,7 +142,7 @@ So is every allowed change made through a role other than `owner`, naming the ro
 ## Known limits
 
 - A subscription is decided when it starts; it keeps running after a role is taken away until it is closed.
-- The usage and case-study inspectors and the Slack installer are gated by identity-provider roles, outside this model.
+- The usage inspector and the Slack installer are gated by identity-provider roles, outside this model.
 
 ## Related
 

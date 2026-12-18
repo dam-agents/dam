@@ -61,7 +61,7 @@ You have no terminal, so `dam chat` is not for you ([Without a terminal](#withou
 
 A few commands report work the platform gave you, or ask your owner for something.
 Each acts on the agent it runs in, from `PLATFORM_AGENT_ID`, unless `--agent` names another.
-`dam kit onboarding checklist`, `tick` and `complete` report a kit's onboarding, `dam kit report-update` and `dam kit cancel-update` end a Kit Update, and `dam case-study submit`, `baseline` and `released` serve the agent-case-study skill.
+`dam kit onboarding checklist`, `tick` and `complete` report a kit's onboarding, and `dam kit report-update` and `dam kit cancel-update` end a Kit Update.
 `dam connection request-secret` asks your owner to type a secret ([Secrets](#secrets)), and `dam network propose` proposes a network rule to them ([Network rules and approvals](#network-rules-and-approvals)).
 The briefing or skill that needs one says when to run it.
 Each needs the permission its work needs on that agent, so a switch your owner turned off refuses it.

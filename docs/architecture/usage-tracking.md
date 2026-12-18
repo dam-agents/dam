@@ -47,7 +47,7 @@ That state holds raw user ids, and the activity log holds pseudonymized ones, wh
 A check in `mise run check` fails when an event type has no place that raises it, or nothing that consumes it.
 
 Activity writes run only while `apiServer.activityTracking.enabled` is on, which is the default.
-The Agent Mirror and the actor roles are written either way, because other readers use them too.
+The Agent Mirror and the actor roles are written either way.
 
 ### Pseudonymization
 
@@ -115,7 +115,6 @@ A user's first sign-in lives on the actor roles, which are never pruned, so rete
 ## Related
 
 - [activity events](../activity-events.md): every recorded event and where it fires.
-- [case-studies](case-studies.md): the inspector gate that the actor roles serve.
 - [metrics](metrics.md) and [spend-limits](spend-limits.md): spend, a different question from activity.
 - [logging](logging.md): the audit trail, which keeps raw identities for investigations.
 - [security-and-credentials](security-and-credentials.md): identity and the GDPR framing.

@@ -71,16 +71,6 @@ function services() {
         reportUpdated: record(undefined),
         cancelUpdate: record(undefined),
       },
-      caseStudyAgent: {
-        submit: record({
-          id: "ed-1",
-          editionWeekStart: "2026-12-07",
-          status: "pending",
-        }),
-        baseline: record(null),
-        released: record([]),
-        releasedEdition: record(null),
-      },
       agentSessions: {
         list: record({ sessions: [] }),
         rename: record({ sessionId: "s-1", title: "t" }),
@@ -112,12 +102,6 @@ interface Row {
 }
 
 const COMMIT = "b".repeat(40);
-const SUBMISSION = {
-  content: "What changed",
-  window_start: "2026-12-07",
-  window_end: "2026-12-11",
-};
-
 const ROWS: Row[] = [
   ...(
     [
@@ -155,38 +139,6 @@ const ROWS: Row[] = [
     permission: "schedules:manage",
     ownSwitch: "schedules",
     subAgentSwitch: "sub-agent-schedules",
-    parent: true,
-    call,
-  })),
-  {
-    procedure: "caseStudies.submit",
-    permission: "artifacts:manage",
-    ownSwitch: "artifacts",
-    subAgentSwitch: null,
-    parent: false,
-    call: (api, agentId) => api.caseStudies.submit({ agentId, ...SUBMISSION }),
-  },
-  ...(
-    [
-      [
-        "caseStudies.baseline",
-        (api: Api, agentId: string) => api.caseStudies.baseline({ agentId }),
-      ],
-      [
-        "caseStudies.released",
-        (api: Api, agentId: string) => api.caseStudies.released({ agentId }),
-      ],
-      [
-        "caseStudies.releasedEdition",
-        (api: Api, agentId: string) =>
-          api.caseStudies.releasedEdition({ agentId, id: "ed-1" }),
-      ],
-    ] as const
-  ).map(([procedure, call]): Row => ({
-    procedure,
-    permission: "caseStudies:read",
-    ownSwitch: null,
-    subAgentSwitch: null,
     parent: true,
     call,
   })),

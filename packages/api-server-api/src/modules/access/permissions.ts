@@ -46,8 +46,6 @@ export const PERMISSIONS = permissionTable({
     about: "disable an Agent, so nothing starts it, and enable it again",
   },
   "backgroundWork:read": { about: "what an Agent runs in the background" },
-  "caseStudies:manage": { about: "release a case study" },
-  "caseStudies:read": { about: "case studies" },
   "channelLinks:manage": {
     about: "the flows that link the owner's Slack or Telegram identity",
   },

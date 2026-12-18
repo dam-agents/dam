@@ -15,11 +15,7 @@ const STREAM_CONCURRENCY = 8;
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Records the core-role flag an actor carried at auth
- * time. Split out of the persist-activity saga because that one runs only when
- * activity tracking is enabled, while this flag also gates the Case Study
- * inspector read paths: folded together, an install with activity writes off
- * would read every actor as non-core and no inspector could reach a released
- * Edition.
+ * time, which the usage views read to leave core-team activity out.
  */
 export function startPersistActorRolesSaga(
   deps: PersistActorRolesDeps,

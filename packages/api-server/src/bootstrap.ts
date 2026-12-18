@@ -260,7 +260,6 @@ import {
   createClickhouseTelemetryReader,
   createTelemetryRoutes,
 } from "./modules/telemetry/index.js";
-import { composeCaseStudiesModule } from "./modules/case-studies/index.js";
 import { composeAuditModule } from "./modules/audit/index.js";
 import { composeLiveEventsModule } from "./modules/live-events/index.js";
 import { composeE2eModule } from "./modules/e2e/compose.js";
@@ -1538,12 +1537,6 @@ export async function bootstrap() {
     attentionItemsOf: composeAttentionItemsOf(db),
   });
 
-  const caseStudies = composeCaseStudiesModule({
-    db,
-    inspectorRole: config.keycloakInspectorRole ?? "",
-    retentionDays: config.caseStudiesRetentionDays,
-    graceDays: config.caseStudiesTombstoneGraceDays,
-  });
   const clickhouseClient = config.clickhouseUrl
     ? createClickHouseClient({
         url: config.clickhouseUrl,
@@ -3068,11 +3061,6 @@ export async function bootstrap() {
   await periodicJobs.register("skill-pr-state-resolve", 10 * 60_000, () =>
     prStateResolver.tick(),
   );
-  await periodicJobs.register(
-    "case-study-retention-sweep",
-    24 * 60 * 60_000,
-    () => caseStudies.sweeper.tick(),
-  );
   periodicJobs.start();
 
   schedulesBoot.runner.restoreAll().catch((err) => {
@@ -3250,7 +3238,6 @@ export async function bootstrap() {
         }),
       ),
     mountUsageRoutes: usage.mount,
-    mountCaseStudiesRoutes: caseStudies.mount,
     listRegisteredAgentIds,
     subPseudonymizer,
     telemetryReader,
