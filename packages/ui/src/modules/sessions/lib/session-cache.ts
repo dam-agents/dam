@@ -54,6 +54,42 @@ function store(key: string, lines: CachedLine[]): void {
 }
 
 /**
+ * UNIT_BOUNDARY_DESCRIPTION: The lines of a Session up to the last one the
+ * runtime gave an Address, and that Address. Every line before an addressed
+ * one is whole; the lines after it, a reply still streaming, come again with
+ * a catch-up from that Address, so a client that keeps only these never draws
+ * a reply twice.
+ */
+export function wholeLines(
+  lines: readonly CachedLine[],
+): { lines: CachedLine[]; address: LineAddress } | null {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const address = lines[i]!.frame.address;
+    if (address) return { lines: lines.slice(0, i + 1), address };
+  }
+  return null;
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: A Session's lines with a page of older history
+ * put in front, in place of the marker that named the page's cursor.
+ */
+export function withOlderPage(
+  lines: readonly CachedLine[],
+  before: string,
+  page: readonly CachedLine[],
+): CachedLine[] {
+  const rest = lines.filter(
+    ({ update }) =>
+      !(
+        update.sessionUpdate === "platform_clipped_replay" &&
+        update.older === before
+      ),
+  );
+  return [...page, ...rest];
+}
+
+/**
  * UNIT_BOUNDARY_DESCRIPTION: The browser's copy of the Sessions it showed in
  * this tab, kept as the lines the runtime sent, each with its address in the
  * Session's Replay Log, so returning to one draws its conversation at once
@@ -85,12 +121,7 @@ export const sessionCache = {
     sessionId: string,
   ): { lines: CachedLine[]; address: LineAddress } | null {
     const lines = entries.get(keyOf(agentId, sessionId))?.lines;
-    if (!lines) return null;
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const address = lines[i]!.frame.address;
-      if (address) return { lines: lines.slice(0, i + 1), address };
-    }
-    return null;
+    return lines ? wholeLines(lines) : null;
   },
 
   epoch(agentId: string, sessionId: string): number {
@@ -126,14 +157,7 @@ export const sessionCache = {
     const key = keyOf(agentId, sessionId);
     const entry = entries.get(key);
     if (!entry) return;
-    const rest = entry.lines.filter(
-      ({ update }) =>
-        !(
-          update.sessionUpdate === "platform_clipped_replay" &&
-          update.older === before
-        ),
-    );
-    store(key, [...page, ...rest]);
+    store(key, withOlderPage(entry.lines, before, page));
   },
 
   queueOf(agentId: string, sessionId: string): QueuedPrompt[] {

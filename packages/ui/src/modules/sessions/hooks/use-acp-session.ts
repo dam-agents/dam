@@ -45,15 +45,12 @@ import { draftKey } from "../lib/draft-key.js";
 import { projectReturn, turnOpenIn } from "../lib/project-lines.js";
 import { createPromptDelivery } from "../lib/prompt-delivery.js";
 import { rewrittenThread } from "../lib/rewrite-messages.js";
+import { sendInFlight } from "../lib/sends-in-flight.js";
 import { sessionCache } from "../lib/session-cache.js";
 import { readUndelivered, SENDING_REASON } from "../lib/undelivered-store.js";
 import { NO_ATTRIBUTION, type RewriteMode } from "../store/sessions.js";
 import { useAcpConnection } from "./use-acp-connection.js";
-import {
-  sendInFlight,
-  type SendPromptOptions,
-  useAcpPrompt,
-} from "./use-acp-prompt.js";
+import { type SendPromptOptions, useAcpPrompt } from "./use-acp-prompt.js";
 import { useAcpSessionEngagement } from "./use-acp-session-engagement.js";
 import { useAcpUpdateHandler } from "./use-acp-update-handler.js";
 import { useTakeBackPrompt } from "./use-take-back-prompt.js";

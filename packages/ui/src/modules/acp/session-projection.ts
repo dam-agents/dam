@@ -34,7 +34,14 @@ const PLUMBING_RE = new RegExp(
   `<(${PLUMBING_TAGS.join("|")})(?:\\s[^>]*(?<!/))?>[\\s\\S]*?<\\/\\1>`,
   "g",
 );
-function stripPlumbing(raw: string): string {
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: A user's message without the framing blocks the
+ * platform and the harness wrap around a turn, each a whole block from its
+ * opening tag, attributes allowed, to its closing tag. A tag that is not
+ * closed, or closes itself, stays as text, since the person may have typed
+ * it.
+ */
+export function stripPlumbing(raw: string): string {
   return raw.replace(PLUMBING_RE, "").trim();
 }
 

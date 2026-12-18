@@ -1,4 +1,6 @@
 import type { AcpUpdate, UpdateHandler } from "../../acp/types.js";
+import { draftKey } from "./draft-key.js";
+import { forgetSending } from "./undelivered-store.js";
 
 export const DELIVERY_TIMEOUT_MS = 60_000;
 // UNIT_BOUNDARY_DESCRIPTION: a prompt sent to an agent that is not running first wakes it. The api-server holds the relay open for up to 120 s while the agent wakes and only then forwards the prompt, so the runtime cannot acknowledge before the wake ends. The wait for a waking agent is that wake budget plus the ordinary acknowledgement window; without it a wake of more than a minute, which a vm agent on a slow host takes, marked every first prompt undelivered although it was delivered.
@@ -80,5 +82,21 @@ export function withDeliveryTracking(
   return (update, sessionId, frame) => {
     delivery.handleUpdate(update);
     handler(update, sessionId, frame);
+  };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a send's record waits in the browser until the runtime confirms the prompt, accepted or started, on whichever connection that confirmation arrives; then the record goes, so a reload never sends a confirmed prompt again. */
+export function confirmingSends(
+  agentId: string | null,
+  inner: UpdateHandler,
+): UpdateHandler {
+  return (update, sessionId, frame) => {
+    if (
+      agentId !== null &&
+      (update.sessionUpdate === "platform_prompt_accepted" ||
+        update.sessionUpdate === "platform_prompt_started")
+    )
+      forgetSending(draftKey(agentId, sessionId), update.promptId);
+    inner(update, sessionId, frame);
   };
 }
