@@ -146,7 +146,12 @@ function world(opened?: ArtifactOpenConversationResult) {
         ok: true,
         agentId: "agent-1",
         conversations: [
-          { name: MAIN, sessionId: "s-1", updatedAt: "2026-12-17T08:00Z" },
+          {
+            name: MAIN,
+            sessionId: "s-1",
+            updatedAt: "2026-12-17T08:00Z",
+            title: "Is the board green?",
+          },
         ],
       }),
     ),
@@ -434,12 +439,18 @@ describe("what a page reads of its conversation", () => {
     });
   });
 
-  // TEST_SCENARIO: list gives the page each conversation's name and when it changed, never the Session behind it.
-  it("lists names and times only", async () => {
+  // TEST_SCENARIO: list gives the page each conversation's name, the title its first message gave it and when it changed, so the page shows a list a person reads, never the Session behind it.
+  it("lists names, titles and times only", async () => {
     const w = world();
     await expect(w.host.serve(call({ op: "list" }))).resolves.toEqual({
       ok: true,
-      conversations: [{ name: "main", updatedAt: "2026-12-17T08:00Z" }],
+      conversations: [
+        {
+          name: "main",
+          updatedAt: "2026-12-17T08:00Z",
+          title: "Is the board green?",
+        },
+      ],
     });
   });
 });

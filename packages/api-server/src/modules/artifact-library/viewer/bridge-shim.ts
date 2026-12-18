@@ -84,6 +84,13 @@ const CONVERSATION_NAME_CHECK = `
       throw new Error("Provide the conversation as 1 to 64 letters, digits, dots, underscores or hyphens.");
     return name;
   };
+  const freshConversationName = () => {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+  };
 `;
 
 const PAGE_CONVERSATIONS = `
@@ -108,6 +115,7 @@ ${CONVERSATION_NAME_CHECK}
     const ask = (op, fields, pick) =>
       call(Object.assign({ type: ${JSON.stringify(ARTIFACT_CONVERSATION_TYPE)}, op, conversation: name }, fields), pick);
     held.api = Object.freeze({
+      name,
       open: () => ask("open", {}, (data) => {
         held.open = true;
         return { messages: data.messages, steps: data.steps, queue: data.queue, state: data.state, older: data.older };
@@ -141,6 +149,7 @@ ${CONVERSATION_NAME_CHECK}
     conversations.set(name, held);
     return held.api;
   };
+  const newConversation = () => conversation(freshConversationName());
   const conversationList = () =>
     call({ type: ${JSON.stringify(ARTIFACT_CONVERSATION_TYPE)}, op: "list" }, (data) => data.conversations);
 `;
@@ -210,6 +219,7 @@ ${PAGE_CONVERSATIONS}
       return call({ type: ${JSON.stringify(ARTIFACT_WHOAMI_TYPE)} }, (data) => ({ role: data.role, email: data.email, sub: data.sub }));
     },
     conversation,
+    newConversation,
     conversations: conversationList,
     data,
     live: true,
@@ -344,6 +354,11 @@ ${CONVERSATION_NAME_CHECK}
     return Object.assign(new Error("Artifact API request failed: snapshot. " + message), { reason: "snapshot" });
   };
   const phase = () => (navigator.userActivation && navigator.userActivation.isActive) || exploring ? "click" : "loading";
+  const refusedConversation = (name) => {
+    conversationName(name);
+    const refused = () => Promise.reject(refuse());
+    return Object.freeze({ name, open: refused, send: refused, history: refused, stop: refused, close: refused, on() {}, off() {} });
+  };
   return Object.freeze({
     sendPrompt() {
       throw refuse();
@@ -355,11 +370,8 @@ ${CONVERSATION_NAME_CHECK}
     whoami() {
       return Promise.resolve({ role: "public", email: null, sub: null });
     },
-    conversation(name) {
-      conversationName(name);
-      const refused = () => Promise.reject(refuse());
-      return Object.freeze({ open: refused, send: refused, history: refused, stop: refused, close: refused, on() {}, off() {} });
-    },
+    conversation: refusedConversation,
+    newConversation: () => refusedConversation(freshConversationName()),
     conversations() {
       return Promise.reject(refuse());
     },
