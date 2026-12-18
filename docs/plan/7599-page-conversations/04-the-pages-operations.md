@@ -8,11 +8,12 @@
 The server can name a page's conversation and the app can follow it.
 This slice gives the page its calls on `window.platform`, lets the app serve them, and makes every place where a conversation cannot open answer with a reason.
 It also adds the one new thing the owner sees outside the page: a notice when a reply waits for an approval.
+And the runtime takes a prompt into a page's conversation only from the owner.
 After this slice the feature works end to end.
 
 ## Implementation plan
 
-Apply the `/typescript-engineering` skill for the shim and the share host, and `/react-ui-engineering` for `packages/ui`.
+Apply the `/typescript-engineering` skill for the shim, the share host and the runtime, and `/react-ui-engineering` for `packages/ui`.
 
 1. **The messages.**
    In `packages/api-server-api/src/modules/artifact-library/conversation.ts`, add the `artifact.conversation` and `artifact.conversation.event` types and the zod schemas of the README's contract, beside the constants of `prompt.ts`.
@@ -44,9 +45,16 @@ Apply the `/typescript-engineering` skill for the shim and the share host, and `
 5. **The notice for a waiting approval.**
    While a follower of the shown page reports `waitingApproval`, show one line above the page, outside the frame, with the design system's `Notice` as the blocked notice of sealed pages does: that the agent waits for the owner's approval, and an action that opens the Session (`useOpenSession`, as `use-artifact-session-prompt.ts` uses it).
    Page code cannot draw or hide it.
-6. **The shim's tests.**
+6. **Only the owner prompts a page's chat.**
+   An Agent Editor of a Shared Agent can prompt any Session from the session list, a Page Conversation too, and the page would show that prompt as the owner's message.
+   So the runtime takes a frame that names a Sender (`session/prompt`, `_session/steering`, `platform/updateQueued`) into a Session of type `page_conversation` only when its stamped Sender's `sub` is the owner that the Session's key names (`parsePageConversationKey(threadTs).ownerSub`).
+   It answers every other such frame with an error and does not queue, steer or run it; a frame with no stamped Sender is refused too.
+   The runtime knows the Session's type and the stamped Sender when the frame arrives (`stampedSenderOf` in `acp-runtime.ts`), so the check goes there, with the rule as a pure function in `modules/acp/domain/` beside `page-conversation-turn.ts`.
+   The chat relay's check of sub-issue 01 makes sure that only the owner starts the Session, under a key that names the owner, so the key's owner is the Agent's owner.
+   Test it in a topic file beside `acp-runtime-session-identity.test.ts`: the owner's prompt runs; an editor's prompt, steer and queue edit into the owner's Page Conversation are refused and never reach the harness; an editor's prompt into the owner's chat still runs.
+7. **The shim's tests.**
    `packages/api-server/src/__tests__/unit/artifact-bridge-shim.test.ts` asserts the exact list of keys on `window.platform` for the owner and the snapshot shims; update both lists, and cover a call, a refusal and an event in the style of the tests there.
-7. **The spec.**
+8. **The spec.**
    In `page-conversations.feature`, write the Examples that run on the web UI (`@ui`), with a fixture page that draws a minimal chat:
    - "A page chats with its agent in a conversation of its own": Ada sends "Hello" from the page and the agent's reply shows in the page; the chat open beside the page does not get the message.
    - "The owner finds a conversation again": Ada reopens the page and sees the earlier messages.
@@ -67,11 +75,12 @@ Apply the `/typescript-engineering` skill for the shim and the share host, and `
 - [ ] While an approval waits, the page's state is `waiting-approval`, the notice shows outside the frame, its action opens the Session, and the reply goes on after the answer there.
 - [ ] Closing the page while a reply runs does not stop the reply, and the conversation shows it complete at the next open.
 - [ ] A page cannot make the app follow a Session that is not one of its own conversations, whatever it posts.
+- [ ] A prompt, a steer or a queue edit from anyone but the owner into a Page Conversation is refused and never reaches the agent, and the page never shows it.
 - [ ] The shim's key-list tests pass with the new members, and the snapshot shim refuses both calls.
 
 ## Smoke test
 
-Run `mise run //packages/api-server-api:check`, `mise run //packages/api-server:check`, `mise run //packages/api-server:test`, `mise run //packages/ui:check`, `mise run //packages/ui:test` and `mise run check:comment-types`.
+Run `mise run //packages/api-server-api:check`, `mise run //packages/api-server:check`, `mise run //packages/api-server:test`, `mise run //packages/agent-runtime:check`, `mise run //packages/agent-runtime:test`, `mise run //packages/ui:check`, `mise run //packages/ui:test` and `mise run check:comment-types`.
 Run the acceptance Examples of `page-conversations.feature` on the test cluster with `mise run e2e:loop`, per the `cluster-ops` skill.
 Then run steps 1 to 10 of the README's whole-feature smoke test on the local cluster, with a hand-written test page in place of step 1.
 Record the chat in the page and take a screenshot of the notice for the pull request.

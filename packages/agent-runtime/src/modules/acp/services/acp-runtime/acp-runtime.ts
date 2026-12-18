@@ -52,7 +52,10 @@ import {
   createToolActivityReader,
   type ToolActivity,
 } from "../../../changes/index.js";
-import { frameDirectTurn, isDirectSurface } from "../../domain/direct-turn.js";
+import {
+  frameDirectPrompt,
+  isDirectSurface,
+} from "../../domain/direct-turn.js";
 import {
   withChannelRules,
   withLeadingText,
@@ -1768,11 +1771,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         ? null
         : platformString(source, "channelRules"),
     );
-    const framed =
-      isDirectSurface(platformString(source, "surface")) &&
-      deps.sessionMetadata?.get(sessionId)?.meta.threadTs !== undefined
-        ? frameDirectTurn(forward)
-        : forward;
+    const framed = isDirectSurface(platformString(source, "surface"))
+      ? frameDirectPrompt(forward, deps.sessionMetadata?.get(sessionId)?.meta)
+      : forward;
     return rewriteCwd({ ...framed, id: outboundId }, deps.workingDir);
   }
 
@@ -3307,11 +3308,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       }
 
       if (method === "session/resume" && paramsSid) {
-        const incomingMeta = extractPlatformMeta(frame);
-        if (incomingMeta && deps.sessionMetadata) {
-          const current = deps.sessionMetadata.get(paramsSid)?.meta ?? {};
-          deps.sessionMetadata.set(paramsSid, { ...current, ...incomingMeta });
-        }
         bootstrap.requestResume(channel, frame.id, paramsSid);
         return;
       }

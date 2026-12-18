@@ -19,6 +19,12 @@ Given(
 );
 
 Given(
+  "{word} has the page conversations feature turned {word}",
+  async ({ setup }, persona: Persona, state: string) =>
+    setup.flag(persona, "page-conversations", state === "on"),
+);
+
+Given(
   "{word} has an artifact {string} that shows an image from another site",
   async ({ setup, world }, persona: Persona, title: string) =>
     setup.artifact(persona, title, {

@@ -33,3 +33,4 @@ export {
   keycloakShareJwksUrl,
 } from "./infrastructure/keycloak-share-identity.js";
 export { shareSessionCookie } from "./domain/share-session.js";
+export { mayStartPageConversation } from "./domain/page-conversation.js";
