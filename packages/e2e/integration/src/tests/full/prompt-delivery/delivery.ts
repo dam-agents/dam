@@ -67,6 +67,10 @@ export async function reopenMockAgentChat(
     timeout: 60_000,
   });
   await gotoAgentChat(page, agentName, agentId);
+  await openNewestSession(page);
+}
+
+export async function openNewestSession(page: Page): Promise<void> {
   await ensureSidebarExpanded(page);
   await sidebarAgentRow(page, agentName)
     .getByTestId("sidebar-agent-row")
@@ -109,12 +113,15 @@ export async function sendPromptWithImage(
   page: Page,
   text: string,
 ): Promise<void> {
+  const name = "diagram.png";
   await page.getByTestId("prompt-attach-input").setInputFiles({
-    name: "diagram.png",
+    name,
     mimeType: "image/png",
     buffer: PNG_2X2_RED,
   });
-  await expect(page.locator('img[alt="attachment"]').first()).toBeVisible({
+  await expect(
+    page.getByRole("img", { name, exact: true }).first(),
+  ).toBeVisible({
     timeout: 15_000,
   });
   await sendPrompt(page, text);
