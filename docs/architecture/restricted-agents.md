@@ -30,6 +30,7 @@ Everyone who can open the Agent sees the mark beside its name in its chat, in it
 - Its network: nobody widens it, and a request to a host outside the organization waits for its owner ([restricted-agent-network](restricted-agent-network.md)).
 - Its models: it runs only In-house Models, on the harnesses offered to it ([restricted-agent-models](restricted-agent-models.md)).
 - Its Connections: it holds only those the operators allow, they open only the hosts named for them, and every write through a tool asks its owner ([restricted-agent-connections](restricted-agent-connections.md)).
+- What it shows: its replies, chat forms and file previews load nothing from outside, and a link out of the organization asks first ([restricted-agent-content](restricted-agent-content.md)).
 - Who acts on it: only a person signed in, its own key, and its parent's key ([below](#who-acts-on-it)).
 
 ### Who acts on it
@@ -95,6 +96,7 @@ A person's choice of a Restricted Agent in the create menu is recorded as the sa
 - [restricted-agent-network](restricted-agent-network.md): what its network reaches.
 - [restricted-agent-models](restricted-agent-models.md): which models and harnesses it runs.
 - [restricted-agent-connections](restricted-agent-connections.md): which Connections it holds, and its tool calls.
+- [restricted-agent-content](restricted-agent-content.md): what its replies, chat forms and file previews load.
 - [access](access.md): roles and permissions, which the constraint builds on.
 - [grant-scopes](grant-scopes.md): the scope of a grant.
 - [features](features.md): internal features.

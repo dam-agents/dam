@@ -17,6 +17,8 @@ export function A2uiCodeBlock({ component }: Props) {
     ? (component.language ?? "")
     : "";
   return (
-    <Markdown className="prose-flush">{fencedCode(code, language)}</Markdown>
+    <Markdown author="agent" className="prose-flush">
+      {fencedCode(code, language)}
+    </Markdown>
   );
 }

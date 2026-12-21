@@ -46,6 +46,7 @@ export function SkillRenderModal({
   return (
     <SkillMarkdownModal
       title={skill.name}
+      author="platform"
       headerAction={
         hasDrift ? (
           <Button

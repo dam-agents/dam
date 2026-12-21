@@ -4,7 +4,7 @@ import {
   hostCopy,
   type CopyRule,
 } from "../../modules/egress-rules/domain/host-copy.js";
-import { hostMatchCandidates } from "../../modules/egress-rules/domain/host-match.js";
+import { hostMatchCandidates } from "api-server-api";
 import { denyIgnoresPathCase } from "../../modules/egress-rules/domain/path-case.js";
 import { rulePortCovers } from "../../modules/egress-rules/domain/port-match.js";
 

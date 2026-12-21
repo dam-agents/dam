@@ -2,7 +2,7 @@ import type { FunctionImplementation } from "@a2ui/web_core/catalog";
 import { createBasicCatalogFunctions } from "@a2ui/web_core/catalogs/basic/v1";
 import type { DataContext } from "@a2ui/web_core/resolution";
 
-import { A2uiExpressionError, toText } from "./values.js";
+import { A2uiExpressionError, type EvalContext, toText } from "./values.js";
 
 const LOCALE =
   typeof navigator === "undefined" ? undefined : navigator.language;
@@ -21,7 +21,10 @@ export const BASIC_VALIDATORS: ReadonlySet<string> = new Set([
 
 const NO_CONTEXT = {} as DataContext;
 
-function openUrl(args: Record<string, unknown>): undefined {
+function openUrl(
+  args: Record<string, unknown>,
+  openLink: EvalContext["openLink"],
+): undefined {
   let url: URL;
   try {
     url = new URL(toText(args.url), window.location.href);
@@ -36,15 +39,16 @@ function openUrl(args: Record<string, unknown>): undefined {
       "EXECUTION_ERROR",
       `openUrl only opens http and https links, not ${url.protocol}`,
     );
-  window.open(url.href, "_blank", "noopener,noreferrer");
+  openLink(url.href);
   return undefined;
 }
 
 export function runBuiltin(
   name: string,
   args: Record<string, unknown>,
+  openLink: EvalContext["openLink"],
 ): unknown {
-  if (name === "openUrl") return openUrl(args);
+  if (name === "openUrl") return openUrl(args, openLink);
   const implementation = IMPLEMENTATIONS.get(name);
   if (!implementation)
     throw new A2uiExpressionError(

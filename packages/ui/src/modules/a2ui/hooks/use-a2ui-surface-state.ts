@@ -5,6 +5,7 @@ import { useCallback, useMemo, useState } from "react";
 
 import { emitToast } from "../../../lib/toast.js";
 import { useStore } from "../../../store.js";
+import { useOpenAgentLink } from "../../agents/hooks/use-open-agent-link.js";
 import { useA2uiSendPrompt } from "../contexts/a2ui-action-context.js";
 import type { A2uiScope } from "../contexts/a2ui-scope-context.js";
 import type {
@@ -26,6 +27,7 @@ export function useA2uiSurfaceState(
   withRendererMetadata: (text: string) => string,
 ): A2uiSurfaceState {
   const sendPrompt = useA2uiSendPrompt();
+  const openLink = useOpenAgentLink();
   const editKey = a2uiEditKey(sessionKey, surface);
   const edited = useStore((state) => state.a2uiEdits[editKey]);
   const setEdit = useStore((state) => state.setA2uiEdit);
@@ -85,6 +87,7 @@ export function useA2uiSurfaceState(
           indexes: scope.indexes,
           catalogId: surface.catalogId,
           userActivation: true,
+          openLink,
         });
       } catch (error) {
         emitToast({
@@ -93,7 +96,7 @@ export function useA2uiSurfaceState(
         });
       }
     },
-    [dataModel, surface.catalogId],
+    [dataModel, surface.catalogId, openLink],
   );
 
   return useMemo(

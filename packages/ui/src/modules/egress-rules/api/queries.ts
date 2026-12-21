@@ -31,7 +31,7 @@ export function useCurrentPreset(agentId: string | null) {
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the install's hosts inside the organization, which a Restricted Agent reaches without asking; read only where such an agent's network is shown.
+// UNIT_BOUNDARY_DESCRIPTION: the install's hosts inside the organization, which a Restricted Agent reaches without asking; read only where such an agent's network is shown, or where held content of an Agent is shown, whose links to these hosts open without a question.
 export function useInsideHosts(enabled: boolean) {
   return useQuery(
     trpc.egressRules.insideHosts.queryOptions(enabled ? undefined : skipToken),

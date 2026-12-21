@@ -47,7 +47,7 @@ export function TermsView() {
         </p>
       )}
       <TermsMeta version={doc.version} accepted={latest.data} />
-      <Markdown>{doc.text}</Markdown>
+      <Markdown author="platform">{doc.text}</Markdown>
       {!acceptedCurrent && (
         <div className="mt-8 flex gap-3 items-center">
           <AcceptButton

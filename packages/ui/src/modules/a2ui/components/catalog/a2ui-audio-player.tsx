@@ -1,5 +1,6 @@
 import type { AudioPlayerComponent } from "api-server-api/chat-forms";
 
+import { AgentMedia } from "../../../agents/components/agent-media.js";
 import { useA2uiBindings } from "../../hooks/use-a2ui-bindings.js";
 import { safeMediaUrl } from "../../lib/safe-url.js";
 
@@ -19,7 +20,9 @@ export function A2uiAudioPlayer({ component }: Props) {
           {description}
         </figcaption>
       )}
-      <audio src={src} controls preload="metadata" className="w-full" />
+      <AgentMedia kind="audio" address={src}>
+        <audio src={src} controls preload="metadata" className="w-full" />
+      </AgentMedia>
     </figure>
   );
 }

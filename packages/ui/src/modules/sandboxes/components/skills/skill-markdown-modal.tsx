@@ -52,10 +52,12 @@ export function SkillMarkdownModal({
   isPending,
   isError,
   content,
+  author,
   footer,
   onClose,
 }: {
   title: string;
+  author: "platform" | "agent";
   chips?: ReactNode;
   headerAction?: ReactNode;
   stateControl?: ReactNode;
@@ -153,7 +155,7 @@ export function SkillMarkdownModal({
                   {frontmatter}
                 </pre>
               )}
-              <Markdown>{body}</Markdown>
+              <Markdown author={author}>{body}</Markdown>
             </>
           )}
         </div>

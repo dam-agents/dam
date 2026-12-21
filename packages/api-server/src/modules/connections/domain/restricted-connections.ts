@@ -6,7 +6,7 @@ import {
   type Connection,
 } from "api-server-api";
 import { z } from "zod";
-import { insideHostFor } from "../../egress-rules/domain/inside-hosts.js";
+import { insideHostFor } from "api-server-api";
 
 // UNIT_BOUNDARY_DESCRIPTION: one Connection the install's operator allows for Restricted Agents: its Template, and the hosts it may open there, each a host name or a `*.parent` wildcard.
 export const restrictedConnectionEntry = z.object({

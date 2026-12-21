@@ -1,4 +1,4 @@
-import { expect } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
 import { promptWhenSettled, type Turn } from "../../acp.js";
 import type { World } from "../../world.js";
@@ -30,6 +30,24 @@ export function apiChat(world: World): ChatDriver {
       if (text === undefined) expect(turn!.reply).not.toBe("");
       else expect(turn!.reply).toContain(text);
       expect(turn!.stopReason).toBe("end_turn");
+    },
+    async followLink() {
+      test.skip(true, "a reply is shown only in a browser");
+    },
+    async expectImageAsLink() {
+      test.skip(true, "a reply is shown only in a browser");
+    },
+    async expectReadOnlyPdf() {
+      test.skip(true, "a PDF preview is shown only in a browser");
+    },
+    async expectAskedToOpen() {
+      test.skip(true, "a reply is shown only in a browser");
+    },
+    async expectNothingReachedOtherSite() {
+      test.skip(true, "a reply is shown only in a browser");
+    },
+    async expectLoadedFromOtherSite() {
+      test.skip(true, "a reply is shown only in a browser");
     },
   };
 }

@@ -10,6 +10,7 @@ import { useToggleSet } from "../../../hooks/use-toggle-set.js";
 import { useUnsavedGuard } from "../../../hooks/use-unsaved-guard.js";
 import { emitToast } from "../../../lib/toast.js";
 import { useStore } from "../../../store.js";
+import { useOutsideContent } from "../../agents/contexts/outside-content-context.js";
 import { useFilePromotion } from "../../artifacts/hooks/use-file-promotion.js";
 import { ArtifactIcon } from "../../artifacts/lib/artifact-icon.js";
 import { SidePanelCloseButton } from "../../sessions/components/side-panel-close-button.js";
@@ -40,7 +41,10 @@ interface EditDraft {
 export function FileViewer({ file, onClose, onOpenFile }: Props) {
   const { path, content, binary, mimeType: mime, tooLarge } = file;
   const isPdf = mime === "application/pdf";
-  const renderable = mime !== undefined && RENDERABLE_MIMES.has(mime);
+  const outside = useOutsideContent();
+  const shownAsSource = outside === "held" && mime === "text/html";
+  const renderable =
+    mime !== undefined && RENDERABLE_MIMES.has(mime) && !shownAsSource;
   const platformInstructions = path === PLATFORM_INSTRUCTIONS_PATH;
   const editable = !binary && !tooLarge && !platformInstructions;
 
@@ -123,14 +127,14 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
 
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   useEffect(() => {
-    if (!isPdf || !content) {
+    if (!isPdf || !content || outside === "held") {
       setPdfBlobUrl(null);
       return;
     }
     const url = URL.createObjectURL(base64ToBlob(content, "application/pdf"));
     setPdfBlobUrl(url);
     return () => URL.revokeObjectURL(url);
-  }, [content, isPdf]);
+  }, [content, isPdf, outside]);
 
   const promotionLabel = promotion.pending
     ? "Publishing…"
@@ -240,6 +244,12 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
         <p className="px-4 py-2 border-b border-border text-xs text-muted-foreground">
           This file holds the platform's instructions and is read-only. Put your
           own instructions in <code>work/AGENTS.md</code>.
+        </p>
+      )}
+      {!editMode && shownAsSource && (
+        <p className="px-4 py-2 border-b border-border text-xs text-muted-foreground">
+          Shown as source: a page can send data outside your organization when
+          it opens.
         </p>
       )}
       <div

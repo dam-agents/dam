@@ -63,7 +63,11 @@ function TextPart({
         />
       );
     return (
-      <Markdown className={CAPPED_CODE_BLOCK} onFileClick={onFileClick}>
+      <Markdown
+        author="agent"
+        className={CAPPED_CODE_BLOCK}
+        onFileClick={onFileClick}
+      >
         {text}
       </Markdown>
     );

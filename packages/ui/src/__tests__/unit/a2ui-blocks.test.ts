@@ -26,6 +26,7 @@ const { A2uiBlock } =
 import { buildConversation } from "../../modules/a2ui/lib/build-conversation.js";
 import { composerLocked } from "../../modules/a2ui/lib/composer-lock.js";
 import { evaluate } from "../../modules/a2ui/lib/functions/evaluate.js";
+import { refuseLink } from "../../modules/a2ui/lib/functions/values.js";
 import { failedChecks } from "../../modules/a2ui/lib/validation.js";
 
 const CREATE = JSON.stringify([
@@ -64,6 +65,7 @@ function ctx(model: unknown, indexes: number[] = []) {
     indexes,
     catalogId: BASIC_CATALOG_ID,
     userActivation: false,
+    openLink: refuseLink,
   };
 }
 

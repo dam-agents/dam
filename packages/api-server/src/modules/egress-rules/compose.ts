@@ -7,7 +7,7 @@ import {
 import { hostCopy } from "./domain/host-copy.js";
 import type { EgressRuleRow } from "./domain/types.js";
 import { createEgressRulesRepository } from "./infrastructure/egress-rules-repository.js";
-import { insideHostFor } from "./domain/inside-hosts.js";
+import { insideHostFor } from "api-server-api";
 import { rulePortCovers } from "./domain/port-match.js";
 import {
   createEgressRulesService,
