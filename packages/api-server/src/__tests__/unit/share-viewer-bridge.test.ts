@@ -732,10 +732,10 @@ describe("the share page relay", () => {
    * under the call's id, and nothing is sent to the share host.
    */
   it("answers a conversation call at once with share-link", () => {
-    const relayScript = [
-      ...page(true).matchAll(/<script>([\s\S]*?)<\/script>/g),
-    ]
-      .map((m) => m[1] ?? "")
+    const relayScript = page(true)
+      .split("<script>")
+      .slice(1)
+      .map((part) => part.split("</script>")[0] ?? "")
       .find((script) => script.includes("relay-status"));
     const pagePost = vi.fn();
     const pageWindow = { postMessage: pagePost };
