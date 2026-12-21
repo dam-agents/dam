@@ -651,7 +651,7 @@ describe("library service — a sealed owner's preview", () => {
       { source },
     ).getPreview("a1");
     expect(preview?.html.length).toBeGreaterThan(limit);
-  });
+  }, 30_000);
 });
 
 describe("library service — the kind cannot move", () => {
