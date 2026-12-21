@@ -29,7 +29,7 @@ import type {
 } from "../../modules/sessions/lib/session-follower.js";
 import type { Message } from "../../types.js";
 
-const SECRET = "SECRET-7599";
+const WITHHELD = "WITHHELD-7599";
 
 const MAIN = pageConversationNameSchema.parse("main");
 
@@ -75,7 +75,7 @@ const replied = (id: string, text: string, streaming = false): Message => ({
   id,
   role: "assistant",
   parts: [
-    { kind: "thought", text: `${SECRET} thinking` },
+    { kind: "thought", text: `${WITHHELD} thinking` },
     { kind: "text", text },
   ],
   streaming,
@@ -397,7 +397,7 @@ describe("what a page reads of its conversation", () => {
         state: "idle",
       },
     ]);
-    expect(JSON.stringify([answer, w.pushed])).not.toContain(SECRET);
+    expect(JSON.stringify([answer, w.pushed])).not.toContain(WITHHELD);
   });
 
   // TEST_SCENARIO: a page asks twice for the page of history before one cursor, as a double click on "load earlier" does; the app loads that page once and answers both, and a cursor it has used is not used again.

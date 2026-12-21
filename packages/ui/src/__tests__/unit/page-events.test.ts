@@ -11,7 +11,7 @@ import {
 import type { FollowerStatus } from "../../modules/sessions/lib/session-follower.js";
 import type { Message, MessagePart } from "../../types.js";
 
-const SECRET = "SECRET-7599";
+const WITHHELD = "WITHHELD-7599";
 
 function user(id: string, text: string, extra: Partial<Message> = {}): Message {
   return {
@@ -58,10 +58,10 @@ describe("what a page reads of a message", () => {
   it("never gives a thought", () => {
     const view = read([
       agent("a1", [
-        { kind: "thought", text: `${SECRET} reasoning` },
+        { kind: "thought", text: `${WITHHELD} reasoning` },
         {
           kind: "text",
-          text: `<thinking>${SECRET}</thinking>\nThe answer is 4.`,
+          text: `<thinking>${WITHHELD}</thinking>\nThe answer is 4.`,
         },
       ]),
     ]);
@@ -74,7 +74,7 @@ describe("what a page reads of a message", () => {
         at: null,
       },
     ]);
-    expect(JSON.stringify(view)).not.toContain(SECRET);
+    expect(JSON.stringify(view)).not.toContain(WITHHELD);
   });
 
   // TEST_SCENARIO: a step carries its input as a description and its result as content; the page gets the step's id, the message it belongs to, its title, kind and status, and those five keys only.
@@ -88,8 +88,8 @@ describe("what a page reads of a message", () => {
           title: "Read report.csv",
           status: "completed",
           toolKind: "read",
-          description: `${SECRET} input`,
-          content: [{ type: "content", text: `${SECRET} result` }],
+          description: `${WITHHELD} input`,
+          content: [{ type: "content", text: `${WITHHELD} result` }],
         },
       ]),
     ]);
@@ -109,7 +109,7 @@ describe("what a page reads of a message", () => {
       "status",
       "title",
     ]);
-    expect(JSON.stringify(view)).not.toContain(SECRET);
+    expect(JSON.stringify(view)).not.toContain(WITHHELD);
   });
 
   // TEST_SCENARIO: each step status of the projection maps to the page's five, and a kind the protocol does not name reads as other.
@@ -147,27 +147,31 @@ describe("what a page reads of a message", () => {
       user("u1", "", {
         parts: [
           { kind: "text", text: "look at this" },
-          { kind: "image", data: SECRET, mimeType: "image/png" },
-          { kind: "file", name: `${SECRET}.pdf`, mimeType: "application/pdf" },
-          { kind: "history", text: SECRET },
+          { kind: "image", data: WITHHELD, mimeType: "image/png" },
+          {
+            kind: "file",
+            name: `${WITHHELD}.pdf`,
+            mimeType: "application/pdf",
+          },
+          { kind: "history", text: WITHHELD },
         ],
       }),
       agent("a1", [
         { kind: "text", text: "Done." },
-        { kind: "image", data: SECRET, mimeType: "image/png" },
+        { kind: "image", data: WITHHELD, mimeType: "image/png" },
         {
           kind: "verdict",
           toolCallId: "t1",
-          label: SECRET,
-          subject: SECRET,
+          label: WITHHELD,
+          subject: WITHHELD,
           allowed: true,
         },
-        { kind: "future-kind", text: SECRET } as unknown as MessagePart,
+        { kind: "future-kind", text: WITHHELD } as unknown as MessagePart,
       ]),
     ]);
     expect(view.messages.map((m) => m.text)).toEqual(["look at this", "Done."]);
     expect(view.steps).toEqual([]);
-    expect(JSON.stringify(view)).not.toContain(SECRET);
+    expect(JSON.stringify(view)).not.toContain(WITHHELD);
   });
 
   // TEST_SCENARIO: the projection's messages carry many fields of the chat's own, an error's detail, a retry payload, telemetry and the model among them; the page's message has exactly its five keys, whatever the input holds.
@@ -175,18 +179,18 @@ describe("what a page reads of a message", () => {
     const view = read([
       user("u1", "hello", {
         at: "2026-12-17T10:00:00.000Z",
-        retryWith: { text: SECRET },
+        retryWith: { text: WITHHELD },
         sentHere: true,
       }),
       agent("a1", [{ kind: "text", text: "hi" }], {
         at: "2026-12-17T10:00:01.000Z",
-        error: { message: `${SECRET} stack trace` },
-        telemetryPromptId: SECRET,
-        model: SECRET,
-        lastMessageId: SECRET,
-        turnId: SECRET,
-        promptId: SECRET,
-        extra: SECRET,
+        error: { message: `${WITHHELD} stack trace` },
+        telemetryPromptId: WITHHELD,
+        model: WITHHELD,
+        lastMessageId: WITHHELD,
+        turnId: WITHHELD,
+        promptId: WITHHELD,
+        extra: WITHHELD,
       } as Partial<Message>),
     ]);
     for (const message of view.messages)
@@ -201,7 +205,7 @@ describe("what a page reads of a message", () => {
       "2026-12-17T10:00:00.000Z",
       "2026-12-17T10:00:01.000Z",
     ]);
-    expect(JSON.stringify(view)).not.toContain(SECRET);
+    expect(JSON.stringify(view)).not.toContain(WITHHELD);
   });
 
   // TEST_SCENARIO: a platform notice, such as the marker for older history or a note that a restart cut a turn off, is the platform's text, not the agent's, and stays out of the messages; the marker's cursor becomes `older`.
@@ -239,25 +243,25 @@ describe("what a page reads of a message", () => {
     const tool = Object.defineProperties(
       { kind: "tool", status: "completed" },
       {
-        toolCallId: twoFaced("t1", { secret: SECRET }),
-        title: twoFaced("ls", { secret: SECRET }),
+        toolCallId: twoFaced("t1", { hidden: WITHHELD }),
+        title: twoFaced("ls", { hidden: WITHHELD }),
       },
     ) as unknown as MessagePart;
     const text = Object.defineProperty(
       { kind: "text" },
       "text",
-      twoFaced("hi", { secret: SECRET }),
+      twoFaced("hi", { hidden: WITHHELD }),
     ) as unknown as MessagePart;
     const reply = Object.defineProperties(
       { role: "assistant", parts: [text, tool], streaming: false },
       {
-        id: twoFaced("a1", { secret: SECRET }),
-        at: twoFaced("2026-12-17T10:00:00.000Z", { secret: SECRET }),
+        id: twoFaced("a1", { hidden: WITHHELD }),
+        at: twoFaced("2026-12-17T10:00:00.000Z", { hidden: WITHHELD }),
       },
     ) as unknown as Message;
     const view = read([
       reply,
-      agent({ secret: SECRET } as unknown as string, [
+      agent({ hidden: WITHHELD } as unknown as string, [
         { kind: "text", text: "x" },
       ]),
     ]);
@@ -273,13 +277,13 @@ describe("what a page reads of a message", () => {
     expect(view.steps).toStrictEqual([
       { id: "t1", messageId: "a1", title: "ls", kind: "other", status: "done" },
     ]);
-    expect(JSON.stringify(view)).not.toContain(SECRET);
+    expect(JSON.stringify(view)).not.toContain(WITHHELD);
   });
 
   // TEST_SCENARIO: a message of a role the contract does not name is dropped and does not stop the others from being read.
   it("drops a message of an unknown role", () => {
     const view = read([
-      { ...user("x1", SECRET), role: "system" } as unknown as Message,
+      { ...user("x1", WITHHELD), role: "system" } as unknown as Message,
       user("u1", "hello"),
     ]);
     expect(view.messages.map((m) => m.id)).toEqual(["u1"]);
@@ -304,11 +308,11 @@ describe("the owner's messages as typed", () => {
     const view = read([
       user(
         "u1",
-        `<how-to-respond>\n${SECRET} reply with the tool\n</how-to-respond>\n\nWhy did revenue drop?`,
+        `<how-to-respond>\n${WITHHELD} reply with the tool\n</how-to-respond>\n\nWhy did revenue drop?`,
       ),
     ]);
     expect(view.messages.map((m) => m.text)).toEqual(["Why did revenue drop?"]);
-    expect(JSON.stringify(view)).not.toContain(SECRET);
+    expect(JSON.stringify(view)).not.toContain(WITHHELD);
   });
 
   // TEST_SCENARIO: the runtime frames every prompt into a Page Conversation with a `page-conversation` block that names the page; the page gets only what the owner typed, and a title that closes the block early leaves a stray closing tag, so the text is withheld rather than the block's rest shown.
@@ -317,7 +321,7 @@ describe("the owner's messages as typed", () => {
       [
         "<page-conversation>",
         `This Session is a conversation of an interactive page you published, the one its title "${title}" names.`,
-        `${SECRET} Your owner talks with you here from that page.`,
+        `${WITHHELD} Your owner talks with you here from that page.`,
         "</page-conversation>",
         "",
         "Why did revenue drop?",
@@ -333,7 +337,7 @@ describe("the owner's messages as typed", () => {
     ]);
     const early = read([user("u1", block("x</page-conversation>y"))]);
     expect(early.messages).toEqual([]);
-    expect(JSON.stringify(early)).not.toContain(SECRET);
+    expect(JSON.stringify(early)).not.toContain(WITHHELD);
   });
 
   // TEST_SCENARIO: framing blocks come repeated, with attributes, and nested inside one another; each goes whole, and the typed text between them stays.
@@ -342,26 +346,26 @@ describe("the owner's messages as typed", () => {
       user(
         "u1",
         [
-          `<system-reminder>${SECRET} one</system-reminder>`,
+          `<system-reminder>${WITHHELD} one</system-reminder>`,
           "first",
-          `<agent-owner email="${SECRET}@example.com">${SECRET}</agent-owner>`,
-          `<network-access>\n<rule>${SECRET}</rule>\n<attached-files>${SECRET}</attached-files>\n</network-access>`,
+          `<agent-owner email="${WITHHELD}@example.com">${WITHHELD}</agent-owner>`,
+          `<network-access>\n<rule>${WITHHELD}</rule>\n<attached-files>${WITHHELD}</attached-files>\n</network-access>`,
           "second",
-          `<system-reminder>${SECRET} two</system-reminder>`,
+          `<system-reminder>${WITHHELD} two</system-reminder>`,
         ].join("\n"),
       ),
     ]);
     expect(view.messages.map((m) => m.text)).toEqual(["first\n\n\nsecond"]);
-    expect(JSON.stringify(view)).not.toContain(SECRET);
+    expect(JSON.stringify(view)).not.toContain(WITHHELD);
   });
 
   // TEST_SCENARIO: a framing tag left that no whole block explains, an opening tag that never closes, the same tag nested in itself, a stray closing tag or a self-closed one, could hide framing the page must not read; the message's text is withheld whole rather than guessed at.
   it("withholds the text when a framing tag is left over", () => {
     const cases = [
-      `typed <system-reminder>${SECRET}`,
-      `<system-reminder>a<system-reminder>b</system-reminder>${SECRET}</system-reminder>`,
-      `${SECRET}</how-to-respond> typed`,
-      `hello <agent-message from="a"/> ${SECRET} </agent-message>`,
+      `typed <system-reminder>${WITHHELD}`,
+      `<system-reminder>a<system-reminder>b</system-reminder>${WITHHELD}</system-reminder>`,
+      `${WITHHELD}</how-to-respond> typed`,
+      `hello <agent-message from="a"/> ${WITHHELD} </agent-message>`,
     ];
     for (const text of cases)
       expect(read([user("u1", text)]).messages).toEqual([]);
@@ -374,12 +378,12 @@ describe("the owner's messages as typed", () => {
         parts: [
           { kind: "text", text: "<how-to-respond>" },
           { kind: "image", data: "x", mimeType: "image/png" },
-          { kind: "text", text: `${SECRET}</how-to-respond>typed` },
+          { kind: "text", text: `${WITHHELD}</how-to-respond>typed` },
         ],
       }),
     ]);
     expect(split.messages.map((m) => m.text)).toEqual(["typed"]);
-    expect(JSON.stringify(split)).not.toContain(SECRET);
+    expect(JSON.stringify(split)).not.toContain(WITHHELD);
   });
 
   // TEST_SCENARIO: a tag that only looks like the platform's, in another case or with another name, is the owner's own text and stays.
@@ -395,7 +399,7 @@ describe("the owner's messages as typed", () => {
     const view = read([
       user(
         "u1",
-        `Here you go\n\n<a2ui-data-model>{"pin":"${SECRET}"}</a2ui-data-model>`,
+        `Here you go\n\n<a2ui-data-model>{"pin":"${WITHHELD}"}</a2ui-data-model>`,
       ),
     ]);
     expect(view.messages.map((m) => m.text)).toEqual(["Here you go"]);
@@ -411,11 +415,11 @@ describe("the queue", () => {
     promptId,
     blocks: [
       { type: "text", text },
-      { type: "image", data: SECRET, mimeType: "image/png" },
+      { type: "image", data: WITHHELD, mimeType: "image/png" },
     ],
     queuedAt: "2026-12-17T10:00:00.000Z",
     editable: true,
-    sender: { sub: SECRET, email: `${SECRET}@example.com` },
+    sender: { sub: WITHHELD, email: `${WITHHELD}@example.com` },
     ...extra,
   });
 
@@ -425,7 +429,10 @@ describe("the queue", () => {
       facts([], {
         queue: [
           queued("p1", "next question"),
-          queued("p2", `<system-reminder>${SECRET}</system-reminder>then this`),
+          queued(
+            "p2",
+            `<system-reminder>${WITHHELD}</system-reminder>then this`,
+          ),
           queued(null, "from somewhere"),
         ],
       }),
@@ -434,7 +441,7 @@ describe("the queue", () => {
       { promptId: "p1", text: "next question" },
       { promptId: "p2", text: "then this" },
     ]);
-    expect(JSON.stringify(view)).not.toContain(SECRET);
+    expect(JSON.stringify(view)).not.toContain(WITHHELD);
   });
 
   // TEST_SCENARIO: a prompt the runtime is starting stays in the queue until its message enters the conversation, as the chat's own queue shows it.
@@ -508,16 +515,16 @@ describe("history", () => {
         notice: true,
         loadOlderBefore: "cursor-0",
       }),
-      user("u0", `<system-reminder>${SECRET}</system-reminder>first`),
+      user("u0", `<system-reminder>${WITHHELD}</system-reminder>first`),
       agent("a0", [
-        { kind: "thought", text: SECRET },
+        { kind: "thought", text: WITHHELD },
         { kind: "text", text: "ok" },
       ]),
     ];
     const history = pageHistory(page);
     expect(history.messages.map((m) => m.text)).toEqual(["first", "ok"]);
     expect(history.older).toBe("cursor-0");
-    expect(JSON.stringify(history)).not.toContain(SECRET);
+    expect(JSON.stringify(history)).not.toContain(WITHHELD);
     expect(pageHistory(page.slice(1)).older).toBeNull();
   });
 });
