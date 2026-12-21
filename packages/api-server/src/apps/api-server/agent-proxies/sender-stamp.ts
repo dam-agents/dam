@@ -1,4 +1,8 @@
-import type { Sender } from "agent-runtime-api";
+import {
+  CONFIGURE_SESSION_METHOD,
+  PIN_MODEL_METHOD,
+  type Sender,
+} from "agent-runtime-api";
 import {
   isNonNullObject,
   isRequest,
@@ -11,6 +15,11 @@ const SENT_BY_A_PERSON = new Set([
   STEER_METHOD,
   "platform/updateQueued",
   "platform/rewriteFrom",
+  CONFIGURE_SESSION_METHOD,
+  PIN_MODEL_METHOD,
+  "session/set_config_option",
+  "session/set_mode",
+  "session/set_model",
 ]);
 
 function withPlatformStamp(
@@ -29,7 +38,8 @@ function withPlatformStamp(
 /**
  * UNIT_BOUNDARY_DESCRIPTION: writes the person signed in on the chat socket
  * into the frames that make them a Sender (a prompt, a steer, a queue edit, a
- * rewrite) and into their answer to a permission request. It replaces
+ * rewrite, a change of a Session's settings) and into their answer to a
+ * permission request. It replaces
  * whatever the client wrote there, because only the relay knows who is signed
  * in. Null when the frame needs no stamp, so the relay passes it on unchanged.
  */

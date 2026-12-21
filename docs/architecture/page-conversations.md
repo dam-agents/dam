@@ -1,6 +1,6 @@
 # Page conversations
 
-Last verified: 2026-12-18
+Last verified: 2026-12-21
 
 An [interactive page](interactive-pages.md) can hold a conversation with the Agent that published it.
 A **Page Conversation** is a Session that belongs to one page, its owner and a name.
@@ -86,10 +86,10 @@ A message sent while a reply runs waits in the queue or goes into the running re
 The first message creates the Session with the type, key, title and model that the `api-server` chose.
 Two quick first messages create one Session.
 
-Only the owner writes in a Page Conversation, because the page shows every message in it as the owner's.
+Only the owner writes in a Page Conversation, because the page shows every message in it as the owner's, and its settings hold the tool approval.
 An Agent Editor, a parent Agent or a Schedule can still reach the Session.
-So the runtime takes a prompt, a steer or a queue edit into it only when the Sender that the chat relay stamped is the owner that the Session's key names.
-It answers every other such frame with an error, a frame with no Sender too, and never queues, steers or runs it.
+So the runtime takes a prompt, a steer, a queue edit or a settings change only when the chat relay stamped the owner that its key names as Sender.
+It refuses every other such frame, also one with no Sender, and never takes it.
 A client that gets this error reports the send as failed and never sends it again, as for any refused prompt.
 
 Stop takes no message back: once the runtime has taken each message the page sent, started or queued, it cancels the reply that runs, and the state turns stopped.
@@ -135,7 +135,7 @@ The security log records each open and list that the `api-server` answers, with 
 - A conversation opens only for the artifact's owner, in the app, on the latest version of a page shown sealed.
 - A page never answers an approval, and the notice of a waiting approval is outside its frame.
 - The server never creates a Page Conversation; the owner's first message does.
-- Only the owner writes in a Page Conversation: a prompt, a steer or a queue edit from anyone else never reaches the harness, and the page never shows it.
+- Only the owner writes in a Page Conversation: a prompt, a steer, a queue edit or a settings change from anyone else is refused.
 - Closing a conversation or the page, or showing a new document, never stops a reply.
 - A resume never changes a Session's type or key, so an existing chat never turns into a page's conversation.
 

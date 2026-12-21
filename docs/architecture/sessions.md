@@ -41,7 +41,7 @@ An image may declare a **session-history provider**, which fills the log from th
 The runtime also keeps who did what in a Session ([agent editors](agent-editors.md#who-did-what)).
 The api-server's relay stamps each prompt with its **Sender**, and the runtime records it with the prompt; the harness never sees it.
 The first Sender is the Session's **Session Starter**.
-A [Page Conversation](page-conversations.md) takes a prompt, a steer or a queue edit only from the owner that its key names.
+A [Page Conversation](page-conversations.md) takes writes, settings included, only from the owner that its key names.
 The session list reports when each Sender last sent a prompt.
 A search by name keeps the Sessions whose title contains the text.
 

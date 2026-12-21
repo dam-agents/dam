@@ -1,8 +1,8 @@
 /**
  * TEST_OVERVIEW: who may write in a Session. A Page Conversation takes a
- * prompt, a steer or a queue edit only from the owner that its key names,
- * because its page shows every message as the owner's; every other Session
- * takes them from anyone, with a Sender or without.
+ * prompt, a steer, a queue edit or a settings change only from the owner that
+ * its key names, because its page shows every message as the owner's; every
+ * other Session takes them from anyone, with a Sender or without.
  */
 import { describe, expect, it } from "vitest";
 

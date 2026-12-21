@@ -6,6 +6,7 @@ import {
   isRequest,
   isResponse,
   parseFrame,
+  stampedSenderOf,
   type JsonRpcFrame,
 } from "api-server-api";
 import type { PromptQueueStore } from "./prompt-queue-store.js";
@@ -45,6 +46,10 @@ import {
 import type { EnvChange } from "../../runtime-channel/drivers/env-plugin.js";
 import type { KeepPolicy } from "../../processes/index.js";
 import { platformOf, withPlatform } from "../domain/platform-meta.js";
+import {
+  PAGE_CONVERSATION_WRITE_REFUSED,
+  takesSender,
+} from "../domain/page-conversation-writer.js";
 import { listingFailureMessage } from "../../model-catalog/domain/listing-failure.js";
 
 export interface LeasePair {
@@ -1174,6 +1179,20 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
     };
   }
 
+  function refusedSetting(
+    real: ClientChannel,
+    id: unknown,
+    params: Record<string, unknown> | undefined,
+    meta: PlatformSessionMeta,
+  ): boolean {
+    if (takesSender(meta, stampedSenderOf(params, "sender"))) return false;
+    deps.log(
+      `refused a settings change of ${String(params?.sessionId)}: only the owner of a page's conversation changes it`,
+    );
+    refuse(real, id, PAGE_CONVERSATION_WRITE_REFUSED);
+    return true;
+  }
+
   function pinModel(
     real: ClientChannel,
     id: unknown,
@@ -1190,6 +1209,7 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       refuse(real, id, { code: -32602, message: "Unknown session" });
       return;
     }
+    if (refusedSetting(real, id, params, entry.meta)) return;
     const revoked = revokedAlias(model);
     if (revoked !== null) {
       refuse(real, id, providerRemoved(revoked, revoked));
@@ -1261,6 +1281,7 @@ export function createLeaseRouter(deps: LeaseRouterDeps): LeaseRouter {
       refuse(real, id, { code: -32602, message: "Unknown session" });
       return;
     }
+    if (refusedSetting(real, id, params, entry.meta)) return;
     const changes = isNonNullObject(params?.settings) ? params.settings : {};
     const merged: Record<string, unknown> = { ...entry.meta.settings };
     for (const [key, value] of Object.entries(changes))

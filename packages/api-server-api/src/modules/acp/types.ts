@@ -524,8 +524,8 @@ export function buildPlatformVerdictRecordedNotification(
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: where the api-server's relay writes the person
- * signed in on the socket: the Sender of a prompt, a queue edit or a rewrite
- * in `params._meta.platform.sender`, and who answered a permission request in
+ * signed in on the socket: the Sender of a prompt, a queue edit, a rewrite or
+ * a settings change in `params._meta.platform.sender`, and who answered a permission request in
  * `result._meta.platform.answeredBy`. The relay replaces what a client wrote
  * there, so the runtime trusts only these two places.
  */

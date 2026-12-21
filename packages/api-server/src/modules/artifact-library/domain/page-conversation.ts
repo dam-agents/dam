@@ -125,8 +125,8 @@ function olderThan(a: ListedSession, b: ListedSession): boolean {
  * spell it; so the Session must also have been started by the page's owner.
  * That keeps out a Session that another person started through the chat
  * relay. Later writes are the runtime's to refuse: it takes a prompt, a
- * steer or a queue edit into a Page Conversation only from the owner that
- * its key names. The runtime keeps a Session's type and key as it was created. A Session that never had a prompt is skipped: some harnesses keep no
+ * steer, a queue edit or a settings change into a Page Conversation only
+ * from the owner that its key names. The runtime keeps a Session's type and key as it was created. A Session that never had a prompt is skipped: some harnesses keep no
  * transcript for it, so it cannot be loaded later. When two Sessions match, as when two tabs send a
  * first message at the same moment, the older one is the conversation, so
  * every open answers the same one.
