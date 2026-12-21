@@ -1,4 +1,4 @@
-import { canonicalEgressHost } from "api-server-api";
+import { canonicalEgressHost } from "./host.js";
 
 import { hostMatchCandidates } from "./host-match.js";
 

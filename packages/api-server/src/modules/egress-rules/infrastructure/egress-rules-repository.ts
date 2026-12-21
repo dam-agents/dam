@@ -10,7 +10,7 @@ import type {
   RuleVerdict,
 } from "api-server-api";
 import type { EgressRuleRow } from "../domain/types.js";
-import { hostMatchCandidates } from "../domain/host-match.js";
+import { hostMatchCandidates } from "api-server-api";
 import { rulePortCovers } from "../domain/port-match.js";
 import { denyIgnoresPathCase } from "../domain/path-case.js";
 

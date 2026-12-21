@@ -1,4 +1,8 @@
-import { type DataBinding, isRecord } from "api-server-api/chat-forms";
+import {
+  A2uiExpressionError,
+  type DataBinding,
+  isRecord,
+} from "api-server-api/chat-forms";
 
 export {
   A2uiExpressionError,
@@ -21,6 +25,14 @@ export interface EvalContext {
   indexes: readonly number[];
   catalogId: string | undefined;
   userActivation: boolean;
+  openLink: (address: string) => void;
+}
+
+export function refuseLink(): never {
+  throw new A2uiExpressionError(
+    "EXECUTION_ERROR",
+    "a link opens only from a person's own action",
+  );
 }
 
 export function isBinding(value: unknown): value is DataBinding {

@@ -29,7 +29,11 @@ interface ViewProps {
 function SegmentView({ view, interactive, onFileClick }: ViewProps) {
   if (view.kind === "markdown")
     return (
-      <Markdown className={CAPPED_CODE_BLOCK} onFileClick={onFileClick}>
+      <Markdown
+        author="agent"
+        className={CAPPED_CODE_BLOCK}
+        onFileClick={onFileClick}
+      >
         {view.text}
       </Markdown>
     );

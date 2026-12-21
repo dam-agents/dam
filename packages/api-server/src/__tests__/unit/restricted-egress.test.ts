@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createDb, type Db } from "db";
 
 import { createEgressRuleMatchAdapter } from "../../modules/egress-rules/compose.js";
-import { insideHostFor } from "../../modules/egress-rules/domain/inside-hosts.js";
+import { insideHostFor } from "api-server-api";
 
 type Dialect = { sqlToQuery: (q: never) => { sql: string; params: unknown[] } };
 

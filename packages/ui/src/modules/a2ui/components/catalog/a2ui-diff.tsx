@@ -17,7 +17,7 @@ export function A2uiDiff({ component }: Props) {
       {title && (
         <p className="font-mono text-xs text-muted-foreground">{title}</p>
       )}
-      <Markdown className="prose-flush">
+      <Markdown author="agent" className="prose-flush">
         {fencedCode(bindings.text(component.diff), "diff")}
       </Markdown>
     </div>

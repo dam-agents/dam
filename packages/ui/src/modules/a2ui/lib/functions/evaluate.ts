@@ -85,7 +85,7 @@ export function callFunction(call: FunctionCall, ctx: EvalContext): unknown {
       call: (inner, innerArgs) =>
         callFunction({ "@call": inner, args: innerArgs }, ctx),
     });
-  return runBuiltin(name, evaluateArgs(name, args, ctx));
+  return runBuiltin(name, evaluateArgs(name, args, ctx), ctx.openLink);
 }
 
 export function evaluate(value: unknown, ctx: EvalContext): unknown {

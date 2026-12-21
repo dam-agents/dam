@@ -87,6 +87,12 @@ Builds published before these accounts were added have only `qa-owner`; there an
   Its **Channels** settings show a *Slack DM* card with no *Add Slack channel*, under a box *<name> talks only with you*; the *Whispers* switch is off and disabled, and the Telegram card offers nothing.
   On a bind page outside a DM, restricted agents sit greyed out under *Restricted agents*.
   A request to an inside host passes without asking; one to any other host waits as a network approval that shows the request's headers and body, with *Allow once* and, in the card's menu, *Deny* only.
+  What it writes loads nothing from outside: in a reply, a chat form, a Markdown file and its own skill page, an image, video or sound from another site shows as a link after *Image:*, *Video:* or *Audio:*.
+  A link there to a site outside the organization, and a chat form's button that opens one, first shows *Open this link?* with the site's name and the whole address, and opens only on *Open link*; a link to the platform or to an inside host opens at once.
+  In its file panel an HTML file shows as source under *Shown as source: …*, with no *Source* switch.
+  A PDF shows a *Read-only preview* with *Previous page*, *Next page*, *Zoom out* and *Zoom in*; its scripts, links, forms and attachments never become active, and no native PDF viewer opens.
+  Text selection and interactive PDF content are unavailable; an unrenderable PDF shows an error instead of a download-only or native-viewer fallback.
+  An ordinary agent's replies and files show as before.
   Such an approval is on Home and, with *Network approvals in the chat* on, above the message box, never on a Slack card; a body of 64 KiB or more is refused at once with status 413 and nothing waits.
   The inside hosts are an install setting (`apiServer.insideHosts`), empty by default, so on an install that sets none every host is outside.
 - **Sealed artifacts**: the internal feature `sealed-artifacts`, off by default, labelled *Sealed artifacts* on the Internal features page.

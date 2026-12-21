@@ -5,6 +5,7 @@ import {
 } from "api-server-api/chat-forms";
 
 import { callFunction } from "./functions/evaluate.js";
+import { refuseLink } from "./functions/values.js";
 
 export function buildConversation(
   blocks: readonly BlockInput[],
@@ -17,6 +18,7 @@ export function buildConversation(
         indexes: [],
         catalogId: call.catalogId,
         userActivation: false,
+        openLink: refuseLink,
       }),
   });
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { hostMatchCandidates } from "../../modules/egress-rules/domain/host-match.js";
+import { hostMatchCandidates } from "api-server-api";
 
 // TEST_OVERVIEW: the patterns a stored egress rule may use to speak for the host of one request, which is what the rule lookup matches on.
 describe("hostMatchCandidates", () => {

@@ -2,6 +2,7 @@ import type { ImageComponent } from "api-server-api/chat-forms";
 
 import { cn } from "@/lib/utils";
 
+import { AgentMedia } from "../../../agents/components/agent-media.js";
 import { useA2uiBindings } from "../../hooks/use-a2ui-bindings.js";
 import { safeMediaUrl } from "../../lib/safe-url.js";
 
@@ -37,17 +38,20 @@ export function A2uiImage({ component }: Props) {
   if (!src) return null;
   const { variant = "mediumFeature" } = component;
   const fit = component.fit ?? (CROPPED.has(variant) ? "cover" : "contain");
+  const description = bindings.text(component.description);
   return (
-    <img
-      src={src}
-      alt={bindings.text(component.description)}
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      className={cn(
-        "max-w-full rounded-md",
-        VARIANT_CLASS[variant],
-        FIT_CLASS[fit],
-      )}
-    />
+    <AgentMedia kind="image" address={src} label={description}>
+      <img
+        src={src}
+        alt={description}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        className={cn(
+          "max-w-full rounded-md",
+          VARIANT_CLASS[variant],
+          FIT_CLASS[fit],
+        )}
+      />
+    </AgentMedia>
   );
 }

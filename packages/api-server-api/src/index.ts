@@ -967,6 +967,8 @@ export {
   formatEgressRuleSource,
 } from "./modules/egress-rules/format.js";
 export { canonicalEgressHost } from "./modules/egress-rules/host.js";
+export { hostMatchCandidates } from "./modules/egress-rules/host-match.js";
+export { insideHostFor } from "./modules/egress-rules/inside-hosts.js";
 export type {
   GatewayRestartImpact,
   PromotionRule,

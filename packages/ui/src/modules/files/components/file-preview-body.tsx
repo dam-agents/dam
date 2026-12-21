@@ -2,8 +2,10 @@ import { SectionLabel } from "@/components/ui/section-label";
 
 import { HighlightedCode } from "../../../components/highlighted-code.js";
 import { Markdown } from "../../../components/markdown.js";
+import { useOutsideContent } from "../../agents/contexts/outside-content-context.js";
 import type { FileContent } from "../api/queries.js";
 import { CodeEditor } from "./code-editor.js";
+import { PdfPreview } from "./pdf-preview.js";
 
 interface Props {
   file: FileContent;
@@ -58,6 +60,7 @@ export function FilePreviewBody({
   const isMarkdown = mime === "text/markdown";
   const isHtml = mime === "text/html";
   const isPdf = mime === "application/pdf";
+  const outside = useOutsideContent();
   const isBinaryImage = binary && content && isImageMime(mime) && !isSvg;
 
   if (draft !== null) {
@@ -81,7 +84,16 @@ export function FilePreviewBody({
       </div>
     );
   }
-  if (isPdf && pdfBlobUrl) {
+  if (isPdf && !tooLarge && outside === "held") {
+    return (
+      <PdfPreview
+        key={content}
+        content={content}
+        filename={filename ?? "PDF"}
+      />
+    );
+  }
+  if (isPdf && pdfBlobUrl && outside === "allowed") {
     return (
       <iframe
         src={pdfBlobUrl}
@@ -131,9 +143,13 @@ export function FilePreviewBody({
     );
   }
   if (rendered && isMarkdown) {
-    return <Markdown onFileClick={onOpenFile}>{content}</Markdown>;
+    return (
+      <Markdown author="agent" onFileClick={onOpenFile}>
+        {content}
+      </Markdown>
+    );
   }
-  if (rendered && isHtml) {
+  if (rendered && isHtml && outside === "allowed") {
     return (
       <iframe
         srcDoc={content}

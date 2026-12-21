@@ -148,6 +148,22 @@ export interface ChatDriver {
     name: string,
     text: string | undefined,
   ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the person clicks the link with this text in the agent's last answer. */
+  followLink(person: Person, name: string, link: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the agent's last answer shows no picture: the image it names is a link with the image's description as its text. */
+  expectImageAsLink(person: Person, name: string, image: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the person is asked whether to open a link and reads its whole address in the question; nothing has opened yet. */
+  expectAskedToOpen(person: Person, address: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the PDF is painted on a canvas, not opened in a native viewer; clicking its drawn link activates no action and creates no interactive PDF link. */
+  expectReadOnlyPdf(person: Person): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: waits until the chat has had time to load what the answer names, and checks that no request of the person's browser reached the other site. */
+  expectNothingReachedOtherSite(person: Person, name: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the person's browser asked the other site for this address, as an ordinary agent's image makes it do. */
+  expectLoadedFromOtherSite(
+    person: Person,
+    name: string,
+    address: string,
+  ): Promise<void>;
 }
 
 export interface EnvironmentDriver {
