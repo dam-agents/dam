@@ -85,7 +85,7 @@ export function buildCreateCommand(deps: ArtifactCommandDeps): Command {
     )
     .option(
       "--interactive",
-      "an HTML page that reads page data, sends its agent prompts and talks to a server the agent runs",
+      "an HTML page that reads page data, sends its agent prompts, lets its owner chat with the agent and talks to a server the agent runs",
     )
     .option(
       "--expires-in-hours <hours>",

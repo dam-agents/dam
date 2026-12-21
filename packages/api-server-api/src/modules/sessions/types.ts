@@ -19,6 +19,7 @@ export const SessionType = {
   CliRun: "cli_run",
   Invocation: "invocation",
   Artifact: "artifact",
+  PageConversation: "page_conversation",
 } as const;
 
 export type SessionType = (typeof SessionType)[keyof typeof SessionType];

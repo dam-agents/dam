@@ -24,7 +24,8 @@ export function sessionCategoryOf(session: {
   if (
     session.type === "channel_slack" ||
     session.type === "channel_telegram" ||
-    session.type === "artifact"
+    session.type === "artifact" ||
+    session.type === "page_conversation"
   )
     return "channels";
   if (session.type === "schedule_cron" || session.type === "schedule_once")
@@ -48,7 +49,8 @@ export function sessionChannelTypeOf(session: {
   if (session.mode === "terminal") return "terminal";
   if (session.type === "channel_slack") return "slack";
   if (session.type === "channel_telegram") return "telegram";
-  if (session.type === "artifact") return "artifact";
+  if (session.type === "artifact" || session.type === "page_conversation")
+    return "artifact";
   return "chat";
 }
 

@@ -9,6 +9,12 @@ import type {
 } from "./page-data.js";
 import type { Principal } from "../access/principals.js";
 import type {
+  ArtifactListConversationsInput,
+  ArtifactListConversationsResult,
+  ArtifactOpenConversationInput,
+  ArtifactOpenConversationResult,
+} from "./conversation.js";
+import type {
   artifactCallAgentApiInputSchema,
   artifactPromptChoiceInputSchema,
   artifactCallAgentApiResultSchema,
@@ -151,11 +157,22 @@ export interface ArtifactDownloadTicket {
   expiresSeconds: number;
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the document the app shows for an artifact, and
+ * whether it was rendered as a Sealed Page. What is on screen decides what the
+ * page may do, so the app reads sealing from here, never from a flag it reads
+ * later.
+ */
+export interface ArtifactPreview {
+  html: string;
+  sealed: boolean;
+}
+
 export interface ArtifactLibraryService {
   list(filter?: ArtifactListFilter): Promise<LibraryArtifact[]>;
   get(id: string): Promise<LibraryArtifact | null>;
   getContent(id: string, version?: number): Promise<ArtifactContent | null>;
-  getPreviewHtml(id: string, version?: number): Promise<string | null>;
+  getPreview(id: string, version?: number): Promise<ArtifactPreview | null>;
   listVersions(id: string): Promise<ArtifactVersionInfo[]>;
   listPageData(id: string, prefix?: string): Promise<PageDataPiece[]>;
   readPiece(id: string, name: string): Promise<PageDataReadResult>;
@@ -201,6 +218,14 @@ export interface ArtifactLibraryService {
     input: ArtifactSendPromptInput,
     caller: { agentIds: readonly string[] | "*" },
   ): Promise<ArtifactSendPromptResult>;
+  openConversation(
+    input: ArtifactOpenConversationInput,
+    caller: { agentIds: readonly string[] | "*"; actor: Principal },
+  ): Promise<ArtifactOpenConversationResult>;
+  listConversations(
+    input: ArtifactListConversationsInput,
+    caller: { agentIds: readonly string[] | "*"; actor: Principal },
+  ): Promise<ArtifactListConversationsResult>;
   promptChoice(
     id: string,
     caller: { agentIds: readonly string[] | "*" },

@@ -1,6 +1,6 @@
 # Agent editors
 
-Last verified: 2026-12-11
+Last verified: 2026-12-21
 
 An Agent has exactly one owner, who can name **Agent Editors**: other people who work on the Agent with them.
 The Agent's **Editor List** holds them, and an Agent with at least one editor is a **Shared Agent**, shown as **Shared**.
@@ -63,11 +63,12 @@ The chat, the runtime's own calls and the browser stream need `sessions:manage`,
 A runtime call the server does not list, such as a skill write, needs `terminal:manage`, which only the owner holds.
 A session is full access to the Agent's machine anyway, so the side panels give an editor nothing more.
 Read state stays the owner's: only the owner's view marks a session seen ([home feed](home-feed.md)).
+The owner's chat inside a page is the exception: an editor gets no chat there, and the runtime refuses an editor's writes in its Session, settings included ([page-conversations](page-conversations.md)).
 
 ### Who did what
 
 A Session records who did what, for whenever more than one person may write to it.
-The chat relay writes the signed-in person into every prompt as its **Sender**, and into every answer to a tool call approval.
+The chat relay writes the signed-in person into every prompt and settings change as its **Sender**, and into every answer to a tool call approval.
 It replaces whatever the client wrote there, because only the relay knows who is signed in.
 The runtime keeps each Sender, and the person who started the Session, in the Session's metadata ([sessions](sessions.md)).
 A Sender keeps the email they had at the time, so a person removed later is still named.

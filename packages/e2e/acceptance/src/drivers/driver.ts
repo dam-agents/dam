@@ -1,4 +1,4 @@
-import type { KeySwitchSide } from "api-server-api";
+import type { KeySwitchSide, PageConversationRefusal } from "api-server-api";
 
 import type { Person } from "../people.js";
 
@@ -367,6 +367,73 @@ export interface ArtifactsDriver {
     title: string,
     agentName: string,
   ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a person opens a page's conversation by its name, on the page's latest version or on its first, and the answer is kept for the next step, refused or not. */
+  openConversation(
+    person: Person,
+    title: string,
+    name: string,
+    version: "latest" | "first",
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a person lists a page's conversations, and the answer is kept for the next step, refused or not. */
+  listConversations(person: Person, title: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the kept answer opens the conversation with the page's agent, and no message of it is there yet, so it names how its first message starts it. */
+  expectConversationOpened(
+    person: Person,
+    title: string,
+    name: string,
+    agentName: string,
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the kept answer refuses the person a conversation of the page with the reason the page is told. */
+  expectConversationRefused(
+    person: Person,
+    title: string,
+    reason: PageConversationRefusal,
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a person opens the share link of an artifact in the browser, signed in as themselves on the share host, or signed out in a browser of their own. */
+  openShareLink(
+    person: Person,
+    title: string,
+    signedIn: boolean,
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the owner opens a chat with an agent and the artifact in the side panel beside it. */
+  openBesideChat(
+    person: Person,
+    title: string,
+    agentName: string,
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the person types a message into the chat the opened page draws, and sends it there; the text is made unique to the run unless it is a directive to the mock agent, sent as written. */
+  sendFromPage(
+    person: Person,
+    title: string,
+    text: string,
+    verbatim?: boolean,
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: within two minutes the chat the opened page draws holds every one of these lines. */
+  expectChatReads(
+    person: Person,
+    title: string,
+    lines: string[],
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the opened page holds nothing of this text, whatever it draws. */
+  expectChatWithout(person: Person, title: string, text: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the chat of the app beside the opened page shows no message with this text. */
+  expectChatBesideWithout(person: Person, text: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: within two seconds of drawing itself, the opened page says that chat is not available, with the reason the platform gave it. */
+  expectChatUnavailable(
+    person: Person,
+    title: string,
+    reason: PageConversationRefusal,
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: one line outside the opened page says that the agent waits for the owner's approval, with an action that opens the Session. */
+  expectApprovalNotice(person: Person, title: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: an interactive page of the agent is published with the page's source as the example writes it, through the API with the owner's session and the agent's id, as the artifact Given step does, and the publish check's warnings of that publish are kept for a later step. */
+  publishPage(
+    person: Person,
+    agentName: string,
+    title: string,
+    html: string,
+  ): Promise<void>;
+  expectPublishWarning(title: string, text: string): Promise<void>;
 }
 
 /**

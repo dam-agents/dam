@@ -52,7 +52,14 @@ import {
   createToolActivityReader,
   type ToolActivity,
 } from "../../../changes/index.js";
-import { frameDirectTurn, isDirectSurface } from "../../domain/direct-turn.js";
+import {
+  frameDirectPrompt,
+  isDirectSurface,
+} from "../../domain/direct-turn.js";
+import {
+  PAGE_CONVERSATION_WRITE_REFUSED,
+  takesSender,
+} from "../../domain/page-conversation-writer.js";
 import {
   withChannelRules,
   withLeadingText,
@@ -165,6 +172,12 @@ export const DEFAULT_LOG_BYTES_CAP = 10 * 1024 * 1024;
 export const DEFAULT_REPLAY_TAIL_EVENTS = 200;
 
 const DEFAULT_HARNESS_LOAD_TIMEOUT_MS = 30 * 1000;
+
+const SENDER_WRITES = new Set([
+  "session/prompt",
+  STEER_METHOD,
+  "platform/updateQueued",
+]);
 
 const SESSION_SETTING_METHODS = new Set([
   "session/set_config_option",
@@ -1768,11 +1781,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         ? null
         : platformString(source, "channelRules"),
     );
-    const framed =
-      isDirectSurface(platformString(source, "surface")) &&
-      deps.sessionMetadata?.get(sessionId)?.meta.threadTs !== undefined
-        ? frameDirectTurn(forward)
-        : forward;
+    const framed = isDirectSurface(platformString(source, "surface"))
+      ? frameDirectPrompt(forward, deps.sessionMetadata?.get(sessionId)?.meta)
+      : forward;
     return rewriteCwd({ ...framed, id: outboundId }, deps.workingDir);
   }
 
@@ -3055,6 +3066,28 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           : "";
       const paramsSid = extractParamsSessionId(frame);
 
+      if (
+        (SENDER_WRITES.has(method) || SESSION_SETTING_METHODS.has(method)) &&
+        paramsSid &&
+        !takesSender(
+          deps.sessionMetadata?.get(paramsSid)?.meta,
+          stampedSenderOf((frame as { params?: unknown }).params, "sender"),
+        )
+      ) {
+        deps.log?.(
+          `refused ${method} into ${paramsSid}: only the owner of a page's conversation writes in it`,
+        );
+        sendToChannel(
+          channel,
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: frame.id,
+            error: PAGE_CONVERSATION_WRITE_REFUSED,
+          }),
+        );
+        return;
+      }
+
       if (method === "platform/updateQueued" && paramsSid) {
         const parsed = platformUpdateQueuedParamsSchema.safeParse(
           (frame as { params?: unknown }).params,
@@ -3307,11 +3340,6 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       }
 
       if (method === "session/resume" && paramsSid) {
-        const incomingMeta = extractPlatformMeta(frame);
-        if (incomingMeta && deps.sessionMetadata) {
-          const current = deps.sessionMetadata.get(paramsSid)?.meta ?? {};
-          deps.sessionMetadata.set(paramsSid, { ...current, ...incomingMeta });
-        }
         bootstrap.requestResume(channel, frame.id, paramsSid);
         return;
       }
@@ -3390,7 +3418,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       const retryOf =
         method === "session/prompt" ? platformString(frame, "retryOf") : null;
       const strippedFrame =
-        platformMeta !== null || method === "session/prompt"
+        platformMeta !== null ||
+        method === "session/prompt" ||
+        settingSessionId !== null
           ? stripPlatformMeta(frame)
           : frame;
       const forwardFrame =

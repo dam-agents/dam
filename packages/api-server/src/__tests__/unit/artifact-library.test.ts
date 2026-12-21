@@ -17,6 +17,7 @@ import {
   artifactScopeOf,
   createArtifactLibraryService,
 } from "../../modules/artifact-library/services/artifact-library-service.js";
+import type { PageConversationAgent } from "../../modules/artifact-library/infrastructure/page-conversation-agent.js";
 import {
   renderSealedShell,
   renderTextKindInner,
@@ -365,6 +366,7 @@ function idleAgentApiDeps(): {
   ensureReady: (agentId: string) => Promise<void>;
   agentApi: AgentApiClient;
   prompts: ViewerPromptDelivery;
+  conversations: PageConversationAgent;
 } {
   return {
     ensureReady: () => Promise.resolve(),
@@ -373,6 +375,13 @@ function idleAgentApiDeps(): {
     },
     prompts: {
       deliver: () => Promise.reject(new Error("prompt not expected")),
+    },
+    conversations: {
+      spendHeld: () => Promise.reject(new Error("conversation not expected")),
+      pagePick: () => Promise.reject(new Error("conversation not expected")),
+      channelPair: () => Promise.reject(new Error("conversation not expected")),
+      settled: () => Promise.reject(new Error("conversation not expected")),
+      sessions: () => Promise.reject(new Error("conversation not expected")),
     },
   };
 }
@@ -458,7 +467,7 @@ describe("share viewer — current version and content cap", () => {
   });
 });
 
-describe("library service — getPreviewHtml", () => {
+describe("library service — getPreview", () => {
   async function serviceWith(row: ArtifactRow) {
     const { createArtifactLibraryService } =
       await import("../../modules/artifact-library/services/artifact-library-service.js");
@@ -493,7 +502,7 @@ describe("library service — getPreviewHtml", () => {
     const service = await serviceWith(
       artifactRow({ kind: "markdown", contentType: "text/markdown" }),
     );
-    const html = await service.getPreviewHtml("a1");
+    const html = (await service.getPreview("a1"))?.html;
     expect(html).toContain("DOMPurify");
     expect(html).not.toContain("<script>alert(1)</script>");
     expect(html).toContain("\\u003cscript>alert(1)\\u003c/script>");
@@ -503,8 +512,8 @@ describe("library service — getPreviewHtml", () => {
     const service = await serviceWith(
       artifactRow({ kind: "binary", contentType: "image/png" }),
     );
-    await expect(service.getPreviewHtml("a1")).resolves.toBeNull();
-    await expect(service.getPreviewHtml("missing")).resolves.toBeNull();
+    await expect(service.getPreview("a1")).resolves.toBeNull();
+    await expect(service.getPreview("missing")).resolves.toBeNull();
   });
 });
 
@@ -557,15 +566,16 @@ describe("library service — a sealed owner's preview", () => {
   it("returns the page as before when the owner is not sealed", async () => {
     const row = artifactRow({ interactive: true, agentId: "ag1" });
     const service = serviceWith(row, notSealed);
-    expect(await service.getPreviewHtml("a1")).toBe(
-      renderTextKindInner("html", SOURCE, {
+    expect(await service.getPreview("a1")).toEqual({
+      html: renderTextKindInner("html", SOURCE, {
         title: row.title,
         icon: row.icon,
         fileName: row.fileName,
         bridge: "owner",
         sealed: false,
       }),
-    );
+      sealed: false,
+    });
     expect(await service.getSnapshotCheckHtml("a1")).toBe(
       renderTextKindInner("html", SOURCE, {
         title: row.title,
@@ -590,11 +600,12 @@ describe("library service — a sealed owner's preview", () => {
       fileName: row.fileName,
       sealed: true,
     };
-    expect(await service.getPreviewHtml("a1")).toBe(
-      renderSealedShell(
+    expect(await service.getPreview("a1")).toEqual({
+      html: renderSealedShell(
         renderTextKindInner("html", SOURCE, { ...opts, bridge: "owner" }),
       ),
-    );
+      sealed: true,
+    });
     expect(await service.getSnapshotCheckHtml("a1")).toBe(
       renderSealedShell(
         renderTextKindInner("html", SOURCE, {
@@ -609,20 +620,22 @@ describe("library service — a sealed owner's preview", () => {
     expect(
       await serviceWith(orphan, sealedFor, {
         snapshotRef: "snap",
-      }).getPreviewHtml("a1"),
-    ).toBe(
-      renderSealedShell(
+      }).getPreview("a1"),
+    ).toEqual({
+      html: renderSealedShell(
         renderTextKindInner("html", SOURCE, { ...opts, bridge: "snapshot" }),
       ),
-    );
+      sealed: true,
+    });
   });
 
   it("seals every text kind", async () => {
     for (const kind of ["jsx", "markdown", "code"] as const) {
       const preview = await serviceWith(artifactRow({ kind }), () =>
         Promise.resolve(true),
-      ).getPreviewHtml("a1");
-      expect(preview).toMatch(
+      ).getPreview("a1");
+      expect(preview?.sealed).toBe(true);
+      expect(preview?.html).toMatch(
         /^<!doctype html>\n<meta http-equiv="Content-Security-Policy"/,
       );
     }
@@ -636,8 +649,8 @@ describe("library service — a sealed owner's preview", () => {
       artifactRow({ sizeBytes: limit }),
       () => Promise.resolve(true),
       { source },
-    ).getPreviewHtml("a1");
-    expect(preview?.length).toBeGreaterThan(limit);
+    ).getPreview("a1");
+    expect(preview?.html.length).toBeGreaterThan(limit);
   });
 });
 

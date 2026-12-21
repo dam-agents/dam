@@ -27,7 +27,19 @@ import { harnessOfSession } from "../api/session-pair.js";
 import { draftKey, EMPTY_DRAFT } from "../lib/draft-key.js";
 import type { PromptDelivery } from "../lib/prompt-delivery.js";
 import { classifySendOutcome } from "../lib/send-outcome.js";
-import { holdQueuedPrompts, mergeHeldIntoDraft } from "../lib/stop-queue.js";
+import {
+  beginSendInFlight,
+  endSendInFlight,
+  sendInFlight,
+} from "../lib/sends-in-flight.js";
+import { uiPromptRequest } from "../lib/session-requests.js";
+import {
+  holdQueuedPrompts,
+  mergeHeldIntoDraft,
+  settleStoppedReplies,
+  STOP_SETTLE_MS,
+  stoppingReplies,
+} from "../lib/stop-queue.js";
 import {
   forgetSending,
   forgetUndelivered,
@@ -44,16 +56,6 @@ import type {
 } from "./use-acp-connection.js";
 
 type PromptInitiator = "user" | "system";
-
-// UNIT_BOUNDARY_DESCRIPTION: Stop leaves the reply to the turn's end, which the harness sends once it has flushed what it was streaming; past this wait the reply is closed locally, for a turn that never reports an end.
-const STOP_SETTLE_MS = 10_000;
-
-const sendsInFlight = new Set<string>();
-
-/* UNIT_BOUNDARY_DESCRIPTION: a send this tab still carries, from its click until its turn's answer, so a load that finds its record still sending leaves it alone: only a record left from before a reload is sent again. */
-export function sendInFlight(promptId: string): boolean {
-  return sendsInFlight.has(promptId);
-}
 
 export interface SendPromptOptions {
   hidden?: boolean;
@@ -175,7 +177,7 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
 
       const aId = crypto.randomUUID();
       const promptId = sendOpts?.promptId ?? crypto.randomUUID();
-      if (sendsInFlight.has(promptId)) return;
+      if (sendInFlight(promptId)) return;
       const uId = promptId;
       let reported = false;
       let recordKey = draftKey(selectedAgent, intendedSessionId);
@@ -328,7 +330,7 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
       };
       recordUndeliveredLocally(SENDING_REASON);
 
-      sendsInFlight.add(promptId);
+      beginSendInFlight(promptId);
       let aside: AsideSession | null = null;
       let detached = false;
       try {
@@ -376,19 +378,15 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
                 attachments,
               );
         const harness = harnessOfSession(selectedAgent, sessionId, !!started);
-        const turn = connection.agent.request("session/prompt", {
-          sessionId,
-          prompt: promptBlocks,
-          _meta: {
-            platform: {
-              promptId,
-              surface: "ui",
-              ...(harness ? { harness } : {}),
-              ...(retryOf !== undefined ? { retryOf } : {}),
-              ...(initiator ? { initiator } : {}),
-            },
-          },
-        });
+        const turn = connection.agent.request(
+          "session/prompt",
+          uiPromptRequest(sessionId, promptBlocks, {
+            promptId,
+            ...(harness !== undefined && { harness }),
+            ...(retryOf !== undefined && { retryOf }),
+            ...(initiator !== undefined && { initiator }),
+          }),
+        );
         delivered = isOpen();
 
         if (started) {
@@ -446,7 +444,7 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
           failUserMessage(outcome.message);
         }
       } finally {
-        sendsInFlight.delete(promptId);
+        endSendInFlight(promptId);
         delivery.endSend(promptId);
         aside?.close();
         if (startedRef.current === started) startedRef.current = null;
@@ -507,22 +505,9 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
       finalizeLocally();
       return;
     }
-    const stopping = new Set(
-      useStore
-        .getState()
-        .messages.filter(
-          (m) => m.role === "assistant" && m.streaming && !m.queued,
-        )
-        .map((m) => m.id),
-    );
+    const stopping = stoppingReplies(useStore.getState().messages);
     setTimeout(() => {
-      setMessages((p) =>
-        p.map((m) =>
-          stopping.has(m.id) && m.streaming
-            ? { ...m, streaming: false, queued: false }
-            : m,
-        ),
-      );
+      setMessages((p) => settleStoppedReplies(p, stopping));
     }, STOP_SETTLE_MS);
   }, [selectedAgent, engagedSessionIdRef, connectionRef, setMessages]);
 

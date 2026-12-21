@@ -103,6 +103,19 @@ Builds published before these accounts were added have only `qa-owner`; there an
   A share link shows its own line in the bar above the page: *Some content on this page was blocked because it loads from another site.*
   The block happens in the browser before any network, so a test can point a page at any outside address, even with the nested install's closed network.
   A link that a person clicks still opens its site in a new tab.
+- **Page conversations**: the internal feature `page-conversations`, off by default, labelled *Page conversations* on the Internal features page, whose line says the account's interactive artifacts can chat with the agent that published them once *Sealed artifacts* is on too.
+  To try it, open `/settings/internal` and turn on both *Sealed artifacts* and *Page conversations*; with either off, a page's chat is refused.
+  Whether a page may chat follows how it was shown: a page shown before *Sealed artifacts* was on stays refused until it is shown again, so reload one that is open in another tab.
+  The platform draws no chat: the agent builds it into an interactive page it publishes, so ask the agent for an interactive page with a chat, and what the page says, a refusal included, is that page's own text.
+  A chat works only for the artifact's owner, in the app (docked beside a chat, in the Artifacts library, or on the artifact's own page), on its latest version, and the agent needs a model to answer.
+  The agent's guidance builds a page that shows its list of chats first, each with the start of its first message and its time, a *New chat* button, and a chat that opens when you pick it; a chat shows in the list once it holds a message.
+  In the page the reply grows while the agent writes it, each step shows its title, a message sent during a reply shows as queued, *Stop* ends the reply, and a reload shows the list again, from which the chat opens again.
+  The conversation is a session of its own, listed with the agent's sessions from its first message and titled with the page's title, then *· chat ·* and the conversation's name, a long random name for a chat started with *New chat*; the chat that was open beside the page is another session and never gets the page's messages.
+  A step that needs an approval waits: the page says the reply waits, and above the page the artifact panel shows *The agent waits for your approval.* and *A reply in this page needs you to allow a step.
+  Answer in the session and the reply goes on.*, with *Open session*, which opens that session, where the approval is answered.
+  A step asks only when the session's tool approval asks: after the first message, open the conversation's session, pick *Always ask* in the tool approval picker below the message box, then send from the page a message whose reply runs a command.
+  On a past version, on a share link and in a public link's snapshot, the page's chat is refused at once, and the rest of the page behaves as it would without a chat.
+  Only the owner writes in a page's chat: an editor of the agent can open its session from the agent's session list, but a message the editor sends there fails, and the page never shows it.
 - **DAM connection** — the connection an agent reaches the install through; an account's own, which every new agent holds from its create, acting as itself.
   On the Connections page, and on a card an agent does not hold, its line reads *Agents act as themselves on <brand>*, and adding it to an agent asks no question.
   On an agent's **Connections** its row reads *Acts as itself on <brand>*, or *Acts as you on <brand>* in the warning colour for an agent that was given that before or with the CLI.

@@ -13,6 +13,7 @@ export const sessionTypeSchema = z.enum([
   "cli_run",
   "invocation",
   "artifact",
+  "page_conversation",
 ]);
 
 export const sessionPurposeSchema = z.enum(["cost-review"]);
@@ -31,6 +32,7 @@ export const sessionSchema = z.object({
   title: z.string().nullable(),
   customTitle: z.string().nullable().optional(),
   autoTitle: z.string().nullable().optional(),
+  promptTitle: z.string().nullable().optional(),
   scheduleId: z.string().nullable(),
   continuedScheduleIds: z.array(z.string().min(1)).optional(),
   initialization: z.boolean().optional(),

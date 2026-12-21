@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask the agent</title>
+<style>
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: #1c1917; background: #fafaf9; }
+  main { box-sizing: border-box; max-width: 1000px; height: 100vh; margin: 0 auto; display: flex; }
+  #chats { width: 240px; flex: none; display: flex; flex-direction: column; border-right: 1px solid #e7e5e4; }
+  #new { margin: 12px 16px; }
+  #list { flex: 1; overflow-y: auto; margin: 0; padding: 0 8px; list-style: none; }
+  #list button { display: block; width: 100%; padding: 8px; border: 0; border-radius: 6px; background: none; font: inherit; text-align: left; cursor: pointer; }
+  #list button[aria-current="true"] { background: #e7e5e4; }
+  #list .title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #list time { font-size: 12px; color: #57534e; }
+  #chat { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #log { flex: 1; overflow-y: auto; padding: 16px; }
+  #earlier { display: block; margin: 0 auto 8px; }
+  .msg { margin: 8px 0; padding: 8px 12px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .user { margin-left: 15%; background: #e0e7ff; }
+  .agent { margin-right: 15%; background: #fff; border: 1px solid #e7e5e4; }
+  .streaming .text::after { content: "▍"; }
+  .steps { margin: 4px 0 0; padding: 0; list-style: none; font-size: 13px; color: #57534e; }
+  .queued { opacity: 0.6; }
+  .line { margin: 0; padding: 4px 16px; font-size: 13px; color: #57534e; }
+  #error { color: #b91c1c; }
+  #unavailable { margin: 16px; padding: 12px; border-radius: 8px; background: #fef3c7; }
+  form { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid #e7e5e4; }
+  textarea { flex: 1; resize: none; font: inherit; padding: 8px; }
+  @media (max-width: 640px) {
+    main { flex-direction: column; }
+    #chats { width: auto; max-height: 35vh; border-right: 0; border-bottom: 1px solid #e7e5e4; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <nav id="chats" aria-label="Chats">
+    <button id="new" type="button" disabled>New chat</button>
+    <ul id="list"></ul>
+  </nav>
+  <section id="chat">
+    <div id="log" role="log" aria-live="polite">
+      <button id="earlier" type="button" hidden disabled>Load earlier messages</button>
+      <div id="messages"></div>
+      <div id="queue"></div>
+    </div>
+    <p id="status" class="line" role="status">Loading your chats…</p>
+    <p id="error" class="line" role="alert"></p>
+    <div id="unavailable" hidden>
+      <span id="why"></span>
+      <button id="retry" type="button" hidden disabled>Try again</button>
+    </div>
+    <form id="composer" hidden>
+      <textarea id="text" rows="2" maxlength="16384" placeholder="Ask the agent…" aria-label="Message" disabled></textarea>
+      <button id="send" type="submit" disabled>Send</button>
+      <button id="stop" type="button" hidden disabled>Stop</button>
+    </form>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const UNAVAILABLE = {
+  "share-link": "Chat is only for the owner of this page, in the app.",
+  snapshot: "This is a snapshot of the page, so chat is not available here.",
+  "past-version": "This is a past version of the page. Open the latest version to chat.",
+  "not-sealed": "Chat needs a sealed page. The owner turns on Sealed artifacts in the app, then reloads this page.",
+  "feature-off": "Chat in pages is not turned on for the owner of this page.",
+  "agent-gone": "The agent of this page is gone, so chat is not available.",
+  "agent-unreachable": "The agent cannot be reached right now.",
+  "spend-limit": "The agent is at its spend limit. Chat works again when the owner continues it or the day ends.",
+  "profile-unavailable": "The model of this page cannot run. The owner picks another with Set model.",
+  "too-many-open": "Too many chats are open in this page.",
+  "invalid-request": "Chat does not accept what the page asked.",
+  timeout: "The agent did not answer in time.",
+};
+const RETRY = new Set(["agent-unreachable", "timeout"]);
+const STATE = {
+  idle: "",
+  working: "The agent is working…",
+  "waiting-approval": "The agent waits for your approval. Answer it in the app, and the reply goes on.",
+  failed: "The reply failed. Send your message again to retry.",
+  stopped: "Stopped.",
+};
+const ICON = { pending: "○", running: "◐", done: "✓", failed: "✗", cancelled: "–" };
+const why = (error) => UNAVAILABLE[error && error.reason] || "Chat is not available here.";
+
+const nodes = new Map();
+const stepNodes = new Map();
+let listed = [];
+let older = null;
+let chat = null;
+let picks = 0;
+let retry = loadChats;
+
+function messageNode(id, atStart) {
+  let node = nodes.get(id);
+  if (!node) {
+    node = document.createElement("div");
+    node.className = "msg agent";
+    const text = document.createElement("div");
+    text.className = "text";
+    const steps = document.createElement("ul");
+    steps.className = "steps";
+    node.append(text, steps);
+    nodes.set(id, node);
+    if (atStart) $("messages").prepend(node);
+    else $("messages").append(node);
+  }
+  return node;
+}
+
+function showMessage(m, atStart = false) {
+  const node = messageNode(m.id, atStart);
+  node.className = `msg ${m.role}${m.streaming ? " streaming" : ""}`;
+  node.querySelector(".text").textContent = m.text;
+}
+
+function showStep(s) {
+  let line = stepNodes.get(s.id);
+  if (!line) {
+    line = document.createElement("li");
+    stepNodes.set(s.id, line);
+    messageNode(s.messageId).querySelector(".steps").append(line);
+  }
+  line.textContent = `${ICON[s.status] || "•"} ${s.title}`;
+  line.title = `${s.kind}, ${s.status}`;
+}
+
+function showQueue(queue) {
+  $("queue").replaceChildren(...queue.map((item) => {
+    const node = document.createElement("div");
+    node.className = "msg user queued";
+    node.textContent = `Queued: ${item.text}`;
+    return node;
+  }));
+}
+
+function showState(state) {
+  $("status").textContent = STATE[state] || "";
+  const running = state === "working" || state === "waiting-approval";
+  $("stop").hidden = !running;
+  $("stop").disabled = !running;
+}
+
+function showOlder(cursor) {
+  older = cursor;
+  $("earlier").hidden = !cursor;
+  $("earlier").disabled = !cursor;
+}
+
+function follow(update) {
+  const log = $("log");
+  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+  update();
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+
+function setComposer(on) {
+  $("composer").hidden = !on;
+  $("text").disabled = !on;
+  $("send").disabled = !on;
+}
+
+function unavailable(error, again) {
+  setComposer(false);
+  $("status").textContent = "";
+  $("why").textContent = why(error);
+  const canRetry = RETRY.has(error && error.reason);
+  retry = again;
+  $("retry").hidden = !canRetry;
+  $("retry").disabled = !canRetry;
+  $("unavailable").hidden = false;
+}
+
+function showList() {
+  const current = chat && chat.name;
+  const entries = listed.some((c) => c.name === current) || !current
+    ? listed
+    : [{ name: current, title: null, updatedAt: null }, ...listed];
+  $("list").replaceChildren(...entries.map((c) => {
+    const item = document.createElement("li");
+    const pick = document.createElement("button");
+    pick.type = "button";
+    pick.setAttribute("aria-current", String(c.name === current));
+    const title = document.createElement("span");
+    title.className = "title";
+    title.textContent = c.title || (c.updatedAt ? "Untitled chat" : "New chat");
+    pick.append(title);
+    if (c.updatedAt) {
+      const at = document.createElement("time");
+      at.dateTime = c.updatedAt;
+      at.textContent = new Date(c.updatedAt).toLocaleString();
+      pick.append(at);
+    }
+    pick.addEventListener("click", () => {
+      if (c.name !== current) openChat(platform.conversation(c.name));
+    });
+    item.append(pick);
+    return item;
+  }));
+}
+
+async function loadChats() {
+  $("retry").disabled = true;
+  $("unavailable").hidden = true;
+  if (!chat) $("status").textContent = "Loading your chats…";
+  try {
+    listed = await platform.conversations();
+    showList();
+    $("new").disabled = false;
+    if (!chat) $("status").textContent = listed.length ? "Pick a chat, or start a new one." : "Start a new chat.";
+  } catch (error) {
+    if (!chat) unavailable(error, loadChats);
+  }
+}
+
+function onMessage(m) { follow(() => showMessage(m)); }
+function onStep(s) { follow(() => showStep(s)); }
+function onQueue(queue) { follow(() => showQueue(queue)); }
+function onState(state) {
+  showState(state);
+  if (state === "idle") loadChats();
+}
+const HANDLERS = { message: onMessage, step: onStep, queue: onQueue, state: onState };
+
+async function openChat(next) {
+  const pick = ++picks;
+  if (chat) {
+    for (const [event, handler] of Object.entries(HANDLERS)) chat.off(event, handler);
+    chat.close().catch(() => {});
+  }
+  chat = next;
+  nodes.clear();
+  stepNodes.clear();
+  $("messages").replaceChildren();
+  showQueue([]);
+  showState("idle");
+  showOlder(null);
+  setComposer(false);
+  $("error").textContent = "";
+  $("retry").disabled = true;
+  $("unavailable").hidden = true;
+  $("status").textContent = "Opening the chat…";
+  showList();
+  for (const [event, handler] of Object.entries(HANDLERS)) chat.on(event, handler);
+  try {
+    const opened = await chat.open();
+    if (pick !== picks) return;
+    opened.messages.forEach((m) => showMessage(m));
+    opened.steps.forEach(showStep);
+    showQueue(opened.queue);
+    showState(opened.state);
+    showOlder(opened.older);
+    setComposer(true);
+    $("text").focus();
+    $("log").scrollTop = $("log").scrollHeight;
+  } catch (error) {
+    if (pick === picks) unavailable(error, () => openChat(next));
+  }
+}
+
+$("new").addEventListener("click", () => openChat(platform.newConversation()));
+
+$("composer").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const text = $("text").value.trim();
+  if (!text || $("send").disabled) return;
+  $("send").disabled = true;
+  $("text").value = "";
+  try {
+    await chat.send(text);
+    $("error").textContent = "";
+  } catch (error) {
+    const typed = $("text").value;
+    $("text").value = typed ? `${text}\n${typed}` : text;
+    $("error").textContent = `Not sent. ${why(error)}`;
+  } finally {
+    $("send").disabled = false;
+  }
+});
+
+$("text").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  if (!event.repeat) $("composer").requestSubmit();
+});
+
+$("stop").addEventListener("click", async () => {
+  $("stop").disabled = true;
+  try {
+    await chat.stop();
+  } catch (error) {
+    $("error").textContent = `Not stopped. ${why(error)}`;
+    $("stop").disabled = false;
+  }
+});
+
+$("earlier").addEventListener("click", async () => {
+  if (!older) return;
+  $("earlier").disabled = true;
+  const shown = chat;
+  try {
+    const page = await shown.history(older);
+    if (shown !== chat) return;
+    const log = $("log");
+    const fromEnd = log.scrollHeight - log.scrollTop;
+    [...page.messages].reverse().forEach((m) => showMessage(m, true));
+    page.steps.forEach(showStep);
+    log.scrollTop = log.scrollHeight - fromEnd;
+    showOlder(page.older);
+  } catch (error) {
+    if (shown !== chat) return;
+    $("error").textContent = `Earlier messages did not load. ${why(error)}`;
+    $("earlier").disabled = false;
+  }
+});
+
+$("retry").addEventListener("click", () => retry());
+
+if (typeof platform === "undefined") unavailable(null, loadChats);
+else loadChats();
+</script>
+</body>
+</html>

@@ -9,9 +9,14 @@
  * Agent's Artifact API server; a prompt starts or continues the viewer's own
  * Session on that Agent. Every call is in the security log under the viewer.
  */
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ARTIFACT_TITLE_MAX_LENGTH } from "api-server-api";
+import {
+  ARTIFACT_CONVERSATION_TYPE,
+  ARTIFACT_RESPONSE_TYPE,
+  ARTIFACT_TITLE_MAX_LENGTH,
+} from "api-server-api";
 
 import type { AcpClient, SendPromptOpts } from "../../core/acp-client.js";
 import { AcpSessionLoadError } from "../../core/acp-client.js";
@@ -719,6 +724,57 @@ describe("the share page relay", () => {
     expect(html).toContain("event.source !== page");
     expect(html).toContain('credentials: "same-origin"');
     expect(html).toContain('authorization: "Bearer relay-token-1234567890"');
+  });
+
+  /**
+   * TEST_SCENARIO: A page's chat is for its owner in the app only, so on a
+   * share link every conversation call is answered at once with share-link,
+   * under the call's id, and nothing is sent to the share host.
+   */
+  it("answers a conversation call at once with share-link", () => {
+    const relayScript = page(true)
+      .split("<script>")
+      .slice(1)
+      .map((part) => part.split("</script>")[0] ?? "")
+      .find((script) => script.includes("relay-status"));
+    const pagePost = vi.fn();
+    const pageWindow = { postMessage: pagePost };
+    const frame = { contentWindow: pageWindow };
+    const fetch = vi.fn();
+    let receive: (event: { source: unknown; data: unknown }) => void = () => {};
+    runInNewContext(relayScript ?? "", {
+      document: {
+        querySelector: () => frame,
+        getElementById: () => ({ hidden: true, textContent: "" }),
+      },
+      window: {
+        addEventListener: (_type: string, listener: typeof receive) => {
+          receive = listener;
+        },
+      },
+      fetch,
+      setTimeout,
+      clearTimeout,
+    });
+    receive({
+      source: pageWindow,
+      data: {
+        type: ARTIFACT_CONVERSATION_TYPE,
+        id: "c1",
+        op: "open",
+        conversation: "main",
+      },
+    });
+    expect(pagePost).toHaveBeenCalledExactlyOnceWith(
+      {
+        type: ARTIFACT_RESPONSE_TYPE,
+        id: "c1",
+        ok: false,
+        reason: "share-link",
+      },
+      "*",
+    );
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   /**

@@ -2,7 +2,9 @@
 // TEST_OVERVIEW: the page has its HTML and its page data and no agent, so the
 // TEST_OVERVIEW: check refuses a version whose snapshot would break for sure and
 // TEST_OVERVIEW: warns about agent calls while the page loads, which work live
-// TEST_OVERVIEW: and stay empty in the snapshot. It reads the page's scripts and
+// TEST_OVERVIEW: and stay empty in the snapshot. It also warns once about a page
+// TEST_OVERVIEW: that holds a conversation, whose chat works only for the owner
+// TEST_OVERVIEW: in the app on a sealed page. It reads the page's scripts and
 // TEST_OVERVIEW: inline handlers and never runs them.
 import { describe, expect, it } from "vitest";
 
@@ -70,6 +72,16 @@ describe("the publish check — pages whose snapshot works", () => {
       page(`const os = { platform: "linux" }; platform.data.get("report.md");`),
     ],
     [
+      "checks for the bridge under a literal key",
+      page(
+        `if (window["platform"] && platform.live) platform.data.get("report.md");`,
+      ),
+    ],
+    [
+      "takes other names out of the window",
+      page(`const { innerWidth } = window; platform.data.get("report.md");`),
+    ],
+    [
       "checks for the bridge on the right of a guard",
       page(
         `if (typeof window !== "undefined" && window.platform) platform.data.get("report.md");`,
@@ -105,6 +117,14 @@ describe("the publish check — pages it refuses", () => {
     expect(messages[0]).toMatch(/platform\.data\.get/);
   });
 
+  it("refuses a load from the agent through a literal key on the window", () => {
+    const { verdict: v, messages } = verdict(
+      page(`window["platform"].request({ method: "GET", path: "/state" });`),
+    );
+    expect(v).toBe("block");
+    expect(messages[0]).toMatch(/reads no page data/);
+  });
+
   it("refuses a read disguised as POST while the page loads", () => {
     expect(
       verdict(
@@ -134,8 +154,9 @@ describe("the publish check — pages it refuses", () => {
   /**
    * TEST_SCENARIO: A page reaches the bridge in a way the check cannot follow:
    * under a computed global name, through a renamed window, stored in a
-   * variable, or as a function value. The check could not see what such a
-   * page asks, so it refuses it and says to call platform.… directly.
+   * variable, as a function value, or taken out of the window by
+   * destructuring. The check could not see what such a page asks, so it
+   * refuses it and says to call platform.… directly.
    */
   it.each<[string, string]>([
     [
@@ -158,10 +179,63 @@ describe("the publish check — pages it refuses", () => {
       "a computed bridge function",
       `platform["req" + "uest"]({ method: "GET", path: "/" });`,
     ],
+    [
+      "a conversation through a renamed window",
+      `!function (w) { w.platform.conversation("main").open(); }(window);`,
+    ],
+    [
+      "the list of conversations through a renamed window",
+      `!function (w) { w.platform.conversations(); }(window);`,
+    ],
+    [
+      "a conversation function used as a value",
+      `const chat = platform.conversation; chat("main").open();`,
+    ],
+    [
+      "a new conversation through a renamed window",
+      `!function (w) { w.platform.newConversation().open(); }(window);`,
+    ],
+    [
+      "the new conversation function used as a value",
+      `const start = platform.newConversation; start().send("Hello");`,
+    ],
+    [
+      "the new conversation function taken out of the bridge",
+      `const { newConversation } = platform; newConversation().open();`,
+    ],
+    [
+      "the bridge taken out of the window by destructuring",
+      `const { platform: p } = window; p.request({ method: "GET", path: "/" });`,
+    ],
+    [
+      "a conversation taken out of the window by destructuring",
+      `const { platform: { conversation } } = window; conversation("main").open();`,
+    ],
+    [
+      "the bridge taken out of a renamed window",
+      `!function (w) { const { platform: p } = w; p.conversations(); }(window);`,
+    ],
+    [
+      "the bridge under a literal key on a renamed window",
+      `!function (w) { w["platform"].conversation("main").open(); }(window);`,
+    ],
+    [
+      "a global taken out of the window under a computed name",
+      `const k = "plat" + "form"; const { [k]: p } = window; p.request({ method: "GET", path: "/" });`,
+    ],
   ])("refuses %s", (_name, script) => {
     const { verdict: v, messages } = verdict(page(script));
     expect(v).toBe("block");
     expect(messages.join(" ")).toMatch(/Call the bridge directly/);
+  });
+
+  it("names the conversation calls among the calls to make directly", () => {
+    const { messages } = verdict(
+      page(`!function (w) { w.platform.conversation("ticket-42"); }(window);`),
+    );
+    expect(messages[0]).toMatch(
+      /platform\.conversations\(\), platform\.newConversation\(\), platform\.conversation\(\.\.\.\)/,
+    );
   });
 
   /**
@@ -203,6 +277,72 @@ describe("the publish check — warnings", () => {
     );
     expect(v).toBe("warn");
     expect(messages[0]).toMatch(/GET \/status/);
+  });
+
+  /**
+   * TEST_SCENARIO: A page whose only call to the agent while it loads opens a
+   * conversation, and that reads no page data. Its chat works only for the
+   * owner in the app on a sealed page, and the snapshot shows it as not
+   * available, so the page is not refused as one that loads from the agent.
+   * It is published with one warning that says where the chat works and that
+   * the page must show something when open rejects.
+   */
+  it("publishes a page that opens a conversation while it loads, with a warning", () => {
+    const { verdict: v, messages } = verdict(
+      page(
+        `const chat = platform.conversation("main");
+         chat.on("message", (m) => render(m));
+         chat.open().then(showAll, (e) => showUnavailable(e.reason));`,
+      ),
+    );
+    expect(v).toBe("warn");
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatch(
+      /works only for the page's owner, in the app, on a sealed page/,
+    );
+    expect(messages[0]).toMatch(/open\(\) rejects/);
+  });
+
+  it.each<[string, string]>([
+    [
+      "lists its conversations",
+      page(`platform.conversations().then((all) => render(all));`),
+    ],
+    [
+      "lists its chats and starts a new one on a click",
+      page(
+        `platform.conversations().then((all) => render(all));
+         document.getElementById("new").onclick = () => show(platform.newConversation());
+         document.getElementById("list").onclick = (e) => show(platform.conversation(e.target.dataset.name));`,
+        `<button id="new"></button><ul id="list"></ul>`,
+      ),
+    ],
+    [
+      "starts a new conversation while it loads",
+      page(
+        `const chat = platform.newConversation();
+         chat.open().then(showAll, (e) => showUnavailable(e.reason));`,
+      ),
+    ],
+    [
+      "opens a conversation under a literal key on the window",
+      page(`globalThis["platform"].conversation("main").open();`),
+    ],
+    [
+      "holds two conversations and lists them on a click",
+      page(
+        `platform.data.get("report.md");
+         platform.conversation("summary").open();
+         platform.conversation("questions").open();
+         document.getElementById("all").onclick = () => platform.conversations();`,
+        `<button id="all"></button>`,
+      ),
+    ],
+  ])("warns once about the chat of a page that %s", (_name, html) => {
+    const { verdict: v, messages } = verdict(html);
+    expect(v).toBe("warn");
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatch(/holds a conversation with you/);
   });
 
   /**

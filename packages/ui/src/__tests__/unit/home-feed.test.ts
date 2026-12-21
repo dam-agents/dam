@@ -134,14 +134,12 @@ describe("the activity filters", () => {
     expect(byId["chat"]).toBe("chat");
   });
 
-  // TEST_SCENARIO: a session an artifact's prompt opened is filed under Chat, since the filter has no artifact type users would recognize.
-  it("files an artifact prompt's session under chat", () => {
-    expect(
-      channelTypeOfSession({
-        type: SessionType.Artifact,
-        mode: SessionMode.Chat,
-      }),
-    ).toBe("chat");
+  // TEST_SCENARIO: a session an artifact's prompt opened, and a page's conversation, are filed under Chat, since the filter has no artifact type users would recognize.
+  it("files an artifact's sessions under chat", () => {
+    for (const type of [SessionType.Artifact, SessionType.PageConversation])
+      expect(channelTypeOfSession({ type, mode: SessionMode.Chat })).toBe(
+        "chat",
+      );
     expect(CHANNEL_TYPES).not.toContain("artifact");
   });
 

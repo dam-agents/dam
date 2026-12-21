@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { directTurnContract } from "../../../domain/direct-turn.js";
+import { pageConversationContract } from "../../../domain/page-conversation-turn.js";
 import { createSessionMetadata, createWorld, type Frame } from "./acp-world.js";
 
 /**
@@ -7,8 +8,10 @@ import { createSessionMetadata, createWorld, type Frame } from "./acp-world.js";
  * thread. A prompt marked with the UI or CLI surface is framed with the
  * how-to-respond contract before it reaches the harness. The harness gets the
  * contract inside the prompt's own text block, so the prompt has the same
- * block layout as one typed into a web-chat Session. The Session Transcript
- * and the echo to other viewers keep only what the person typed.
+ * block layout as one typed into a web-chat Session. A Page Conversation
+ * keeps its key where a thread Session keeps its thread, and gets the Page
+ * Conversation block in place of the contract, never both. The Session
+ * Transcript and the echo to other viewers keep only what the person typed.
  */
 
 const SESSION = "sess-thread";
@@ -28,7 +31,7 @@ function openThreadSession(world: ReturnType<typeof createWorld>) {
   return client;
 }
 
-function uiPrompt(id: number, text: string): object {
+function uiPrompt(id: number, text: string, sender?: { sub: string }): object {
   return {
     jsonrpc: "2.0",
     id,
@@ -36,7 +39,13 @@ function uiPrompt(id: number, text: string): object {
     params: {
       sessionId: SESSION,
       prompt: [{ type: "text", text }],
-      _meta: { platform: { promptId: `p-${id}`, surface: "ui" } },
+      _meta: {
+        platform: {
+          promptId: `p-${id}`,
+          surface: "ui",
+          ...(sender !== undefined && { sender }),
+        },
+      },
     },
   };
 }
@@ -98,6 +107,49 @@ describe("acp-runtime: direct turns in a thread Session", () => {
     expect(userChunksOf(viewer.saw("session/update"))).toEqual([
       { type: "text", text: "is there actually a bug?" },
     ]);
+  });
+
+  /**
+   * TEST_SCENARIO: The owner types into a page's conversation, whose Session
+   * carries the page's key. The harness must get the Page Conversation block,
+   * which names the page by the artifact id and the conversation's name in
+   * that key, and not the how-to-respond contract as well, so the agent reads
+   * one block about where it talks.
+   */
+  it("should frame a Page Conversation prompt with its own block alone", () => {
+    const world = createWorld({
+      sessionMetadata: createSessionMetadata().store,
+    });
+    const client = world.connect();
+    client.send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "session/new",
+      params: {
+        cwd: ".",
+        _meta: {
+          platform: {
+            type: "page_conversation",
+            threadTs: "page-conversation:a1:main:ada-sub",
+            customTitle: "Board · chat · main",
+          },
+        },
+      },
+    });
+    world.harness().replyTo("session/new", { sessionId: SESSION });
+
+    client.send(uiPrompt(2, "why is it red?", { sub: "ada-sub" }));
+
+    const contract = pageConversationContract({
+      threadTs: "page-conversation:a1:main:ada-sub",
+      customTitle: "Board · chat · main",
+    });
+    expect(forwardedPrompt(world)).toEqual([
+      { type: "text", text: `${contract}\n\nwhy is it red?` },
+    ]);
+    expect(contract).toContain(
+      'the conversation "main" of an interactive page you published, the artifact with id a1.',
+    );
   });
 
   /**

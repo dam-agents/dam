@@ -326,8 +326,8 @@ describe("fillSavedDefault", () => {
 });
 
 describe("ACP relay: a running session's settings change", () => {
-  // TEST_SCENARIO: the client holds the whole state of a session it runs, so a configure frame goes to the runtime exactly as it was sent, platform-level settings and all; the api-server settles only the frames that start or drive a run it builds itself (D193B).
-  it("passes a configure frame on untouched", async () => {
+  // TEST_SCENARIO: the client holds the whole state of a session it runs, so a configure frame goes to the runtime with its settings as they were sent, platform-level settings and all; the api-server settles only the frames that start or drive a run it builds itself (D193B). It adds only the Sender, as a page chat takes a settings change only from its owner.
+  it("passes a configure frame's settings on untouched", async () => {
     const boundary = createRunBoundary({
       inputsOf: async () => ({ capabilities: null, catalog: null }),
     });
@@ -346,7 +346,13 @@ describe("ACP relay: a running session's settings change", () => {
     };
     relay.send(frame);
     const [sent] = await relay.received(1);
-    expect(sent).toEqual(frame);
+    expect(sent).toEqual({
+      ...frame,
+      params: {
+        ...frame.params,
+        _meta: { platform: { sender: { sub: "u" } } },
+      },
+    });
   });
 });
 

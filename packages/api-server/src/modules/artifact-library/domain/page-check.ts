@@ -14,6 +14,7 @@ export interface PageScriptFacts {
     prefix: string | null;
   }[];
   prompts: number;
+  conversations: { line: number }[];
   hiddenBridge: { line: number; how: string }[];
   unreadable: { line: number; message: string }[];
   externalScripts: string[];
@@ -31,7 +32,7 @@ export interface PageCheckResult {
 
 const DATA_FUNCTIONS = new Set(["get", "json", "url", "list"]);
 
-/* UNIT_BOUNDARY_DESCRIPTION: the publish check of an interactive page. A public snapshot of the page has its HTML and its page data and no agent, so the check blocks what would break that for sure — page data the page names but nobody published, the bridge reached in a way the check cannot follow, a script it cannot read, and a page that loads from the agent and reads no page data at all — and warns about agent calls while the page loads, which work live and stay empty in the snapshot. */
+/* UNIT_BOUNDARY_DESCRIPTION: the publish check of an interactive page. A public snapshot of the page has its HTML and its page data and no agent, so the check blocks what would break that for sure — page data the page names but nobody published, the bridge reached in a way the check cannot follow, a script it cannot read, and a page that loads from the agent and reads no page data at all — and warns about agent calls while the page loads, which work live and stay empty in the snapshot, and about a conversation, whose chat works only for the owner in the app on a sealed page. A conversation never counts as loading from the agent: the snapshot shows its chat as not available, and that is right. */
 export function checkInteractivePage(
   facts: PageScriptFacts,
   pieceNames: readonly string[],
@@ -48,7 +49,7 @@ export function checkInteractivePage(
   for (const h of facts.hiddenBridge)
     blocking.push({
       line: h.line,
-      message: `${h.how}. Call the bridge directly as platform.request(...), platform.sendPrompt(...), platform.whoami() or platform.data.get(...), so the check can see every call.`,
+      message: `${h.how}. Call the bridge directly as platform.request(...), platform.sendPrompt(...), platform.whoami(), platform.conversations(), platform.newConversation(), platform.conversation(...) or platform.data.get(...), so the check can see every call.`,
     });
   for (const read of facts.dataReads) {
     if (!DATA_FUNCTIONS.has(read.fn)) {
@@ -87,6 +88,14 @@ export function checkInteractivePage(
         line: r.line,
         message: `this calls your server while the page opens${r.method ? ` (${r.method}${r.path ? ` ${r.path}` : ""})` : ""}. Live, that works. In the page's snapshot this part stays empty: if it is the page's main content, publish it as page data.`,
       });
+
+  const [firstConversation] = facts.conversations;
+  if (firstConversation)
+    warnings.push({
+      line: firstConversation.line,
+      message:
+        "this page holds a conversation with you. Its chat works only for the page's owner, in the app, on a sealed page: everywhere else, such as on a share link, in the snapshot or on a past version, open() rejects with a reason. Make the page show something useful then, such as a line that chat is not available here.",
+    });
 
   for (const src of facts.externalScripts)
     warnings.push({

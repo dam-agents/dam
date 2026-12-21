@@ -5,6 +5,10 @@ import { uploadMessageAttachment } from "../files/api/queries.js";
 
 export const RECONNECT_DELAYS = [1_000, 2_000, 5_000, 10_000, 20_000, 30_000];
 
+export function reconnectDelay(attempt: number): number {
+  return RECONNECT_DELAYS[Math.min(attempt, RECONNECT_DELAYS.length - 1)]!;
+}
+
 export type PromptBlock =
   | { type: "text"; text: string }
   | { type: "image"; data: string; mimeType: string }

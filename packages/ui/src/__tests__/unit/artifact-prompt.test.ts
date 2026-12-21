@@ -6,6 +6,7 @@ import {
 import { describe, expect, it } from "vitest";
 
 import {
+  artifactConversationRefusal,
   canSendArtifactChatPrompt,
   canStartArtifactSession,
   canUseArtifactAgentApi,
@@ -130,6 +131,31 @@ describe("starting a session from an artifact outside a chat", () => {
   it("refuses historical versions and a missing artifact", () => {
     expect(canStartArtifactSession(artifact, 1)).toBe(false);
     expect(canStartArtifactSession(null, 2)).toBe(false);
+  });
+});
+
+describe("when the app refuses a page's conversation at once", () => {
+  // TEST_SCENARIO: the app answers without the server where it knows the answer: a past version never chats, a page whose agent is gone shows its snapshot, and a page with no publishing agent cannot chat; the latest version of a live page asks the server.
+  it.each<[string, Partial<LibraryArtifact>, number, boolean, string | null]>([
+    ["the latest version", {}, 2, false, null],
+    ["a past version", {}, 1, false, "past-version"],
+    ["a past version whose agent is gone", {}, 1, true, "past-version"],
+    ["the latest version whose agent is gone", {}, 2, true, "agent-gone"],
+    [
+      "a page no agent published",
+      { agentId: null },
+      2,
+      false,
+      "invalid-request",
+    ],
+  ])("decides %s", (_, patch, version, agentGone, reason) => {
+    expect(
+      artifactConversationRefusal(
+        { ...artifact, ...patch },
+        version,
+        agentGone,
+      ),
+    ).toBe(reason);
   });
 });
 

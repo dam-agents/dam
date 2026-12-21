@@ -1,18 +1,5 @@
 import type { ClientConnection } from "@agentclientprotocol/sdk";
-import {
-  platformCatchUpMetaSchema,
-  platformClippedReplayMetaSchema,
-  platformQueueMetaSchema,
-  platformReplayTurnMetaSchema,
-  platformRunStartsMetaSchema,
-  platformSendersMetaSchema,
-  platformSupersededMetaSchema,
-  platformUndeliveredMetaSchema,
-  platformVerdictsMetaSchema,
-  SessionMode,
-  type SessionSteering,
-  SessionType,
-} from "api-server-api";
+import { SessionMode, type SessionSteering, SessionType } from "api-server-api";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { queryClient } from "../../../query-client.js";
@@ -25,34 +12,37 @@ import {
 } from "../../acp/acp.js";
 import { unstoredSessionPrompts } from "../../acp/errors.js";
 import {
-  appendInterruptedNotice,
-  appendUndelivered,
   failQueuedOnDisconnect,
-  heldStillUndelivered,
   mergeLocalFailures,
-  withWorkingReply,
 } from "../../acp/session-projection.js";
 import type { AcpUpdate, FrameMeta, UpdateHandler } from "../../acp/types.js";
-import { RECONNECT_DELAYS } from "../../acp/utils.js";
+import { reconnectDelay } from "../../acp/utils.js";
 import { agentsKeys } from "../../agents/api/queries.js";
 import { isAccessRevokedClose } from "../../agents/lib/access-revoked.js";
 import { seedStartedSession } from "../api/queries.js";
 import { settledNextSessionPair } from "../api/session-pair.js";
 import { draftKey } from "../lib/draft-key.js";
-import { projectLines } from "../lib/project-lines.js";
 import {
+  confirmingSends,
   type PromptDelivery,
   withDeliveryTracking,
 } from "../lib/prompt-delivery.js";
 import { lastOutputAtOf } from "../lib/quiet-turn.js";
 import { sessionCache } from "../lib/session-cache.js";
+import {
+  loadedConversation,
+  loadedLines,
+  readLoadAnswer,
+} from "../lib/session-load.js";
 import { pairMeta } from "../lib/session-pair-options.js";
+import {
+  sessionLoadRequest,
+  sessionNewRequest,
+} from "../lib/session-requests.js";
 import { lastReportedCommands } from "../lib/skill-commands.js";
 import {
-  forgetSending,
   forgetUndelivered,
   readUndelivered,
-  SENDING_REASON,
 } from "../lib/undelivered-store.js";
 
 const REPLAY_IDLE_WINDOW_MS = 3000;
@@ -123,22 +113,6 @@ interface UseAcpConnectionResult {
   retry: () => void;
   reloadOnFreshChannel: () => void;
   reset: () => void;
-}
-
-/* UNIT_BOUNDARY_DESCRIPTION: a send's record waits in the browser until the runtime confirms the prompt, accepted or started, on whichever connection that confirmation arrives; then the record goes, so a reload never sends a confirmed prompt again. */
-function confirmingSends(
-  agentId: string | null,
-  inner: UpdateHandler,
-): UpdateHandler {
-  return (update, sessionId, frame) => {
-    if (
-      agentId !== null &&
-      (update.sessionUpdate === "platform_prompt_accepted" ||
-        update.sessionUpdate === "platform_prompt_started")
-    )
-      forgetSending(draftKey(agentId, sessionId), update.promptId);
-    inner(update, sessionId, frame);
-  };
 }
 
 export function useAcpConnection(
@@ -275,19 +249,16 @@ export function useAcpConnection(
       let capabilities: StartedCapabilities;
       try {
         const next = await settledNextSessionPair(agentId);
-        const session = await connection.agent.request("session/new", {
-          cwd: ".",
-          mcpServers: [],
-          _meta: {
-            platform: {
-              mode: SessionMode.Chat,
-              type: SessionType.Regular,
-              ...(next && pairMeta(next.pair)),
-              ...(next?.pair.settings && { settings: next.pair.settings }),
-              ...(next && { follows: next.picked ? null : "chat" }),
-            },
-          },
-        });
+        const session = await connection.agent.request(
+          "session/new",
+          sessionNewRequest({
+            mode: SessionMode.Chat,
+            type: SessionType.Regular,
+            ...(next && pairMeta(next.pair)),
+            ...(next?.pair.settings && { settings: next.pair.settings }),
+            ...(next && { follows: next.picked ? null : "chat" }),
+          }),
+        );
         startedSessionId = session.sessionId;
         agentForksRef.current = forksSessions;
         capabilities = {
@@ -456,155 +427,54 @@ export function useAcpConnection(
       collectorRef.current = collector;
       let result: unknown;
       try {
-        result = await live.connection.agent.request("session/load", {
-          sessionId: sid,
-          cwd: ".",
-          mcpServers: [],
-          _meta: {
-            platform:
-              replayBefore !== undefined
-                ? { replayBefore, loadToken }
-                : {
-                    tail: true,
-                    loadToken,
-                    ownEchoes: true,
-                    ...(base && { since: base.address }),
-                  },
-          },
-        });
+        result = await live.connection.agent.request(
+          "session/load",
+          sessionLoadRequest(sid, {
+            loadToken,
+            ...(replayBefore !== undefined
+              ? { replayBefore }
+              : base && { since: base.address }),
+          }),
+        );
       } finally {
         if (collectorRef.current === collector) collectorRef.current = null;
       }
-      const platformMeta = (
-        result as {
-          _meta?: {
-            platform?: {
-              clipped?: unknown;
-              turn?: unknown;
-              undelivered?: unknown;
-              superseded?: unknown;
-              runStarts?: unknown;
-              queue?: unknown;
-              senders?: unknown;
-              verdicts?: unknown;
-              address?: unknown;
-              epochChanged?: unknown;
-              gap?: unknown;
-            };
-          };
-        } | null
-      )?._meta?.platform;
       if (useStore.getState().sessionId === sid) {
         useStore
           .getState()
           .setHarnessForks(sessionForksIn(result, agentForksRef.current));
         useStore.getState().setSessionSteering(sessionSteeringIn(result));
       }
-      const clippedRaw = platformMeta?.clipped;
-      const turn = platformReplayTurnMetaSchema.safeParse(platformMeta?.turn);
-      const undelivered = platformUndeliveredMetaSchema.safeParse(
-        platformMeta?.undelivered,
-      );
-      const superseded = platformSupersededMetaSchema.safeParse(
-        platformMeta?.superseded,
-      );
-      const runStarts = Array.isArray(platformMeta?.runStarts)
-        ? platformMeta.runStarts.filter(
-            (at): at is string =>
-              platformRunStartsMetaSchema.element.safeParse(at).success,
-          )
-        : [];
-      const queue = platformQueueMetaSchema.safeParse(
-        platformMeta?.queue ?? [],
-      );
-      const senders = platformSendersMetaSchema.safeParse(
-        platformMeta?.senders ?? [],
-      );
-      const verdicts = platformVerdictsMetaSchema.safeParse(
-        platformMeta?.verdicts ?? [],
-      );
-      const clipped =
-        clippedRaw === undefined
-          ? null
-          : platformClippedReplayMetaSchema.safeParse(clippedRaw);
-      const updates: CollectedUpdate[] =
-        clipped?.success === true
-          ? [
-              {
-                update: {
-                  sessionUpdate: "platform_clipped_replay",
-                  ...(clipped.data.older !== undefined
-                    ? { older: clipped.data.older }
-                    : {}),
-                },
-                frame: {},
-              },
-              ...collector.updates,
-            ]
-          : collector.updates;
-      const catchUp = platformCatchUpMetaSchema.safeParse({
-        address: platformMeta?.address,
-        epochChanged: platformMeta?.epochChanged,
-        gap: platformMeta?.gap,
-      });
-      const caughtUp =
-        base !== null &&
-        catchUp.success &&
-        catchUp.data.epochChanged !== true &&
-        catchUp.data.gap !== true;
-      const lines = caughtUp ? [...base.lines, ...updates] : updates;
+      const answer = readLoadAnswer(result);
+      const { updates, lines } = loadedLines(answer, collector.updates, base);
       if (selectedAgent && generation === generationRef.current) {
         if (replayBefore === undefined)
           sessionCache.replace(selectedAgent, sid, lines, cacheEpoch);
         else
           sessionCache.prependPage(selectedAgent, sid, replayBefore, updates);
       }
-      const settled = projectLines(lines, {
-        turnInFlight: turn.success && turn.data.inFlight,
-        superseded: superseded.success ? superseded.data : [],
-      });
       const localKey = selectedAgent ? draftKey(selectedAgent, sid) : null;
       const recorded =
         localKey === null || replayBefore !== undefined
           ? []
           : readUndelivered(localKey);
-      const known = new Set([
-        ...(queue.success ? queue.data : []).map((q) => q.promptId),
-        ...(undelivered.success ? undelivered.data : []).map((u) => u.id),
-      ]);
-      const held = heldStillUndelivered(
+      const { messages: replayed, held } = loadedConversation(lines, answer, {
+        page: replayBefore !== undefined,
         recorded,
-        settled,
-        superseded.success ? superseded.data : [],
-      ).filter((r) => !known.has(r.id));
+      });
       if (localKey !== null)
         for (const r of recorded)
           if (!held.includes(r)) forgetUndelivered(localKey, r.id);
-      const replayed = appendInterruptedNotice(
-        appendUndelivered(
-          replayBefore === undefined
-            ? withWorkingReply(settled, turn.success && turn.data.inFlight)
-            : settled,
-          [
-            ...(undelivered.success ? undelivered.data : []),
-            ...held.filter((r) => r.reason !== SENDING_REASON),
-          ],
-        ),
-        turn.success ? turn.data : undefined,
-      );
+      const turnInFlight = answer.turn?.inFlight === true;
       if (replayBefore === undefined && generation === generationRef.current) {
         useStore
           .getState()
           .setRunStarts([
-            ...new Set([...useStore.getState().runStarts, ...runStarts]),
+            ...new Set([...useStore.getState().runStarts, ...answer.runStarts]),
           ]);
         if (selectedAgent)
-          sessionCache.keepQueue(
-            selectedAgent,
-            sid,
-            queue.success ? queue.data : [],
-          );
-        useStore.getState().setQueuedPrompts(queue.success ? queue.data : []);
+          sessionCache.keepQueue(selectedAgent, sid, answer.queue ?? []);
+        useStore.getState().setQueuedPrompts(answer.queue ?? []);
         useStore
           .getState()
           .setLastOutputAt(
@@ -612,20 +482,17 @@ export function useAcpConnection(
           );
         const commands = lastReportedCommands(collector.updates);
         if (commands) useStore.getState().setReportedCommands(sid, commands);
-        useStore.getState().setTurnRunning(turn.success && turn.data.inFlight);
+        useStore.getState().setTurnRunning(turnInFlight);
         useStore.getState().setAttribution({
-          senders: senders.success ? senders.data : [],
-          verdicts: verdicts.success ? verdicts.data : [],
-          turnSender:
-            turn.success && turn.data.inFlight
-              ? (turn.data.sender ?? null)
-              : null,
+          senders: answer.senders,
+          verdicts: answer.verdicts,
+          turnSender: turnInFlight ? (answer.turn?.sender ?? null) : null,
         });
         if (
-          turn.success &&
-          !turn.data.inFlight &&
-          queue.success &&
-          queue.data.length === 0
+          answer.turn !== null &&
+          !turnInFlight &&
+          answer.queue !== null &&
+          answer.queue.length === 0
         )
           idleSessionsRef.current.set(sid, Date.now());
         else idleSessionsRef.current.delete(sid);
@@ -710,8 +577,7 @@ export function useAcpConnection(
       if (reconnectTimerRef.current) return;
 
       const attempt = reconnectAttemptRef.current;
-      const delay =
-        RECONNECT_DELAYS[Math.min(attempt, RECONNECT_DELAYS.length - 1)];
+      const delay = reconnectDelay(attempt);
       reconnectAttemptRef.current = attempt + 1;
       setState("reconnecting");
 

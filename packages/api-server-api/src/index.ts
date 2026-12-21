@@ -395,6 +395,7 @@ export type {
   ArtifactVersionAuthor,
   ArtifactWriteAttribution,
   ArtifactContent,
+  ArtifactPreview,
   ArtifactListFilter,
   ArtifactCreateInput,
   ArtifactUpdateInput,
@@ -430,6 +431,22 @@ export {
   type ArtifactResponseMessage,
   type ArtifactWhoamiResponseMessage,
 } from "./modules/artifact-library/prompt.js";
+export {
+  pageConversationRefusalSchema,
+  pageConversationStartSchema,
+  pageConversationEntrySchema,
+  artifactOpenConversationInputSchema,
+  artifactListConversationsInputSchema,
+  artifactOpenConversationResultSchema,
+  artifactListConversationsResultSchema,
+  type PageConversationRefusal,
+  type PageConversationStart,
+  type PageConversationEntry,
+  type ArtifactOpenConversationInput,
+  type ArtifactListConversationsInput,
+  type ArtifactOpenConversationResult,
+  type ArtifactListConversationsResult,
+} from "./modules/artifact-library/conversation.js";
 export {
   PAGE_DATA_PIECE_MAX_BYTES,
   PAGE_DATA_TOTAL_MAX_BYTES,
@@ -477,6 +494,14 @@ export {
   isArtifactIcon,
 } from "./modules/artifact-library/icon.js";
 export {
+  pageConversationNameSchema,
+  pageConversationKey,
+  parsePageConversationKey,
+  conversationNameOf,
+  type PageConversationName,
+  type PageConversationKeyParts,
+} from "./modules/artifact-library/page-conversation-key.js";
+export {
   artifactKindSchema,
   artifactVisibilitySchema,
   artifactSharingInputSchema,
@@ -490,6 +515,37 @@ export {
   ARTIFACT_RESTORE_WINDOW_DAYS,
   artifactInternalLink,
 } from "./modules/artifact-library/types.js";
+export {
+  ARTIFACT_CONVERSATION_TYPE,
+  ARTIFACT_CONVERSATION_EVENT_TYPE,
+  PAGE_CONVERSATION_CURSOR_MAX_LENGTH,
+  pageConversationTextSchema,
+  artifactConversationEnvelopeSchema,
+  artifactConversationMessageSchema,
+  pageMessageSchema,
+  pageStepKindSchema,
+  pageStepSchema,
+  pageQueueItemSchema,
+  pageConversationStateSchema,
+  pageConversationHistorySchema,
+  pageConversationViewSchema,
+  pageConversationSentSchema,
+  pageConversationListedSchema,
+  pageConversationEventSchema,
+  type ArtifactConversationMessage,
+  type PageMessage,
+  type PageStep,
+  type PageQueueItem,
+  type PageConversationState,
+  type PageConversationHistory,
+  type PageConversationView,
+  type PageConversationSent,
+  type PageConversationListed,
+  type PageConversationEvent,
+  type ArtifactConversationResult,
+  type ArtifactConversationResponseMessage,
+  type ArtifactConversationEventMessage,
+} from "./modules/artifact-library/conversation-bridge.js";
 export type {
   FeatureId,
   FeatureFlags,

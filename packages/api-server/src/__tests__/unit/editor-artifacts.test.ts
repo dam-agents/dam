@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: An Agent Editor reads a Shared Agent's artifacts through the one decision (#7115): listing them by the Agent, and opening one by its id, are decided on the Agent the artifact belongs to. An artifact of the owner's other Agent, or one of the owner's own uploads, reads as not found, and the library is never asked.
+// TEST_OVERVIEW: An Agent Editor reads a Shared Agent's artifacts through the one decision (#7115): listing them by the Agent, and opening one by its id, are decided on the Agent the artifact belongs to. An artifact of the owner's other Agent, or one of the owner's own uploads, reads as not found, and the library is never asked. A page's chat is the owner's alone, so the library is told who acts in an open or a list of it, and refuses everyone but the page's owner.
 import { describe, expect, it, vi } from "vitest";
 import type { Authenticated } from "api-server-api";
 import { appRouter } from "api-server-api/router";
@@ -32,8 +32,16 @@ function setup(caller: Authenticated) {
     list: vi.fn(async () => []),
     get: vi.fn(async (id: string) => ({ id })),
     getContent: vi.fn(async (id: string) => ({ id })),
-    getPreviewHtml: vi.fn(async () => "<p></p>"),
+    getPreview: vi.fn(async () => ({ html: "<p></p>", sealed: false })),
     listVersions: vi.fn(async () => []),
+    openConversation: vi.fn(async () => ({
+      ok: false,
+      reason: "invalid-request",
+    })),
+    listConversations: vi.fn(async () => ({
+      ok: false,
+      reason: "invalid-request",
+    })),
   };
   const ctx = callerContext({ artifactLibrary }, caller, WORLD);
   markTermsProven(ctx);
@@ -92,7 +100,7 @@ describe("an Agent Editor and the Shared Agent's artifacts", () => {
         });
       expect(artifactLibrary.get).not.toHaveBeenCalled();
       expect(artifactLibrary.getContent).not.toHaveBeenCalled();
-      expect(artifactLibrary.getPreviewHtml).not.toHaveBeenCalled();
+      expect(artifactLibrary.getPreview).not.toHaveBeenCalled();
       expect(artifactLibrary.listVersions).not.toHaveBeenCalled();
     },
   );
@@ -104,6 +112,27 @@ describe("an Agent Editor and the Shared Agent's artifacts", () => {
       api.artifactLibrary.list({ agentId: "scratch" }),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(artifactLibrary.list).not.toHaveBeenCalled();
+  });
+
+  // TEST_SCENARIO: Ben opens and lists the chat of a page of triage. Whichever account the call runs in, the library is told that Ben acts, not Ada, so it can refuse him as not the page's owner.
+  it("tells the library that the editor acts in a page's chat", async () => {
+    const { api, artifactLibrary } = setup(BEN);
+    await api.artifactLibrary.openConversation({
+      artifactId: "art-triage",
+      conversation: "main",
+    });
+    await api.artifactLibrary.listConversations({ artifactId: "art-triage" });
+    const ben = expect.objectContaining({
+      actor: expect.objectContaining({ kind: "user", id: "ben" }),
+    });
+    expect(artifactLibrary.openConversation).toHaveBeenCalledWith(
+      expect.objectContaining({ artifactId: "art-triage" }),
+      ben,
+    );
+    expect(artifactLibrary.listConversations).toHaveBeenCalledWith(
+      { artifactId: "art-triage" },
+      ben,
+    );
   });
 
   // TEST_SCENARIO: Ada, the owner, opens her own upload, which belongs to no Agent: it is decided on her account, where she is the owner.

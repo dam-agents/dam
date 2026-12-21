@@ -17,6 +17,7 @@ import type { Driver, Surface } from "./drivers/driver.js";
 import { uiDriver } from "./drivers/ui/index.js";
 import type { Pages } from "./drivers/ui/pages.js";
 import {
+  emailOf,
   type Persona,
   type Person,
   personas,
@@ -178,7 +179,10 @@ interface Setup {
   flag(
     persona: Persona,
     feature:
-      "chat-network-approvals" | "restricted-agents" | "sealed-artifacts",
+      | "chat-network-approvals"
+      | "restricted-agents"
+      | "sealed-artifacts"
+      | "page-conversations",
     enabled?: boolean,
   ): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: an HTML artifact in a person's library, made through the API with the page's source as the example writes it. An artifact of an agent of the example is an interactive page of that agent, with the page data it names. */
@@ -190,6 +194,19 @@ interface Setup {
       agent?: string;
       data?: { name: string; content: string }[];
     },
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a newer version of an artifact of the example, published by its owner through the API, so the version the artifact was made with becomes a past version. */
+  artifactVersion(title: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: an artifact of the example shared through its share link, by its owner through the API: restricted to one person of the example, or public to anyone who holds the link. */
+  share(title: string, to: Persona | "public"): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: an interactive page of an agent of the example that chats with it, made as `artifact` makes one; when the example ends, the Sessions of the page's conversations are deleted, so a warm agent does not keep them. */
+  chatPage(agent: string, title: string, html: string): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a message the owner sent from the chat of a page of the example, as the page's app sends it: the server names the Session of the page's conversation "main", or how to start it, and the message goes into it as a chat prompt over the web UI's relay. It waits for the reply to end and answers with what the agent wrote. */
+  pageMessage(title: string, text: string): Promise<string>;
+  /** UNIT_BOUNDARY_DESCRIPTION: what a running agent of the example writes on every turn from now on, as the mock's script of session updates, each after its own wait; the example puts the agent's plain answer back when it ends. */
+  reply(
+    agent: string,
+    updates: { delayMs?: number; update: Record<string, unknown> }[],
   ): Promise<void>;
   grant(persona: Persona, connection: string, agent: string): Promise<void>;
   /** UNIT_BOUNDARY_DESCRIPTION: a new agent of its own, never a warm one, so nothing an earlier example did with it counts, such as its spend that day. A running one is waited for, as a running sub-agent is. */
@@ -472,6 +489,26 @@ export const test = base.extend<
       cast.makeRoom(
         new Set([id, ...[...world.agents.values()].map((agent) => agent.id)]),
       );
+    const makeArtifact: Setup["artifact"] = async (
+      persona,
+      title,
+      { html, agent, data },
+    ) => {
+      const owner = await cast.person(persona);
+      const unique = world.unique(title);
+      const { id } = await owner.api.artifactLibrary.create.mutate({
+        title: unique,
+        content: html,
+        kind: "html",
+        ...(agent === undefined
+          ? {}
+          : { agentId: world.agent(agent).id, interactive: true }),
+        ...(data === undefined ? {} : { data }),
+      });
+      world.artifacts.set(title, { owner: persona, title: unique, id });
+      world.made.push({ kind: "artifact", owner: persona, id });
+      world.note({ step: "artifact made", persona, title: unique, id });
+    };
     await use({
       connection: async (persona, name, kind) => {
         const owner = await cast.person(persona);
@@ -970,21 +1007,121 @@ export const test = base.extend<
             owner.api.features.setFlag.mutate({ feature, enabled: false }),
           );
       },
-      artifact: async (persona, title, { html, agent, data }) => {
-        const owner = await cast.person(persona);
-        const unique = world.unique(title);
-        const { id } = await owner.api.artifactLibrary.create.mutate({
-          title: unique,
-          content: html,
-          kind: "html",
-          ...(agent === undefined
-            ? {}
-            : { agentId: world.agent(agent).id, interactive: true }),
-          ...(data === undefined ? {} : { data }),
+      artifact: makeArtifact,
+      artifactVersion: async (title) => {
+        const artifact = world.artifact(title);
+        const owner = await cast.person(artifact.owner);
+        const { version } = await owner.api.artifactLibrary.update.mutate({
+          id: artifact.id,
+          content: `<h1>${artifact.title}</h1><p>A newer version.</p>`,
         });
-        world.artifacts.set(title, { owner: persona, title: unique, id });
-        world.made.push({ kind: "artifact", owner: persona, id });
-        world.note({ step: "artifact made", persona, title: unique, id });
+        world.note({ step: "artifact version", id: artifact.id, version });
+      },
+      share: async (title, to) => {
+        const artifact = world.artifact(title);
+        const owner = await cast.person(artifact.owner);
+        const { shareUrl } = await owner.api.artifactLibrary.setSharing.mutate(
+          to === "public"
+            ? { id: artifact.id, visibility: "public" }
+            : {
+                id: artifact.id,
+                visibility: "restricted",
+                viewers: [await emailOf(await cast.person(to))],
+              },
+        );
+        if (shareUrl === null)
+          throw new Error(`${artifact.title} has no share link once shared`);
+        world.artifacts.set(title, { ...artifact, shareUrl });
+        world.note({ step: "artifact shared", id: artifact.id, to, shareUrl });
+      },
+      chatPage: async (agent, title, html) => {
+        const persona = world.agent(agent).owner;
+        await makeArtifact(persona, title, { agent, html });
+        const owner = await cast.person(persona);
+        const artifactId = world.artifact(title).id;
+        world.undo.push(async () => {
+          const listed =
+            await owner.api.artifactLibrary.listConversations.query({
+              artifactId,
+            });
+          if (!listed.ok) return;
+          for (const { sessionId } of listed.conversations)
+            await acpRequest(
+              listed.agentId,
+              await owner.token(),
+              "platform/deleteSession",
+              { sessionId },
+            ).catch(() => {});
+        });
+      },
+      pageMessage: async (title, text) => {
+        const artifact = world.artifact(title);
+        const owner = await cast.person(artifact.owner);
+        const opened = await owner.api.artifactLibrary.openConversation.mutate({
+          artifactId: artifact.id,
+          conversation: "main",
+        });
+        if (!opened.ok)
+          throw new Error(
+            `${artifact.title} cannot open its conversation: ${opened.reason}`,
+          );
+        const turn = await promptOnce(
+          opened.agentId,
+          await owner.token(),
+          text,
+          opened.sessionId ?? undefined,
+          {
+            asChat: true,
+            ...(opened.sessionId === null
+              ? { platform: { mode: "chat", ...opened.start.platform } }
+              : {}),
+          },
+        );
+        world.made.push({
+          kind: "session",
+          owner: artifact.owner,
+          id: turn.sessionId,
+          agentId: opened.agentId,
+        });
+        world.note({ step: "page message sent", id: artifact.id, turn });
+        return turn.reply;
+      },
+      reply: async (agent, updates) => {
+        const { owner: persona, id } = world.agent(agent);
+        const owner = await cast.person(persona);
+        const answer = await owner.api.e2e.getEnv.query({
+          agentId: id,
+          name: mockReplyEnv,
+        });
+        const plain = answer?.value ?? "";
+        world.undo.push(() =>
+          owner.api.e2e.setScript.mutate({
+            agentId: id,
+            script: {
+              entries:
+                plain === ""
+                  ? []
+                  : [
+                      {
+                        sessionUpdate: {
+                          sessionUpdate: "agent_message_chunk",
+                          content: { type: "text", text: plain },
+                        },
+                      },
+                    ],
+            },
+          }),
+        );
+        await owner.api.e2e.setScript.mutate({
+          agentId: id,
+          script: {
+            entries: updates.map(({ delayMs, update }) => ({
+              ...(delayMs === undefined ? {} : { delayMs }),
+              sessionUpdate: update,
+            })),
+          },
+        });
+        world.note({ step: "agent's reply scripted", agent, id });
       },
       runningAgent: async (
         persona,

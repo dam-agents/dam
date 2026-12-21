@@ -18,6 +18,7 @@ export { createByLinkHostGate } from "./viewer/by-link-host-gate.js";
 export { createArtifactLibraryRoutes } from "./library-routes.js";
 export {
   composeArtifactPromptDelivery,
+  composePageConversationAgent,
   composeShareAuth,
   composeShareBridge,
   composeShareRelayTokens,
@@ -33,3 +34,4 @@ export {
   keycloakShareJwksUrl,
 } from "./infrastructure/keycloak-share-identity.js";
 export { shareSessionCookie } from "./domain/share-session.js";
+export { mayStartPageConversation } from "./domain/page-conversation.js";

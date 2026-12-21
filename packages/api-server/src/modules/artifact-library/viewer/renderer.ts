@@ -8,9 +8,11 @@ import {
   ARTIFACT_STORAGE_TYPE,
   ARTIFACT_STORAGE_NAME_PREFIX,
   ARTIFACT_BLOCKED_TYPE,
+  ARTIFACT_CONVERSATION_TYPE,
   PAGE_STORAGE_MAX_BYTES,
   pageStorageKey,
   artifactIconDataUrl,
+  type ArtifactConversationResult,
   type ArtifactKind,
 } from "api-server-api";
 import type { ArtifactApiCaller } from "agent-runtime-api";
@@ -119,6 +121,11 @@ export const VIEWER_PROMPT_NOTICES = {
   "invalid-request": "The page sent a prompt the agent cannot take.",
 } as const;
 
+const SHARE_LINK_CONVERSATION_REFUSAL = {
+  ok: false,
+  reason: "share-link",
+} as const satisfies ArtifactConversationResult;
+
 function renderViewerRelay(
   slug: string,
   relayToken: string,
@@ -167,6 +174,10 @@ function renderViewerRelay(
     };
     if (data.type === ${JSON.stringify(ARTIFACT_WHOAMI_TYPE)}) {
       reply(Object.assign({ ok: true }, caller));
+      return;
+    }
+    if (data.type === ${JSON.stringify(ARTIFACT_CONVERSATION_TYPE)}) {
+      reply(${JSON.stringify(SHARE_LINK_CONVERSATION_REFUSAL)});
       return;
     }
     if (data.type === ${JSON.stringify(ARTIFACT_DATA_TYPE)}) {

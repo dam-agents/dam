@@ -22,6 +22,13 @@ export interface Turn {
 
 const turnTimeoutMs = 240_000;
 
+export interface PromptOptions {
+  /** UNIT_BOUNDARY_DESCRIPTION: the `_meta.platform` the new Session opens with, as a page's app sends what the server chose for a Page Conversation. */
+  platform?: Record<string, unknown>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the prompt goes as the web UI's chat sends it, with a prompt id and the `ui` surface. */
+  asChat?: boolean;
+}
+
 /**
  * UNIT_BOUNDARY_DESCRIPTION: one chat turn with an Agent through the same ACP relay the web UI uses, `/api/agents/<id>/acp`: initialize, open a Session, or load the one it names, send one prompt, and collect the Agent's message chunks until the prompt's answer names its stop reason. Every frame is kept, so a failed example carries the whole exchange.
  */
@@ -30,6 +37,7 @@ export async function promptOnce(
   token: string,
   text: string,
   inSession?: string,
+  options: PromptOptions = {},
 ): Promise<Turn> {
   const url = `${baseUrl.replace(/^http/, "ws")}/api/agents/${agentId}/acp?token=${encodeURIComponent(token)}`;
   const ws = new WebSocket(url);
@@ -83,6 +91,9 @@ export async function promptOnce(
             ...(inSession === undefined ? {} : { sessionId: inSession }),
             cwd: "/home/agent/work",
             mcpServers: [],
+            ...(inSession === undefined && options.platform !== undefined
+              ? { _meta: { platform: options.platform } }
+              : {}),
           });
         if (frame.id === 2)
           sessionId = inSession ?? frame.result?.sessionId ?? "";
@@ -90,6 +101,13 @@ export async function promptOnce(
           send("session/prompt", {
             sessionId,
             prompt: [{ type: "text", text }],
+            ...(options.asChat === true
+              ? {
+                  _meta: {
+                    platform: { promptId: crypto.randomUUID(), surface: "ui" },
+                  },
+                }
+              : {}),
           });
         if (frame.id === 3) {
           done = true;
