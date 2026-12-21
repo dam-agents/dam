@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: A Skill Source on github.com is stored with its owner and repository in lower case, but a skill ref keeps the source URL it was installed with, such as the capitalised URL a Starter Kit's kit.yaml names. Install and uninstall must still find that ref by its source, so an update replaces it and an uninstall removes it.
+// TEST_OVERVIEW: A Skill Source on github.com is stored with its owner and repository in lower case. A skill ref is stored with the same normalised URL, whatever URL the install names, such as the capitalised URL a Starter Kit's kit.yaml names. So an update replaces the ref, and an uninstall removes it, however the URL is written.
 import { describe, expect, it } from "vitest";
 import type { SkillRef, SkillSource } from "api-server-api";
 import type { AgentsRepository } from "../../modules/agents/infrastructure/agents-repository.js";
@@ -15,11 +15,11 @@ const OLD_SHA = "d031f75000000000000000000000000000000000";
 const NEW_SHA = "f6312f4000000000000000000000000000000000";
 const NAME = "select-error-mitigation";
 
-function agentWithKitRef() {
+function agentWithRef(installed: SkillRef[] = []) {
   const sources: SkillSource[] = [
     { id: "qiskit", name: "qiskit", gitUrl: SOURCE_URL },
   ];
-  const refs: SkillRef[] = [{ source: KIT_URL, name: NAME, version: OLD_SHA }];
+  const refs: SkillRef[] = installed.map((r) => ({ ...r }));
   const sameKey = (a: { source: string; name: string }, b: typeof a) =>
     a.source === b.source && a.name === b.name;
   const svc = createSkillsService({
@@ -60,27 +60,46 @@ function agentWithKitRef() {
   return { svc, refs };
 }
 
-describe("a skill ref installed with a capitalised github.com URL", () => {
-  // TEST_SCENARIO: the kit installed the skill from https://github.com/Qiskit/skills, and the CLI now installs it again from the registered source, whose URL is lower case; the update must replace the old ref, not add a second ref for the same skill.
-  it("is replaced when the skill is installed again from its source", async () => {
-    const { svc, refs } = agentWithKitRef();
-    await svc.install({
+const installedRef: SkillRef = {
+  source: SOURCE_URL,
+  name: NAME,
+  version: OLD_SHA,
+};
+
+describe("a skill named by a capitalised github.com URL", () => {
+  // TEST_SCENARIO: an agent has no skill yet, and a kit installs one from https://github.com/Qiskit/skills; the ref is stored with the source's lower-case URL, so the source and the ref match.
+  it("is stored with the normalised source URL", async () => {
+    const { svc, refs } = agentWithRef();
+    await svc.applyBatch({
       agentId: "agent-1",
-      source: SOURCE_URL,
-      name: NAME,
-      version: NEW_SHA,
+      install: [{ source: KIT_URL, name: NAME, version: NEW_SHA }],
+      uninstall: [],
     });
-    expect(refs.filter((r) => r.name === NAME)).toEqual([
-      expect.objectContaining({ version: NEW_SHA }),
+    expect(refs).toEqual([
+      expect.objectContaining({ source: SOURCE_URL, version: NEW_SHA }),
     ]);
   });
 
-  // TEST_SCENARIO: the CLI uninstalls the skill by the registered source's lower-case URL; the ref the kit recorded with the capitalised URL must be removed, not left behind while the call reports success.
-  it("is removed when the skill is uninstalled by its source", async () => {
-    const { svc, refs } = agentWithKitRef();
+  // TEST_SCENARIO: the skill is installed from the lower-case source, and a client installs it again by the capitalised URL; the update replaces the ref, and adds no second ref for the same skill.
+  it("replaces the installed ref when installed again", async () => {
+    const { svc, refs } = agentWithRef([installedRef]);
+    await svc.install({
+      agentId: "agent-1",
+      source: KIT_URL,
+      name: NAME,
+      version: NEW_SHA,
+    });
+    expect(refs).toEqual([
+      expect.objectContaining({ source: SOURCE_URL, version: NEW_SHA }),
+    ]);
+  });
+
+  // TEST_SCENARIO: a client uninstalls the skill by the capitalised URL; the ref stored with the lower-case URL is removed, not left behind while the call reports success.
+  it("removes the installed ref when uninstalled", async () => {
+    const { svc, refs } = agentWithRef([installedRef]);
     const remaining = await svc.uninstall({
       agentId: "agent-1",
-      source: SOURCE_URL,
+      source: KIT_URL,
       name: NAME,
     });
     expect(refs).toEqual([]);
