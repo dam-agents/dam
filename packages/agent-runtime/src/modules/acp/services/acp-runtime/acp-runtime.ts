@@ -56,7 +56,10 @@ import {
   frameDirectPrompt,
   isDirectSurface,
 } from "../../domain/direct-turn.js";
-import { takesSender } from "../../domain/page-conversation-writer.js";
+import {
+  PAGE_CONVERSATION_WRITE_REFUSED,
+  takesSender,
+} from "../../domain/page-conversation-writer.js";
 import {
   withChannelRules,
   withLeadingText,
@@ -3064,7 +3067,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       const paramsSid = extractParamsSessionId(frame);
 
       if (
-        SENDER_WRITES.has(method) &&
+        (SENDER_WRITES.has(method) || SESSION_SETTING_METHODS.has(method)) &&
         paramsSid &&
         !takesSender(
           deps.sessionMetadata?.get(paramsSid)?.meta,
@@ -3079,10 +3082,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           JSON.stringify({
             jsonrpc: "2.0",
             id: frame.id,
-            error: {
-              code: -32602,
-              message: "Only the owner of this page's chat can write in it.",
-            },
+            error: PAGE_CONVERSATION_WRITE_REFUSED,
           }),
         );
         return;
@@ -3418,7 +3418,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       const retryOf =
         method === "session/prompt" ? platformString(frame, "retryOf") : null;
       const strippedFrame =
-        platformMeta !== null || method === "session/prompt"
+        platformMeta !== null ||
+        method === "session/prompt" ||
+        settingSessionId !== null
           ? stripPlatformMeta(frame)
           : frame;
       const forwardFrame =

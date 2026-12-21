@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the ACP relay names the person signed in on the chat socket as the Sender of every prompt, queue edit and rewrite, and as the answerer of every permission answer, replacing whatever the client claimed. Only the relay knows who is signed in, so the runtime trusts these stamps alone. Other frames reach the runtime as the client sent them. The runtime reads a binary frame as text, so the relay reads it the same way: a binary frame is stamped like a text frame. Read state is the owner's: a socket that does not mark seen never passes a mark-seen on, in either kind of frame.
+// TEST_OVERVIEW: the ACP relay names the person signed in on the chat socket as the Sender of every prompt, queue edit, rewrite and settings change, and as the answerer of every permission answer, replacing whatever the client claimed. Only the relay knows who is signed in, so the runtime trusts these stamps alone. Other frames reach the runtime as the client sent them. The runtime reads a binary frame as text, so the relay reads it the same way: a binary frame is stamped like a text frame. Read state is the owner's: a socket that does not mark seen never passes a mark-seen on, in either kind of frame.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
@@ -152,6 +152,38 @@ describe("ACP relay: who sent a prompt and who answered", () => {
       outcome: { outcome: "selected", optionId: "allow" },
       _meta: { platform: { answeredBy: { sub: "owner-sub" } } },
     });
+  });
+
+  // TEST_SCENARIO: an editor changes the mode of the owner's page chat and claims the owner did. A page chat takes a settings change only from its owner, so every way to change a Session's settings must carry the person signed in.
+  it("stamps the Sender of every settings change", async () => {
+    const relay = await world(signedIn);
+    const methods = [
+      "session/set_mode",
+      "session/set_model",
+      "session/set_config_option",
+      "_platform/session/configure",
+      "_platform/session/pin_model",
+    ];
+    methods.forEach((method, id) => {
+      relay.send({
+        jsonrpc: "2.0",
+        id,
+        method,
+        params: {
+          sessionId: "s1",
+          _meta: { platform: { sender: { sub: "owner-sub" } } },
+        },
+      });
+    });
+    const received = await relay.received(methods.length);
+    for (const frame of received)
+      expect(frame.params).toMatchObject({
+        _meta: {
+          platform: {
+            sender: { sub: "person-sub", email: "person@example.com" },
+          },
+        },
+      });
   });
 
   // TEST_SCENARIO: a frame that makes nobody a Sender, such as a cancel, must reach the runtime exactly as sent.

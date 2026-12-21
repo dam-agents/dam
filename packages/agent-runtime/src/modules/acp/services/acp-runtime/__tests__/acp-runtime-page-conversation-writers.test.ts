@@ -13,9 +13,9 @@ import {
  *
  * A Page Conversation's page shows every message in it as the owner's. An
  * Agent Editor of a Shared Agent can still reach the Session from the session
- * list, so the runtime takes a prompt, a steer or a queue edit into a Session
- * of type `page_conversation` only when the Sender that the chat relay stamped
- * is the owner that the Session's key names. It answers every other such
+ * list, so the runtime takes a prompt, a steer, a queue edit or a session
+ * setting into a Session of type `page_conversation` only when the Sender that
+ * the chat relay stamped is the owner that the Session's key names. It answers every other such
  * frame with an error, and the harness never gets it. Every other Session
  * takes them from anyone, as before, and a page's conversation is never
  * rewritten.
@@ -68,6 +68,19 @@ function steerBy(id: number, sender: Sender) {
         steering: { idleBehavior: "promptRequired" },
         platform: { promptId: "p-steer", targetPromptId: "p-1", sender },
       },
+    },
+  };
+}
+
+function setModeBy(id: number, modeId: string, sender?: Sender) {
+  return {
+    jsonrpc: "2.0",
+    id,
+    method: "session/set_mode",
+    params: {
+      sessionId: SESSION,
+      modeId,
+      ...(sender !== undefined && { _meta: { platform: { sender } } }),
     },
   };
 }
@@ -197,6 +210,58 @@ describe("acp-runtime: who writes in a page's conversation", () => {
     editor.send(sentBy(3, "fix the build", "p-editor", EDITOR));
 
     expect(promptTextsOf(world.harness())).toEqual(["fix the build"]);
+    expect(editor.reply(3)).toBeUndefined();
+  });
+
+  /**
+   * TEST_SCENARIO: An editor sends `session/set_mode` straight into the
+   * owner's page chat to turn Bypass permissions on, and a client inside the
+   * machine sends one with no Sender. For Claude Code the mode is the tool
+   * approval, so both are refused and the harness never gets them.
+   */
+  it("should refuse a setting frame from anyone else, or from nobody", () => {
+    const { world } = pageChat();
+    const editor = world.connect();
+
+    editor.send(setModeBy(3, "bypassPermissions", EDITOR));
+    editor.send(setModeBy(4, "bypassPermissions"));
+
+    expect(editor.reply(3)).toMatchObject({ error: REFUSED });
+    expect(editor.reply(4)).toMatchObject({ error: REFUSED });
+    expect(world.harness().received("session/set_mode")).toEqual([]);
+  });
+
+  /**
+   * TEST_SCENARIO: The owner sends `session/set_mode` into her page chat. It
+   * reaches the harness without the stamp, so her email never goes to the
+   * harness, and the harness's answer comes back to her.
+   */
+  it("should pass the owner's setting frame on without her Sender", () => {
+    const { world, owner } = pageChat();
+
+    owner.send(setModeBy(3, "plan", OWNER));
+    world.harness().replyTo("session/set_mode", {});
+
+    expect(world.harness().received("session/set_mode")).toEqual([
+      expect.objectContaining({
+        params: { sessionId: SESSION, modeId: "plan" },
+      }),
+    ]);
+    expect(owner.reply(3)).toMatchObject({ result: {} });
+  });
+
+  /**
+   * TEST_SCENARIO: The same editor changes the mode of the owner's ordinary
+   * chat. Only a page chat is the owner's alone, so the frame reaches the
+   * harness.
+   */
+  it("should still pass an editor's setting frame in the owner's chat", () => {
+    const { world } = startSession({ type: "regular" });
+    const editor = world.connect();
+
+    editor.send(setModeBy(3, "plan", EDITOR));
+
+    expect(world.harness().received("session/set_mode")).toHaveLength(1);
     expect(editor.reply(3)).toBeUndefined();
   });
 

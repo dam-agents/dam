@@ -3169,3 +3169,133 @@ describe("acp-runtime: one harness process per harness", () => {
     expect(nudges).toEqual([1]);
   });
 });
+
+describe("lease router: who changes a page chat's settings", () => {
+  const KEY = "page-conversation:a1:main:owner-sub";
+  const OWNER = { sub: "owner-sub", email: "owner@example.com" };
+  const EDITOR = { sub: "editor-sub", email: "editor@example.com" };
+  const REFUSED = {
+    code: -32602,
+    message: "Only the owner of this page's chat can write in it.",
+  };
+  const pageChat = { type: "page_conversation", threadTs: KEY };
+
+  const configureBy = (
+    id: number,
+    settings: Record<string, unknown>,
+    sender?: typeof OWNER,
+  ) => ({
+    jsonrpc: "2.0",
+    id,
+    method: CONFIGURE_SESSION_METHOD,
+    params: {
+      sessionId: "s",
+      settings,
+      ...(sender !== undefined && { _meta: { platform: { sender } } }),
+    },
+  });
+
+  /** TEST_SCENARIO: An editor of a Shared Agent opens the owner's page chat
+   * from the session list and turns Bypass permissions on. For Claude Code
+   * the mode is the tool approval, so the owner's next page message would run
+   * every tool unasked. The change is refused, the Session keeps no new
+   * setting, and the harness never gets the mode. */
+  it("refuses an editor's mode change in the owner's page chat", () => {
+    const world = createLeaseWorld({ providers: ["conn-a"] });
+    const client = world.connect();
+    startSession(world, client, "claude-code", "s", 1, pageChat);
+    const harness = world.harness("claude-code");
+
+    client.send(configureBy(2, { mode: "bypassPermissions" }, EDITOR));
+
+    expect(client.reply(2)?.error).toEqual(REFUSED);
+    expect(world.metadata.store.get("s")?.meta.settings).toBeUndefined();
+    expect(harness.received("session/set_mode")).toEqual([]);
+  });
+
+  /** TEST_SCENARIO: A settings change or a model pin with no stamped Sender,
+   * as from a client inside the machine, is refused in a page chat too. */
+  it("refuses a page chat's settings change that names no Sender", () => {
+    const world = createLeaseWorld({ providers: ["conn-a"] });
+    const client = world.connect();
+    startSession(world, client, "claude-code", "s", 1, pageChat);
+
+    client.send(configureBy(2, { mode: "bypassPermissions" }));
+    client.send({
+      jsonrpc: "2.0",
+      id: 3,
+      method: PIN_MODEL_METHOD,
+      params: { sessionId: "s", model: "ibm/aws/claude-opus-5-5" },
+    });
+
+    expect(client.reply(2)?.error).toEqual(REFUSED);
+    expect(client.reply(3)?.error).toEqual(REFUSED);
+    expect(world.metadata.store.get("s")?.meta.settings).toBeUndefined();
+  });
+
+  /** TEST_SCENARIO: The owner opens her page chat in the app and picks Plan
+   * mode. Her change is taken, and the runtime sends the mode to the harness
+   * on its own settings channel, which carries no Sender. */
+  it("takes the owner's own mode change in her page chat", () => {
+    const world = createLeaseWorld({ providers: ["conn-a"] });
+    const client = world.connect();
+    startSession(world, client, "claude-code", "s", 1, pageChat);
+    const harness = world.harness("claude-code");
+
+    client.send(configureBy(2, { mode: "plan" }, OWNER));
+
+    expect(client.reply(2)?.result).toEqual({ settings: { mode: "plan" } });
+    expect(harness.received("session/set_mode")).toEqual([
+      expect.objectContaining({ params: { sessionId: "s", modeId: "plan" } }),
+    ]);
+  });
+
+  /** TEST_SCENARIO: The owner's browser creates her page chat with a mode in
+   * its first message's settings. The runtime applies that mode itself before
+   * her first prompt runs, so a page chat still starts on what she chose. */
+  it("applies a page chat's own settings from session/new", () => {
+    const world = createLeaseWorld({ providers: ["conn-a"] });
+    const client = world.connect();
+    client.send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "session/new",
+      params: {
+        cwd: ".",
+        _meta: { platform: { ...pageChat, settings: { mode: "plan" } } },
+      },
+    });
+    const harness = world.harness("claude-code");
+    harness.replyTo("session/new", { sessionId: "s" });
+
+    client.send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "session/prompt",
+      params: {
+        sessionId: "s",
+        prompt: [{ type: "text", text: "hi" }],
+        _meta: { platform: { promptId: "p-1", surface: "ui", sender: OWNER } },
+      },
+    });
+    expect(harness.received("session/set_mode")).toEqual([
+      expect.objectContaining({ params: { sessionId: "s", modeId: "plan" } }),
+    ]);
+    harness.replyTo("session/set_mode", {});
+
+    expect(client.reply(2)).toBeUndefined();
+    expect(promptTextsOf(harness)).toHaveLength(1);
+  });
+
+  /** TEST_SCENARIO: The same editor changes the mode of the owner's ordinary
+   * chat. Only a page chat is the owner's alone, so the change is taken. */
+  it("still takes an editor's mode change in an ordinary chat", () => {
+    const world = createLeaseWorld({ providers: ["conn-a"] });
+    const client = world.connect();
+    startSession(world, client, "claude-code", "s", 1, { type: "regular" });
+
+    client.send(configureBy(2, { mode: "plan" }, EDITOR));
+
+    expect(client.reply(2)?.result).toEqual({ settings: { mode: "plan" } });
+  });
+});
