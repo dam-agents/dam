@@ -1,6 +1,6 @@
 # Sessions
 
-Last verified: 2026-12-18
+Last verified: 2026-12-21
 
 A **Session** is one conversation with an agent's harness, with its own lifecycle and metadata.
 agent-runtime serves every Session inside the agent's machine: it runs the harness processes, decides when each prompt reaches the harness, and keeps the log viewers read.
@@ -18,17 +18,17 @@ The session metadata, which a client's resume never rewrites, routes a Session b
 
 A Session is Unknown, Loading, Ready, Rewriting or Deleted, and only loading brings it into memory; each lease has it closed, opening or open in its harness.
 A lease starts on the first frame for it, and one that held no Session for a while shuts down.
-A provider env or model catalog change restarts the leases it touches, each when the work allows it ([agent-processes](agent-processes.md#restarts-wait-for-kept-work)).
+A provider env or model catalog change restarts the leases it touches when their work allows ([agent-processes](agent-processes.md#restarts-wait-for-kept-work)).
 
 ### Models
 
 Every model call goes through the [Model Router](harness-config.md#the-model-router) by the Session's model name, a choice per turn.
-A model change applies to the next turn, and a setting change moves the Session to the matching lease, its waiting prompts with it.
+A model change applies to the next turn, and a setting change moves the Session to the matching lease with its waiting prompts.
 A Session is either **on the default** of its kind (chat, channel or scheduled), whose newest value applies before each turn, or on its **own choice**.
 
 A run never stops for lack of a model.
 The Session's own model serves while its provider is granted, else the kind's default, else a model from the granted providers' catalog.
-A prompt that nothing can serve waits briefly, since a provider may still arrive after a boot, and is then refused.
+A prompt that nothing can serve waits briefly for a provider, then is refused.
 A model never changes in the middle of a turn.
 
 ### The Session log
@@ -41,7 +41,7 @@ An image may declare a **session-history provider**, which fills the log from th
 The runtime also keeps who did what in a Session ([agent editors](agent-editors.md#who-did-what)).
 The api-server's relay stamps each prompt with its **Sender**, and the runtime records it with the prompt; the harness never sees it.
 The first Sender is the Session's **Session Starter**.
-A [Page Conversation](page-conversations.md) takes writes, settings included, only from the owner that its key names.
+A [Page Conversation](page-conversations.md) takes prompts and settings changes only from its owner.
 The session list reports when each Sender last sent a prompt.
 A search by name keeps the Sessions whose title contains the text.
 

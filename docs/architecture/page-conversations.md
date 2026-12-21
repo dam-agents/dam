@@ -3,9 +3,8 @@
 Last verified: 2026-12-21
 
 An [interactive page](interactive-pages.md) can hold a conversation with the Agent that published it.
-A **Page Conversation** is a Session that belongs to one page, its owner and a name.
-By default a page shows a list of the owner's chats, as any chat app does: the owner picks an earlier chat or starts a new one.
-The owner types in the page, reads the reply while the Agent writes it, sees each step, and can stop the reply.
+A **Page Conversation** is a Session of its own type, keyed by one page, its owner and a name.
+The owner picks a chat from the page's list or starts one, types in the page and reads the reply as the Agent writes it.
 The app follows the Session and passes on to the page only what a page may read.
 
 <picture>
@@ -17,123 +16,105 @@ The app follows the Session and passes on to the page only what a page may read.
 
 ### What a Page Conversation is
 
-A Page Conversation is a Session of its own type.
-The platform picks it from the page, the name and the owner, so page code never names a Session.
-The platform never picks the chat open beside the page, nor the Session that a page's prompt opens under the same name.
+The platform picks it from that key, so page code never names a Session.
+It never picks the chat open beside the page, nor the Session that a page's prompt opens under the same name.
 The same name continues the same conversation, also after a reload.
 
 ### The list of chats
 
-The page that the Agent's guidance builds shows the list first, and opens a chat only when the owner picks it.
-The list holds the page's conversations that hold a message, newest first.
-Each entry has the conversation's name, a title and when it last changed.
-The title is the start of the owner's first message, up to 80 characters, as the Agent's runtime saved it when that message arrived.
-It is never the title that the harness gave the Session, because a harness title can sum up a tool's output, which a page must never read.
-An Agent whose runtime is too old to give the title lists its chats with none.
+A page built from the Agent's guidance shows the list first and opens a chat the owner picks.
+The list holds the conversations that hold a message, newest first, each with its name, a title and when it last changed.
+The title is the start of the owner's first message.
+It is never the harness's title, which can sum up a tool's output.
+A new chat gets a random name from the bridge; a page names a chat itself only for a topic or a row, such as `ticket-42`.
 
-A new chat gets a fresh name that the bridge makes in the page, a random UUID, so no page invents a name for its chat.
-A page names a chat itself only when the chat belongs to a topic or a row of the page, such as `ticket-42`.
-
-A Page Conversation exists from its first message.
-The owner's browser creates it with that message, and the server never creates one.
-Its title names the page and the conversation, and it runs on the page's model ([interactive-pages](interactive-pages.md#a-pages-model)).
-It cannot be rewound or forked, as only a plain chat can.
-
-Each message typed into it tells the Agent that the owner reads everything it writes from the page, and that an approval is answered in the app.
+A Page Conversation exists from its first message, which the owner's browser sends; the server never creates one.
+It runs on the page's model ([interactive-pages](interactive-pages.md#a-pages-model)), and cannot be rewound or forked.
+Each message tells the Agent that the owner reads its replies in the page and answers approvals in the app.
 
 ### How one opens, and who decides
 
 1. The page opens a conversation by its name.
-   The app answers at once where chat cannot work: on a past version, in a page shown unsealed, or with the page conversations [feature](features.md) off.
-   In the app the person who sees a page is its owner, so the app reads the feature itself.
-2. Otherwise the app asks the `api-server`, which decides who may open the conversation.
-   It opens only for the owner of an interactive page that an Agent published, on its latest version, while the Agent is live.
-   It checks the person acting, not only the account the call runs in, so an Agent Editor and an Agent's own key are refused.
-3. The `api-server` checks the Agent's spend limit and the page's model, then wakes the Agent and lists its Sessions.
-   It answers with the Session that is this conversation, or, when there is none yet, with how to start it.
-4. The app follows that Session, once there is one, and answers the page with the conversation as it is.
+   The app refuses at once on a past version, in a page shown unsealed, or with the [feature](features.md) off.
+2. Otherwise the `api-server` decides: it opens only for the owner of an interactive page that an Agent published, on its latest version, while the Agent is live.
+   It checks the person acting, not only the account, so an Agent Editor and an Agent's own key are refused.
+3. The `api-server` checks the spend limit and the page's model, wakes the Agent and answers with the conversation's Session, or how to start it.
+4. The app follows that Session and gives the page the conversation.
 
-Sealing is required because a page reads what the Agent writes, and an unsealed page can send what it reads to any server.
-A page shown without the seal never chats until it is shown again, sealed.
+Sealing is required because a page reads what the Agent writes, and an unsealed page can send it to any server.
 
-The Session that is this conversation has the Page Conversation type and the exact key of this page, name and owner.
-It holds a message, and the owner is its [Session Starter](sessions.md#the-session-log): the Sender that the platform's chat relay stamped on its first message.
+The conversation's Session holds a message, and the owner is its [Session Starter](sessions.md#the-session-log), stamped by the chat relay.
 When two Sessions match, the older one is the conversation, so every open answers the same one.
 
 ### What a page may read
 
-The app follows the Session over its own connection, as its chat does, and passes each change on to the page as an event ([session-loading](session-loading.md)).
-Page code is untrusted, so one filter builds everything the page gets, field by field.
+The app follows the Session and passes each change to the page as an event ([session-loading](session-loading.md)).
+Page code is untrusted, so one filter builds all the page gets, field by field.
 The page reads:
 
 - the owner's messages as typed, without the platform's or the harness's framing blocks;
 - the text the Agent writes, without the thinking it wrote into that text;
 - of each step, its title, kind and status;
 - the messages that wait in the queue, and the conversation's state: idle, working, waiting for an approval, failed or stopped;
-- of each conversation in the list, its name, the title from the owner's first message and when it last changed.
+- of each conversation in the list, its name, its title and when it last changed.
 
 A thought, a step's input or result, a verdict, an image, a file, an error's detail and a platform notice never reach the page.
 An owner's message that still holds a framing tag after the blocks are taken out is withheld whole.
 A page reads older history only before a cursor the app gave it, each cursor once.
-
-A follow lasts as long as the shown document: a new one, also one replaced in place, ends every follow.
+A new document, also one replaced in place, ends every follow.
 
 ### Sending, the queue and Stop
 
-A message from the page goes into the Session as an ordinary chat prompt from the owner's browser.
-So the queue, steering, Send Records and the Sender stamp work as in every chat ([sessions](sessions.md#prompt-delivery)).
-A message sent while a reply runs waits in the queue or goes into the running reply, and the page is told which.
-The first message creates the Session with the type, key, title and model that the `api-server` chose.
+A message from the page is an ordinary chat prompt from the owner's browser.
+So the queue, steering, Send Records and the Sender work as in every chat ([sessions](sessions.md#prompt-delivery)), and the page is told whether a message queued or steered.
 Two quick first messages create one Session.
 
-Only the owner writes in a Page Conversation, because the page shows every message in it as the owner's, and its settings hold the tool approval.
+Only the owner writes in a Page Conversation, because the page shows every message as the owner's, and its settings hold the tool approval.
 An Agent Editor, a parent Agent or a Schedule can still reach the Session.
-So the runtime takes a prompt, a steer, a queue edit or a settings change only when the chat relay stamped the owner that its key names as Sender.
-It refuses every other such frame, also one with no Sender, and never takes it.
-A client that gets this error reports the send as failed and never sends it again, as for any refused prompt.
+So the runtime takes a prompt, a steer, a queue edit or a settings change only when the chat relay stamped the owner as its Sender.
+It refuses every other such frame, also one with no Sender, and the client reports it failed and never sends it again.
 
-Stop takes no message back: once the runtime has taken each message the page sent, started or queued, it cancels the reply that runs, and the state turns stopped.
+Stop takes no message back: once the runtime holds each message the page sent, it cancels the running reply, and the state turns stopped.
 
 ### Approvals
 
-A Page Conversation is attended like a chat, so a step waits for the owner wherever its [tool approval](tool-approval.md) asks, as on an Agent set to `ask`.
+A Page Conversation is attended, so a step waits wherever its [tool approval](tool-approval.md) asks, as in a chat.
 The page is told that the reply waits.
-The app shows a notice above the page, outside its frame, with a way to open the Session, where the owner answers.
-The page never answers an approval, and page code can neither show nor hide the notice.
-
+The app shows a notice above the page, outside its frame, that opens the Session, where the owner answers.
+Page code can neither answer the approval nor show or hide the notice.
 A conversation the page closes keeps its notice until the wait ends.
-When the owner leaves the page, or its document changes, the notice goes, and the owner answers the request from Home ([home-feed](home-feed.md)).
+When the owner leaves the page, or its document changes, the notice goes, and the owner answers from Home ([home-feed](home-feed.md)).
 
 ### Where it does not work
 
-In these places the calls are refused at once, with a reason the page can show:
+These places refuse at once, with a reason the page can show:
 
 - `share-link`: on the live page of a share link.
 - `snapshot`: in a snapshot, as on a public link.
 - `past-version`: on a version that is not the latest.
-- `not-sealed`: the page is not shown sealed, as while the owner has sealed artifacts off.
+- `not-sealed`: the page is not shown sealed.
 - `feature-off`: the owner does not have page conversations on.
 
-Where chat works, a call can still be refused:
+Where chat works, a call can be refused:
 
-- `agent-gone`: the Agent that published the page is disabled or deleted.
+- `agent-gone`: the page's Agent is disabled or deleted.
 - `agent-unreachable`: the Agent does not wake or answer.
 - `spend-limit`: the Agent is at a [spend limit](spend-limits.md), and is not woken.
 - `profile-unavailable`: the page's model cannot run, or no model can be named yet.
-- `too-many-open`: the page holds as many conversations as it may, closing ones and ones kept for an approval included.
+- `too-many-open`: the page holds its most open conversations, counting closing ones and ones kept for an approval.
 - `invalid-request`: the caller is not the owner, the page is not an Agent's interactive page, or the call is malformed.
 
 A refusal stops only the chat, not the page's other calls.
-The publish check warns the Agent about every page with a conversation, so the page shows something where chat is refused ([interactive-pages](interactive-pages.md#the-publish-check)).
-The security log records each open and list that the `api-server` answers, with its outcome and never a message's text or a chat's title ([logging](logging.md)).
+The publish check warns the Agent to show something where chat is refused ([interactive-pages](interactive-pages.md#the-publish-check)).
+The security log records each open and list, never a message's text or a chat's title ([logging](logging.md)).
 
 ## Guarantees
 
-- A page reads only its own conversations: the platform picks each one from the page, the name and the owner.
+- A page reads only its own conversations, picked by the page, the name and the owner.
 - A page never gets a step's input or result, the Agent's thinking, a verdict or a platform block of a prompt.
-- A chat's title in the list is the start of the owner's own first message, never a title the harness gave.
+- A chat's title in the list comes from the owner's first message, never from the harness.
 - A conversation opens only for the artifact's owner, in the app, on the latest version of a page shown sealed.
-- A page never answers an approval, and the notice of a waiting approval is outside its frame.
+- A page never answers an approval, and its notice is outside the page's frame.
 - The server never creates a Page Conversation; the owner's first message does.
 - Only the owner writes in a Page Conversation: a prompt, a steer, a queue edit or a settings change from anyone else is refused.
 - Closing a conversation or the page, or showing a new document, never stops a reply.
@@ -146,14 +127,14 @@ The security log records each open and list that the `api-server` answers, with 
 - A page can send by itself, and only the Agent's spend limit stops it.
 - The page draws the chat, so it can show text the Agent never wrote; the Session in the app is the record.
 - Listing or reading a page's conversations wakes a sleeping Agent, because the platform keeps no copy of them.
-  A page that shows the list first wakes it once when it loads, and reads a chat's history only when the owner picks that chat.
 - Viewers of a shared page and editors of a Shared Agent get no chat.
-- Whoever may write in the Agent's Sessions can still stop a reply in a Page Conversation, or take a waiting message out of its queue or send it at once, as in any Session.
-- Requiring the owner as Session Starter keeps out only a Session that another person started through the chat relay.
-  Code inside the Agent's machine can claim any Sender, also the owner, and so write in a Page Conversation.
-- Two tabs that send a first message at the same moment can create two Sessions; the older one wins at the next open.
+- Whoever may write in the Agent's Sessions can still stop a reply in a Page Conversation, as in any Session.
+  They can also answer its approvals, take a waiting message out of its queue, or send it at once.
+- The Session Starter check keeps out only a Session that another person started through the chat relay.
+  Code in the Agent's machine can claim any Sender, the owner too, and so write in a Page Conversation.
+- Two tabs that send a first message at once can create two Sessions; the older one wins at the next open.
   An open between a first message and the start of its turn does not find the Session yet.
-- The page is never told that a message went away, as when a retry replaces a failed one, until it opens the conversation again.
+- The page is not told that a message went away, as when a retry replaces it, until it opens the conversation again.
 - A Stop that lands as the first reply starts can leave the state idle instead of stopped.
 
 ## Related
