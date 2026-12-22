@@ -198,16 +198,16 @@ backend = "npm:@agentclientprotocol/codex-acp"
 specifiers = ["2.15.0"]
 
 [[tools."npm:@earendil-works/pi-coding-agent"]]
-version = "1.8.0"
-aube = { path = ".mise/locks/npm-earendil-works-pi-coding-agent/1.8.0", digest = "sha256:acc57d46262d5a66044dd82a08b3e789a75da15dfa0af498b913dcbbd31f3498" }
+version = "1.10.0"
+aube = { path = ".mise/locks/npm-earendil-works-pi-coding-agent/1.10.0", digest = "sha256:a3a51fc5d325005f1d4c5a2cf6ae4b492e12695973daa8735972a8ae5c58fb00" }
 backend = "npm:@earendil-works/pi-coding-agent"
-specifiers = ["1.8.0"]
+specifiers = ["1.10.0"]
 
 [[tools."npm:@github/copilot"]]
-version = "1.0.115"
-aube = { path = ".mise/locks/npm-github-copilot/1.0.115", digest = "sha256:56db3620dc3058527f43bb39e43f95a6c55bae0863459912d0ccd74c9039348a" }
+version = "1.0.126"
+aube = { path = ".mise/locks/npm-github-copilot/1.0.126", digest = "sha256:c32ce71eb1464f09d50423a5536c8129ee1b588fc6de812399feb6946ceb0936" }
 backend = "npm:@github/copilot"
-specifiers = ["1.0.115"]
+specifiers = ["1.0.126"]
 
 [[tools."npm:@ibm/bob"]]
 version = "2.1.0"

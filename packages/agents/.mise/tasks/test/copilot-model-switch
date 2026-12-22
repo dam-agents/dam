@@ -15,7 +15,7 @@ import { promisify } from "node:util";
 import { acpClient, chatStream } from "../../../test-lib/acp-client.mjs";
 
 // TEST_OVERVIEW: copilot-router.sh runs against a fake Model Router. Its env must name a providers file that lists every model the router serves Copilot under one provider, start a terminal on the session's model, and fall back to the single-model variables while the router lists nothing. With COPILOT_CLI naming the real Copilot, `copilot --acp` started the way harness-chat starts it must take every listed model as the session's model, rendered as the manifest's sessionModel renders it, and send each call to the router under the model's own name, in a new session and in one loaded again. The helper runs asynchronously, since the fake router answers its listing on the test's own event loop. Copilot 1.0.115 refused every model but the one its process started with when only the variables named a provider (#7570). The repository does not vendor Copilot, so COPILOT_VERSION is the version this test last passed on, and check:harness-patch-pins fails when the image pins another.
-const COPILOT_VERSION = "1.0.115";
+const COPILOT_VERSION = "1.0.126";
 
 const helper = fileURLToPath(new URL("../../../copilot/rootfs/usr/local/lib/copilot-router.sh", import.meta.url));
 const require = createRequire(fileURLToPath(new URL("../../../../agent-runtime/package.json", import.meta.url)));
