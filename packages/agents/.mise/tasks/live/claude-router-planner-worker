@@ -53,6 +53,9 @@ try {
   await c.request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } }, clientInfo: { name: "dam-test", version: "0" } });
   await c.request("session/new", { cwd: work, mcpServers: [] }, 180_000);
   const s = await c.request("session/new", { cwd: work, mcpServers: [] }, 180_000);
+  // TEST_SCENARIO: The session leaves Auto mode before its turns. The classifier of Auto mode calls the router too, the fake router cannot answer it, and Claude Code blocks an action its classifier cannot judge. In the default mode Claude Code asks the client, which allows.
+  const mode = await c.request("session/set_config_option", { sessionId: s.sessionId, configId: "mode", value: "default" });
+  assert.equal(mode.configOptions.find((o) => o.id === "mode")?.currentValue, "default");
   const set = await c.request("session/set_config_option", { sessionId: s.sessionId, configId: "model", value: SONNET });
   assert.ok([SONNET, "opus", "sonnet", "fable", "haiku"].includes(modelOption(set.configOptions)?.currentValue), modelOption(set.configOptions)?.currentValue);
 

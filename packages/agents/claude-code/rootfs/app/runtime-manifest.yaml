@@ -70,7 +70,7 @@ sessionEnvVar: CLAUDE_CODE_SESSION_ID
 # Declared so the runtime answers initialize before any harness process runs.
 # Re-captured from the image pin by test:harness-initialize-capabilities.
 initializeCapabilities:
-  agentCapabilities: {"_meta": {"claudeCode": {"promptQueueing": true}, "authStatus": {}}, "promptCapabilities": {"image": true, "embeddedContext": true}, "mcpCapabilities": {"http": true, "sse": true}, "auth": {"logout": {}}, "providers": {}, "loadSession": true, "sessionCapabilities": {"additionalDirectories": {}, "close": {}, "delete": {}, "fork": {}, "list": {}, "resume": {}, "systemPrompt": {"mode": {"override": {}}}}}
+  agentCapabilities: {"_meta": {"claudeCode": {"promptQueueing": true}, "authStatus": {}}, "promptCapabilities": {"image": true, "embeddedContext": true}, "mcpCapabilities": {"http": true, "sse": true, "acp": true}, "auth": {"logout": {}, "status": {}}, "quota": {}, "providers": {}, "loadSession": true, "sessionCapabilities": {"additionalDirectories": {}, "close": {}, "delete": {}, "fork": {}, "list": {}, "options": {}, "resume": {}, "status": {}, "systemPrompt": {"mode": {"override": {}}}, "title": {}}}
   authMethods: []
   agentInfo: {"name": "@agentclientprotocol/claude-agent-acp", "title": "Claude Agent"}
 
@@ -160,13 +160,13 @@ drivers:
           choices:
             - value: fable
               name: "Fable"
-              description: "Fable 5.1 · Most capable for the hardest, longest-running tasks"
+              description: "Fable 5.2 · For your toughest challenges"
             - value: opus
               name: "Opus"
-              description: "Opus 5.5 · Best for everyday, complex tasks"
+              description: "Opus 5.6 · For complex work and everyday tasks"
             - value: sonnet
               name: "Sonnet"
-              description: "Sonnet 5.5 · Efficient for routine tasks"
+              description: "Sonnet 5.6 · Most efficient for simpler tasks"
             - value: haiku
               name: "Haiku"
               description: "Haiku 4.5 · Fastest for quick answers"

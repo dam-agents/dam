@@ -2,6 +2,6 @@
   "name": "mise-npm-install",
   "private": true,
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.112.0"
+    "@github/copilot": "1.0.126"
   }
 }

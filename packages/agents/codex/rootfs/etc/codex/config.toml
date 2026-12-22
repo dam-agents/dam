@@ -4,8 +4,8 @@ approval_policy = "never"
 sandbox_mode = "danger-full-access"
 cli_auth_credentials_store = "file"
 # The router's catalog entries carry a one-line template only (the full one
-# on every model overflows the catalog response Codex accepts); this file
-# wins over any template.
+# on every model overflowed the catalog response Codex once accepted); this
+# file wins over any template.
 # Its first lines are the platform's, not the release's: the model is the one
 # the user picked, so it must not present itself as GPT-5. A pin bump re-copies
 # the rest of the file; check:codex-model-identity fails if the claim returns.
@@ -40,9 +40,9 @@ trust_level = "trusted"
 
 # Plugins sync OpenAI's catalog from chatgpt.com and GitHub at every start, an egress prompt per process.
 # MCP servers in [mcp_servers.*] do not depend on it.
-# Codex fetches model_catalog_url only with this flag (UnderDevelopment,
-# default off; codex-rs core/src/features.rs). A pin bump must re-check that
-# it still exists and still gates the fetch.
+# Codex fetches model_catalog_url only with this flag (Stable and on by
+# default since Codex 0.161.0; codex-rs features/src/lib.rs). A pin bump must
+# re-check that it still exists and still gates the fetch.
 [features]
 plugins = false
 # Interactive launches otherwise leave a background daemon that copies the CLI aside and self-updates hourly

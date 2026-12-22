@@ -24,7 +24,7 @@ What it advertises on `initialize`:
 loadSession: true
 sessionCapabilities: { list, delete, resume, close }
 promptCapabilities: { embeddedContext, image }
-mcpCapabilities: { http, sse }
+mcpCapabilities: { http }
 authMethods: [{ id: "sso" }]
 ```
 

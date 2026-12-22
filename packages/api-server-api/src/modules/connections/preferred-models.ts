@@ -10,10 +10,11 @@
  * Entries are read in three groups: the harness's own, then those that name
  * no harness, then another harness's. So the `work` list reads: the harness's
  * own models where a granted provider serves them — Claude Code Claude Opus,
- * Codex GPT, Gemini CLI Gemini, Bob Bob's fast then explorer — then Inkling
- * 2 Small, CurveBender's work model, then DeepSeek V4.1 Flash, which every
- * install serves, and then the models of the other harnesses, which answer
- * only where a listing holds nothing the first two groups name. An agent runs
+ * 5.6 then the 5.5 a provider without it still serves, Codex GPT, Gemini CLI
+ * Gemini, Bob Bob's fast then explorer — then Inkling 2 Small, CurveBender's
+ * work model, then DeepSeek V4.1 Flash, which every install serves, and then
+ * the models of the other harnesses, which answer only where a listing holds
+ * nothing the first two groups name. An agent runs
  * on the models its harness was built for; a harness that names no model of
  * its own, such as Pi or Hermes, takes Inkling, then DeepSeek, and another
  * harness's model only where no provider lists either.
@@ -38,6 +39,12 @@ export interface PreferredModel {
 }
 
 export const PREFERRED_MODELS: readonly PreferredModel[] = [
+  {
+    role: "work",
+    harness: "claude-code",
+    family: ["claude", "opus"],
+    version: ["5", "6"],
+  },
   {
     role: "work",
     harness: "claude-code",

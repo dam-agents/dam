@@ -19,12 +19,14 @@ import {
   preferredModelOf,
 } from "api-server-api";
 
-const entry = (family: string) =>
+const entry = (family: string, version?: string) =>
   PREFERRED_MODELS.find(
-    (pref) => pref.family[pref.family.length - 1] === family,
+    (pref) =>
+      pref.family[pref.family.length - 1] === family &&
+      (version === undefined || pref.version.join(".") === version),
   )!;
-const matches = (id: string, family: string) =>
-  modelMatches(modelTokens(id), entry(family));
+const matches = (id: string, family: string, version?: string) =>
+  modelMatches(modelTokens(id), entry(family, version));
 
 describe("the preferred model matcher", () => {
   // TEST_SCENARIO: providers prefix a deployment, vary the case and separate a version with a dot, a dash or an underscore, and Claude Code adds [1m]; all of those name one model, while another version names another.
@@ -48,8 +50,11 @@ describe("the preferred model matcher", () => {
       "claude-opus-5.5",
       "anthropic/Claude-Opus-5-5[1m]",
     ])
-      expect(matches(id, "opus")).toBe(true);
-    expect(matches("aws/claude-opus-4-8", "opus")).toBe(false);
+      expect(matches(id, "opus", "5.5")).toBe(true);
+    expect(matches("aws/claude-opus-4-8", "opus", "5.5")).toBe(false);
+    expect(matches("aws/claude-opus-5-6", "opus", "5.5")).toBe(false);
+    expect(matches("aws/claude-opus-5-6", "opus", "5.6")).toBe(true);
+    expect(matches("aws/claude-opus-5-5", "opus", "5.6")).toBe(false);
     expect(matches("gpt-6.1-sol", "gpt")).toBe(true);
     expect(matches("gpt-5.5", "gpt")).toBe(false);
     expect(matches("gpt-6.1-nano", "gpt")).toBe(false);
@@ -69,11 +74,11 @@ describe("the preferred model matcher", () => {
   // TEST_SCENARIO: the version must be the model's own, right behind its family, so a longer version that contains the listed digits is not a match and no model is mistaken for a newer one.
   it("reads the version that belongs to the family, not one inside it", () => {
     expect(matches("gpt-5-6-1", "gpt")).toBe(false);
-    expect(matches("claude-opus-4-5-5", "opus")).toBe(false);
-    expect(matches("aws/claude-opus-5-5-20260101", "opus")).toBe(true);
+    expect(matches("claude-opus-4-5-5", "opus", "5.5")).toBe(false);
+    expect(matches("aws/claude-opus-5-5-20260101", "opus", "5.5")).toBe(true);
     expect(matches("aws/claude-sonnet-5-20260101", "sonnet")).toBe(true);
     expect(matches("aws/claude-sonnet-5-5-20260101", "sonnet")).toBe(false);
-    expect(matches("aws/claude-opus-5-5-fast", "opus")).toBe(false);
+    expect(matches("aws/claude-opus-5-5-fast", "opus", "5.5")).toBe(false);
     expect(matches("aws/claude-sonnet-4-6", "sonnet")).toBe(false);
   });
 });
@@ -129,6 +134,27 @@ describe("preferredModelOf", () => {
     expect(preferredModelOf("work", [cb, bob], "claude-code")).toEqual({
       alias: "cb",
       upstreamId: "rits/thinkingmachines/Inkling-2-Small",
+    });
+  });
+
+  // TEST_SCENARIO: Opus 5.6 is listed ahead of Opus 5.5, so a Claude Code agent starts on 5.6 wherever one of its providers serves it, also when an earlier provider serves only 5.5, and stays on 5.5 where no provider serves 5.6.
+  it("answers Claude Code with Opus 5.6 before Opus 5.5", () => {
+    const newer = {
+      alias: "anthropic",
+      listed: ["claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-6"],
+    };
+    const older = { alias: "ibm", listed: ["aws/claude-opus-5-5"] };
+    expect(preferredModelOf("work", [newer], "claude-code")).toEqual({
+      alias: "anthropic",
+      upstreamId: "claude-opus-5-6",
+    });
+    expect(preferredModelOf("work", [older, newer], "claude-code")).toEqual({
+      alias: "anthropic",
+      upstreamId: "claude-opus-5-6",
+    });
+    expect(preferredModelOf("work", [older], "claude-code")).toEqual({
+      alias: "ibm",
+      upstreamId: "aws/claude-opus-5-5",
     });
   });
 
