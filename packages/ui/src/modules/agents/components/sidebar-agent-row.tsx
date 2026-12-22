@@ -130,39 +130,22 @@ export function SidebarAgentRow({
               <span className="sr-only">(sessions filtered)</span>
             </span>
           )}
-          {stopped !== null ? (
-            <>
-              <Tooltip content={stopped}>
-                <span
-                  role="img"
-                  aria-label={stopped}
-                  data-testid="sidebar-agent-stopped"
-                  className={cn(
-                    "flex size-4 shrink-0 items-center justify-center",
-                    !selected && HIDDEN_WHEN_REVEALED,
-                  )}
-                >
-                  <span className="size-2 rounded-full bg-danger" />
-                </span>
-              </Tooltip>
-              {unread && <span className="sr-only">(unread)</span>}
-            </>
-          ) : (
-            unread && (
-              <>
-                <span
-                  aria-hidden
-                  className={cn(
-                    "flex size-4 shrink-0 items-center justify-center",
-                    !selected && HIDDEN_WHEN_REVEALED,
-                  )}
-                >
-                  <span className="size-2 rounded-full bg-accent" />
-                </span>
-                <span className="sr-only">(unread)</span>
-              </>
-            )
+          {stopped !== null && (
+            <Tooltip content={stopped}>
+              <span
+                role="img"
+                aria-label={stopped}
+                data-testid="sidebar-agent-stopped"
+                className={cn(
+                  "flex size-4 shrink-0 items-center justify-center",
+                  !selected && HIDDEN_WHEN_REVEALED,
+                )}
+              >
+                <span className="size-2 rounded-full bg-danger" />
+              </span>
+            </Tooltip>
           )}
+          {unread && <span className="sr-only">(unread)</span>}
         </div>
         <div
           className={cn(

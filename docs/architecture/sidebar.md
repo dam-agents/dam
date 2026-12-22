@@ -1,6 +1,6 @@
 # Sidebar
 
-Last verified: 2026-12-10
+Last verified: 2026-12-18
 
 The **sidebar** is the web UI's left nav: the destinations, then the user's Agents and their Sessions.
 It shows one of two navs.
@@ -31,6 +31,7 @@ The Agents are in one manual order the user sets, kept per user on the server.
 
 Sessions are listed by last activity, newest first.
 A row shows its title in bold while it is unread, and a dot while an approval waits on the user.
+An Agent row shows no unread mark, though a screen reader hears it has unread Sessions.
 
 ### Pins
 
@@ -60,7 +61,7 @@ An unfolded group shows three parts:
 When the read fails, each group says so in place of its rows and offers a retry, so a group that failed never looks like a group with no Sessions.
 
 A row is one line: its mark, its title and a ⋯ menu.
-The state and the time show on hover, so they never cover the row's ⋯ menu.
+The state and the time show on hover, so they never cover the ⋯ menu.
 
 ### Marks and counts
 
@@ -129,7 +130,7 @@ A sub-agent whose parent the user does not list shows at the top level.
 Showing the tree wakes no Agent.
 The open Session's extra row reads the Agent's own list only while the Agent is awake.
 Opening a "more" list and unfolding a Shared Agent wake the Agent.
-A row's Rename and Delete wake a sleeping Agent and run once it answers, as they do in today's nav.
+A row's Rename and Delete wake a sleeping Agent and run once it answers.
 Opening or starting a Session wakes its Agent, as it does anywhere.
 
 ## Guarantees
