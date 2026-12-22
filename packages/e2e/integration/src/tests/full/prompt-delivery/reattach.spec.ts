@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
 
-import { chatInput, setMockLongTurnReply } from "../../../lib/agents.js";
+import { setMockLongTurnReply } from "../../../lib/agents.js";
 import { createApiClient } from "../../../lib/api-client.js";
 import { getAccessToken } from "../../../lib/auth.js";
 import {
   expectMilestoneBeforeFailure,
   LONG_TURN_MS,
-  newestSessionRow,
   openMockAgentChat,
+  openNewestSession,
   queuedIndicator,
   restoreMockDefaultReply,
   sendPrompt,
@@ -44,10 +44,7 @@ test("a prompt sent after reattaching mid-turn is reported as waiting, not faile
   await test.step("reload the tab while the turn is still running", async () => {
     await page.reload();
     await expect(page.getByTestId("app-sidebar")).toBeVisible();
-    const sessionRow = newestSessionRow(page);
-    await expect(sessionRow).toBeVisible({ timeout: 60_000 });
-    await sessionRow.click();
-    await expect(chatInput(page)).toBeVisible();
+    await openNewestSession(page);
     await expect(page.getByText(replyHead.trim())).toBeVisible({
       timeout: 60_000,
     });
