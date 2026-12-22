@@ -120,7 +120,11 @@ describe("an agent's web search control", () => {
           },
         },
       ) as Parameters<typeof createWebSearchGatePorts>[0];
-      const ports = createWebSearchGatePorts(noDatabase, async () => control);
+      const ports = createWebSearchGatePorts(
+        noDatabase,
+        async () => control,
+        async () => null,
+      );
       expect(await ports.control.isOn("agent-1")).toBe(control);
     },
   );

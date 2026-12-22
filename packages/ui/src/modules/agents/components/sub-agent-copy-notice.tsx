@@ -29,11 +29,11 @@ const SAYS: Record<
   }),
   network: () => ({
     onSubAgent:
-      "Its network rules are its own, and it reaches only what its parent's rules allow too: allow a host on its parent first. It got a copy of its parent's web search control when it was made, and a change to that on its parent does not reach it.",
+      "Its network rules are its own, and it reaches only what its parent's rules allow too: allow a host on its parent first. Web search control holds here while it is on for its parent, and its parent's web search rule holds too.",
     ofOne:
-      "has network rules of its own, and reaches only what the rules here allow too. It got a copy of this agent's web search control when it was made, and a change to that here does not reach it.",
+      "has network rules of its own, and reaches only what the rules here allow too. Web search control holds on it while it is on here, and the web search rule here holds on it too.",
     ofMany:
-      "each have network rules of their own, and reach only what the rules here allow too. They got a copy of this agent's web search control when they were made, and a change to that here does not reach them.",
+      "each have network rules of their own, and reach only what the rules here allow too. Web search control holds on them while it is on here, and the web search rule here holds on them too.",
   }),
 };
 
@@ -43,8 +43,8 @@ const SAYS: Record<
  * holds them: a change on the parent reaches it at once, it loses one when
  * its parent does, and only the platform's own connection is each Agent's
  * own. Its network rules are its own, and it reaches only what its parent's
- * rules allow too. It holds a copy of the web search control, taken when it
- * was made, which a later change does not reach. On a sub-agent it
+ * rules allow too. Web search control holds on it while it holds on its
+ * parent, and its parent's web search rule holds too. On a sub-agent it
  * names the parent; on an Agent with sub-agents it names them. It informs and
  * never blocks.
  */

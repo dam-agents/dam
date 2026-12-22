@@ -1412,6 +1412,19 @@ export function createAgentsService(deps: {
   /* UNIT_BOUNDARY_DESCRIPTION: whether the Agent is a Restricted Agent, by its
    * own mark or its parent's. A mark that cannot be read counts as restricted,
    * so a lookup failure never opens a conversation to it. */
+  /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent keeps web search control while its parent has it on, so nobody turns it off there first: the parent's would hold anyway, and the sub-agent's gateway would stop sending what the check reads. */
+  async function refuseWhileParentSearchesUnderControl(agentId: string) {
+    const parentId = await deps.parents.parentOf(agentId);
+    if (parentId === null) return;
+    const parent = await deps.repo.get(parentId);
+    if (parent?.spec.webSearchControl !== true) return;
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "Web search control stays on for a sub-agent while it is on for its parent. Turn it off for the parent first.",
+    });
+  }
+
   const restrictedAgent = async (agent: {
     id: string;
     restricted?: boolean | undefined;
@@ -2773,6 +2786,8 @@ export function createAgentsService(deps: {
       }
       if (input.webSearchControl !== undefined)
         await deps.refuseUndecidable(input.id, "Web search control");
+      if (input.webSearchControl === false)
+        await refuseWhileParentSearchesUnderControl(input.id);
       const patch: Record<string, unknown> = {};
       if (input.name !== undefined) patch.name = input.name;
       if (input.description !== undefined)
@@ -2827,6 +2842,16 @@ export function createAgentsService(deps: {
         await deps.runtimeMutator.bump(input.id, []);
         await deps.runtimeMutator.enqueueAfterCommit(input.id);
       }
+      /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent's gateway sends what the egress check reads only when its own setting is on, so turning the control on for a parent turns it on for each sub-agent too. Turning it off leaves them on, where only the owner turns each off. A sub-agent this misses is not let through: the check holds it to its parent's setting and refuses a model call its gateway did not send whole, and the error is the owner's to see. */
+      if (input.webSearchControl === true)
+        for (const subAgent of await deps.parents.subAgentsOf(input.id)) {
+          const held = await deps.repo.updateSpec(subAgent, deps.owner, {
+            webSearchControl: true,
+          });
+          if (!held) continue;
+          await deps.runtimeMutator.bump(subAgent, []);
+          await deps.runtimeMutator.enqueueAfterCommit(subAgent);
+        }
 
       if (
         input.env !== undefined ||

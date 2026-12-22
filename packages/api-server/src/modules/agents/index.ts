@@ -12,6 +12,7 @@ export {
   connectionGrantProvisioner,
   composeRestrictedBindingsSweep,
   storedParentOf,
+  webSearchControlOf,
 } from "./compose.js";
 export type {
   AgentCleanupHook,

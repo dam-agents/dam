@@ -64,7 +64,7 @@ The parent copies its rules for one host to it with `dam network copy` ([grantin
 
 A host the parent's rules allow and no App rule decides files the App's own approval, which names it.
 The verdict becomes the App's rule, and no other Agent's.
-Its web searches are its own too, under the [web search control](web-search-control.md) copied from its parent.
+Its web searches are its own too, and its parent's [web search control](web-search-control.md) and rule hold on them.
 An App of a [Restricted Agent](restricted-agents.md) is restricted.
 
 ### Addresses and the gate

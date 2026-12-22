@@ -90,9 +90,9 @@ A harness or a model that no provider of the parent runs is refused, and nothing
 Its parent or the owner grants it more ([granting](granting.md)).
 
 A sub-agent holds each Connection as its parent does, and loses it with its parent ([granting](granting.md#a-connection)).
-Its web search control and tool approval are copies, taken when it is made.
-A later change to its parent's never reaches them.
-The platform's automatic grants skip a sub-agent: the owner's first provider and the install's shared provider go to Agents of the account only.
+Its tool approval is a copy taken at create.
+Its [web search control](web-search-control.md) stays on while its parent's is; its parent's search rule holds too.
+The platform's automatic grants skip a sub-agent: the owner's first provider and the install's shared provider go to top-level Agents only.
 The web app says so on the Providers, Connections and network pages of a parent and of each sub-agent.
 Switching a Connection or provider off on a parent names the sub-agents that lose it too.
 
