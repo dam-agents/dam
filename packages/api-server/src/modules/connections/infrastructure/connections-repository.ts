@@ -10,12 +10,17 @@ import {
   or,
   sql,
   type Db,
+  type DbTx,
+  agentParents,
+  heldGrants,
   connectionGrants as connectionGrantsTable,
   connections as connectionsTable,
 } from "db";
 import { z } from "zod";
 import { DAM_KEY_INPUT } from "../domain/dam-connection.js";
+import { ParentHoldsNoGrantError } from "../domain/grant-escalation.js";
 import type { GrantedConnection } from "../domain/tool-access.js";
+import type { DefinitionGrants } from "../domain/derived-credentials.js";
 import {
   connectionAuthConfigSchema as authConfigSchema,
   connectionToolAccessRecordSchema as toolAccessRecordSchema,
@@ -101,6 +106,11 @@ export interface ConnectionsRepository {
     },
   ): Promise<void>;
   revoke(connectionId: string, agentId: string): Promise<void>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the sub-agents that hold a Connection as this Agent holds it. Their grants go in the statement that deletes this Agent's, so a caller reads them first to clean up after each. */
+  listHeldThrough(
+    connectionId: string,
+    parentAgentId: string,
+  ): Promise<string[]>;
   listAgentGrants(agentId: string): Promise<
     {
       connectionId: string;
@@ -143,6 +153,8 @@ export interface ConnectionsRepository {
     clearConnectionIds: readonly string[],
   ): Promise<void>;
   listConnectionsForAgent(agentId: string): Promise<Connection[]>;
+  /* UNIT_BOUNDARY_DESCRIPTION: what one Agent's definition says of its grants: each grant of its own with the derived credential it names, and every grant it holds through its parent, read from the table itself, so a grant held through a parent never reads as a grant of its own, even when its parent's is gone. An Agent recorded with grants through two parents fails the read. */
+  definitionGrants(agentId: string): Promise<DefinitionGrants>;
   listAgentsForConnection(connectionId: string): Promise<string[]>;
   /* UNIT_BOUNDARY_DESCRIPTION: the derived credentials the grants of a Connection name, each once; a derived credential none of them names is no longer used. */
   listGrantKeys(connectionId: string): Promise<string[]>;
@@ -256,6 +268,113 @@ export async function listConnectionsByTemplate(
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the Connections store: the Connections and their grants, read and written as whole rows. The rows of one grant set are written in one transaction, so a row that cannot be written leaves none of them. */
+type NewGrant = Parameters<
+  ConnectionsRepository["grantSet"]
+>[1]["grants"][number];
+
+const PARENT_GRANT_KEY = "connection_grants_parent_grant_fk";
+
+/* UNIT_BOUNDARY_DESCRIPTION: a write of grants, with the table's refusal of a sub-agent's grant whose parent holds none answered as `ParentHoldsNoGrantError`. The foreign key's name is read from the error or any cause under it. */
+async function refusedByParent<T>(write: Promise<T>): Promise<T> {
+  try {
+    return await write;
+  } catch (err) {
+    let cur: unknown = err;
+    for (let depth = 0; depth < 5 && cur && typeof cur === "object"; depth++) {
+      const obj = cur as { constraint_name?: unknown; cause?: unknown };
+      if (obj.constraint_name === PARENT_GRANT_KEY)
+        throw new ParentHoldsNoGrantError();
+      cur = obj.cause;
+    }
+    throw err;
+  }
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the rows of new grants of one Agent, as the table stores them: the one place that decides how a grant is held. A sub-agent holds every Connection but the platform's own as its parent holds it, so its row names the parent and carries nothing of what the caller passed. The parent is read here, in the transaction that writes the row, so no caller chooses it. Every other grant carries its own terms; the platform's Connection always does, because each Agent holds it with a key of its own. */
+async function rowsOf(tx: DbTx, agentId: string, grants: readonly NewGrant[]) {
+  const own = (row: NewGrant) => ({
+    connectionId: row.connectionId,
+    agentId,
+    toolAccess: row.toolAccess,
+    channelLimit: channelLimitValue(row.channels),
+    ...(row.own
+      ? { scope: row.own.scope, derivedKey: row.own.derivedKey }
+      : {}),
+  });
+  const [parent] = await tx
+    .select({ agentId: agentParents.parentAgentId })
+    .from(agentParents)
+    .where(eq(agentParents.agentId, agentId));
+  if (parent === undefined) return grants.map(own);
+  const platform = new Set(
+    (
+      await tx
+        .select({ id: connectionsTable.id })
+        .from(connectionsTable)
+        .where(
+          and(
+            inArray(
+              connectionsTable.id,
+              grants.map((row) => row.connectionId),
+            ),
+            eq(connectionsTable.templateId, DAM_TEMPLATE_ID),
+          ),
+        )
+    ).map((row) => row.id),
+  );
+  return grants.map((row) =>
+    platform.has(row.connectionId)
+      ? own(row)
+      : {
+          connectionId: row.connectionId,
+          agentId,
+          parentAgentId: parent.agentId,
+        },
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a parent's grant names another derived credential, so the gateway of each sub-agent that holds the Connection through it is rendered again. The table advances an Agent's generation when its grant's derived credential is written, so each such row is written here, unchanged, in the transaction that changes the parent's. */
+async function renderHeldThrough(
+  tx: DbTx,
+  connectionId: string,
+  parentAgentId: string,
+): Promise<void> {
+  await tx
+    .update(connectionGrantsTable)
+    .set({ derivedKey: null })
+    .where(
+      and(
+        eq(connectionGrantsTable.connectionId, connectionId),
+        eq(connectionGrantsTable.parentAgentId, parentAgentId),
+      ),
+    );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: gives grants an Agent already holds another scope and derived credential, each in one write. A grant that is gone fails the whole change. */
+async function rescope(
+  tx: DbTx,
+  agentId: string,
+  rescopes: Parameters<ConnectionsRepository["grantSet"]>[1]["rescopes"],
+): Promise<void> {
+  for (const change of rescopes) {
+    const updated = await tx
+      .update(connectionGrantsTable)
+      .set({ scope: change.scope, derivedKey: change.derivedKey })
+      .where(
+        and(
+          eq(connectionGrantsTable.connectionId, change.connectionId),
+          eq(connectionGrantsTable.agentId, agentId),
+        ),
+      )
+      .returning({ connectionId: connectionGrantsTable.connectionId });
+    if (updated.length !== 1)
+      throw new Error(
+        `the grant of ${change.connectionId} to ${agentId} is gone`,
+      );
+    await renderHeldThrough(tx, change.connectionId, agentId);
+  }
+}
+
 export function createConnectionsRepository(db: Db): ConnectionsRepository {
   return {
     async insert(input): Promise<void> {
@@ -410,48 +529,30 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
     },
 
     async grant(connectionId, agentId, toolAccess, own): Promise<void> {
-      await db
-        .insert(connectionGrantsTable)
-        .values({
-          connectionId,
-          agentId,
-          toolAccess,
-          ...(own ? { scope: own.scope, derivedKey: own.derivedKey } : {}),
-        })
-        .onConflictDoNothing();
+      await refusedByParent(
+        db.transaction(async (tx) => {
+          await tx
+            .insert(connectionGrantsTable)
+            .values(
+              await rowsOf(tx, agentId, [
+                { connectionId, toolAccess, channels: null, own },
+              ]),
+            )
+            .onConflictDoNothing();
+        }),
+      );
     },
 
     async grantSet(agentId, { grants, rescopes }): Promise<void> {
-      await db.transaction(async (tx) => {
-        if (grants.length > 0)
-          await tx.insert(connectionGrantsTable).values(
-            grants.map((row) => ({
-              connectionId: row.connectionId,
-              agentId,
-              toolAccess: row.toolAccess,
-              channelLimit: channelLimitValue(row.channels),
-              ...(row.own
-                ? { scope: row.own.scope, derivedKey: row.own.derivedKey }
-                : {}),
-            })),
-          );
-        for (const rescope of rescopes) {
-          const updated = await tx
-            .update(connectionGrantsTable)
-            .set({ scope: rescope.scope, derivedKey: rescope.derivedKey })
-            .where(
-              and(
-                eq(connectionGrantsTable.connectionId, rescope.connectionId),
-                eq(connectionGrantsTable.agentId, agentId),
-              ),
-            )
-            .returning({ connectionId: connectionGrantsTable.connectionId });
-          if (updated.length !== 1)
-            throw new Error(
-              `the grant of ${rescope.connectionId} to ${agentId} is gone`,
-            );
-        }
-      });
+      await refusedByParent(
+        db.transaction(async (tx) => {
+          if (grants.length > 0)
+            await tx
+              .insert(connectionGrantsTable)
+              .values(await rowsOf(tx, agentId, grants));
+          await rescope(tx, agentId, rescopes);
+        }),
+      );
     },
 
     async revoke(connectionId, agentId): Promise<void> {
@@ -465,12 +566,26 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         );
     },
 
+    async listHeldThrough(connectionId, parentAgentId): Promise<string[]> {
+      const rows = await db
+        .select({ agentId: connectionGrantsTable.agentId })
+        .from(connectionGrantsTable)
+        .where(
+          and(
+            eq(connectionGrantsTable.connectionId, connectionId),
+            eq(connectionGrantsTable.parentAgentId, parentAgentId),
+          ),
+        );
+      return rows.map((row) => row.agentId);
+    },
+
     async listAgentGrants(agentId) {
+      const held = heldGrants(db);
       const rows = (await db
         .select()
-        .from(connectionGrantsTable)
-        .where(eq(connectionGrantsTable.agentId, agentId))
-        .orderBy(desc(connectionGrantsTable.grantedAt))) as {
+        .from(held)
+        .where(eq(held.agentId, agentId))
+        .orderBy(desc(held.grantedAt))) as {
         connectionId: string;
         grantedAt: Date;
         preferred: boolean;
@@ -492,21 +607,19 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
 
     async actingAsOwner(agentIds) {
       if (agentIds.length === 0) return new Set();
+      const held = heldGrants(db);
       const rows = await db
-        .selectDistinct({ agentId: connectionGrantsTable.agentId })
-        .from(connectionGrantsTable)
-        .innerJoin(
-          connectionsTable,
-          eq(connectionsTable.id, connectionGrantsTable.connectionId),
-        )
+        .selectDistinct({ agentId: held.agentId })
+        .from(held)
+        .innerJoin(connectionsTable, eq(connectionsTable.id, held.connectionId))
         .where(
           and(
-            inArray(connectionGrantsTable.agentId, [...agentIds]),
+            inArray(held.agentId, [...agentIds]),
             eq(connectionsTable.templateId, DAM_TEMPLATE_ID),
             or(
-              isNull(connectionGrantsTable.scope),
-              sql`${connectionGrantsTable.scope} = 'null'::jsonb`,
-              isNull(connectionGrantsTable.derivedKey),
+              isNull(held.scope),
+              sql`${held.scope} = 'null'::jsonb`,
+              isNull(held.derivedKey),
             ),
           ),
         );
@@ -514,17 +627,20 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
     },
 
     async setGrantScope(connectionId, agentId, scope, derivedKey) {
-      const updated = await db
-        .update(connectionGrantsTable)
-        .set({ scope, derivedKey })
-        .where(
-          and(
-            eq(connectionGrantsTable.connectionId, connectionId),
-            eq(connectionGrantsTable.agentId, agentId),
-          ),
-        )
-        .returning({ agentId: connectionGrantsTable.agentId });
-      return updated.length > 0;
+      return db.transaction(async (tx) => {
+        const updated = await tx
+          .update(connectionGrantsTable)
+          .set({ scope, derivedKey })
+          .where(
+            and(
+              eq(connectionGrantsTable.connectionId, connectionId),
+              eq(connectionGrantsTable.agentId, agentId),
+            ),
+          )
+          .returning({ agentId: connectionGrantsTable.agentId });
+        await renderHeldThrough(tx, connectionId, agentId);
+        return updated.length > 0;
+      });
     },
 
     async setGrantToolAccess(
@@ -578,18 +694,16 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
     },
 
     async listGrantedConnections(agentId): Promise<GrantedConnection[]> {
+      const held = heldGrants(db);
       const rows = (await db
         .select({
           connection: connectionsTable,
-          toolAccess: connectionGrantsTable.toolAccess,
-          channelLimit: connectionGrantsTable.channelLimit,
+          toolAccess: held.toolAccess,
+          channelLimit: held.channelLimit,
         })
-        .from(connectionGrantsTable)
-        .innerJoin(
-          connectionsTable,
-          eq(connectionGrantsTable.connectionId, connectionsTable.id),
-        )
-        .where(eq(connectionGrantsTable.agentId, agentId))) as {
+        .from(held)
+        .innerJoin(connectionsTable, eq(held.connectionId, connectionsTable.id))
+        .where(eq(held.agentId, agentId))) as {
         connection: ConnectionRow;
         toolAccess: unknown;
         channelLimit: unknown;
@@ -660,11 +774,53 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
       return connectionsOf(rows);
     },
 
+    async definitionGrants(agentId): Promise<DefinitionGrants> {
+      const held = heldGrants(db);
+      const [rows, own] = await Promise.all([
+        db
+          .select({
+            connectionId: connectionGrantsTable.connectionId,
+            parentAgentId: connectionGrantsTable.parentAgentId,
+          })
+          .from(connectionGrantsTable)
+          .where(eq(connectionGrantsTable.agentId, agentId)),
+        db
+          .select({ connectionId: held.connectionId, key: held.derivedKey })
+          .from(held)
+          .where(eq(held.agentId, agentId)),
+      ]);
+      const parents = new Set(
+        rows.flatMap((row) =>
+          row.parentAgentId === null ? [] : [row.parentAgentId],
+        ),
+      );
+      if (parents.size > 1)
+        throw new Error(`${agentId} holds grants through more than one parent`);
+      const throughParent = new Set(
+        rows.flatMap((row) =>
+          row.parentAgentId === null ? [] : [row.connectionId],
+        ),
+      );
+      const [parent] = parents;
+      return {
+        derived: own.flatMap((row) =>
+          row.key === null || throughParent.has(row.connectionId)
+            ? []
+            : [{ connectionId: row.connectionId, key: row.key }],
+        ),
+        heldThroughParent:
+          parent === undefined
+            ? null
+            : { parent, connectionIds: [...throughParent].sort() },
+      };
+    },
+
     async listGrantKeys(connectionId) {
+      const held = heldGrants(db);
       const rows = await db
-        .selectDistinct({ key: connectionGrantsTable.derivedKey })
-        .from(connectionGrantsTable)
-        .where(eq(connectionGrantsTable.connectionId, connectionId));
+        .selectDistinct({ key: held.derivedKey })
+        .from(held)
+        .where(eq(held.connectionId, connectionId));
       return rows.flatMap((r) => (r.key === null ? [] : [r.key]));
     },
 
@@ -698,26 +854,6 @@ export function createConnectionsRepository(db: Db): ConnectionsRepository {
         .from(connectionGrantsTable);
       return rows.map((r) => r.agentId);
     },
-  };
-}
-
-/* UNIT_BOUNDARY_DESCRIPTION: the derived credential each of an Agent's scoped grants uses, by its key. A grant with no scope uses its Connection's own credential and is not listed. */
-export function listDerivedKeys(db: Db) {
-  return async (
-    agentId: string,
-  ): Promise<{ connectionId: string; key: string }[]> => {
-    const rows = await db
-      .select({
-        connectionId: connectionGrantsTable.connectionId,
-        key: connectionGrantsTable.derivedKey,
-      })
-      .from(connectionGrantsTable)
-      .where(eq(connectionGrantsTable.agentId, agentId));
-    return rows.flatMap((row) =>
-      row.key === null
-        ? []
-        : [{ connectionId: row.connectionId, key: row.key }],
-    );
   };
 }
 

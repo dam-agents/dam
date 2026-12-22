@@ -342,6 +342,12 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 	}
 	var vmAgents []*apiv1.Agent
 	var vmNames []string
+	ownedByName := map[string]*apiv1.Agent{}
+	for _, agent := range owned {
+		if agent.DeletionTimestamp == nil {
+			ownedByName[agent.Name] = agent
+		}
+	}
 	for _, agent := range owned {
 		if agent.DeletionTimestamp != nil {
 			continue
@@ -383,7 +389,12 @@ func (r *AgentReconciler) ensureOwnerGateway(ctx context.Context, owner string) 
 			svc.Annotations = map[string]string{annOwnerGatewaySlot: strconv.Itoa(slot), annOwnerGatewayOwner: owner}
 			services = append(services, svc)
 		}
-		secrets := filterByGrants(agent.Name, ownerSecrets, agent.Spec.GrantedSecretIDs, agent.Spec.GrantedConnectionIDs, agent.Spec.DerivedCredentials)
+		var parent *apiv1.Agent
+		if agent.Spec.HeldThroughParent != nil {
+			parent = ownedByName[agent.Spec.HeldThroughParent.Parent]
+		}
+		granted, derived := credentialGrantsOf(&agent.Spec, owner, parent)
+		secrets := filterByGrants(agent.Name, ownerSecrets, agent.Spec.GrantedSecretIDs, granted, derived)
 		members[agent.Name] = ownerGatewayMember{agent: agent, secrets: secrets, slot: slot, clusterIP: svc.Spec.ClusterIP, served: served}
 		names = append(names, agent.Name)
 		if served {

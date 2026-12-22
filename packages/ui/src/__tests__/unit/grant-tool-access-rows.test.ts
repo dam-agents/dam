@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: Where an MCP connection's tool access shows, per Agent. On an Agent's Connections the rows stay as they are, the line under the name says this Agent's access, Tool access opens the dialog for this Agent, and "Writes without asking" marks a grant that lets a tool write without asking. On the Connections page the row is the account only, with no mode and no connection-wide Tool access; "Used by N agents" opens a list inside the row with each Agent's access and its own Tool access, the Agents that write without asking first, six at first and the rest behind "Show N more", and the row counts the Agents that write without asking. Every tool rule counts, also one on a tool the tool list does not name. The platform connection's row instead says whether the Agent acts as the owner or as itself. Acting as its owner it offers no button: the app has no way to make an Agent act as its owner. Acting as itself, its owner gets Change, the switches granted to the Agent's own key, kept as one list.
+// TEST_OVERVIEW: Where an MCP connection's tool access shows, per Agent. On an Agent's Connections the rows stay as they are, the line under the name says this Agent's access, Tool access opens the dialog for this Agent, and "Writes without asking" marks a grant that lets a tool write without asking. On the Connections page the row is the account only, with no mode and no connection-wide Tool access; "Used by N agents" opens a list inside the row with each Agent's access and its own Tool access, the Agents that write without asking first, six at first and the rest behind "Show N more", and the row counts the Agents that write without asking. Every tool rule counts, also one on a tool the tool list does not name. The platform connection's row instead says whether the Agent acts as the owner or as itself. Acting as its owner it offers no button: the app has no way to make an Agent act as its owner. Acting as itself, its owner gets Change, the switches granted to the Agent's own key, kept as one list. A sub-agent holds an MCP connection as its parent holds it: its rows say the access and offer no Tool access, on the Connections page its Tool access is off and says where to change it, and only its platform connection, which is its own, keeps Change.
 import {
   ALL_KEY_SWITCH_IDS,
   type ConnectionView,
@@ -312,6 +312,36 @@ describe("a connection's row on the Connections page", () => {
     ]);
   });
 
+  // TEST_SCENARIO: one Agent of the list is a sub-agent. Its line says its access like any other, and its Tool access is off, with where to change it; the next Agent's still opens.
+  it("switches Tool access off for a sub-agent of the list", () => {
+    render(
+      createElement(ConnectionRowCard, {
+        connection: SLACK,
+        template: undefined,
+        usedBy: [
+          { ...holders[0]!, subAgent: true },
+          { ...holders[1]!, toolAccess: access("allow", "block") },
+        ],
+      }),
+    );
+    act(() => byTestId(`connection-used-by-${SLACK.id}`)!.click());
+    const held = byTestId(
+      `connection-agent-${SLACK.id}-agent-0-tool-access`,
+    ) as HTMLButtonElement;
+    expect(
+      byTestId(`connection-agent-${SLACK.id}-agent-0-access`)!.textContent,
+    ).toBe("Read only");
+    expect(held.disabled).toBe(true);
+    expect(held.title).toBe(
+      "Held as its parent holds it. Change it on its parent.",
+    );
+    const own = byTestId(
+      `connection-agent-${SLACK.id}-agent-1-tool-access`,
+    ) as HTMLButtonElement;
+    expect(own.disabled).toBe(false);
+    expect(own.title).toBe("");
+  });
+
   // TEST_SCENARIO: the tool list failed to load and the owner allowed slack_send_message for one Agent from the CLI; that Agent's line warns and the row counts it, since the gateway lets the post through.
   it("counts a tool rule the tool list does not name", () => {
     const unread = {
@@ -425,6 +455,64 @@ describe("an Agent's platform connection", () => {
   const only = (...ids: string[]): GrantScope => ({
     ...platformOwnScope(),
     switches: ALL_KEY_SWITCH_IDS.filter((id) => !ids.includes(id)),
+  });
+
+  // TEST_SCENARIO: the Agent is a sub-agent. It holds Slack as its parent holds it, so its owner reads the access, which is its parent's, and gets no Tool access. It holds the platform connection with a key of its own, so that row alone keeps Change, and its save names the sub-agent.
+  it("leaves the owner of a sub-agent Change on its platform connection only", async () => {
+    render(
+      createElement(GrantedConnectionsPanel, {
+        groups: [
+          {
+            provider: { id: "slack", title: "Slack", iconSlug: "slack" },
+            connections: [SLACK],
+          },
+          {
+            provider: { id: "dam", title: "Platform", iconSlug: "dam" },
+            connections: [DAM],
+          },
+        ] as never,
+        granted: [SLACK, DAM],
+        templateById: new Map(),
+        onToggleGrant: () => {},
+        onOpenCatalog: () => {},
+        grants: new Map<string, GrantDetails>([
+          [
+            SLACK.id,
+            {
+              grantedAt: "2026-11-28T00:00:00Z",
+              preferred: false,
+              toolAccess: access("allow", "ask"),
+            },
+          ],
+          [
+            DAM.id,
+            {
+              grantedAt: "2026-11-28T00:00:00Z",
+              preferred: false,
+              scope: {
+                ...platformOwnScope(),
+                switches: [...ALL_KEY_SWITCH_IDS],
+              },
+            },
+          ],
+        ]),
+        toolAccessFor: {
+          id: "agent-standup",
+          name: "Standup writer",
+          subAgent: true,
+        },
+      }),
+    );
+    expect(byTestId(`connection-scope-${SLACK.id}`)!.textContent).toBe(
+      "Asks before writing",
+    );
+    expect(byTestId(`grant-tool-access-${SLACK.id}`)).toBeNull();
+    act(() => byTestId(`grant-scope-${DAM.id}`)!.click());
+    act(() => switchOf("apps").click());
+    await act(async () => byTestId("grant-platform-key-submit")!.click());
+    expect(server.saved).toEqual([
+      { agentId: "agent-standup", connectionId: DAM.id, scope: only("apps") },
+    ]);
   });
 
   // TEST_SCENARIO: the issue's acceptance, in the app: Ada opens Change on builder's platform row, switches off managing its sub-agents' schedules and saves. The save sends the one list of switches still ticked, its own schedules among them.

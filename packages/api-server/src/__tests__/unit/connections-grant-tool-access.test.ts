@@ -648,40 +648,56 @@ describe("the grants of a sub-agent", () => {
     return { notes: notes.id, slack: slack.id, other, unheld };
   }
 
-  // TEST_SCENARIO: a sub-agent gets its grants at create. Each copies the parent's grant: the access the owner opened for the parent, looser than the safe start, the parent's read only on Slack, and nothing where the parent stores nothing. A Connection the parent does not hold takes the starting access.
-  it("copies the parent's access at create", async () => {
+  // TEST_SCENARIO: a sub-agent is given three Connections its parent holds and one it does not; then the three alone.
+  it("is granted only what its parent holds", async () => {
     const children: Record<string, string[]> = {};
     const h = harness({ children });
     const ids = await parentWithThreeGrants(h);
     children["agent-1"] = ["child-1"];
+
+    await expect(
+      h.svc.setAgentConnections("child-1", [
+        ids.notes,
+        ids.slack,
+        ids.other,
+        ids.unheld,
+      ]),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
     await h.svc.setAgentConnections("child-1", [
       ids.notes,
       ids.slack,
       ids.other,
-      ids.unheld,
     ]);
-    expect(h.grantAccess.get(`${ids.notes}|child-1`)).toEqual(ALLOW_ALL);
-    expect(h.grantAccess.get(`${ids.slack}|child-1`)).toEqual(READ_ONLY);
-    expect(h.grantAccess.has(`${ids.other}|child-1`)).toBe(true);
-    expect(h.grantAccess.get(`${ids.other}|child-1`)).toBeNull();
-    expect(h.grantAccess.get(`${ids.unheld}|child-1`)).toEqual(ASK_WRITES);
+
+    expect(h.grants.has(`${ids.unheld}|child-1`)).toBe(false);
+    expect(h.grants.has(`${ids.notes}|child-1`)).toBe(true);
   });
 
-  // TEST_SCENARIO: a sub-agent given some of its parent's connections copies the parent's grants at create the same way. Its grant set is not kept in step with the parent's, and neither is its access: a later change of the parent's access does not reach it.
-  it("copies the parent's access at create once", async () => {
+  // TEST_SCENARIO: the owner, signed in, sets the tool access of a grant a sub-agent holds as its parent does. The same change on the parent's grant is written.
+  it("has no tool access of its own to change", async () => {
     const children: Record<string, string[]> = {};
     const h = harness({ children });
     const ids = await parentWithThreeGrants(h);
     children["agent-1"] = ["child-1"];
-    await h.svc.setAgentConnections("child-1", [ids.notes, ids.other]);
-    expect(h.grantAccess.get(`${ids.notes}|child-1`)).toEqual(ALLOW_ALL);
-    expect(h.grantAccess.get(`${ids.other}|child-1`)).toBeNull();
+    await h.svc.setAgentConnections("child-1", [ids.notes]);
 
+    await expect(
+      h.svc.setGrantToolAccess({
+        agentId: "child-1",
+        connectionId: ids.notes,
+        access: READ_ONLY,
+      }),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message:
+        'A sub-agent holds "my-notes" as its parent holds it. Change its tool access on its parent; the sub-agent follows at once.',
+    });
     await h.svc.setGrantToolAccess({
       agentId: "agent-1",
       connectionId: ids.notes,
       access: READ_ONLY,
     });
-    expect(h.grantAccess.get(`${ids.notes}|child-1`)).toEqual(ALLOW_ALL);
+
+    expect(h.grantAccess.get(`${ids.notes}|agent-1`)).toEqual(READ_ONLY);
   });
 });

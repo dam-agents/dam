@@ -13,6 +13,14 @@ type DerivedCredential struct {
 	Key string `json:"key"`
 }
 
+// HeldThroughParent is the parent a sub-agent holds some connections through.
+type HeldThroughParent struct {
+	// Parent is the name of the parent Agent.
+	Parent string `json:"parent"`
+	// ConnectionIDs are the connections held as the parent holds them.
+	ConnectionIDs []string `json:"connectionIds"`
+}
+
 // AgentSpec is the desired state of an Agent — the sole durable per-agent
 // resource after Instance was collapsed into Agent. The api-server is the
 // sole writer.
@@ -153,6 +161,14 @@ type AgentSpec struct {
 	// derived Secret is missing.
 	// +optional
 	DerivedCredentials []DerivedCredential `json:"derivedCredentials,omitempty"`
+	// HeldThroughParent names, for a sub-agent, its parent and the granted
+	// connections it holds as its parent holds them. For each, the gateway
+	// sends exactly what the parent's own grant of it names, read from the
+	// parent's Agent at every render, and nothing when the parent is gone or
+	// holds no grant of its own of it. No credential of such a connection is
+	// named here, so none can outlive a change of the parent's grant.
+	// +optional
+	HeldThroughParent *HeldThroughParent `json:"heldThroughParent,omitempty"`
 
 	// L7Hosts are hosts promoted onto the gateway's TLS-terminating (L7)
 	// interception chain without a credential, so path/method/port egress
@@ -465,7 +481,7 @@ type ResourceSpec struct {
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=agt
 // +kubebuilder:metadata:annotations=helm.sh/resource-policy=keep
-// +kubebuilder:metadata:annotations=agent-platform.ai/crd-schema-generation=23
+// +kubebuilder:metadata:annotations=agent-platform.ai/crd-schema-generation=24
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 // +kubebuilder:printcolumn:name="Image",type=string,JSONPath=`.spec.image`,priority=1

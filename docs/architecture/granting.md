@@ -1,10 +1,10 @@
 # Granting to a sub-agent
 
-Last verified: 2026-12-10
+Last verified: 2026-12-22
 
 An Agent **grants** its own [sub-agents](sub-agents.md) Connections it holds, copies of its network rules and a spend limit, and revokes them, with the `dam` CLI and its own key.
 A grant never gives more than what the Agent holds at that moment.
-Only the owner, signed in, grants a sub-agent more.
+Only the owner, signed in, grants a sub-agent more network rules.
 
 ## How it works
 
@@ -17,7 +17,7 @@ The service that writes a grant runs one **escalation check**: a principal grant
 It compares the grant with the holdings of one Agent, the grant's **boundary**:
 
 - an Agent principal's boundary is itself, whichever Agent it names;
-- a person's own signed-in session has no boundary, because the owner holds the whole account;
+- a person's own signed-in session has no boundary, except to grant a sub-agent a Connection: its parent is the boundary then;
 - any other request, such as a person's API key or the platform's own work, has the sub-agent's parent as its boundary, or none on an Agent with no parent.
 
 The platform still runs its own work as the owner, with nobody signed in.
@@ -32,9 +32,12 @@ These are a network preset, a rule worded by hand, changing a rule, the platform
 A grant set within a boundary adds only Connections the boundary Agent holds.
 One Connection it does not hold refuses the whole set, and the refusal names that Agent and that Connection.
 The set is checked before any credential is made for it, and again under the grant lock, where it is written.
-Each new grant is written with the boundary Agent's scope and tool access, read under that lock and never taken from the caller ([grant-scopes](grant-scopes.md)).
-The sub-agent gets a derived credential of its own.
-A set prepared for a scope the boundary Agent no longer has is refused as stale.
+
+A sub-agent holds a Connection **as its parent holds it**.
+Its grant names its parent and stores no scope, tool access, channel limit or derived credential; the table refuses any.
+The table also refuses the grant while the parent holds none, and deletes it with the parent's.
+One read takes those four from the parent's grant, in the same statement ([grant-scopes](grant-scopes.md#sub-agents)).
+So a change of the parent's grant holds for its sub-agents at once.
 
 The platform's own Connection is granted as the sub-agent itself, also when its parent acts as its owner.
 
@@ -115,9 +118,8 @@ A name is then read among the Connections the parent holds when granting, and am
 ## Guarantees
 
 - An Agent never adds a Connection to itself, its parent, a sibling or an Agent of the account.
-- A sub-agent never gets, through its parent or through an API key, a Connection its parent does not hold at that moment.
+- A sub-agent never holds a Connection its parent does not hold, the platform's own apart, and reaches through it what its parent does, never more.
 - An Agent gets a Slack Connection only from a person signed in.
-- A grant a parent makes never has a wider scope or looser tool access than the parent's own.
 - A sub-agent never acts as its owner on the platform.
 - A grant never writes a rule for a host the boundary Agent does not fully reach.
 - A refused set writes no grant and makes no credential.
@@ -129,9 +131,9 @@ A name is then read among the Connections the parent holds when granting, and am
 
 ## Known limits
 
-- A parent revokes from its sub-agent what the owner granted it there, and the owner must grant it again.
+- A sub-agent cannot hold less of a Connection than its parent.
+- A sub-agent keeps the platform's own Connection when its parent loses it.
 - A host comes whole or not at all: a boundary Agent that reaches part of a host grants none of it.
-- A grant is checked once, when it is written, so a sub-agent keeps what its parent later loses.
 - A copy is all of a host's rules: an Agent cannot grant its sub-agent less of a host than it holds, such as reading where it also writes.
 - Once a sub-agent holds a deny for a host, a copied one included, a copy that would add a rule there is refused; the owner grants it.
 - A parent raises or removes a limit the owner set on its sub-agent; a hard limit for both goes on the parent.

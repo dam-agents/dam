@@ -210,6 +210,10 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 	if postgres == nil {
 		dynFactory = dynamicinformer.NewFilteredDynamicSharedInformerFactory(dynClient, 30*time.Second, cfg.Namespace, nil)
 		agentInformer = dynFactory.ForResource(reconciler.AgentsGVR)
+		if err := agentInformer.Informer().AddIndexers(cache.Indexers{reconciler.HeldThroughParentIndex: reconciler.HeldThroughParentIndexFunc}); err != nil {
+			slog.Error("indexing Agents by the parent they hold connections through", "error", err)
+			return
+		}
 		budgetInformer = dynFactory.ForResource(reconciler.UserBudgetsGVR)
 	}
 
@@ -458,6 +462,12 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 		}
 		health.blockedOn("")
 	} else {
+		// UNIT_BOUNDARY_DESCRIPTION: an Agent that holds connections through a parent renders its gateway from the parent's grants, so every event of the parent reaches it too.
+		heldThrough := func(background bool, parent string) {
+			for _, name := range reconciler.AgentsHeldThrough(agentInformer.Informer().GetIndexer(), parent) {
+				agentQueue.add(background, name)
+			}
+		}
 		agentInformer.Informer().AddEventHandler(cache.ResourceEventHandlerDetailedFuncs{
 			AddFunc: func(obj interface{}, isInInitialList bool) {
 				switch u := unstructuredFrom(obj); {
@@ -465,6 +475,7 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 					agentQueue.addListed(u.GetName())
 				case u != nil:
 					agentQueue.AddUrgent(u.GetName())
+					heldThrough(false, u.GetName())
 				}
 			},
 			UpdateFunc: func(oldObj, newObj interface{}) {
@@ -475,12 +486,15 @@ func run(ctx context.Context, client kubernetes.Interface, dynClient dynamic.Int
 					if old := unstructuredFrom(oldObj); old != nil {
 						agentReconciler.ForgetReplacedIncarnation(old, u)
 					}
-					agentQueue.add(!specOrAnnotationsChanged(unstructuredFrom(oldObj), u), u.GetName())
+					background := !specOrAnnotationsChanged(unstructuredFrom(oldObj), u)
+					agentQueue.add(background, u.GetName())
+					heldThrough(background, u.GetName())
 				}
 			},
 			DeleteFunc: func(obj interface{}) {
 				if u := unstructuredFrom(obj); u != nil {
 					deleteQueue.Add(deletedAgent{name: u.GetName(), owner: reconciler.AgentOwner(u.GetLabels()), uid: u.GetUID()})
+					heldThrough(false, u.GetName())
 				}
 			},
 		})

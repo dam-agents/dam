@@ -338,7 +338,12 @@ func (r *AgentReconciler) listAgentCredentialSecrets(ctx context.Context, agent,
 	if err != nil {
 		return nil, err
 	}
-	return filterByGrants(agent, all, spec.GrantedSecretIDs, spec.GrantedConnectionIDs, spec.DerivedCredentials), nil
+	parent, err := r.heldThroughParentOf(spec)
+	if err != nil {
+		return nil, err
+	}
+	granted, derived := credentialGrantsOf(spec, owner, parent)
+	return filterByGrants(agent, all, spec.GrantedSecretIDs, granted, derived), nil
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the cache holds no credential bytes: StripCredentialSecret leaves each key with one byte for a value that is set, which is all an agent's gateway render reads of them — which files exist and whether each is empty. The owner gateway copies the bytes themselves, so it lists live.

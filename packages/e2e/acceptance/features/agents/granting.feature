@@ -51,15 +51,23 @@ Feature: What an agent grants its sub-agents
       When Ada sends "Grant tester weather" to "builder"
       Then "tester" asks before each tool call of "weather"
 
-  Rule: What a sub-agent was granted stays its own when its parent loses it
+    Example: tester asks before each weather tool call once Ada sets builder to ask
+      Given Ada has an MCP server connection called "weather" at "api.weather.test"
+      And Ada has an agent called "builder" with a sub-agent called "tester"
+      And Ada has granted "weather" to "builder"
+      And Ada has granted "weather" to "tester"
+      When Ada sets "builder" to ask before each tool call of "weather"
+      Then "tester" asks before each tool call of "weather"
 
-    Example: tester keeps weather after Ada takes it from builder
+  Rule: A sub-agent loses a connection when its parent loses it
+
+    Example: tester loses weather when Ada takes it from builder
       Given Ada has a connection called "weather" to "api.weather.test"
       And Ada has a running agent called "builder" with a sub-agent called "tester"
       And Ada has granted "weather" to "builder"
       And "builder" has granted the connection "weather" to "tester"
       When Ada takes the connection "weather" from "builder"
-      Then "tester" holds the connection "weather"
+      Then "tester" does not hold the connection "weather"
 
   Rule: An agent takes any connection back from its sub-agent
 
@@ -75,6 +83,7 @@ Feature: What an agent grants its sub-agents
     Example: builder takes from tester the connection Ada granted it
       Given Ada has a connection called "weather" to "api.weather.test"
       And Ada has a running agent called "builder" with a sub-agent called "tester"
+      And Ada has granted "weather" to "builder"
       And Ada has granted "weather" to "tester"
       And "builder" takes the connection "weather" from "tester" on the platform when it answers
       When Ada sends "Take weather from tester" to "builder"
@@ -86,14 +95,14 @@ Feature: What an agent grants its sub-agents
       When Ada sends "Take the provider back" to "builder"
       Then "tester" holds no model provider
 
-  Rule: Only the owner grants a sub-agent more than its parent holds
+  Rule: Nobody grants a sub-agent a connection its parent does not hold
 
-    Example: Ada grants tester a connection builder does not hold
+    Example: Ada cannot grant tester a connection builder does not hold
       Given Ada has a connection called "weather" to "api.weather.test"
       And Ada has an agent called "builder" with a sub-agent called "tester"
       When Ada grants "weather" to "tester"
-      Then "tester" holds the connection "weather"
-      And "builder" does not hold the connection "weather"
+      Then Ada is refused, because "builder" does not hold the connection
+      And "tester" does not hold the connection "weather"
 
   Rule: An agent copies its own network rules for the hosts it names to its sub-agent
 
@@ -225,16 +234,6 @@ Feature: What an agent grants its sub-agents
       And "builder" sets a daily spend limit of 20 dollars for "tester" on the platform when it answers
       When Ada sends "Give tester twenty dollars a day" to "builder"
       Then the platform refuses "builder"
-      And "tester" has no spend limit of its own
-
-    Example: builder cannot set tester a limit while tester holds a model provider builder does not
-      Given Ada has an Anthropic connection called "claude"
-      And Ada has a running agent called "builder" with a sub-agent called "tester"
-      And Ada has granted "claude" to "tester"
-      And "builder" sets a daily spend limit of 2 dollars for "tester" on the platform when it answers
-      When Ada sends "Give tester two dollars a day" to "builder"
-      Then the platform refuses "builder"
-      And "builder" is told that "tester" holds a model provider it does not hold
       And "tester" has no spend limit of its own
 
     Example: builder sets tester any limit when it has none of its own

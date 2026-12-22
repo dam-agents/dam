@@ -235,6 +235,7 @@ function setup(
       grantBeforeCreate: async (_agentId, sel) => ({
         grantedConnectionIds: [...new Set(sel.connectionIds)],
         derivedCredentials: [],
+        heldThroughParent: null,
       }),
       ungrantBeforeCreate: async () => {},
       inherited: async () => new Map(),

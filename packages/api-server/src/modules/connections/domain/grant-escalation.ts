@@ -35,3 +35,11 @@ export function grantEscalation(
       return { reason: "not-held", connectionId };
   return null;
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: a grant to a sub-agent that the table refused, because its parent does not hold the Connection at the moment of the write. A sub-agent holds a Connection only as its parent holds it. */
+export class ParentHoldsNoGrantError extends Error {
+  constructor() {
+    super("the sub-agent's parent does not hold the connection");
+    this.name = "ParentHoldsNoGrantError";
+  }
+}

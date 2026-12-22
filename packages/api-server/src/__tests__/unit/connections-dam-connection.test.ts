@@ -928,6 +928,7 @@ describe("a new grant of the platform connection", () => {
     expect(first).toEqual({
       grantedConnectionIds: [id],
       derivedCredentials: [{ connectionId: id, key }],
+      heldThroughParent: null,
     });
     expect(store.grantScopes.get(`${id}|agent-new`)?.scope).toEqual(OWN);
     expect(keys.agentIssued).toHaveLength(1);

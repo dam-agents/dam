@@ -172,6 +172,7 @@ export function serviceHarness(opts: {
   insert?: (row: Connection) => Promise<void>;
   grantSetFails?: (connectionId: string) => boolean;
   setGrantChannelsFails?: (connectionId: string, agentId: string) => boolean;
+  listHeldThrough?: ConnectionsRepository["listHeldThrough"];
   fanOutApply?: (
     agentId: string,
     ownedSourceIds: ReadonlySet<string>,
@@ -292,6 +293,7 @@ export function serviceHarness(opts: {
               derivedKey: rescope.derivedKey,
             });
       },
+      listHeldThrough: opts.listHeldThrough ?? (async () => []),
       revoke: async (c, a) => {
         grants.delete(grantKey(c, a));
         grantAccess.delete(grantKey(c, a));
@@ -329,6 +331,18 @@ export function serviceHarness(opts: {
             channels:
               grantChannels.get(grantKey(connection.id, agentId)) ?? null,
           })),
+      /* UNIT_BOUNDARY_DESCRIPTION: this store holds every grant as the Agent's own, so a definition names each derived key and no parent. */
+      definitionGrants: async (agentId) => ({
+        derived: [...rows.keys()].flatMap((connectionId) => {
+          const key = grantScopes.get(
+            grantKey(connectionId, agentId),
+          )?.derivedKey;
+          return grants.has(grantKey(connectionId, agentId)) && key
+            ? [{ connectionId, key }]
+            : [];
+        }),
+        heldThroughParent: null,
+      }),
       listAgentGrants: async (agentId) =>
         [...rows.keys()]
           .filter((c) => grants.has(grantKey(c, agentId)))

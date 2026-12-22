@@ -34,6 +34,7 @@ function service(
       derivedCredentials: sel.connectionIds
         .filter((id) => sel.scopes?.has(id))
         .map((connectionId) => ({ connectionId, key: KEY })),
+      heldThroughParent: null,
     };
   });
   const ungranted = vi.fn(async (_agentId: string) => {});

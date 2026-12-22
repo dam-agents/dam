@@ -1,5 +1,5 @@
 import type { Db } from "db";
-import { agentParents, eq, inArray, lt, or, sql } from "db";
+import { agentParents, connectionGrants, eq, inArray, lt, or, sql } from "db";
 
 /* UNIT_BOUNDARY_DESCRIPTION: what recording a sub-agent's parent answered: recorded; refused because the parent is itself a sub-agent (or the new Agent already is a parent), which the table's own guard decides; or refused because the parent already holds as many sub-agents as the limit. */
 export type ParentRecorded = "recorded" | "nested" | "tooMany";
@@ -83,6 +83,16 @@ export function createAgentParentsRepository(db: Db): AgentParentsRepository {
             .from(agentParents)
             .where(eq(agentParents.parentAgentId, parentAgentId));
           if ((held?.n ?? 0) >= limit) return "tooMany" as const;
+          /* UNIT_BOUNDARY_DESCRIPTION: a grant is written as held through the parent only when this row is already there. So an Agent that holds a Connection never becomes a sub-agent: its grants would stay its own. */
+          const [grant] = await tx
+            .select({ connectionId: connectionGrants.connectionId })
+            .from(connectionGrants)
+            .where(eq(connectionGrants.agentId, agentId))
+            .limit(1);
+          if (grant !== undefined)
+            throw new Error(
+              `${agentId} already holds a connection, so it cannot become a sub-agent`,
+            );
           await tx.insert(agentParents).values({ agentId, parentAgentId });
           return "recorded" as const;
         });

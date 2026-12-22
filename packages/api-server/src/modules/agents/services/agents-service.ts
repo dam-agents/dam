@@ -837,7 +837,7 @@ export function createAgentsService(deps: {
       ids: string[];
       source: Exclude<AgentDefaultProvider["source"], "profile">;
     }>;
-    /* UNIT_BOUNDARY_DESCRIPTION: writes a new Agent's first grants, with their checks and their credentials, before the Agent is written under the id the create made; answers the Connections granted and their derived credentials for the Agent's first spec. */
+    /* UNIT_BOUNDARY_DESCRIPTION: writes a new Agent's first grants, with their checks and their credentials, before the Agent is written under the id the create made; answers the Connections granted, the derived credential of each grant of its own and the parent it holds the others through, for the Agent's first spec. */
     grantBeforeCreate(
       agentId: string,
       sel: {
@@ -849,6 +849,7 @@ export function createAgentsService(deps: {
     ): Promise<{
       grantedConnectionIds: string[];
       derivedCredentials: { connectionId: string; key: string }[];
+      heldThroughParent: { parent: string; connectionIds: string[] } | null;
     }>;
     /* UNIT_BOUNDARY_DESCRIPTION: takes back what grantBeforeCreate wrote, for a create that did not write its Agent. */
     ungrantBeforeCreate(agentId: string): Promise<void>;
@@ -2300,6 +2301,8 @@ export function createAgentsService(deps: {
           spec.grantedConnectionIds = first.grantedConnectionIds;
         if (first && first.derivedCredentials.length > 0)
           spec.derivedCredentials = first.derivedCredentials;
+        if (first?.heldThroughParent)
+          spec.heldThroughParent = first.heldThroughParent;
       }
       const releaseIssued = async () => {
         if (grantedFirst)

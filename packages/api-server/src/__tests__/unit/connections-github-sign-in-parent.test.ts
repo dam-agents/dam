@@ -287,6 +287,7 @@ function makeRepo(
             derivedKey: rescope.derivedKey,
           });
     },
+    listHeldThrough: async () => [],
     revoke: async (c, a) => {
       grants.delete(`${c}|${a}`);
       own.delete(`${c}|${a}`);

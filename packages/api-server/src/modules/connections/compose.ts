@@ -28,13 +28,13 @@ import {
   type DamKeyLedger,
 } from "./domain/dam-connection.js";
 import type { AgentKeyIssuer } from "../api-keys/index.js";
-import { derivedCredentialsOf } from "./domain/derived-credentials.js";
+import { grantsDefinitionOf } from "./domain/derived-credentials.js";
 import { getLogger } from "../../core/logger.js";
 import {
   createConnectionsRepository,
-  listDerivedKeys,
   listConnectionsByTemplate,
   listOwnersWithChildConnections,
+  type ConnectionsRepository,
 } from "./infrastructure/connections-repository.js";
 import { readConnectionTemplateIds } from "./infrastructure/connection-template-ids.js";
 import { outboundFetch } from "./infrastructure/outbound-fetch.js";
@@ -508,6 +508,24 @@ export function createConnectionNames(db: Db): {
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the one writer of an Agent's grants onto its definition after it is created, which a controller with no database reads. A grant held through the parent is written as that, with no credential: the controller takes the parent's own grant of the Connection from the parent's definition each time it renders the gateway, so nothing written here can keep a sub-agent on a credential its parent no longer uses. */
+export function grantsOnDefinition(deps: {
+  agentsRepo: {
+    patchSpec(id: string, patch: Record<string, unknown>): Promise<void>;
+  };
+  repo: Pick<ConnectionsRepository, "definitionGrants">;
+}): FanOutPort["setConnectionGrants"] {
+  return async (agentId, connectionIds) => {
+    await deps.agentsRepo.patchSpec(
+      agentId,
+      grantsDefinitionOf(
+        connectionIds,
+        await deps.repo.definitionGrants(agentId),
+      ),
+    );
+  };
+}
+
 export function composeConnectionsForOwner(opts: {
   ownerId: string;
   /* UNIT_BOUNDARY_DESCRIPTION: whether the caller is a person signed in. Only they give any Agent a Slack Connection, so no key gives the Slack Account again without the channel limit its owner set. */
@@ -541,20 +559,14 @@ export function composeConnectionsForOwner(opts: {
   grantCheck: GrantCheck;
 }): ConnectionsService & ManagedProviderConnections {
   const repo = createConnectionsRepository(opts.db);
-  const derivedKeys = listDerivedKeys(opts.db);
   const connectionLock = createXactLock(opts.db);
   const editors = createAgentEditorsRepository(opts.db);
 
   const port: FanOutPort = {
-    async setConnectionGrants(agentId, connectionIds): Promise<void> {
-      await opts.agentsRepo.patchSpec(agentId, {
-        grantedConnectionIds: connectionIds,
-        derivedCredentials: derivedCredentialsOf(
-          connectionIds,
-          await derivedKeys(agentId),
-        ),
-      });
-    },
+    setConnectionGrants: grantsOnDefinition({
+      agentsRepo: opts.agentsRepo,
+      repo,
+    }),
     async syncEgressHosts(input): Promise<void> {
       await opts.connectionRulesSync.syncForAgent(input);
     },

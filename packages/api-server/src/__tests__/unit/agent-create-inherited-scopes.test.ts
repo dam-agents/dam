@@ -36,6 +36,7 @@ function launcherHolding(
           connectionId,
           key: keyOf({ connectionId }),
         })),
+      heldThroughParent: null,
     }),
   );
   const stub = stubAgentsService(() => ({}), {

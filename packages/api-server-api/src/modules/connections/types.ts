@@ -599,7 +599,7 @@ export interface ConnectionsService {
       asOwner?: ReadonlySet<string>;
     },
   ): Promise<void>;
-  /** UNIT_BOUNDARY_DESCRIPTION: writes a new Agent's first grants before the Agent is written, with every check a grant set makes and the credential of each scoped or account grant, so the Agent's first record already holds them and its gateway is built once. Only the create calls it, for the id it has just made for this owner, which is why it asks no one who owns that Agent; nothing is projected onto an Agent that does not exist yet, so the create sets the same Connections once the Agent exists, which writes nothing new and projects them. Answers the Connections granted and their derived credentials, in the order asked, for the Agent's first spec. */
+  /** UNIT_BOUNDARY_DESCRIPTION: writes a new Agent's first grants before the Agent is written, with every check a grant set makes and the credential of each scoped or account grant, so the Agent's first record already holds them and its gateway is built once. Only the create calls it, for the id it has just made for this owner, which is why it asks no one who owns that Agent; nothing is projected onto an Agent that does not exist yet, so the create sets the same Connections once the Agent exists, which writes nothing new and projects them. Answers the Connections granted, in the order asked, the derived credential of each grant of its own, and the parent it holds the others through, for the Agent's first spec. */
   grantNewAgent(
     agentId: string,
     connectionIds: string[],
@@ -611,6 +611,7 @@ export interface ConnectionsService {
   ): Promise<{
     grantedConnectionIds: string[];
     derivedCredentials: { connectionId: string; key: string }[];
+    heldThroughParent: { parent: string; connectionIds: string[] } | null;
   }>;
   /** UNIT_BOUNDARY_DESCRIPTION: takes back what `grantNewAgent` wrote, for a create that did not write its Agent: every grant, and each credential no other grant names. */
   ungrantNewAgent(agentId: string): Promise<void>;

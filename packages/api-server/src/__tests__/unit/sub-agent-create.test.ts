@@ -140,6 +140,7 @@ function world(
         derivedCredentials: sel.connectionIds
           .filter((id) => sel.scopes?.has(id))
           .map((connectionId) => ({ connectionId, key: agentId })),
+        heldThroughParent: null,
       }),
       ungrantBeforeCreate: async () => {},
       inherited: async (_parent, ids) =>
