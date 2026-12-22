@@ -1,6 +1,6 @@
 # Sessions
 
-Last verified: 2026-12-21
+Last verified: 2026-12-22
 
 A **Session** is one conversation with an agent's harness, with its own lifecycle and metadata.
 agent-runtime serves every Session inside the agent's machine: it runs the harness processes, decides when each prompt reaches the harness, and keeps the log viewers read.

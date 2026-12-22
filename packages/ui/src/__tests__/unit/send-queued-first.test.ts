@@ -206,4 +206,37 @@ describe("a sent message: queued, then sent", () => {
     } as AcpUpdate);
     expect(next.map((m) => m.id)).toEqual(chat.map((m) => m.id));
   });
+
+  /**
+   * TEST_SCENARIO: A retried message waited in the queue, so the chat holds no
+   * copy of it, and a later message is still undelivered. When the retry
+   * starts, it and its reply enter the conversation above the undelivered one.
+   */
+  test("a waiting message starts above the messages still undelivered", () => {
+    const chat: Message[] = [
+      { id: "a0", role: "assistant", parts: [], streaming: false },
+      {
+        id: "u2",
+        role: "user",
+        parts: [],
+        streaming: false,
+        error: { message: "Not delivered", retryWith: { text: "u2" } },
+      },
+    ];
+    const started = [
+      {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "u1" },
+        messageId: "u1",
+      },
+      { sessionUpdate: "platform_prompt_started", promptId: "u1" },
+    ].reduce((acc, update) => applyUpdate(acc, update as AcpUpdate), chat);
+
+    expect(started.map((m) => m.promptId ?? m.id)).toEqual([
+      "a0",
+      "u1",
+      "u1",
+      "u2",
+    ]);
+  });
 });

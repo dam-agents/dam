@@ -439,8 +439,7 @@ function withReplyPlaceholder(
   promptId: string,
 ): Message[] {
   if (messages.some((m) => m.promptId === promptId)) return messages;
-  return [
-    ...messages,
+  return insertAboveWaiting(messages, [
     {
       id: crypto.randomUUID(),
       role: "assistant",
@@ -448,7 +447,7 @@ function withReplyPlaceholder(
       streaming: true,
       promptId,
     },
-  ];
+  ]);
 }
 
 function appendNotice(messages: Message[], text: string): Message[] {
@@ -959,13 +958,26 @@ export function withSentPrompt(
   const original = messages.findIndex((m) => m.id === retryOf);
   if (original === -1) return [...messages, ...sent];
   const others = messages.filter((m) => m.id !== retryOf);
-  let at = others.length;
+  return insertAboveWaiting(others, sent, original);
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: Puts messages in the chat above the undelivered
+ * and queued ones at its end, which stay at the bottom, and never above the
+ * given index.
+ */
+function insertAboveWaiting(
+  messages: Message[],
+  added: Message[],
+  from = 0,
+): Message[] {
+  let at = messages.length;
   while (
-    at > original &&
-    (isUndelivered(others[at - 1]) || isQueuedSend(others[at - 1]!))
+    at > from &&
+    (isUndelivered(messages[at - 1]) || isQueuedSend(messages[at - 1]!))
   )
     at -= 1;
-  return [...others.slice(0, at), ...sent, ...others.slice(at)];
+  return [...messages.slice(0, at), ...added, ...messages.slice(at)];
 }
 
 function pendingTailStart(messages: Message[]): number {
@@ -1301,7 +1313,7 @@ function appendOrExtendUser(
     ...(at !== undefined && { at }),
     ...(steered && { steered: true }),
   };
-  return [...messages, newMsg];
+  return insertAboveWaiting(messages, [newMsg]);
 }
 
 function appendQueuedUser(
