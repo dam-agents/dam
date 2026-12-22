@@ -86,6 +86,10 @@ maven = "latest"
 # README.
 "mr-boxington" = "latest"
 nodejs = "26"
+# Compiles the api-server's tool-access policy to WebAssembly
+# (`//packages/api-server:build:policy`) and tests it
+# (`//packages/api-server:check:policy`).
+opa = "1.20.2"
 pinact = "latest"
 # Runs the hooks of .pre-commit-config.yaml on a developer's machine, after
 # `pre-commit install`.

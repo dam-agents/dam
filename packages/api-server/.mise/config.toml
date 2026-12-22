@@ -14,6 +14,15 @@ extends = "ts:test"
 run = "pnpm exec vitest run --config vitest.unit.config.ts"
 sources = ["src/**", "{{env.PLATFORM_REPO_ROOT}}/skills/**", "vitest*.config.ts", "tsconfig.json", "{{env.PLATFORM_REPO_ROOT}}/pnpm-lock.yaml", "{{env.PLATFORM_REPO_ROOT}}/packages/vm-runner/contract/vocabulary.json", "{{env.PLATFORM_REPO_ROOT}}/packages/controller/contract/*.json", "{{env.PLATFORM_REPO_ROOT}}/helm/values.yaml", "{{env.PLATFORM_REPO_ROOT}}/helm/starter-kits/**", "{{env.PLATFORM_REPO_ROOT}}/packages/db/drizzle/*.sql"]
 
+[tasks."check:policy"]
+description = "The tool-access policy is formatted, compiles strictly, and passes its tests"
+run = "opa fmt --list --fail policy && opa check --strict policy && opa test policy"
+sources = ["policy/*.rego"]
+outputs = []
+cache.enabled = true
+deny_net = true
+deny_write = true
+
 [tasks."test:db"]
 description = "Run the suites against a real PostgreSQL"
 run = '''
