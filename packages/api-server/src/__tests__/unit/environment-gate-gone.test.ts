@@ -105,9 +105,8 @@ describe("gone App addresses", () => {
         const body = await response.text();
         expect(body).toContain("This App is gone");
         expect(body).toContain("Ask the person who sent you the link");
-        expect(body).not.toMatch(
-          /private-owner|private-name|1970|Try again|<script>/,
-        );
+        expect(body).not.toMatch(/private-owner|private-name|1970|Try again/);
+        expect(body.toLowerCase()).not.toContain("<script");
       }
       const status = await w.request(
         `app-${HOST}`,
