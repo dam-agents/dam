@@ -999,4 +999,21 @@ describe("the vendored price table", () => {
       });
     }
   });
+
+  /** TEST_SCENARIO: A provider lists Claude Opus 5.6 and Claude Sonnet 5.6 by
+   * their plain ids or under a deployment prefix; the table describes both as
+   * reasoning models with a 1,000,000-token window, so a model menu shows
+   * their window and a harness is told it. */
+  it("describes the Claude 5.6 models as reasoning with a 1 M window", () => {
+    for (const id of [
+      "claude-opus-5-6",
+      "aws/claude-opus-5-6",
+      "claude-sonnet-5-6",
+    ]) {
+      expect(lookupPrice(VENDORED_PRICE_TABLE, id)).toMatchObject({
+        supports_reasoning: true,
+        max_input_tokens: 1_000_000,
+      });
+    }
+  });
 });
