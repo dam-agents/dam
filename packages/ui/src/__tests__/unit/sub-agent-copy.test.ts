@@ -121,13 +121,13 @@ describe("the sub-agents and the parent of an Agent", () => {
 });
 
 describe("the notice", () => {
-  // TEST_SCENARIO: on builder's network page the notice names its three sub-agents, says only the web search control was copied and that a change here does not reach them; on tester's network page it names builder; an Agent with neither shows nothing.
+  // TEST_SCENARIO: on builder's network page the notice names its three sub-agents, says they reach only what the rules here allow too, and that the web search control was copied and a change to it here does not reach them; on tester's network page it names builder; an Agent with neither shows nothing.
   it("says what was copied of the network page, on the parent and on the sub-agent", () => {
     expect(notice("builder", "network")).toBe(
-      "Its sub-agents tester, checker and viewer each got a copy of this agent's web search control when they were made. A change here does not reach them. No network rule was copied.",
+      "Its sub-agents tester, checker and viewer each have network rules of their own, and reach only what the rules here allow too. They got a copy of this agent's web search control when they were made, and a change to that here does not reach them.",
     );
     expect(notice("tester", "network")).toBe(
-      "This agent is a sub-agent of builder. It got a copy of its parent's web search control when it was made, and a change to its parent does not reach it. No network rule was copied.",
+      "This agent is a sub-agent of builder. Its network rules are its own, and it reaches only what its parent's rules allow too: allow a host on its parent first. It got a copy of its parent's web search control when it was made, and a change to that on its parent does not reach it.",
     );
     expect(notice("scratch", "providers")).toBe("");
   });

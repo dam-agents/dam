@@ -3,8 +3,8 @@
 Last verified: 2026-12-22
 
 An Agent **grants** its own [sub-agents](sub-agents.md) Connections it holds, copies of its network rules and a spend limit, and revokes them, with the `dam` CLI and its own key.
-A grant never gives more than what the Agent holds at that moment.
-Only the owner, signed in, grants a sub-agent more network rules.
+A grant never gives more than the Agent holds at that moment.
+A network rule on a sub-agent opens nothing its parent's rules hold back ([egress gate](security-and-credentials.md#the-egress-gate)).
 
 ## How it works
 
@@ -123,7 +123,7 @@ A name is then read among the Connections the parent holds when granting, and am
 - A sub-agent never acts as its owner on the platform.
 - A grant never writes a rule for a host the boundary Agent does not fully reach.
 - A refused set writes no grant and makes no credential.
-- A copy of network rules never lets a sub-agent through to a request its parent's rules hold back, and never lifts a deny the sub-agent holds.
+- No network rule or approval lets a sub-agent through to a request its parent's rules hold back, and a copy never lifts a deny the sub-agent holds.
 - An Agent never writes, changes or removes a network rule of its own, and never removes a deny from its sub-agent.
 - A sub-agent never spends past a spend limit of its parent, whatever limit anyone sets on it.
 - An Agent never changes a spend limit that counts its own calls, never continues one, and never changes one on a sub-agent that holds a model provider it lacks.

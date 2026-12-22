@@ -49,6 +49,7 @@ export type ExtAuthzDecision =
         | "spend"
         | "rule"
         | "outside"
+        | "parent"
         | "web-search"
         | "restricted-model"
         | "restricted-platform"

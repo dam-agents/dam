@@ -22,9 +22,9 @@ So what it reaches is decided by its allowlist and the runner's policy, never by
 Each hop has its own gate:
 
 - **Machine to gateway** is the machine's only hop.
-  Its egress allowlist names its gateway's address and nothing else, and the gateway's resolver answers every name with that address.
+  Its egress allowlist names only its gateway's address, and the gateway's resolver answers every name with it.
 - **Runner to gateway**: the [runner](vm-runner.md)'s NetworkPolicy reaches only its owner's gateways, and the gateway's NetworkPolicy admits only that runner.
-  The runner runs as a ServiceAccount with no API roles, no token and no mesh identity.
+  The runner's ServiceAccount has no API roles, no token and no mesh identity.
 - **api-server and controller to machine** pass the runner's ingress policy, which admits nobody else.
   agent-runtime asks for no token on that hop, so the policy is the whole gate.
 - **People to machine** go only through the api-server; no SSH reaches a machine from outside its runner ([link ticket](sub-agents.md#entering-a-sub-agents-machine)).
@@ -94,11 +94,11 @@ The runner hands them to the node [image cache](vm-image-cache.md) for one fetch
 ## The egress gate
 
 Every request the gateway forwards for an agent passes an egress check at the api-server.
-The gateway calls a Service of that Agent's own, which tells the api-server which Agent asks.
+The gateway calls that Agent's own Service, which tells the api-server which Agent asks.
 The api-server finds the matching egress rule and allows the request, denies it, or holds it while the owner decides on Home.
 Platform-internal hops pass without a person: the harness, and the artifact store, whose links the api-server signs per object.
 
-An Agent can also propose a rule before it needs one, with `dam network propose`; only the owner's verdict writes it.
+An Agent proposes a rule ahead with `dam network propose`; only the owner's verdict writes it.
 
 The rules work like this:
 
@@ -107,17 +107,19 @@ The rules work like this:
 - A path with `.` or `..` segments is denied before any rule, because an upstream may resolve them past an allowed prefix.
 - A rule without a port speaks only for the default port, so a host-wide allow never opens the host's other services.
 - A request no rule decides is held.
-  It is refused at once only in the cases [slack-owner-requests](slack-owner-requests.md#the-shared-decision) lists, such as a scheduled web search.
+  It is refused at once only in the cases [slack-owner-requests](slack-owner-requests.md#the-shared-decision) lists.
 
 The same check passes a granted model provider's own hosts, enforces [spend limits](spend-limits.md) and [web search control](web-search-control.md), and holds MCP tool calls set to ask.
 
-The check decides on the name, and Envoy then dials whatever the name resolves to.
-So the gateway's egress rules admit only public addresses, the DNS pods and the platform pods the gateway needs.
+The check decides on the name, and Envoy dials what it resolves to.
+So the gateway's egress rules admit only public addresses, the DNS pods and the platform pods it needs.
 An install can open more with `controller.gatewayEgress`, but never a metadata endpoint.
 For NAT64, the policy closes private IPv4 and metadata addresses only under the well-known prefix `64:ff9b::/96`.
-An install using a network-specific NAT64 prefix must enforce those exclusions at its translator.
+An install with another NAT64 prefix enforces those exclusions at its translator.
 
-A [sub-agent](sub-agents.md), an [App](apps.md#network-access) included, is judged under its own rules alone, like any Agent.
+A [sub-agent](sub-agents.md), an [App](apps.md#network-access) included, is judged under its own rules and, at each request, its parent's too.
+No rule or approval on it opens what its parent's rules hold back.
+A request the gateway did not open passes only where the parent allows the whole host.
 
 ## Channel turns
 
@@ -127,8 +129,8 @@ Every turn runs under the Agent's credentials and the owner's egress rules, whoe
 ## Owner gateway identity
 
 With owner gateways on, an owner's agents share one gateway pod and its mesh identity ([credential-gateway](credential-gateway.md#owner-gateway)).
-Each agent keeps its own Service and listener, which stamps the agent's name for the harness policy.
-The boundary between one owner's agents then rests on the gateway's configuration.
+Each keeps its own Service and listener, which stamps its name for the harness policy.
+The boundary between them then rests on the gateway's configuration.
 
 ## Guarantees
 

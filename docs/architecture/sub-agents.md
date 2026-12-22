@@ -37,7 +37,6 @@ A list across Agents reaches, for an Agent, itself and its own sub-agents.
 
 Everything inside a sub-agent is decided on the sub-agent, through `parentAgent`: its sessions, files and machine, starting, stopping and restarting it, and its schedules.
 A sub-agent holds nothing its parent does not, so none of this reaches more than the parent holds.
-What the owner grants a sub-agent beyond that, its parent reaches too, and so does whoever steers the parent.
 What binds a parent there is what the platform enforces outside the machine: network rules and their approvals, Connections, spend and every platform call.
 A prompt a parent sends names the parent as its Sender, by its name ([agent editors](agent-editors.md#who-did-what)).
 No Agent prompts itself or enters its own machine, since the `agent` role includes neither `sessions:manage` nor `terminal:manage`.
@@ -125,6 +124,7 @@ The orphan sweep ([persistence](persistence.md#lifetime)) forgets the records of
 - A sub-agent has one parent, in its own account, which never changes.
 - Sub-agents are one level deep, whichever code writes the record.
 - A new sub-agent holds no Connection its parent does not hold.
+- No request of a sub-agent goes out unless its parent's network rules let it through at that moment.
 - No Agent disables or enables an Agent.
 - An Agent never renames or deletes itself, its parent or a sibling.
 - Deleting an Agent through the platform deletes its sub-agents.

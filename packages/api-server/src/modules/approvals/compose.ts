@@ -42,6 +42,7 @@ import {
   type AgentIdentityResolver,
   type PlatformItself,
 } from "./services/ext-authz-gate.js";
+import { createWithinParentGate } from "./services/within-parent-gate.js";
 import {
   createToolAccessGate,
   type ToolAccessConnections,
@@ -156,6 +157,8 @@ interface ComposeApprovalsSystemDeps {
   /* UNIT_BOUNDARY_DESCRIPTION: whether an owner's approve once outlives the client that asked, for a hold window after the answer: so for an owner with owner requests in Slack on; false keeps the rule from before that feature. */
   allowOnceOutlivesClient: (ownerSub: string) => Promise<boolean>;
   platformAllowedAuthorities: readonly string[];
+  /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, an App included, whose network rules bound every request of the sub-agent; null for every other Agent. */
+  parentOf: (agentId: string) => Promise<string | null>;
   platformItself?: PlatformItself;
   promotionRulesOf: (
     agentId: string,
@@ -212,32 +215,39 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
     ...(deps.isRestricted ? { isRestricted: deps.isRestricted } : {}),
   };
-  const gate = createExtAuthzGate({
-    repo,
-    bus: deps.bus,
-    identityResolver: deps.identityResolver,
+  const gate = createWithinParentGate({
+    parentOf: deps.parentOf,
     ruleMatcher: deps.ruleMatcher,
     providerScopes: deps.providerScopes,
-    attendance: deps.attendance,
-    cardReach: deps.cardReach,
-    waiters,
-    releases,
-    spend: deps.spend,
-    questions: createSpendLimitQuestions({ repo }),
-    webSearch: createWebSearchGate({
-      ...webSearchHold,
-      control: deps.webSearch.control,
-      platformSearch: deps.webSearch.platformSearch,
-    }),
-    restrictedModels: createRestrictedModelGate(deps.restrictedModels),
-    toolAccess: createToolAccessGate({
-      connections: deps.toolAccessConnections,
-    }),
-    toolCallLabels: deps.toolCallLabels,
-    holdSeconds: deps.holdSeconds,
-    allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
+    rulesOf: deps.promotionRulesOf,
     platformAllowedAuthorities: deps.platformAllowedAuthorities,
-    ...(deps.platformItself ? { platformItself: deps.platformItself } : {}),
+    gate: createExtAuthzGate({
+      repo,
+      bus: deps.bus,
+      identityResolver: deps.identityResolver,
+      ruleMatcher: deps.ruleMatcher,
+      providerScopes: deps.providerScopes,
+      attendance: deps.attendance,
+      cardReach: deps.cardReach,
+      waiters,
+      releases,
+      spend: deps.spend,
+      questions: createSpendLimitQuestions({ repo }),
+      webSearch: createWebSearchGate({
+        ...webSearchHold,
+        control: deps.webSearch.control,
+        platformSearch: deps.webSearch.platformSearch,
+      }),
+      restrictedModels: createRestrictedModelGate(deps.restrictedModels),
+      toolAccess: createToolAccessGate({
+        connections: deps.toolAccessConnections,
+      }),
+      toolCallLabels: deps.toolCallLabels,
+      holdSeconds: deps.holdSeconds,
+      allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
+      platformAllowedAuthorities: deps.platformAllowedAuthorities,
+      ...(deps.platformItself ? { platformItself: deps.platformItself } : {}),
+    }),
   });
   const sweeper = createDeliverySweeper({
     repo,

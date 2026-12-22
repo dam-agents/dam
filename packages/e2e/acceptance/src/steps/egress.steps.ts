@@ -382,3 +382,20 @@ Then(
     );
   },
 );
+
+Then(
+  "{word} sees that {string} was refused, because the network rules of its parent do not allow {string}",
+  async ({ driver, person }, persona: Persona, agent: string, host: string) => {
+    const owner = await person(persona);
+    await driver.chat.expectAnswer(
+      owner,
+      agent,
+      "reaches only what its parent's network rules allow",
+    );
+    await driver.chat.expectAnswer(
+      owner,
+      agent,
+      `the owner allows ${host} for the parent first`,
+    );
+  },
+);

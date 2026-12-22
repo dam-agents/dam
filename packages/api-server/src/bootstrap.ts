@@ -2672,6 +2672,7 @@ export async function bootstrap() {
       environmentName: environmentNameLookup(db),
     })),
     ruleMatcher: createEgressRuleMatchAdapter(db, restrictedEgress),
+    parentOf: storedParentOf(db),
     promotionRulesOf: createPromotionRulesReader(db),
     opensNetwork,
     isRestricted: restrictedEgress.isRestricted,
