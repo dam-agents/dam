@@ -32,13 +32,13 @@ A session's subagent model (`subagentModel`) is the router's: Codex's subagent t
 The subagent effort (`subagentEffort`) replaces the `reasoning.effort` those calls carry.
 Neither reaches a sub-agent, an agent of its own whose sessions pick their own.
 
-Codex fetches `model_catalog_url` only with `[features] api_key_model_discovery = true`, an under-development flag that is off by default; a pin bump must re-check it in `codex-rs/core/src/features.rs`.
+Codex fetches `model_catalog_url` only with `[features] api_key_model_discovery = true`, a flag that is stable and on by default since Codex 0.161.0; `config.toml` still sets it, and a pin bump must re-check it in `codex-rs/features/src/lib.rs`.
 With it, Codex's `/model` picker and codex-acp's `model/list` hold exactly the served catalog: the models of every granted provider the agent can reach, never the built-in OpenAI slugs.
-Codex's deserializer drops a catalog whose entries carry no `model_messages.instructions_template`, and it refuses a catalog response over its body limit, which the full instructions on every model exceed once an agent holds an OpenAI key (over seventy models).
-So each entry carries a one-line template, and [`config.toml`](rootfs/etc/codex/config.toml) sets `model_instructions_file` to [`model-instructions.md`](rootfs/etc/codex/model-instructions.md), which wins over any entry's template: Codex's own instructions, copied from the pinned release's bundled `gpt-5.5` entry (`codex-rs/core/models.json`), which a pin bump re-copies.
+Codex's deserializer drops a catalog whose entries carry no `model_messages.instructions_template`, and the Codex the image first pinned refused a catalog response over its body limit, which the full instructions on every model exceed once an agent holds an OpenAI key (over seventy models).
+So each entry carries a one-line template, and [`config.toml`](rootfs/etc/codex/config.toml) sets `model_instructions_file` to [`model-instructions.md`](rootfs/etc/codex/model-instructions.md), which wins over any entry's template: Codex's own instructions, copied from the pinned release's bundled `gpt-5.5` entry (`codex-rs/models-manager/models.json`), which a pin bump re-copies.
 That entry opens by telling the model it is "a coding agent based on GPT-5", a claim the router serves to every model, only some of which are OpenAI's: QA saw 3 of 3 DeepSeek sessions on dam-dev answer that they were GPT-5 trained by OpenAI while the chip and Usage said DeepSeek.
 So the file's opening lines are the platform's own, and `check:codex-model-identity` fails if a re-copy brings the GPT-5 claim back.
-[`image.toml`](image.toml) pins codex-acp 2.1.1 and the Codex it bundles.
+[`image.toml`](image.toml) pins codex-acp 2.15.0 and the Codex it bundles.
 
 ### Model selection
 
@@ -146,43 +146,37 @@ The runtime manifest names the same directory as `terminalSessionPins`: the runt
 
 ## codex-acp patch
 
-codex-acp 2.1.1 names a new chat session after its first turn: it starts an ephemeral Codex thread and runs one turn on a model it hard-codes, `gpt-5.6-luna`, with a short prompt and the user's first message.
-That turn carries Codex's whole base prompt and tool schemas, about as many input tokens as the session's own first call, and the thread names no parent and no platform session, so the [Model Router](../../../docs/architecture/harness-config.md#the-model-router) cannot send it to the session's provider or book it to the session: the bare model name lands on whichever granted provider lists it, the agent's default one first.
-Nothing in codex-acp 2.1.1 turns the generator off or names another model; [agentclientprotocol/codex-acp#663](https://github.com/agentclientprotocol/codex-acp/issues/663) asks for that upstream, where [#595](https://github.com/agentclientprotocol/codex-acp/pull/595) skips it on a provider other than OpenAI's own, which the platform's `openai-platform` provider is, and [#338](https://github.com/agentclientprotocol/codex-acp/pull/338) lets the client name the session at creation.
+codex-acp 2.15.0 names a new chat session from its first prompt: it starts an ephemeral Codex thread and runs one turn on a model it hard-codes, `gpt-5.6-luna`, with a short prompt and the user's first message.
+That turn carries Codex's whole base prompt, and the thread names no parent and no platform session, so the [Model Router](../../../docs/architecture/harness-config.md#the-model-router) cannot send it to the session's provider or book it to the session: the bare model name lands on whichever granted provider lists it, the agent's default one first.
+Nothing in codex-acp 2.15.0 turns the generator off or names another model; [agentclientprotocol/codex-acp#663](https://github.com/agentclientprotocol/codex-acp/issues/663) asks for that upstream, and [#338](https://github.com/agentclientprotocol/codex-acp/pull/338) lets the client name the session at creation.
 
-codex-acp 2.1.1 also ends a failed turn like a normal one (upstream [agentclientprotocol/codex-acp#647](https://github.com/agentclientprotocol/codex-acp/issues/647)).
-When a model request still fails after Codex's retry, codex-acp writes the error into the reply as text and answers `session/prompt` with `end_turn`; only a `usageLimitExceeded` error fails the turn.
+codex-acp 2.15.0 also ends a failed turn like a normal one (upstream [agentclientprotocol/codex-acp#647](https://github.com/agentclientprotocol/codex-acp/issues/647)).
+When a model request still fails after Codex's retry, codex-acp writes the error into the reply as text and answers `session/prompt` with `end_turn`; only a spent quota fails the turn.
 A client that speaks JetBrains' AIR extension gets the failure in `_meta`, but AIR also changes how codex-acp renders tool calls, permissions, modes and plans, so the platform does not speak it.
 So the chat showed the error as a reply, with no failed-message card and no Retry, and a Slack or Telegram turn got no reply.
 
-codex-acp 2.1.1 takes a `_session/steering` request into the running turn, but when no turn runs it starts a hidden turn from the steer, and ignores `idleBehavior: "promptRequired"`.
-The agent-runtime then queues the same message again, so the agent read it two times, and a Slack thread could get two replies.
-
-codex-acp 2.1.1 runs one `codex` process for all the chat sessions of its harness, and starts a new one only for a provider change, which the platform never sends.
-When that process exits, codex-acp stays alive and fails every request of every Codex chat with `Codex process has exited with code N`, until the agent restarts.
-codex-acp 2.2.0 and later start a new `codex` process on their own (`app-server-recovery`).
-
 Until upstream fixes these, [`codex-acp-patch.mjs`](rootfs/usr/local/share/codex-platform/codex-acp-patch.mjs) edits codex-acp's bundle in memory as it loads.
 `harness-chat` adds it to `NODE_OPTIONS` with `--import`, and the hook removes itself from `NODE_OPTIONS` so Codex and its tools do not inherit it.
-It patches four things:
+It patches two things:
 
-- Every title generator is born with a title already, so no ephemeral thread starts.
+- Every title generator is born with a title already, so no ephemeral thread starts and codex-acp publishes no title of its own.
   The session's title is what it was before the generator would have run: the platform derives one from the first prompt, and Codex's thread preview reaches it through the session listing.
   A terminal is not affected: Codex's own TUI names its thread, on the session's model behind a custom provider, and the terminal's calls carry the platform's session id.
-- A final error of the current turn fails the turn with JSON-RPC `-32603`, whose `data` holds codex-acp's own fields and `details: "Model request failed: <error>"`, and writes no reply text.
+- A final error of the current turn fails the turn with JSON-RPC `-32603`, whose `data` holds the error's own fields and `details: "Model request failed: <error>"`, and writes no reply text.
+  A spent quota fails the same way, in place of codex-acp's own quota error, which carries no `details`.
   The chat reads only `data.details`, and offers Retry only for a reply with no text.
   An error that Codex retries reaches the chat as a `session_info_update`, never as text, so it does not change; the terminal does not go through codex-acp.
-- A steer that finds no running turn answers `{ outcome: "promptRequired", reason: "noRunningTurn" }` and starts no turn.
-  Only the agent-runtime and the api-server send `_session/steering`, and both ask for `promptRequired`, so the edit needs no condition.
-- When the `codex` process exits on its own, codex-acp lets its background tasks finish for at most five seconds, prints `codex-acp-patch: the codex process exited …` to the machine's log, and exits too.
-  The agent-runtime then drops the harness like any harness that crashed, and the next message starts a new one, which loads the chat with its history.
-  A provider change would start a new `codex` process on purpose, so the edit skips it.
 
-The hook patches only codex-acp 2.1.1 and only when every edit matches the bundle exactly.
+Two earlier edits are gone, because codex-acp does both itself now.
+A `_session/steering` request that asks for `promptRequired` and finds no running turn starts no turn; only the agent-runtime and the api-server send that request, and both ask for it.
+When the `codex` process exits on its own, codex-acp stays alive and starts a new one on the next request (`app-server-recovery`), then resumes each thread when it is next used.
+After five such exits in five minutes it stops restarting and fails requests until that time has passed.
+
+The hook patches only codex-acp 2.15.0 and only when every edit matches the bundle exactly.
 Otherwise it loads codex-acp unchanged and prints `codex-acp-patch: not applied …` to the machine's log.
-**To remove it** once a codex-acp release closes #663, by #595, #338 or a switch of its own, fails a turn whose model request failed with the error in `data.details` and no reply text, starts no turn from a steer that asks for `promptRequired`, and starts a new `codex` process when its own exits: bump `npm:@agentclientprotocol/codex-acp` in [`image.toml`](image.toml), delete `codex-acp-patch.mjs` and its entry in [`check/harness-patch-pins`](../.mise/tasks/check/harness-patch-pins), drop the `NODE_OPTIONS` line from `harness-chat`, and with #338 send the session's title on `session/new`.
-A release that fixes only some of the four lets you drop just their edits.
-#647 as proposed keeps the error text in the reply and puts the error in `data.message`, so a release with only that fix keeps the second edit.
+**To remove it** once a codex-acp release closes #663, by #338 or a switch of its own, and fails a turn whose model request failed with the error in `data.details` and no reply text: bump `npm:@agentclientprotocol/codex-acp` in [`image.toml`](image.toml), delete `codex-acp-patch.mjs` and its entry in [`check/harness-patch-pins`](../.mise/tasks/check/harness-patch-pins), drop the `NODE_OPTIONS` line from `harness-chat`, and with #338 send the session's title on `session/new`.
+A release that fixes only one of the two lets you drop just its edit.
+codex-acp 2.16.0 closes #647, but it keeps the error text in the reply and puts no `details` in `data`, so that release keeps the second edit.
 
 ## Usage
 

@@ -192,10 +192,10 @@ backend = "npm:@agentclientprotocol/claude-agent-acp"
 specifiers = ["0.119.1"]
 
 [[tools."npm:@agentclientprotocol/codex-acp"]]
-version = "2.1.1"
-aube = { path = ".mise/locks/npm-agentclientprotocol-codex-acp/2.1.1", digest = "sha256:798dc64b37ae1e656c4a236992aecdda9ebf393ce49daaa695db5f1b3f1ff400" }
+version = "2.15.0"
+aube = { path = ".mise/locks/npm-agentclientprotocol-codex-acp/2.15.0", digest = "sha256:d1f424a41ecdf9fe2590f036b48665ecf369375103087372eafe70d11986e5d3" }
 backend = "npm:@agentclientprotocol/codex-acp"
-specifiers = ["2.1.1"]
+specifiers = ["2.15.0"]
 
 [[tools."npm:@earendil-works/pi-coding-agent"]]
 version = "1.8.0"

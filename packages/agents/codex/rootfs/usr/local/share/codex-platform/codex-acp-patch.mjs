@@ -1,14 +1,12 @@
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 
-const PATCHED_VERSION = "2.1.1";
+const PATCHED_VERSION = "2.15.0";
 const UPSTREAM_GAPS =
-  "agentclientprotocol/codex-acp#663 is closed: codex-acp skips title generation on a provider " +
-  "other than OpenAI's own (#595), names the session from session/new (#338) or carries a switch; " +
+  "agentclientprotocol/codex-acp#663 is closed: codex-acp names the session from session/new " +
+  "(#338) or carries a switch for its title generator; " +
   "and codex-acp fails a turn whose model request failed, with the error in data.details " +
-  "and no error text in the reply (https://github.com/agentclientprotocol/codex-acp/issues/647); " +
-  "and a _session/steering request that asks for promptRequired starts no turn when none runs; " +
-  "and codex-acp starts a new codex process when its codex process exits, as 2.2.0 and later do";
+  "and no error text in the reply (https://github.com/agentclientprotocol/codex-acp/issues/647)";
 
 function dropOwnImport() {
   const rest = (process.env.NODE_OPTIONS ?? "")
@@ -19,68 +17,49 @@ function dropOwnImport() {
 }
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: codex-acp names a new chat session after its
- * first turn by starting an ephemeral Codex thread and running one turn on a
- * model it hard-codes (gpt-5.6-luna), with Codex's whole base prompt and
- * tool schemas behind it. That thread names no parent and no platform
- * session, so the Model Router cannot send it to the session's provider or
- * book it to the session. The first edit makes every title generator born
- * with a title already, so no such thread starts; codex-acp still publishes
- * the first prompt as the session's title. codex-acp also writes the final
- * error of a failed turn into the reply and ends the turn as a normal one,
- * unless the client speaks JetBrains' AIR extension, which the platform does
- * not. The second edit fails such a turn instead, with the error in
- * data.details, the only field the chat reads, and no reply text, so the
- * chat shows its failed-message card with Retry and a channel turn posts its
- * failure reply. A steer that finds no running turn starts a hidden turn of
- * its own, although the runtime asks for promptRequired and then queues the
- * same message again, so the agent would read it two times. The third edit
- * answers promptRequired instead. codex-acp runs one codex process for all
- * its sessions and starts a new one only for a provider change, which the
- * platform never sends. When that process exits on its own, codex-acp stays
- * alive and fails every later request, and the runtime replaces a harness
- * only when the adapter process exits. The fourth edit lets the background
- * tasks finish, for at most five seconds, and then exits codex-acp, so the
- * next frame starts a new harness.
+ * UNIT_BOUNDARY_DESCRIPTION: codex-acp names a new chat session from its
+ * first prompt by starting an ephemeral Codex thread and running one turn on
+ * a model it hard-codes (gpt-5.6-luna), with Codex's whole base prompt
+ * behind it. That thread names no parent and no platform session, so the
+ * Model Router cannot send it to the session's provider or book it to the
+ * session. The first edit makes every title generator born with a title
+ * already, so no such thread starts and codex-acp publishes no title of its
+ * own; the platform derives the session's title from the first prompt.
+ * codex-acp also writes the final error of a failed turn into the reply and
+ * ends the turn as a normal one, unless the error is a spent quota or the
+ * client speaks JetBrains' AIR extension, which the platform does not. The
+ * second edit fails every such turn instead, a spent quota included, with
+ * the error in data.details, the only field the chat reads, and no reply
+ * text, so the chat shows its failed-message card with Retry and a channel
+ * turn posts its failure reply.
  */
 const edits = [
   {
-    find: "  generated = false;\n  inFlight = null;\n  renameEchoResolve = null;\n",
-    replace: "  generated = true;\n  inFlight = null;\n  renameEchoResolve = null;\n",
+    find:
+      "  generated = false;\n" +
+      "  /** The generated title was dropped for an explicit title, see {@link retryAfterFailedRename}. */\n",
+    replace:
+      "  generated = true;\n" +
+      "  /** The generated title was dropped for an explicit title, see {@link retryAfterFailedRename}. */\n",
     count: 1,
   },
   {
     find:
-      '    if (error62 === "usageLimitExceeded") {\n' +
-      "      this.failure = RequestError.internalError(\n" +
-      "        this.createTurnErrorData(params.error)\n" +
-      "      );\n" +
+      "    if (isQuotaExceeded(error62)) this.failure = this.quotaError(params.error);\n" +
+      "    if (this.failure !== null) {\n" +
+      "      failuresShownAsMessages.add(this.failure);\n" +
       "    }\n" +
       "    return createAgentTextMessageChunk(`${readableServiceErrorMessage(params.error.message)}\n" +
       "\n" +
       "`);\n",
     replace:
       "    this.failure = RequestError.internalError({\n" +
-      "      ...this.createTurnErrorData(params.error),\n" +
+      "      message: params.error.additionalDetails ?? params.error.message,\n" +
+      "      ...(params.error.codexErrorInfo !== null && { codexErrorInfo: params.error.codexErrorInfo }),\n" +
+      "      ...(params.error.additionalDetails !== null && { additionalDetails: params.error.additionalDetails }),\n" +
       "      details: `Model request failed: ${readableServiceErrorMessage(params.error.message)}`\n" +
       "    });\n" +
       "    return null;\n",
-    count: 1,
-  },
-  {
-    find: "    return await this.startNewTurnFromSteering(params);\n",
-    replace: '    return { outcome: "promptRequired", reason: "noRunningTurn" };\n',
-    count: 1,
-  },
-  {
-    find: '      void this.finishAllAsyncTasks("failed", "after the Codex process exited");\n',
-    replace:
-      '      const finished = this.finishAllAsyncTasks("failed", "after the Codex process exited");\n' +
-      "      const bounded = new Promise((resolve) => setTimeout(resolve, 5e3));\n" +
-      "      void Promise.race([finished, bounded]).finally(() => {\n" +
-      "        process.stderr.write(`codex-acp-patch: the codex process exited (${process11.signalCode ?? `code ${process11.exitCode}`}); codex-acp exits too, so the next request starts a new harness\\n`);\n" +
-      "        process.exit(1);\n" +
-      "      });\n",
     count: 1,
   },
 ];

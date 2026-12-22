@@ -13,9 +13,10 @@ import type { RouterExtension } from "./model-router.js";
 export const CODEX_CATALOG_PATH = "/codex/models";
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: Codex refuses a catalog response over its body
- * limit, which the full instructions on every model exceed, so each entry
- * carries this one line and the Codex image sets the real instructions with
+ * UNIT_BOUNDARY_DESCRIPTION: Codex drops a catalog whose entries carry no
+ * template, and once refused a catalog response over its body limit, which
+ * the full instructions on every model exceed, so each entry carries this one
+ * line and the Codex image sets the real instructions with
  * `model_instructions_file`.
  */
 const CODEX_INSTRUCTIONS_STUB = "You are Codex, a coding agent.";
