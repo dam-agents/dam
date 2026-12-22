@@ -1,7 +1,6 @@
 import {
   Download,
   Edit,
-  Pen,
   Pin,
   PinFilled,
   Terminal,
@@ -71,7 +70,6 @@ interface Props {
   working: boolean;
   needsApproval: boolean;
   unread?: boolean;
-  draft?: boolean;
   backgroundWork?: readonly BackgroundWorkItemView[];
   cost?: SpendSessionRow;
   conversation?: ReactNode;
@@ -93,7 +91,6 @@ export function SessionRow({
   working,
   needsApproval,
   unread = false,
-  draft = false,
   backgroundWork = NO_WORK,
   cost,
   conversation,
@@ -225,7 +222,6 @@ export function SessionRow({
                   messenger={messenger}
                   needsApproval={needsApproval}
                   working={working}
-                  draft={draft}
                   backgroundWork={backgroundWork}
                   unread={unread}
                 />
@@ -381,7 +377,6 @@ function SessionIndicators({
   messenger,
   needsApproval = false,
   working = false,
-  draft = false,
   backgroundWork = NO_WORK,
   unread = false,
 }: {
@@ -390,7 +385,6 @@ function SessionIndicators({
   messenger: ChannelType | null;
   needsApproval?: boolean;
   working?: boolean;
-  draft?: boolean;
   backgroundWork?: readonly BackgroundWorkItemView[];
   unread?: boolean;
 }) {
@@ -402,7 +396,6 @@ function SessionIndicators({
     !needsApproval &&
     !working &&
     !hasBackgroundWork &&
-    !draft &&
     !unread
   )
     return null;
@@ -436,16 +429,6 @@ function SessionIndicators({
             title={backgroundWorkLabel(backgroundWork)}
           />
         </IndicatorBox>
-      ) : draft ? (
-        <span
-          data-testid="session-draft-marker"
-          role="img"
-          aria-label="Has a draft"
-          title="Has a draft"
-          className="inline-flex text-muted-foreground shrink-0"
-        >
-          <Pen size={16} />
-        </span>
       ) : unread ? (
         <span className="sr-only">(unread)</span>
       ) : null}
