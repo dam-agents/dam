@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { createWorld, frames, promptTextsOf } from "./acp-world.js";
+import {
+  createInMemoryUndeliveredStore,
+  createWorld,
+  frames,
+  promptTextsOf,
+} from "./acp-world.js";
 
 /**
  * TEST_OVERVIEW: prompt delivery feedback.
@@ -32,6 +37,7 @@ function promptWithId(
   sessionId: string,
   text: string,
   promptId: string,
+  retryOf?: string,
 ): object {
   return {
     jsonrpc: "2.0",
@@ -40,7 +46,7 @@ function promptWithId(
     params: {
       sessionId,
       prompt: [{ type: "text", text }],
-      _meta: { platform: { promptId } },
+      _meta: { platform: { promptId, retryOf } },
     },
   };
 }
@@ -238,5 +244,41 @@ describe("acp-runtime: prompt delivery", () => {
 
     expect(promptTextsOf(world.harness())).toEqual(["first task"]);
     expect(world.runtime.status().idle).toBe(true);
+  });
+
+  /**
+   * TEST_SCENARIO: Two prompts were recorded as undelivered. A new turn runs
+   * with another prompt behind it, and the user sends the second undelivered
+   * one again, then the first. Both run ahead of the prompt sent after them,
+   * in the order they were first sent.
+   */
+  it("should run a retried prompt ahead of the prompts sent after it", () => {
+    const undeliveredPrompts = createInMemoryUndeliveredStore();
+    undeliveredPrompts.remember(
+      SESSION,
+      ["first", "second"].map((text, i) => ({
+        id: `lost-${text}`,
+        blocks: [{ type: "text" as const, text }],
+        droppedAttachments: [],
+        recordedAt: `2026-01-01T00:00:0${i}.000Z`,
+      })),
+    );
+    const world = createWorld({ undeliveredPrompts });
+    const alice = world.connect();
+    alice.send(frames.newSession(1));
+    world.harness().replyTo("session/new", { sessionId: SESSION });
+    alice.send(promptWithId(2, SESSION, "long turn", "p-2"));
+    alice.send(promptWithId(3, SESSION, "third", "p-3"));
+    alice.send(promptWithId(4, SESSION, "second", "p-4", "lost-second"));
+    alice.send(promptWithId(5, SESSION, "first", "p-5", "lost-first"));
+    for (let i = 0; i < 4; i++)
+      world.harness().replyTo("session/prompt", { stopReason: "end_turn" });
+
+    expect(promptTextsOf(world.harness())).toEqual([
+      "long turn",
+      "first",
+      "second",
+      "third",
+    ]);
   });
 });

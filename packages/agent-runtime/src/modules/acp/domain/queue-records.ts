@@ -9,6 +9,7 @@ export interface WaitingPrompt {
   unattended: boolean;
   sender?: Sender;
   channelRules?: string;
+  sentAt?: string;
 }
 
 interface QueueRecordParams {
@@ -21,6 +22,7 @@ interface QueueRecordParams {
   unattended?: unknown;
   sender?: unknown;
   channelRules?: unknown;
+  sentAt?: unknown;
 }
 
 function parsed(line: string): {
@@ -43,7 +45,7 @@ function parsed(line: string): {
  * enters the conversation (the turn it started, or the turn it was steered
  * into, writes that message with the prompt's id) or a removed or undelivered
  * record ends the wait; an edited record replaces its text. What is left
- * runs again after a restart, in the order it was queued, and a prompt that
+ * runs again after a restart, in the order it was sent, and a prompt that
  * had started never runs twice.
  */
 export function waitingFromLog(lines: readonly string[]): WaitingPrompt[] {
@@ -87,9 +89,13 @@ export function waitingFromLog(lines: readonly string[]): WaitingPrompt[] {
         params.sender !== null && { sender: params.sender as Sender }),
       ...(typeof params.channelRules === "string" &&
         params.channelRules !== "" && { channelRules: params.channelRules }),
+      ...(typeof params.sentAt === "string" && { sentAt: params.sentAt }),
     });
   }
-  return [...waiting.values()];
+  const sentAt = (prompt: WaitingPrompt) => prompt.sentAt ?? prompt.at;
+  return [...waiting.values()].sort((a, b) =>
+    sentAt(a) < sentAt(b) ? -1 : sentAt(a) > sentAt(b) ? 1 : 0,
+  );
 }
 
 /**

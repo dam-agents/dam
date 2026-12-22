@@ -56,6 +56,7 @@ export interface PromptSubmission {
   steerRefused?: boolean;
   steerNow?: boolean;
   queuedAt?: string;
+  sentAt?: string;
   modeRole?: ModeRole;
   sender?: Sender;
   steerOnly?: SteerOnly;
@@ -240,6 +241,10 @@ export interface PromptSchedulerDeps {
  * writes the prompts down all the same: the session a refused prompt started
  * in is often removed as never stored, and the record is what brings the text
  * back.
+ * The queue runs in the order the prompts were sent. A prompt that was first
+ * sent earlier, a retry of one that never reached the harness or one restored
+ * from the log, carries that time as sentAt and waits ahead of every prompt
+ * sent after it; any other prompt takes the time it is submitted.
  * A setting change for a session (its model or mode) waits in the same place
  * but is not a turn: it applies to the session's next turn, so it waits for
  * the turn in flight to end and for the session to be loaded back into the
@@ -433,9 +438,17 @@ export function createPromptScheduler(
 
   function enqueue(entry: PromptSubmission, atHead: boolean): void {
     const queue = queues.get(entry.sessionId) ?? [];
-    entry.queuedAt = new Date().toISOString();
+    const now = new Date().toISOString();
+    const sentAt = entry.sentAt;
+    const laterSent =
+      sentAt === undefined
+        ? -1
+        : queue.findIndex((waiting) => (waiting.sentAt ?? "") > sentAt);
+    entry.queuedAt = now;
+    entry.sentAt = sentAt ?? now;
     if (atHead) queue.unshift(entry);
-    else queue.push(entry);
+    else if (laterSent === -1) queue.push(entry);
+    else queue.splice(laterSent, 0, entry);
     queues.set(entry.sessionId, queue);
     deps.onQueueChanged?.(entry.sessionId);
   }
@@ -714,6 +727,7 @@ export function createPromptScheduler(
       const sessionId = submission.sessionId;
       if (!queues.get(sessionId)?.length && canSteerNow(submission)) {
         submission.queuedAt = new Date().toISOString();
+        submission.sentAt ??= submission.queuedAt;
         notifyAccepted(submission, true);
         beginSteer([submission]);
         return "steering";
@@ -735,6 +749,7 @@ export function createPromptScheduler(
           steerFromQueue(sessionId);
         return "queued";
       }
+      submission.sentAt ??= new Date().toISOString();
       notifyAccepted(submission, false);
       if (start(submission)) return "started";
       submission.queuedAt = new Date().toISOString();

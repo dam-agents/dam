@@ -18,6 +18,7 @@ import {
   finalizeRunningReply,
   hasAgentContent,
   sendWaits,
+  withSentPrompt,
 } from "../../acp/session-projection.js";
 import { buildPromptBlocks } from "../../acp/utils.js";
 import { untilAgentOperable } from "../../agents/api/queries.js";
@@ -61,6 +62,7 @@ export interface SendPromptOptions {
   hidden?: boolean;
   initiator?: PromptInitiator;
   retryOf?: string;
+  firstSentAt?: string;
   blocks?: PromptBlock[];
   promptId?: string;
 }
@@ -146,12 +148,15 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
       const initiator = sendOpts?.initiator;
       const retryOf = sendOpts?.retryOf;
       const resendBlocks = sendOpts?.blocks;
+      const sentAt = new Date().toISOString();
+      const firstSentAt = sendOpts?.firstSentAt ?? sentAt;
       const retryPayload: RetryPayload = {
         text,
         ...(attachments ? { attachments } : {}),
         ...(resendBlocks && resendBlocks.length > 0
           ? { blocks: resendBlocks }
           : {}),
+        firstSentAt,
       };
 
       const intendedSessionId = useStore.getState().sessionId;
@@ -195,7 +200,7 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
               ? { blocks: resendBlocks }
               : {}),
             reason,
-            recordedAt: new Date().toISOString(),
+            recordedAt: firstSentAt,
           }),
         );
       };
@@ -278,7 +283,7 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
         role: "user",
         parts: userParts,
         streaming: false,
-        at: new Date().toISOString(),
+        at: sentAt,
         sentHere: true,
         unconfirmed,
         ...(waits && { queued: true }),
@@ -296,11 +301,9 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
       if (retryOf !== undefined) {
         forgetUndelivered(recordKey, retryOf);
       }
-      setMessages((p) => [
-        ...p.filter((m) => m.id !== retryOf),
-        ...(hidden ? [] : [uMsg]),
-        aMsg,
-      ]);
+      setMessages((p) =>
+        withSentPrompt(p, [...(hidden ? [] : [uMsg]), aMsg], retryOf),
+      );
 
       const failDelivery = () => {
         const bubble = useStore.getState().messages.find((m) => m.id === aId);
@@ -384,6 +387,7 @@ export function useAcpPrompt(opts: UseAcpPromptOptions): {
             promptId,
             ...(harness !== undefined && { harness }),
             ...(retryOf !== undefined && { retryOf }),
+            ...(sendOpts?.firstSentAt !== undefined && { firstSentAt }),
             ...(initiator !== undefined && { initiator }),
           }),
         );

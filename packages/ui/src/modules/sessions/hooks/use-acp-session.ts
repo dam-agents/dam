@@ -379,7 +379,11 @@ export function useAcpSession(
   useEffect(() => {
     resendRef.current = (record) => {
       const { text, blocks } = resendOf(record);
-      void promptAgent(text, undefined, { blocks, promptId: record.id });
+      void promptAgent(text, undefined, {
+        blocks,
+        promptId: record.id,
+        firstSentAt: record.recordedAt,
+      });
     };
   }, [promptAgent]);
 

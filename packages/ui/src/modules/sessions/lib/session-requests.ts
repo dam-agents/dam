@@ -55,6 +55,7 @@ interface UiPromptMeta {
   promptId: string;
   harness?: string;
   retryOf?: string;
+  firstSentAt?: string;
   initiator?: "user" | "system";
 }
 
@@ -62,12 +63,13 @@ interface UiPromptMeta {
  * UNIT_BOUNDARY_DESCRIPTION: The `session/prompt` request a person's send
  * makes from the browser: its prompt id lets the runtime report the prompt's
  * fate and answer a resend as a duplicate, and the `ui` surface makes it a
- * chat prompt the queue lets the person edit and steer.
+ * chat prompt the queue lets the person edit and steer. A prompt sent again
+ * says how long ago it was first sent, so it keeps its place in the queue.
  */
 export function uiPromptRequest<Prompt>(
   sessionId: string,
   prompt: Prompt,
-  { promptId, harness, retryOf, initiator }: UiPromptMeta,
+  { promptId, harness, retryOf, firstSentAt, initiator }: UiPromptMeta,
 ) {
   return {
     sessionId,
@@ -78,6 +80,11 @@ export function uiPromptRequest<Prompt>(
         surface: "ui",
         ...(harness ? { harness } : {}),
         ...(retryOf !== undefined ? { retryOf } : {}),
+        ...(firstSentAt !== undefined
+          ? {
+              firstSentMsAgo: Math.max(0, Date.now() - Date.parse(firstSentAt)),
+            }
+          : {}),
         ...(initiator ? { initiator } : {}),
       },
     },

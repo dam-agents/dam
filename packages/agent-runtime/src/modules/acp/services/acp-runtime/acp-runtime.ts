@@ -14,6 +14,7 @@ import {
   buildPlatformTurnStartedNotification,
   buildPlatformQueueRecordNotification,
   platformLineAddressSchema,
+  platformPromptAgeSchema,
   buildPlatformVerdictRecordedNotification,
   stampedSenderOf,
   buildPlatformQueueChangedNotification,
@@ -566,6 +567,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       channel,
       promptId,
       queuedAt,
+      sentAt,
       frame,
       sender,
     }) => {
@@ -590,7 +592,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       deps.activeTurns.record(
         sessionId,
         deps.sessionMetadata?.get(sessionId)?.unstored === true
-          ? undeliveredOf(echoId, frame, new Date().toISOString())
+          ? undeliveredOf(echoId, frame, sentAt ?? new Date().toISOString())
           : undefined,
       );
       if (unattended === true) {
@@ -664,7 +666,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       !harnessCold(sessionId) && !registeringSessions.has(sessionId),
     sessionLoaded: (sessionId) => !harnessCold(sessionId),
     onQueueDropped(sessionId, dropped, cause) {
-      const recordedAt = new Date().toISOString();
+      const droppedAt = new Date().toISOString();
       for (const entry of dropped)
         recordQueue(sessionId, entry.promptId, "undelivered");
       deps.undeliveredPrompts.remember(
@@ -673,7 +675,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           undeliveredOf(
             entry.promptId ?? randomUUID(),
             entry.frame,
-            recordedAt,
+            entry.sentAt ?? droppedAt,
           ),
         ),
       );
@@ -722,9 +724,9 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         trackSteerPoint(sessionId, frame);
       }
     },
-    rememberUndelivered: (sessionId, id, frame) =>
+    rememberUndelivered: (sessionId, id, frame, sentAt) =>
       deps.undeliveredPrompts.remember(sessionId, [
-        undeliveredOf(id, frame, new Date().toISOString()),
+        undeliveredOf(id, frame, sentAt ?? new Date().toISOString()),
       ]),
     forgetUndelivered: (sessionId, id) => {
       deps.undeliveredPrompts.forget(sessionId, id);
@@ -1541,6 +1543,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
       unattended?: boolean;
       sender?: Sender;
       channelRules?: string;
+      sentAt?: string;
     } = {},
   ): void {
     if (promptId === null) return;
@@ -1566,9 +1569,37 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           ...(detail.channelRules !== undefined && {
             channelRules: detail.channelRules,
           }),
+          ...(detail.sentAt !== undefined && { sentAt: detail.sentAt }),
         }),
       ),
     );
+  }
+
+  /**
+   * UNIT_BOUNDARY_DESCRIPTION: when a prompt sent again was first sent, which
+   * is its place in the queue. The undelivered record holds that time by this
+   * machine's clock. A prompt only its client knows of, one the runtime never
+   * took or refused, comes with how long ago the client sent it: an age and
+   * not a time, because the client's clock is not this machine's.
+   */
+  function firstSentAt(
+    sessionId: string,
+    retryOf: string | null,
+    frame: unknown,
+  ): string | undefined {
+    const record =
+      retryOf === null
+        ? undefined
+        : deps.undeliveredPrompts
+            .readFor(sessionId)
+            .find((prompt) => prompt.id === retryOf);
+    if (record !== undefined) return record.recordedAt;
+    const age = platformPromptAgeSchema.safeParse(
+      platformOf(frame)?.firstSentMsAgo,
+    );
+    return age.success
+      ? new Date(Date.now() - age.data).toISOString()
+      : undefined;
   }
 
   function whenLogged(sessionId: string, send: () => void): void {
@@ -1634,7 +1665,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
    * since a prompt may have waited behind more output than the fill brings
    * into memory; the prompts
    * the log leaves waiting, and that are not queued or running already, are
-   * queued again with no sender, in the order they were queued, and run as
+   * queued again with no sender, in the order they were sent, and run as
    * their turns come. Their records are already in the log, so none is
    * written twice.
    */
@@ -1684,6 +1715,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     for (const record of waiting) {
       if (recordAgain)
         recordQueue(sessionId, record.promptId, "queued", {
+          sentAt: record.sentAt ?? record.at,
           prompt: record.prompt,
           editable: record.editable,
           steerable: record.steerable,
@@ -1719,6 +1751,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
         steerable: record.steerable,
         unattended: record.unattended,
         queuedAt: record.at,
+        sentAt: record.sentAt ?? record.at,
         ...(record.sender !== undefined && { sender: record.sender }),
       });
     }
@@ -3469,6 +3502,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
             surface === SCHEDULE_SURFACE ||
             surface === MESSAGE_SURFACE);
         const channelRules = platformString(frame, "channelRules");
+        const sentAt = firstSentAt(promptSessionId, retryOf, frame);
         recordQueue(promptSessionId, promptId, "queued", {
           prompt: typedPrompt,
           editable,
@@ -3476,6 +3510,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           unattended,
           ...(sender !== null && { sender }),
           ...(channelRules !== null && { channelRules }),
+          ...(sentAt !== undefined && { sentAt }),
         });
         const fate = submitPrompt(rewritten, {
           sessionId: promptSessionId,
@@ -3493,6 +3528,7 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
           origin: deps.originOf?.(channel),
           boundTo: leaseToken,
           ...(sender !== null && { sender }),
+          ...(sentAt !== undefined && { sentAt }),
         });
         if (fate === "refused") {
           recordQueue(promptSessionId, promptId, "removed");

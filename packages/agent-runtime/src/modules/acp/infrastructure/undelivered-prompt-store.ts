@@ -40,9 +40,10 @@ function earliest(entry: SessionEntry): string {
  * A record outlives session teardown and machine restarts, and goes when the user
  * acts on it, when the Session is deleted, or — the document is byte-capped —
  * when another session's write needs the room: whole sessions evict, oldest
- * first, never the one being written. Each prompt carries when it was
- * recorded, so a client can interleave these with the ones it held locally
- * while it could not reach the machine, and its attachments by name, because the
+ * first, never the one being written. Each prompt carries when it was sent,
+ * so a client can interleave these with the ones it held locally while it
+ * could not reach the machine, a retry takes its place in the queue ahead of
+ * the prompts sent after it, and its attachments by name, because the
  * files themselves are not kept anywhere this outlives.
  */
 export function createUndeliveredPromptStore(

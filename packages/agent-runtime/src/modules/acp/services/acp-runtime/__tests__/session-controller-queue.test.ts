@@ -7,6 +7,7 @@ import {
   createReplayLogStore,
   type ReplayLogs,
 } from "../../../infrastructure/replay-log-store.js";
+import { waitingFromLog } from "../../../domain/queue-records.js";
 import { createWorld, frames, promptTextsOf, type World } from "./acp-world.js";
 
 /**
@@ -161,6 +162,48 @@ describe("the Session Controller's prompt queue", () => {
       expect(promptTextsOf(after.harness())).toEqual(["waiting"]),
     );
     await restartedFiles.closeAll();
+  });
+
+  // TEST_SCENARIO: a prompt that never reached the runtime is sent again behind a running turn and a prompt sent after it. The client says how long ago it first sent it, so it runs ahead of the later one, and still does when the runtime restarts before either has run.
+  it("runs a prompt sent again ahead of those sent after it, also after a restart", async () => {
+    const before = createWorld({ replayLogs: files });
+    const client = openSession(before);
+    client.send(prompt(3, "running", "p-1"));
+    client.send(prompt(4, "later", "p-2"));
+    const retried = prompt(5, "retried", "p-3");
+    client.send({
+      ...retried,
+      params: {
+        ...retried.params,
+        _meta: {
+          platform: {
+            promptId: "p-3",
+            surface: "ui",
+            retryOf: "p-0",
+            firstSentMsAgo: 60_000,
+          },
+        },
+      },
+    });
+    await files.flush(SID, { sync: true });
+
+    const restartedFiles = createReplayLogStore({ dir });
+    const read = await restartedFiles.readAfter(SID, 0, {
+      maxLines: 1000,
+      maxBytes: 1_000_000,
+    });
+    expect(
+      waitingFromLog(read!.lines.map((entry) => entry.line)).map(
+        (p) => p.promptId,
+      ),
+    ).toEqual(["p-3", "p-2"]);
+    await restartedFiles.closeAll();
+
+    before.harness().replyTo("session/prompt", { stopReason: "end_turn" });
+    expect(promptTextsOf(before.harness())).toEqual([
+      "running",
+      "retriedlater",
+    ]);
   });
 
   // TEST_SCENARIO: the running turn wrote more after the waiting prompt than a fill brings into memory, so the prompt's record lies before the loaded window; after a restart the whole log is read for records, and the prompt still runs.

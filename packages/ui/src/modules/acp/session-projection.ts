@@ -547,6 +547,7 @@ function undeliveredError(record: PlatformUndeliveredPrompt): Message["error"] {
     retryWith: {
       text: textOf(record),
       ...(record.blocks.length > 0 ? { blocks: record.blocks } : {}),
+      firstSentAt: record.recordedAt,
     },
   };
 }
@@ -930,11 +931,41 @@ function isPlaceholder(m: Message | undefined): boolean {
   );
 }
 
+function isUndelivered(m: Message | undefined): boolean {
+  return m?.role === "user" && m.error?.retryWith !== undefined;
+}
+
 function isPending(messages: Message[], i: number): boolean {
   const m = messages[i];
   return (
-    isPlaceholder(m) || (m?.role === "user" && isPlaceholder(messages[i + 1]))
+    isPlaceholder(m) ||
+    isUndelivered(m) ||
+    (m?.role === "user" && isPlaceholder(messages[i + 1]))
   );
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: Adds a sent message and its reply's placeholder
+ * to the chat. A new message goes to the end. A retry replaces the
+ * undelivered message it resends and keeps its place among the messages the
+ * agent does not have yet: it goes ahead of the undelivered and queued ones
+ * after it, and below everything the agent already took.
+ */
+export function withSentPrompt(
+  messages: Message[],
+  sent: Message[],
+  retryOf: string | undefined,
+): Message[] {
+  const original = messages.findIndex((m) => m.id === retryOf);
+  if (original === -1) return [...messages, ...sent];
+  const others = messages.filter((m) => m.id !== retryOf);
+  let at = others.length;
+  while (
+    at > original &&
+    (isUndelivered(others[at - 1]) || isQueuedSend(others[at - 1]!))
+  )
+    at -= 1;
+  return [...others.slice(0, at), ...sent, ...others.slice(at)];
 }
 
 function pendingTailStart(messages: Message[]): number {
@@ -955,10 +986,11 @@ function placeholderFor(messages: Message[], turnId: string): number {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Places a turn's output by the turn it belongs to
  * and by when it arrives. It joins the turn's open bubble only while nothing
- * but waiting prompts came after that bubble; otherwise it fills the
- * placeholder its own prompt left, or opens a new bubble at the end, ahead of
- * the prompts still waiting. A reply therefore never lands above a newer
- * message, and output of a turn nobody prompted shows as the latest message.
+ * but waiting or undelivered prompts came after that bubble; otherwise it
+ * fills the placeholder its own prompt left, or opens a new bubble at the end,
+ * ahead of the prompts still waiting or undelivered. A reply therefore never
+ * lands above a newer message, and output of a turn nobody prompted shows as
+ * the latest message.
  */
 function appendToTurn(
   messages: Message[],
