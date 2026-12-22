@@ -36,12 +36,10 @@ initializeCapabilities:
   authMethods: []
   agentInfo: {"name": "Copilot", "title": "Copilot"}
 
-# Copilot's ACP server has no steering method, and a second prompt cancels its
-# running turn. A cancel keeps the finished tool calls and their results, so
-# the runtime steers it by interrupt and continue: it cancels Copilot's turn at
-# a steer point and sends the waiting messages as a new prompt, as one turn for
-# every client.
-steering: interrupt
+# Copilot takes a message into the running turn (_session/steering).
+# Declared so a session result says so before any harness process runs;
+# checked against the live initialize by test:harness-initialize-capabilities.
+steering: native
 
 drivers:
   # Copilot reads MCP servers from ~/.copilot/mcp-config.json; the default
