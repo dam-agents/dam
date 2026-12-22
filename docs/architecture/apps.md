@@ -1,6 +1,6 @@
 # Apps
 
-Last verified: 2026-12-16
+Last verified: 2026-12-22
 
 An **App** is a sandbox an Agent creates and controls to run software for other people and agents to open, typically one pull request's build.
 It is a [sub-agent](sub-agents.md) of the Agent that creates it, its **parent**.
@@ -125,10 +125,10 @@ Once the software answers, every response is its own.
 
 ### An install inside an App
 
-An agent can install the platform itself in an App, so a reviewer tries a platform change at its addresses.
-The `cluster-ops` skill has the steps.
-An optional **backchannel** gives the installing agent its own addresses, reached only over the App Link.
-The [end-to-end suite](e2e.md) can run against such an install.
+An agent can install the platform itself in an App, for reviewing a change (see the `cluster-ops` skill).
+Apps made in that install open only in the installing agent's [browser](browser-panel.md), over the App Link.
+An optional **backchannel** opens the install itself there too.
+The [end-to-end suite](e2e.md) can run against it.
 
 ### Surfaces
 

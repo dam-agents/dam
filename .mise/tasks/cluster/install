@@ -145,6 +145,10 @@ if [ "$CLUSTER_TARGET" = environment ]; then
     echo "FATAL: the App's endpoints use port $BRIDGE_PORT, which the install's ingress listens on; give them another (the cluster-ops skill uses 4400), or pass --backchannel-port." >&2
     exit 1
   fi
+  # The Apps made in this install get addresses the outer gate does not serve,
+  # so they are reached only over the App Link, straight at Traefik, which
+  # speaks plain http there whatever scheme the endpoints' own addresses have.
+  HELM_EXTRA_ARGS+=("--set-string=urls.environments=http://{host}.env.localhost:$APP_PORT")
   if [ "$BACKCHANNEL" = true ]; then
     HELM_EXTRA_ARGS+=(--set=backchannel.enabled=true "--set-string=backchannel.port=$APP_PORT")
   fi
@@ -1261,6 +1265,7 @@ if [ "$CLUSTER_TARGET" = environment ]; then
   if [ "$BACKCHANNEL" = true ]; then
     echo "From this agent's browser: mise run cluster:open -- --environment $CLUSTER_ENVIRONMENT --port $APP_PORT, then http://localhost:$APP_PORT"
   fi
+  echo "Apps made in it, at http://<app>.env.localhost:$APP_PORT, open only in this agent's browser, while this runs: mise run cluster:open -- --environment $CLUSTER_ENVIRONMENT --port $APP_PORT"
 fi
 echo ""
 kubectl -n "$CLUSTER_NAMESPACE" get pods

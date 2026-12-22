@@ -154,6 +154,10 @@ What it installs beside the chart:
 `--backchannel-port <port>` moves them; `cluster:open` then needs the same `--port <port>`, as the command the install prints at its end has.
 The agent then opens `http://localhost:4444` in its browser and signs in as `dev`/`dev`.
 
+**An App made in that install** has an address like `http://app-<app>.env.localhost:4444`, which the outer gate does not serve.
+It opens only in the installing agent's browser, so in its browser panel, while `cluster:open` runs; no `--backchannel` is needed for it.
+A person's own browser cannot open it, even from the install's public addresses.
+
 The App's k3s API listens on 16443, as every local k3s does, and the tunnel follows the port its kubeconfig names: an App whose cluster was made on 6443, before the image's k3s service moved, keeps 6443 until it is made again.
 
 An App created before its image passed the image's `PATH` on to an SSH shell finds no `k3s` or `kubectl` in `ssh app-<name>`, and `rc-service k3s start` there reports success and runs nothing.
