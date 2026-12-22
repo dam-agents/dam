@@ -118,6 +118,20 @@ export function useAgentDisplayName(agentId: string | null): string | null {
   return agent?.name ?? agentId;
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: The name of the Agent a page opens on, null until
+ * it is known, so the page never shows the Agent's id in its place. The Agent's
+ * own read answers before the list on a cold load, so either one names it.
+ */
+export function useAgentName(agentId: string | null): string | null {
+  const listed = useAgent(agentId);
+  const { data: read } = useQuery({
+    ...trpc.agents.get.queryOptions(agentId ? { id: agentId } : skipToken),
+    retry: false,
+  });
+  return listed?.name ?? read?.name ?? null;
+}
+
 export type AgentReach = "operable" | "unreachable" | "inoperable";
 
 function reachIn(

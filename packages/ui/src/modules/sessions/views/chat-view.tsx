@@ -45,6 +45,7 @@ import {
 } from "../../agents/api/harness-config.js";
 import {
   useAgent,
+  useAgentName,
   useIsAgentInaccessible,
   useIsAgentOperable,
 } from "../../agents/api/queries.js";
@@ -248,7 +249,7 @@ export function ChatView() {
   const agentDisplay = agentView
     ? resolveAgentDisplay(agentView, restartingIds, slowStartIds)
     : null;
-  const selectedAgentName = agentView?.name ?? selectedAgent;
+  const selectedAgentName = useAgentName(selectedAgent);
   const agentStarting =
     agentDisplay?.state === "starting" ||
     agentDisplay?.state === "preparing_workspace";
@@ -808,7 +809,7 @@ export function ChatView() {
       <DockedBrowserPanel
         key={shownDock.agentId}
         agentId={shownDock.agentId}
-        agentName={selectedAgentName ?? shownDock.agentId}
+        agentName={selectedAgentName ?? "the agent"}
       />
     ) : shownDock?.kind === "file" ? (
       <DockedFilePanel onOpenFile={openFileHandler} />
@@ -1430,7 +1431,7 @@ export function ChatView() {
         <AgentUnavailableOverlay
           agent={agentView}
           display={agentDisplay}
-          name={selectedAgentName ?? ""}
+          name={selectedAgentName}
           onBack={handleBack}
         />
       ) : null}
