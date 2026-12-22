@@ -11,6 +11,12 @@ import { removeAllUndelivered } from "./modules/sessions/lib/undelivered-store.j
 let userManager: UserManager;
 let currentUser: User | null = null;
 let renewal: Promise<User | null> | null = null;
+let streamBaseUrl: string | null = null;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the address the browser panel's stream page is served from, for the address this app was opened on. It is another origin than the app's, so what an Agent's machine sends never runs as the app. Null before sign-in is set up, and on an install that names none. */
+export function browserStreamBaseUrl(): string | null {
+  return streamBaseUrl;
+}
 
 const RENEW_BEFORE_EXPIRY_S = 45;
 const REFRESH_TIMEOUT_S = 10;
@@ -39,6 +45,7 @@ async function startAuth(): Promise<User | null> {
   const res = await fetch("/api/auth/config");
   if (!res.ok) throw new Error("Failed to fetch auth config");
   const config = authConfigSchema.parse(await res.json());
+  streamBaseUrl = config.browserStreamBaseUrl ?? null;
 
   userManager = new UserManager({
     authority: config.issuer,

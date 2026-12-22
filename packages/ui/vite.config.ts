@@ -11,6 +11,7 @@ export default defineConfig({
     outDir: "dist/js",
   },
   server: {
+    headers: { "Cross-Origin-Opener-Policy": "same-origin" },
     port: 5173,
     proxy: {
       "/api": { target: "http://localhost:4444", ws: true, changeOrigin: true },

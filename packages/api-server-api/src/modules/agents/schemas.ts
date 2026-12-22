@@ -42,6 +42,15 @@ export const agentBackgroundWorkInputSchema = idSchema;
 export const agentDeleteInputSchema = idSchema;
 export const agentRestartInputSchema = idSchema;
 export const agentWakeInputSchema = idSchema;
+export const browserStreamTicketInputSchema = idSchema.extend({
+  viewerOrigin: z
+    .url()
+    .max(2048)
+    .refine((value) => {
+      const url = new URL(value);
+      return ["http:", "https:"].includes(url.protocol) && url.origin === value;
+    }, "The viewer must name a web origin, not a path."),
+});
 export const agentRetryWorkspaceInputSchema = z.object({
   id: z.string().min(1),
   kind: z.enum(["workspace-seed", "workspace-command"]),

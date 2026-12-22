@@ -69,6 +69,11 @@ export interface RelayAdmissionDeps {
   isTermsAccepted: IsAcceptedPort;
   surfaceAttribution: SurfaceAttribution;
   ownerMayAct?: (sub: string) => Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: set on a relay whose page must not hold its caller's credential: the socket then names a ticket, and this reads who it was given to, for this Agent. With it set, no other credential opens the relay. */
+  ticket?: (
+    token: string | null,
+    agentId: string,
+  ) => Promise<{ caller: Authenticated; surface: string } | null>;
 }
 
 export type RelayAdmission = (
@@ -105,6 +110,30 @@ export function upgradeToken(req: IncomingMessage, url: URL): string | null {
  * another role, which the client opens again under that role.
  */
 export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
+  /* UNIT_BOUNDARY_DESCRIPTION: who opens the socket and from which client: the credential's own answer, or on a relay opened by ticket, the person the ticket was given to. A ticket that opens nothing is refused like a credential that proves nobody. */
+  const prove = async (
+    token: string | null,
+    site: WsAuthSite,
+    agentId: string,
+  ): Promise<
+    | { ok: true; caller: Authenticated; surface: string }
+    | { ok: false; kind: AuthDenialKind }
+  > => {
+    if (deps.ticket) {
+      if (token === null) return { ok: false, kind: "missing-token" };
+      const held = await deps.ticket(token, agentId);
+      return held === null
+        ? { ok: false, kind: "unauthorized" }
+        : { ok: true, ...held };
+    }
+    const admitted = await deps.authenticate(token, site);
+    if (!admitted.ok) return admitted;
+    return {
+      ok: true,
+      caller: admitted.principal.caller,
+      surface: clientSurface(admitted.principal, deps.surfaceAttribution),
+    };
+  };
   return async (req, url, agentId, { kind: relayKind, permission }) => {
     const connectedAt = performance.now();
     const site: WsAuthSite = {
@@ -115,9 +144,9 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
     };
 
     const token = upgradeToken(req, url);
-    const admitted = await deps.authenticate(token, site);
-    if (!admitted.ok) return admitted;
-    const { caller } = admitted.principal;
+    const proven = await prove(token, site, agentId);
+    if (!proven.ok) return proven;
+    const { caller } = proven;
     const target = {
       on: "agent" as const,
       agent: { kind: "agent" as const, agentId },
@@ -152,7 +181,7 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
     }
 
     let held = await deps.permissionsOn(caller, agentId, RUNTIME_PERMISSIONS);
-    const surface = clientSurface(admitted.principal, deps.surfaceAttribution);
+    const { surface } = proven;
     if (url.searchParams.get("passive") !== "1") {
       emit({
         type: EventType.AgentRelayAttached,
@@ -188,7 +217,7 @@ export function createRelayAdmission(deps: RelayAdmissionDeps): RelayAdmission {
       attached: () =>
         logWsAttach(caller, site, Math.round(performance.now() - connectedAt)),
       watchKey: (onDead) =>
-        caller.credential.kind === "session"
+        caller.credential.kind === "session" || deps.ticket
           ? () => {}
           : watchApiKey(deps.authenticate, token, site, onDead),
       watchAccess: (onChange) => deps.accessChanges.watch(agentId, onChange),

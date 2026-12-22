@@ -564,6 +564,7 @@ describe("content app", () => {
     const html = await res.text();
     expect(html).toContain("<h1>hello</h1><script>alert(1)</script>");
     expect(html).toContain('<base target="_blank">');
+    expect(res.headers.get("Cross-Origin-Opener-Policy")).toBeNull();
     expect(res.headers.get("Content-Security-Policy")).toBe(
       "frame-ancestors https://share.example.com",
     );

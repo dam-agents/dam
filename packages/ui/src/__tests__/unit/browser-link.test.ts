@@ -6,8 +6,10 @@ import {
   browserLinkLabel,
   isFreshLink,
   mayAutoOpen,
+  needsStreamTicket,
   parseBrowserLink,
-  streamPageReload,
+  STREAM_TICKET_FRESH_MS,
+  streamPageUrl,
 } from "../../modules/browser/lib/browser-link.js";
 import { createBrowserSlice } from "../../modules/browser/store.js";
 import { createAgentPanelsSlice } from "../../modules/sessions/store/agent-panels.js";
@@ -112,15 +114,22 @@ describe("mayAutoOpen", () => {
   });
 });
 
-describe("streamPageReload", () => {
-  // TEST_SCENARIO: the stream page authenticates with the token in its address and reconnects by reloading that address. Once the access token has been renewed, the page must be loaded again with the new one, or every reconnect after the old one expires is refused; while the token is unchanged nothing is reloaded.
-  test("reloads the stream page only with a renewed token", () => {
-    expect(streamPageReload("agent 1", null, "t1")).toBe(
-      "/api/public/browser-stream/agent%201/index.html?token=t1",
+describe("stream page", () => {
+  // TEST_SCENARIO: the stream page is served from the address the install names for it, another origin than the app's, and its address carries the ticket that opens one agent's stream.
+  test("is addressed on the stream's own origin, with the ticket", () => {
+    expect(
+      streamPageUrl("https://content.example.test/", "agent 1", "t1"),
+    ).toBe(
+      "https://content.example.test/api/public/browser-stream/agent%201/index.html?token=t1",
     );
-    expect(streamPageReload("agent 1", "t1", "t1")).toBeNull();
-    expect(streamPageReload("agent 1", "t1", "t2")).toBe(
-      "/api/public/browser-stream/agent%201/index.html?token=t2",
+  });
+
+  // TEST_SCENARIO: the page reconnects by reloading its own address, and a ticket opens the stream only for a few minutes. A page with no ticket, or one that is no longer fresh, gets a new one; a fresh one is kept, so a reconnect does not reload the page twice.
+  test("gets a new ticket only when it has none or it is no longer fresh", () => {
+    expect(needsStreamTicket(null, 1_000)).toBe(true);
+    expect(needsStreamTicket(1_000, 1_000 + STREAM_TICKET_FRESH_MS - 1)).toBe(
+      false,
     );
+    expect(needsStreamTicket(1_000, 1_000 + STREAM_TICKET_FRESH_MS)).toBe(true);
   });
 });

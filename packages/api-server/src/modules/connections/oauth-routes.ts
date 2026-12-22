@@ -59,6 +59,15 @@ export function createOAuthRoutes(deps: OAuthCallbackDeps) {
     const returnTo = sanitizeReturnTo(peeked?.ctx.returnTo);
     const popup = Boolean(peeked?.ctx.popup);
 
+    /* UNIT_BOUNDARY_DESCRIPTION: strict opener isolation can remove the popup's opener. The callback must then broadcast on the app's origin, including when the provider returns through a loopback alias. Move a valid popup flow to that host before consuming its state; the provider's registered redirect URI remains in the pending flow. Compare hosts because a TLS proxy may pass the request to this server over HTTP. */
+    const callback = new URL(oauthCallbackUrl(deps.uiBaseUrl));
+    if (popup && peeked && new URL(c.req.url).host !== callback.host) {
+      callback.search = new URL(c.req.url).search;
+      c.header("Cache-Control", "no-store");
+      c.header("Referrer-Policy", "no-referrer");
+      return c.redirect(callback.href);
+    }
+
     const respondSuccess = (ticket: string, connection: string) => {
       if (popup)
         return c.html(

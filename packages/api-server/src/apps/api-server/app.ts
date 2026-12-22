@@ -169,6 +169,17 @@ export function startApiServerApp(deps: ApiServerDeps) {
     surfaceAttribution: deps.surfaceAttribution,
     ownerMayAct,
   });
+  /* UNIT_BOUNDARY_DESCRIPTION: the browser stream's socket is opened by its page, which runs what an Agent's machine sends and so holds no sign-in: it is admitted by ticket alone. */
+  const browserStreamAdmission = createRelayAdmission({
+    authenticate,
+    decide: enforcement.decide,
+    permissionsOn: enforcement.permissionsOn,
+    accessChanges,
+    isTermsAccepted: deps.isTermsAccepted,
+    surfaceAttribution: deps.surfaceAttribution,
+    ownerMayAct,
+    ticket: deps.browserStreamTickets.redeem,
+  });
   const linkWatch = composeMachineLinkWatch({
     k8s: deps.k8sClient,
     stillAllowed: createLinkStanding({
@@ -220,7 +231,7 @@ export function startApiServerApp(deps: ApiServerDeps) {
       "sessions:manage",
     ),
     "/api/public/browser-stream/:id/api/websockets": relayRoute(
-      relayAdmission,
+      browserStreamAdmission,
       browserStreamRelay,
       "browser",
       "sessions:manage",

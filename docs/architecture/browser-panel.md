@@ -1,6 +1,6 @@
 # Browser panel
 
-Last verified: 2026-12-09
+Last verified: 2026-12-18
 
 The **Browser Panel** lets a user see and use a web app their Agent runs, from a panel beside the chat.
 It may be a dev server or a whole nested platform, with no port-forwarding.
@@ -14,47 +14,31 @@ The panel shows only on an Agent that requires named connections, which a new Ag
 
 ## Why a remote browser
 
-Whatever an Agent serves is untrusted: the Agent runs arbitrary code and can be steered by anything it reads.
-Served into the user's browser, that code would need an origin of its own, or it could act as the user against the API.
-It would also need a separate origin per Agent and port, or one Agent's app could read another's storage.
-That takes wildcard DNS, certificates and routing that installs do not have.
-Rendering inside the machine needs none of it.
-
-It also removes the framing problems.
-The app is never framed, so an app that forbids framing renders, and its sign-in redirects stay inside the machine.
-The cost is fidelity: the screen arrives as compressed video, and each input takes a round trip before its effect shows.
+An Agent runs arbitrary code and can be steered by anything it reads.
+Running its apps in the user's browser would require isolated origins for each Agent and port, plus outbound network controls.
+Rendering inside the machine keeps app code, sign-ins and network requests there instead.
+An app that forbids framing still works because the platform streams its screen rather than framing its page.
+The cost is fidelity: the picture is compressed and input takes a network round trip.
 
 ## How it works
 
 ### One browser
 
-The panel shows **the browser agent-browser drives**.
-The image sets agent-browser's defaults to one headed Chromium on the machine's virtual display, with sound, on a profile in the Agent's home.
-So every plain `agent-browser` command, the Agent's and the runtime's, runs on that one browser.
-The user watches what the Agent does and shares its sign-ins, and the Agent sees what the user does.
-An Agent that asks agent-browser for a session or profile of its own gets a browser the panel does not show, and its instructions say not to.
+The panel shows **the browser agent-browser drives**: one headed Chromium on the machine's virtual display, with a persistent profile in the Agent's home.
+The Agent and user share its tabs, sign-ins and actions.
+An Agent must not choose a separate session or profile that the panel cannot show.
 
-Chromium is launched with its automation report turned off, so pages do not see an automated browser and refuse the user's clicks.
-The DevTools port stays open, so the Agent and the panel still control the browser.
-A site may still tell the browser apart by other signs.
-
-The browser is quiet in the background.
-A managed policy and launch switches turn off its own calls to Google's services, such as sync, translation, search suggestions and component updates.
-Each such call would otherwise be egress held for the user's approval, though no page asked for it.
-The price is that the browser gets no security data updates, so Safe Browsing's lists age.
+Chromium hides its automation report, and its DevTools port remains open for the Agent and panel.
+Managed policy disables background Google services, including sync, suggestions and component updates, to avoid unrelated egress requests.
+Safe Browsing's downloaded lists consequently age.
 
 ### Tabs
 
-The one browser has tabs, and the panel shows them in a tab bar across its top, from the first tab on, with the new-tab button after the last one.
-The address row under it holds back, forward and the address, with reload inside the address box.
-The user selects, opens and closes tabs there.
-A tab the Agent or a page opens, selects or closes shows in the bar as Chromium reports it.
-
-The tab on screen is the **active tab**, and the user and the Agent share it both ways.
-A tab the Agent brings to the front comes on screen.
-A tab the user selects becomes the Agent's tab too, so the Agent's next command acts on the page the user sees.
-Every tab is known by Chromium's own id, never by its position, so an action on a tab that has closed is refused rather than run on another one.
-The tab list is the browser's, never the panel's: a panel that reconnects is sent the tabs as they are.
+The panel's tab bar and address row control the same Chromium tabs the Agent uses.
+Opening, selecting or closing a tab on either side appears on the other.
+The active tab is shared, not a separate viewer selection.
+Toolbar actions name Chromium's stable tab id; an action on a closed tab is refused rather than applied to its replacement.
+Reconnecting reads the browser's current tabs rather than restoring a separate panel copy.
 
 ### The display
 
@@ -68,42 +52,63 @@ The client sends pointer and keys back as X input.
 The display takes the panel's size, so the page lays out at that size, and the Agent's screenshot pixels match the panel's.
 Sound travels on the same socket.
 
-The web client is Selkies' own, served by the api-server from the same origin as the app.
+The web client is built from a hash-verified Selkies release and served by the api-server from the content origin, not the app origin.
 Only its socket reaches the Agent.
-No code from the machine runs on the platform's origin.
+The Agent controls that socket's messages, so the viewer is isolated even though its code comes from the platform.
+The app and standalone viewer pages also use strict opener isolation, so an artifact that opens either cannot retain a window reference and traverse into the stream frame.
+Safari uses the client's worker canvas renderer, which starts without a video autoplay permission.
+The build applies that change to the copied client and refuses to build when the expected source no longer matches.
+
+### Viewer boundary
+
+The viewer holds a short-lived **stream ticket**, never the person's sign-in token.
+A signed-in person gets a ticket only after the platform permits access to the Agent's sessions.
+The ticket opens that Agent's stream alone and is not accepted by the API or other relays.
+The socket still checks access and watches permission changes.
+An existing connection stays open while access remains allowed; reconnecting after the ticket expires needs a new ticket.
+
+A trusted shell on the app side frames the viewer and permits navigation only within that Agent's stream directory.
+The viewer cannot change that parent policy or navigate the app.
+Its own policy permits scripts and connections only under the stream path, plus the local worker and audio modules the client creates.
+It cannot open popups, submit forms, or request the person's camera or microphone.
+
+The content host also serves artifacts, so the client writes no cookies and uses frame-local storage rather than the origin's shared storage.
+That storage survives the viewer's reloads so its retry limits still work.
+Clipboard access remains available for copy and paste, together with the keyboard-layout and screen-wake permissions.
+The viewer address follows the app's public or backchannel address set, so a backchannel page does not switch to the public endpoint.
+The ticket also binds the origin of the page that requested it; the viewer permits that origin to frame it, including a UI alias or a local development origin.
+Both the directory address and the explicit index address require a ticket and serve the same guarded page.
+
+Connection sign-ins report popup results through the app's existing BroadcastChannel when opener isolation severs the window relationship.
+A valid popup callback that arrives on a loopback alias first moves to the canonical app host, before consuming its state, so the result is broadcast on the app's origin.
 
 ### The path
 
-The panel uses two connections, as the picture shows.
+The panel uses two connections:
 
-1. **The control** is the runtime's `browser` procedures, on the same agent connection the UI uses for files and sessions.
-   One supervisor in agent-runtime serves every panel.
-   It launches the browser if it is not running, follows its tabs over the DevTools Protocol, and runs the toolbar's actions directly on the tab they name.
-   It relaunches a browser that is gone or stops answering, while the panels stay connected and show its state.
-2. **The stream** is one more agent relay beside chat, with the same admission ([cli](cli.md)).
-   The api-server relays it to agent-runtime, which hands it to Selkies on the machine's loopback.
+1. **Control:** runtime `browser` procedures on the same Agent connection as files and sessions.
+   The runtime supervises Chromium, follows its tabs through DevTools, and applies toolbar actions.
+2. **Stream:** the content-host viewer opens a socket with its stream ticket.
+   The api-server decides access and relays through agent-runtime to Selkies on loopback.
 
-Both halves refuse an Agent that does not require named connections.
-The user may open any web address, so the panel is offered only where the Agent's guest names its Connections ([connections](connections.md#addressing-a-connection)).
-No Connection credential is added to browser traffic that names no Connection, on every Agent.
+Both refuse an Agent without named connections.
+Browser traffic that names no Connection receives no Connection credential ([connections](connections.md#addressing-a-connection)).
 
 ### The Agent opens a page
 
-An Agent shows the user a page by opening it with agent-browser and writing a `platform://browser` link into its reply, as the `agent-browser` skill teaches.
-The chat renders that link as a **Browser Card**: the page's address, "Browser" under it, and a menu that restarts the browser or clears its data.
-The card opens the panel on the tab that shows that page, or a new one, and is selected while shown.
-On an Agent that does not offer the browser, or a disabled one, the card is muted and says why.
-A fresh link opens the panel by itself, once; a conversation opened later opens nothing.
-The link carries only an address, and the click is the user's.
+The Agent opens a page with agent-browser and replies with a `platform://browser` link, as the `agent-browser` skill teaches.
+Chat renders a **Browser Card** with the address and controls for restarting the browser or clearing its data.
+Clicking selects the page's existing tab or opens a new one.
+A fresh link auto-opens the panel once; reopening an old conversation opens nothing.
+An unavailable or disabled Agent shows a muted card with the reason.
 
 ### When the chat offers it
 
-The agent menu lists Browser while the browser has a page open, a tab whose address is not blank, in every chat of the Agent ([chat-view](chat-view.md#the-agent-menu)).
-The runtime reads the running Chromium's tab list through the pid and DevTools port its launcher keeps.
-Asking launches nothing and holds no viewer, so a closed browser has no page open.
-A server in the machine that no tab shows does not count.
-The command palette's *toggle browser* opens the panel whatever is open, so a user can sign in before the Agent opens a site.
-A runtime too old to answer keeps Browser listed.
+The Agent menu offers Browser when Chromium has a nonblank tab.
+Checking the tab list starts nothing and does not keep the Agent awake.
+A server running without a browser tab does not make the menu item appear.
+The command palette's browser toggle opens the panel regardless, allowing the person to open the first page.
+An older runtime that cannot report tabs keeps Browser listed.
 
 ### Sign-ins and lifetime
 
@@ -118,11 +123,10 @@ The panel never wakes a sleeping Agent, and a running Chromium never keeps the A
 
 ### Licences and codecs
 
-The platform's own code links none of the display stack: agent-runtime starts it, and talks to Selkies over a socket.
-Every part is a released package, pinned by hash.
-The GPL codec libraries bundled with Selkies run only inside Selkies' own process.
-The image names each component and where its source is.
-Selkies streams VP8 alone, which is royalty-free and light to encode; the patent-pooled H.264 and H.265 encoders are never offered.
+Selkies and its web client are hash-pinned releases; the copied client carries the disclosed Safari rendering patch.
+The image identifies the components and their sources.
+GPL codec libraries run only inside Selkies' process.
+The stream uses royalty-free VP8; H.264 and H.265 are not offered.
 
 ## Guarantees
 
@@ -138,6 +142,9 @@ Selkies streams VP8 alone, which is royalty-free and light to encode; the patent
 - A page can still name one of the Agent's connections on purpose and have its credential added, as the Agent's own code can.
   That needs the connection's id, and is accepted.
 - The machine renders and encodes without a GPU, so heavy pages and video play less smoothly than locally.
+- Clipboard synchronization can read the person's clipboard when the viewer gains focus, after permission is granted.
+  The Agent can use what reaches its clipboard.
+- The address row and tab titles are reported by the Agent's machine, not verified by the viewer.
 - Opening in a new tab, file transfer and sharing beyond the owner are not built.
 
 ## Related

@@ -139,10 +139,10 @@ urls:
   # tokens; routed to the api-server, which host-gates it onto the share-host
   # app.
   share: "" # default: {scheme}://share.{domain}{:port}
-  # Content host that serves only artifact documents and raw bytes, framed by
-  # the share host. A second origin so artifact code can never act on the
-  # share host (no cookie, no sign-in, no app route there). Routed to the
-  # api-server, which host-gates it onto the content app.
+  # Content host for artifact documents and raw bytes, plus the browser
+  # panel's stream viewer under its own path. It holds no app sign-in.
+  # Keep it separate from the UI and share hosts; the api-server applies
+  # each surface's own framing and content policy.
   content: "" # default: {scheme}://content.{domain}{:port}
   # App addresses, with `{host}` where each address's
   # `<endpoint>-<environment>` label goes. Only with `environments.domain`,

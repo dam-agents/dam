@@ -45,14 +45,20 @@ export function mayAutoOpen(
   return !opts.draftOpen && !opts.alreadyOpened && isFreshLink(link, opts.now);
 }
 
-export function streamPageUrl(agentId: string, token: string): string {
-  return `/api/public/browser-stream/${encodeURIComponent(agentId)}/index.html?token=${encodeURIComponent(token)}`;
+export function streamPageUrl(
+  streamBaseUrl: string,
+  agentId: string,
+  ticket: string,
+): string {
+  return `${streamBaseUrl.replace(/\/+$/, "")}/api/public/browser-stream/${encodeURIComponent(agentId)}/index.html?token=${encodeURIComponent(ticket)}`;
 }
 
-export function streamPageReload(
-  agentId: string,
-  shownToken: string | null,
-  token: string,
-): string | null {
-  return token === shownToken ? null : streamPageUrl(agentId, token);
+export const STREAM_TICKET_FRESH_MS = 2 * 60_000;
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether the stream page needs a new ticket. A ticket opens the stream for a few minutes, and the page opens its socket again with the same one, so a ticket that is no longer fresh is replaced before it runs out. */
+export function needsStreamTicket(
+  shownAt: number | null,
+  now: number,
+): boolean {
+  return shownAt === null || now - shownAt >= STREAM_TICKET_FRESH_MS;
 }

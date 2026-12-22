@@ -35,6 +35,7 @@ import {
   agentSetDisabledInputSchema,
   agentUpgradeInputSchema,
   agentWakeInputSchema,
+  browserStreamTicketInputSchema,
   subAgentCreateInputSchema,
   agentRetryWorkspaceInputSchema,
 } from "./schemas.js";
@@ -267,6 +268,14 @@ export const agentsRouter = t.router({
       message: "This agent is disabled; enable it to wake it",
     });
   }),
+
+  browserStreamTicket: onAgent({
+    permission: "sessions:manage",
+    input: browserStreamTicketInputSchema,
+    agent: (input) => agentRef(input.id),
+  }).mutation(async ({ ctx, input }) => ({
+    ticket: await ctx.browserStream.ticket(input.id, input.viewerOrigin),
+  })),
 
   retryWorkspace: onAgent({
     permission: "lifecycle:manage",

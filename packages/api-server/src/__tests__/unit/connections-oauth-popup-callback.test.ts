@@ -38,7 +38,8 @@ function app(popup: boolean, park?: OAuthEngine["park"]) {
       mcpToolLister: {} as never,
     }),
   );
-  return new Hono().route("/api/oauth", routes);
+  const server = new Hono().route("/api/oauth", routes);
+  return { request: (path: string) => server.request(new URL(path, UI)) };
 }
 
 describe("OAuth popup callback page", () => {
@@ -108,6 +109,35 @@ describe("OAuth popup callback page", () => {
     expect(logged).toHaveLength(2);
     expect(logged.join("")).not.toContain("provider-marker");
     expect(logged.join("")).not.toContain("s1");
+  });
+
+  // TEST_SCENARIO: an alias callback has lost its opener through COOP and cannot broadcast across origins. Move the pending popup flow to the canonical app host before parking the code, preserving its state and provider response.
+  it("moves an alias popup callback to the app origin before completion", async () => {
+    let parked = false;
+    const park = (async () => {
+      parked = true;
+      throw new Error("not reached");
+    }) as unknown as OAuthEngine["park"];
+    const response = await app(true, park).request(
+      "http://127.0.0.1:4444/api/oauth/callback?code=abc&state=s1",
+    );
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe(
+      `${UI}/api/oauth/callback?code=abc&state=s1`,
+    );
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(parked).toBe(false);
+  });
+
+  // TEST_SCENARIO: the public origin is HTTPS but the ingress reaches the server over HTTP. A matching host is already canonical and must not redirect forever.
+  it("accepts the canonical host behind a TLS proxy", async () => {
+    const response = await app(true).request(
+      "http://platform.example.com/api/oauth/callback?error=access_denied&state=s1",
+    );
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain(
+      'new BroadcastChannel("platform-oauth")',
+    );
   });
 
   // TEST_SCENARIO: a full-page sign-in has no popup to answer; it still redirects back to the app.

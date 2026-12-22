@@ -196,6 +196,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     sidebarOrder,
     ownerActivity,
     sessionPins,
+    browserStreamTickets,
     getAgentCapabilities,
     schedulesBoot,
     listRegisteredAgentIds,
@@ -942,6 +943,23 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       sessionPins: sessionPins.forOwner(owner, (agentId) =>
         agentsRepo.isOwnedBy(agentId, owner),
       ),
+      /* UNIT_BOUNDARY_DESCRIPTION: a ticket for one Agent's browser stream, for the person who asks. The call was decided on that Agent before it got here. A key gets none: the panel is opened by a person signed in, and a socket opened by ticket is not watched for a key that is revoked. */
+      browserStream: {
+        ticket: async (agentId, viewerOrigin) => {
+          if (caller.credential.kind !== "session")
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message:
+                "Only a person signed in opens an agent's browser panel.",
+            });
+          return browserStreamTickets.mint({
+            agentId,
+            caller,
+            surface,
+            viewerOrigin,
+          });
+        },
+      },
       agentSessions,
       files,
       harnessConfig,

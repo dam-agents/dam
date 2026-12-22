@@ -75,8 +75,13 @@ A sharing change is one transaction, so visibility, retention and the allowlist 
 
 User content is never served from the app origin.
 The **share host** serves only by-link surfaces: share pages, share sign-in, folder pages and a few other by-link endpoints, never an app route.
-The **content host** serves only the framed artifact and its raw bytes, with no cookie and no sign-in.
-The app origin shares no cookie and no token with either host, so a malicious artifact cannot reach the app's tokens or its API.
+The **content host** serves artifact documents and raw bytes, and the [browser panel's stream viewer](browser-panel.md#viewer-boundary) under a separate path.
+It holds no app sign-in cookie or sign-in token.
+Artifact render tokens and browser stream tickets are limited to their own surfaces; the stream viewer writes neither cookies nor shared browser storage.
+The app origin shares no sign-in credential with either host, so a malicious artifact cannot obtain the app's sign-in through their storage.
+The app and standalone stream viewer use strict opener isolation; artifact documents do not inherit that policy.
+This difference severs a popup reference from an artifact to the viewer, including a viewer opened directly on the same content origin.
+Agent-authored previews inside the app remain opaque-origin frames.
 
 A restricted artifact needs a viewer identity that is not the app's.
 The share host signs a visitor in through its own identity-provider client, whose tokens are useless against the `api-server`; the browser holds only an opaque cookie.

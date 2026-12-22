@@ -249,6 +249,7 @@ export function DockedBrowserPanel({ agentId, agentName }: Props) {
 
       <div className="relative min-h-0 flex-1 overflow-hidden overscroll-none bg-muted/30">
         <StreamView
+          key={agentId}
           ref={screenRef}
           agentId={agentId}
           agentName={agentName}

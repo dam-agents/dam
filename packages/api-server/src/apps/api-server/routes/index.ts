@@ -16,7 +16,6 @@ import {
 } from "./agent-discovery.js";
 import { createBrandRoutes } from "./brand.js";
 import { createLoginTestimonialsRoutes } from "./login-testimonials.js";
-import { mountBrowserStreamPage } from "./browser-stream.js";
 import {
   createTestimonialPhotoRoutes,
   TESTIMONIAL_PHOTO_PATHS,
@@ -33,7 +32,6 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
     const state = boot.meshSelfcheck.snapshot();
     return c.json(state, state.live ? 200 : 503);
   });
-  mountBrowserStreamPage(app);
   app.get("/api/ready", (c) => {
     if (!jwksWarmup.ready())
       return c.json({ status: "starting", waitingFor: "jwks" }, 503);
@@ -62,6 +60,8 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
       clientId: config.keycloakClientId,
       cliClientId: config.keycloakCliClientId,
       inspectorRole: config.keycloakInspectorRole ?? "",
+      browserStreamBaseUrl: boot.addresses.forHost(c.req.header("host"))
+        .contentBaseUrl,
     } satisfies AuthConfig),
   );
   app.get("/api/terms", (c) => c.json(terms.document()));

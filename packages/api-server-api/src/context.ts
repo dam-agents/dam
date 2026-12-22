@@ -96,6 +96,10 @@ export interface ApiContext {
   sidebarOrder: SidebarOrderService;
   ownerActivity: OwnerActivityService;
   sessionPins: SessionPinsService;
+  /* UNIT_BOUNDARY_DESCRIPTION: gives the person who asks a ticket for one Agent's browser stream. The stream page holds the ticket in place of their sign-in, so only a person signed in gets one. */
+  browserStream: {
+    ticket: (agentId: string, viewerOrigin: string) => Promise<string>;
+  };
   agentSessions: AgentSessionsService;
   files: FilesService;
   harnessConfig: HarnessConfigService;

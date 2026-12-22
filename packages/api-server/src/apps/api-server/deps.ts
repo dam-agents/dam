@@ -23,6 +23,7 @@ import type {
   RunBoundary,
 } from "../../modules/harness-config/index.js";
 import type { RedisBus } from "../../core/redis-bus.js";
+import type { BrowserStreamTickets } from "./agent-proxies/browser-stream-tickets.js";
 import type { OwnerActivity } from "../../core/owner-activity.js";
 import type { SpendHoldGate, SpendSystem } from "../../modules/spend/index.js";
 import type { UserBudgetsForOperator } from "../../modules/budgets/index.js";
@@ -195,6 +196,7 @@ export interface ApiServerDeps {
   sidebarOrder: SidebarOrderModule;
   ownerActivity: OwnerActivity;
   sessionPins: SessionPinsModule;
+  browserStreamTickets: BrowserStreamTickets;
   sessionPresence: SessionPresence;
   wakeAgent: (agentId: string) => Promise<void>;
   artifactLibraryFor: ArtifactLibraryFor;

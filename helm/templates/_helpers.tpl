@@ -276,10 +276,9 @@ spec:
 {{- include "platform.url.derived" (dict "root" . "sub" "share") -}}
 {{- end }}
 
-{{- /* Content host framed by the share host: artifact documents and raw
-       bytes only, no cookie, no sign-in, no app route. A separate origin so
-       the browser keeps artifact code away from the share host. Routed to
-       the api-server (host-gated there). */ -}}
+{{- /* Content host for artifacts and the browser stream viewer, isolated
+       from the UI and share hosts. No app sign-in credential lives here.
+       The api-server host gate selects each surface's own policy. */ -}}
 {{- define "platform.url.content" -}}
 {{- include "platform.url.derived" (dict "root" . "sub" "content") -}}
 {{- end }}

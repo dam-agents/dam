@@ -31,6 +31,7 @@ export function createUiRoutes(options: { root: string; title: string }) {
       "Content-Security-Policy",
       "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
     );
+    c.header("Cross-Origin-Opener-Policy", "same-origin");
     c.header(
       "Cache-Control",
       c.res.ok && c.req.path.startsWith("/assets/")

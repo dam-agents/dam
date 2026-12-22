@@ -2,6 +2,7 @@
   "agents.backgroundWork": "query backgroundWork:read on agent",
   "agents.bindSlackChannel": "mutation channels:manage on agent",
   "agents.bindTelegramChat": "mutation channels:manage on agent",
+  "agents.browserStreamTicket": "mutation sessions:manage on agent",
   "agents.connectSlack": "mutation channels:manage on agent",
   "agents.create": "mutation agents:manage on account",
   "agents.createSubAgent": "mutation agents:manage on agent",

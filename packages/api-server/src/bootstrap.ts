@@ -288,6 +288,15 @@ import {
 } from "./apps/api-server/admission/auth.js";
 import { startJwksWarmup } from "./apps/api-server/admission/jwks-warmup.js";
 import { createSessionPresence } from "./apps/api-server/agent-proxies/session-presence.js";
+import {
+  BROWSER_STREAM_TICKET_TTL_MS,
+  createBrowserStreamTickets,
+  type StreamTicketHolder,
+} from "./apps/api-server/agent-proxies/browser-stream-tickets.js";
+import {
+  contentHostApp,
+  createBrowserStreamApp,
+} from "./apps/api-server/routes/browser-stream.js";
 import { readAgentSkill } from "./apps/api-server/routes/agent-discovery.js";
 import { createBrandIconRoutes } from "./apps/api-server/routes/brand.js";
 import { createAgentFavicon } from "./modules/artifact-library/infrastructure/agent-favicon.js";
@@ -922,6 +931,13 @@ export async function bootstrap() {
     return agent.disabled === true ? ("disabled" as const) : ("live" as const);
   };
   const shareRenderTokens = composeShareRenderTokens({ redis: sharedRedis });
+  const browserStreamTickets = createBrowserStreamTickets({
+    held: createRedisTtlStore<StreamTicketHolder>(
+      sharedRedis,
+      "browser-stream:ticket",
+      BROWSER_STREAM_TICKET_TTL_MS,
+    ),
+  });
   const shareRelayTokens = composeShareRelayTokens({ redis: sharedRedis });
   const shareSignInFor = (set: AddressSet, storePrefix: string) => ({
     set,
@@ -2123,13 +2139,22 @@ export async function bootstrap() {
       },
       content: {
         baseUrl: signIn.set.contentBaseUrl,
-        app: createContentApp({
-          viewer: shareViewer,
-          renderTokens: shareRenderTokens,
-          pageData: pageDataReader,
-          agentState: pageAgentState,
-          shareBaseUrl: signIn.set.shareBaseUrl,
-          sealed: sealedArtifactsOnFor,
+        app: contentHostApp({
+          stream: createBrowserStreamApp({
+            contentBaseUrl: signIn.set.contentBaseUrl,
+            uiBaseUrl: signIn.set.uiBaseUrl,
+            viewerOrigin: async (ticket, agentId) =>
+              (await browserStreamTickets.redeem(ticket, agentId))
+                ?.viewerOrigin ?? null,
+          }),
+          artifacts: createContentApp({
+            viewer: shareViewer,
+            renderTokens: shareRenderTokens,
+            pageData: pageDataReader,
+            agentState: pageAgentState,
+            shareBaseUrl: signIn.set.shareBaseUrl,
+            sealed: sealedArtifactsOnFor,
+          }),
         }),
       },
     })),
@@ -3321,6 +3346,7 @@ export async function bootstrap() {
     sidebarOrder,
     ownerActivity,
     sessionPins,
+    browserStreamTickets,
     sessionPresence,
     wakeAgent: wakeAgentFor,
     artifactLibraryFor,

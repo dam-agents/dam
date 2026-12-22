@@ -30,3 +30,6 @@ fi
 
 mkdir -p "$dest"
 cp -a "$cache/." "$dest/"
+node "$here/patch-browser-stream-web.mjs" "$dest"
+printf 'Selkies %s web client, MPL-2.0 (LICENSE), from its published wheel.\nSource: https://github.com/selkies-project/selkies/tree/%s\nModification: the worker VideoTrackGenerator guard excludes Safari (but not Chrome/Chromium), selecting the existing OffscreenCanvas output while retaining worker decoding and compositing.\n' \
+  "$version" "$version" >"$dest/NOTICE"
