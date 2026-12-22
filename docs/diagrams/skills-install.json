@@ -9,7 +9,7 @@
       "title": "api-server",
       "text": "skills",
       "kind": "control",
-      "code": "packages/api-server/src/modules/skills/services/skills-service.ts#async install(input: SkillInstallInput)"
+      "code": "packages/api-server/src/modules/skills/services/skills-service.ts#async install(requested: SkillInstallInput)"
     },
     {
       "id": "rt",

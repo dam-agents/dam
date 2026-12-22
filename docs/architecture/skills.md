@@ -1,6 +1,6 @@
 # Skills
 
-Last verified: 2026-12-11
+Last verified: 2026-12-21
 
 A **skill** is a directory with a `SKILL.md` manifest, which names and describes it, and the files beside it.
 DAM does not interpret skills: it carries them from external git repositories to the agent's disk, where the harness reads them.
@@ -48,6 +48,8 @@ A **Scanned Skill** is what a scan reports: the skill's name, a version that is 
 An **Installed Skill Ref** records that one skill from one source is installed at one version on one Agent.
 An install is declarative: the api-server records the ref and pushes the agent's desired state, and the agent fetches the skill ([runtime-delivery](runtime-delivery.md)).
 An agent holds a skill name from one path of a repository at a time.
+A ref names its source by the source's canonical URL, however the request writes it.
+So an update replaces the ref, and an uninstall removes it.
 
 A **Local Skill** is any skill directory on the agent's disk, however it got there.
 The api-server sorts Local Skills into two groups:
