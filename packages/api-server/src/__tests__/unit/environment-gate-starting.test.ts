@@ -13,6 +13,7 @@ import {
 } from "../../modules/environments/gate/environment-gate.js";
 import { createAgentWake } from "../../modules/agents/infrastructure/agent-wake.js";
 import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
+import { AgentWakeTimeoutError } from "../../modules/agents/index.js";
 import { environmentResourceFor } from "../helpers/environment-roles.js";
 
 const DOMAIN = "env.test";
@@ -361,6 +362,31 @@ describe("the gate while an Environment starts", () => {
     expect(again.headers.location).toBe("/a?b=1");
     expect(await w.status()).toBe("starting");
     expect(w.machine.wakes).toBe(2);
+  });
+
+  // TEST_SCENARIO: admitted visitors get a known startup cause, never the private controller message, on both page loads and API calls.
+  it("explains a budget refusal without exposing its internal message", async () => {
+    const w = await world({
+      ensureReady: async () => {
+        throw new AgentWakeTimeoutError({
+          agentId: "agent-pr-1",
+          timeoutMs: 1000,
+          durationMs: 0,
+          failure: {
+            kind: "over-budget",
+            message: "private-controller-detail",
+          },
+        });
+      },
+    });
+    const page = await w.request("/", PAGE);
+    expect(page.status).toBe(503);
+    expect(page.body).toContain("compute budget");
+    expect(page.body).not.toContain("private-controller-detail");
+    const api = await w.request("/api/items", { cookie: COOKIE });
+    expect(api.status).toBe(503);
+    expect(api.body).toContain("compute budget");
+    expect(api.body).not.toContain("private-controller-detail");
   });
 
   // TEST_SCENARIO: an app that answers with its own error is up, so it is relayed rather than hidden behind the loading page; page loads to an endpoint with no readiness path go to the app with no probe first, and a page load that finds nothing listening gets the loading page, whose status then probes.

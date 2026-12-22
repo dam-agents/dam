@@ -24,15 +24,16 @@ const CSS = `
  * UNIT_BOUNDARY_DESCRIPTION: The page an Environment address, or the share
  * host's front door for one, answers with when it does not let the visitor
  * through: a missing Environment, a visitor who may not open it, or one that
- * is not ready yet. It never names the Environment's owner or anything the
- * visitor could not already see in the address. A refusal on the share host
+ * is not ready yet. It never names the Environment's owner or exposes raw
+ * infrastructure errors. An admitted visitor may read a known startup cause.
+ * A refusal on the share host
  * offers to switch account, by the share host's own sign-out. A step of a
  * sign-in moves the browser on by itself, with a link for one that does not;
  * it is a page, not a redirect, so a sign-in through many endpoints never
  * reaches the browser's limit on redirects in a row. A page that waits for an
  * Environment to start shows that it is working, asks the gate's status every
  * few seconds, and reloads itself once the gate says the
- * app is ready or did not start, so the gate's own page says which. A start
+ * app is ready, did not start, or is gone, so the gate's own page says which. A start
  * that takes long is still waited for: the page says it is still starting and
  * asks less often, so a long install opens without a reload by hand. A page
  * that offers to try again links to where the gate starts afresh.
@@ -102,9 +103,12 @@ function waitScript(wait: { statusPath: string; slowAfterMs: number }) {
   function check() {
     if (!slow && Date.now() - started > c.slowAfterMs) stillStarting();
     fetch(c.status, { cache: "no-store", credentials: "same-origin" })
-      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (r) {
+        if (r.status === 404 || r.status === 410) return { state: "gone" };
+        return r.ok ? r.json() : null;
+      })
       .then(function (s) {
-        if (s && (s.state === "ready" || s.state === "failed")) return location.reload();
+        if (s && (s.state === "ready" || s.state === "failed" || s.state === "gone")) return location.reload();
         later();
       }, later);
   }

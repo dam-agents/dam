@@ -22,6 +22,7 @@ function browser(slowAfterMs = 300_000) {
   let nextId = 1;
   const page = {
     state: "starting",
+    status: 200,
     checks: [] as number[],
     reloads: 0,
     title: "Starting…",
@@ -46,7 +47,11 @@ function browser(slowAfterMs = 300_000) {
     fetch: async (url: string) => {
       expect(url).toBe(STATUS);
       page.checks.push(now);
-      return { ok: true, json: async () => ({ state: page.state }) };
+      return {
+        ok: page.status === 200,
+        status: page.status,
+        json: async () => ({ state: page.state }),
+      };
     },
     location: { reload: () => void (page.reloads += 1) },
     document: {
@@ -106,6 +111,17 @@ describe("the loading page", () => {
     expect(page.reloads).toBe(1);
     expect(page.heading).toBe("Starting…");
   });
+
+  // TEST_SCENARIO: deletion while the loading page is open must end polling, including an older deletion for which the gate has no saved address.
+  it.each([404, 410])(
+    "reloads into the gone page on status %s",
+    async (status) => {
+      const { page, advance } = browser();
+      page.status = status;
+      await advance(2_000);
+      expect(page.reloads).toBe(1);
+    },
+  );
 
   // TEST_SCENARIO: an install that takes fifteen minutes is still waited for: past five minutes the page says "still starting", asks every fifteen seconds, and still opens the app without a reload by hand.
   it("keeps waiting, more slowly, after five minutes", async () => {

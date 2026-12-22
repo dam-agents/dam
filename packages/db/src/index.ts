@@ -22,6 +22,7 @@ export {
   agentHiddenSkillSources,
   agentEnv,
   environments,
+  environmentTombstones,
   agentEnvironmentMembers,
   environmentMembers,
   agentEnvironmentAgentMembers,

@@ -72,7 +72,7 @@ export function createEnvironmentFrontDoor(deps: FrontDoorDeps): Hono {
 
   function page(
     c: Context,
-    status: 403 | 404,
+    status: 403 | 404 | 410,
     title: string,
     body: string,
     switchAccount?: { action: string; next: string },
@@ -105,6 +105,17 @@ export function createEnvironmentFrontDoor(deps: FrontDoorDeps): Hono {
         404,
         "No such App",
         "This link names no App, or one that was deleted.",
+      );
+
+    if (
+      "deleted" in record ||
+      (record.expiresAt !== null && record.expiresAt.getTime() <= Date.now())
+    )
+      return page(
+        c,
+        410,
+        "This App is gone",
+        "This App was deleted or expired. Ask the person who sent you the link for a new one.",
       );
 
     if (!isSignInToken(binding)) {

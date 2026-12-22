@@ -862,6 +862,12 @@ export const environments = pgTable(
   ],
 );
 
+// UNIT_BOUNDARY_DESCRIPTION: deleted App addresses, kept without an owner, access lists or runtime details so old links can explain that the App is gone. Endpoint names distinguish old links from invented ones; a new App reusing the host replaces this record.
+export const environmentTombstones = pgTable("environment_tombstones", {
+  host: text("host").primaryKey(),
+  endpoints: jsonb("endpoints").$type<{ name: string }[]>().notNull(),
+});
+
 // UNIT_BOUNDARY_DESCRIPTION: the Agent Environment Members of each Agent: one row per email its owner names, who may open every Environment of that Agent.
 export const agentEnvironmentMembers = pgTable(
   "agent_environment_members",
