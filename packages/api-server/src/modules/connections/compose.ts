@@ -453,6 +453,20 @@ export function createRestrictedConnectionHosts(
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: answers the egress check which credential each grant of an Agent names now, by Connection: the key of a derived credential, or null for the Connection's own Secret. It reads the held grants for each request, with no cache, so a sub-agent's follow its parent's from the next request. */
+export function createHeldCredentialKeys(
+  db: Db,
+): (agentId: string) => Promise<ReadonlyMap<string, string | null>> {
+  const repo = createConnectionsRepository(db);
+  return async (agentId) =>
+    new Map(
+      (await repo.listAgentGrants(agentId)).map((grant) => [
+        grant.connectionId,
+        grant.derivedKey,
+      ]),
+    );
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which grant limits the tool calls of a request of an Agent to a host, and the rule of each tool. Any MCP Connection with a Secret can limit its own MCP host, so it reads the Agent's granted Connections with each grant's tool access once for each request, with no cache, and the owner's change holds from the next request. The one read answers every host the check looks up, and whether the Agent holds a limiting grant on any host, for a request whose real host the gateway did not say.
 export function createToolAccessConnections(
   db: Db,

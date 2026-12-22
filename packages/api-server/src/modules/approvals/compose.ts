@@ -43,6 +43,7 @@ import {
   type PlatformItself,
 } from "./services/ext-authz-gate.js";
 import { createWithinParentGate } from "./services/within-parent-gate.js";
+import { createCredentialBindingGate } from "./services/credential-binding-gate.js";
 import {
   createToolAccessGate,
   type ToolAccessConnections,
@@ -159,6 +160,8 @@ interface ComposeApprovalsSystemDeps {
   platformAllowedAuthorities: readonly string[];
   /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, an App included, whose network rules bound every request of the sub-agent; null for every other Agent. */
   parentOf: (agentId: string) => Promise<string | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the key of the credential each grant of an Agent names, by Connection, read through the held grants; null names the Connection's own Secret. Every credential the gateway injects must be the one named here. */
+  heldKeysOf: (agentId: string) => Promise<ReadonlyMap<string, string | null>>;
   platformItself?: PlatformItself;
   promotionRulesOf: (
     agentId: string,
@@ -181,6 +184,7 @@ export type {
 } from "./services/restricted-model-gate.js";
 export type { OwnerRequestPorts } from "./services/owner-request-ports.js";
 export type { GatewayBody } from "./domain/check-body.js";
+export type { InjectedCredential } from "./services/ext-authz-gate.js";
 export type {
   HeldPromptOutcome,
   HeldPromptRequest,
@@ -215,38 +219,42 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
     ...(deps.isRestricted ? { isRestricted: deps.isRestricted } : {}),
   };
-  const gate = createWithinParentGate({
+  const gate = createCredentialBindingGate({
+    heldKeysOf: deps.heldKeysOf,
     parentOf: deps.parentOf,
-    ruleMatcher: deps.ruleMatcher,
-    providerScopes: deps.providerScopes,
-    rulesOf: deps.promotionRulesOf,
-    platformAllowedAuthorities: deps.platformAllowedAuthorities,
-    gate: createExtAuthzGate({
-      repo,
-      bus: deps.bus,
-      identityResolver: deps.identityResolver,
+    gate: createWithinParentGate({
+      parentOf: deps.parentOf,
       ruleMatcher: deps.ruleMatcher,
       providerScopes: deps.providerScopes,
-      attendance: deps.attendance,
-      cardReach: deps.cardReach,
-      waiters,
-      releases,
-      spend: deps.spend,
-      questions: createSpendLimitQuestions({ repo }),
-      webSearch: createWebSearchGate({
-        ...webSearchHold,
-        control: deps.webSearch.control,
-        platformSearch: deps.webSearch.platformSearch,
-      }),
-      restrictedModels: createRestrictedModelGate(deps.restrictedModels),
-      toolAccess: createToolAccessGate({
-        connections: deps.toolAccessConnections,
-      }),
-      toolCallLabels: deps.toolCallLabels,
-      holdSeconds: deps.holdSeconds,
-      allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
+      rulesOf: deps.promotionRulesOf,
       platformAllowedAuthorities: deps.platformAllowedAuthorities,
-      ...(deps.platformItself ? { platformItself: deps.platformItself } : {}),
+      gate: createExtAuthzGate({
+        repo,
+        bus: deps.bus,
+        identityResolver: deps.identityResolver,
+        ruleMatcher: deps.ruleMatcher,
+        providerScopes: deps.providerScopes,
+        attendance: deps.attendance,
+        cardReach: deps.cardReach,
+        waiters,
+        releases,
+        spend: deps.spend,
+        questions: createSpendLimitQuestions({ repo }),
+        webSearch: createWebSearchGate({
+          ...webSearchHold,
+          control: deps.webSearch.control,
+          platformSearch: deps.webSearch.platformSearch,
+        }),
+        restrictedModels: createRestrictedModelGate(deps.restrictedModels),
+        toolAccess: createToolAccessGate({
+          connections: deps.toolAccessConnections,
+        }),
+        toolCallLabels: deps.toolCallLabels,
+        holdSeconds: deps.holdSeconds,
+        allowOnceOutlivesClient: deps.allowOnceOutlivesClient,
+        platformAllowedAuthorities: deps.platformAllowedAuthorities,
+        ...(deps.platformItself ? { platformItself: deps.platformItself } : {}),
+      }),
     }),
   });
   const sweeper = createDeliverySweeper({

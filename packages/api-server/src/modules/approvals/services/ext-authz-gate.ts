@@ -50,6 +50,7 @@ export type ExtAuthzDecision =
         | "rule"
         | "outside"
         | "parent"
+        | "credential"
         | "web-search"
         | "restricted-model"
         | "restricted-platform"
@@ -63,6 +64,11 @@ type SpendCall = Omit<
   Parameters<SpendCheck["checkCall"]>[0],
   "agentId" | "ownerSub" | "startedAt"
 >;
+
+export interface InjectedCredential {
+  readonly connectionId: string;
+  readonly key: string | null;
+}
 
 interface ExtAuthzGateInput {
   agentId: string;
@@ -83,6 +89,8 @@ interface ExtAuthzGateInput {
   connectionId?: string | null;
   /* UNIT_BOUNDARY_DESCRIPTION: the server name of the request's TLS session, which a chain that checks bodies sends. It names the chain that carries the request, whatever Host header the agent wrote. */
   tlsHost?: string | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Connection credentials the gateway injects on the route the request took, each by its Connection and the key of its Secret, null for the Connection's own. An empty list injects none. Null, or left out, is a gateway rendered before it said so. */
+  injects?: readonly InjectedCredential[] | null;
   /* UNIT_BOUNDARY_DESCRIPTION: aborts when the gateway cancels the check, which it does when the client that sent the request goes away. A held tool call then stops waiting, so it never uses up an approval on a request nobody reads. */
   signal?: AbortSignal;
 }

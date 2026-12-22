@@ -69,6 +69,7 @@ func gatewayUpstreamTrustedCA(cfg *config.Config) string {
 
 type envoyCredential struct {
 	ConnectionID   string
+	Key            string
 	TemplateID     string
 	SecretName     string
 	HeaderName     string
@@ -88,6 +89,7 @@ func (c envoyCredential) QueryParamFilterName() string {
 
 type envoySigner struct {
 	ConnectionID   string
+	Key            string
 	TemplateID     string
 	SecretName     string
 	VolumeName     string
@@ -670,6 +672,7 @@ func expandConnectionSecret(s corev1.Secret) []hostCredential {
 			opts: opts,
 			cred: &envoyCredential{
 				ConnectionID:   s.Labels[envoyConnectionLabel],
+				Key:            derivedKeyOf(s),
 				TemplateID:     connectionTemplateID(s),
 				SecretName:     s.Name,
 				PathPattern:    e.PathPattern,
@@ -681,6 +684,14 @@ func expandConnectionSecret(s corev1.Secret) []hostCredential {
 		})
 	}
 	return out
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the key a derived credential's Secret carries, which its grant names; empty for a Connection's own Secret.
+func derivedKeyOf(s corev1.Secret) string {
+	if s.Labels[envoySecretTypeLabel] != envoySecretTypeConnectionDerived {
+		return ""
+	}
+	return s.Labels[envoyDerivedKeyLabel]
 }
 
 func connectionTemplateID(s corev1.Secret) string {
@@ -744,6 +755,7 @@ func signerFor(s corev1.Secret, entries []connectionHostInjection, e connectionH
 	}
 	return &envoySigner{
 		ConnectionID:   s.Labels[envoyConnectionLabel],
+		Key:            derivedKeyOf(s),
 		TemplateID:     connectionTemplateID(s),
 		SecretName:     s.Name,
 		VolumeName:     "cred-" + s.Name,
