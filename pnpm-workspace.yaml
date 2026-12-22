@@ -45,7 +45,8 @@ allowBuilds:
 overrides:
   "esbuild@<0.25.0": "0.25.12"
   # GHSA-3924-r96c-gp9w: @earendil-works/pi-coding-agent 1.10.0 pins minimatch
-  # 11.0.9 exactly, and no release of it takes 11.0.10's fix.
+  # 11.0.9 exactly. 1.11.0 (2026-12-21 22:22 UTC) pins a fixed one: drop this
+  # with the move to it.
   "@earendil-works/pi-coding-agent>minimatch": "11.0.10"
 
 packageExtensions:
