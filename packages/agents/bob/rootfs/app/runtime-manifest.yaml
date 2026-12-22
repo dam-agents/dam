@@ -34,7 +34,7 @@ modelRouter:
 # Declared so the runtime answers initialize before any harness process runs.
 # Re-captured from the image pin by test:harness-initialize-capabilities.
 initializeCapabilities:
-  agentCapabilities: {"loadSession": true, "sessionCapabilities": {"list": {}, "delete": {}, "resume": {}, "close": {}}, "promptCapabilities": {"embeddedContext": true, "image": true}, "mcpCapabilities": {"http": true, "sse": true}}
+  agentCapabilities: {"_meta": {"bob/extensions": {"version": 1}}, "loadSession": true, "sessionCapabilities": {"list": {}, "delete": {}, "resume": {}, "close": {}}, "promptCapabilities": {"embeddedContext": true, "image": true}, "mcpCapabilities": {"http": true}}
   authMethods: [{"id": "sso", "name": "Log in with SSO", "description": "Opens your browser to authenticate with IBM SSO"}]
   agentInfo: {"name": "bob-shell", "title": "Bob"}
 
