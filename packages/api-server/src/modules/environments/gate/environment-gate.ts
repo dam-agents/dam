@@ -49,6 +49,7 @@ import {
 } from "./bearer.js";
 import { createEndpointReadiness } from "./endpoint-readiness.js";
 import { renderGatePage } from "./pages.js";
+import { describeAppStartFailure } from "./start-failure.js";
 
 const FORWARD_PREFIX = "/api/environment/forward/";
 const DECLARED_PORTS_HEADER = "x-platform-environment-ports";
@@ -181,7 +182,7 @@ export function createEnvironmentGate(
   const signInCookieName = secure ? SIGNIN_COOKIE_SECURE : SIGNIN_COOKIE_PLAIN;
   const lastStamp = new Map<string, number>();
   const waking = new Set<string>();
-  const wakeFailedAt = new Map<string, number>();
+  const wakeFailures = new Map<string, { at: number; message: string }>();
   const readiness = createEndpointReadiness<ProbeTarget>({
     probe,
     ...(deps.readinessRetryMs !== undefined
@@ -259,12 +260,19 @@ export function createEnvironmentGate(
 
   async function resolve(
     hostHeader: string | undefined,
-  ): Promise<Resolved | "none" | null> {
+  ): Promise<Resolved | "none" | "gone" | null> {
     const parsed = parseAddress(hostHeader, deps.domain);
     if (!parsed) return null;
     const record = await deps.repo.getByHost(parsed.host);
-    const endpoint = record?.endpoints.find((e) => e.name === parsed.endpoint);
-    if (!record || !endpoint) return "none";
+    if (!record) return "none";
+    if ("deleted" in record)
+      return record.endpoints.some((e) => e.name === parsed.endpoint)
+        ? "gone"
+        : "none";
+    const endpoint = record.endpoints.find((e) => e.name === parsed.endpoint);
+    if (!endpoint) return "none";
+    if (record.expiresAt !== null && record.expiresAt.getTime() <= Date.now())
+      return "gone";
     return {
       record,
       port: endpoint.port,
@@ -312,8 +320,8 @@ export function createEnvironmentGate(
 
   // UNIT_BOUNDARY_DESCRIPTION: wakes the Environment and says at once whether its machine runs, is still waking, or could not be woken; a request never waits for a wake. A wake that failed is not tried again for half a minute, so a waiting page can say it did not start, unless the visitor asks to try again. A finished wake forgets what was known of its endpoints, since their apps start again.
   function machine(agentId: string): Promise<MachineState> {
-    const failed = wakeFailedAt.get(agentId);
-    if (failed !== undefined && Date.now() - failed < WAKE_FAILED_HOLD_MS)
+    const failed = wakeFailures.get(agentId);
+    if (failed !== undefined && Date.now() - failed.at < WAKE_FAILED_HOLD_MS)
       return Promise.resolve("failed");
     if (waking.has(agentId)) return Promise.resolve("waking");
     return new Promise((resolve) => {
@@ -328,7 +336,7 @@ export function createEnvironmentGate(
         })
         .then(
           () => {
-            wakeFailedAt.delete(agentId);
+            wakeFailures.delete(agentId);
             if (slept) readiness.forget(agentId);
             resolve("ready");
           },
@@ -337,8 +345,11 @@ export function createEnvironmentGate(
               { agentId, error: (e as Error).message },
               "environment-gate.wake.failed",
             );
-            if (wakeFailedAt.size > 10_000) wakeFailedAt.clear();
-            wakeFailedAt.set(agentId, Date.now());
+            if (wakeFailures.size > 10_000) wakeFailures.clear();
+            wakeFailures.set(agentId, {
+              at: Date.now(),
+              message: describeAppStartFailure(e),
+            });
             resolve("failed");
           },
         )
@@ -376,20 +387,18 @@ export function createEnvironmentGate(
     gateHeaders(c);
     c.header("Retry-After", String(RETRY_AFTER_S));
     siblingCors(c, record);
+    const failure =
+      wakeFailures.get(record.agentId)?.message ??
+      "The App could not be started.";
     if (!isPageLoad(c))
-      return c.text(
-        state === "failed"
-          ? "The App could not be started."
-          : "The App is starting.",
-        503,
-      );
+      return c.text(state === "failed" ? failure : "The App is starting.", 503);
     const url = new URL(c.req.url);
     return c.html(
       state === "failed"
         ? renderGatePage({
             brandName: deps.brandName,
             title: "Did not start",
-            body: "The App could not be started.",
+            body: failure,
             retry: `${START_PATH}?next=${encodeURIComponent(`${url.pathname}${url.search}`)}`,
           })
         : renderGatePage({
@@ -649,6 +658,21 @@ export function createEnvironmentGate(
       return c.text("An agent key opens App addresses only.", 421);
     }
     if (resolved === null) return next();
+    if (resolved === "gone") {
+      gateHeaders(c);
+      const body =
+        "This App was deleted or expired. Ask the person who sent you the link for a new one.";
+      return isPageLoad(c)
+        ? c.html(
+            renderGatePage({
+              brandName: deps.brandName,
+              title: "This App is gone",
+              body,
+            }),
+            410,
+          )
+        : c.text(body, 410);
+    }
     if (resolved === "none")
       return page(
         c,
@@ -911,7 +935,7 @@ export function createEnvironmentGate(
   async function admitted(c: Context, resolved: Resolved): Promise<Response> {
     const { record } = resolved;
     if (c.req.path === START_PATH) {
-      wakeFailedAt.delete(record.agentId);
+      wakeFailures.delete(record.agentId);
       gateHeaders(c);
       return c.redirect(safeNext(c.req.query("next")), 302);
     }
@@ -999,6 +1023,7 @@ export function createEnvironmentGate(
       const resolved = await resolve(req.headers.host);
       if (resolved === null || resolved === "none")
         return refuseUpgrade(socket, "404 Not Found");
+      if (resolved === "gone") return refuseUpgrade(socket, "410 Gone");
       const url = new URL(req.url ?? "/", "http://x");
       if (url.pathname.startsWith(RESERVED_PREFIX))
         return refuseUpgrade(socket, "404 Not Found");

@@ -118,10 +118,10 @@ Its owner can remove that rule, which deletes the key; restoring it issues a new
 ### Waking and starting
 
 A request to a sleeping App starts its wake.
-While it wakes, or while nothing behind the endpoint can answer yet, a page load gets a loading page that reloads into its software once it is ready.
-Any other request gets a plain "try again" answer, so a monitor never reads it as up.
-An endpoint may declare a readiness path, for software that answers before it can serve.
+While it wakes, a loading page waits for its software to answer, or for its declared readiness path to succeed.
+Other requests get a plain failure response until the machine runs.
 Once the software answers, every response is its own.
+[App address lifetime](app-address-lifetime.md) describes startup failures and the explanation kept at a deleted or expired App's address.
 
 ### An install inside an App
 

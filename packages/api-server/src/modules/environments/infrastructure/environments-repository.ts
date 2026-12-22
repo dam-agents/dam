@@ -1,10 +1,23 @@
-import { and, eq, isNotNull, lt, type Db, environments as table } from "db";
-import type { EnvironmentRecord } from "../domain/environment.js";
+import {
+  and,
+  eq,
+  isNotNull,
+  lt,
+  type Db,
+  environments as table,
+  environmentTombstones,
+} from "db";
+import type {
+  DeletedEnvironmentRecord,
+  EnvironmentRecord,
+} from "../domain/environment.js";
 
 export interface EnvironmentsRepository {
   insert(record: EnvironmentRecord): Promise<void>;
   get(agentId: string): Promise<EnvironmentRecord | null>;
-  getByHost(host: string): Promise<EnvironmentRecord | null>;
+  getByHost(
+    host: string,
+  ): Promise<EnvironmentRecord | DeletedEnvironmentRecord | null>;
   listByOwningAgent(owningAgentId: string): Promise<EnvironmentRecord[]>;
   listByOwner(owner: string): Promise<EnvironmentRecord[]>;
   listExpired(now: Date): Promise<EnvironmentRecord[]>;
@@ -39,7 +52,12 @@ function fromRow(row: Row): EnvironmentRecord {
 export function createEnvironmentsRepository(db: Db): EnvironmentsRepository {
   return {
     async insert(record) {
-      await db.insert(table).values(record);
+      await db.transaction(async (tx) => {
+        await tx.insert(table).values(record);
+        await tx
+          .delete(environmentTombstones)
+          .where(eq(environmentTombstones.host, record.host));
+      });
     },
 
     async get(agentId) {
@@ -52,7 +70,12 @@ export function createEnvironmentsRepository(db: Db): EnvironmentsRepository {
 
     async getByHost(host) {
       const [row] = await db.select().from(table).where(eq(table.host, host));
-      return row ? fromRow(row) : null;
+      if (row) return fromRow(row);
+      const [deleted] = await db
+        .select()
+        .from(environmentTombstones)
+        .where(eq(environmentTombstones.host, host));
+      return deleted ? { ...deleted, deleted: true } : null;
     },
 
     async listByOwningAgent(owningAgentId) {
@@ -104,7 +127,20 @@ export function createEnvironmentsRepository(db: Db): EnvironmentsRepository {
     },
 
     async delete(agentId) {
-      await db.delete(table).where(eq(table.agentId, agentId));
+      await db.transaction(async (tx) => {
+        const [deleted] = await tx
+          .delete(table)
+          .where(eq(table.agentId, agentId))
+          .returning({ host: table.host, endpoints: table.endpoints });
+        if (!deleted) return;
+        await tx
+          .insert(environmentTombstones)
+          .values({
+            host: deleted.host,
+            endpoints: deleted.endpoints.map(({ name }) => ({ name })),
+          })
+          .onConflictDoNothing();
+      });
     },
   };
 }

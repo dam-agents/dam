@@ -14,6 +14,12 @@ export interface EnvironmentRecord {
   createdAt: Date;
 }
 
+export interface DeletedEnvironmentRecord {
+  deleted: true;
+  host: string;
+  endpoints: { name: string }[];
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: an expiry as the owner or the Owning Agent asks for it: a date, or "never" to keep the Environment until someone deletes it.
 export type ExpiryRequest = Date | "never";
 

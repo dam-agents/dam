@@ -304,6 +304,14 @@ There is no build of a pull request: a change is tested after it merges, in the 
   "Sandbox" is still right for the machine an agent runs in (an App, a "sandbox image"), "image" for a picture or what an agent runs, and "shell" in *Bob Shell* or a shell command.
 - The UI follows the system's light or dark theme until the user picks one under Settings → Appearance.
 
+## App links
+
+A deleted or expired App's saved endpoint address shows **This App is gone**, without asking the visitor to sign in.
+It offers no retry and names neither the owner nor a deletion time.
+An unknown address still shows **No such App**; deletions made before address retention began do too.
+A loading page whose App disappears should leave its spinner and show the explanation.
+For a live App that cannot start, an admitted visitor sees a safe explanation and **Try again**, never a raw controller error.
+
 ## CLI and API
 
 The published CLI is the npm package `@dam-agents/cli` (`dam`).
