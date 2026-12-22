@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: a sub-agent is an ordinary Agent shown under its parent. The sidebar lists it one level in under its parent, and only an Agent with sub-agents has rows under it; a sub-agent whose parent the viewer does not list stands at the top level. A sub-agent's General page names its parent, with a link, says what the parent may do with it and that it is deleted with its parent. Deleting an Agent names the sub-agents that go with it, in the confirmation and on the Delete action.
+// TEST_OVERVIEW: a sub-agent is an ordinary Agent shown under its parent. The sidebar lists it one level in under its parent, and only an Agent with sub-agents has rows under it; a sub-agent whose parent the viewer does not list stands at the top level. An agent view lists the open Agent's family: its parent when it is a sub-agent, else the Agent, then that one's sub-agents. A sub-agent's General page names its parent, with a link, says what the parent may do with it and that it is deleted with its parent. Deleting an Agent names the sub-agents that go with it, in the confirmation and on the Delete action.
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +19,7 @@ vi.mock("../../modules/agents/api/queries.js", () => ({
   useAgents: () => ({ data: { list: state.agents, shared: [] } }),
 }));
 
-const { nestSubAgents, deleteDescription } =
+const { familyOf, nestSubAgents, deleteDescription } =
   await import("../../modules/agents/lib/sub-agents.js");
 const { SubAgentParentNotice } =
   await import("../../modules/agents/components/sub-agent-parent-notice.js");
@@ -139,6 +139,42 @@ describe("a sub-agent's General page", () => {
     expect(
       text(createElement(SubAgentParentNotice, { agent: agent("scratch") })),
     ).toBe("");
+  });
+});
+
+describe("an agent view's family", () => {
+  const family = (open: string, agents: AgentView[]) =>
+    familyOf(open, agents).map(({ id }) => id);
+  const listed = [
+    agent("builder"),
+    agent("tester", "builder"),
+    agent("scratch"),
+    agent("checker", "builder"),
+  ];
+
+  // TEST_SCENARIO: the user opens builder; the view lists builder and both its sub-agents, in the list's order, and leaves scratch out.
+  it("lists an open Agent with its sub-agents", () => {
+    expect(family("builder", listed)).toEqual(["builder", "tester", "checker"]);
+  });
+
+  // TEST_SCENARIO: the user opens tester, a sub-agent; the view still lists its parent builder and its sibling checker, so the user keeps their place.
+  it("lists an open sub-agent's parent and siblings", () => {
+    expect(family("tester", listed)).toEqual(["builder", "tester", "checker"]);
+  });
+
+  // TEST_SCENARIO: the open Agent has no sub-agent; the view lists it alone, as before.
+  it("lists an Agent with no sub-agent alone", () => {
+    expect(family("scratch", listed)).toEqual(["scratch"]);
+  });
+
+  // TEST_SCENARIO: the viewer lists tester but not its parent; the view lists tester alone rather than a parent the viewer cannot see.
+  it("lists a sub-agent alone when its parent is not listed", () => {
+    expect(family("tester", [agent("tester", "builder")])).toEqual(["tester"]);
+  });
+
+  // TEST_SCENARIO: the open Agent is not in the list, as for a Shared Agent in the own Agents section; the view lists nothing.
+  it("lists nothing for an Agent the list leaves out", () => {
+    expect(family("elsewhere", listed)).toEqual([]);
   });
 });
 

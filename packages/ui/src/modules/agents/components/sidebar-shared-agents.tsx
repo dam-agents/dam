@@ -13,7 +13,7 @@ import { shownSessionId } from "../../sessions/lib/shown-session.js";
 import { useAutoWakeOnSidebarOpen } from "../hooks/use-auto-wake-on-sidebar-open.js";
 import { useSidebarSharedAgents } from "../hooks/use-sidebar-agents.js";
 import { holds } from "../lib/agent-permissions.js";
-import { nestSubAgents } from "../lib/sub-agents.js";
+import { familyOf, nestSubAgents } from "../lib/sub-agents.js";
 import { AgentAvatar, avatarMood } from "./avatar/agent-avatar.js";
 import { RestrictedAgentIcon } from "./restricted-agent-icon.js";
 import { SidebarAgentActions } from "./sidebar-agent-actions.js";
@@ -27,9 +27,11 @@ import { SidebarAgentActions } from "./sidebar-agent-actions.js";
  * new chat, as an own Agent does; any other row opens the agent's settings.
  * A disabled Agent keeps its row, with the grey avatar Home gives one: a
  * click opens its disabled chat without narrowing the sidebar, since its
- * Sessions are on the stopped machine. In an agent view it shows only the
- * selected Agent, when that one is shared. A sub-agent's row sits under its
- * parent's, one level in, when the parent is shared too.
+ * Sessions are on the stopped machine. In an agent view it shows the
+ * selected Agent's family when that one is shared: its shared parent when it
+ * is a sub-agent, else the Agent itself, with that one's shared sub-agents. A
+ * sub-agent's row sits under its parent's, one level in, when the parent is
+ * shared too.
  */
 export function SidebarSharedAgents({
   stickyHeaderClassName,
@@ -86,10 +88,12 @@ export function SidebarSharedAgents({
   };
 
   if (sidebarAgent !== null) {
-    const viewed = shared.find((agent) => agent.id === sidebarAgent);
-    return viewed ? (
+    const family = familyOf(sidebarAgent, shared);
+    return family.length > 0 ? (
       <ul className="flex flex-col gap-px" data-testid="sidebar-shared-agents">
-        {row(viewed)}
+        {nestSubAgents(family).map(({ agent, subAgents }) =>
+          row(agent, subAgents),
+        )}
       </ul>
     ) : null;
   }

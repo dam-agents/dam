@@ -18,6 +18,17 @@ export function parentOf(
   return agents.find((agent) => agent.id === parentId) ?? null;
 }
 
+/** UNIT_BOUNDARY_DESCRIPTION: the Agents an agent view lists, so a user who opens an Agent or one of its sub-agents keeps the whole family in view: the parent when the open Agent is a sub-agent whose parent the caller lists, else the open Agent itself, then that one's sub-agents, in the list's order. Empty when the caller does not list the open Agent. */
+export function familyOf(
+  agentId: string,
+  agents: readonly AgentView[],
+): AgentView[] {
+  const open = agents.find((agent) => agent.id === agentId);
+  if (!open) return [];
+  const root = parentOf(agentId, agents) ?? open;
+  return [root, ...subAgentsOf(root.id, agents)];
+}
+
 export interface NestedAgent {
   agent: AgentView;
   subAgents: AgentView[];
