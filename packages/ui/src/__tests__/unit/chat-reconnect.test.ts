@@ -319,6 +319,7 @@ vi.doMock("../../modules/agents/api/queries.js", async (importOriginal) => ({
   }),
   useAgents: () => ({ data: { list: [], shared: [] } }),
   useAgentRunState: () => fake.state,
+  useAgentName: () => "Code Guardian",
   useAgentDisplayName: () => "Code Guardian",
 }));
 mockModule("../../modules/agents/api/skills.js", {

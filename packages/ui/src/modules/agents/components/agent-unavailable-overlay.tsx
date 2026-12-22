@@ -50,7 +50,7 @@ export function AgentUnavailableOverlay({
 }: {
   agent: AgentView | null;
   display: AgentDisplay | null;
-  name: string;
+  name: string | null;
   onBack: () => void;
 }) {
   const { wake } = useWakeAgent();
@@ -60,13 +60,15 @@ export function AgentUnavailableOverlay({
     return (
       <OverlayFrame onBack={onBack}>
         <Spinner size={40} />
-        <h2 className="text-5xl font-normal tracking-tight text-foreground">
-          {name}
-        </h2>
+        {name !== null && (
+          <h2 className="text-5xl font-normal tracking-tight text-foreground">
+            {name}
+          </h2>
+        )}
         <p className="max-w-105 text-sm text-muted-foreground">
           Loading agent…
         </p>
-        <StartupTip sandbox={name} />
+        <StartupTip sandbox={name ?? "<agent>"} />
       </OverlayFrame>
     );
   }
