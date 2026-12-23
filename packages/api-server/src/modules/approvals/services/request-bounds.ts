@@ -24,8 +24,8 @@ export type RequestBound = (
   request: GateRequest,
 ) => Promise<OutOfBounds | null>;
 
-/* UNIT_BOUNDARY_DESCRIPTION: the bounds of every request of an Agent, each named, so an egress check built without one of them does not compile. `grants` holds what the gateway sends to what the Agent is granted. */
-export type RequestBounds = Readonly<Record<"grants", RequestBound>>;
+/* UNIT_BOUNDARY_DESCRIPTION: the bounds of every request of an Agent, each named, so an egress check built without one of them does not compile. `parent` holds a sub-agent's requests to its parent's network rules; `grants` holds what the gateway sends to what the Agent is granted. */
+export type RequestBounds = Readonly<Record<"parent" | "grants", RequestBound>>;
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Puts the whole egress check inside its bounds. A

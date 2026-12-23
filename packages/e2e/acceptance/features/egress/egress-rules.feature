@@ -87,6 +87,24 @@ Feature: An agent's egress rules
       Then Ada sees that "helper" got status 403
       And Ada sees that "helper" was refused by the rule denying "GET" requests to "postman-echo.com/headers"
 
+  Rule: A sub-agent reaches only what its parent's network rules allow
+
+    Example: tester is refused the status page that Ada denies builder
+      Given Ada has an agent called "builder" with a running sub-agent called "tester"
+      And Ada has allowed "GET" requests to "postman-echo.com/status/*" for "builder"
+      And Ada has allowed "GET" requests to "postman-echo.com/status/*" for "tester"
+      And Ada has denied "GET" requests to "postman-echo.com/status/204" for "builder"
+      When Ada asks "tester" to call "https://postman-echo.com/status/204"
+      Then Ada sees that "tester" got status 403
+      And Ada sees that "tester" was refused, because the network rules of its parent do not allow "postman-echo.com"
+
+    Example: tester reads the status page that Ada allows for builder too
+      Given Ada has an agent called "builder" with a running sub-agent called "tester"
+      And Ada has allowed "GET" requests to "postman-echo.com/status/*" for "builder"
+      And Ada has allowed "GET" requests to "postman-echo.com/status/*" for "tester"
+      When Ada asks "tester" to call "https://postman-echo.com/status/204"
+      Then Ada sees that "tester" got status 204
+
   Rule: With network approvals in the chat, the agent's chat shows its waiting network approvals
 
     @ui

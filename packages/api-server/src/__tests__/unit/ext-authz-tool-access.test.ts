@@ -560,7 +560,7 @@ describe("a grant that follows a read-only Connection at the gate", () => {
 });
 
 async function flushMicrotasks(): Promise<void> {
-  for (let i = 0; i < 20; i++) await Promise.resolve();
+  for (let i = 0; i < 40; i++) await Promise.resolve();
 }
 
 describe("a Connection that needs approval at the gate", () => {

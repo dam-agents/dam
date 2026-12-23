@@ -1,6 +1,6 @@
 # Web search control
 
-Last verified: 2026-12-16
+Last verified: 2026-12-23
 
 A model provider can run a web search for the model inside a model call.
 That search leaves from the provider's network, so the agent's egress rules never see it or the query the model wrote.
@@ -19,9 +19,11 @@ With the setting on, the gateway sends the whole body of every model-provider re
 Other requests send no body for this control.
 A body too long to send whole is refused, since a check that read only part of it could be padded past.
 
-The gateway and the gate both read the setting from the Agent's definition, so they always agree.
-Turning the setting on or off restarts that agent's gateway, a few seconds without egress, and the UI warns first.
-A sub-agent, an [App](apps.md) included, has a gateway of its own and starts with its parent's setting ([sub-agents](sub-agents.md#what-a-new-sub-agent-holds)).
+The gateway and the gate both read the setting from the Agent's definition, so they agree.
+Turning it on or off restarts that agent's gateway, a few seconds without egress, and the UI warns first.
+A [sub-agent](sub-agents.md), an [App](apps.md) included, starts with its parent's setting, and turning a parent's on turns its sub-agents' on.
+It stays on while the parent's is, and after the parent's turns off.
+The gate reads the parent's too, so a sub-agent's call its gateway did not send whole is refused.
 A [Restricted Agent](restricted-agent-models.md) has the setting on from its create, and it cannot be turned off, since the egress check reads the agent's model calls from these bodies.
 
 ### The gate reads the call
@@ -51,7 +53,8 @@ On an install with no search key, a Codex agent then has no web search, and the 
 For a search, the gate first reads the agent's **web search rule**: one per agent, allow or deny, never keyed on a query, because the agent writes the query.
 An allow rule does not answer a query that looks sensitive: the [query check](web-search-query-check.md) holds it for the owner.
 The rule is stored apart from the agent's egress rules, so no egress rule lets a search through.
-An App's search is its own, as its network requests are, and its approval names the App.
+A sub-agent's search, an App's included, has its own rule and approval, named after it, and its parent's rule holds too.
+A parent's deny refuses it, and it runs unasked only when both rules allow it.
 
 With no rule, a search in a run nobody attends is refused at once, following [owner requests in Slack](slack-owner-requests.md).
 The refusal leaves its approval for the owner, and says how to add a rule that lets such runs search.
@@ -72,11 +75,11 @@ The rule stays when the setting turns off, and applies again when it turns back 
 An install may hold one key of a search provider ([configuration](../configuration.md#web-search)).
 It sits in the api-server's credentials Secret; no machine and no gateway holds it.
 With a key, an agent with the setting on gets the platform MCP server's `web_search` tool, on every harness.
-The tool takes a query and returns a few results, each a title, a link and a snippet.
+The tool takes a query and returns a few results: a title, a link and a snippet each.
 
 The tool asks [the hold](#the-hold)'s question itself, on the same rule and the same approval, because platform MCP calls do not pass the gate.
 The api-server then runs exactly the query the approval shows, and only that query text leaves the cluster.
-A call cannot wait as long as an approval stays open, so after a few minutes it answers that the search still waits.
+A call cannot wait as long as an approval, so after a few minutes it answers that the search still waits.
 Calling again with the same query joins the approval.
 One "Allow once" runs one search.
 
@@ -90,7 +93,7 @@ Each search the provider answered is booked in the [spend ledger](spend-limits.m
 Claude Code asks its own permission to use its search tool, so the owner could be asked twice.
 With the setting on, Claude Code's managed settings allow its search tool, so the gateway's question is the only one.
 Other tools still follow [tool approval](tool-approval.md).
-This is a convenience, not the control: an agent that changes its own settings changes only who asks first.
+This is a convenience, not the control: an agent changing its own settings changes only who asks first.
 
 ### What an allowed or refused search does
 
@@ -99,7 +102,7 @@ An allowed platform search runs the one query the approval shows, and a refused 
 The IBM LiteLLM proxy may search again with queries the model writes after the first results, so the approval says an allowed search may run more queries.
 
 A refused search is answered as a successful reply whose search failed, with a text that says the platform refused it and why.
-The agent reads the failed search and keeps working, where a refused model call would end its session.
+The agent reads the failed search and keeps working; a refused model call would end its session.
 Claude Code then falls back to fetching pages, which leave from the machine under the agent's egress rules.
 The spend ledger drops a refused call ([spend-limits](spend-limits.md)).
 
@@ -111,6 +114,7 @@ The spend ledger drops a refused call ([spend-limits](spend-limits.md)).
 - The install's search key never reaches an agent's machine or a gateway, and only the query of an allowed search leaves the cluster.
 - A provider search that cannot be held is refused, even when the rule allows search.
 - Only the answer that settles an approval writes the rule.
+- No sub-agent's search runs unasked unless its parent's rule allows it too.
 
 ## Limits
 
@@ -119,7 +123,7 @@ The spend ledger drops a refused call ([spend-limits](spend-limits.md)).
 - A harness other than Codex that declares a provider search is not reconfigured: its model calls are refused until its search is turned off.
 - The control covers the agent's model-provider Connections.
   A model API the agent reaches with a key of its own is governed by its egress rule alone.
-- Reading every body costs each model call a buffer and a parse, which is why the setting is off by default.
+- Reading every body costs each model call a buffer and a parse, so the setting is off by default.
 - A Claude Code from an older image, or started outside the platform's launch scripts, keeps its built-in search.
   Each such search fails with a text that names the platform's tool.
 - A platform search is recorded as spend, not limited: the search key has no quota.
