@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { match } from "ts-pattern";
 
 import type { ArtifactKind } from "api-server-api";
+import { STATIC_FRAME_SANDBOX, staticPolicy } from "api-server-api/static-page";
 import { effectiveContentType } from "../domain/artifact-kind.js";
 import type { RenderTokenService } from "../services/grant-token-service.js";
 import type { PageDataReader } from "../services/page-data-service.js";
@@ -26,6 +27,7 @@ import {
 import { createRawHandler, RAW_ROUTE } from "./raw-handler.js";
 import { robotsTxt, ROBOTS_TXT_ROUTE, X_ROBOTS_TAG } from "./robots.js";
 import { sealPolicy } from "../domain/page-seal.js";
+import type { StaticPages } from "../domain/static-pages.js";
 import {
   renderDownloadInner,
   renderImageInner,
@@ -44,9 +46,12 @@ export interface ContentAppDeps {
   agentState: (agentId: string) => Promise<PageAgentState>;
   shareBaseUrl: string;
   sealed: (ownerSub: string) => Promise<boolean>;
+  staticPages: Pick<StaticPages, "render">;
 }
 
-type ContentEnv = { Variables: { sealed: boolean } };
+type ContentEnv = {
+  Variables: { sealed: boolean; staticPage: boolean; ownImages: boolean };
+};
 
 export function createContentApp(deps: ContentAppDeps): Hono<ContentEnv> {
   const { viewer, renderTokens } = deps;
@@ -58,6 +63,16 @@ export function createContentApp(deps: ContentAppDeps): Hono<ContentEnv> {
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "no-referrer");
     c.header("X-Robots-Tag", X_ROBOTS_TAG);
+    if (c.get("staticPage")) {
+      const sandbox = c.req.path.endsWith("/raw")
+        ? "sandbox"
+        : `sandbox ${STATIC_FRAME_SANDBOX}`;
+      c.header(
+        "Content-Security-Policy",
+        `${sandbox}; ${staticPolicy({ ownImages: c.get("ownImages") })}; frame-ancestors ${shareOrigin}`,
+      );
+      return;
+    }
     c.header(
       "Content-Security-Policy",
       c.req.path.endsWith("/raw") || /^\/a\/[^/]+\/p\//.test(c.req.path)
@@ -143,9 +158,11 @@ export function createContentApp(deps: ContentAppDeps): Hono<ContentEnv> {
     if (!authorized.ok) return authorized.response;
 
     const artifact = authorized.artifact;
-    const sealed = await deps.sealed(artifact.owner);
+    const staticPage = artifact.agentRestricted;
+    const sealed = !staticPage && (await deps.sealed(artifact.owner));
     c.set("sealed", sealed);
-    if (artifact.interactive && artifact.kind === "html") {
+    c.set("staticPage", staticPage);
+    if (!staticPage && artifact.interactive && artifact.kind === "html") {
       const agentLive =
         artifact.agentId !== null &&
         (await deps.agentState(artifact.agentId)) === "live";
@@ -172,6 +189,15 @@ export function createContentApp(deps: ContentAppDeps): Hono<ContentEnv> {
       });
     if (kind !== "binary") {
       const blob = await viewer.content(artifact, RENDER_MAX_BYTES);
+      if (staticPage) {
+        const page = blob
+          ? await deps.staticPages.render(kind, blob.content.toString("utf8"), {
+              title: artifact.title,
+              fileName: artifact.fileName,
+            })
+          : null;
+        return c.html(page ?? downloadInner());
+      }
       return c.html(
         blob
           ? renderTextKindInner(kind, blob.content.toString("utf8"), {
@@ -188,8 +214,10 @@ export function createContentApp(deps: ContentAppDeps): Hono<ContentEnv> {
       effectiveContentType(artifact.fileName, artifact.contentType).startsWith(
         "image/",
       )
-    )
-      return c.html(renderImageInner(rawUrl, artifact.title));
+    ) {
+      c.set("ownImages", true);
+      return c.html(renderImageInner(rawUrl, artifact.title, staticPage));
+    }
     return c.html(downloadInner());
   });
 

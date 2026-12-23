@@ -2,6 +2,7 @@ export {
   composeArtifactLibraryForOwner,
   composeShareViewer,
   composeArtifactExpirySweeper,
+  composeRestrictedArtifactsCleanup,
   composeArtifactSnapshotSweeper,
   composePageData,
   composePageDataReader,
@@ -14,6 +15,8 @@ export { createArtifactOwnerLookup } from "./infrastructure/artifact-library-rep
 export { createShareViewerApp } from "./viewer/viewer-app.js";
 export { createShareHostApp } from "./viewer/share-host-app.js";
 export { createContentApp } from "./viewer/content-app.js";
+export { createLeavingRoutes } from "./viewer/leaving-page.js";
+export { createStaticPagesInWorker } from "./infrastructure/static-pages-in-worker.js";
 export { createByLinkHostGate } from "./viewer/by-link-host-gate.js";
 export { createArtifactLibraryRoutes } from "./library-routes.js";
 export {

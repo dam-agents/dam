@@ -39,6 +39,7 @@ import {
   SHARE_BLOCKED_NOTICE,
   SHARE_BLOCKED_NOTICE_BODY,
 } from "../../modules/artifact-library/viewer/renderer.js";
+import { createStaticPages } from "../../modules/artifact-library/infrastructure/static-page-renderer.js";
 import type { AgentFavicon } from "../../modules/artifact-library/infrastructure/agent-favicon.js";
 
 function artifactRow(overrides: Partial<ArtifactRow> = {}): ArtifactRow {
@@ -59,6 +60,7 @@ function artifactRow(overrides: Partial<ArtifactRow> = {}): ArtifactRow {
     version: 1,
     visibility: "public",
     interactive: false,
+    agentRestricted: false,
     expiresAt: null,
     viewCount: 0,
     createdAt: new Date(),
@@ -184,6 +186,11 @@ function snapshotPageData(
 
 function contentAppWith(viewer: ShareViewerService, page: PageDeps = {}) {
   return createContentApp({
+    staticPages: createStaticPages({
+      insideHosts: [],
+      leaving: "/leaving",
+      self: "",
+    }),
     viewer,
     renderTokens,
     pageData: page.pageData ?? snapshotPageData(),

@@ -67,6 +67,9 @@ export function uiArtifacts(world: World, pages: Pages): ArtifactsDriver {
         });
       }).toPass({ timeout: 90_000 });
     },
+    async expectNotInLibrary() {
+      test.skip(true, "the examples read the whole library through the API");
+    },
     async expectPublishedBy() {
       test.skip(true, "the library page does not name an artifact's agent");
     },

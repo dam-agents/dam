@@ -75,7 +75,7 @@ When an interactive page loads a script from a host other than the allowed ones,
 ### Rollout
 
 Today the feature is internal and off by default, so each owner turns it on for themselves.
-A Restricted Agent gets no rule of its own: the feature alone decides for its artifacts too ([restricted-agents](restricted-agents.md)).
+A Restricted Agent's artifacts are never Sealed Pages: they are static, by a stricter rule that follows the mark alone ([restricted-agent-content](restricted-agent-content.md#artifacts)).
 
 ## Guarantees
 

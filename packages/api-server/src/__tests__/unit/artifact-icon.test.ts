@@ -13,6 +13,7 @@ import { createArtifactLibraryService } from "../../modules/artifact-library/ser
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
 import { renderTextKindInner } from "../../modules/artifact-library/viewer/renderer.js";
 import { pageDataStub } from "../helpers/page-data-stub.js";
+import { createStaticPages } from "../../modules/artifact-library/infrastructure/static-page-renderer.js";
 import { scanPageScripts } from "../../modules/artifact-library/infrastructure/page-script-scanner.js";
 
 function faviconHref(html: string): string | null {
@@ -93,6 +94,7 @@ function row(overrides: Partial<ArtifactRow> = {}): ArtifactRow {
     version: 1,
     visibility: "private",
     interactive: false,
+    agentRestricted: false,
     expiresAt: null,
     viewCount: 0,
     createdAt: new Date(),
@@ -137,6 +139,11 @@ function serviceOver(rows: ArtifactRow[]) {
     put: () => Promise.resolve(),
   } as unknown as ArtifactService;
   return createArtifactLibraryService({
+    staticPages: createStaticPages({
+      insideHosts: [],
+      leaving: "/leaving",
+      self: "",
+    }),
     pageData: pageDataStub(),
     scanPage: scanPageScripts,
     repo,

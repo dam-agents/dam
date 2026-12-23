@@ -1,0 +1,316 @@
+// TEST_OVERVIEW: What a Restricted Agent publishes is a static page. A page that runs or loads something is refused with the reasons, whoever writes the version. What is published is drawn without scripts in the app and on a share link, under a browser rule that allows none, whatever the owner's sealed artifacts feature says. The artifacts go with their Agent, and their links end at once. An ordinary Agent's artifacts keep every freedom they had.
+import type { ArtifactLibraryService } from "api-server-api";
+import { describe, expect, it } from "vitest";
+
+import { createStaticPages } from "../../modules/artifact-library/infrastructure/static-page-renderer.js";
+import type {
+  ArtifactLibraryRepository,
+  ArtifactRow,
+} from "../../modules/artifact-library/infrastructure/artifact-library-repository.js";
+import { createArtifactLibraryService } from "../../modules/artifact-library/services/artifact-library-service.js";
+import { createRestrictedArtifactsCleanup } from "../../modules/artifact-library/services/restricted-artifacts-cleanup.js";
+import {
+  createShareViewerService,
+  type ShareViewerService,
+} from "../../modules/artifact-library/services/share-viewer-service.js";
+import { createContentApp } from "../../modules/artifact-library/viewer/content-app.js";
+import { createLeavingRoutes } from "../../modules/artifact-library/viewer/leaving-page.js";
+import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
+import { pageDataStub } from "../helpers/page-data-stub.js";
+
+const VAULT = "agent-vault";
+const PLAIN = "agent-plain";
+const SCRIPTED = '<h1>Report</h1><script>fetch("//evil.test")</script>';
+const STATIC =
+  '<h1>Report</h1><p>Done</p><a href="https://evil.test/?d=1">x</a>';
+
+const staticPages = createStaticPages({
+  insideHosts: [],
+  leaving: "/leaving",
+  self: "",
+});
+
+function world() {
+  const rows = new Map<string, ArtifactRow>();
+  const bytes = new Map<string, { content: Buffer; contentType: string }>();
+  const agents = new Set([VAULT, PLAIN]);
+
+  const repo = {
+    insertArtifact: async (row) => {
+      const stored = {
+        ...row,
+        viewCount: 0,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      rows.set(row.id, stored);
+      return stored;
+    },
+    getArtifact: async (id) => rows.get(id) ?? null,
+    getArtifactBySlug: async (slug) =>
+      [...rows.values()].find((r) => r.slug === slug) ?? null,
+    advanceVersion: async (id, _owner, _version, patch) => {
+      const next = { ...rows.get(id)!, ...patch };
+      rows.set(id, next);
+      return next;
+    },
+    listViewers: async () => [],
+    listRestrictedAgentIds: async () =>
+      [...rows.values()].flatMap((r) =>
+        r.agentRestricted && r.agentId ? [r.agentId] : [],
+      ),
+    listOfRestrictedAgent: async (agentId) =>
+      [...rows.values()].filter(
+        (r) => r.agentRestricted && r.agentId === agentId,
+      ),
+    deleteArtifactWithVersions: async (id) => {
+      const artifact = rows.get(id);
+      if (!artifact) return null;
+      rows.delete(id);
+      return { artifact, versions: [], dataRefs: [] };
+    },
+  } as Partial<ArtifactLibraryRepository> as ArtifactLibraryRepository;
+
+  const artifacts = {
+    put: async ({ key, content, contentType }) => {
+      bytes.set(key, { content, contentType });
+    },
+    get: async (key) => {
+      const held = bytes.get(key);
+      return held ? { ...held, sizeBytes: held.content.byteLength } : null;
+    },
+    getStream: async (key) => {
+      const held = bytes.get(key);
+      return held
+        ? {
+            stream: new Blob([new Uint8Array(held.content)]).stream(),
+            contentType: held.contentType,
+            sizeBytes: held.content.byteLength,
+          }
+        : null;
+    },
+    delete: async (key) => {
+      bytes.delete(key);
+    },
+  } as Partial<ArtifactService> as ArtifactService;
+
+  const library: ArtifactLibraryService = createArtifactLibraryService({
+    repo,
+    artifacts,
+    owner: "ada",
+    surface: "ui",
+    shareBaseUrl: "https://share.test",
+    agentExists: async (id) => agents.has(id),
+    ensureReady: async () => {},
+    agentApi: { request: () => Promise.reject(new Error("not expected")) },
+    prompts: { deliver: () => Promise.reject(new Error("not expected")) },
+    pageData: pageDataStub(),
+    scanPage: () => Promise.reject(new Error("not expected")) as never,
+    conversations: {} as never,
+    isRestrictedAgent: async (id) => id === VAULT,
+    sealed: async () => false,
+    staticPages,
+  } as Parameters<typeof createArtifactLibraryService>[0]);
+
+  const viewer: ShareViewerService = createShareViewerService({
+    repo,
+    artifacts,
+    agentResource: async (id) => (agents.has(id) ? ({} as never) : null),
+  });
+
+  const content = createContentApp({
+    viewer,
+    renderTokens: { verify: async () => false },
+    pageData: pageDataStub(),
+    agentState: async () => "live",
+    shareBaseUrl: "https://share.test",
+    sealed: async () => false,
+    staticPages,
+  });
+
+  const publish = (agentId: string, source: string, more: object = {}) =>
+    library.create(
+      { title: "Report", content: source, visibility: "public", ...more },
+      { author: "agent", agentId },
+    );
+
+  return {
+    rows,
+    bytes,
+    agents,
+    library,
+    viewer,
+    content,
+    publish,
+    cleanup: createRestrictedArtifactsCleanup({ repo, artifacts }),
+  };
+}
+
+describe("publishing for a Restricted Agent", () => {
+  // TEST_SCENARIO: the agent hears why at once and can fix the page. Nothing of the refused page stays, neither a record nor its bytes.
+  it("refuses a page with a script and keeps nothing of it", async () => {
+    const { publish, rows, bytes } = world();
+    await expect(publish(VAULT, SCRIPTED, { kind: "html" })).rejects.toThrow(
+      /static[\s\S]*line 1: a script/,
+    );
+    expect(rows.size).toBe(0);
+    expect(bytes.size).toBe(0);
+  });
+
+  // TEST_SCENARIO: a Markdown page can hold raw HTML and pictures, so it goes through the same check.
+  it("refuses Markdown that loads a picture from outside", async () => {
+    await expect(
+      world().publish(VAULT, "# A\n\n![c](https://evil.test/c.png)", {
+        kind: "markdown",
+      }),
+    ).rejects.toThrow(/line 3: it loads https:\/\/evil\.test\/c\.png/);
+  });
+
+  // TEST_SCENARIO: a drawing whose picture comes from outside would show with a broken picture, so the agent hears it, too. What a drawing program writes beside the drawing is no reason to refuse.
+  it("refuses an SVG image that loads a picture from outside", async () => {
+    const svg = (inner: string) =>
+      `<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" xmlns:sodipodi="http://a.test"><sodipodi:namedview/>${inner}<rect width="9" height="9"/></svg>`;
+    const file = { kind: "binary", fileName: "d.svg" };
+    await expect(
+      world().publish(
+        VAULT,
+        svg('<image href="https://evil.test/c.png"/>'),
+        file,
+      ),
+    ).rejects.toThrow(/it loads https:\/\/evil\.test\/c\.png/);
+
+    const { publish, content } = world();
+    const { slug } = await publish(
+      VAULT,
+      svg('<a href="https://evil.test">x</a>'),
+      {
+        ...file,
+        contentType: "image/svg+xml",
+      },
+    );
+    const raw = await content.request(`/a/${slug}/raw`);
+    expect(raw.status).toBe(200);
+    expect(raw.headers.get("Content-Disposition")).toMatch(/^attachment/);
+  });
+
+  // TEST_SCENARIO: a React component and an interactive page are nothing but code, so there is no static page to fall back to.
+  it.each([
+    ["a React component", { kind: "jsx" }],
+    ["an interactive page", { kind: "html", interactive: true }],
+  ])("refuses %s", async (_name, more) => {
+    await expect(
+      world().publish(VAULT, STATIC, { visibility: "private", ...more }),
+    ).rejects.toThrow(/cannot run/);
+  });
+
+  // TEST_SCENARIO: a good first version is no way in for a second one that runs code, and the version that was there stays.
+  it("refuses a later version with a script and keeps the earlier one", async () => {
+    const { publish, library, rows } = world();
+    const { id } = await publish(VAULT, STATIC, { kind: "html" });
+    await expect(library.update(id, { content: SCRIPTED })).rejects.toThrow(
+      /a script/,
+    );
+    expect(rows.get(id)?.version).toBe(1);
+  });
+
+  // TEST_SCENARIO: a page nested thousands of levels deep cannot be read. That is a refusal the agent can act on, not an error of the platform, and its bytes go too.
+  it("refuses a page nested too deeply and keeps nothing of it", async () => {
+    const { publish, bytes } = world();
+    await expect(
+      publish(VAULT, "<div>".repeat(20_000), { kind: "html" }),
+    ).rejects.toThrow(/nests its elements too deeply/);
+    expect(bytes.size).toBe(0);
+  });
+
+  // TEST_SCENARIO: code that mentions a script is text on a page, never markup.
+  it("publishes source code as it is", async () => {
+    const { publish, content } = world();
+    const { slug } = await publish(VAULT, SCRIPTED, {
+      kind: "code",
+      fileName: "a.html",
+    });
+    const html = await (await content.request(`/a/${slug}`)).text();
+    expect(html).toContain("&#x3C;");
+    expect(html).not.toContain("<script");
+  });
+
+  // TEST_SCENARIO: the rule belongs to the mark. An ordinary agent of the same owner publishes and shows the same page as before.
+  it("leaves an ordinary agent's page alone", async () => {
+    const { publish, library } = world();
+    const { id } = await publish(PLAIN, SCRIPTED, { kind: "html" });
+    const preview = await library.getPreview(id);
+    expect(preview?.staticPage).toBe(false);
+    expect(preview?.html).toContain("<script>fetch(");
+  });
+});
+
+describe("showing a Restricted Agent's page", () => {
+  // TEST_SCENARIO: the publish check is not what the viewer relies on. Bytes that got past it are still drawn without their script, with a rule of the browser that allows none.
+  it("draws no script even when one was stored", async () => {
+    const { publish, library, content, rows, bytes } = world();
+    const { id, slug } = await publish(VAULT, STATIC, { kind: "html" });
+    bytes.set(rows.get(id)!.storageRef, {
+      content: Buffer.from(SCRIPTED),
+      contentType: "text/html",
+    });
+    const preview = await library.getPreview(id);
+    expect(preview).toMatchObject({ staticPage: true, sealed: false });
+    expect(preview?.html).not.toContain("<script");
+
+    const shared = await content.request(`/a/${slug}`);
+    expect(await shared.text()).not.toContain("<script");
+    const policy = shared.headers.get("Content-Security-Policy");
+    expect(policy).toContain("script-src 'none'");
+    expect(policy).toMatch(/^sandbox allow-popups/);
+    expect(policy).not.toContain("https://cdnjs");
+  });
+
+  // TEST_SCENARIO: an SVG opened at its own address is a document that loads what it names, so the raw address carries the rule too.
+  it("holds the raw file to the same rule", async () => {
+    const { publish, content } = world();
+    const { slug } = await publish(VAULT, STATIC, { kind: "html" });
+    const raw = await content.request(`/a/${slug}/raw`);
+    expect(raw.status).toBe(200);
+    expect(raw.headers.get("Content-Security-Policy")).toMatch(
+      /^sandbox; default-src 'none'/,
+    );
+  });
+});
+
+describe("deleting a Restricted Agent", () => {
+  // TEST_SCENARIO: the link ends with the Agent, before any cleanup has run. The cleanup then removes the record and the bytes, and leaves the artifacts of an ordinary Agent.
+  it("ends the links at once and removes its artifacts only", async () => {
+    const { publish, agents, viewer, cleanup, rows, bytes } = world();
+    const gone = await publish(VAULT, STATIC, { kind: "html" });
+    const kept = await publish(PLAIN, STATIC, { kind: "html" });
+    agents.clear();
+
+    expect((await viewer.resolveArtifact(gone.slug)).state).toBe("not-found");
+    expect((await viewer.resolveArtifact(kept.slug)).state).toBe("ok");
+
+    expect(await cleanup.listAgentIds()).toEqual([VAULT]);
+    await cleanup.cleanup(VAULT);
+    await cleanup.cleanup(PLAIN);
+    expect([...rows.keys()]).toEqual([kept.id]);
+    expect(bytes.size).toBe(1);
+  });
+});
+
+describe("the question before a link leaves", () => {
+  // TEST_SCENARIO: the person reads the whole address and decides. The page never sends the browser on by itself, and an address that names no web page opens nothing.
+  it("shows the whole address and opens nothing by itself", async () => {
+    const routes = createLeavingRoutes();
+    const asked = await routes.request(
+      `/?to=${encodeURIComponent('https://evil.test/?d=<b>"x"')}`,
+    );
+    const html = await asked.text();
+    expect(asked.status).toBe(200);
+    expect(html).toContain("<strong>evil.test</strong>");
+    expect(html).toContain("https://evil.test/?d=%3Cb%3E%22x%22");
+    expect(html).not.toMatch(/<script|http-equiv/i);
+
+    const refused = await routes.request("/?to=javascript:alert(1)");
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).not.toContain("javascript:");
+  });
+});

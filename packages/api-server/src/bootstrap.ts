@@ -33,6 +33,7 @@ import {
   ChannelType,
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
 } from "api-server-api";
+import { LEAVING_PATH } from "api-server-api/static-page";
 import {
   createAgentInformer,
   createApi,
@@ -321,6 +322,8 @@ import {
   createAgentApiClient,
   createByLinkHostGate,
   createContentApp,
+  createStaticPagesInWorker,
+  composeRestrictedArtifactsCleanup,
   createShareAuthRoutes,
   loginPath,
   readShareSignIn,
@@ -2103,6 +2106,14 @@ export async function bootstrap() {
     prompts: artifactPrompts,
   });
   const brandIcon = createBrandIconRoutes();
+  const staticPagesFor = createStaticPagesInWorker({
+    entry: new URL("./static-page-worker.js", import.meta.url),
+  });
+  const staticPagesInApp = staticPagesFor({
+    insideHosts,
+    leaving: LEAVING_PATH,
+    self: "about:srcdoc",
+  });
   const agentFavicon = createAgentFavicon({
     getAgent: (id, owner) => agentsRepo.get(id, owner),
   });
@@ -2154,6 +2165,11 @@ export async function bootstrap() {
             agentState: pageAgentState,
             shareBaseUrl: signIn.set.shareBaseUrl,
             sealed: sealedArtifactsOnFor,
+            staticPages: staticPagesFor({
+              insideHosts,
+              leaving: new URL(LEAVING_PATH, signIn.set.shareBaseUrl).href,
+              self: "",
+            }),
           }),
         }),
       },
@@ -2180,7 +2196,8 @@ export async function bootstrap() {
         sessionDirectory.has(agentId, sessionId),
       sealed: sealedArtifactsOnFor,
       isRestrictedAgent: async (agentId) =>
-        (await agentsRepo.get(agentId))?.restricted === true,
+        (await agentsRepo.get(agentId))?.restricted !== false,
+      staticPages: staticPagesInApp,
       conversations: pageConversationAgent,
     }).artifactLibrary;
 
@@ -3071,6 +3088,10 @@ export async function bootstrap() {
       name: "public-profiles",
       listAgentIds: publicAgentPage.listLiveAgentIds,
       cleanup: publicAgentPage.retireProfile,
+    },
+    {
+      name: "restricted-artifacts",
+      ...composeRestrictedArtifactsCleanup({ db, artifacts }),
     },
   ];
   const agentCleanupHooks = agentCleanupSources.map((s) => s.cleanup);

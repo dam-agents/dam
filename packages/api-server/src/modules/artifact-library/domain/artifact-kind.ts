@@ -191,3 +191,34 @@ export function defaultFileName(title: string, kind: ArtifactKind): string {
   };
   return `${base}.${ext[kind]}`;
 }
+
+const LANGUAGE_BY_EXTENSION: Record<string, string> = {
+  py: "python",
+  rs: "rust",
+  kt: "kotlin",
+  ts: "typescript",
+  tsx: "typescript",
+  js: "javascript",
+  jsx: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  sh: "bash",
+  zsh: "bash",
+  yml: "yaml",
+  rb: "ruby",
+  pl: "perl",
+  h: "c",
+  hpp: "cpp",
+  cs: "csharp",
+};
+
+export function codeLanguage(fileName: string): string {
+  const extension = extensionOf(fileName);
+  return LANGUAGE_BY_EXTENSION[extension] ?? extension;
+}
+
+export function isSvg(fileName: string, contentType: string): boolean {
+  return (
+    extensionOf(fileName) === "svg" || /^image\/svg\+xml\b/i.test(contentType)
+  );
+}

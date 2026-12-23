@@ -73,6 +73,7 @@ function artifactRow(overrides: Partial<ArtifactRow> = {}): ArtifactRow {
     version: 1,
     visibility: "restricted",
     interactive: true,
+    agentRestricted: false,
     expiresAt: null,
     viewCount: 0,
     createdAt: new Date(),
@@ -703,6 +704,7 @@ describe("the share page relay", () => {
       version: 1,
       downloadName: "dashboard.html",
       sealed: false,
+      staticPage: false,
       ...(relay
         ? {
             relay: {

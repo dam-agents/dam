@@ -30,6 +30,7 @@ import type {
 } from "../../modules/artifact-library/services/share-bridge-service.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
 import { pageDataStub } from "./page-data-stub.js";
+import { createStaticPages } from "../../modules/artifact-library/infrastructure/static-page-renderer.js";
 import { scanPageScripts } from "../../modules/artifact-library/infrastructure/page-script-scanner.js";
 
 type AppAnswer = { status: number; contentType: string | null; body: string };
@@ -199,6 +200,7 @@ export function createArtifactApiWorld() {
       version: 1,
       visibility: options.visibility ?? "private",
       interactive: options.interactive ?? true,
+      agentRestricted: false,
       expiresAt: null,
       viewCount: 0,
       createdAt: now,
@@ -255,6 +257,11 @@ export function createArtifactApiWorld() {
 
   function library(caller: Caller) {
     return createArtifactLibraryService({
+      staticPages: createStaticPages({
+        insideHosts: [],
+        leaving: "/leaving",
+        self: "",
+      }),
       pageData: pageDataStub(),
       scanPage: scanPageScripts,
       repo: ownerScopedRepo(rows),

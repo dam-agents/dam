@@ -42,9 +42,7 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
   const { path, content, binary, mimeType: mime, tooLarge } = file;
   const isPdf = mime === "application/pdf";
   const outside = useOutsideContent();
-  const shownAsSource = outside === "held" && mime === "text/html";
-  const renderable =
-    mime !== undefined && RENDERABLE_MIMES.has(mime) && !shownAsSource;
+  const renderable = mime !== undefined && RENDERABLE_MIMES.has(mime);
   const platformInstructions = path === PLATFORM_INSTRUCTIONS_PATH;
   const editable = !binary && !tooLarge && !platformInstructions;
 
@@ -244,12 +242,6 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
         <p className="px-4 py-2 border-b border-border text-xs text-muted-foreground">
           This file holds the platform's instructions and is read-only. Put your
           own instructions in <code>work/AGENTS.md</code>.
-        </p>
-      )}
-      {!editMode && shownAsSource && (
-        <p className="px-4 py-2 border-b border-border text-xs text-muted-foreground">
-          Shown as source: a page can send data outside your organization when
-          it opens.
         </p>
       )}
       <div

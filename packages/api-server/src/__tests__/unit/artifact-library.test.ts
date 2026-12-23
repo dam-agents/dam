@@ -32,6 +32,8 @@ import type { AgentApiClient } from "../../modules/artifact-library/infrastructu
 import type { ViewerPromptDelivery } from "../../modules/artifact-library/services/share-bridge-service.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
 import { pageDataStub } from "../helpers/page-data-stub.js";
+import type { StaticPages } from "../../modules/artifact-library/domain/static-pages.js";
+import { createStaticPages } from "../../modules/artifact-library/infrastructure/static-page-renderer.js";
 import { scanPageScripts } from "../../modules/artifact-library/infrastructure/page-script-scanner.js";
 
 describe("share-crypto — slugs", () => {
@@ -195,6 +197,7 @@ function artifactRow(overrides: Partial<ArtifactRow>): ArtifactRow {
     version: 1,
     visibility: "public",
     interactive: false,
+    agentRestricted: false,
     expiresAt: null,
     viewCount: 0,
     createdAt: new Date(),
@@ -326,6 +329,8 @@ function fakeRepo(
         value: true as const,
       });
     },
+    listRestrictedAgentIds: async () => [],
+    listOfRestrictedAgent: async () => [],
     listExpiredBefore: (cutoff, limit) =>
       Promise.resolve(
         artifacts
@@ -363,12 +368,18 @@ const fakeArtifacts = stubArtifacts();
 const notSealed = () => Promise.resolve(false);
 
 function idleAgentApiDeps(): {
+  staticPages: StaticPages;
   ensureReady: (agentId: string) => Promise<void>;
   agentApi: AgentApiClient;
   prompts: ViewerPromptDelivery;
   conversations: PageConversationAgent;
 } {
   return {
+    staticPages: createStaticPages({
+      insideHosts: [],
+      leaving: "/leaving",
+      self: "",
+    }),
     ensureReady: () => Promise.resolve(),
     agentApi: {
       request: () => Promise.reject(new Error("agent api not expected")),
@@ -575,6 +586,7 @@ describe("library service — a sealed owner's preview", () => {
         sealed: false,
       }),
       sealed: false,
+      staticPage: false,
     });
     expect(await service.getSnapshotCheckHtml("a1")).toBe(
       renderTextKindInner("html", SOURCE, {
@@ -605,6 +617,7 @@ describe("library service — a sealed owner's preview", () => {
         renderTextKindInner("html", SOURCE, { ...opts, bridge: "owner" }),
       ),
       sealed: true,
+      staticPage: false,
     });
     expect(await service.getSnapshotCheckHtml("a1")).toBe(
       renderSealedShell(
@@ -626,6 +639,7 @@ describe("library service — a sealed owner's preview", () => {
         renderTextKindInner("html", SOURCE, { ...opts, bridge: "snapshot" }),
       ),
       sealed: true,
+      staticPage: false,
     });
   });
 

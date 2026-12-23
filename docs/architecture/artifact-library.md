@@ -3,7 +3,7 @@
 Last verified: 2026-12-17
 
 The **Artifact Library** is where agents and users publish work products, such as HTML pages, React components, Markdown, code and files, and share them with people outside the platform.
-An **Artifact** belongs to its owner, names the Agent that published it, and outlives both the sandbox and the Agent.
+An **Artifact** belongs to its owner, names the Agent that published it, and outlives the sandbox and, unless the Agent is restricted, the Agent.
 Publishing again adds a version and keeps the share link.
 Owners organize artifacts into **Folders**.
 
@@ -106,7 +106,7 @@ A **Sealed Page** is an artifact shown under a policy that keeps it from reachin
 
 Deleting an artifact removes its row, all its versions, its page data and its snapshot together, then deletes the bytes.
 A periodic sweep permanently removes artifacts whose retention date passed a grace window ago.
-Deleting an Agent never touches its artifacts.
+Deleting an Agent keeps its artifacts, but a Restricted Agent's go with it ([restricted-agent-content](restricted-agent-content.md#artifacts)).
 
 Every change raises a domain event, for live updates in open browsers.
 Publishing, sharing, viewing and deleting are also recorded as [Activity Events](usage-tracking.md), only when a person caused them.

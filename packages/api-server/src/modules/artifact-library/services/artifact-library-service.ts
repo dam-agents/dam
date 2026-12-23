@@ -50,6 +50,7 @@ import {
   detectKind,
   downloadFileName,
   effectiveContentType,
+  isSvg,
   isTextKind,
 } from "../domain/artifact-kind.js";
 import { generateSlug } from "../domain/share-crypto.js";
@@ -102,6 +103,9 @@ import type {
   PageDataWriteInput,
 } from "./page-data-service.js";
 import { emit, EventType } from "../../../events.js";
+import { staticPageRefusal } from "api-server-api/static-page";
+import type { StaticPages } from "../domain/static-pages.js";
+import { deleteArtifactForGood } from "./delete-artifact.js";
 
 const LIST_LIMIT = 500;
 const PREVIEW_MAX_BYTES = 10 * 1024 * 1024;
@@ -158,10 +162,11 @@ export interface ArtifactLibraryDeps {
   scanPage: (html: string) => PageScriptFacts;
   agentState?: (agentId: string) => Promise<PageAgentState>;
   promptChoices?: ArtifactPromptChoices;
-  /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent carries the restricted mark. A key never makes a Restricted Agent's artifact public: only a person signed in lets it leave the Agent. */
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent carries the restricted mark, true also when the Agent is gone and its mark cannot be read, so a publish that meets its Agent's delete is held to the stricter rule. A key never makes a Restricted Agent's artifact public: only a person signed in lets it leave the Agent. */
   isRestrictedAgent: (agentId: string) => Promise<boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an owner's artifacts are shown as sealed pages, read for the artifact's owner and never for the caller. */
   sealed: (ownerSub: string) => Promise<boolean>;
+  staticPages: StaticPages;
   conversations: PageConversationAgent;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent's runtime reported holding this Session in its session directory; a version is tied only to a Session its own Agent holds, never to one a caller merely names. */
   sessionHeld?: (agentId: string, sessionId: string) => Promise<boolean>;
@@ -355,7 +360,11 @@ export function createArtifactLibraryService(
   ): Promise<ArtifactPreview> {
     const sealed = await deps.sealed(row.owner);
     const page = render(sealed);
-    return { html: sealed ? renderSealedShell(page) : page, sealed };
+    return {
+      html: sealed ? renderSealedShell(page) : page,
+      sealed,
+      staticPage: false,
+    };
   }
 
   async function findArtifact(id: string): Promise<ArtifactRow | null> {
@@ -761,6 +770,41 @@ export function createArtifactLibraryService(
     );
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent publishes static pages only, whoever writes the version, the Agent or a person. A page that would have to lose something to be static is refused with the reasons and its stored bytes go, so what is published shows whole. An SVG image is held to the same rule, since a picture in it from outside never shows. A file too large to be shown is stored unread, as it only downloads. */
+  async function refuseUnlessStatic(
+    kind: ArtifactKind,
+    fileName: string,
+    stored: { storageRef: string; sizeBytes: number; contentType: string },
+  ): Promise<void> {
+    if (stored.sizeBytes > PREVIEW_MAX_BYTES) return;
+    if (kind === "binary" && !isSvg(fileName, stored.contentType)) return;
+    const blob = await artifacts.get(stored.storageRef);
+    if (!blob) return;
+    const source = blob.content.toString("utf8");
+    const checked =
+      kind === "binary"
+        ? deps.staticPages.checkDrawing(source)
+        : deps.staticPages.check(kind, source);
+    const problems = await checked.catch(async (error) => {
+      await artifacts.delete(stored.storageRef).catch(() => {});
+      throw error;
+    });
+    if (problems.length === 0) return;
+    await artifacts.delete(stored.storageRef).catch(() => {});
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: staticPageRefusal(problems),
+    });
+  }
+
+  function refuseRunningKind(kind: ArtifactKind, interactive: boolean): void {
+    if (!interactive && kind !== "jsx") return;
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `This agent is restricted, so its pages are static: ${interactive ? "an interactive page" : "a React component"} cannot run. Publish an HTML page without scripts instead, with charts as images or inline SVG.`,
+    });
+  }
+
   async function ingestBytes(input: {
     content?: string;
     uploadRef?: string;
@@ -868,6 +912,7 @@ export function createArtifactLibraryService(
       const row = await findArtifact(id);
       if (!row || row.kind === "binary") return null;
       if (
+        !row.agentRestricted &&
         (version === undefined || version === row.version) &&
         (await pageAgent(row)) !== "live"
       ) {
@@ -888,6 +933,14 @@ export function createArtifactLibraryService(
       if (!ref || ref.sizeBytes > PREVIEW_MAX_BYTES) return null;
       const blob = await artifacts.get(ref.storageRef);
       if (!blob) return null;
+      if (row.agentRestricted) {
+        const html = await deps.staticPages.render(
+          row.kind as Exclude<ArtifactKind, "binary">,
+          blob.content.toString("utf8"),
+          { title: row.title, fileName: ref.fileName },
+        );
+        return html === null ? null : { html, sealed: false, staticPage: true };
+      }
       return shownAs(row, (sealed) =>
         renderTextKindInner(
           row.kind as Exclude<ArtifactKind, "binary">,
@@ -1012,6 +1065,10 @@ export function createArtifactLibraryService(
         });
       }
       await refusePublicByKey(attribution?.agentId, input.visibility);
+      const agentRestricted =
+        attribution?.agentId !== undefined &&
+        (await deps.isRestrictedAgent(attribution.agentId));
+      if (agentRestricted) refuseRunningKind(kind, interactive);
       const id = randomUUID();
       const key = versionKey(owner, id, 1, fileName);
       const stored = await ingestBytes({
@@ -1020,6 +1077,7 @@ export function createArtifactLibraryService(
         key,
         contentType,
       });
+      if (agentRestricted) await refuseUnlessStatic(kind, fileName, stored);
 
       if (data && !(interactive && kind === "html")) {
         await artifacts.delete(stored.storageRef).catch(() => {});
@@ -1067,6 +1125,7 @@ export function createArtifactLibraryService(
             version: 1,
             visibility: input.visibility ?? "private",
             interactive,
+            agentRestricted,
             expiresAt: expiresAtFrom(input.expiresInHours),
             sourcePath: input.sourcePath ?? null,
           },
@@ -1163,6 +1222,8 @@ export function createArtifactLibraryService(
           key,
           contentType,
         });
+        if (row.agentRestricted)
+          await refuseUnlessStatic(kind, fileName, stored);
         if (data && !(row.interactive && kind === "html")) {
           await artifacts.delete(stored.storageRef).catch(() => {});
           throw new TRPCError({
@@ -1313,27 +1374,20 @@ export function createArtifactLibraryService(
 
     async delete(id) {
       await requireArtifact(id);
-      const deleted = await repo.deleteArtifactWithVersions(id, owner);
+      const deleted = await deleteArtifactForGood(
+        { repo, artifacts },
+        id,
+        owner,
+      );
       if (!deleted) throw new TRPCError({ code: "NOT_FOUND" });
       emit({
         type: EventType.ArtifactDeleted,
         artifactId: id,
         ownerSub: owner,
-        ...(deleted.artifact.agentId
-          ? { agentId: deleted.artifact.agentId }
-          : {}),
+        ...(deleted.agentId ? { agentId: deleted.agentId } : {}),
         actorSub: owner,
         surface,
       });
-      await Promise.allSettled(
-        [
-          ...new Set([
-            deleted.artifact.storageRef,
-            ...deleted.versions.map((v) => v.storageRef),
-            ...deleted.dataRefs,
-          ]),
-        ].map((ref) => artifacts.delete(ref)),
-      );
     },
 
     async createUploadUrl(fileName): Promise<ArtifactUploadTicket> {

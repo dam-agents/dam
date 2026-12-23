@@ -1,6 +1,6 @@
 # What a Restricted Agent shows
 
-Last verified: 2026-12-21
+Last verified: 2026-12-23
 
 A reply, a chat form and a file preview are loaded by the viewer's browser, not by the Agent.
 No network rule and no approval sees what they load.
@@ -49,7 +49,8 @@ Allowed content keeps the links and images of an ordinary Agent.
 ### File previews
 
 An HTML file runs scripts in the viewer's browser when it is shown as a page, and a PDF can hold scripts and links of its own.
-In held content an HTML file is shown as its source.
+In held content an HTML file is drawn as a static page, by the same cleaner as an artifact ([below](#artifacts)).
+A line above it says when scripts or outside content were left out.
 A Markdown file follows the rules above, and an SVG file is drawn as a picture, which runs no code and loads nothing.
 
 ### Read-only PDFs
@@ -69,11 +70,39 @@ No resource address comes from the PDF.
 
 A file change replaces the frame, destroying its worker and drawing state.
 Loading or drawing for too long removes the preview and shows an error, never the native PDF viewer as a fallback.
-Missing support assets produce a notice that the page may be incomplete.
+Missing support assets stop the preview and show an error.
+
+### Artifacts
+
+A Restricted Agent publishes **static pages**: they run no script, and load nothing but the bytes they carry.
+One cleaner decides what a static page is.
+It reads the page with an HTML parser and keeps an allow-list of elements, attributes and styles.
+
+- **At publish**, a page the cleaner would have to change is refused.
+  The refusal names each script, outside address, frame or form with its line, so the Agent can fix it.
+  A React component and an interactive page are refused too, since nothing of them is left without code.
+  An SVG image that runs or loads something is refused as well.
+- **When shown**, the server draws the page through the cleaner, with Markdown and code rendered there.
+  The browser gets a policy that allows no script and no request, and a frame that allows none either.
+  This holds in the app, on a share link and on the raw file's address.
+
+The Agent chooses the text, and some texts take a parser minutes.
+So the server reads and draws pages in a thread of their own, with a time limit, and refuses a page that takes too long.
+
+The rule follows the Agent's mark, whoever writes the version and whatever the owner's sealed pages feature says.
+The artifact keeps the mark from its creation, so it holds when the Agent's record is gone.
+
+A static page has no script that could ask before a link opens.
+So its outside links point to a page of the platform, which shows the whole address and opens it only when the person agrees.
+
+The artifacts are deleted with the Agent, and the question before the delete counts them.
+Their share links end with the Agent's record, and a periodic sweep finishes a cleanup that was interrupted.
 
 ## Guarantees
 
 - Showing a reply, a chat form, a file preview or a skill page of a Restricted Agent makes the viewer's browser contact no server outside the platform.
+- An artifact of a Restricted Agent runs no script in the browser that opens it, and contacts no server outside the platform.
+- No artifact of a Restricted Agent is left once the Agent is deleted.
 - Whether content is held follows the Agent's mark, never a feature or a setting of its owner or its viewer.
 - Content whose Agent is not known is held.
 - A link in held content that leaves the organization opens only after the person saw its whole address.
@@ -84,12 +113,15 @@ Missing support assets produce a notice that the page may be incomplete.
 - The read-only PDF preview has no text selection, search, interactive forms or accessibility text layer.
   Dynamic forms, unsupported content and some colour profiles may not be reproduced fully.
   An encrypted or unrenderable document can require the Agent to produce a static version.
-- An Agent's artifacts, its Apps and its Slack messages are not covered here.
+- An Agent's Apps and its Slack messages are not covered here.
+- A browser that prints a static artifact page prints the part in view.
+- A download that started just before the Agent was deleted can still finish.
 - A link to a host inside the organization opens without a question.
 
 ## Related
 
 - [restricted-agents](restricted-agents.md): the mark, and what else it constrains.
 - [restricted-agent-network](restricted-agent-network.md): the hosts inside the organization.
+- [artifact-library](artifact-library.md): artifacts, and the hosts that serve them.
 - [chat-forms](chat-forms.md): the forms an Agent writes into a reply.
 - [chat-view](chat-view.md): the chat that shows a reply.

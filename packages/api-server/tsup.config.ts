@@ -6,6 +6,7 @@ export default defineConfig({
     "src/telemetry.ts",
     "src/agent-store-cli.ts",
     "src/github-hosts-cli.ts",
+    "src/static-page-worker.ts",
   ],
   format: "esm",
   target: "node26",

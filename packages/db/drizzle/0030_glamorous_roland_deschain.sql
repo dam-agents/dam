@@ -1,0 +1,2 @@
+-- Whether the owning Agent was restricted, kept on the artifact because the mark must outlive the Agent: its artifacts stay static and are deleted with it.
+ALTER TABLE "library_artifacts" ADD COLUMN "agent_restricted" boolean DEFAULT false NOT NULL;

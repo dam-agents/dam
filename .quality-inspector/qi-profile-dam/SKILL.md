@@ -89,7 +89,10 @@ Builds published before these accounts were added have only `qa-owner`; there an
   A request to an inside host passes without asking; one to any other host waits as a network approval that shows the request's headers and body, with *Allow once* and, in the card's menu, *Deny* only.
   What it writes loads nothing from outside: in a reply, a chat form, a Markdown file and its own skill page, an image, video or sound from another site shows as a link after *Image:*, *Video:* or *Audio:*.
   A link there to a site outside the organization, and a chat form's button that opens one, first shows *Open this link?* with the site's name and the whole address, and opens only on *Open link*; a link to the platform or to an inside host opens at once.
-  In its file panel an HTML file shows as source under *Shown as source: …*, with no *Source* switch.
+  In its file panel an HTML file shows as a static page; *Shown as a static page: …* stands above it when scripts or outside content were left out, and *Source* switches to the text.
+  It publishes static pages only: a page with a script, an outside address, a frame or a form is refused with a list of what to change, and so are a React component and an interactive page.
+  An outside link in its artifact or HTML file opens a tab *Open this link?* with the whole address and *Open link*.
+  Deleting it also deletes its artifacts: the question counts them and says how many share links stop working.
   A PDF shows a *Read-only preview* with *Previous page*, *Next page*, *Zoom out* and *Zoom in*; its scripts, links, forms and attachments never become active, and no native PDF viewer opens.
   Text selection and interactive PDF content are unavailable; an unrenderable PDF shows an error instead of a download-only or native-viewer fallback.
   An ordinary agent's replies and files show as before.

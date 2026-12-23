@@ -32,7 +32,11 @@ function setup(caller: Authenticated) {
     list: vi.fn(async () => []),
     get: vi.fn(async (id: string) => ({ id })),
     getContent: vi.fn(async (id: string) => ({ id })),
-    getPreview: vi.fn(async () => ({ html: "<p></p>", sealed: false })),
+    getPreview: vi.fn(async () => ({
+      html: "<p></p>",
+      sealed: false,
+      staticPage: false,
+    })),
     listVersions: vi.fn(async () => []),
     openConversation: vi.fn(async () => ({
       ok: false,
