@@ -422,6 +422,8 @@ import {
   createRestrictedModelConnections,
   listRestrictedHarnesses,
   createRestrictedConnectionHosts,
+  createGrantRefresher,
+  createHeldCredentialKeys,
   createToolAccessConnections,
   createToolCallLabels,
   listConnectionGrantAgentIds,
@@ -2672,6 +2674,14 @@ export async function bootstrap() {
       environmentName: environmentNameLookup(db),
     })),
     ruleMatcher: createEgressRuleMatchAdapter(db, restrictedEgress),
+    parentOf: storedParentOf(db),
+    heldKeysOf: createHeldCredentialKeys(db),
+    refreshGrants: createGrantRefresher({
+      ownerOf: async (agentId) =>
+        (await agentsRepo.resolveIdentity(agentId))?.owner ?? null,
+      refresh: (ownerId, agentId, connectionId) =>
+        connectionsServiceFor(ownerId).refreshAgent(agentId, connectionId),
+    }),
     promotionRulesOf: createPromotionRulesReader(db),
     opensNetwork,
     isRestricted: restrictedEgress.isRestricted,

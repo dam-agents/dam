@@ -4,6 +4,7 @@ import * as securityLogModule from "../../core/security-log.js";
 import {
   makeFakeApprovalsBus as makeFakeBus,
   makeFakeApprovalsRepo as makeFakeRepo,
+  noBounds,
   noToolAccessLimit,
   noToolCallLabels,
 } from "../helpers/approvals-fakes.js";
@@ -62,6 +63,7 @@ describe("ext-authz gate", () => {
     const repo = makeFakeRepo();
     const bus = makeFakeBus();
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: repo.repo,
@@ -100,6 +102,7 @@ describe("ext-authz gate", () => {
       over: Partial<Parameters<typeof createExtAuthzGate>[0]> = {},
     ) =>
       createExtAuthzGate({
+        bounds: noBounds,
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
         repo: makeFakeRepo().repo,
@@ -186,6 +189,7 @@ describe("ext-authz gate", () => {
       requestPath = path,
     ) => {
       const gate = createExtAuthzGate({
+        bounds: noBounds,
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
         repo: makeFakeRepo().repo,
@@ -246,6 +250,7 @@ describe("ext-authz gate", () => {
     const bus = makeFakeBus();
     const asked: string[] = [];
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: repo.repo,
@@ -312,6 +317,7 @@ describe("ext-authz gate", () => {
     const repo = makeFakeRepo();
     const bus = makeFakeBus();
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: repo.repo,
@@ -345,6 +351,7 @@ describe("ext-authz gate", () => {
     const asked: { agentId: string; ownerSub: string }[] = [];
     const checked: Record<string, unknown>[] = [];
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: makeFakeRepo().repo,
@@ -401,6 +408,7 @@ describe("ext-authz gate", () => {
   // TEST_SCENARIO: the spend check cannot say who pays, because the store of parents is down. The gate does not decide the call: the check's failure is the gate's, which the gateway's check server answers with a denial.
   it("fails with the spend check when the check cannot find the payer", async () => {
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: makeFakeRepo().repo,
@@ -443,6 +451,7 @@ describe("ext-authz gate", () => {
     const repo = makeFakeRepo();
     const bus = makeFakeBus();
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: repo.repo,
@@ -483,6 +492,7 @@ describe("ext-authz gate", () => {
     const repo = makeFakeRepo();
     const bus = makeFakeBus();
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: repo.repo,
@@ -524,6 +534,7 @@ describe("ext-authz gate", () => {
       const repo = makeFakeRepo();
       if (decidedMeanwhile) repo.repo.expirePending = async () => false;
       const gate = createExtAuthzGate({
+        bounds: noBounds,
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
         repo: repo.repo,
@@ -559,6 +570,7 @@ describe("ext-authz gate", () => {
     const repo = makeFakeRepo();
     const bus = makeFakeBus();
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: repo.repo,
@@ -612,6 +624,7 @@ describe("ext-authz gate", () => {
     const repo = makeFakeRepo();
     const bus = makeFakeBus();
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: repo.repo,
@@ -668,6 +681,7 @@ describe("ext-authz gate", () => {
       const repo = makeFakeRepo();
       const bus = makeFakeBus();
       const gate = createExtAuthzGate({
+        bounds: noBounds,
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
         repo: repo.repo,
@@ -736,6 +750,7 @@ describe("ext-authz gate", () => {
       deliveredAt: null,
     });
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: repo.repo,
@@ -780,6 +795,7 @@ describe("ext-authz gate", () => {
     const bus = makeFakeBus();
     const ruleMatch = vi.fn(async () => null);
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: repo.repo,
@@ -816,6 +832,7 @@ describe("ext-authz gate", () => {
     const repo = makeFakeRepo();
     const bus = makeFakeBus();
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: repo.repo,
@@ -852,6 +869,7 @@ describe("ext-authz gate", () => {
       rule: anyRule,
     }));
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: repo.repo,
@@ -906,6 +924,7 @@ describe("ext-authz gate", () => {
       rule: anyRule,
     }));
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: repo.repo,
@@ -950,6 +969,7 @@ describe("ext-authz gate", () => {
       rule: anyRule,
     }));
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: repo.repo,
@@ -990,6 +1010,7 @@ describe("ext-authz gate", () => {
     const repo = makeFakeRepo();
     const bus = makeFakeBus();
     const gate = createExtAuthzGate({
+      bounds: noBounds,
       toolAccess: noToolAccessLimit,
       toolCallLabels: noToolCallLabels,
       repo: repo.repo,
@@ -1048,6 +1069,7 @@ describe("ext-authz gate", () => {
       repo = makeFakeRepo(),
     ) =>
       createExtAuthzGate({
+        bounds: noBounds,
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
         repo: repo.repo,
@@ -1172,6 +1194,7 @@ describe("ext-authz gate", () => {
     });
     const gateOver = (repo: ReturnType<typeof makeFakeRepo>) =>
       createExtAuthzGate({
+        bounds: noBounds,
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
         repo: repo.repo,
@@ -1328,6 +1351,7 @@ describe("ext-authz gate", () => {
       const repo = makeFakeRepo();
       const bus = makeFakeBus();
       const gate = createExtAuthzGate({
+        bounds: noBounds,
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
         repo: repo.repo,
@@ -1362,6 +1386,7 @@ describe("ext-authz gate", () => {
       const repo = makeFakeRepo();
       const bus = makeFakeBus();
       const gate = createExtAuthzGate({
+        bounds: noBounds,
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
         repo: repo.repo,
@@ -1393,6 +1418,7 @@ describe("ext-authz gate", () => {
       const repo = makeFakeRepo();
       const bus = makeFakeBus();
       const gate = createExtAuthzGate({
+        bounds: noBounds,
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
         repo: repo.repo,
@@ -1427,6 +1453,7 @@ describe("ext-authz gate", () => {
       const repo = makeFakeRepo();
       const bus = makeFakeBus();
       const gate = createExtAuthzGate({
+        bounds: noBounds,
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
         repo: repo.repo,
@@ -1469,6 +1496,7 @@ describe("ext-authz gate", () => {
       const bus = makeFakeBus();
       const hasOpenChannelTurn = vi.fn(async () => true);
       const gate = createExtAuthzGate({
+        bounds: noBounds,
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
         repo: repo.repo,
@@ -1509,6 +1537,7 @@ describe("ext-authz gate: the platform itself, from a Restricted Agent", () => {
   it("lets only the Agent's platform Connection through", async () => {
     const gateFor = (restricted: boolean) =>
       createExtAuthzGate({
+        bounds: noBounds,
         toolAccess: noToolAccessLimit,
         toolCallLabels: noToolCallLabels,
         repo: makeFakeRepo().repo,
