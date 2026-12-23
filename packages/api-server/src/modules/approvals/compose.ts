@@ -43,6 +43,7 @@ import {
   type PlatformItself,
 } from "./services/ext-authz-gate.js";
 import { heldCredentialsBound } from "./services/held-credentials-bound.js";
+import { parentRulesBound } from "./services/parent-rules-bound.js";
 import {
   createToolAccessGate,
   type ToolAccessConnections,
@@ -222,6 +223,13 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
   };
   const gate = createExtAuthzGate({
     bounds: {
+      parent: parentRulesBound({
+        parentOf: deps.parentOf,
+        ruleMatcher: deps.ruleMatcher,
+        providerScopes: deps.providerScopes,
+        rulesOf: deps.promotionRulesOf,
+        platformAllowedAuthorities: deps.platformAllowedAuthorities,
+      }),
       grants: heldCredentialsBound({
         heldKeysOf: deps.heldKeysOf,
         parentOf: deps.parentOf,

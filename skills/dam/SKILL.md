@@ -266,7 +266,8 @@ dam agent delete tester --yes
 - With `--parent`, the create takes `--description`, the avatar flags, `--harness`, `--model`, `--wait`, `--timeout` and `--json`, and refuses every other flag.
   The sub-agent runs on its parent's template.
   It starts with one model provider its parent holds, and with DAM's own connection when its parent holds it.
-  It holds no other connection of its parent's and no network rule; its parent grants it connections and network rules the parent holds, and only the user grants it anything else.
+  It holds no other connection of its parent's and no network rule; its parent grants it connections and network rules the parent holds.
+  A request of a sub-agent goes out only when its parent's network rules allow it too, so a host is allowed on the parent first.
 - Sub-agents are one level deep: a sub-agent makes none.
   An agent holds at most ten, unless the operator changed the limit; the refusal says so.
 - `dam agent list` shows a PARENT column when one of the agents listed is a sub-agent.
@@ -316,7 +317,7 @@ The owner turns Apps on in the web app's Settings, and turns on the agent's `app
 - Enter it with `ssh app-<name>`, which wakes it first; `scp`, port forwards and `docker save IMAGE | ssh app-<name> k3s ctr images import -` work.
 - It starts with no connections and no network rules, so it reaches no host at first.
   Copy your rules for a host to it with `dam network copy <app-id> --host api.example.com`, and grant it a connection of yours with `dam connection grant <app-id> --connection github`.
-  Its network approvals are its own, named after it; only the user gives it more than you hold.
+  Its network approvals are its own, named after it; it reaches only what your network rules allow too.
 
 ### Starter kits
 

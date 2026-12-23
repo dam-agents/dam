@@ -18,17 +18,36 @@ export function composeWebSearchForOwner(
   });
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the ext_authz gate reads for web search: an agent's switch, from the Agent's spec, and its rule.
+type WebSearchVerdict = "allow" | "deny" | null;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the stricter of two web search rules, where no rule asks: a deny of either denies, and a search runs unasked only when both allow it. */
+export function stricterWebSearchVerdict(
+  own: WebSearchVerdict,
+  parent: WebSearchVerdict,
+): WebSearchVerdict {
+  if (own === "deny" || parent === "deny") return "deny";
+  return own === "allow" && parent === "allow" ? "allow" : null;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: what the ext_authz gate reads for web search: an agent's switch, as `controlOf` works it out, and its rule. A sub-agent's search is held to its own rule and its parent's, read at each search, so no rule on a sub-agent lets through what its parent's does not.
 export function createWebSearchGatePorts(
   db: Db,
   controlOf: (agentId: string) => Promise<boolean>,
+  parentOf: (agentId: string) => Promise<string | null>,
 ) {
   const repo = createWebSearchRepository(db);
+  const ruleOf = async (agentId: string) =>
+    (await repo.ruleOf(agentId))?.verdict ?? null;
   return {
     control: { isOn: controlOf },
     rules: {
-      verdictOf: async (agentId: string) =>
-        (await repo.ruleOf(agentId))?.verdict ?? null,
+      verdictOf: async (agentId: string) => {
+        const parentId = await parentOf(agentId);
+        const own = await ruleOf(agentId);
+        return parentId === null
+          ? own
+          : stricterWebSearchVerdict(own, await ruleOf(parentId));
+      },
     },
   };
 }

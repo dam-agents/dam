@@ -119,7 +119,7 @@ describe("reconcileL7Promotions", () => {
     expect(sets).toEqual([]);
   });
 
-  // TEST_SCENARIO: an Environment is decided by its own rules alone, so its gateway inspects the hosts its own path-scoped rules promote, and a host only its parent's rules promote is taken off it.
+  // TEST_SCENARIO: an Environment's gateway inspects the hosts its own path-scoped rules promote, and a host only its parent's rules promote is taken off it.
   it("projects an Environment's own promoted hosts, never its parent's", async () => {
     const h = harness({
       rules: [

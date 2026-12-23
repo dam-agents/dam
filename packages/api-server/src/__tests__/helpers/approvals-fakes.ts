@@ -8,6 +8,7 @@ import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js
 
 // TEST_OVERVIEW: the bounds of an egress check whose suite is about the check itself: every request stays within them.
 export const noBounds: RequestBounds = {
+  parent: async () => null,
   grants: async () => null,
 };
 

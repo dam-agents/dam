@@ -20,6 +20,7 @@ import {
 } from "api-server-api";
 import {
   storedParentOf,
+  webSearchControlOf,
   composeAgentResources,
   composeSubAgentsOf,
   composeAgentsModule,
@@ -641,8 +642,10 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     const webSearch = composeWebSearchForOwner({
       db,
       refuseUndecidable: refuseUndecidableWrite,
-      controlOf: async (agentId) =>
-        (await agentsRepo.get(agentId))?.spec.webSearchControl === true,
+      controlOf: webSearchControlOf({
+        agentOf: (agentId) => agentsRepo.get(agentId),
+        parentOf: storedParentOf(db),
+      }),
       platformSearch: config.webSearchApiKey !== null,
       ownerSub: owner,
       actor: actor,

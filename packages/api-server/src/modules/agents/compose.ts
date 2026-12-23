@@ -664,6 +664,30 @@ export function composeRestrictedBindingsSweep(deps: {
   };
 }
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: Whether web search control holds on an Agent: its
+ * own setting is on, or it is a sub-agent and its parent's is. The agents
+ * service turns a sub-agent's own setting on with its parent's, so its gateway
+ * sends what the egress check reads; this read does not rest on that. A
+ * sub-agent it missed is held to the control anyway, and its model calls are
+ * refused rather than let through unread. Every reader in the api-server asks
+ * here.
+ */
+export function webSearchControlOf(deps: {
+  agentOf: (
+    agentId: string,
+  ) => Promise<{ spec: { webSearchControl?: boolean } } | null>;
+  parentOf: (agentId: string) => Promise<string | null>;
+}): (agentId: string) => Promise<boolean> {
+  const ownIsOn = async (agentId: string) =>
+    (await deps.agentOf(agentId))?.spec.webSearchControl === true;
+  return async (agentId) => {
+    if (await ownIsOn(agentId)) return true;
+    const parentId = await deps.parentOf(agentId);
+    return parentId !== null && (await ownIsOn(parentId));
+  };
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, or null for every other Agent. A grant to a sub-agent that is not the owner's, signed in, is held to what this parent holds. The row is not checked against the parent's account here: a parent in another account holds none of this account's Connections, so such a row grants nothing. */
 export function storedParentOf(
   db: Db,
