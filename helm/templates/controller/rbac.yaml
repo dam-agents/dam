@@ -16,10 +16,9 @@ metadata:
     {{- include "platform.labels" . | nindent 4 }}
     app.kubernetes.io/component: controller
 ---
-# The release namespace: the Service the api-server listens on for one Agent's
-# ext-authz calls, and the AuthorizationPolicy that admits its caller. The
-# controller writes both per Agent, and the sweep removes the ones an Agent's
-# deletion left behind.
+# The release namespace: the per-Agent Service a gateway may still dial, and the
+# AuthorizationPolicies beside it. The controller writes the Service per Agent,
+# and the sweep removes the ones an Agent's deletion left behind.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -126,7 +125,7 @@ rules:
     resources: ["serviceaccounts"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   # per-agent Istio AuthorizationPolicies (gateway admission,
-  # harness path-prefix at the waypoint, an unenforced ext-authz policy).
+  # harness path-prefix at the waypoint).
   - apiGroups: ["security.istio.io"]
     resources: ["authorizationpolicies"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
