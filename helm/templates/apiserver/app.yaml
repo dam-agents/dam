@@ -264,9 +264,9 @@ spec:
             {{- end }}
             - name: NAMESPACE
               value: {{ .Values.agentNamespace | quote }}
-            # api-server parses agent ID out of the per-agent
-            # ext-authz Service hostname Envoy dialled. The release name is
-            # the prefix.
+            # api-server parses the agent ID out of the gRPC authority a
+            # gateway names on its ext-authz check, `<release>-extauthz-<id>`.
+            # The release name is the prefix.
             - name: PLATFORM_RELEASE_NAME
               value: {{ include "platform.fullname" . | quote }}
             - name: PORT

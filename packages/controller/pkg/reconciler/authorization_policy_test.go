@@ -30,30 +30,10 @@ func TestBuildHarnessAuthorizationPolicy_PathPrefix(t *testing.T) {
 		"harness policy must scope to /api/agents/<id>/* — the URL :id is the SPIFFE-bound identity")
 }
 
-func TestBuildExtAuthzAuthorizationPolicy_TargetsService(t *testing.T) {
-	p := BuildExtAuthzAuthorizationPolicy("my-instance", testConfig, testOwnerCM.Namespace, configMapOwnerRef(testOwnerCM))
-
-	assert.Equal(t, "my-instance-extauthz-allow", p.GetName())
-	assert.Equal(t, testConfig.ReleaseNamespace, p.GetNamespace())
-
-	spec, _ := p.Object["spec"].(map[string]interface{})
-	targetRefs, _ := spec["targetRefs"].([]interface{})
-	tr0, _ := targetRefs[0].(map[string]interface{})
-	assert.Equal(t, "Service", tr0["kind"])
-	assert.Equal(t, testConfig.ExtAuthzServiceName("my-instance"), tr0["name"])
-
-	rules, _ := spec["rules"].([]interface{})
-	rule0, _ := rules[0].(map[string]interface{})
-	from, _ := rule0["from"].([]interface{})
-	source, _ := from[0].(map[string]interface{})["source"].(map[string]interface{})
-	principals, _ := source["principals"].([]interface{})
-	assert.Equal(t, testConfig.PrincipalFor("my-instance"), principals[0])
-}
-
 // TEST_SCENARIO: an owner gateway's principal is shared by every vm Agent of the owner, so at the harness it is admitted for one agent only on that agent's paths and only with that agent named in the guard's header; the agent's own principal keeps its rule unchanged while both gateways exist.
 func TestOwnerGatewayPrincipal_AdmittedOnlyForTheGuardedAgent(t *testing.T) {
 	p := BuildHarnessAuthorizationPolicy("agent-a", testConfig, testOwnerCM.Namespace, configMapOwnerRef(testOwnerCM))
-	admitOwnerGateway(p, "agent-a", "td/ns/agents/sa/owner-gw", true)
+	admitOwnerGateway(p, "agent-a", "td/ns/agents/sa/owner-gw")
 	rules := p.Object["spec"].(map[string]interface{})["rules"].([]interface{})
 	require.Len(t, rules, 2)
 	owner := rules[1].(map[string]interface{})
@@ -62,10 +42,4 @@ func TestOwnerGatewayPrincipal_AdmittedOnlyForTheGuardedAgent(t *testing.T) {
 	when := owner["when"].([]interface{})[0].(map[string]interface{})
 	assert.Equal(t, "request.headers["+harnessGuardHeader+"]", when["key"])
 	assert.Equal(t, []interface{}{"agent-a"}, when["values"])
-
-	e := BuildExtAuthzAuthorizationPolicy("agent-a", testConfig, testOwnerCM.Namespace, configMapOwnerRef(testOwnerCM))
-	admitOwnerGateway(e, "agent-a", "td/ns/agents/sa/owner-gw", false)
-	erules := e.Object["spec"].(map[string]interface{})["rules"].([]interface{})
-	require.Len(t, erules, 2)
-	assert.NotContains(t, erules[1], "when")
 }

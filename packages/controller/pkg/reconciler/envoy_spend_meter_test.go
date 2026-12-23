@@ -1,6 +1,7 @@
 package reconciler
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,4 +88,69 @@ func TestSpendMeter_MetersAnUnaddressedRequest(t *testing.T) {
 	assert.Contains(t, script, `local OTHER_CONNECTIONS = {}`)
 	assert.Contains(t, script, `  elseif DEFAULT_CONN ~= "" then`)
 	assert.Contains(t, script, `  local providers = CHAIN_PROVIDERS`)
+}
+
+// TEST_SCENARIO: every gateway sends its checks and its spend records to the release's one ext-authz Service, and the api-server tells Agents apart by the gRPC authority alone. So the HTTP check, the L4 check and the spend-record stream of a metered gateway each name the gateway's own Agent, as does the certificate stream of a Restricted Agent's gateway, and the clusters they use dial the release's Service; a consumer that named the shared host would have the api-server refuse it as no Agent.
+func TestSpendMeter_EveryExtAuthzCallNamesItsAgent(t *testing.T) {
+	const (
+		httpCheck    = "envoy.filters.http.ext_authz"
+		l4Check      = "envoy.filters.network.ext_authz"
+		spendRecords = "envoy.access_loggers.http_grpc"
+		certificates = "envoy.tls.certificate_selectors.on_demand_secret"
+	)
+	for name, tc := range map[string]struct {
+		choices  gatewayChoices
+		calls    []string
+		clusters []string
+	}{
+		"an ordinary agent":  {gatewayChoices{}, []string{httpCheck, l4Check, spendRecords}, []string{"ext_authz_cluster"}},
+		"a restricted agent": {gatewayChoices{DecryptEveryHost: true}, []string{httpCheck, spendRecords, certificates}, []string{"ext_authz_cluster", "certificate_cluster"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assertEveryExtAuthzCallNamesItsAgent(t, renderWithChoices(t, tc.choices, providerSecret(t)), tc.calls, tc.clusters)
+		})
+	}
+}
+
+func assertEveryExtAuthzCallNamesItsAgent(t *testing.T, doc map[string]any, calls, clusters []string) {
+	t.Helper()
+	uses := map[string]string{}
+	var walk func(v any, path string)
+	walk = func(v any, path string) {
+		switch x := v.(type) {
+		case map[string]any:
+			if g, ok := x["envoy_grpc"].(map[string]any); ok && slices.Contains(clusters, g["cluster_name"].(string)) {
+				uses[path], _ = g["authority"].(string)
+			}
+			name, _ := x["name"].(string)
+			for k, val := range x {
+				walk(val, path+"/"+name+k)
+			}
+		case []any:
+			for _, val := range x {
+				walk(val, path)
+			}
+		}
+	}
+	walk(doc, "")
+
+	kinds := map[string]bool{}
+	for path, authority := range uses {
+		assert.Equal(t, bootstrapTestCfg.ExtAuthzHostFor("inst-1"), authority, "%s does not name its Agent", path)
+		for _, kind := range calls {
+			if strings.Contains(path, kind) {
+				kinds[kind] = true
+			}
+		}
+	}
+	assert.Len(t, kinds, len(calls), "a call of %v was not found: %v", calls, uses)
+
+	dialed := 0
+	for _, c := range doc["static_resources"].(map[string]any)["clusters"].([]any) {
+		if name, _ := c.(map[string]any)["name"].(string); slices.Contains(clusters, name) {
+			dialed++
+			assert.Equal(t, bootstrapTestCfg.ExtAuthzHost(), pinnedClusterHost(t, c.(map[string]any)), name)
+		}
+	}
+	assert.Equal(t, len(clusters), dialed, "a cluster of %v was not found", clusters)
 }

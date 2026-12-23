@@ -39,6 +39,7 @@ type bootstrapParams struct {
 	APIServerHost          string
 	APIServerPort          int
 	HealthPath             string
+	ExtAuthzAuthority      string
 	ExtAuthzHost           string
 	ExtAuthzPort           int
 	ExtAuthzTimeoutSeconds int
@@ -134,7 +135,8 @@ func newBootstrapParams(instanceID string, cfg *config.Config, chains []envoyHos
 		APIServerHost:          cfg.APIServerHost(),
 		APIServerPort:          cfg.APIServerPort,
 		HealthPath:             platformGatewayHealthPath,
-		ExtAuthzHost:           cfg.ExtAuthzHostFor(instanceID),
+		ExtAuthzAuthority:      cfg.ExtAuthzHostFor(instanceID),
+		ExtAuthzHost:           cfg.ExtAuthzHost(),
 		ExtAuthzPort:           cfg.ExtAuthzPort,
 		ExtAuthzTimeoutSeconds: extAuthzTimeoutSeconds,
 		Telemetry:              telemetry,
@@ -1059,7 +1061,7 @@ func buildL4CatchAllChain(p bootstrapParams) ev {
 					"failure_mode_allow":    false,
 					"include_tls_session":   true,
 					"grpc_service": ev{
-						"envoy_grpc": ev{"cluster_name": p.named("ext_authz_cluster"), "authority": p.ExtAuthzHost},
+						"envoy_grpc": ev{"cluster_name": p.named("ext_authz_cluster"), "authority": p.ExtAuthzAuthority},
 						"timeout":    fmt.Sprintf("%ds", p.ExtAuthzTimeoutSeconds),
 					},
 				},
@@ -1152,7 +1154,7 @@ func buildDecryptAnyChain(p bootstrapParams) ev {
 									"api_type":              "GRPC",
 									"transport_api_version": "V3",
 									"grpc_services": []any{ev{
-										"envoy_grpc": ev{"cluster_name": p.named("certificate_cluster"), "authority": p.ExtAuthzHost},
+										"envoy_grpc": ev{"cluster_name": p.named("certificate_cluster"), "authority": p.ExtAuthzAuthority},
 									}},
 								},
 							},
@@ -1172,7 +1174,7 @@ func buildDecryptAnyChain(p bootstrapParams) ev {
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: where a Restricted Agent's gateway asks for certificates: the api-server's gateway-facing port, at the address that names this Agent, as the egress check is. It is a cluster of its own so that the one open request per host name never takes a place from the egress checks.
+// UNIT_BOUNDARY_DESCRIPTION: where a Restricted Agent's gateway asks for certificates: the api-server's gateway-facing port, at the release's one ext-authz Service, with this Agent named in the gRPC authority, as the egress check is. It is a cluster of its own so that the one open request per host name never takes a place from the egress checks.
 func certificateCluster(p bootstrapParams) ev {
 	c := extAuthzCluster(p)
 	name := p.named("certificate_cluster")
@@ -1391,7 +1393,7 @@ func extAuthzHTTPFilter(p bootstrapParams) ev {
 			"transport_api_version": "V3",
 			"failure_mode_allow":    false,
 			"grpc_service": ev{
-				"envoy_grpc": ev{"cluster_name": p.named("ext_authz_cluster"), "authority": p.ExtAuthzHost},
+				"envoy_grpc": ev{"cluster_name": p.named("ext_authz_cluster"), "authority": p.ExtAuthzAuthority},
 				"timeout":    fmt.Sprintf("%ds", p.ExtAuthzTimeoutSeconds),
 			},
 		},

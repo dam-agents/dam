@@ -355,6 +355,11 @@ func (c *Config) ExtAuthzHostFor(instanceID string) string {
 	return fmt.Sprintf("%s.%s.svc.cluster.local", c.ExtAuthzServiceName(instanceID), c.ReleaseNamespace)
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the address every gateway dials for its egress checks, one Service for the whole install. It names no Agent: a gateway states its Agent in the gRPC authority of the check, which is ExtAuthzHostFor, and the api-server reads the Agent from there.
+func (c *Config) ExtAuthzHost() string {
+	return fmt.Sprintf("%s-extauthz.%s.svc.cluster.local", c.ReleaseName, c.ReleaseNamespace)
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the api-server's public Service, the one the environments Ingress sends every Environment address to.
 func (c *Config) APIServerHost() string {
 	return fmt.Sprintf("%s-apiserver.%s.svc.cluster.local", c.ReleaseName, c.ReleaseNamespace)

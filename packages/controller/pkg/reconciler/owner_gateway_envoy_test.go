@@ -77,7 +77,7 @@ func TestRenderOwnerGateway_NamesNeverCollide(t *testing.T) {
 	assert.NotEqual(t, got.Revisions["agent-a"], got.Revisions["agent-b"])
 }
 
-// TEST_SCENARIO: each agent's ext_authz and spend records go to its own ext-authz Service, which is how the api-server knows the agent, so no agent's filters may name another agent's cluster or authority.
+// TEST_SCENARIO: every agent's ext_authz checks and spend records name the agent for the api-server, so no agent's filters may name another agent's cluster or authority, though all of them dial the release's one ext-authz Service.
 func TestRenderOwnerGateway_EachListenerNamesOnlyItsOwnAgent(t *testing.T) {
 	got, err := renderOwnerGateway(ownerTestAgents(), bootstrapTestCfg, nil)
 	require.NoError(t, err)
@@ -91,6 +91,34 @@ func TestRenderOwnerGateway_EachListenerNamesOnlyItsOwnAgent(t *testing.T) {
 		assert.NotContains(t, string(raw), other, "listener %s names the sibling", name)
 		assert.Contains(t, string(raw), own)
 	}
+}
+
+// TEST_SCENARIO: every gateway dials the release's one ext-authz Service, so an owner's members share one address and each keeps its own cluster name. The Agent reaches the api-server in the gRPC authority of the check, which names the agent's own ext-authz Service.
+func TestRenderOwnerGateway_ExtAuthzDialsTheReleaseService(t *testing.T) {
+	require.Equal(t, "agent-a", ownerTestAgents()[0].Name)
+	require.Equal(t, "agent-b", ownerTestAgents()[1].Name)
+	got, err := renderOwnerGateway(ownerTestAgents(), bootstrapTestCfg, nil)
+	require.NoError(t, err)
+
+	clusters := 0
+	for _, c := range resourcesOf(t, got.CDS) {
+		name, _ := c["name"].(string)
+		if !strings.HasPrefix(name, "ext_authz_cluster") {
+			continue
+		}
+		clusters++
+		assert.Equal(t, bootstrapTestCfg.ExtAuthzHost(), pinnedClusterHost(t, c), "cluster %s does not dial the release's ext-authz Service", name)
+	}
+	assert.Equal(t, 2, clusters, "one ext-authz cluster per member")
+
+	authorities := map[string]int{}
+	for _, l := range resourcesOf(t, got.LDS) {
+		collectStrings(l, "authority", authorities)
+	}
+	for authority := range authorities {
+		assert.Contains(t, []string{bootstrapTestCfg.ExtAuthzHostFor("agent-a"), bootstrapTestCfg.ExtAuthzHostFor("agent-b")}, authority, "a check names no Agent, or dials the agent's own host")
+	}
+	assert.Len(t, authorities, 2, "the checks of both members were not all found")
 }
 
 func guardRoutes(t *testing.T, lds, agent string) []any {
