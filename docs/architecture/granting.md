@@ -136,7 +136,6 @@ A name is then read among the Connections the parent holds when granting, and am
 - A copy is all of a host's rules: an Agent cannot grant its sub-agent less of a host than it holds, such as reading where it also writes.
 - Once a sub-agent holds a deny for a host, a copied one included, a copy that would add a rule there is refused; the owner grants it.
 - A parent raises or removes a limit the owner set on its sub-agent; a hard limit for both goes on the parent.
-- The provider check runs when a limit is written: a limit removed earlier stays removed when the owner later grants such a provider.
 
 ## Related
 
