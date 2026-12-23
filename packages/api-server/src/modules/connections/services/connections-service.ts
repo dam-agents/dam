@@ -167,6 +167,7 @@ import type { ContributionFanOut } from "./contribution-fanout.js";
 import { grantBoundary } from "../../../core/escalation.js";
 import {
   grantEscalation,
+  ParentHoldsNoGrantError,
   type GrantEscalation,
   type GrantCheck,
   type HeldGrant,
@@ -360,7 +361,7 @@ export function createConnectionsService(deps: {
     connectionId: string;
     harness: string;
   } | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, an Environment included, or null for every other Agent. A new grant of a sub-agent copies the tool access of this parent's grant of the same Connection. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, an Environment included, or null for every other Agent. A sub-agent holds a Connection only as this parent holds it, so the parent's grants bound every grant written on it. */
   parentOf: (agentId: string) => Promise<string | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: who grants in this request, and what holds a grant to what its granting principal holds. Every set of grants is checked against it under the grant lock, whoever calls. */
   grantCheck: GrantCheck;
@@ -705,13 +706,18 @@ export function createConnectionsService(deps: {
     };
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: writes the gateway, network rules and runtime of each Agent again from the grants it holds, after a change of one Connection or of a grant of it. A sub-agent holds the Connection as its parent does, so the sub-agents of each Agent named are written too. One that fails is logged and the others go on; its gateway then sends nothing its grant no longer names, because the egress check compares the two on each request. */
   async function fanOutToAgents(
     connectionId: string,
     agentIds: readonly string[],
     allOwnerConnectionIds: ReadonlySet<string>,
     failureEvent: string,
   ): Promise<void> {
-    for (const agentId of agentIds) {
+    const reached = new Set([
+      ...agentIds,
+      ...(await deps.repo.listHeldThrough(connectionId, agentIds)),
+    ]);
+    for (const agentId of reached) {
       try {
         await deps.connectionLock(agentGrantLockKey(agentId), async () => {
           const grantedConnections =
@@ -1604,25 +1610,39 @@ export function createConnectionsService(deps: {
     );
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the tool access each new grant of an Agent stores. A sub-agent copies what its parent's grant of that Connection stores, nothing included, so a sub-agent, which often cannot ask a person, is held to its parent's rules. A grant bounded by what an Agent holds copies that Agent's access the same way. A Connection the parent does not hold, and every grant of an Agent with no parent, takes the starting access. A parent's channel limit is not copied: a Connection held with one is only the owner's to grant, signed in. */
-  async function initialAccessFor(
+  /* UNIT_BOUNDARY_DESCRIPTION: the tool access each new grant of an Agent stores. A grant bounded by what an Agent holds takes that Agent's access, nothing included; every other grant takes the starting access. A sub-agent's grant stores none: it is read with its parent's. */
+  function initialAccessFor(
     owned: readonly Connection[],
-    agentId: string,
     boundaryGrants: readonly HeldGrant[] | null,
-  ): Promise<Map<string, GrantToolAccess | null>> {
+  ): Map<string, GrantToolAccess | null> {
     const initial = new Map<string, GrantToolAccess | null>(
       startingAccessFor(owned.filter(isGrantable)),
     );
-    if (boundaryGrants !== null) {
-      for (const grant of boundaryGrants)
-        initial.set(grant.connectionId, grant.toolAccess);
-      return initial;
-    }
-    const parentAgentId = await deps.parentOf(agentId);
-    if (parentAgentId === null) return initial;
-    for (const grant of await deps.repo.listAgentGrants(parentAgentId))
+    for (const grant of boundaryGrants ?? [])
       initial.set(grant.connectionId, grant.toolAccess);
     return initial;
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent whose grants bound a write of grants on this Agent, or null when nothing bounds it. A sub-agent holds each Connection as its parent holds it, so its parent bounds every write on it, the owner's signed in too. Any other Agent is bounded as `grantBoundary` says. */
+  async function boundaryOf(agentId: string): Promise<string | null> {
+    return (
+      (await deps.parentOf(agentId)) ??
+      grantBoundary(deps.grantCheck, deps.signedIn, agentId)
+    );
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: refuses a change of what one grant reaches when a sub-agent holds it as its parent does: its scope, tool access and Slack channels are its parent's grant's, read at every use, and are changed there. The platform's own Connection is not held that way. */
+  async function refuseOnHeldAsParent(
+    agentId: string,
+    conn: Connection,
+    what: string,
+  ): Promise<void> {
+    if (isDamConnection(conn.templateId)) return;
+    if ((await deps.parentOf(agentId)) === null) return;
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `A sub-agent holds "${conn.name}" as its parent holds it. Change ${what} on its parent; the sub-agent follows at once.`,
+    });
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: the refusal of a grant, logged with who really acted, and worded so the caller reads what the boundary Agent lacks and who can grant it instead. */
@@ -1649,7 +1669,7 @@ export function createConnectionsService(deps: {
     });
     return new TRPCError({
       code: "FORBIDDEN",
-      message: `An agent grants only a connection it holds. ${boundary} does not hold "${name}"; only the owner, signed in, grants it.`,
+      message: `An agent grants only a connection it holds, and a sub-agent holds only connections its parent holds. ${boundary} does not hold "${name}"; the owner, signed in, grants it to ${boundary} first.`,
     });
   }
 
@@ -1678,7 +1698,7 @@ export function createConnectionsService(deps: {
     });
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the one place a set of grants is held to what its granting principal holds, under the grant lock, for every caller. When an Agent's grants bound the set, each new grant must be a Connection that Agent holds now, written with that Agent's scope and tool access, read here and not taken from the caller; the platform's Connection is written with the target's own scope. A set prepared for a scope the boundary Agent no longer has is stale. Nothing here refuses taking a Connection back: that only narrows what the Agent reaches. It answers the reach check of the boundary Agent's network rules, which decides the hosts each new grant brings, or null when nothing bounds the set. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the one place a set of grants is held to what its granting principal holds, under the grant lock, for every caller. When an Agent's grants bound the set, each new grant must be a Connection that Agent holds now, written with that Agent's scope and tool access, read here and not taken from the caller; the platform's Connection is written with the target's own scope. A sub-agent's grant of any other Connection stores neither: the repository writes it as held through its parent. A set prepared for a scope the boundary Agent no longer has is stale. Nothing here refuses taking a Connection back: that only narrows what the Agent reaches. It answers the reach check of the boundary Agent's network rules, which decides the hosts each new grant brings, or null when nothing bounds the set. */
   async function checkEscalation(input: {
     agentId: string;
     boundary: string | null;
@@ -1799,6 +1819,8 @@ export function createConnectionsService(deps: {
     channels: ReadonlyMap<string, readonly string[]> | undefined;
     boundary: string | null;
     project: boolean;
+    /* UNIT_BOUNDARY_DESCRIPTION: filled with the sub-agents that held a Connection as this Agent did and whose grant this set removed or gave another scope, each with one such Connection. The caller refreshes them once this Agent's lock is released. */
+    heldThrough: Map<string, string>;
   }): Promise<string[]> {
     const staleSet = () =>
       new TRPCError({
@@ -1919,6 +1941,14 @@ export function createConnectionsService(deps: {
           }
         : {}),
     };
+    for (const id of [
+      ...toRevoke,
+      ...rescopes.map(({ held }) => held.connectionId),
+    ])
+      for (const subAgent of await deps.repo.listHeldThrough(id, [
+        input.agentId,
+      ]))
+        input.heldThrough.set(subAgent, id);
     let written = false;
     try {
       await deps.repo.grantSet(input.agentId, {
@@ -1969,7 +1999,7 @@ export function createConnectionsService(deps: {
         if (restored)
           for (const id of toGrant) await deps.repo.revoke(id, input.agentId);
       }
-      throw err;
+      throw err instanceof ParentHoldsNoGrantError ? staleSet() : err;
     }
 
     for (const id of toRevoke) {
@@ -2036,11 +2066,7 @@ export function createConnectionsService(deps: {
       opts.restricted ??
         (!forNewAgent && (await deps.isRestrictedAgent(agentId))),
     );
-    const boundary = await grantBoundary(
-      deps.grantCheck,
-      deps.signedIn,
-      agentId,
-    );
+    const boundary = await boundaryOf(agentId);
     const boundaryGrants =
       boundary === null ? null : await deps.repo.listAgentGrants(boundary);
     const scopes = new Map<string, GrantScope>();
@@ -2077,7 +2103,8 @@ export function createConnectionsService(deps: {
     }
     const issued = new Map<string, string>();
     const touched = new Set<string>();
-    const starting = await initialAccessFor(owned, agentId, boundaryGrants);
+    const heldThrough = new Map<string, string>();
+    const starting = initialAccessFor(owned, boundaryGrants);
     const restamped = new Set<string>();
     for (const id of desiredFrom([...before])) {
       const access = starting.get(id);
@@ -2112,11 +2139,20 @@ export function createConnectionsService(deps: {
           channels: opts.channels,
           boundary,
           project: !forNewAgent,
+          heldThrough,
         }),
       );
     } catch (err) {
       await releaseUnnamed(agentId, touched);
       throw err;
+    } finally {
+      for (const [subAgent, connectionId] of heldThrough)
+        await fanOutToAgents(
+          connectionId,
+          [subAgent],
+          new Set(ownedById.keys()),
+          "connection.held_through_fanout_failed",
+        );
     }
     for (const id of grantedNew) {
       const access = starting.get(id);
@@ -3015,11 +3051,25 @@ export function createConnectionsService(deps: {
       ...(expiresAt !== undefined ? { expiresAt } : {}),
     });
 
-    for (const grant of plan.grants) {
-      await deps.repo.grant(account.id, grant.agentId, null, {
-        scope: grant.scope,
-        derivedKey: keyOf(grant.scope),
-      });
+    const parentOfGrant = new Map<string, string | null>();
+    for (const grant of plan.grants)
+      parentOfGrant.set(grant.agentId, await deps.parentOf(grant.agentId));
+    /* UNIT_BOUNDARY_DESCRIPTION: a sub-agent holds the account only as its parent does, so the parents' grants are written first, and a sub-agent whose parent gets none is left without. */
+    const parentsFirst = [...plan.grants].sort(
+      (a, b) =>
+        Number(parentOfGrant.get(a.agentId) !== null) -
+        Number(parentOfGrant.get(b.agentId) !== null),
+    );
+    for (const grant of parentsFirst) {
+      try {
+        await deps.repo.grant(account.id, grant.agentId, null, {
+          scope: grant.scope,
+          derivedKey: keyOf(grant.scope),
+        });
+      } catch (err) {
+        if (!(err instanceof ParentHoldsNoGrantError)) throw err;
+        continue;
+      }
       if (grant.preferred)
         await deps.repo.setPreferred(grant.agentId, account.id, []);
       securityLog("info", "connection.child_converted", {
@@ -4289,6 +4339,7 @@ export function createConnectionsService(deps: {
           code: "BAD_REQUEST",
           message: "connection is not granted to this agent",
         });
+      await refuseOnHeldAsParent(input.agentId, conn, "its tool access");
       const held = (await deps.repo.listAgentGrants(input.agentId)).find(
         (g) => g.connectionId === conn.id,
       );
@@ -4348,6 +4399,7 @@ export function createConnectionsService(deps: {
           message: `The connection "${conn.name}" has no MCP server whose requests the platform reads, so it cannot be limited to some Slack channels.`,
         });
       }
+      await refuseOnHeldAsParent(input.agentId, conn, "its Slack channels");
       const channels =
         input.channels === null ? null : [...new Set(input.channels)];
       if (channels !== null) {
@@ -4373,16 +4425,8 @@ export function createConnectionsService(deps: {
       const starting =
         channels === null
           ? new Map<string, GrantToolAccess | null>()
-          : await initialAccessFor(
-              await deps.repo.listByOwner(deps.ownerId),
-              input.agentId,
-              null,
-            );
-      const boundary = await grantBoundary(
-        deps.grantCheck,
-        deps.signedIn,
-        input.agentId,
-      );
+          : initialAccessFor(await deps.repo.listByOwner(deps.ownerId), null);
+      const boundary = await boundaryOf(input.agentId);
       await deps.connectionLock(agentGrantLockKey(input.agentId), async () => {
         const held = (await deps.repo.listAgentGrants(input.agentId)).find(
           (g) => g.connectionId === conn.id,
@@ -4400,6 +4444,7 @@ export function createConnectionsService(deps: {
             channels: new Map([[conn.id, channels!]]),
             boundary,
             project: true,
+            heldThrough: new Map(),
           });
         }
         if (
@@ -4453,6 +4498,7 @@ export function createConnectionsService(deps: {
             "A sub-agent, and an agent that took its connections from another agent, always acts as itself on this install.",
         });
       }
+      await refuseOnHeldAsParent(input.agentId, conn, "its scope");
       const scope = await describedScope(conn, input.scope);
       const held = (await deps.repo.listAgentGrants(input.agentId)).find(
         (g) => g.connectionId === conn.id,

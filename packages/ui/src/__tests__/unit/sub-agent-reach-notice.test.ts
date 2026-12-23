@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: a parent can use everything its sub-agents reach, and so can anyone who can steer the parent; the web app says so on both sides. A sub-agent's General page, Connections section and Network section say its parent can use all it reaches. A parent's same three places name its sub-agents, an Environment among them, each a link, and no Agent of another parent. An Agent with neither a parent nor sub-agents shows no such notice.
+// TEST_OVERVIEW: a parent can use everything its sub-agents reach, and so can anyone who can steer the parent; the web app says so on both sides. A sub-agent's General page, Connections section and Network section say its parent can use all it reaches. A parent's same three places name its sub-agents, an Environment among them, each a link, and no Agent of another parent. An Agent with neither a parent nor sub-agents shows no such notice. A sub-agent's Connections section also says, above that, that it holds each connection as its parent holds it.
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -200,6 +200,24 @@ describe("a parent's notice", () => {
   // TEST_SCENARIO: lonely has no sub-agents, so no parent notice shows.
   it("is absent when the Agent has no sub-agents", () => {
     expect(reach(general("lonely"))).toBeNull();
+  });
+});
+
+describe("the connections section of a sub-agent", () => {
+  // TEST_SCENARIO: tester's Connections section says, before the list, that tester holds each connection as builder holds it and where to change one, with builder as a link; lonely's says no such thing.
+  it("says it holds each connection as its parent holds it", () => {
+    const notice = sections
+      .connections("tester")
+      .querySelector('[data-testid="sub-agent-copy-notice"]')!;
+    expect(notice.textContent).toMatch(
+      /^This agent is a sub-agent of builder\. It holds each connection as its parent holds it\. /,
+    );
+    expect(notice.querySelector("button")!.textContent).toBe("builder");
+    expect(
+      sections
+        .connections("lonely")
+        .querySelector('[data-testid="sub-agent-copy-notice"]'),
+    ).toBeNull();
   });
 });
 

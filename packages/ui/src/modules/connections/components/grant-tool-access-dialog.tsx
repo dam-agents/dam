@@ -31,6 +31,8 @@ export interface GrantAgent {
   name: string;
   /* UNIT_BOUNDARY_DESCRIPTION: the Agent is a Restricted Agent, whose tools that post or change always ask. */
   restricted?: boolean;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agent is a sub-agent, which holds every Connection but the platform's own as its parent holds it: what such a grant reaches and its tool access are its parent's, and are changed on the parent. */
+  subAgent?: boolean;
 }
 
 interface Props {

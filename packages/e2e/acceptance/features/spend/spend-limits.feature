@@ -30,6 +30,7 @@ Feature: Spend limits
     Example: tester's model call shows in builder's spend
       Given Ada has a model provider called "claude"
       And Ada has an agent called "builder" with a running sub-agent called "tester"
+      And Ada has granted "claude" to "builder"
       And Ada has granted "claude" to "tester"
       And "tester" makes a model call that costs 1 dollar on "claude" when it answers
       When Ada sends "Summarise the notes" to "tester"
@@ -38,6 +39,7 @@ Feature: Spend limits
     Example: tester's model call is refused while builder is at its limit
       Given Ada has a model provider called "claude"
       And Ada has an agent called "builder" with a running sub-agent called "tester"
+      And Ada has granted "claude" to "builder"
       And Ada has granted "claude" to "tester"
       And Ada has set a daily spend limit of 1 dollar for "builder"
       And "tester" has made a model call that costs 1 dollar on "claude"

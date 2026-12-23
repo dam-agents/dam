@@ -13,7 +13,7 @@ import { signedInConnectionId } from "../lib/oauth-return.js";
 import { signInFollowUpStep } from "../lib/sign-in-follow-up.js";
 import { GrantGithubScopeDialog } from "./grant-github-scope-dialog.js";
 
-// UNIT_BOUNDARY_DESCRIPTION: what the app does when a GitHub sign-in returns. On an Agent's own pages, for its owner, it asks at once what that Agent reaches through the sign-in and adds it with that choice. Anywhere else it says the sign-in is there and how an Agent gets it. A starter kit's setup asks for itself, and a sign-in that came back for another reason, such as a re-authentication of an account the Agent already holds, asks nothing.
+// UNIT_BOUNDARY_DESCRIPTION: what the app does when a GitHub sign-in returns. On an Agent's own pages, for its owner, it asks at once what that Agent reaches through the sign-in and adds it with that choice. Anywhere else, and on a sub-agent's pages, it says the sign-in is there and how an Agent gets it. A starter kit's setup asks for itself, and a sign-in that came back for another reason, such as a re-authentication of an account the Agent already holds, asks nothing.
 export function SignInFollowUp() {
   const [connectionId, setConnectionId] = useState(() =>
     parseRoute(window.location.pathname).view === "starter-kit"
@@ -83,6 +83,7 @@ function SignedInForAgent({
     agentsLoaded,
     grantsLoaded: grants.loaded,
     viewerSetsScope: scopeFor !== undefined,
+    heldAsParent: scopeFor?.subAgent === true,
     held: grants.grantedIds.has(connectionId),
   });
   useEffect(() => {
