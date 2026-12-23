@@ -3,7 +3,7 @@ import { z } from "zod";
 import { NotSentError, type RedisBus } from "./redis-bus.js";
 
 export interface BusRpc<Req, Res> {
-  call(request: Req): Promise<Res>;
+  call(request: Req, opts?: { timeoutMs?: number }): Promise<Res>;
   serve(handler: (request: Req) => Promise<Res>): () => void;
   close(): void;
 }
@@ -40,7 +40,7 @@ export function createBusRpc<Req, Res>(opts: {
   claim?: (requestId: string) => Promise<boolean>;
   requestSchema?: z.ZodType<Req>;
 }): BusRpc<Req, Res> {
-  const timeoutMs = opts.timeoutMs ?? 15_000;
+  const defaultTimeoutMs = opts.timeoutMs ?? 15_000;
   const requestChannel = `rpc:${opts.service}`;
   const replyChannel = `rpc:${opts.service}:reply:${randomUUID()}`;
 
@@ -69,7 +69,8 @@ export function createBusRpc<Req, Res>(opts: {
   });
 
   return {
-    call(request) {
+    call(request, callOpts) {
+      const timeoutMs = callOpts?.timeoutMs ?? defaultTimeoutMs;
       const id = randomUUID();
       const expiresAt = Date.now() + timeoutMs;
       return new Promise<Res>((resolve, reject) => {

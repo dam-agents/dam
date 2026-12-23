@@ -15,6 +15,7 @@ import {
 import type { AgentStateCache } from "../../modules/agents/infrastructure/agent-state-cache.js";
 import type { ArtifactLibraryFor } from "../../modules/artifact-library/index.js";
 import { mountMcpRoutes } from "./mcp-endpoint.js";
+import type { AgentFileStreamsFactory } from "../../modules/channels/infrastructure/agent-file-streams.js";
 import {
   slackRules,
   slackWebLinks,
@@ -34,6 +35,7 @@ export interface HarnessApiServerAppDeps {
   agentStateCache: AgentStateCache;
   config: Config;
   db: Db;
+  agentFileStreams: AgentFileStreamsFactory;
   channelManager: ChannelManager;
   runtimeHello: RuntimeDeliveryService;
   sessionDirectory: SessionDirectoryService;
@@ -74,6 +76,7 @@ export function startHarnessApiServerApp(deps: HarnessApiServerAppDeps) {
   mountMcpRoutes(app, {
     channelManager,
     namespace: config.namespace,
+    fileStreams: deps.agentFileStreams,
     readAgent: (id) => deps.agentStateCache.get(id),
     artifactLibraryFor: (owner, agentId) =>
       artifactLibraryFor(owner, "mcp", {

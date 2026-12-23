@@ -703,6 +703,17 @@ export const channelRpcRequestSchema = z.object({
 });
 export type ChannelRpcRequest = z.infer<typeof channelRpcRequestSchema>;
 
+const FILE_CALL_TIMEOUT_MS = 280_000;
+
+function movesFile(method: RpcMethod, args: readonly unknown[]): boolean {
+  return (
+    method === "fetchAttachment" ||
+    args.some(
+      (arg) => typeof arg === "object" && arg !== null && "attachment" in arg,
+    )
+  );
+}
+
 export function createChannelManager(deps: {
   slackWorker?: SlackWorker;
   telegramWorker?: TelegramWorker;
@@ -719,6 +730,7 @@ export function createChannelManager(deps: {
   async function stashAttachment(
     attachment: ChannelAttachment,
   ): Promise<ChannelAttachment | { error: string }> {
+    if ("file" in attachment) return attachment;
     if (!blobs)
       return {
         error: "cannot post an attachment from this replica (no handoff)",
@@ -816,7 +828,10 @@ export function createChannelManager(deps: {
   ): Promise<T> {
     if (isLeader() || !rpc) return local();
     return PROCEDURES[method].response.parse(
-      await rpc.call({ method, args }),
+      await rpc.call(
+        { method, args },
+        movesFile(method, args) ? { timeoutMs: FILE_CALL_TIMEOUT_MS } : {},
+      ),
     ) as T;
   }
 

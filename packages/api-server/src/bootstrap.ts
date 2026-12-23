@@ -146,6 +146,10 @@ import {
   type SlackOAuthPending,
 } from "./modules/channels/infrastructure/slack.js";
 import type { SlackLinkConfirm } from "./modules/channels/infrastructure/slack-oauth.js";
+import {
+  type AgentFileStreamsFactory,
+  createAgentFileStreams,
+} from "./modules/channels/infrastructure/agent-file-streams.js";
 import { createAgentWorkspaceFiles } from "./modules/channels/infrastructure/agent-workspace-files.js";
 import { DEFAULT_SETTLE_MS } from "./modules/channels/domain/turn-coalescing.js";
 import { createBoltSlackGateway } from "./modules/channels/infrastructure/bolt-slack-gateway.js";
@@ -560,6 +564,8 @@ export async function bootstrap() {
     maxPerHolder: Math.max(1, Math.floor(config.transferMaxConcurrent / 4)),
     waitMs: TRANSFER_WAIT_MS,
   });
+  const agentFileStreams: AgentFileStreamsFactory = (agentId) =>
+    createAgentFileStreams(agentId, config.namespace, transferBudget);
   const artifactsModule = composeArtifactsModule({
     budget: transferBudget,
     maxBytes: config.maxArtifactBytes,
@@ -2467,6 +2473,7 @@ export async function bootstrap() {
         attendance: turnAttendance,
         workspaceFiles: (agentId) =>
           createAgentWorkspaceFiles(agentId, config.namespace),
+        fileStreams: agentFileStreams,
         listWorkspaces: listActiveSlackWorkspaces,
         settleMs: DEFAULT_SETTLE_MS,
         readPodRestarts: async (agentId) => {
@@ -3391,6 +3398,7 @@ export async function bootstrap() {
     sessionMessages: runtimeDelivery.sessionMessages,
   };
   const harnessDeps = {
+    agentFileStreams,
     toolApprovalsFor: (owner: string) =>
       composeToolApprovalReports(approvalsRelay, owner),
     outsidePostRequestsFor: (owner: string, agentId: string) =>

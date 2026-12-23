@@ -1,3 +1,4 @@
+import type { AgentFileStreamsFactory } from "../../modules/channels/infrastructure/agent-file-streams.js";
 import { basename } from "node:path";
 import type { Hono } from "hono";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -50,6 +51,8 @@ import type { OutsidePostRequests } from "../../modules/approvals/services/outsi
 import { outsidePostAnswer } from "./outside-post-answer.js";
 import { registerWebSearchTool } from "../../modules/web-search/mcp-tools.js";
 import type { AgentWebSearch } from "../../modules/web-search/services/platform-search.js";
+
+const CARRIED_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
 
 function resolveWorkspacePath(input: string): string {
   if (input.startsWith("/")) {
@@ -146,6 +149,7 @@ export interface McpSessionDeps {
   owner: string;
   channelManager: ChannelManager;
   namespace: string;
+  fileStreams: AgentFileStreamsFactory;
   artifactLibrary: ArtifactLibraryServiceImpl;
   requestSignal?: AbortSignal;
   agentHome: string;
@@ -324,12 +328,36 @@ export function createMcpSession(
   };
 
   async function loadAttachment(
+    channel: ChannelType,
     attachment: NonNullable<z.infer<typeof attachmentInput>>,
   ): Promise<
     | { resolved: ChannelAttachment; audit: Record<string, unknown> }
     | { error: string }
   > {
     const resolvedPath = resolveWorkspacePath(attachment.path);
+    const label = {
+      filename: attachment.filename ?? basename(attachment.path),
+      ...(attachment.title ? { title: attachment.title } : {}),
+    };
+    if (channel === ChannelType.Slack) {
+      const sizeBytes = await deps
+        .fileStreams(agentId)
+        .sizeOf(resolvedPath)
+        .catch(() => null);
+      if (sizeBytes !== null && sizeBytes > CARRIED_ATTACHMENT_MAX_BYTES)
+        return {
+          resolved: {
+            ...label,
+            ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}),
+            file: { agentId, path: resolvedPath, sizeBytes },
+          },
+          audit: {
+            requestedPath: attachment.path,
+            resolvedPath,
+            bytes: sizeBytes,
+          },
+        };
+    }
     let file: { content: string; binary: boolean; mimeType?: string };
     try {
       file = await runtimeClient.files.read.query({ path: resolvedPath });
@@ -342,7 +370,10 @@ export function createMcpSession(
         }
         if (err.data?.code === "PAYLOAD_TOO_LARGE") {
           return {
-            error: `attachment ${attachment.path} exceeds the 50 MB per-file cap`,
+            error:
+              channel === ChannelType.Slack
+                ? `attachment ${attachment.path} is over 50 MB, which this agent's version cannot send; restart the agent and try again`
+                : `attachment ${attachment.path} is over 50 MB, the most this platform sends to Telegram`,
           };
         }
       }
@@ -355,12 +386,11 @@ export function createMcpSession(
       : Buffer.from(file.content, "utf8");
     return {
       resolved: {
-        filename: attachment.filename ?? basename(attachment.path),
+        ...label,
         data,
         ...((attachment.mimeType ?? file.mimeType)
           ? { mimeType: attachment.mimeType ?? file.mimeType }
           : {}),
-        ...(attachment.title ? { title: attachment.title } : {}),
       },
       audit: {
         requestedPath: attachment.path,
@@ -467,7 +497,9 @@ export function createMcpSession(
     const built = await blocksOf(blocks);
     if ("error" in built) return errorResult(built.error);
     const { card } = built;
-    const loaded = attachment ? await loadAttachment(attachment) : undefined;
+    const loaded = attachment
+      ? await loadAttachment(channel, attachment)
+      : undefined;
     if (loaded && "error" in loaded) return errorResult(loaded.error);
     const resolved = loaded?.resolved;
     const attachmentAudit = loaded?.audit;
@@ -551,7 +583,7 @@ export function createMcpSession(
   };
 
   const POST_DESCRIPTION =
-    "Post a NEW top-level message to a connected channel (slack or telegram) — a one-way announcement or cross-post. On Slack, replies under the post are not followed: they do not come back to this session, so to ask something and get the answer here use start_thread instead, and to answer a message you are handling use reply. On Telegram, which has no threads, it is also how you answer: pass the chatId the message arrived on; the chat's next message goes to that chat's own session, which is this session only when it is that chat's session. Omit chatId for the default chat (Slack: the agent's bound channel; Telegram: the last-active chat). A Slack post into a conversation you are not connected to is not made: it waits for your owner's approval, and the platform posts it for you if they approve. Ask for such a post only when a person asked you to post there; never post there, or anywhere else, because your own conversation could not be reached. Messages are posted as the bot, attributed to this agent. The result names the posted message's chatId and ts: edit_post takes them to change the post later, also to replace its file, and on Slack react takes them as chatId and messageTs. A message with an attachment comes back without a ts on Telegram, and rarely on Slack, when Slack is slow to record the file's message. On Slack, set unfurlLinks or unfurlMedia to false to suppress link or media preview cards. Optionally attach a single file by setting attachment.path. 50 MB cap.";
+    "Post a NEW top-level message to a connected channel (slack or telegram) — a one-way announcement or cross-post. On Slack, replies under the post are not followed: they do not come back to this session, so to ask something and get the answer here use start_thread instead, and to answer a message you are handling use reply. On Telegram, which has no threads, it is also how you answer: pass the chatId the message arrived on; the chat's next message goes to that chat's own session, which is this session only when it is that chat's session. Omit chatId for the default chat (Slack: the agent's bound channel; Telegram: the last-active chat). A Slack post into a conversation you are not connected to is not made: it waits for your owner's approval, and the platform posts it for you if they approve. Ask for such a post only when a person asked you to post there; never post there, or anywhere else, because your own conversation could not be reached. Messages are posted as the bot, attributed to this agent. The result names the posted message's chatId and ts: edit_post takes them to change the post later, also to replace its file, and on Slack react takes them as chatId and messageTs. A message with an attachment comes back without a ts on Telegram, and rarely on Slack, when Slack is slow to record the file's message. On Slack, set unfurlLinks or unfurlMedia to false to suppress link or media preview cards. Optionally attach a single file by setting attachment.path: up to Slack's own file size limit on Slack, 50 MB on Telegram.";
 
   server.tool("post", POST_DESCRIPTION, postInput, postMessage);
 
@@ -877,7 +909,7 @@ export function createMcpSession(
 
   server.tool(
     "reply",
-    `Reply in Slack: post a message into the thread of the Slack conversation you are currently answering. This is how you respond — plain text you write is not delivered to Slack, only this tool is. Set unfurlLinks or unfurlMedia to false to suppress link or media preview cards. Optionally attach a single file to the reply by setting attachment.path (leave text empty to post the file alone) — accepts an absolute path on the agent's machine (e.g. ${agentHome}/work/report.md) or a path relative to your workspace (e.g. report.md); it lands in the same thread. 50 MB cap. The result names the reply's chatId and ts: pass them to react as chatId and messageTs, or to edit_post to change the reply later. A reply with an attachment rarely comes back without a ts, when Slack is slow to record the file's message. It also answers in a thread you started with start_thread: pass that thread's chatId and threadTs. Use post instead for a new top-level or cross-channel post.`,
+    `Reply in Slack: post a message into the thread of the Slack conversation you are currently answering. This is how you respond — plain text you write is not delivered to Slack, only this tool is. Set unfurlLinks or unfurlMedia to false to suppress link or media preview cards. Optionally attach a single file to the reply by setting attachment.path (leave text empty to post the file alone) — accepts an absolute path on the agent's machine (e.g. ${agentHome}/work/report.md) or a path relative to your workspace (e.g. report.md); it lands in the same thread, up to Slack's own file size limit. The result names the reply's chatId and ts: pass them to react as chatId and messageTs, or to edit_post to change the reply later. A reply with an attachment rarely comes back without a ts, when Slack is slow to record the file's message. It also answers in a thread you started with start_thread: pass that thread's chatId and threadTs. Use post instead for a new top-level or cross-channel post.`,
     {
       text: z
         .string()
@@ -930,7 +962,9 @@ export function createMcpSession(
       const built = await blocksOf(blocks);
       if ("error" in built) return errorResult(built.error);
       const { card } = built;
-      const loaded = attachment ? await loadAttachment(attachment) : undefined;
+      const loaded = attachment
+        ? await loadAttachment(ChannelType.Slack, attachment)
+        : undefined;
       if (loaded && "error" in loaded) return errorResult(loaded.error);
       const result = await deps.channelManager.reply(
         agentId,
@@ -1056,7 +1090,9 @@ export function createMcpSession(
       const built = await blocksOf(blocks);
       if ("error" in built) return errorResult(built.error);
       const { card } = built;
-      const loaded = attachment ? await loadAttachment(attachment) : null;
+      const loaded = attachment
+        ? await loadAttachment(channel, attachment)
+        : null;
       if (loaded && "error" in loaded) return errorResult(loaded.error);
       const result = await deps.channelManager.editPost(agentId, channel, {
         conversationId: chatId,
@@ -1237,6 +1273,7 @@ export function createMcpSession(
 export interface MountMcpDeps {
   channelManager: ChannelManager;
   namespace: string;
+  fileStreams: AgentFileStreamsFactory;
   readAgent: (id: string) => Promise<KubeObject | null>;
   artifactLibraryFor: (
     owner: string,
@@ -1335,6 +1372,7 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
       readsChannelHistory,
       channelManager: deps.channelManager,
       namespace: deps.namespace,
+      fileStreams: deps.fileStreams,
       artifactLibrary,
       requestSignal: c.req.raw.signal,
       agentHome: deps.agentHome,

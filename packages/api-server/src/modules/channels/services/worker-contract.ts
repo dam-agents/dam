@@ -2,12 +2,24 @@ import { z } from "zod";
 import { ChannelType } from "api-server-api";
 import type { ChannelBlock } from "../domain/channel-blocks.js";
 
-export interface ChannelAttachment {
+interface AttachmentLabel {
   filename: string;
-  data: Buffer;
   mimeType?: string;
   title?: string;
 }
+
+/** UNIT_BOUNDARY_DESCRIPTION: a file named by its place in an Agent's home
+ *  instead of carried: one too large to hold in memory or to pass between
+ *  replicas. The replica that posts it reads it from the Agent as it sends. */
+export interface AgentFileRef {
+  agentId: string;
+  path: string;
+  sizeBytes: number;
+}
+
+export type CarriedAttachment = AttachmentLabel & { data: Buffer };
+export type ReferencedAttachment = AttachmentLabel & { file: AgentFileRef };
+export type ChannelAttachment = CarriedAttachment | ReferencedAttachment;
 
 export interface ChannelCard {
   blocks: ChannelBlock[];
@@ -253,7 +265,7 @@ export interface PersonNotice {
   telegram?: string;
 }
 
-export type WireAttachment = Omit<ChannelAttachment, "data"> & {
+export type WireAttachment = Omit<CarriedAttachment, "data"> & {
   dataKey: string;
 };
 

@@ -3,6 +3,7 @@ import { OWNER_REQUEST_METADATA } from "../domain/owner-request-cards.js";
 import { z } from "zod";
 import { formatError } from "../../../core/format-error.js";
 import { agentActionOf } from "../domain/channel-blocks.js";
+import { postFileBytes } from "./slack-file-upload.js";
 import { FileTooLargeError } from "./slack-gateway.js";
 import { keepSocketModeConnected } from "./socket-mode-reconnect.js";
 import { fixedTextLogger } from "./sdk-logs.js";
@@ -247,46 +248,6 @@ function toSlackMessage(
     ...(fileIds.length ? { fileIds } : {}),
     ...(attachments.length ? { attachments } : {}),
   };
-}
-
-const FILE_UPLOAD_ATTEMPTS = 3;
-
-const FILE_UPLOAD_TIMEOUT_MS = 120_000;
-
-async function postFileBytes(
-  uploadUrl: string,
-  token: string,
-  file: Buffer,
-  filename: string,
-): Promise<void> {
-  for (let attempt = 1; ; attempt++) {
-    const form = new FormData();
-    form.append("body", new Blob([new Uint8Array(file)]), filename);
-    let status: number;
-    let retryAfterS = attempt;
-    try {
-      const res = await fetch(uploadUrl, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: form,
-        redirect: "error",
-        signal: AbortSignal.timeout(FILE_UPLOAD_TIMEOUT_MS),
-      });
-      await res.body?.cancel().catch(() => {});
-      status = res.status;
-      const header = Number(res.headers.get("retry-after"));
-      if (Number.isFinite(header) && header > 0) retryAfterS = header;
-    } catch (err) {
-      if (attempt >= FILE_UPLOAD_ATTEMPTS) throw err;
-      await new Promise((r) => setTimeout(r, retryAfterS * 1000));
-      continue;
-    }
-    if (status === 200) return;
-    const retryable = status === 429 || status >= 500;
-    if (!retryable || attempt >= FILE_UPLOAD_ATTEMPTS)
-      throw new Error(`file upload failed with HTTP ${status}`);
-    await new Promise((r) => setTimeout(r, retryAfterS * 1000));
-  }
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: a click is the Home tab's only when it is a button
@@ -1085,6 +1046,27 @@ export function createBoltSlackGateway(
         offset += chunk.byteLength;
       }
       return out.buffer;
+    },
+
+    async openFile(file, teamId) {
+      const token = await tokenFor(teamId);
+      if (!token) throw new Error(INSTALL_TOKEN_MISSING);
+      const res = await fetch(file.url_private, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Accept-Encoding": "identity",
+        },
+      });
+      const declared = res.headers.get("content-length");
+      if (
+        res.ok &&
+        res.body &&
+        (declared === null || Number(declared) === file.size)
+      )
+        return { body: res.body, sizeBytes: file.size };
+      await res.body?.cancel().catch(() => {});
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return null;
     },
 
     async listBotChannels(teamId: SlackWorkspace): Promise<SlackChannelInfo[]> {
