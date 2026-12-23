@@ -24,8 +24,8 @@ The meter reads the provider's reply as it passes, without buffering or changing
 It takes the token counts only from the usage objects in the structure of the reply.
 For each count the highest value wins, so a repeated or forged usage object can only raise a count.
 A Messages stream is the one exception: its closing usage event sets the counts, because some upstreams give the real split only there.
-It then sends one spend record per call to the api-server, on the address that the `controller` gives only this agent's gateway.
-The same address answers the gateway's checks, so both are tied to the agent alike.
+It then sends one spend record per call to the api-server, on the one address that every gateway uses, and names its agent in the call.
+The gateway's checks go to the same address and name the agent the same way, so both are tied to the agent alike.
 While a long call runs, the meter also sends its counts so far, so a call that a gateway restart cuts off still leaves its partial counts.
 
 Only model calls are metered, streamed or not.
