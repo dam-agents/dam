@@ -379,6 +379,7 @@ import {
   composeApprovalsService,
 } from "./modules/approvals/compose.js";
 import { createWrapperFrameSender } from "./modules/approvals/infrastructure/wrapper-frame-sender.js";
+import { loadWasmToolAccessPolicy } from "./modules/approvals/infrastructure/wasm-tool-access-policy.js";
 import {
   composeSpendSystem,
   type SpendHoldGate,
@@ -2693,6 +2694,9 @@ export async function bootstrap() {
       connectionsBoot.templates,
       restrictedEgress.isRestricted,
     ),
+    toolAccessPolicy: await loadWasmToolAccessPolicy(
+      compiledToolAccessPolicy(),
+    ),
     toolCallLabels: createToolCallLabels({ db, secretStore }),
     attendance: turnAttendance,
     cardReach: ownerCardReach,
@@ -3469,6 +3473,16 @@ export async function bootstrap() {
 
 /* UNIT_BOUNDARY_DESCRIPTION: how many different host names one Restricted Agent's gateway gets certificates for between two starts of the server. A gateway keeps one stream open per name, and Envoy allows a cluster 1024 concurrent requests by default, so the cap stays well under that. */
 const GATEWAY_CERTIFICATE_NAMES_PER_AGENT = 500;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the tool-access policy compiled to WebAssembly, a build product beside the server's JavaScript. A start without it stops and names the task that builds it. */
+function compiledToolAccessPolicy() {
+  const path = "dist/policy/tool_access.wasm";
+  if (!existsSync(path))
+    throw new Error(
+      `${path} is missing: build it with \`mise run //packages/api-server:build:policy\``,
+    );
+  return readFileSync(path);
+}
 
 /* UNIT_BOUNDARY_DESCRIPTION: the Connections the install's operator allows for Restricted Agents, from the JSON file the chart mounts. No file means none; a file that is not such a list stops the start, so a typo never leaves the operator believing a list holds that does not. */
 function loadRestrictedConnections(

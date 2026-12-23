@@ -1,12 +1,28 @@
-// TEST_OVERVIEW: which Connections a Restricted Agent may hold and which hosts each opens there: a Connection the operators' list allows opens only the hosts its entry names, a Connection the list does not name is refused, and a custom MCP server is held only inside the organization and opens no host. On a Restricted Agent a tool that is not a read tool asks where its rule would allow it.
-import type { Connection } from "api-server-api";
+// TEST_OVERVIEW: which Connections a Restricted Agent may hold and which hosts each opens there: a Connection the operators' list allows opens only the hosts its entry names, a Connection the list does not name is refused, and a custom MCP server is held only inside the organization and opens no host. On a Restricted Agent a tool that is not a read tool asks where its rule would allow it, and the egress gate's tool-access policy gives every tool the rule the grant's shown tool access gives it.
+import {
+  toolModeSchema,
+  toolRuleSchema,
+  type Connection,
+  type GrantToolAccess,
+} from "api-server-api";
 import { describe, expect, it } from "vitest";
 
 import {
   restrictedConnectionOpens,
   restrictedConnectionVerdict,
 } from "../../modules/connections/domain/restricted-connections.js";
-import { writesAsk } from "../../modules/connections/domain/tool-access.js";
+import {
+  grantAccessOf,
+  limitsToolCalls,
+  readToolsOf,
+  toolAccessGrantOf,
+  writesAsk,
+} from "../../modules/connections/domain/tool-access.js";
+import {
+  callOf,
+  questionOf,
+  toolAccessPolicy,
+} from "../helpers/tool-access-policy.js";
 
 const connection = (
   templateId: string,
@@ -82,5 +98,111 @@ describe("a Restricted Agent's Connections", () => {
       write: "ask",
       overrides: { search: "allow", delete: "ask", drop: "block" },
     });
+  });
+
+  // TEST_SCENARIO: a Connection to an MCP server without auth injects no credential, so only a Restricted Agent's gateway reads its requests. Its grant is still placed on the server's host, so a write tool asks on a Restricted Agent and passes on any other.
+  it("limits the calls to an MCP server without auth", async () => {
+    const host = "wiki.corp.example";
+    const grant = toolAccessGrantOf(
+      {
+        connection: {
+          ...connection("custom-mcp-none", [
+            { kind: "mcp-entry", name: "notes", url: `https://${host}/mcp` },
+          ]),
+          id: "c",
+          name: "notes",
+          auth: { kind: "none" },
+        } as unknown as Connection,
+        toolAccess: null,
+        channels: null,
+      },
+      null,
+    );
+    const decideOn = (restricted: boolean) =>
+      toolAccessPolicy.decide(
+        questionOf(host, [grant], [callOf("write")], { restricted }),
+      );
+    expect((await decideOn(true)).outcome).toBe("hold");
+    expect((await decideOn(false)).outcome).toBe("pass");
+  });
+
+  // TEST_SCENARIO: for every tool access of one grant, stored on the grant or taken from each tool mode of its Connection or, when the Connection has none, of its Template, with read tools from the Template's list or from the Connection's own tool list, on a Restricted Agent and on any other, the policy gives each tool, a read tool and a write tool with an override and without, the rule the tool access shown for the grant gives it, and asks for the body exactly where that shown tool access limits tool calls.
+  it("shows each tool the rule the egress gate gives it", async () => {
+    const decisionOf = {
+      allow: { outcome: "pass" },
+      ask: { outcome: "hold" },
+      block: { outcome: "refuse", refusal: "blocked" },
+    };
+    const host = "mcp.example.com";
+    const tools = [
+      { name: "search", readOnly: true },
+      { name: "fetch", readOnly: false },
+      { name: "delete", readOnly: false },
+    ];
+    const rules = toolRuleSchema.options;
+    const modes = [null, ...toolModeSchema.options];
+    const overrides = [
+      {},
+      ...rules.map((rule) => ({ search: rule, delete: rule })),
+    ];
+    const storedAccesses: (GrantToolAccess | null)[] = [
+      null,
+      ...rules.flatMap((read) =>
+        rules.flatMap((write) =>
+          overrides.map((overrides) => ({ read, write, overrides })),
+        ),
+      ),
+    ];
+    for (const restricted of [false, true])
+      for (const stored of storedAccesses)
+        for (const mode of modes)
+          for (const defaultToolMode of modes)
+            for (const readTools of [undefined, ["search", "fetch"]]) {
+              const template = {
+                defaultToolMode: defaultToolMode ?? undefined,
+                toolAccess: readTools && { readTools },
+                authKind: "oauth" as const,
+                contributions: [],
+              };
+              const granted = {
+                connection: {
+                  ...connection("notes", []),
+                  id: "c",
+                  name: "notes",
+                  auth: { kind: "none" },
+                  toolAccess: mode && {
+                    mode,
+                    tools,
+                    listedAt: null,
+                    listError: null,
+                  },
+                } as unknown as Connection,
+                toolAccess: stored,
+                channels: null,
+              };
+              const reads = readToolsOf(granted.connection, template);
+              const access = grantAccessOf(granted, template);
+              const shown = restricted ? writesAsk(access, reads) : access;
+              const grant = {
+                ...toolAccessGrantOf(granted, template),
+                hosts: { server: host, mcp: host, template: null, injects: [] },
+              };
+              const decide = (tool?: string) =>
+                toolAccessPolicy.decide(
+                  questionOf(host, [grant], tool ? [callOf(tool)] : undefined, {
+                    restricted,
+                  }),
+                );
+              expect((await decide()).outcome).toBe(
+                limitsToolCalls(shown) ? "read-body" : "pass",
+              );
+              for (const tool of ["search", "fetch", "delete", "write"])
+                expect(await decide(tool)).toMatchObject(
+                  decisionOf[
+                    shown.overrides[tool] ??
+                      (reads.includes(tool) ? shown.read : shown.write)
+                  ],
+                );
+            }
   });
 });
