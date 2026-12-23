@@ -344,6 +344,7 @@ function stubArtifacts(
   return {
     maxBytes: 10 * 1024 * 1024,
     put: notImplemented,
+    putStream: notImplemented,
     get: () => Promise.resolve(null),
     getStream: notImplemented,
     getRange: notImplemented,

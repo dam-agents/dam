@@ -69,6 +69,7 @@ function memoryStore() {
     put: async ({ key, content }: { key: string; content: Buffer }) => {
       objects.set(key, content);
     },
+    putStream: () => Promise.reject(new Error("not streamed here")),
     get: async (key: string) => {
       const content = objects.get(key);
       return content

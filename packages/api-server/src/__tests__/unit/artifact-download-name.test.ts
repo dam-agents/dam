@@ -5,6 +5,12 @@ import { describe, expect, it } from "vitest";
 import type { ApiVariables } from "../../core/http-context.js";
 import type { ArtifactLibraryServiceImpl } from "../../modules/artifact-library/services/artifact-library-service.js";
 import { createArtifactLibraryRoutes } from "../../modules/artifact-library/library-routes.js";
+import {
+  ARTIFACT_RELAY_PATH,
+  createArtifactRelayDownloads,
+} from "../../modules/artifact-library/relay-downloads.js";
+import { createMemoryTtlStore } from "../../core/ttl-store.js";
+import { roomyBudget } from "../helpers/roomy-budget.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
 import { contentDisposition } from "../../core/content-disposition.js";
 import { signedIn, signedInRequest } from "../helpers/caller-context.js";
@@ -70,6 +76,7 @@ function libraryApp(fileName: string) {
 
   const artifacts = {
     createDownloadUrl: () => Promise.resolve(null),
+    exists: () => Promise.resolve(true),
     getStream: () =>
       Promise.resolve({
         stream: new Blob([Buffer.from("body")]).stream(),
@@ -78,7 +85,14 @@ function libraryApp(fileName: string) {
       }),
   } as unknown as ArtifactService;
 
+  const budget = roomyBudget({ maxConcurrent: 1 });
+  const relayDownloads = createArtifactRelayDownloads({
+    held: createMemoryTtlStore(60_000),
+    artifacts,
+    budget,
+  });
   const app = new Hono<{ Variables: ApiVariables }>();
+  app.route(ARTIFACT_RELAY_PATH, relayDownloads.routes);
   app.use(
     "*",
     signedInRequest(
@@ -96,18 +110,29 @@ function libraryApp(fileName: string) {
     createArtifactLibraryRoutes({
       artifactLibraryFor: () => lib,
       artifacts,
+      relayDownloads,
+      budget,
     }),
   );
   return app;
 }
 
 describe("artifact download route", () => {
-  // TEST_SCENARIO: the reported 500, at the route a browser calls: the relay carries the bytes and the header, with no direct-download URL to hand out.
-  it("answers 200 for a Czech file name and names the file in its own form", async () => {
-    const res = await libraryApp("qa-qft weird ž.exe").request("/a1/download");
+  // TEST_SCENARIO: the reported 500, on an install whose store no browser reaches: the route answers a link, and the link carries the bytes and the header without a sign-in. The budget has one place, so the second download only runs when the first, abandoned one gave its place back.
+  it("links a Czech file name to a download that names it in its own form", async () => {
+    const app = libraryApp("qa-qft weird ž.exe");
+    const { url } = (await (await app.request("/a1/download")).json()) as {
+      url: string;
+    };
+    await (await app.request(url)).body!.cancel();
+    const res = await app.request(url);
     expect(res.status).toBe(200);
+    expect(await res.text()).toBe("body");
     expect(res.headers.get("Content-Disposition")).toBe(
       contentDisposition("qa-qft weird ž.exe"),
+    );
+    expect((await app.request(`${ARTIFACT_RELAY_PATH}/other`)).status).toBe(
+      401,
     );
   });
 });

@@ -99,7 +99,9 @@ The api-server creates the bucket at startup if it is missing (grant CreateBucke
 Disabling both the bundled store and the endpoint disables artifact storage — uploads fail with a clear error.
 
 Artifact bytes move directly: agents upload to the store through their gateway using short-lived links the platform mints, so the size cap is policy, not a transport limit.
-Set `apiServer.objectStorage.publicEndpoint` to a browser-reachable address (for external stores usually the same as `endpoint`) to have downloads redirect to the store as well; leave it empty and the api-server serves downloads itself — note it buffers each download in memory, so if you raise `apiServer.maxArtifactBytes` well past the default, set `publicEndpoint` too (and size the bundled store's volume to match).
+Set `apiServer.objectStorage.publicEndpoint` to a browser-reachable address (for external stores usually the same as `endpoint`) to have downloads redirect to the store as well; leave it empty and the api-server streams downloads itself, within the rate of `apiServer.transfers`.
+An artifact is at most 1 GiB; `apiServer.maxArtifactBytes` changes that, up to 5 GiB.
+Every version is kept, so size the store's volume to match.
 
 ## Agent storage (operator)
 

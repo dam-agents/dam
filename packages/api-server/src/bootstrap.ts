@@ -333,6 +333,9 @@ import {
   createShareHostApp,
   shareSessionCookie,
   type ArtifactLibraryFor,
+  ARTIFACT_RELAY_TTL_MS,
+  createArtifactRelayDownloads,
+  type RelayedArtifact,
 } from "./modules/artifact-library/index.js";
 import { withChannelArtifactLinks } from "./modules/artifact-library/channel-links.js";
 import type { LinkOutboundArtifacts } from "./modules/channels/infrastructure/outbound-artifact-links.js";
@@ -551,7 +554,14 @@ export async function bootstrap() {
   reportUsageViewGrants(getLogger(), await reconcileUsageViewGrants(db));
   reportControlGrants(getLogger(), await reconcileControlGrants(db));
 
+  const transferBudget = createTransferBudget({
+    bytesPerSecond: config.transferBytesPerSecond,
+    maxConcurrent: config.transferMaxConcurrent,
+    maxPerHolder: Math.max(1, Math.floor(config.transferMaxConcurrent / 4)),
+    waitMs: TRANSFER_WAIT_MS,
+  });
   const artifactsModule = composeArtifactsModule({
+    budget: transferBudget,
     maxBytes: config.maxArtifactBytes,
     objectStorage: config.objectStorageEndpoint
       ? {
@@ -954,11 +964,14 @@ export async function bootstrap() {
       FILE_DOWNLOAD_TICKET_TTL_MS,
     ),
   });
-  const transferBudget = createTransferBudget({
-    bytesPerSecond: config.transferBytesPerSecond,
-    maxConcurrent: config.transferMaxConcurrent,
-    maxPerHolder: Math.max(1, Math.floor(config.transferMaxConcurrent / 4)),
-    waitMs: TRANSFER_WAIT_MS,
+  const artifactRelayDownloads = createArtifactRelayDownloads({
+    held: createRedisTtlStore<RelayedArtifact>(
+      sharedRedis,
+      "artifact-download:ticket",
+      ARTIFACT_RELAY_TTL_MS,
+    ),
+    artifacts,
+    budget: transferBudget,
   });
   const shareRelayTokens = composeShareRelayTokens({ redis: sharedRedis });
   const shareSignInFor = (set: AddressSet, storePrefix: string) => ({
@@ -3371,6 +3384,7 @@ export async function bootstrap() {
     browserStreamTickets,
     fileDownloadTickets,
     transferBudget,
+    artifactRelayDownloads,
     sessionPresence,
     wakeAgent: wakeAgentFor,
     artifactLibraryFor,

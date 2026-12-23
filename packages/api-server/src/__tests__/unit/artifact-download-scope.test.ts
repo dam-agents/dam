@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ApiVariables } from "../../core/http-context.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
 import { ROLES, type Authenticated } from "api-server-api";
+import { roomyBudget } from "../helpers/roomy-budget.js";
 import { createArtifactLibraryRoutes } from "../../modules/artifact-library/library-routes.js";
 import type { ArtifactLibraryServiceImpl } from "../../modules/artifact-library/services/artifact-library-service.js";
 import {
@@ -40,6 +41,8 @@ function appFor(caller: Authenticated) {
     createArtifactLibraryRoutes({
       artifactLibraryFor,
       artifacts: {} as unknown as ArtifactService,
+      relayDownloads: { linkFor: async () => "/link" },
+      budget: roomyBudget(),
     }),
   );
   return { app, artifactLibraryFor };

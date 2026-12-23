@@ -1,12 +1,11 @@
-import { createWriteStream } from "node:fs";
-import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import type { Writable } from "node:stream";
 import { Command } from "commander";
 import type { FileReadResult } from "agent-runtime-api";
 import type { AgentService } from "../../agent/index.js";
 import type { AgentView } from "../../agent/domain/agent-view.js";
 import { exitOnAgentCallError } from "../../agent/commands/errors.js";
+import { writeWhole } from "../../shared/part-file.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { trpcErrorCode } from "../../shared/trpc/classify.js";
 import {
@@ -78,7 +77,7 @@ export function buildFileGetCommand(deps: FileCommandDeps): Command {
         try {
           const sent = opts.stdout
             ? await transfer.download(remotePath, () => process.stdout)
-            : await downloadTo(localPath as string, (sink) =>
+            : await writeWhole(localPath as string, (sink) =>
                 transfer.download(remotePath, sink),
               );
           if (sent) return process.exit(EXIT_SUCCESS);
@@ -121,21 +120,6 @@ export function buildFileGetCommand(deps: FileCommandDeps): Command {
 
 function isClosedPipe(e: unknown): boolean {
   return (e as NodeJS.ErrnoException | null)?.code === "EPIPE";
-}
-
-async function downloadTo(
-  target: string,
-  download: (sink: () => Writable) => Promise<boolean>,
-): Promise<boolean> {
-  const part = `${target}.${String(process.pid)}.part`;
-  await mkdir(dirname(target), { recursive: true });
-  try {
-    const sent = await download(() => createWriteStream(part));
-    if (sent) await rename(part, target);
-    return sent;
-  } finally {
-    await rm(part, { force: true });
-  }
 }
 
 interface OkResult<T> {

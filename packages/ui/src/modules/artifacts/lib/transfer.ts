@@ -1,23 +1,9 @@
-import { downloadBlob } from "@/lib/download-blob";
+import { openDownload } from "@/lib/download-blob";
 
 import { getAccessToken } from "../../../auth.js";
 import { getErrorMessage } from "../../../lib/errors.js";
 import { formatBytes } from "../../../lib/format-size.js";
 import { emitToast } from "../../../lib/toast.js";
-
-export function filenameFromDisposition(header: string | null): string | null {
-  if (!header) return null;
-  const extended = /filename\*=UTF-8''([^;]+)/i.exec(header)?.[1];
-  if (extended) {
-    try {
-      return decodeURIComponent(extended);
-    } catch {
-      return extended;
-    }
-  }
-  const match = /filename="([^"]*)"|filename=([^;\s]+)/i.exec(header);
-  return match?.[1] ?? match?.[2] ?? null;
-}
 
 function isDirectDownload(body: unknown): body is { url: string } {
   return (
@@ -35,13 +21,6 @@ function isUploadReceipt(body: unknown): body is { uploadRef: string } {
     "uploadRef" in body &&
     typeof (body as { uploadRef: unknown }).uploadRef === "string"
   );
-}
-
-function saveAs(href: string, filename?: string): void {
-  const anchor = document.createElement("a");
-  anchor.href = href;
-  if (filename) anchor.download = filename;
-  anchor.click();
 }
 
 async function uploadLimit(response: Response): Promise<string> {
@@ -96,20 +75,11 @@ export async function downloadArtifact(
       throw new Error(`Download failed (${response.status})`);
     }
 
-    if (response.headers.get("Content-Type")?.includes("application/json")) {
-      const body: unknown = await response.json();
-      if (!isDirectDownload(body)) {
-        throw new Error("Download failed (malformed direct-download response)");
-      }
-      saveAs(body.url);
-      return;
+    const body: unknown = await response.json();
+    if (!isDirectDownload(body)) {
+      throw new Error("Download failed (malformed response)");
     }
-
-    const blob = await response.blob();
-    const filename =
-      filenameFromDisposition(response.headers.get("Content-Disposition")) ??
-      "artifact";
-    downloadBlob(blob, filename);
+    openDownload(body.url, "");
   } catch (err) {
     emitToast({ kind: "error", message: getErrorMessage(err) });
   }

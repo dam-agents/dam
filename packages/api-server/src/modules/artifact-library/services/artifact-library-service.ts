@@ -105,6 +105,7 @@ import { emit, EventType } from "../../../events.js";
 
 const LIST_LIMIT = 500;
 const PREVIEW_MAX_BYTES = 10 * 1024 * 1024;
+const INTERACTIVE_PAGE_MAX_BYTES = 50 * 1024 * 1024;
 function storedIcon(raw: string): string {
   const icon = raw.trim();
   if (!isArtifactIcon(icon))
@@ -740,9 +741,16 @@ export function createArtifactLibraryService(
   }
 
   async function checkPublishedPage(
-    storageRef: string,
+    { storageRef, sizeBytes }: { storageRef: string; sizeBytes: number },
     pieceNames: readonly string[],
   ): Promise<string[]> {
+    if (sizeBytes > INTERACTIVE_PAGE_MAX_BYTES) {
+      await artifacts.delete(storageRef).catch(() => {});
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `an interactive page holds at most ${INTERACTIVE_PAGE_MAX_BYTES} bytes (got ${sizeBytes}); move its data into page data`,
+      });
+    }
     const blob = await artifacts.get(storageRef);
     if (!blob) return [];
     const result = checkInteractivePage(
@@ -1040,13 +1048,12 @@ export function createArtifactLibraryService(
       };
       const pageWarnings =
         interactive && kind === "html"
-          ? await checkPublishedPage(
-              stored.storageRef,
-              pieceNamesAfter([], data),
-            ).catch(async (error) => {
-              await discardPrepared();
-              throw error;
-            })
+          ? await checkPublishedPage(stored, pieceNamesAfter([], data)).catch(
+              async (error) => {
+                await discardPrepared();
+                throw error;
+              },
+            )
           : [];
       const agentId = attribution?.agentId ?? null;
       const row = await repo
@@ -1183,7 +1190,7 @@ export function createArtifactLibraryService(
         const pageWarnings =
           row.interactive && kind === "html"
             ? await checkPublishedPage(
-                stored.storageRef,
+                stored,
                 pieceNamesAfter(
                   (await deps.pageData.list(row)).map((p) => p.name),
                   data,

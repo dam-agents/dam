@@ -10,7 +10,7 @@ import {
   FILE_TICKET_DOWNLOAD_PATH,
 } from "../../apps/api-server/agent-proxies/file-download-proxy.js";
 import { createFileDownloadTickets } from "../../apps/api-server/agent-proxies/file-download-tickets.js";
-import { createTransferBudget } from "../../core/transfer-budget.js";
+import { roomyBudget } from "../helpers/roomy-budget.js";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
 import {
   signedIn,
@@ -57,12 +57,7 @@ async function proxyApp(
   const proxy = createFileDownloadProxy({
     namespace: "ns",
     ensureReady: async () => undefined,
-    budget: createTransferBudget({
-      bytesPerSecond: 1024 ** 3,
-      maxConcurrent: 1,
-      maxPerHolder: 1,
-      waitMs: 500,
-    }),
+    budget: roomyBudget({ maxConcurrent: 1 }),
     tickets: createFileDownloadTickets({ held: createMemoryTtlStore(60_000) }),
     mayStillRead: async () => opts.mayStillRead?.() ?? true,
     upstreamBase: () =>

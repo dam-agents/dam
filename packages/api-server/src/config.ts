@@ -429,7 +429,8 @@ const configSchema = z.object({
     .number()
     .int()
     .positive()
-    .default(50 * 1024 * 1024),
+    .max(5 * 1024 * 1024 * 1024)
+    .default(1024 * 1024 * 1024),
   satelliteMaxConcurrentCeiling: z.coerce.number().int().positive().default(64),
   satelliteWaitDeadlineMs: z.coerce.number().int().positive().default(240_000),
   objectStorageEndpoint: z.url().optional(),

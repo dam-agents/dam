@@ -45,7 +45,10 @@ import type { KeycloakUserDirectory } from "../../modules/agents/infrastructure/
 import type { PublicAgentPageService } from "../../modules/agents/index.js";
 import type { composeApiKeysModule } from "../../modules/api-keys/index.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
-import type { ArtifactLibraryFor } from "../../modules/artifact-library/index.js";
+import type {
+  ArtifactLibraryFor,
+  ArtifactRelayDownloads,
+} from "../../modules/artifact-library/index.js";
 import type {
   ApprovalsRelayService,
   WrapperFrameSender,
@@ -167,6 +170,7 @@ export interface ApiServerDeps {
   isTermsAccepted: IsAcceptedPort;
   e2e: E2eService;
   artifacts: ArtifactService;
+  artifactRelayDownloads: ArtifactRelayDownloads;
   liveEvents: LiveEventsService;
   userDirectory: Pick<
     KeycloakUserDirectory,
