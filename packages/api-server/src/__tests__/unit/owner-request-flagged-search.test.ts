@@ -36,6 +36,7 @@ function searchView(
       flagged: ["email", "api_key"],
     },
     from: null,
+    parentAgentId: null,
     refusedIn: null,
     timesToday: 1,
     restart: { path: false, host: false },

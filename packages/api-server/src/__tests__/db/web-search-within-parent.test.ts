@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createDb, sql } from "db";
 import { storedParentOf } from "../../modules/agents/compose.js";
-import { createWebSearchGatePorts } from "../../modules/web-search/compose.js";
+import {
+  createWebSearchGatePorts,
+  createWebSearchRuleWriter,
+} from "../../modules/web-search/compose.js";
 import { createWebSearchRepository } from "../../modules/web-search/infrastructure/web-search-repository.js";
 import { freshDatabase, type FreshDatabase } from "./fresh-database.js";
 
@@ -15,7 +18,10 @@ describe("a sub-agent's web search rule on a real database", () => {
   let database: FreshDatabase;
   let connections: ReturnType<typeof createDb>;
   let rules: ReturnType<typeof createWebSearchRepository>;
-  let verdictOf: (agentId: string) => Promise<"allow" | "deny" | null>;
+  let standingOf: ReturnType<
+    typeof createWebSearchGatePorts
+  >["rules"]["standingOf"];
+  let controlled: string[];
 
   const rule = (agentId: string, verdict: "allow" | "deny" | null) =>
     verdict === null
@@ -34,14 +40,15 @@ describe("a sub-agent's web search rule on a real database", () => {
     await db.execute(
       sql`INSERT INTO agent_parents (agent_id, parent_agent_id) VALUES (${TESTER}, ${BUILDER})`,
     );
-    verdictOf = createWebSearchGatePorts(
+    standingOf = createWebSearchGatePorts(
       db,
-      async () => true,
+      async (agentId) => controlled.includes(agentId),
       storedParentOf(db),
-    ).rules.verdictOf;
+    ).rules.standingOf;
   });
 
   beforeEach(async () => {
+    controlled = [BUILDER, TESTER];
     await rule(BUILDER, null);
     await rule(TESTER, null);
   });
@@ -53,34 +60,61 @@ describe("a sub-agent's web search rule on a real database", () => {
 
   it("searches unasked only when both rules allow it", async () => {
     await rule(TESTER, "allow");
-    expect(await verdictOf(TESTER)).toBeNull();
+    expect(await standingOf(TESTER)).toEqual({
+      kind: "ask",
+      parentAgentId: BUILDER,
+    });
     await rule(BUILDER, "allow");
-    expect(await verdictOf(TESTER)).toBe("allow");
+    expect(await standingOf(TESTER)).toEqual({ kind: "allow" });
   });
 
   it("is denied by its parent's deny, whatever its own rule says", async () => {
     await rule(TESTER, "allow");
     await rule(BUILDER, "deny");
-    expect(await verdictOf(TESTER)).toBe("deny");
+    expect(await standingOf(TESTER)).toEqual({ kind: "deny", by: "parent" });
   });
 
   it("is denied by its own deny, though its parent's allows", async () => {
     await rule(TESTER, "deny");
     await rule(BUILDER, "allow");
-    expect(await verdictOf(TESTER)).toBe("deny");
+    expect(await standingOf(TESTER)).toEqual({ kind: "deny", by: "agent" });
   });
 
   it("follows its parent at once when the parent's rule is cleared", async () => {
     await rule(TESTER, "allow");
     await rule(BUILDER, "allow");
-    expect(await verdictOf(TESTER)).toBe("allow");
+    expect(await standingOf(TESTER)).toEqual({ kind: "allow" });
     await rule(BUILDER, null);
-    expect(await verdictOf(TESTER)).toBeNull();
+    expect(await standingOf(TESTER)).toEqual({
+      kind: "ask",
+      parentAgentId: BUILDER,
+    });
   });
 
   it("leaves the parent's own rule as its own", async () => {
     await rule(TESTER, "deny");
     await rule(BUILDER, "allow");
-    expect(await verdictOf(BUILDER)).toBe("allow");
+    expect(await standingOf(BUILDER)).toEqual({ kind: "allow" });
+  });
+
+  // TEST_SCENARIO: tester has web search control on and builder does not, so builder searches freely and has no say in tester's searches.
+  it("asks nothing for a parent that searches freely", async () => {
+    controlled = [TESTER];
+    expect(await standingOf(TESTER)).toEqual({
+      kind: "ask",
+      parentAgentId: null,
+    });
+    await rule(TESTER, "allow");
+    expect(await standingOf(TESTER)).toEqual({ kind: "allow" });
+  });
+
+  it("lets later searches run unasked once the owner always allows one for both", async () => {
+    await createWebSearchRuleWriter(connections.db).write({
+      agentIds: [TESTER, BUILDER],
+      verdict: "allow",
+      decidedBy: OWNER,
+    });
+    expect(await standingOf(TESTER)).toEqual({ kind: "allow" });
+    expect(await standingOf(BUILDER)).toEqual({ kind: "allow" });
   });
 });

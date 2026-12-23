@@ -104,6 +104,7 @@ import { composeAttentionService } from "../../../modules/attention/compose.js";
 import { composeCostReviewsForOwner } from "../../../modules/cost-reviews/index.js";
 import { composeSecurityChecksForOwner } from "../../../modules/assistant-schedules/index.js";
 import { createApprovalsRepository } from "../../../modules/approvals/infrastructure/approvals-repository.js";
+import { agentsAnsweredFor } from "../../../modules/approvals/domain/types.js";
 import { composeUsageForOwner } from "../../../modules/usage/compose.js";
 import { ownsRegisteredAgent } from "../../../modules/usage/infrastructure/agents-postgres-repository.js";
 import {
@@ -254,7 +255,10 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       schedule: (id) => schedulesBoot.repo.getById(id),
       egressRule: (id) => egressRulesRepo.getById(id),
       environment: (id) => environmentsRepo.get(id),
-      approval: (id) => approvalsRepo.getPending(id),
+      approval: async (id) => {
+        const row = await approvalsRepo.getPending(id);
+        return row && { agentIds: agentsAnsweredFor(row) };
+      },
       artifact: (id) => artifactOwners.getById(id),
     }),
   });
@@ -356,6 +360,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     const egressProposals = composeEgressProposalsForOwner({
       db,
       ruleMatcher: createEgressRuleMatchAdapter(db, restrictedEgress),
+      parentOf: storedParentOf(db),
+      reaches: composeBoundaryReach(db),
       ownerSub: owner,
       isRestricted: restrictedEgress.isRestricted,
     });

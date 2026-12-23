@@ -1,6 +1,7 @@
 import { expect } from "@playwright/test";
 import { createBdd } from "playwright-bdd";
 
+import { ruleOf } from "../egress.js";
 import { test } from "../fixtures.js";
 import type { Person, Persona } from "../people.js";
 import { idOf, onThePlatform } from "../scripted.js";
@@ -309,8 +310,9 @@ Then(
     persona: Persona,
     agent: string,
     method: string,
-    host: string,
+    pattern: string,
   ) => {
+    const { host, pathPattern } = ruleOf(pattern);
     const owner = await person(persona);
     await expect
       .poll(
@@ -319,7 +321,7 @@ Then(
             (rule) =>
               rule.verdict === "deny" &&
               rule.method === method &&
-              rule.pathPattern === "*",
+              rule.pathPattern === pathPattern,
           ),
         { timeout: 60_000, message: `${agent} holds no deny of ${method}` },
       )

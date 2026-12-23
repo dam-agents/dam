@@ -3,12 +3,18 @@ import {
   hostMatchCandidates,
   PLATFORM_REFUSAL_HEADER,
 } from "api-server-api";
-import type {
-  DeniedResponse,
-  EgressRuleMatcher,
-  ProviderScopes,
+import {
+  type EgressRuleMatcher,
+  type MatchedEgressRule,
+  type ProviderScopes,
+  ruleInWords,
 } from "./ext-authz-gate.js";
-import type { GateRequest, RequestBound } from "./request-bounds.js";
+import type {
+  GateRequest,
+  OutOfBounds,
+  ParentStanding,
+  RequestBounds,
+} from "./request-bounds.js";
 
 /* UNIT_BOUNDARY_DESCRIPTION: what the gateway sends for a method or a path it did not read: a request it passed on without opening, of which it saw only the host and the port. */
 const UNREAD = "*";
@@ -16,10 +22,10 @@ const UNREAD = "*";
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The bound that keeps a sub-agent's network reach
  * within its parent's. A sub-agent's rules stay its own; nothing is copied or
- * kept in step. Each of its requests is within the bound only when its
- * parent's rules, read at that moment, let the same request through, so no
- * rule or approval on the sub-agent opens what the parent cannot reach. An
- * Agent with no parent has no such bound.
+ * kept in step. Each of its requests is held to its parent's rules, read at
+ * that moment: what they allow stays within the bound, what they deny is
+ * refused, and what they do not speak of is open to the owner, who allows it
+ * for the parent too or not at all. An Agent with no parent has no such bound.
  */
 export function parentRulesBound(deps: {
   /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, an App included; null for every other Agent. */
@@ -33,8 +39,8 @@ export function parentRulesBound(deps: {
     readonly { host: string; method: string; pathPattern: string }[]
   >;
   platformAllowedAuthorities: readonly string[];
-}): RequestBound {
-  /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent has a rule on this host that reads a method or a path. Its own gateway then opens every request to the host, so a request nobody opened cannot be held to those rules. */
+}): RequestBounds["parent"] {
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent has a rule on this host that reads a method or a path. Its own gateway then opens every request to the host, so a request nobody opened cannot be held to those rules, whatever anybody answers about it. */
   const readsRequestsTo = async (agentId: string, host: string) => {
     const speaksFor = hostMatchCandidates(host);
     return (await deps.rulesOf(agentId)).some(
@@ -44,48 +50,79 @@ export function parentRulesBound(deps: {
     );
   };
 
-  /* UNIT_BOUNDARY_DESCRIPTION: whether the parent's own standing access lets one request through: an address of the platform itself, a host of a model provider the parent holds, or a rule of the parent that allows it. A request the gateway did not open passes on a rule only when the parent allows the whole host, with no rule of its own that reads a method or a path there. */
-  const letsThrough = async (parentId: string, request: GateRequest) => {
+  /* UNIT_BOUNDARY_DESCRIPTION: where one request stands with the parent's own access: an address of the platform itself, a host of a model provider the parent holds, and what a rule of the parent allows are within it. */
+  const standingWith = async (
+    parentId: string,
+    request: GateRequest,
+  ): Promise<ParentStanding> => {
     const host = canonicalEgressHost(request.host);
     const { port, tls, method, path } = request;
     if (deps.platformAllowedAuthorities.includes(`${host}:${port}`))
-      return true;
-    const rule = await deps.ruleMatcher.match(
-      parentId,
-      host,
-      port,
-      tls,
-      method,
-      path,
-    );
-    const unread = method === UNREAD || path === UNREAD;
+      return { kind: "within" };
+    const unopened =
+      (method === UNREAD || path === UNREAD) &&
+      (await readsRequestsTo(parentId, host));
+    const matched = unopened
+      ? null
+      : await deps.ruleMatcher.match(parentId, host, port, tls, method, path);
     if (
-      rule?.verdict === "allow" &&
-      !(unread && (await readsRequestsTo(parentId, host)))
+      matched?.verdict === "allow" ||
+      (await deps.providerScopes.covers(parentId, { host, port, tls, path }))
     )
-      return true;
-    return deps.providerScopes.covers(parentId, { host, port, tls, path });
+      return { kind: "within" };
+    const outside = (reason: string, body: string): OutOfBounds => ({
+      basis: "parent",
+      reason,
+      detail: { parent: parentId },
+      response: refusal(body),
+    });
+    if (unopened)
+      return {
+        kind: "outside",
+        outside: outside("parent-reads-requests", unreadText(host)),
+      };
+    if (matched !== null && !matched.outside)
+      return {
+        kind: "outside",
+        outside: outside("parent-denies", deniedText(host, matched.rule)),
+      };
+    return {
+      kind: "asks",
+      asked: { parentId, outsideOrganization: matched?.outside === true },
+      unanswered: outside("parent-not-asked", unansweredText(host)),
+    };
   };
 
   return async (request) => {
-    const parent = await deps.parentOf(request.agentId);
-    if (parent === null || (await letsThrough(parent, request))) return null;
-    return {
-      basis: "parent",
-      reason: "beyond-parent",
-      detail: { parent },
-      response: beyondParentRefusal(canonicalEgressHost(request.host)),
-    };
+    const parentId = await deps.parentOf(request.agentId);
+    return parentId === null
+      ? { kind: "within" }
+      : standingWith(parentId, request);
   };
 }
 
-function beyondParentRefusal(host: string): DeniedResponse {
+const LEAD =
+  "Blocked by the egress gateway, not the upstream: this agent is a sub-agent, and it reaches only what its parent may reach too.";
+
+function deniedText(host: string, rule: MatchedEgressRule): string {
+  return `${LEAD} The network rule "${ruleInWords("deny", rule)}" of its parent refuses this request to ${host}, so it was not sent, and no rule or approval on this agent changes that. The owner can change the rule in the parent's network settings.`;
+}
+
+function unreadText(host: string): string {
+  return `${LEAD} Its parent has network rules that read the method or the path of a request to ${host}, and this request passed the gateway unopened, so it could not be held to them. It was not sent. The owner can give this agent a network rule for ${host} that names a method or a path: its gateway then opens its requests there.`;
+}
+
+function unansweredText(host: string): string {
+  return `${LEAD} The network rules of its parent stopped allowing this request to ${host} before it was sent, so it was not sent. Send it again to ask the owner, who then allows it for both.`;
+}
+
+function refusal(body: string): OutOfBounds["response"] {
   return {
     status: 403,
     headers: {
       "content-type": "text/plain",
       [PLATFORM_REFUSAL_HEADER]: "egress",
     },
-    body: `Blocked by the egress gateway, not the upstream: this agent is a sub-agent and reaches only what its parent's network rules allow, and they do not allow this request to ${host}. It was not sent. No rule or approval on this agent changes that: the owner allows ${host} for the parent first.`,
+    body,
   };
 }

@@ -198,6 +198,18 @@ export function createSlackOwnerRequests(deps: {
     return deps.ports.anyoneWaits(view.id).catch(() => true);
   }
 
+  async function named(
+    view: Omit<OwnerRequestView, "agentName">,
+  ): Promise<OwnerRequestView> {
+    return {
+      ...view,
+      agentName: await deps.agentName(view.agentId),
+      ...(view.parentAgentId === null
+        ? {}
+        : { parentName: await deps.agentName(view.parentAgentId) }),
+    };
+  }
+
   async function rowsOf(card: OwnerCard): Promise<CardRow[]> {
     const rows: CardRow[] = [];
     for (const item of await cards.items(card.id)) {
@@ -216,7 +228,7 @@ export function createSlackOwnerRequests(deps: {
           ? await deps.userName(decider).catch(() => null)
           : null;
       rows.push({
-        view: { ...view, agentName: await deps.agentName(view.agentId) },
+        view: await named(view),
         nobodyWaits: !waits,
         dismissed: item.state === "dismissed",
         answeredHere,
@@ -359,7 +371,7 @@ export function createSlackOwnerRequests(deps: {
         continue;
       const waits = await waitsFor(view);
       const row: CardRow = {
-        view: { ...view, agentName: await deps.agentName(view.agentId) },
+        view: await named(view),
         nobodyWaits: !waits,
         dismissed: false,
         answeredHere: false,

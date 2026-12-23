@@ -14,6 +14,11 @@ function preview(text: string): string {
     : chars.join("");
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: what every surface tells the owner on a request a sub-agent made for something its parent is not allowed either. */
+export function allowedForParentNote(parentName?: string): string {
+  return `Its parent${parentName ? `, ${parentName},` : ""} is not allowed this yet. If you allow it, you allow it for both.`;
+}
+
 export function describeApprovalPayload(payload: ApprovalPayload): {
   title: string;
   subtitle: string;

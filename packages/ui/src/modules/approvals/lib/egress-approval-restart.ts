@@ -4,7 +4,8 @@ import { useStore } from "../../../store.js";
 import { confirmStagedGatewayRestart } from "../../egress-rules/gateway-restart.js";
 
 interface EgressApprovalRestart {
-  confirmNarrow: (confirmLabel: string) => Promise<boolean>;
+  confirmAllowPath: (confirmLabel: string) => Promise<boolean>;
+  confirmDenyPath: (confirmLabel: string) => Promise<boolean>;
   confirmHost: (confirmLabel: string) => Promise<boolean>;
   permanentTooltip: string;
   denyForeverTooltip: string;
@@ -32,12 +33,19 @@ export function useEgressApprovalRestart(
     ? { host: payload.host, method: "*", pathPattern: "*", source: "inbox" }
     : null;
 
-  const confirmFor = (rule: PromotionRule | null, confirmLabel: string) =>
+  /* UNIT_BOUNDARY_DESCRIPTION: an allow is written for the parent too when the request names one; a denial never is. */
+  const allowedFor = payload?.parentAgentId ? [payload.parentAgentId] : [];
+
+  const confirmFor = (
+    rule: PromotionRule | null,
+    confirmLabel: string,
+    addsAlsoFor: readonly string[] = [],
+  ) =>
     rule
       ? confirmStagedGatewayRestart(
           showConfirm,
           row.agentId,
-          { adds: [rule] },
+          { adds: [rule], addsAlsoFor },
           confirmLabel,
         )
       : Promise.resolve(true);
@@ -47,8 +55,11 @@ export function useEgressApprovalRestart(
     : "";
 
   return {
-    confirmNarrow: (confirmLabel) => confirmFor(narrowRule, confirmLabel),
-    confirmHost: (confirmLabel) => confirmFor(hostRule, confirmLabel),
+    confirmAllowPath: (confirmLabel) =>
+      confirmFor(narrowRule, confirmLabel, allowedFor),
+    confirmDenyPath: (confirmLabel) => confirmFor(narrowRule, confirmLabel),
+    confirmHost: (confirmLabel) =>
+      confirmFor(hostRule, confirmLabel, allowedFor),
     permanentTooltip: `Allow this exact path on this host (writes a rule).${inspectionNote}`,
     denyForeverTooltip: `Deny this exact path on this host (writes a deny rule).${inspectionNote}`,
     allowHostTooltip: payload

@@ -1,10 +1,11 @@
 import { expect } from "@playwright/test";
 import { createBdd } from "playwright-bdd";
 
+import type { Driver } from "../drivers/driver.js";
 import { requestOf, ruleOf } from "../egress.js";
 import { test } from "../fixtures.js";
 import { attempt } from "../keys.js";
-import type { Persona } from "../people.js";
+import type { Person, Persona } from "../people.js";
 import type { World } from "../world.js";
 
 const { Given, When, Then } = createBdd(test);
@@ -160,25 +161,40 @@ When(
     driver.egress.answer(await person(persona), heldAgent(world), "once"),
 );
 
+/* UNIT_BOUNDARY_DESCRIPTION: an answer that stays can write a rule on any agent of the example, a sub-agent's parent included, so every rule it wrote is revoked when the example ends. */
+async function answerForGood(
+  driver: Driver,
+  world: World,
+  owner: Person,
+  verdict: "always" | "never",
+): Promise<void> {
+  const rulesNow = async () =>
+    (
+      await Promise.all(
+        [...world.agents.values()].map(({ id }) =>
+          owner.api.egressRules.listForAgent.query({ agentId: id }),
+        ),
+      )
+    ).flat();
+  const known = new Set((await rulesNow()).map((r) => r.id));
+  world.undo.push(async () => {
+    for (const r of await rulesNow())
+      if (!known.has(r.id))
+        await owner.api.egressRules.revoke.mutate({ id: r.id });
+  });
+  await driver.egress.answer(owner, heldAgent(world), verdict);
+}
+
 When(
   "{word} always allows that request",
-  async ({ driver, person, world }, persona: Persona) => {
-    const owner = await person(persona);
-    const agentId = world.agent(heldAgent(world)).id;
-    const known = new Set(
-      (await owner.api.egressRules.listForAgent.query({ agentId })).map(
-        (r) => r.id,
-      ),
-    );
-    world.undo.push(async () => {
-      for (const r of await owner.api.egressRules.listForAgent.query({
-        agentId,
-      }))
-        if (!known.has(r.id))
-          await owner.api.egressRules.revoke.mutate({ id: r.id });
-    });
-    await driver.egress.answer(owner, heldAgent(world), "always");
-  },
+  async ({ driver, person, world }, persona: Persona) =>
+    answerForGood(driver, world, await person(persona), "always"),
+);
+
+When(
+  "{word} always denies that request",
+  async ({ driver, person, world }, persona: Persona) =>
+    answerForGood(driver, world, await person(persona), "never"),
 );
 
 When(
@@ -235,12 +251,14 @@ Then(
     request: string,
   ) => {
     const { method, host, path } = requestOf(request);
-    await driver.egress.expectRule(
-      await person(persona),
-      agent,
-      { method, host, pathPattern: path, verdict: "allow" },
-      false,
-    );
+    const someone = await person(persona);
+    for (const verdict of ["allow", "deny"])
+      await driver.egress.expectRule(
+        someone,
+        agent,
+        { method, host, pathPattern: path, verdict },
+        false,
+      );
   },
 );
 
@@ -267,6 +285,23 @@ Then(
       await person(persona),
       agent,
       requestOf(request),
+    ),
+);
+
+Then(
+  "{word} sees that allowing {string} for {string} allows it for {string} too",
+  async (
+    { driver, person },
+    persona: Persona,
+    request: string,
+    agent: string,
+    parent: string,
+  ) =>
+    driver.egress.expectForParent(
+      await person(persona),
+      agent,
+      requestOf(request),
+      parent,
     ),
 );
 
@@ -384,18 +419,19 @@ Then(
 );
 
 Then(
-  "{word} sees that {string} was refused, because the network rules of its parent do not allow {string}",
-  async ({ driver, person }, persona: Persona, agent: string, host: string) => {
-    const owner = await person(persona);
+  "{word} sees that {string} was refused by its parent's rule denying {string} requests to {string}",
+  async (
+    { driver, person },
+    persona: Persona,
+    agent: string,
+    method: string,
+    pattern: string,
+  ) => {
+    const { host, pathPattern } = ruleOf(pattern);
     await driver.chat.expectAnswer(
-      owner,
+      await person(persona),
       agent,
-      "reaches only what its parent's network rules allow",
-    );
-    await driver.chat.expectAnswer(
-      owner,
-      agent,
-      `the owner allows ${host} for the parent first`,
+      `The network rule "deny ${host}, method ${method}, path ${pathPattern}" of its parent refuses this request`,
     );
   },
 );

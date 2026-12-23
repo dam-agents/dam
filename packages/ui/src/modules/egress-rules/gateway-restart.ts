@@ -138,6 +138,8 @@ export async function confirmStagedGatewayRestart(
   staged: {
     adds?: readonly PromotionRule[];
     removeIds?: readonly string[];
+    /* UNIT_BOUNDARY_DESCRIPTION: other Agents that get the same added rules, whose network access may restart too. */
+    addsAlsoFor?: readonly string[];
   },
   confirmLabel: string,
   first?: ConfirmFirst,
@@ -147,10 +149,18 @@ export async function confirmStagedGatewayRestart(
   if (removeIds.length === 0 && promotedHosts(adds).length === 0)
     return confirmGatewayRestart(showConfirm, null, confirmLabel, first);
   try {
-    const current = await fetchEgressRulesForAgent(agentId);
+    const impacts = await Promise.all(
+      [agentId, ...(staged.addsAlsoFor ?? [])].map(async (id) =>
+        stagedGatewayRestart({
+          current: await fetchEgressRulesForAgent(id),
+          adds,
+          removeIds,
+        }),
+      ),
+    );
     return await confirmGatewayRestart(
       showConfirm,
-      stagedGatewayRestart({ current, adds, removeIds }),
+      impacts.find((impact) => impact.willRestart) ?? null,
       confirmLabel,
       first,
     );

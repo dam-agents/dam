@@ -124,7 +124,7 @@ The orphan sweep ([persistence](persistence.md#lifetime)) forgets the records of
 - A sub-agent has one parent, in its own account, which never changes.
 - Sub-agents are one level deep, whichever code writes the record.
 - A new sub-agent holds no Connection its parent does not hold.
-- No request of a sub-agent goes out unless its parent's network rules let it through at that moment.
+- A sub-agent's request goes out only when its parent's network rules, or the owner for both, allow it.
 - No Agent disables or enables an Agent.
 - An Agent never renames or deletes itself, its parent or a sibling.
 - Deleting an Agent through the platform deletes its sub-agents.

@@ -55,7 +55,7 @@ For a search, the gate first reads the agent's **web search rule**: one per agen
 An allow rule does not answer a query that looks sensitive: the [query check](web-search-query-check.md) holds it for the owner.
 The rule is stored apart from the agent's egress rules, so no egress rule lets a search through.
 A sub-agent's search, an App's included, has its own rule and approval, named after it.
-Its parent's deny refuses it too, and it runs unasked only when both rules allow it.
+Its parent's deny refuses it too; where the parent has no rule, the owner answers for both.
 
 With no rule, a search in a run nobody attends is refused at once, following [owner requests in Slack](slack-owner-requests.md).
 The refusal leaves its approval for the owner, and says how to add a rule that lets such runs search.

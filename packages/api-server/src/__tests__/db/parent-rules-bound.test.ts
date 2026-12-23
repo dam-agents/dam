@@ -4,7 +4,7 @@ import { storedParentOf } from "../../modules/agents/compose.js";
 import { parentRulesBound } from "../../modules/approvals/services/parent-rules-bound.js";
 import type {
   GateRequest,
-  RequestBound,
+  RequestBounds,
 } from "../../modules/approvals/services/request-bounds.js";
 import {
   createEgressRuleMatchAdapter,
@@ -13,7 +13,7 @@ import {
 import { createEgressRulesRepository } from "../../modules/egress-rules/infrastructure/egress-rules-repository.js";
 import { freshDatabase, type FreshDatabase } from "./fresh-database.js";
 
-// TEST_OVERVIEW: a sub-agent's network reach on a real database: the bound over the stored parent, the stored rules and the real rule lookup, as the api-server wires them. It never asks the sub-agent's own rules, so every refusal below is the parent's. What only the real lookup shows is how a request the gateway did not open meets a parent's rules that read paths.
+// TEST_OVERVIEW: a sub-agent's network reach on a real database: the bound over the stored parent, the stored rules and the real rule lookup, as the api-server wires them. It never reads the sub-agent's own rules, so every answer below is the parent's: the request passes, the owner is asked for the parent too, or it is refused whatever anybody answers. What only the real lookup shows is how a request the gateway did not open meets a parent's rules that read paths.
 
 const OWNER = "sub-within-parent";
 const BUILDER = "builder";
@@ -24,7 +24,7 @@ describe("a sub-agent's network reach on a real database", () => {
   let database: FreshDatabase;
   let connections: ReturnType<typeof createDb>;
   let rules: ReturnType<typeof createEgressRulesRepository>;
-  let bound: RequestBound;
+  let bound: RequestBounds["parent"];
   let n = 0;
 
   const rule = (
@@ -46,8 +46,8 @@ describe("a sub-agent's network reach on a real database", () => {
     });
   const ask = async (
     over: Partial<GateRequest> = {},
-  ): Promise<"passes" | "refused"> => {
-    const outside = await bound({
+  ): Promise<"passes" | "asks" | "refused"> => {
+    const { kind } = await bound({
       agentId: TESTER,
       host: HOST,
       port: 443,
@@ -56,7 +56,9 @@ describe("a sub-agent's network reach on a real database", () => {
       path: "/v1/items",
       ...over,
     });
-    return outside === null ? "passes" : "refused";
+    return ({ within: "passes", asks: "asks", outside: "refused" } as const)[
+      kind
+    ];
   };
   const unopened = { method: "*", path: "*" };
 
@@ -95,10 +97,10 @@ describe("a sub-agent's network reach on a real database", () => {
     expect(await ask({ agentId: BUILDER })).toBe("passes");
   });
 
-  it("is refused a host only its own rule allows", async () => {
+  it("asks for the parent on a host only its own rule allows", async () => {
     await rule(TESTER, "allow", HOST);
-    expect(await ask()).toBe("refused");
-    expect(await ask(unopened)).toBe("refused");
+    expect(await ask()).toBe("asks");
+    expect(await ask(unopened)).toBe("asks");
   });
 
   it("reaches a host its parent allows whole, opened or not", async () => {
@@ -111,13 +113,15 @@ describe("a sub-agent's network reach on a real database", () => {
     const stored = await rule(BUILDER, "allow", HOST);
     expect(await ask()).toBe("passes");
     await rules.revoke(stored.id);
+    expect(await ask()).toBe("asks");
+    await rule(BUILDER, "deny", HOST);
     expect(await ask()).toBe("refused");
   });
 
   it("reaches only the paths its parent allows, and nothing unopened", async () => {
     await rule(BUILDER, "allow", HOST, "/v1/*");
     expect(await ask({ path: "/v1/items" })).toBe("passes");
-    expect(await ask({ path: "/admin/users" })).toBe("refused");
+    expect(await ask({ path: "/admin/users" })).toBe("asks");
     expect(await ask(unopened)).toBe("refused");
   });
 
@@ -142,7 +146,7 @@ describe("a sub-agent's network reach on a real database", () => {
   it("is held to a wildcard rule of the parent as the parent is: one label, no deeper", async () => {
     await rule(BUILDER, "allow", "*.example.test");
     expect(await ask(unopened)).toBe("passes");
-    expect(await ask({ host: "a.b.example.test" })).toBe("refused");
+    expect(await ask({ host: "a.b.example.test" })).toBe("asks");
     await rule(BUILDER, "deny", "*.example.test", "/admin/*");
     expect(await ask(unopened)).toBe("refused");
     expect(await ask({ path: "/v1/items" })).toBe("passes");
@@ -156,8 +160,8 @@ describe("a sub-agent's network reach on a real database", () => {
     expect(await ask(unopened)).toBe("passes");
   });
 
-  it("is refused a port the parent's rule does not cover", async () => {
+  it("asks for a port the parent's rule does not cover", async () => {
     await rule(BUILDER, "allow", HOST);
-    expect(await ask({ port: 8443 })).toBe("refused");
+    expect(await ask({ port: 8443 })).toBe("asks");
   });
 });

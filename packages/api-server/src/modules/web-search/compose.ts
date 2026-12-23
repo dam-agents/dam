@@ -1,7 +1,7 @@
 import type { Db } from "db";
 import type { WebSearchService } from "api-server-api";
 import type { WebSearchProvider } from "./domain/search-provider.js";
-import { stricterWebSearchVerdict } from "./domain/stricter-verdict.js";
+import { webSearchStanding } from "./domain/search-standing.js";
 import { createTavilySearch } from "./infrastructure/tavily-search.js";
 import { createWebSearchRepository } from "./infrastructure/web-search-repository.js";
 import {
@@ -19,7 +19,7 @@ export function composeWebSearchForOwner(
   });
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the ext_authz gate reads for web search: an agent's switch, as `controlOf` works it out, and its rule. A sub-agent's search is held to its own rule and its parent's, read at each search, so no rule on a sub-agent lets through what its parent's does not.
+// UNIT_BOUNDARY_DESCRIPTION: what the ext_authz gate reads for web search: an agent's switch, as `controlOf` works it out, and its rule. A sub-agent's search is held to its own rule and its parent's, read at each search, so no rule on a sub-agent lets through what its parent's does not. A parent without web search control searches freely, as if its rule allowed it.
 export function createWebSearchGatePorts(
   db: Db,
   controlOf: (agentId: string) => Promise<boolean>,
@@ -31,28 +31,33 @@ export function createWebSearchGatePorts(
   return {
     control: { isOn: controlOf },
     rules: {
-      verdictOf: async (agentId: string) => {
-        const parentId = await parentOf(agentId);
+      standingOf: async (agentId: string) => {
         const own = await ruleOf(agentId);
-        return parentId === null
-          ? own
-          : stricterWebSearchVerdict(own, await ruleOf(parentId));
+        const id = await parentOf(agentId);
+        if (id === null) return webSearchStanding(own, null);
+        const verdict = (await controlOf(id)) ? await ruleOf(id) : "allow";
+        return webSearchStanding(own, { id, verdict });
       },
     },
   };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: how a permanent verdict on a held search writes the agent's web search rule.
+// UNIT_BOUNDARY_DESCRIPTION: how a permanent verdict on a held search writes the web search rule of the agent, and of its parent when the owner allowed both, in one transaction.
 export function createWebSearchRuleWriter(db: Db) {
-  const repo = createWebSearchRepository(db);
   return {
-    write: async (input: {
-      agentId: string;
+    write: ({
+      agentIds,
+      ...rule
+    }: {
+      agentIds: readonly string[];
       verdict: "allow" | "deny";
       decidedBy: string;
-    }) => {
-      await repo.writeRule(input);
-    },
+    }): Promise<void> =>
+      db.transaction(async (tx) => {
+        const repo = createWebSearchRepository(tx);
+        for (const agentId of agentIds)
+          await repo.writeRule({ agentId, ...rule });
+      }),
   };
 }
 

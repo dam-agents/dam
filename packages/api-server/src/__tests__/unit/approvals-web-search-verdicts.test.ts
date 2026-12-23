@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
 import {
   allowMethods,
+  fakeRuleWriter,
   makeFakeApprovalsRepo,
   makePendingApprovalRow,
   makeTestApprovalsService,
@@ -21,7 +22,7 @@ function makeService(seed: PendingApprovalRow) {
   const fake = makeFakeApprovalsRepo();
   fake.setInitial(seed);
   const webSearchRules: {
-    agentId: string;
+    agentIds: readonly string[];
     verdict: string;
     decidedBy: string;
   }[] = [];
@@ -35,12 +36,10 @@ function makeService(seed: PendingApprovalRow) {
     webSearchRuleWriter: {
       write: async (input) => void webSearchRules.push(input),
     },
-    egressRuleWriter: {
-      insert: async (input) => {
-        egressRules.push(input);
-        throw new Error("a web search verdict writes no egress rule");
-      },
-    },
+    egressRuleWriter: fakeRuleWriter((rule) => {
+      egressRules.push(rule);
+      throw new Error("a web search verdict writes no egress rule");
+    }),
   });
   return { rows: fake.rows, service, webSearchRules, egressRules };
 }
@@ -106,13 +105,13 @@ describe("verdicts on a held web search", () => {
       rule: null,
     });
     expect(allowed.webSearchRules).toEqual([
-      { agentId: "agent-1", verdict: "allow", decidedBy: "owner-1" },
+      { agentIds: ["agent-1"], verdict: "allow", decidedBy: "owner-1" },
     ]);
 
     const denied = makeService(searchRow("pending"));
     await denied.service.denyForever("search-1");
     expect(denied.webSearchRules).toEqual([
-      { agentId: "agent-1", verdict: "deny", decidedBy: "owner-1" },
+      { agentIds: ["agent-1"], verdict: "deny", decidedBy: "owner-1" },
     ]);
     expect(denied.rows[0]!.verdict).toBe("deny");
     expect([...allowed.egressRules, ...denied.egressRules]).toEqual([]);
@@ -139,7 +138,7 @@ describe("verdicts on a held web search", () => {
     expect(denied.outcome).toBe("not_actionable");
     expect(rows[0]!.verdict).toBe("allow");
     expect(webSearchRules).toEqual([
-      { agentId: "agent-1", verdict: "allow", decidedBy: "owner-1" },
+      { agentIds: ["agent-1"], verdict: "allow", decidedBy: "owner-1" },
     ]);
   });
 

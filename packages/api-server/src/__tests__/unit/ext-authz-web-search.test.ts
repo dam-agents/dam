@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
+import { webSearchStanding } from "../../modules/web-search/domain/search-standing.js";
 import { createWebSearchGate } from "../../modules/approvals/services/web-search-gate.js";
 import { createPatternQueryInspector } from "../../modules/approvals/services/query-inspector.js";
 import {
@@ -140,9 +141,9 @@ function world(options: WorldOptions = {}) {
         },
       },
       rules: {
-        verdictOf: async (agentId) => {
+        standingOf: async (agentId) => {
           ruleReads.push(agentId);
-          return options.rule ?? null;
+          return webSearchStanding(options.rule ?? null, null);
         },
       },
       sessions: { isScheduled: async () => options.scheduled === true },

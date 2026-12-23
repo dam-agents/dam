@@ -216,7 +216,14 @@ export interface EgressDriver {
   answer(
     person: Person,
     agentName: string,
-    verdict: "once" | "always",
+    verdict: "once" | "always" | "never",
+  ): Promise<void>;
+  /** UNIT_BOUNDARY_DESCRIPTION: the waiting approval of a sub-agent's request says that an allow is for its parent too, and names the parent. */
+  expectForParent(
+    person: Person,
+    agentName: string,
+    request: EgressRequest,
+    parentName: string,
   ): Promise<void>;
   openChat(person: Person, agentName: string): Promise<void>;
   expectWaitingInChat(

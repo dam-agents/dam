@@ -60,10 +60,10 @@ The SSH helper wakes a sleeping App first, and an open link keeps both machines 
 
 Its own network rules decide an App's requests at the [egress gate](security-and-credentials.md#the-egress-gate), within its parent's, as any sub-agent's.
 It starts with none, besides those its Connections bring.
-The parent copies its rules for one host to it with `dam network copy` ([granting](granting.md#a-copy-of-network-rules)); nobody gives it more.
+The parent copies its rules for one host to it with `dam network copy` ([granting](granting.md#a-copy-of-network-rules)).
 
-A host the parent's rules allow and no App rule decides files the App's own approval, which names it.
-The verdict becomes the App's rule, and no other Agent's.
+A request no App rule decides files the App's own approval, which names it.
+The verdict becomes the App's rule, and an allow its parent's too where the parent was not allowed the request either.
 Its web searches are its own too, and its parent's [web search control](web-search-control.md) and rule hold on them.
 An App of a [Restricted Agent](restricted-agents.md) is restricted.
 

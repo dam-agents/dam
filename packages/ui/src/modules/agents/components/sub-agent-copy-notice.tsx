@@ -29,7 +29,7 @@ const SAYS: Record<
   }),
   network: () => ({
     onSubAgent:
-      "Its network rules are its own, and it reaches only what its parent's rules allow too: allow a host on its parent first. Web search control holds here while it is on for its parent, and its parent's web search rule holds too.",
+      "Its network rules are its own, and it reaches only what its parent's rules allow too: a request its parent is not allowed either asks the owner for both. Web search control holds here while it is on for its parent, and its parent's web search rule holds too.",
     ofOne:
       "has network rules of its own, and reaches only what the rules here allow too. Web search control holds on it while it is on here, and the web search rule here holds on it too.",
     ofMany:
@@ -43,7 +43,7 @@ const SAYS: Record<
  * holds them: a change on the parent reaches it at once, it loses one when
  * its parent does, and only the platform's own connection is each Agent's
  * own. Its network rules are its own, and it reaches only what its parent's
- * rules allow too. Web search control holds on it while it holds on its
+ * rules allow too, or what the owner allows for both. Web search control holds on it while it holds on its
  * parent, and its parent's web search rule holds too. On a sub-agent it
  * names the parent; on an Agent with sub-agents it names them. It informs and
  * never blocks.

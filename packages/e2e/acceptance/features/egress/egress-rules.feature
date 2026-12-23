@@ -96,7 +96,7 @@ Feature: An agent's egress rules
       And Ada has denied "GET" requests to "postman-echo.com/status/204" for "builder"
       When Ada asks "tester" to call "https://postman-echo.com/status/204"
       Then Ada sees that "tester" got status 403
-      And Ada sees that "tester" was refused, because the network rules of its parent do not allow "postman-echo.com"
+      And Ada sees that "tester" was refused by its parent's rule denying "GET" requests to "postman-echo.com/status/204"
 
     Example: tester reads the status page that Ada allows for builder too
       Given Ada has an agent called "builder" with a running sub-agent called "tester"
@@ -104,6 +104,47 @@ Feature: An agent's egress rules
       And Ada has allowed "GET" requests to "postman-echo.com/status/*" for "tester"
       When Ada asks "tester" to call "https://postman-echo.com/status/204"
       Then Ada sees that "tester" got status 204
+
+  Rule: A request that neither a sub-agent nor its parent is allowed asks the owner once, for both
+
+    @ui
+    Example: Ada sees that tester asks for builder too
+      Given Ada has an agent called "builder" with a running sub-agent called "tester"
+      And Ada has allowed "GET" requests to "postman-echo.com/status/*" for "builder"
+      And Ada has allowed "GET" requests to "postman-echo.com/status/*" for "tester"
+      When Ada asks "tester" to call "https://postman-echo.com/get"
+      Then Ada sees a waiting network approval of "tester" for "GET postman-echo.com/get"
+      And Ada sees that allowing "GET postman-echo.com/get" for "tester" allows it for "builder" too
+
+    Example: Ada always allows tester's request, and builder gets the rule too
+      Given Ada has an agent called "builder" with a running sub-agent called "tester"
+      And Ada has allowed "GET" requests to "postman-echo.com/status/*" for "builder"
+      And Ada has allowed "GET" requests to "postman-echo.com/status/*" for "tester"
+      And "tester" is waiting for Ada's verdict on "GET https://postman-echo.com/get"
+      When Ada always allows that request
+      Then the waiting request of "tester" gets status 200
+      And Ada sees "tester" allowed "GET" requests to "postman-echo.com/get"
+      And Ada sees "builder" allowed "GET" requests to "postman-echo.com/get"
+
+    Example: Ada allows tester's request once, and neither gets a rule
+      Given Ada has an agent called "builder" with a running sub-agent called "tester"
+      And Ada has allowed "GET" requests to "postman-echo.com/status/*" for "builder"
+      And Ada has allowed "GET" requests to "postman-echo.com/status/*" for "tester"
+      And "tester" is waiting for Ada's verdict on "GET https://postman-echo.com/get"
+      When Ada allows that request once
+      Then the waiting request of "tester" gets status 200
+      And Ada sees no rule of "tester" for "GET postman-echo.com/get"
+      And Ada sees no rule of "builder" for "GET postman-echo.com/get"
+
+    Example: Ada always denies tester's request, and builder keeps its rules as they were
+      Given Ada has an agent called "builder" with a running sub-agent called "tester"
+      And Ada has allowed "GET" requests to "postman-echo.com/status/*" for "builder"
+      And Ada has allowed "GET" requests to "postman-echo.com/status/*" for "tester"
+      And "tester" is waiting for Ada's verdict on "GET https://postman-echo.com/get"
+      When Ada always denies that request
+      Then the waiting request of "tester" gets status 403
+      And Ada sees "tester" denied "GET" requests to "postman-echo.com/get"
+      And Ada sees no rule of "builder" for "GET postman-echo.com/get"
 
   Rule: With network approvals in the chat, the agent's chat shows its waiting network approvals
 

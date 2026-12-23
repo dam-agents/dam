@@ -78,7 +78,6 @@ Each Connection is one Kubernetes Secret per owner and Connection, written by th
 It holds a token pair, a pasted key, a client secret, a GitHub App key or an S3 key pair.
 The api-server refreshes tokens before they expire, and the agent never sees a refresh token.
 A client secret or App key stays at rest: only the short-lived tokens minted from it reach the gateway.
-An install's search key sits in the api-server's own credentials Secret and reaches no gateway.
 The gateway re-signs each S3 request with its key pair ([credential-gateway](credential-gateway.md#request-signing)).
 
 A GitHub App Connection narrows its token to chosen repositories, permissions or both, and every renewal mints against that subset.
@@ -118,8 +117,9 @@ For NAT64, the policy closes private IPv4 and metadata addresses only under the 
 An install with another NAT64 prefix enforces those exclusions at its translator.
 
 A [sub-agent](sub-agents.md), an [App](apps.md#network-access) included, is judged under its own rules and, at each request, its parent's too.
-No rule or approval on it opens what its parent's rules hold back.
-A request the gateway did not open passes only where the parent allows the whole host.
+The parent's deny refuses it; what the parent is not allowed asks the owner once, for both.
+An allow that stays writes both rules or neither.
+A request the gateway did not open is refused where the parent's rules read a method or path.
 
 ## Channel turns
 
@@ -130,7 +130,7 @@ Every turn runs under the Agent's credentials and the owner's egress rules, whoe
 
 With owner gateways on, an owner's agents share one gateway pod and its mesh identity ([credential-gateway](credential-gateway.md#owner-gateway)).
 Each keeps its own Service and listener, which stamps its name for the harness policy.
-The boundary between them then rests on the gateway's configuration.
+The boundary between them rests on the gateway's configuration.
 
 ## Guarantees
 
