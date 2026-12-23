@@ -4,8 +4,11 @@ import { join, relative } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { parseInfraAgent } from "../../modules/agents/infrastructure/agent-mappers.js";
-import { webSearchControlOf } from "../../modules/agents/compose.js";
-import { stricterWebSearchVerdict } from "../../modules/web-search/compose.js";
+import {
+  turnOnHeldWebSearchControl,
+  webSearchControlOf,
+} from "../../modules/agents/services/web-search-control.js";
+import { stricterWebSearchVerdict } from "../../modules/web-search/domain/stricter-verdict.js";
 import {
   memoryParents,
   stubAgentsService,
@@ -187,9 +190,77 @@ describe("turning web search control on or off", () => {
   });
 });
 
+describe("the sweep for Agents the control holds on without having it on", () => {
+  type SweepDeps = Parameters<typeof turnOnHeldWebSearchControl>[0];
+  const agent = (id: string, on: boolean, restricted = false) => ({
+    id,
+    owner: "owner-1",
+    restricted,
+    spec: on ? { webSearchControl: true } : {},
+  });
+
+  function sweep(agents: ReturnType<typeof agent>[], failing?: string) {
+    const turnedOn: string[] = [];
+    const delivered: string[] = [];
+    const run = () =>
+      turnOnHeldWebSearchControl({
+        repo: unused<SweepDeps["repo"]>({
+          list: async () =>
+            agents as unknown as Awaited<ReturnType<SweepDeps["repo"]["list"]>>,
+          updateSpec: async (id, _owner, patch) => {
+            if (id === failing) throw new Error("database is away");
+            if (patch.webSearchControl === true) turnedOn.push(id);
+            return null;
+          },
+        }),
+        parents: memoryParents({ [TESTER]: BUILDER, checker: BUILDER }),
+        runtimeMutator: unused<SweepDeps["runtimeMutator"]>({
+          bump: async () => 1,
+          enqueueAfterCommit: async (id) => {
+            delivered.push(id);
+          },
+        }),
+      });
+    return { run, turnedOn, delivered };
+  }
+
+  // TEST_SCENARIO: builder has the control on since before this release, and tester, its sub-agent, does not. checker, another sub-agent, has it. solo has no parent and no control.
+  it("turns it on for a sub-agent whose parent has it on, and for nobody else", async () => {
+    const { run, turnedOn, delivered } = sweep([
+      agent(TESTER, false),
+      agent(BUILDER, true),
+      agent("checker", true),
+      agent("solo", false),
+    ]);
+    await run();
+    expect(turnedOn).toEqual([TESTER]);
+    expect(delivered).toEqual([TESTER]);
+  });
+
+  it("turns it on for a Restricted Agent and for its sub-agent in one run", async () => {
+    const { run, turnedOn } = sweep([
+      agent(TESTER, false),
+      agent(BUILDER, false, true),
+    ]);
+    await run();
+    expect(turnedOn).toEqual([TESTER, BUILDER]);
+  });
+
+  it("goes on past an Agent that fails, and says so", async () => {
+    const { run, turnedOn } = sweep(
+      [agent(BUILDER, true), agent(TESTER, false), agent("checker", false)],
+      TESTER,
+    );
+    await expect(run()).rejects.toThrow(
+      "1 agent(s) not given web search control",
+    );
+    expect(turnedOn).toEqual(["checker"]);
+  });
+});
+
 describe("the api-server's readers of the setting", () => {
   const SRC = new URL("../../", import.meta.url).pathname;
-  const THE_READ = "modules/agents/compose.ts";
+  const THE_READ = "modules/agents/services/web-search-control.ts";
   const THE_STORE = "modules/agent-store/rows.ts";
   const THE_WRITER = "modules/agents/services/agents-service.ts";
   const readsTheSetting = /\bspec\??\.webSearchControl\s*[!=]==/u;
@@ -207,7 +278,8 @@ describe("the api-server's readers of the setting", () => {
     expect(
       sources
         .filter(({ text }) => readsTheSetting.test(text))
-        .map(({ path }) => path),
-    ).toEqual([THE_STORE, THE_READ, THE_WRITER]);
+        .map(({ path }) => path)
+        .sort(),
+    ).toEqual([THE_STORE, THE_WRITER, THE_READ]);
   });
 });

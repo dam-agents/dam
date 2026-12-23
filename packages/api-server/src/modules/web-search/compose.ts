@@ -1,6 +1,7 @@
 import type { Db } from "db";
 import type { WebSearchService } from "api-server-api";
 import type { WebSearchProvider } from "./domain/search-provider.js";
+import { stricterWebSearchVerdict } from "./domain/stricter-verdict.js";
 import { createTavilySearch } from "./infrastructure/tavily-search.js";
 import { createWebSearchRepository } from "./infrastructure/web-search-repository.js";
 import {
@@ -16,17 +17,6 @@ export function composeWebSearchForOwner(
     ...serviceDeps,
     repo: createWebSearchRepository(db),
   });
-}
-
-type WebSearchVerdict = "allow" | "deny" | null;
-
-/* UNIT_BOUNDARY_DESCRIPTION: the stricter of two web search rules, where no rule asks: a deny of either denies, and a search runs unasked only when both allow it. */
-export function stricterWebSearchVerdict(
-  own: WebSearchVerdict,
-  parent: WebSearchVerdict,
-): WebSearchVerdict {
-  if (own === "deny" || parent === "deny") return "deny";
-  return own === "allow" && parent === "allow" ? "allow" : null;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: what the ext_authz gate reads for web search: an agent's switch, as `controlOf` works it out, and its rule. A sub-agent's search is held to its own rule and its parent's, read at each search, so no rule on a sub-agent lets through what its parent's does not.
