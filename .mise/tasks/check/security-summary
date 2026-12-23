@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+#MISE description="The security summary issue lists, at its top, every finding RHACS blocks or will block within 30 days, whatever its Trivy severity"
+#MISE sources=[".mise/lib/security/*.jq", ".mise/lib/security/testdata/*"]
+#MISE outputs=[]
+#MISE cache.enabled=true
+#MISE hide=true
+# security.yml turns each Trivy report into findings with trivy-findings.jq and
+# writes the summary issue with summary.jq. RHACS on the cluster blocks a
+# deploy on a fixable CVE of CVSS 9.0 or more published over 180 days ago
+# (acs.jq), and Trivy can rate such a CVE HIGH: CVE-2026-35579 in coredns 1.15.0
+# blocked the gateway on 2026-12-23 while the issue listed it as one HIGH row
+# among many (#7713). The testdata report is that image's real Trivy report,
+# cut down to four findings.
+set -euo pipefail
+lib=.mise/lib/security
+report="$lib/testdata/trivy-coredns-1.15.0.json"
+fail=0
+check() { # check <label> <jq condition> <input JSON>
+  if ! jq -e "$2" <<<"$3" > /dev/null; then
+    echo "FAIL: $1"$'\n'"$3" >&2
+    fail=1
+  fi
+}
+day() { date -u -d "$1" +%s; }
+findings=$(jq --arg scope "" -f "$lib/trivy-findings.jq" "$report")
+summary() { # summary <day> <findings JSON>: the issue body on that day
+  jq -r -L "$lib" -f "$lib/summary.jq" --arg run R --arg full F --argjson now "$(day "$1")" \
+    <<<"$(jq '[.[] | . + { scanner: "Trivy" }]' <<<"$2")"
+}
+# The RHACS section's lines, header to the next blank line after its table.
+section() { awk '/^## RHACS/ { on = 1 } on && /^\| \[/ { print } on && /^$/ && seen++ >= 2 { exit }'; }
+
+check "a finding carries the highest CVSS v3 score of any source and its publish day" \
+  'any(.[]; .id == "CVE-2026-35579" and .cvss == 9.8 and .published == "2026-05-05" and .scope == "coredns")' "$findings"
+check "a finding with no score and no date carries null for both" \
+  'any(.[]; .id == "DLA-4845-1" and .cvss == null and .published == null)' "$findings"
+harness=$(jq --arg scope "default (harness tools)" -f "$lib/trivy-findings.jq" "$report")
+check "a scope given names every finding" 'all(.[]; .scope == "default (harness tools)")' "$harness"
+
+expect() { # expect <label> <day> <findings JSON> <expected section rows>
+  local got; got=$(summary "$2" "$3" | section)
+  if [ "$got" != "$4" ]; then
+    echo "FAIL: $1: expected"$'\n'"$4"$'\n'"got"$'\n'"$got" >&2
+    fail=1
+  fi
+}
+row='| [CVE-2026-35579](https://avd.aquasec.com/nvd/cve-2026-35579) | 9.8 | 2026-05-05 | **2026-11-01**'
+rest=' | coredns | `github.com/coredns/coredns v0.0.0-20261021021732-a6fde3fe339c` | `1.14.3` |'
+expect "the blocked coredns CVE is listed with its block day, rated HIGH by Trivy" 2026-12-23 "$findings" \
+  "$row (blocked)$rest"
+expect "on its block day it is blocked" 2026-11-01 "$findings" "$row (blocked)$rest"
+expect "30 days before its block day it is listed, not yet blocked" 2026-10-02 "$findings" "$row$rest"
+expect "31 days before its block day it is not listed" 2026-10-01 "$findings" ""
+if summary 2026-10-01 "$findings" | grep -q '^## RHACS'; then
+  echo "FAIL: with nothing to list, the summary still has the RHACS section" >&2
+  fail=1
+fi
+expect "a finding with no fix is never listed" 2026-12-23 \
+  "$(jq 'map(if .id == "CVE-2026-35579" then .fixed = "" else . end)' <<<"$findings")" ""
+expect "a finding with no publish day is never listed" 2026-12-23 \
+  "$(jq 'map(if .id == "CVE-2026-35579" then .published = null else . end)' <<<"$findings")" ""
+expect "a score under 9.0 is never listed" 2026-12-23 \
+  "$(jq 'map(if .id == "CVE-2026-35579" then .cvss = 8.9 else . end)' <<<"$findings")" ""
+expect "Trivy's severity does not matter, and every image of a finding shares its row" 2026-12-23 \
+  "$(jq 'map(if .id == "CVE-2026-35579" then .severity = "MEDIUM" else . end)
+        | . + map(select(.id == "CVE-2026-35579") | .scope = "machine-dns")' <<<"$findings")" \
+  "$row (blocked) | coredns, machine-dns | \`github.com/coredns/coredns v0.0.0-20261021021732-a6fde3fe339c\` | \`1.14.3\` |"
+if ! summary 2026-12-23 "$findings" | head -n 5 | grep -q '^## RHACS'; then
+  echo "FAIL: the RHACS section is not at the top of the summary" >&2
+  fail=1
+fi
+
+exit "$fail"
