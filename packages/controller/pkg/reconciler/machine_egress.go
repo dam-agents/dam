@@ -83,12 +83,13 @@ func ownerResolverCorefile(blocks []ownerResolverBlock) string {
 	return out.String()
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the machine's resolver, beside Envoy in the gateway pod. It answers from the address the controller hands it rather than from anything the machine says. CoreDNS's binary carries the bind capability as a file capability, and the kernel refuses to exec such a file when the capability is outside the container's bounding set, so NET_BIND_SERVICE is the one capability kept. No uid is set: the image declares a numeric non-root user the kubelet can check against RunAsNonRoot, and OpenShift assigns one from the namespace range.
+// UNIT_BOUNDARY_DESCRIPTION: the machine's resolver, beside Envoy in the gateway pod. It answers from the address the controller hands it rather than from anything the machine says. It runs /coredns, from the controller image or the upstream one. The upstream binary carries the bind capability as a file capability, and the kernel refuses to exec such a file when the capability is outside the container's bounding set, so NET_BIND_SERVICE is the one capability kept. No uid is set: both images declare a numeric non-root user the kubelet can check against RunAsNonRoot, and OpenShift assigns one from the namespace range.
 func machineDNSContainer(cfg *config.Config, gatewayIP string) corev1.Container {
 	return corev1.Container{
 		Name:            "machine-dns",
 		Image:           cfg.MachineDNSImage,
 		ImagePullPolicy: corev1.PullIfNotPresent,
+		Command:         []string{"/coredns"},
 		Args:            []string{"-conf", envoyBootstrapMount + "/" + machineDNSCorefileKey},
 		Env:             []corev1.EnvVar{{Name: machineDNSGatewayIPEnv, Value: gatewayIP}},
 		Ports: []corev1.ContainerPort{

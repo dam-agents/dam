@@ -2282,9 +2282,9 @@ controller:
     peers: []
   # -- Image for an Agent's machine resolver, beside Envoy in its gateway
   # pod: it answers every name with the gateway's address and resolves nothing
-  # upstream. CoreDNS publishes to Docker Hub; pulled via mirror.gcr.io like
-  # Envoy.
-  machineDNSImage: mirror.gcr.io/coredns/coredns:1.15.0
+  # upstream. Empty uses the controller image's /coredns: the upstream binary
+  # carries no release version, so CVE scanners flag it.
+  machineDNSImage: ""
   # -- Port Envoy listens on in the gateway pod.
   envoyPort: 10000
   # -- TLS interception support for the credential injector. The chart

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Build the controller image to dist/oci/controller.tar"
-#MISE sources=["**/*.go", "go.mod", "go.sum", ".mise/tasks/build", ".mise/tasks/oci", "{{config_root}}/../../.mise/tasks/image/pack", "{{config_root}}/../../.mise/config.toml", "{{config_root}}/../../mise.lock"]
+#MISE sources=["**/*.go", "go.mod", "go.sum", "machine-dns/go.mod", "machine-dns/go.sum", ".mise/tasks/build", ".mise/tasks/oci", "{{config_root}}/../../.mise/tasks/image/pack", "{{config_root}}/../../.mise/config.toml", "{{config_root}}/../../mise.lock"]
 #MISE outputs=["dist/oci/controller.tar"]
 set -euo pipefail
 base="$(mise config get -f "$MISE_CONFIG_ROOT/../../.mise/config.toml" vars.base_image_controller)"
@@ -9,5 +9,7 @@ root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/usr/local/bin"
 cp "dist/bin/linux_$(go env GOARCH)/controller" "$root/usr/local/bin/"
+# The machine resolver: built here so it carries CoreDNS's release version.
+(cd machine-dns && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags='-s -w' -o "$root/coredns" .)
 "$MISE_CONFIG_ROOT/../../.mise/tasks/image/pack" "$base" "$root" dist/oci/controller.tar platform-controller:latest \
   --entrypoint controller
