@@ -10,6 +10,7 @@ const UPSTREAM_GAPS =
   "reports a reply cut at the output limit as max_tokens, " +
   "fails a turn whose model request failed (https://github.com/svkozak/pi-acp/issues/135), " +
   "writes no retry notice into the reply, " +
+  "starts a session quietly unless quietStartup is false, " +
   "hands each pi the session ref its session/new or session/load carries " +
   "and serves _session/steering, answering promptRequired for a steer that reaches pi after its run settled " +
   "(https://github.com/svkozak/pi-acp/pull/115 does not), " +
@@ -326,6 +327,17 @@ const edits = [
   {
     find: "    const updateNotice = buildUpdateNotice();\n",
     replace: "    const updateNotice = null;\n",
+    count: 1,
+  },
+  {
+    find:
+      "  const legacy = merged.quietStart;\n" +
+      '  if (typeof legacy === "boolean") return legacy;\n' +
+      "  return false;\n",
+    replace:
+      "  const legacy = merged.quietStart;\n" +
+      '  if (typeof legacy === "boolean") return legacy;\n' +
+      "  return true;\n",
     count: 1,
   },
   {
