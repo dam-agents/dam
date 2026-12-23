@@ -6,12 +6,17 @@ export function syntheticSessionId(approvalId: string): string {
   return `${SYNTHETIC_SESSION_PREFIX}${approvalId}`;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: a prompt's title when the owner answers for a sub-agent and the parent it names. */
+const askedForBoth = (title: string, parentAgentId: string | null) =>
+  parentAgentId === null ? title : `For this agent and its parent: ${title}`;
+
 export interface SynthFrameInput {
   approvalId: string;
   host: string;
   port: number | undefined;
   method: string;
   path: string;
+  parentAgentId: string | null;
 }
 
 export function buildExtAuthzSynthFrame(input: SynthFrameInput): string {
@@ -38,7 +43,10 @@ export function buildExtAuthzSynthFrame(input: SynthFrameInput): string {
         toolCallId: syntheticSessionId(input.approvalId),
         kind: "other",
         status: "pending",
-        title: `${input.method} ${input.host}${input.port ? `:${input.port}` : ""}${input.path}`,
+        title: askedForBoth(
+          `${input.method} ${input.host}${input.port ? `:${input.port}` : ""}${input.path}`,
+          input.parentAgentId,
+        ),
         rawInput: {
           approvalId: input.approvalId,
           host: input.host,
@@ -56,6 +64,7 @@ export function buildWebSearchSynthFrame(input: {
   approvalId: string;
   query: string | null;
   flagged: readonly SensitiveDataKind[] | null;
+  parentAgentId: string | null;
 }): string {
   const query = input.query ?? "the model chooses the query";
   return JSON.stringify({
@@ -86,9 +95,12 @@ export function buildWebSearchSynthFrame(input: {
         toolCallId: syntheticSessionId(input.approvalId),
         kind: "search",
         status: "pending",
-        title: input.flagged
-          ? `Web search that looks like it holds ${sensitiveKindsPhrase(input.flagged)}: ${query}`
-          : `Web search: ${query}`,
+        title: askedForBoth(
+          input.flagged
+            ? `Web search that looks like it holds ${sensitiveKindsPhrase(input.flagged)}: ${query}`
+            : `Web search: ${query}`,
+          input.parentAgentId,
+        ),
         rawInput: {
           approvalId: input.approvalId,
           kind: "web_search",

@@ -16,7 +16,7 @@ import {
 } from "api-server-api";
 import { maskedQuery } from "../domain/sensitive-query.js";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
-import type { PendingApprovalRow } from "../domain/types.js";
+import { agentsAnsweredFor, type PendingApprovalRow } from "../domain/types.js";
 import { emit, EventType } from "../../../events.js";
 import { securityLog } from "../../../core/security-log.js";
 import type { HoldWaiters, TurnRelease } from "./held-verdict.js";
@@ -64,6 +64,7 @@ export interface OwnerRequestViewData {
     flagged: SensitiveDataKind[] | null;
   } | null;
   from: { kind: "environment"; name: string } | null;
+  parentAgentId: string | null;
   refusedIn: RefusedIn | null;
   timesToday: number;
   restart: { path: boolean; host: boolean };
@@ -207,12 +208,19 @@ export function createOwnerRequestPorts(deps: {
     )
       return { path: false, host: false };
     const { host, port, method, path } = row.payload;
-    const current = await deps.promotionRulesOf(row.agentId).catch(() => []);
+    const held = await Promise.all(
+      agentsAnsweredFor(row).map((agentId) =>
+        deps.promotionRulesOf(agentId).catch(() => []),
+      ),
+    );
     const restarts = (rule: Omit<PromotionRule, "source">) =>
-      gatewayRestartImpact({
-        current,
-        adds: [{ ...rule, ...(port ? { port } : {}), source: "inbox" }],
-      }).willRestart;
+      held.some(
+        (current) =>
+          gatewayRestartImpact({
+            current,
+            adds: [{ ...rule, ...(port ? { port } : {}), source: "inbox" }],
+          }).willRestart,
+      );
     return {
       path: restarts({ host, method, pathPattern: path }),
       host: restarts({ host, method: "*", pathPattern: "*" }),
@@ -249,6 +257,15 @@ export function createOwnerRequestPorts(deps: {
       ended: payload.ended ?? null,
     };
   }
+
+  const opensEveryNetwork = async (row: PendingApprovalRow) => {
+    const { opensNetwork } = deps;
+    if (!opensNetwork) return true;
+    const opened = await Promise.all(
+      agentsAnsweredFor(row).map((id) => opensNetwork(row.ownerSub, id)),
+    );
+    return opened.every(Boolean);
+  };
 
   async function timesTodayOf(row: PendingApprovalRow): Promise<number> {
     if (row.type !== "ext_authz" && row.type !== "web_search") return 0;
@@ -294,10 +311,9 @@ export function createOwnerRequestPorts(deps: {
         ...(row.payload.kind === "ext_authz" && row.payload.contentKey
           ? { readOnWeb: true as const }
           : {}),
-        ...(deps.opensNetwork &&
-        !(await deps.opensNetwork(row.ownerSub, row.agentId))
-          ? { noRememberedAllow: true as const }
-          : {}),
+        ...((await opensEveryNetwork(row))
+          ? {}
+          : { noRememberedAllow: true as const }),
         search:
           row.payload.kind === "web_search"
             ? {
@@ -309,6 +325,7 @@ export function createOwnerRequestPorts(deps: {
               }
             : null,
         from: fromOf(row),
+        parentAgentId: agentsAnsweredFor(row)[1] ?? null,
         refusedIn: refusedInOf(row),
         timesToday: await timesTodayOf(row),
         restart: await restartOf(row),

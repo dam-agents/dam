@@ -138,12 +138,23 @@ export function uiEgress(world: World, pages: Pages): EgressDriver {
         await card
           .getByRole("button", { name: "More approval actions" })
           .click();
-        await page.getByRole("menuitem", { name: "Always allow…" }).click();
+        const word = verdict === "always" ? "allow" : "deny";
+        await page.getByRole("menuitem", { name: `Always ${word}…` }).click();
         await page
-          .getByRole("button", { name: "Allow & restart" })
+          .getByRole("button", {
+            name: verdict === "always" ? "Allow & restart" : "Deny & restart",
+          })
           .click({ timeout: 5_000 })
           .catch(() => {});
       }
+    },
+    async expectForParent(person, _agentName, request, parentName) {
+      const cards = await approvalCards(await pages.of(person));
+      await expect(
+        cards
+          .filter({ hasText: named(request) })
+          .getByTestId("approval-for-parent"),
+      ).toContainText(world.agent(parentName).name, { timeout: 30_000 });
     },
     openChat,
     async expectWaitingInChat(person, _agentName, request) {

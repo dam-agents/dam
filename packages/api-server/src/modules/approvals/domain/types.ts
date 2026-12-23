@@ -22,3 +22,13 @@ export interface PendingApprovalRow {
   deliveredAt: Date | null;
   ownerRoute?: OwnerRoute | null;
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: every Agent an answer to one approval is about: the Agent that asked, and the parent the approval names when the owner must allow for both. Whoever answers must be allowed to on each of them. */
+export function agentsAnsweredFor({
+  agentId,
+  payload,
+}: Pick<PendingApprovalRow, "agentId" | "payload">): readonly string[] {
+  return "parentAgentId" in payload && payload.parentAgentId !== undefined
+    ? [agentId, payload.parentAgentId]
+    : [agentId];
+}

@@ -948,7 +948,10 @@ export type {
   ApprovalListOptions,
   ApprovalActionOutcome,
 } from "./modules/approvals/types.js";
-export { describeApprovalPayload } from "./modules/approvals/format.js";
+export {
+  allowedForParentNote,
+  describeApprovalPayload,
+} from "./modules/approvals/format.js";
 export {
   SENSITIVE_DATA_KINDS,
   flaggedQueryLine,

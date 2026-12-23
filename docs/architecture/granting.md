@@ -122,7 +122,8 @@ A name is then read among the Connections the parent holds when granting, and am
 - A sub-agent never acts as its owner on the platform.
 - A grant never writes a rule for a host the boundary Agent does not fully reach.
 - A refused set writes no grant and makes no credential.
-- No network rule or approval lets a sub-agent through to a request its parent's rules hold back, and a copy never lifts a deny the sub-agent holds.
+- No network rule lets a sub-agent through to a request its parent's rules hold back: only the owner's answer for both does, and never past a deny.
+- A copy never lifts a deny the sub-agent holds.
 - An Agent never writes, changes or removes a network rule of its own, and never removes a deny from its sub-agent.
 - A sub-agent never spends past a spend limit of its parent, whatever limit anyone sets on it.
 - An Agent never changes a spend limit that counts its own calls, and never continues one.

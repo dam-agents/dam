@@ -1,4 +1,4 @@
-import { eq, sql, webSearchRules, type Db } from "db";
+import { eq, sql, webSearchRules, type Db, type DbTx } from "db";
 import type { WebSearchVerdict } from "api-server-api";
 import type { WebSearchRuleRow } from "../domain/types.js";
 
@@ -16,7 +16,7 @@ function verdictOf(value: string): WebSearchVerdict {
   return value === "allow" ? "allow" : "deny";
 }
 
-export function createWebSearchRepository(db: Db): WebSearchRepository {
+export function createWebSearchRepository(db: Db | DbTx): WebSearchRepository {
   return {
     async ruleOf(agentId) {
       const rows = await db

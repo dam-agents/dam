@@ -1,4 +1,5 @@
 // TEST_OVERVIEW: the decision about a call of the platform's own search tool. It is the web search decision of the gateway in a tool's shape: the agent's web search rule answers without asking, a scheduled run and a channel turn nobody attends are refused at once, and anything else waits as a web search approval marked as a platform search. A tool call cannot wait as long as an approval stays open, so the wait stops at its cap with "waiting" and leaves the approval open; a call with the same query joins it, and an approve once the owner gives after the call returned lets exactly one later call through, until the approval's expiry, and a deny once given then refuses the next call without asking again. The security log names the decision and never the query.
+import { webSearchStanding } from "../../modules/web-search/domain/search-standing.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlatformSearchHold } from "../../modules/approvals/services/platform-search-hold.js";
 import { createPatternQueryInspector } from "../../modules/approvals/services/query-inspector.js";
@@ -11,8 +12,12 @@ import {
 const WAIT_MS = 4_000;
 const HOLD_SECONDS = 30;
 
+type Rule = "allow" | "deny" | null;
+
 interface WorldOptions {
-  rule?: "allow" | "deny" | null;
+  rule?: Rule;
+  /* TEST_SCENARIO: the web search rule of the Agent's parent at each read, the last one for every later read; an Agent without it has no parent. */
+  parentRules?: Rule[];
   channelTurn?: boolean;
   scheduled?: boolean;
   outlivesClient?: boolean;
@@ -26,6 +31,16 @@ interface WorldOptions {
 function world(options: WorldOptions = {}) {
   const repo = makeFakeApprovalsRepo();
   const bus = makeFakeApprovalsBus();
+  const { parentRules } = options;
+  const parentNow = () =>
+    parentRules
+      ? {
+          id: "builder",
+          verdict:
+            (parentRules.length > 1 ? parentRules.shift() : parentRules[0]) ??
+            null,
+        }
+      : null;
   const hold = createPlatformSearchHold({
     repo: repo.repo,
     bus: bus.bus,
@@ -39,7 +54,10 @@ function world(options: WorldOptions = {}) {
     },
     holdSeconds: HOLD_SECONDS,
     allowOnceOutlivesClient: async () => options.outlivesClient === true,
-    rules: { verdictOf: async () => options.rule ?? null },
+    rules: {
+      standingOf: async () =>
+        webSearchStanding(options.rule ?? null, parentNow()),
+    },
     sessions: { isScheduled: async () => options.scheduled === true },
     inspector: createPatternQueryInspector(),
   });
@@ -341,5 +359,79 @@ describe("the hold of a platform search", () => {
       ["web_search.hold", "mcp"],
       ["web_search.hold", "mcp"],
     ]);
+  });
+});
+
+// TEST_SCENARIO: the Agent is a sub-agent of builder. A search its own rule allows still needs builder's rule to allow it, or the owner's answer for both.
+describe("the hold of a sub-agent's search", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("asks the owner for both when the parent's rule does not allow it", async () => {
+    const w = world({ rule: "allow", parentRules: [null] });
+    const inflight = w.search("dam agents");
+    await flushMicrotasks();
+    expect(w.repo.rows[0]!.payload).toMatchObject({ parentAgentId: "builder" });
+    expect(w.bus.publishes[0]!.payload).toContain(
+      "For this agent and its parent: Web search: dam agents",
+    );
+    w.answer("allow_once");
+    expect(await inflight).toEqual({ kind: "allow", released: true });
+  });
+
+  it("asks for the sub-agent alone when the parent's rule allows it", async () => {
+    const w = world({ parentRules: ["allow"] });
+    const inflight = w.search("dam agents");
+    await flushMicrotasks();
+    expect(w.repo.rows[0]!.payload).not.toHaveProperty("parentAgentId");
+    w.answer("allow_once");
+    expect(await inflight).toEqual({ kind: "allow", released: true });
+  });
+
+  it("is refused at once by the parent's deny, and asks nobody", async () => {
+    const w = world({ rule: "allow", parentRules: ["deny"] });
+    expect(await w.search("dam agents")).toMatchObject({
+      kind: "refuse",
+      reason: "parent",
+    });
+    expect(w.repo.inserts).toBe(0);
+  });
+
+  it.each<[string, Rule]>([
+    ["starts to deny it", "deny"],
+    ["stops allowing it", null],
+  ])(
+    "is refused although the owner allowed it, when the parent's rule %s meanwhile",
+    async (_name, now) => {
+      const w = world({ parentRules: ["allow", now] });
+      const inflight = w.search("dam agents");
+      await flushMicrotasks();
+      w.answer("allow");
+      expect(await inflight).toMatchObject({
+        kind: "refuse",
+        reason: "parent",
+      });
+    },
+  );
+
+  it("does not run on an allow once given for the sub-agent alone", async () => {
+    const w = world({ outlivesClient: true, parentRules: ["allow", null] });
+    const first = w.search("dam agents");
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    expect(await first).toEqual({ kind: "waiting" });
+    w.answer("allow_once");
+
+    const second = w.search("dam agents");
+    await flushMicrotasks();
+    expect(w.repo.rows).toHaveLength(2);
+    expect(w.repo.rows[1]!.payload).toMatchObject({ parentAgentId: "builder" });
+    w.answer("deny_once");
+    expect(await second).toMatchObject({ kind: "refuse", reason: "denied" });
   });
 });

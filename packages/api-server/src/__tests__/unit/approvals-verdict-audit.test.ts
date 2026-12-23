@@ -3,6 +3,7 @@ import { describe, expect, it, vi, type MockInstance } from "vitest";
 import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
 import * as securityLogModule from "../../core/security-log.js";
 import {
+  fakeRuleWriter,
   makeFakeApprovalsRepo,
   makePendingApprovalRow,
   makeTestApprovalsService,
@@ -31,27 +32,23 @@ function world(
   const written: { pathPattern: string; verdict: string }[] = [];
   const service = makeTestApprovalsService({
     repo: repo.repo,
-    egressRuleWriter: {
-      insert: async (input) => {
-        written.push({
-          pathPattern: input.pathPattern,
-          verdict: input.verdict,
-        });
-        if (writeKind === "verdict-clash")
-          return {
-            kind: "verdict-clash",
-            existing: {
-              id: "rule-existing",
-              verdict: "deny" as const,
-              source: "manual" as const,
+    egressRuleWriter:
+      writeKind === "verdict-clash"
+        ? {
+            insertForEach: async ([agentId], rule) => {
+              written.push(rule);
+              return {
+                kind: "verdict-clash",
+                agentId: agentId!,
+                existing: {
+                  id: "rule-existing",
+                  verdict: "deny",
+                  source: "manual",
+                },
+              };
             },
-          };
-        return {
-          kind: "inserted",
-          row: { id: input.id, verdict: input.verdict, source: "inbox" },
-        };
-      },
-    },
+          }
+        : fakeRuleWriter((rule) => void written.push(rule)),
   });
   return { service, written };
 }
@@ -81,12 +78,31 @@ describe("the audit line of a permanent answer", () => {
 
     await w.service.approvePermanent("appr-1");
 
-    expect(w.written).toEqual([{ pathPattern: PATH, verdict: "allow" }]);
+    expect(w.written).toMatchObject([{ pathPattern: PATH, verdict: "allow" }]);
     expect(auditLineOf(log, "approval.verdict")).toMatchObject({
       pathPattern: "/v1/x",
       queryParameters: ["X-Amz-Signature", "sig"],
     });
     expectNoQueryValue(log);
+    log.mockRestore();
+  });
+
+  // TEST_SCENARIO: the request names the sub-agent's parent, so the answer writes two rules, and its one audit line names both: the sub-agent's as every answer's, and the parent's beside it.
+  it("names the parent's rule beside the sub-agent's", async () => {
+    const log = vi.spyOn(securityLogModule, "securityLog");
+    const asked = row();
+    const w = world({
+      ...asked,
+      payload: { ...asked.payload, parentAgentId: "builder" },
+    } as PendingApprovalRow);
+
+    await w.service.approvePermanent("appr-1");
+
+    expect(auditLineOf(log, "approval.verdict")).toMatchObject({
+      ruleWritten: true,
+      ruleId: "rule-agent-1",
+      forParent: { ruleWritten: true, ruleId: "rule-builder" },
+    });
     log.mockRestore();
   });
 
@@ -97,7 +113,7 @@ describe("the audit line of a permanent answer", () => {
 
     await w.service.denyForever("appr-1");
 
-    expect(w.written).toEqual([{ pathPattern: PATH, verdict: "deny" }]);
+    expect(w.written).toMatchObject([{ pathPattern: PATH, verdict: "deny" }]);
     expect(auditLineOf(log, "approval.verdict")).toMatchObject({
       pathPattern: "/v1/x",
       queryParameters: ["X-Amz-Signature", "sig"],

@@ -1,11 +1,14 @@
-// TEST_OVERVIEW: the wrapper that puts the whole egress check inside its bounds, against a fake check and fake bounds. The scenarios pin that a request outside a bound never reaches the check, that every bound is asked again after the check allows, and that the wrapper only ever turns an allow into a refusal.
+// TEST_OVERVIEW: the wrapper that puts the whole egress check inside its bounds, against a fake check and fake bounds. The scenarios pin that a request outside a bound never reaches the check, that every bound is asked again after the check allows, that a sub-agent's request its parent's rules do not allow passes only with the owner's answer for that parent, and that the wrapper only ever turns an allow into a refusal.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as securityLogModule from "../../core/security-log.js";
 import type { ExtAuthzDecision } from "../../modules/approvals/services/ext-authz-gate.js";
 import {
+  type AllowedForParent,
+  type AskedForParent,
   withinBounds,
   type GateRequest,
   type OutOfBounds,
+  type ParentStanding,
   type RequestBounds,
 } from "../../modules/approvals/services/request-bounds.js";
 import { noBounds } from "../helpers/approvals-fakes.js";
@@ -72,16 +75,16 @@ describe("an egress check inside its bounds", () => {
     expect(w.asked).toEqual(["bound"]);
   });
 
-  it.each(Object.keys(noBounds) as (keyof RequestBounds)[])(
-    "asks every bound it is given: %s",
-    async (name) => {
-      const gate = withinBounds(
-        { ...noBounds, [name]: async () => OUTSIDE },
-        { gateRequest: async () => "allow" },
-      );
-      expect(await gate.gateRequest(REQUEST)).toEqual(REFUSED);
-    },
-  );
+  it.each<[string, Partial<RequestBounds>]>([
+    ["parent", { parent: async () => ({ kind: "outside", outside: OUTSIDE }) }],
+    ["grants", { grants: async () => OUTSIDE }],
+  ])("asks every bound it is given: %s", async (_name, bound) => {
+    const gate = withinBounds(
+      { ...noBounds, ...bound },
+      { gateRequest: async () => "allow" },
+    );
+    expect(await gate.gateRequest(REQUEST)).toEqual(REFUSED);
+  });
 
   it("refuses a request that left its bound while the check waited", async () => {
     const w = world({ bound: [null, OUTSIDE] });
@@ -131,5 +134,129 @@ describe("an egress check inside its bounds", () => {
       },
     ]);
     expect(JSON.stringify(log.mock.calls[0])).not.toContain("token=1");
+  });
+});
+
+describe("a sub-agent's request its parent's rules do not allow", () => {
+  const PARENT_REFUSAL: OutOfBounds = {
+    basis: "parent",
+    reason: "parent-not-asked",
+    detail: { parent: "builder" },
+    response: { status: 403, headers: {}, body: "send it again" },
+  };
+  const within: ParentStanding = { kind: "within" };
+  const asks = (parentId = "builder"): ParentStanding => ({
+    kind: "asks",
+    asked: { parentId, outsideOrganization: false },
+    unanswered: PARENT_REFUSAL,
+  });
+  const denies: ParentStanding = {
+    kind: "outside",
+    outside: { ...PARENT_REFUSAL, reason: "parent-denies" },
+  };
+  const forParent = (answeredFor: string): AllowedForParent => ({
+    verdict: "allow",
+    answeredFor,
+  });
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a parent that stands in one way before the check and in another after it, around a check that gives one answer. */
+  function family(
+    [before, after]: readonly [ParentStanding, ParentStanding],
+    check: ExtAuthzDecision | AllowedForParent,
+  ) {
+    const told: (AskedForParent | null)[] = [];
+    let reads = 0;
+    const gate = withinBounds(
+      { ...noBounds, parent: async () => (reads++ === 0 ? before : after) },
+      {
+        gateRequest: async (_request, asked) => {
+          told.push(asked);
+          return check;
+        },
+      },
+    );
+    return { told, decide: () => gate.gateRequest(REQUEST) };
+  }
+
+  const refused = { verdict: "refuse", basis: "parent" };
+
+  it("tells the check which parent the owner is asked for", async () => {
+    const w = family([asks(), asks()], "deny");
+    expect(await w.decide()).toBe("deny");
+    expect(w.told).toEqual([
+      { parentId: "builder", outsideOrganization: false },
+    ]);
+    const alone = family([within, within], "allow");
+    await alone.decide();
+    expect(alone.told).toEqual([null]);
+  });
+
+  // TEST_SCENARIO: every way a check can allow, against where the parent stands before and after it. The request passes in the first three rows only: the parent's rules allow it now, or the owner answered for this parent.
+  it.each<
+    [
+      string,
+      readonly [ParentStanding, ParentStanding],
+      ExtAuthzDecision | AllowedForParent,
+      "allow" | typeof refused,
+    ]
+  >([
+    ["its parent allows it throughout", [within, within], "allow", "allow"],
+    [
+      "the owner allowed it for both, once",
+      [asks(), asks()],
+      forParent("builder"),
+      "allow",
+    ],
+    [
+      "the owner allowed it for both, and its parent now has the rule",
+      [asks(), within],
+      forParent("builder"),
+      "allow",
+    ],
+    ["nobody answered for its parent", [asks(), asks()], "allow", refused],
+    [
+      "the owner answered for another parent",
+      [asks(), asks()],
+      forParent("scratch"),
+      refused,
+    ],
+    [
+      "its parent lost the rule while the owner was asked for it alone",
+      [within, asks()],
+      "allow",
+      refused,
+    ],
+    [
+      "its parent denies it by now, whatever the owner answered",
+      [asks(), denies],
+      forParent("builder"),
+      refused,
+    ],
+    ["its parent denies it", [denies, denies], "allow", refused],
+  ])("%s", async (_name, standings, check, decision) => {
+    const w = family(standings, check);
+    if (decision === "allow") expect(await w.decide()).toBe("allow");
+    else expect(await w.decide()).toMatchObject(decision);
+  });
+
+  it("asks nobody when its parent denies it", async () => {
+    const w = family([denies, denies], "allow");
+    await w.decide();
+    expect(w.told).toEqual([]);
+  });
+
+  it("holds it to its grants too, before the owner is asked", async () => {
+    const told: unknown[] = [];
+    const gate = withinBounds(
+      { parent: async () => asks(), grants: async () => OUTSIDE },
+      {
+        gateRequest: async (_request, asked) => {
+          told.push(asked);
+          return forParent("builder");
+        },
+      },
+    );
+    expect(await gate.gateRequest(REQUEST)).toEqual(REFUSED);
+    expect(told).toEqual([]);
   });
 });

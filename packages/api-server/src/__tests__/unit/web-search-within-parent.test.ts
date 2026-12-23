@@ -8,7 +8,7 @@ import {
   turnOnHeldWebSearchControl,
   webSearchControlOf,
 } from "../../modules/agents/services/web-search-control.js";
-import { stricterWebSearchVerdict } from "../../modules/web-search/domain/stricter-verdict.js";
+import { webSearchStanding } from "../../modules/web-search/domain/search-standing.js";
 import {
   memoryParents,
   stubAgentsService,
@@ -73,19 +73,33 @@ describe("web search control on an Agent", () => {
 });
 
 describe("a sub-agent's web search rule with its parent's", () => {
+  const allow = { kind: "allow" };
+  const denied = (by: string) => ({ kind: "deny", by });
+  const ask = (parentAgentId: string | null) => ({
+    kind: "ask",
+    parentAgentId,
+  });
   type Verdict = "allow" | "deny" | null;
-  it.each<[Verdict, Verdict, Verdict]>([
-    ["allow", "allow", "allow"],
-    ["allow", null, null],
-    [null, "allow", null],
-    [null, null, null],
-    ["deny", "allow", "deny"],
-    ["allow", "deny", "deny"],
-    ["deny", null, "deny"],
-    [null, "deny", "deny"],
-    ["deny", "deny", "deny"],
-  ])("own %s and parent's %s: %s", (own, parent, combined) => {
-    expect(stricterWebSearchVerdict(own, parent)).toBe(combined);
+  it.each<[Verdict, Verdict, object]>([
+    ["allow", "allow", allow],
+    ["allow", null, ask(BUILDER)],
+    [null, "allow", ask(null)],
+    [null, null, ask(BUILDER)],
+    ["deny", "allow", denied("agent")],
+    ["allow", "deny", denied("parent")],
+    ["deny", null, denied("agent")],
+    [null, "deny", denied("parent")],
+    ["deny", "deny", denied("agent")],
+  ])("own %s and parent's %s: %j", (own, verdict, standing) => {
+    expect(webSearchStanding(own, { id: BUILDER, verdict })).toEqual(standing);
+  });
+
+  it.each<[Verdict, object]>([
+    ["allow", allow],
+    ["deny", denied("agent")],
+    [null, ask(null)],
+  ])("with no parent, own %s alone: %j", (own, standing) => {
+    expect(webSearchStanding(own, null)).toEqual(standing);
   });
 });
 

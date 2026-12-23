@@ -2307,8 +2307,7 @@ export async function bootstrap() {
     decide: async ({ requestId, answer, ownerSub, slackUserId, teamId }) => {
       if (answer === "approve-path" || answer === "approve-host") {
         const asked = await ownerRequestPorts?.view(requestId);
-        if (asked && !(await opensNetwork(ownerSub, asked.agentId)))
-          return "forbidden";
+        if (asked?.noRememberedAllow) return "forbidden";
       }
       const { service } = composeApprovalsService({
         db,

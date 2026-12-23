@@ -15,10 +15,11 @@ export interface WebSearchRefusal {
 const MESSAGE_ID = "msg_platform_web_search_refused";
 const TOOL_USE_ID = "srvtoolu_platform_web_search_refused";
 
-// UNIT_BOUNDARY_DESCRIPTION: why a web search was refused, in the words the agent reads in the failed search's text and its owner reads in the log. `denied` is the owner's answer to this one search, and its text says that search is not turned off, so the agent does not tell its owner to turn it on, `rule` the agent's remembered web search rule, `unattended` a scheduled or channel run nobody can answer from, `expired` a hold nobody answered in time, `released` a Slack turn whose person chose not to wait for the owner, `used-up` a search that waited on an approve once it did not get, `unheld` a search that names a Connection the Agent holds no grant of, `sensitive` a query that looks like it holds personal data or a secret in a run nobody can answer from, whose text names the kinds found and never the data, `unchecked` a query the platform could not check, and `too-long` a query longer than the check reads.
+// UNIT_BOUNDARY_DESCRIPTION: why a web search was refused, in the words the agent reads in the failed search's text and its owner reads in the log. `denied` is the owner's answer to this one search, and its text says that search is not turned off, so the agent does not tell its owner to turn it on, `rule` the agent's remembered web search rule, `parent` the rule of a sub-agent's parent, `unattended` a scheduled or channel run nobody can answer from, `expired` a hold nobody answered in time, `released` a Slack turn whose person chose not to wait for the owner, `used-up` a search that waited on an approve once it did not get, `unheld` a search that names a Connection the Agent holds no grant of, `sensitive` a query that looks like it holds personal data or a secret in a run nobody can answer from, whose text names the kinds found and never the data, `unchecked` a query the platform could not check, and `too-long` a query longer than the check reads.
 export type WebSearchRefusalReason =
   | "denied"
   | "rule"
+  | "parent"
   | "unattended"
   | "expired"
   | "released"
@@ -38,6 +39,8 @@ function whyRefused(
   return {
     denied: `The agent's owner denied this one search. ${STILL_ON}`,
     rule: "The agent's web search rule denies every search. The agent's owner can change this under Web search in the agent's Network settings.",
+    parent:
+      "This agent is a sub-agent, and the web search rule of its parent does not allow this search. The owner can change it under Web search in the parent's Network settings.",
     unattended:
       "Web search needs the owner's approval, and nobody can give one in a scheduled or channel run. To let this agent search in such runs, the owner chooses Always allow under Web search in the agent's Network settings.",
     expired: `Nobody answered the approval for this search in time. ${STILL_ON}`,

@@ -127,7 +127,7 @@ describe("the notice", () => {
       "Its sub-agents tester, checker and viewer each have network rules of their own, and reach only what the rules here allow too. Web search control holds on them while it is on here, and the web search rule here holds on them too.",
     );
     expect(notice("tester", "network")).toBe(
-      "This agent is a sub-agent of builder. Its network rules are its own, and it reaches only what its parent's rules allow too: allow a host on its parent first. Web search control holds here while it is on for its parent, and its parent's web search rule holds too.",
+      "This agent is a sub-agent of builder. Its network rules are its own, and it reaches only what its parent's rules allow too: a request its parent is not allowed either asks the owner for both. Web search control holds here while it is on for its parent, and its parent's web search rule holds too.",
     );
     expect(notice("scratch", "providers")).toBe("");
   });
