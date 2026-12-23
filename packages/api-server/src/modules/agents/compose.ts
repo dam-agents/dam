@@ -33,6 +33,7 @@ import { createAgentEnvRepository } from "./infrastructure/agent-env-repository.
 import { createAgentEditorsRepository } from "./infrastructure/agent-editors-repository.js";
 import { createAgentParentsRepository } from "./infrastructure/agent-parents-repository.js";
 import { agentResource } from "./domain/agent-resource.js";
+import { turnOnHeldWebSearchControl } from "./services/web-search-control.js";
 import {
   parentFactsReader,
   parentPayerReader,
@@ -485,38 +486,6 @@ export async function attachProviderToBareAgents(
     throw new AggregateError(failed, `${failed.length} agent(s) not attached`);
 }
 
-/**
- * UNIT_BOUNDARY_DESCRIPTION: turns web search control on for every
- * Restricted Agent that does not have it, such as one made before the
- * control was part of the mark. Its gateway sends model call bodies only
- * with the control on, and the egress check refuses every model call of a
- * Restricted Agent it cannot read, so without this such an agent could run
- * nothing. Each change restarts that agent's gateway once, as the owner's own
- * switch does; an agent that fails is retried at the next run, and the rest
- * go on.
- */
-export async function turnOnRestrictedModelChecks(
-  repo: Pick<AgentsRepository, "list" | "updateSpec">,
-  runtimeMutator: Pick<RuntimeMutator, "bump" | "enqueueAfterCommit">,
-): Promise<void> {
-  const failed: unknown[] = [];
-  for (const agent of await repo.list()) {
-    if (!agent.restricted || agent.spec.webSearchControl === true) continue;
-    try {
-      await repo.updateSpec(agent.id, agent.owner, { webSearchControl: true });
-      await runtimeMutator.bump(agent.id, []);
-      await runtimeMutator.enqueueAfterCommit(agent.id);
-    } catch (err) {
-      failed.push(err);
-    }
-  }
-  if (failed.length > 0)
-    throw new AggregateError(
-      failed,
-      `${failed.length} restricted agent(s) not given model checks`,
-    );
-}
-
 /* UNIT_BOUNDARY_DESCRIPTION: which of some Agents act as their owner on this install, from their grants of the platform Connection. */
 function actingAsOwnerReader(db: Db): ActingAsOwner {
   const connections = createConnectionsRepository(db);
@@ -641,6 +610,15 @@ export function composeStoredParents(
     new Set((await parents.parentsOf(agentIds)).keys());
 }
 
+export function composeWebSearchControlSweep(
+  deps: Omit<Parameters<typeof turnOnHeldWebSearchControl>[0], "parents"> & {
+    db: Db;
+  },
+): () => Promise<void> {
+  const parents = createAgentParentsRepository(deps.db);
+  return () => turnOnHeldWebSearchControl({ ...deps, parents });
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: holds every Restricted Agent's bindings, and those of each sub-agent or App whose parent is restricted, to the rule a bind of one keeps (#7610). The mark is set only when an Agent is made, so the bindings made before that rule existed are the only ones it ever changes; it runs at each start because the mark lives in the store of record, custom resources or rows, which no SQL migration reads in every install. */
 export function composeRestrictedBindingsSweep(deps: {
   db: Db;
@@ -661,30 +639,6 @@ export function composeRestrictedBindingsSweep(deps: {
       .map((agent) => agent.id)
       .filter((id) => marked.has(id) || marked.has(parentOf.get(id) ?? ""));
     return confine(held);
-  };
-}
-
-/**
- * UNIT_BOUNDARY_DESCRIPTION: Whether web search control holds on an Agent: its
- * own setting is on, or it is a sub-agent and its parent's is. The agents
- * service turns a sub-agent's own setting on with its parent's, so its gateway
- * sends what the egress check reads; this read does not rest on that. A
- * sub-agent it missed is held to the control anyway, and its model calls are
- * refused rather than let through unread. Every reader in the api-server asks
- * here.
- */
-export function webSearchControlOf(deps: {
-  agentOf: (
-    agentId: string,
-  ) => Promise<{ spec: { webSearchControl?: boolean } } | null>;
-  parentOf: (agentId: string) => Promise<string | null>;
-}): (agentId: string) => Promise<boolean> {
-  const ownIsOn = async (agentId: string) =>
-    (await deps.agentOf(agentId))?.spec.webSearchControl === true;
-  return async (agentId) => {
-    if (await ownIsOn(agentId)) return true;
-    const parentId = await deps.parentOf(agentId);
-    return parentId !== null && (await ownIsOn(parentId));
   };
 }
 

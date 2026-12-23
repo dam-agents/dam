@@ -22,8 +22,9 @@ A body too long to send whole is refused, since a check that read only part of i
 The gateway and the gate both read the setting from the Agent's definition, so they agree.
 Turning it on or off restarts that agent's gateway, a few seconds without egress, and the UI warns first.
 A [sub-agent](sub-agents.md), an [App](apps.md) included, starts with its parent's setting, and turning a parent's on turns its sub-agents' on.
-It stays on while the parent's is, and after the parent's turns off.
-The gate reads the parent's too, so a sub-agent's call its gateway did not send whole is refused.
+It stays on while the parent's is, and after that turns off.
+An hourly sweep corrects a sub-agent the switch missed.
+The gate reads the parent's too and refuses a call sent without its body.
 A [Restricted Agent](restricted-agent-models.md) has the setting on from its create, and it cannot be turned off, since the egress check reads the agent's model calls from these bodies.
 
 ### The gate reads the call
@@ -53,8 +54,8 @@ On an install with no search key, a Codex agent then has no web search, and the 
 For a search, the gate first reads the agent's **web search rule**: one per agent, allow or deny, never keyed on a query, because the agent writes the query.
 An allow rule does not answer a query that looks sensitive: the [query check](web-search-query-check.md) holds it for the owner.
 The rule is stored apart from the agent's egress rules, so no egress rule lets a search through.
-A sub-agent's search, an App's included, has its own rule and approval, named after it, and its parent's rule holds too.
-A parent's deny refuses it, and it runs unasked only when both rules allow it.
+A sub-agent's search, an App's included, has its own rule and approval, named after it.
+Its parent's deny refuses it too, and it runs unasked only when both rules allow it.
 
 With no rule, a search in a run nobody attends is refused at once, following [owner requests in Slack](slack-owner-requests.md).
 The refusal leaves its approval for the owner, and says how to add a rule that lets such runs search.
