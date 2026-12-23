@@ -1655,6 +1655,18 @@ apiServer:
   # 5 GiB import could fill the disk.
   maxImportBundleBytes: 5368709120
 
+  # -- What file transfers may cost one api-server replica: uploads, imports
+  # and downloads it carries share it. Every session stream runs through the
+  # same process, and an unlimited transfer over a fast network takes a whole
+  # core of it.
+  transfers:
+    # -- Bytes per second, all transfers of a replica together. The default
+    # is 100 MiB/s.
+    bytesPerSecond: 104857600
+    # -- Transfers that run at once on a replica. One person gets a quarter
+    # of them; the rest wait for their turn.
+    maxConcurrent: 64
+
   # -- Hard ceiling (bytes) for a single stored artifact object.
   # null = 50 MiB default.
   maxArtifactBytes: null

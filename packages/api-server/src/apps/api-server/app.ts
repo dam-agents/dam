@@ -15,8 +15,12 @@ import {
 import { createAcpRelay } from "./agent-proxies/acp-relay.js";
 import { createAgentTrpcRelay } from "./agent-proxies/agent-trpc-relay.js";
 import { createAgentTrpcProxy } from "./agent-proxies/trpc-proxy.js";
-import type { Authenticated } from "api-server-api";
+import { accountableUser, type Authenticated } from "api-server-api";
 import { httpEnforcement } from "./access/http-enforce.js";
+import {
+  createFileDownloadProxy,
+  FILE_TICKET_DOWNLOAD_PATH,
+} from "./agent-proxies/file-download-proxy.js";
 import { createFileUploadProxy } from "./agent-proxies/file-upload-proxy.js";
 import { createImportProxy } from "./agent-proxies/import-proxy.js";
 import {
@@ -84,6 +88,9 @@ export function startApiServerApp(deps: ApiServerDeps) {
   const authenticate: Authenticate = (token, site: AuthSite) =>
     authenticatePrincipal(deps.auth.verify, token, site);
 
+  const ownerMayAct = async (sub: string) =>
+    (await deps.apiKeysModule.verifyOwnerActive(sub)) !== "inactive";
+
   const app = new Hono<{ Variables: ApiVariables }>();
 
   app.use("*", deps.environmentGate.middleware);
@@ -118,13 +125,28 @@ export function startApiServerApp(deps: ApiServerDeps) {
     createFileUploadProxy({
       namespace: config.namespace,
       ensureReady,
+      budget: deps.transferBudget,
     }),
   );
+  const fileDownloads = createFileDownloadProxy({
+    namespace: config.namespace,
+    ensureReady,
+    budget: deps.transferBudget,
+    tickets: deps.fileDownloadTickets,
+    mayStillRead: async (caller, agentId) =>
+      (await ownerMayAct(accountableUser(caller.principal))) &&
+      (await enforcement.permissionsOn(caller, agentId, ["sessions:manage"]))
+        .size > 0,
+  });
+  app.get("/api/agents/:id/files/download", fileDownloads.direct);
+  app.post("/api/agents/:id/files/download-ticket", fileDownloads.ticket);
+  app.get(FILE_TICKET_DOWNLOAD_PATH, fileDownloads.byTicket);
   app.post(
     "/api/agents/:id/import",
     createImportProxy({
       namespace: config.namespace,
       maxImportBundleBytes: config.maxImportBundleBytes,
+      budget: deps.transferBudget,
       ensureReady,
     }),
   );
@@ -158,8 +180,6 @@ export function startApiServerApp(deps: ApiServerDeps) {
     composeApiContext,
   });
   const accessChanges = createAccessChanges({ bus: deps.redisBus });
-  const ownerMayAct = async (sub: string) =>
-    (await deps.apiKeysModule.verifyOwnerActive(sub)) !== "inactive";
   const relayAdmission = createRelayAdmission({
     authenticate,
     decide: enforcement.decide,

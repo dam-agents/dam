@@ -294,6 +294,11 @@ import {
   type StreamTicketHolder,
 } from "./apps/api-server/agent-proxies/browser-stream-tickets.js";
 import {
+  createFileDownloadTickets,
+  FILE_DOWNLOAD_TICKET_TTL_MS,
+  type FileDownloadTicketHolder,
+} from "./apps/api-server/agent-proxies/file-download-tickets.js";
+import {
   contentHostApp,
   createBrowserStreamApp,
 } from "./apps/api-server/routes/browser-stream.js";
@@ -447,6 +452,10 @@ import {
   type AgentCleanupSource,
 } from "./sagas/agent-artifacts-sweeper.js";
 import { createPeriodicJobs } from "./core/periodic-jobs.js";
+import {
+  createTransferBudget,
+  TRANSFER_WAIT_MS,
+} from "./core/transfer-budget.js";
 import { createRedisTtlStore } from "./core/ttl-store.js";
 import {
   createMeshSelfcheck,
@@ -937,6 +946,19 @@ export async function bootstrap() {
       "browser-stream:ticket",
       BROWSER_STREAM_TICKET_TTL_MS,
     ),
+  });
+  const fileDownloadTickets = createFileDownloadTickets({
+    held: createRedisTtlStore<FileDownloadTicketHolder>(
+      sharedRedis,
+      "file-download:ticket",
+      FILE_DOWNLOAD_TICKET_TTL_MS,
+    ),
+  });
+  const transferBudget = createTransferBudget({
+    bytesPerSecond: config.transferBytesPerSecond,
+    maxConcurrent: config.transferMaxConcurrent,
+    maxPerHolder: Math.max(1, Math.floor(config.transferMaxConcurrent / 4)),
+    waitMs: TRANSFER_WAIT_MS,
   });
   const shareRelayTokens = composeShareRelayTokens({ redis: sharedRedis });
   const shareSignInFor = (set: AddressSet, storePrefix: string) => ({
@@ -3347,6 +3369,8 @@ export async function bootstrap() {
     ownerActivity,
     sessionPins,
     browserStreamTickets,
+    fileDownloadTickets,
+    transferBudget,
     sessionPresence,
     wakeAgent: wakeAgentFor,
     artifactLibraryFor,

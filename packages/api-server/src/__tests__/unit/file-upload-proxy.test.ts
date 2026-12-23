@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import type { ApiVariables } from "../../apps/api-server/deps.js";
 import type { Authenticated } from "api-server-api";
 import { createFileUploadProxy } from "../../apps/api-server/agent-proxies/file-upload-proxy.js";
+import { createTransferBudget } from "../../core/transfer-budget.js";
 import {
   signedIn,
   signedInRequest,
@@ -68,6 +69,12 @@ function proxyApp(
     createFileUploadProxy({
       namespace: "ns",
       ensureReady: async () => undefined,
+      budget: createTransferBudget({
+        bytesPerSecond: 1024 ** 3,
+        maxConcurrent: 4,
+        maxPerHolder: 4,
+        waitMs: 1_000,
+      }),
       maxBytes: 16,
       upstreamBase: () => `http://127.0.0.1:${port}`,
     }),

@@ -1,19 +1,14 @@
 import type { Context } from "hono";
-import { AGENT_UNREACHABLE, type AgentUnreachableBody } from "api-server-api";
 import { getLogger } from "../../../core/logger.js";
 import { formatError } from "../../../core/format-error.js";
 import {
   hasErrorCode,
   retryWhileUnreachable,
 } from "../../../core/retry-unreachable.js";
-import {
-  describeWakeFailure,
-  isAgentStoppedError,
-  isAgentWakeTimeoutError,
-} from "../../../modules/agents/index.js";
 import { agentServiceAddress } from "../../../modules/agents/infrastructure/k8s.js";
 import { enforceRuntimeCall } from "../access/http-enforce.js";
 import type { ApiVariables } from "../deps.js";
+import { unreachableAgentBody } from "./unreachable-agent.js";
 
 export interface AgentTrpcProxyDeps {
   namespace: string;
@@ -80,19 +75,7 @@ export function createAgentTrpcProxy(deps: AgentTrpcProxyDeps) {
         { agentId, error: (err as Error).message },
         "trpc-proxy.ensure-ready.failed",
       );
-      const body: AgentUnreachableBody = {
-        error: AGENT_UNREACHABLE,
-        ...(isAgentWakeTimeoutError(err)
-          ? {
-              reason: err.failure.kind,
-              message: describeWakeFailure(err.failure),
-            }
-          : {}),
-        ...(isAgentStoppedError(err)
-          ? { reason: "stopped", message: "the agent is stopped" }
-          : {}),
-      };
-      return c.json(body, 502);
+      return c.json(unreachableAgentBody(err), 502);
     }
 
     const qs = c.req.url.includes("?") ? "?" + c.req.url.split("?")[1] : "";

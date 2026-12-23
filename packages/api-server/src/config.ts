@@ -419,6 +419,12 @@ const configSchema = z.object({
     .int()
     .positive()
     .default(5 * 1024 * 1024 * 1024),
+  transferBytesPerSecond: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(100 * 1024 * 1024),
+  transferMaxConcurrent: z.coerce.number().int().positive().default(64),
   maxArtifactBytes: z.coerce
     .number()
     .int()
@@ -652,6 +658,8 @@ export function loadConfig(): Config {
     githubEnterpriseHost: process.env.GITHUB_ENTERPRISE_HOST,
     githubEnterpriseToken: process.env.GITHUB_ENTERPRISE_TOKEN,
     maxImportBundleBytes: process.env.MAX_IMPORT_BUNDLE_BYTES,
+    transferBytesPerSecond: process.env.TRANSFER_BYTES_PER_SECOND,
+    transferMaxConcurrent: process.env.TRANSFER_MAX_CONCURRENT,
     maxArtifactBytes: process.env.MAX_ARTIFACT_BYTES,
     satelliteMaxConcurrentCeiling: process.env.SATELLITE_MAX_CONCURRENT_CEILING,
     satelliteWaitDeadlineMs: process.env.SATELLITE_WAIT_DEADLINE_MS,

@@ -168,6 +168,11 @@ export {
 } from "./modules/agents/schemas.js";
 export type { AgentSetup, AgentSetupSeed } from "./modules/agents/setup.js";
 export {
+  AGENT_OUTDATED,
+  type FileDownloadTicket,
+  fileDownloadTicketSchema,
+} from "./modules/files/download.js";
+export {
   AGENT_UNREACHABLE,
   type AgentUnreachableBody,
   isProtectedAgentEnvName,

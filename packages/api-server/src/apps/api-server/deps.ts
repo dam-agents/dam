@@ -24,6 +24,8 @@ import type {
 } from "../../modules/harness-config/index.js";
 import type { RedisBus } from "../../core/redis-bus.js";
 import type { BrowserStreamTickets } from "./agent-proxies/browser-stream-tickets.js";
+import type { FileDownloadTickets } from "./agent-proxies/file-download-tickets.js";
+import type { TransferBudget } from "../../core/transfer-budget.js";
 import type { OwnerActivity } from "../../core/owner-activity.js";
 import type { SpendHoldGate, SpendSystem } from "../../modules/spend/index.js";
 import type { UserBudgetsForOperator } from "../../modules/budgets/index.js";
@@ -197,6 +199,8 @@ export interface ApiServerDeps {
   ownerActivity: OwnerActivity;
   sessionPins: SessionPinsModule;
   browserStreamTickets: BrowserStreamTickets;
+  fileDownloadTickets: FileDownloadTickets;
+  transferBudget: TransferBudget;
   sessionPresence: SessionPresence;
   wakeAgent: (agentId: string) => Promise<void>;
   artifactLibraryFor: ArtifactLibraryFor;

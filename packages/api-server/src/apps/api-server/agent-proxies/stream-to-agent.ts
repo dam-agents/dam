@@ -1,5 +1,9 @@
 import { request as httpRequest } from "node:http";
 import { Readable, Transform } from "node:stream";
+import type {
+  TransferBudget,
+  TransferLease,
+} from "../../../core/transfer-budget.js";
 import type { TurnOutcome } from "../../../events.js";
 
 const PROXY_REQUEST_HEADER_ALLOWLIST = new Set([
@@ -17,6 +21,8 @@ export interface StreamToAgentInput {
   request: Request;
   maxBytes: number;
   tooLargeMessage: string;
+  budget: Pick<TransferBudget, "pace">;
+  lease: TransferLease;
   onOutcome: (outcome: TurnOutcome) => void;
 }
 
@@ -27,7 +33,7 @@ function json(body: unknown, status: number): Response {
   });
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one request body streamed to an Agent's runtime as it arrives, never buffered, and cut off past a byte cap — the shared transport of a folder import and a raw file upload, both of which carry gigabytes. The runtime's status and body come back as they are, and the outcome is reported once, whichever of the answer, a refusal, a cut-off or a lost connection comes first.
+// UNIT_BOUNDARY_DESCRIPTION: one request body streamed to an Agent's runtime as it arrives, never buffered, at the pace of the transfer budget, and cut off past a byte cap — the shared transport of a folder import and a raw file upload, both of which carry gigabytes. The runtime's status and body come back as they are, and the outcome is reported once, whichever of the answer, a refusal, a cut-off or a lost connection comes first. The lease it was given is released when the connection to the runtime closes.
 export function streamToAgent(input: StreamToAgentInput): Promise<Response> {
   const { upstreamUrl, request, maxBytes, tooLargeMessage } = input;
   let reported = false;
@@ -84,6 +90,7 @@ export function streamToAgent(input: StreamToAgentInput): Promise<Response> {
       resolveOnce(json({ error: "instance unreachable" }, 502));
     });
     upstreamReq.on("close", () => {
+      input.lease.release();
       report("failure");
       resolveOnce(json({ error: "instance closed connection" }, 502));
     });
@@ -114,7 +121,7 @@ export function streamToAgent(input: StreamToAgentInput): Promise<Response> {
       report("failure");
       resolveOnce(json({ error: tooLargeMessage }, 413));
     });
-    counter.pipe(upstreamReq);
+    counter.pipe(input.budget.pace()).pipe(upstreamReq);
     source
       .on("error", () => {
         try {
