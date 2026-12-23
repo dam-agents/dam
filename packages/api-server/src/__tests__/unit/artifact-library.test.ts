@@ -644,7 +644,10 @@ describe("library service — a sealed owner's preview", () => {
   // TEST_SCENARIO: the shell and the escaping make the document larger than the stored page, but the size limit is on the stored page, so a page just under the limit still previews.
   it("previews a page just under the size limit", async () => {
     const limit = 10 * 1024 * 1024;
-    const source = `<p>${'"&'.repeat((limit - 8) / 2)}</p>`;
+    // Mostly plain text: what escaping costs grows with every `"` and `&`, and a page made only of them took seconds to preview.
+    const escaped = '"&'.repeat(512);
+    const source = `<p>${escaped}${"x".repeat(limit - 7 - escaped.length)}</p>`;
+    expect(source.length).toBe(limit);
     const preview = await serviceWith(
       artifactRow({ sizeBytes: limit }),
       () => Promise.resolve(true),
