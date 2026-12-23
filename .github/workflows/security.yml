@@ -98,26 +98,31 @@ jobs:
         working-directory: packages/controller
         run: |
           set -euo pipefail
-          rc=0
-          results=$(govulncheck -format json ./...) || rc=$?
-          if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
-            echo "::error::govulncheck exited $rc, so this is not a scan result"
-            exit 1
-          fi
-          printf '%s' "$results" | jq -se 'any(.[]; .config != null)' > /dev/null
-          out=$(printf '%s' "$results" | jq -s '
-            [ .[]
-              | select(.finding != null and .finding.trace[0].function != null)
-              | .finding
-              | { id: .osv,
-                  url: ("https://pkg.go.dev/vuln/" + .osv),
-                  severity: "unknown",
-                  scope: "controller (Go)",
-                  pkg: (.trace[0].package // .trace[0].module),
-                  fixed: (.fixed_version // "") } ]
-            | unique_by(.id)
-          ')
-          printf '%s\n' "${out:-[]}" > findings.json
+          # Go commands stop at a nested go.mod, so each module is scanned on its own.
+          echo '[]' > findings.json
+          for module in controller:. machine-dns:machine-dns; do
+            name="${module%%:*}" dir="${module#*:}"
+            rc=0
+            results=$(cd "$dir" && govulncheck -format json ./...) || rc=$?
+            if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
+              echo "::error::govulncheck exited $rc in $name, so this is not a scan result"
+              exit 1
+            fi
+            printf '%s' "$results" | jq -se 'any(.[]; .config != null)' > /dev/null
+            out=$(printf '%s' "$results" | jq -s --arg scope "$name (Go)" '
+              [ .[]
+                | select(.finding != null and .finding.trace[0].function != null)
+                | .finding
+                | { id: .osv,
+                    url: ("https://pkg.go.dev/vuln/" + .osv),
+                    severity: "unknown",
+                    scope: $scope,
+                    pkg: (.trace[0].package // .trace[0].module),
+                    fixed: (.fixed_version // "") } ]
+              | unique_by(.id)
+            ')
+            jq -s 'add' findings.json <(printf '%s' "${out:-[]}") > findings.next && mv findings.next findings.json
+          done
           echo "::notice::govulncheck: $(jq length findings.json) finding(s)"
       - if: always()
         uses: ./.github/actions/report-findings # zizmor: ignore[self-repository]
