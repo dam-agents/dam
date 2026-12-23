@@ -11,8 +11,10 @@ def acs_day: . + "T00:00:00Z" | fromdateiso8601;
 
 # The day RHACS starts to block the finding (YYYY-MM-DD), or null when the rule
 # never applies to it: no fix, no CVSS score of 9.0 or more, or no publish date.
+# A date in any other shape counts as none, so it cannot fail the whole summary.
 def acs_blocks_on:
-  if (.fixed // "") != "" and (.cvss // 0) >= 9.0 and (.published // null) != null
+  if (.fixed // "") != "" and (.cvss // 0) >= 9.0
+    and (.published | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$"))
   then .published | acs_day + acs_block_after_days * 86400 | strftime("%Y-%m-%d")
   else null end;
 

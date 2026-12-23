@@ -59,6 +59,8 @@ expect "a finding with no fix is never listed" 2026-12-23 \
   "$(jq 'map(if .id == "CVE-2026-35579" then .fixed = "" else . end)' <<<"$findings")" ""
 expect "a finding with no publish day is never listed" 2026-12-23 \
   "$(jq 'map(if .id == "CVE-2026-35579" then .published = null else . end)' <<<"$findings")" ""
+expect "a publish day in another shape is never listed, and fails nothing" 2026-12-23 \
+  "$(jq 'map(if .id == "CVE-2026-35579" then .published = "May 2026" else . end)' <<<"$findings")" ""
 expect "a score under 9.0 is never listed" 2026-12-23 \
   "$(jq 'map(if .id == "CVE-2026-35579" then .cvss = 8.9 else . end)' <<<"$findings")" ""
 expect "Trivy's severity does not matter, and every image of a finding shares its row" 2026-12-23 \
