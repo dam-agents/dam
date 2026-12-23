@@ -6,7 +6,7 @@ import {
   controlAgentSignals,
   controlAgentStatus,
   controlAgents,
-  connectionGrants,
+  heldGrants,
 } from "db";
 import type { AgentRows } from "./rows.js";
 
@@ -73,6 +73,7 @@ export async function readAgentRows(
   if (definitions.length === 0) return [];
 
   const agentIds = definitions.map((row) => row.id);
+  const held = heldGrants(db);
   const [signals, kits, statuses, conditions, hosts, grants] =
     await Promise.all([
       db
@@ -97,12 +98,12 @@ export async function readAgentRows(
         .where(inArray(controlAgentL7Hosts.agentId, agentIds)),
       db
         .select({
-          agentId: connectionGrants.agentId,
-          connectionId: connectionGrants.connectionId,
-          derivedKey: connectionGrants.derivedKey,
+          agentId: held.agentId,
+          connectionId: held.connectionId,
+          derivedKey: held.derivedKey,
         })
-        .from(connectionGrants)
-        .where(inArray(connectionGrants.agentId, agentIds)),
+        .from(held)
+        .where(inArray(held.agentId, agentIds)),
     ]);
 
   const byAgent = <T extends { agentId: string }>(rows: T[]) => {

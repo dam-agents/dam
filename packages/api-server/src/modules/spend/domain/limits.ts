@@ -1,4 +1,3 @@
-import { providerTypeForTemplateId } from "api-server-api";
 import { match } from "ts-pattern";
 import type { DayCounter } from "./ledger.js";
 import type { SpendUnit } from "./units.js";
@@ -160,21 +159,6 @@ export function sameScope(a: LimitScope, b: LimitScope): boolean {
     ("connectionId" in a ? a.connectionId : null) ===
       ("connectionId" in b ? b.connectionId : null)
   );
-}
-
-/* UNIT_BOUNDARY_DESCRIPTION: the model providers a sub-agent holds that its parent does not. While there is one, the sub-agent spends where its parent was never let, so its limits bound money the parent does not reach, and only the owner sets them. A Connection that is no model provider costs no metered spend, so it does not count. */
-export function providersBeyond(
-  subAgents: readonly { connectionId: string; templateId: string }[],
-  parents: readonly { connectionId: string }[],
-): string[] {
-  const held = new Set(parents.map(({ connectionId }) => connectionId));
-  return subAgents
-    .filter(
-      ({ connectionId, templateId }) =>
-        providerTypeForTemplateId(templateId) !== null &&
-        !held.has(connectionId),
-    )
-    .map(({ connectionId }) => connectionId);
 }
 
 export type LimitEscalation =

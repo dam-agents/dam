@@ -59,11 +59,16 @@ export function GrantedConnectionsPanel({
     null,
   );
   const [editingScope, setEditingScope] = useState<ConnectionView | null>(null);
+  const heldAsParent = toolAccessFor?.subAgent === true;
   const toolAccess = useGrantRowToolAccess(
     grants,
-    toolAccessFor && setEditingAccess,
+    toolAccessFor && !heldAsParent ? setEditingAccess : undefined,
   );
-  const scope = useGrantRowScope(grants, toolAccessFor && setEditingScope);
+  const scope = useGrantRowScope(
+    grants,
+    toolAccessFor && setEditingScope,
+    heldAsParent,
+  );
   const rowAccess =
     toolAccess || scope
       ? (c: ConnectionView) => scope?.(c) ?? toolAccess?.(c)

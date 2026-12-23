@@ -210,7 +210,10 @@ function makeSecretStore() {
 
 function makeRepo(
   initial: Connection[],
-  opts: { grantSetFails?: (connectionIds: readonly string[]) => boolean } = {},
+  opts: {
+    grantSetFails?: (connectionIds: readonly string[]) => boolean;
+    subAgentsOf?: Record<string, string[]>;
+  } = {},
 ) {
   const rows = new Map(initial.map((c) => [c.id, c]));
   const grants = new Set<string>();
@@ -287,6 +290,8 @@ function makeRepo(
             derivedKey: rescope.derivedKey,
           });
     },
+    listHeldThrough: async (_connectionId, parents) =>
+      parents.flatMap((parent) => opts.subAgentsOf?.[parent] ?? []),
     revoke: async (c, a) => {
       grants.delete(`${c}|${a}`);
       own.delete(`${c}|${a}`);
@@ -336,6 +341,7 @@ function makeService(
   initial: Connection[] = [signIn()],
   opts: {
     grantSetFails?: (connectionIds: readonly string[]) => boolean;
+    subAgentsOf?: Record<string, string[]>;
     lock?: XactLock;
   } = {},
 ) {
@@ -670,6 +676,47 @@ describe("GitHub sign-in — given to an agent", () => {
     expect(key).not.toBe("github-full");
     expect(derivedOf(rows).map((d) => d.key)).toEqual([key]);
     expect(stored.has(full.valueRef.path)).toBe(false);
+  });
+
+  // TEST_SCENARIO: builder holds the sign-in, and tester holds it as builder does. Every change of builder's grant writes tester's gateway again too, whichever call makes it, and a change of another agent's grant does not.
+  it("refreshes the sub-agents that hold it through the agent whose grant changes", async () => {
+    const { svc, fannedOut } = makeService([signIn()], {
+      subAgentsOf: { builder: ["tester"] },
+    });
+    const refreshedBy = async (change: () => Promise<unknown>) => {
+      fannedOut.length = 0;
+      await change();
+      return [...new Set(fannedOut)].sort();
+    };
+    const scopeOf = (repositoryId: number) => ({
+      ...SCOPE,
+      scope: { ...SCOPE.scope, repositoryIds: [repositoryId] },
+    });
+    await svc.setAgentConnections("builder", ["conn-signin"]);
+    await svc.setAgentConnections("other", ["conn-signin"]);
+
+    expect(
+      await refreshedBy(() =>
+        svc.setGrantScope({
+          agentId: "builder",
+          connectionId: "conn-signin",
+          scope: scopeOf(7),
+        }),
+      ),
+    ).toEqual(["builder", "tester"]);
+    expect(
+      await refreshedBy(() =>
+        svc.setAgentConnections("builder", ["conn-signin"], {
+          scopes: new Map([["conn-signin", scopeOf(8)]]),
+        }),
+      ),
+    ).toEqual(["builder", "tester"]);
+    expect(
+      await refreshedBy(() => svc.setAgentConnections("builder", [])),
+    ).toEqual(["builder", "tester"]);
+    expect(
+      await refreshedBy(() => svc.refreshAgent("other", "conn-signin")),
+    ).toEqual(["other"]);
   });
 
   // TEST_SCENARIO: the owner adds the sign-in to an agent with a scope in one step. The agent's grant is written with the token for that scope, and no token for all the sign-in reaches is ever made for it.

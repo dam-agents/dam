@@ -114,6 +114,19 @@ Then(
 const asksEveryCall = { read: "ask", write: "ask", overrides: {} } as const;
 
 /* UNIT_BOUNDARY_DESCRIPTION: the owner, signed in, sets the tool access of the agent's grant. The connection is deleted when the example ends, and its grants with it. */
+const setsToAskEachCall = async (
+  owner: Person,
+  world: World,
+  agent: string,
+  connection: string,
+): Promise<void> => {
+  await owner.api.connections.setGrantToolAccess.mutate({
+    agentId: world.agent(agent).id,
+    connectionId: world.connection(connection).id,
+    access: asksEveryCall,
+  });
+};
+
 Given(
   "{word} has set {string} to ask before each tool call of {string}",
   async (
@@ -121,14 +134,27 @@ Given(
     persona: Persona,
     agent: string,
     connection: string,
-  ) => {
-    const owner = await person(persona);
-    await owner.api.connections.setGrantToolAccess.mutate({
-      agentId: world.agent(agent).id,
-      connectionId: world.connection(connection).id,
-      access: asksEveryCall,
-    });
-  },
+  ) => setsToAskEachCall(await person(persona), world, agent, connection),
+);
+
+When(
+  "{word} sets {string} to ask before each tool call of {string}",
+  async (
+    { person, world },
+    persona: Persona,
+    agent: string,
+    connection: string,
+  ) => setsToAskEachCall(await person(persona), world, agent, connection),
+);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the refusal names the parent as the Agent that does not hold the connection, so a grant refused for any other reason fails the step. */
+Then(
+  "{word} is refused, because {string} does not hold the connection",
+  async ({ driver, person, world }, persona: Persona, parent: string) =>
+    driver.connections.expectGrantRefused(
+      await person(persona),
+      new RegExp(`${world.agent(parent).id} does not hold`),
+    ),
 );
 
 /* UNIT_BOUNDARY_DESCRIPTION: the grant may be written while an agent answers, so the read is repeated until the agent's grant of the connection stores tool access that asks before every call. */
@@ -398,19 +424,6 @@ Then(
   "{string} has a daily spend limit of {int} dollars",
   async ({ person, world }, agent: string, dollars: number) =>
     expectOwnLimit({ person, world }, agent, dollars),
-);
-
-/* UNIT_BOUNDARY_DESCRIPTION: the refusal names the sub-agent, the provider check and the parent, so a limit refused for any other reason, such as one higher than the parent's own, fails the step. */
-Then(
-  "{string} is told that {string} holds a model provider it does not hold",
-  async ({ driver, person, world }, agent: string, other: string) => {
-    const acting = world.agent(agent);
-    await driver.chat.expectAnswer(
-      await person(acting.owner),
-      agent,
-      `${world.agent(other).id} holds a model provider that its parent ${acting.id} does not hold`,
-    );
-  },
 );
 
 Then(

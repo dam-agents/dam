@@ -51,6 +51,7 @@ function makeService() {
       },
       listByOwner: async () => [...rows.values()],
       listAgentsForConnection: async () => ["agent-1"],
+      listHeldThrough: async () => [],
       listConnectionsForAgent: async () => [...rows.values()],
     }),
     secretStore: unused<SecretStore>({

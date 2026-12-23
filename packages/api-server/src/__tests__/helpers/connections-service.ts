@@ -292,6 +292,7 @@ export function serviceHarness(opts: {
               derivedKey: rescope.derivedKey,
             });
       },
+      listHeldThrough: async () => [],
       revoke: async (c, a) => {
         grants.delete(grantKey(c, a));
         grantAccess.delete(grantKey(c, a));

@@ -9,7 +9,6 @@ import {
   limitCounter,
   limitEscalation,
   limitsOnCall,
-  providersBeyond,
   sameKindOn,
   sameScope,
   type LimitedCall,
@@ -239,33 +238,5 @@ describe("a limit a parent sets for its sub-agent", () => {
     expect(
       EVERY_SCOPE.filter((scope) => sameScope(scope, connectionKind)),
     ).toEqual([{ kind: "connection", agentId: PARENT, connectionId: KEY }]);
-  });
-});
-
-describe("the providers a sub-agent holds beyond its parent", () => {
-  const held = (connectionId: string, templateId = "anthropic") => ({
-    connectionId,
-    templateId,
-  });
-
-  // TEST_SCENARIO: a sub-agent that holds what its parent holds, or less, holds nothing beyond it. One more model provider is beyond it, whatever its unit: paid by the dollar, a subscription, or one with no billing. A Connection that is no model provider is not.
-  it("are its model providers that its parent does not hold", () => {
-    const parents = [held(KEY), held(OTHER_KEY, "ibm-litellm")];
-    expect(providersBeyond([], parents)).toEqual([]);
-    expect(providersBeyond([held(KEY)], parents)).toEqual([]);
-    expect(providersBeyond(parents, parents)).toEqual([]);
-    expect(
-      providersBeyond(
-        [
-          held(KEY),
-          held("conn-paid", "anthropic"),
-          held("conn-plan", "anthropic-oauth"),
-          held("conn-free", "curve-bender"),
-          held("conn-repo", "github"),
-        ],
-        parents,
-      ),
-    ).toEqual(["conn-paid", "conn-plan", "conn-free"]);
-    expect(providersBeyond([held(KEY)], [])).toEqual([KEY]);
   });
 });

@@ -7,6 +7,7 @@ import {
   uniqueIndex,
   index,
   primaryKey,
+  foreignKey,
   timestamp,
   date,
   boolean,
@@ -1134,10 +1135,27 @@ export const connectionGrants = pgTable(
     derivedKey: text("derived_key"),
     /* UNIT_BOUNDARY_DESCRIPTION: the Slack channel ids the Agent may read through this grant, when its owner limited the grant to some channels. Null: no limit. It is its own column and not part of `tool_access`, so a tool mode or tool access written afterwards never lifts it. */
     channelLimit: jsonb("channel_limit"),
+    /* UNIT_BOUNDARY_DESCRIPTION: set on a sub-agent's grant, to its parent: the sub-agent holds the Connection as its parent holds it. Such a grant has no scope, tool access, channel limit or derived credential of its own; whoever reads one takes them from the parent's grant of the same Connection. Null: the grant carries its own. */
+    parentAgentId: text("parent_agent_id"),
   },
   (table) => [
     primaryKey({ columns: [table.connectionId, table.agentId] }),
     index("connection_grants_agent_idx").on(table.agentId),
+    index("connection_grants_parent_idx").on(
+      table.connectionId,
+      table.parentAgentId,
+    ),
+    /* UNIT_BOUNDARY_DESCRIPTION: a grant held as the parent holds it points at the parent's grant of the same Connection. So it cannot be written while the parent holds none, and it goes in the statement that deletes the parent's. */
+    foreignKey({
+      name: "connection_grants_parent_grant_fk",
+      columns: [table.connectionId, table.parentAgentId],
+      foreignColumns: [table.connectionId, table.agentId],
+    }).onDelete("cascade"),
+    /* UNIT_BOUNDARY_DESCRIPTION: a grant held as the parent holds it stores nothing that says what it reaches. An empty value there reads as no limit, so no such row may carry one, or be read without its parent's. */
+    check(
+      "connection_grants_parent_grant_has_no_terms",
+      sql`${table.parentAgentId} IS NULL OR (${table.scope} IS NULL AND ${table.derivedKey} IS NULL AND ${table.toolAccess} IS NULL AND ${table.channelLimit} IS NULL)`,
+    ),
   ],
 );
 

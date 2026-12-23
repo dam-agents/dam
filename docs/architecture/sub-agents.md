@@ -1,6 +1,6 @@
 # Sub-agents
 
-Last verified: 2026-12-11
+Last verified: 2026-12-23
 
 A **sub-agent** is an ordinary Agent with a stored **parent**, another Agent of the same account.
 An Agent makes, lists, renames and deletes its own sub-agents with the `dam` CLI and its own key, through the same [access](access.md) decision as every other caller.
@@ -90,11 +90,12 @@ The service decides the rest from the parent:
 A harness or a model that no provider of the parent runs is refused, and nothing is made.
 Its parent or the owner grants it more ([granting](granting.md)).
 
-What a sub-agent holds is a copy, taken when it is made.
-A later change to its parent's Connections, scopes, web search control or tool approval does not reach it.
+A sub-agent holds each Connection as its parent does, and loses it with its parent ([granting](granting.md#a-connection)).
+Its web search control and tool approval are copies, taken when it is made.
+A later change to its parent's never reaches them.
 The platform's automatic grants skip a sub-agent: the owner's first provider and the install's shared provider go to Agents of the account only.
-The web app says so on the Providers and network pages of a parent and of each sub-agent.
-Switching a Connection or a provider off on a parent names the sub-agents that hold it, and offers to remove it from them too.
+The web app says so on the Providers, Connections and network pages of a parent and of each sub-agent.
+Switching a Connection or provider off on a parent names the sub-agents that lose it too.
 
 ### In the web app and the CLI
 

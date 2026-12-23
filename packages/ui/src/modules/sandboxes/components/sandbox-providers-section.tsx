@@ -84,7 +84,6 @@ export function SandboxProvidersSection({
                       ? void grant(p.id)
                       : void removeFromSubAgents({
                           connectionId: p.id,
-                          section: "providers",
                           title: `Disconnect ${p.name} from this agent?`,
                           confirmLabel: "Disconnect",
                           alwaysAsk: true,

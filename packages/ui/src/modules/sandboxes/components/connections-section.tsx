@@ -4,6 +4,7 @@ import { getBrand } from "../../../brand.js";
 import { useStore } from "../../../store.js";
 import { useAgent } from "../../agents/api/queries.js";
 import { OwnerOnlyNotice } from "../../agents/components/owner-only-notice.js";
+import { SubAgentCopyNotice } from "../../agents/components/sub-agent-copy-notice.js";
 import { SubAgentReachNotice } from "../../agents/components/sub-agent-parent-notice.js";
 import { ownerName } from "../../agents/lib/agent-permissions.js";
 import { RESTRICTED_CONNECTIONS_NOTE } from "../../agents/lib/restricted-agent-copy.js";
@@ -71,6 +72,11 @@ export function ConnectionsSection({
   return (
     <>
       {header()}
+      <SubAgentCopyNotice
+        agentId={agentId}
+        section="connections"
+        className="mb-6"
+      />
       <SubAgentReachNotice
         agentId={agentId}
         section="connections"
