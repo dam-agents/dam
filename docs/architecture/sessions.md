@@ -1,6 +1,6 @@
 # Sessions
 
-Last verified: 2026-12-21
+Last verified: 2026-12-22
 
 A **Session** is one conversation with an agent's harness, with its own lifecycle and metadata.
 agent-runtime serves every Session inside the agent's machine: it runs the harness processes, decides when each prompt reaches the harness, and keeps the log viewers read.
@@ -65,7 +65,6 @@ A Session runs one turn at a time, and its waiting prompts live in the Session C
 A prompt the Session cannot take yet is **queued**, and started the moment it can.
 The runtime reports each prompt's fate to its sender: **accepted**, **queued**, **started**, or **steered**.
 Every viewer sees the queue at the bottom of the chat and can edit or remove a prompt waiting behind another.
-An accepted prompt runs after its sender leaves.
 
 The controller logs each prompt when it accepts it, and each edit, removal or drop after.
 Its message enters the conversation where its turn starts or its steer lands.
@@ -83,6 +82,7 @@ A prompt with no acceptance within a short wait never arrived, and the chat says
 The chat keeps each send as a **Send Record** under its prompt id until the runtime confirms it, and after a reload sends an unconfirmed one again.
 The runtime answers a prompt id it already holds as a duplicate, so a prompt never runs twice.
 A prompt the runtime drops is recorded as **undelivered** and stays at the bottom of the chat, to send again or delete.
+The queue keeps the order prompts were first sent, retries included.
 
 An agent that is alive but stuck emits nothing, like one thinking hard, so silence after acceptance fails nothing.
 The chat states the silence instead: how long nothing came, and what the agent is waiting on.

@@ -439,8 +439,7 @@ function withReplyPlaceholder(
   promptId: string,
 ): Message[] {
   if (messages.some((m) => m.promptId === promptId)) return messages;
-  return [
-    ...messages,
+  return insertAboveWaiting(messages, [
     {
       id: crypto.randomUUID(),
       role: "assistant",
@@ -448,7 +447,7 @@ function withReplyPlaceholder(
       streaming: true,
       promptId,
     },
-  ];
+  ]);
 }
 
 function appendNotice(messages: Message[], text: string): Message[] {
@@ -547,6 +546,7 @@ function undeliveredError(record: PlatformUndeliveredPrompt): Message["error"] {
     retryWith: {
       text: textOf(record),
       ...(record.blocks.length > 0 ? { blocks: record.blocks } : {}),
+      firstSentAt: record.recordedAt,
     },
   };
 }
@@ -930,11 +930,54 @@ function isPlaceholder(m: Message | undefined): boolean {
   );
 }
 
+function isUndelivered(m: Message | undefined): boolean {
+  return m?.role === "user" && m.error?.retryWith !== undefined;
+}
+
 function isPending(messages: Message[], i: number): boolean {
   const m = messages[i];
   return (
-    isPlaceholder(m) || (m?.role === "user" && isPlaceholder(messages[i + 1]))
+    isPlaceholder(m) ||
+    isUndelivered(m) ||
+    (m?.role === "user" && isPlaceholder(messages[i + 1]))
   );
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: Adds a sent message and its reply's placeholder
+ * to the chat. A new message goes to the end. A retry replaces the
+ * undelivered message it resends and keeps its place among the messages the
+ * agent does not have yet: it goes ahead of the undelivered and queued ones
+ * after it, and below everything the agent already took.
+ */
+export function withSentPrompt(
+  messages: Message[],
+  sent: Message[],
+  retryOf: string | undefined,
+): Message[] {
+  const original = messages.findIndex((m) => m.id === retryOf);
+  if (original === -1) return [...messages, ...sent];
+  const others = messages.filter((m) => m.id !== retryOf);
+  return insertAboveWaiting(others, sent, original);
+}
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: Puts messages in the chat above the undelivered
+ * and queued ones at its end, which stay at the bottom, and never above the
+ * given index.
+ */
+function insertAboveWaiting(
+  messages: Message[],
+  added: Message[],
+  from = 0,
+): Message[] {
+  let at = messages.length;
+  while (
+    at > from &&
+    (isUndelivered(messages[at - 1]) || isQueuedSend(messages[at - 1]!))
+  )
+    at -= 1;
+  return [...messages.slice(0, at), ...added, ...messages.slice(at)];
 }
 
 function pendingTailStart(messages: Message[]): number {
@@ -955,10 +998,11 @@ function placeholderFor(messages: Message[], turnId: string): number {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Places a turn's output by the turn it belongs to
  * and by when it arrives. It joins the turn's open bubble only while nothing
- * but waiting prompts came after that bubble; otherwise it fills the
- * placeholder its own prompt left, or opens a new bubble at the end, ahead of
- * the prompts still waiting. A reply therefore never lands above a newer
- * message, and output of a turn nobody prompted shows as the latest message.
+ * but waiting or undelivered prompts came after that bubble; otherwise it
+ * fills the placeholder its own prompt left, or opens a new bubble at the end,
+ * ahead of the prompts still waiting or undelivered. A reply therefore never
+ * lands above a newer message, and output of a turn nobody prompted shows as
+ * the latest message.
  */
 function appendToTurn(
   messages: Message[],
@@ -1269,7 +1313,7 @@ function appendOrExtendUser(
     ...(at !== undefined && { at }),
     ...(steered && { steered: true }),
   };
-  return [...messages, newMsg];
+  return insertAboveWaiting(messages, [newMsg]);
 }
 
 function appendQueuedUser(

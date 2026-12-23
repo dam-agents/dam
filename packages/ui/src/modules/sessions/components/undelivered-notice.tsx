@@ -9,7 +9,7 @@ import { UndeliveredActionsMenu } from "./undelivered-actions-menu.js";
 export type OnRetry = (
   text: string,
   attachments?: Attachment[],
-  opts?: Pick<SendPromptOptions, "retryOf" | "blocks">,
+  opts?: Pick<SendPromptOptions, "retryOf" | "blocks" | "firstSentAt">,
 ) => void;
 
 /**
@@ -29,7 +29,9 @@ export function retryHandlerFor(
   if (!retryWith) return undefined;
   return () => {
     onRetry(retryWith.text, retryWith.attachments, {
-      ...(message.role === "user" ? { retryOf: message.id } : {}),
+      ...(message.role === "user"
+        ? { retryOf: message.id, firstSentAt: retryWith.firstSentAt }
+        : {}),
       ...(retryWith.blocks ? { blocks: retryWith.blocks } : {}),
     });
   };

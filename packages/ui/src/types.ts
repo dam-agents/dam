@@ -75,6 +75,7 @@ export interface RetryPayload {
   text: string;
   attachments?: Attachment[];
   blocks?: PromptBlock[];
+  firstSentAt?: string;
 }
 
 export interface VerdictPart {

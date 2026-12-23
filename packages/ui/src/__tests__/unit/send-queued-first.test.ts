@@ -6,6 +6,7 @@ import {
   isQueuedSend,
   sendWaits,
   withoutQueuedSends,
+  withSentPrompt,
 } from "../../modules/acp/session-projection.js";
 import type { AcpUpdate } from "../../modules/acp/types.js";
 import type { Message } from "../../types.js";
@@ -166,5 +167,76 @@ describe("a sent message: queued, then sent", () => {
     expect(conversationEmpty(waiting, queue)).toBe(false);
     expect(conversationEmpty(sent, [])).toBe(false);
     expect(conversationEmpty([], [])).toBe(true);
+  });
+
+  /**
+   * TEST_SCENARIO: Three messages were not delivered, one of them before the
+   * running turn, and another is queued. Sent again, a message keeps its place
+   * ahead of the undelivered and queued ones after it, but never goes above
+   * what the agent already took. The running reply still fills its own bubble
+   * above the undelivered messages.
+   */
+  test("a retried message keeps its place among those not yet taken", () => {
+    const undelivered = (id: string): Message => ({
+      id,
+      role: "user",
+      parts: [{ kind: "text", text: id }],
+      streaming: false,
+      error: { message: "Not delivered", retryWith: { text: id } },
+    });
+    const [reply, ...queued] = sentWhileBusy();
+    const chat = [
+      undelivered("u0"),
+      reply!,
+      undelivered("u1"),
+      undelivered("u2"),
+      ...queued,
+    ];
+    const retry = (id: string) =>
+      withSentPrompt(chat, [{ ...undelivered("new"), error: undefined }], id)
+        .map((m) => m.id)
+        .join(" ");
+
+    expect(retry("u2")).toBe("u0 a1 u1 new p2 a2");
+    expect(retry("u0")).toBe("a1 new u1 u2 p2 a2");
+
+    const next = applyUpdate(chat, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: " goes on" },
+    } as AcpUpdate);
+    expect(next.map((m) => m.id)).toEqual(chat.map((m) => m.id));
+  });
+
+  /**
+   * TEST_SCENARIO: A retried message waited in the queue, so the chat holds no
+   * copy of it, and a later message is still undelivered. When the retry
+   * starts, it and its reply enter the conversation above the undelivered one.
+   */
+  test("a waiting message starts above the messages still undelivered", () => {
+    const chat: Message[] = [
+      { id: "a0", role: "assistant", parts: [], streaming: false },
+      {
+        id: "u2",
+        role: "user",
+        parts: [],
+        streaming: false,
+        error: { message: "Not delivered", retryWith: { text: "u2" } },
+      },
+    ];
+    const started = [
+      {
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "u1" },
+        messageId: "u1",
+      },
+      { sessionUpdate: "platform_prompt_started", promptId: "u1" },
+    ].reduce((acc, update) => applyUpdate(acc, update as AcpUpdate), chat);
+
+    expect(started.map((m) => m.promptId ?? m.id)).toEqual([
+      "a0",
+      "u1",
+      "u1",
+      "u2",
+    ]);
   });
 });

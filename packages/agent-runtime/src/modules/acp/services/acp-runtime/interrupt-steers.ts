@@ -33,7 +33,12 @@ export interface InterruptSteersDeps {
   openToolCalls(sessionId: string): string[];
   cancelApprovals(sessionId: string): string[];
   closeCutToolCalls(sessionId: string, toolCallIds: string[]): void;
-  rememberUndelivered(sessionId: string, id: string, frame: unknown): void;
+  rememberUndelivered(
+    sessionId: string,
+    id: string,
+    frame: unknown,
+    sentAt: string | undefined,
+  ): void;
   forgetUndelivered(sessionId: string, id: string): void;
   log(msg: string): void;
 }
@@ -208,10 +213,15 @@ export function createInterruptSteers(
       const undeliveredId =
         ordinary.length === 0 ? null : (entry.promptId ?? randomUUID());
       if (undeliveredId !== null)
-        deps.rememberUndelivered(sessionId, undeliveredId, {
-          ...(entry.frame as object),
-          params: { sessionId, prompt: ordinary.flatMap(promptOf) },
-        });
+        deps.rememberUndelivered(
+          sessionId,
+          undeliveredId,
+          {
+            ...(entry.frame as object),
+            params: { sessionId, prompt: ordinary.flatMap(promptOf) },
+          },
+          entry.sentAt,
+        );
       return new Promise<SteerOutcome>((resolve) => {
         const it: Interrupt = {
           sessionId,

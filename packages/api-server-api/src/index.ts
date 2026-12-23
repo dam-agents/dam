@@ -1091,6 +1091,7 @@ export {
   buildPlatformQueueChangedNotification,
   platformQueueRecordParamsSchema,
   platformLineAddressSchema,
+  platformPromptAgeSchema,
   platformCatchUpMetaSchema,
   platformQueueRecordStateSchema,
   buildPlatformQueueRecordNotification,

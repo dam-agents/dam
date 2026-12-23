@@ -265,6 +265,15 @@ export const platformUndeliveredPromptSchema = z.object({
 export const platformUndeliveredMetaSchema = z.array(
   platformUndeliveredPromptSchema,
 );
+
+const PROMPT_AGE_MAX_MS = 365 * 24 * 60 * 60 * 1000;
+/* UNIT_BOUNDARY_DESCRIPTION: how long ago a client first sent a prompt it sends again (`_meta.platform.firstSentMsAgo` of a `session/prompt`), measured on the client's own clock. The runtime queues the prompt ahead of those sent after it. */
+export const platformPromptAgeSchema = z
+  .number()
+  .int()
+  .nonnegative()
+  .max(PROMPT_AGE_MAX_MS);
+
 export const platformSupersededMetaSchema = z.array(z.string());
 
 const CONTINUED_FROM_TEXT_MAX = 1024 * 1024;
@@ -602,6 +611,7 @@ export const platformQueueRecordParamsSchema = z.object({
   unattended: z.boolean().optional(),
   sender: senderSchema.optional(),
   channelRules: z.string().min(1).optional(),
+  sentAt: z.string().optional(),
 });
 export type PlatformQueueRecordParams = z.infer<
   typeof platformQueueRecordParamsSchema
