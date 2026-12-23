@@ -23,10 +23,27 @@ k3s = "latest"
 # dockerd and docker-proxy. Drop this note on 2026-12-02.
 [tools."http:docker"]
 version = "29.10.1"
+# Its runc is upstream's, below.
+postinstall = 'rm -f "$MISE_TOOL_INSTALL_PATH/runc"'
 
 [tools."http:docker".platforms]
 linux-x64 = { url = "https://download.docker.com/linux/static/stable/x86_64/docker-{{version}}.tgz" }
 linux-arm64 = { url = "https://download.docker.com/linux/static/stable/aarch64/docker-{{version}}.tgz" }
+
+# docker's runc, in place of the bundle's: the bundle's runc 1.5.3 (1.5.4 in
+# 29.10.2) is built with golang.org/x/net 0.55.0, which carries CVE-2026-39821
+# (CVSS 9.6). The docker postinstall removes the bundle's copy, so the runc on
+# PATH, which dockerd, containerd and platform-runc run, is this one.
+# Exception to the 7-day floor: 1.6.1 (2026-12-18) is built with Go 1.26.12
+# and golang.org/x/net 0.63.0, fixing the x/net and Go stdlib findings of
+# 1.6.0 and the 1.5 line. Drop this note on 2026-12-25.
+[tools."github:opencontainers/runc"]
+version = "1.6.1"
+bin = "runc"
+
+[tools."github:opencontainers/runc".platforms]
+linux-x64 = { asset_pattern = "runc.amd64" }
+linux-arm64 = { asset_pattern = "runc.arm64" }
 
 # docker's CLI plugins, which the image task links where docker looks for them.
 # buildx's releases carry a provenance file mise would otherwise pick.
