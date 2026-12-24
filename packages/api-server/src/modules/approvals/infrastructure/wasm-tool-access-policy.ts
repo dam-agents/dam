@@ -47,19 +47,28 @@ const toolAccessDecision = z.discriminatedUnion("outcome", [
   }),
 ]) satisfies z.ZodType<ToolAccessDecision>;
 
-// UNIT_BOUNDARY_DESCRIPTION: the tool-access policy compiled to WebAssembly once and then run in this process, on one instance. An answer that is not a decision rejects, and so does a failure of the policy. An instance that failed often enough answers nothing more, so a fresh one takes its place after each failure.
+// UNIT_BOUNDARY_DESCRIPTION: the tool-access policy compiled to WebAssembly once and then run in this process, on one instance. An answer that is not a decision rejects, and so does a failure of the policy. An instance that failed often enough answers nothing more, so a fresh one takes its place after each failure, and a question asked meanwhile waits for it.
 export async function loadWasmToolAccessPolicy(
   wasm: BufferSource,
 ): Promise<ToolAccessPolicy> {
   const module = await WebAssembly.compile(wasm);
   let policy = await loadPolicy(module);
+  let reload: Promise<void> | undefined;
   return {
     async decide(question) {
+      while (reload) await reload;
       let answer;
       try {
         [answer] = policy.evaluate(jsonOf(question));
       } catch (error) {
-        policy = await loadPolicy(module);
+        reload = loadPolicy(module)
+          .then((fresh) => {
+            policy = fresh;
+          })
+          .finally(() => {
+            reload = undefined;
+          });
+        await reload;
         throw error;
       }
       const decision = toolAccessDecision.safeParse(answer?.result);

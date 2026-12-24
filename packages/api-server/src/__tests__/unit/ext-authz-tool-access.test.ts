@@ -1622,7 +1622,7 @@ describe("the tool-access policy at the gate", () => {
 });
 
 describe("the running instance of the tool-access policy", () => {
-  // TEST_SCENARIO: the instance that runs the policy fails on a batch. A fresh instance takes its place and answers the same batch.
+  // TEST_SCENARIO: the instance that runs the policy fails on a batch while more requests ask the same. One fresh instance takes its place, and the others wait for it and get their answer.
   it("answers on a fresh instance after a failure", async () => {
     const { Memory } = WebAssembly;
     const memory = vi
@@ -1634,8 +1634,17 @@ describe("the running instance of the tool-access policy", () => {
     const { grants } = agentHolding([grantOf("conn-a")], templateOf);
     const batch = Array(3000).fill(callOf("notes_search"));
     const question = questionOf(HOST, grants, batch);
-    await expect(policy.decide(question)).rejects.toThrow();
+    const answers = await Promise.allSettled(
+      Array.from({ length: 4 }, () => policy.decide(question)),
+    );
+    expect(answers.map(({ status }) => status)).toEqual([
+      "rejected",
+      "fulfilled",
+      "fulfilled",
+      "fulfilled",
+    ]);
     expect((await policy.decide(question)).outcome).toBe("pass");
+    expect(memory).toHaveBeenCalledTimes(2);
     memory.mockRestore();
   });
 });
