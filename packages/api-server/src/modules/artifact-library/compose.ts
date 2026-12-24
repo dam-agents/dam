@@ -65,6 +65,10 @@ import {
   type ArtifactExpirySweeper,
 } from "./services/expiry-sweeper.js";
 import {
+  createRestrictedArtifactsCleanup,
+  type RestrictedArtifactsCleanup,
+} from "./services/restricted-artifacts-cleanup.js";
+import {
   createRelayTokenService,
   createRenderTokenService,
   type RelayTokenService,
@@ -95,6 +99,7 @@ export interface ComposeArtifactLibraryForOwnerOpts {
   sessionHeld?: ArtifactLibraryDeps["sessionHeld"];
   sealed: ArtifactLibraryDeps["sealed"];
   isRestrictedAgent: ArtifactLibraryDeps["isRestrictedAgent"];
+  staticPages: ArtifactLibraryDeps["staticPages"];
   conversations: ArtifactLibraryDeps["conversations"];
 }
 
@@ -137,6 +142,7 @@ export function composeArtifactLibraryForOwner(
       ...(opts.sessionHeld ? { sessionHeld: opts.sessionHeld } : {}),
       sealed: opts.sealed,
       isRestrictedAgent: opts.isRestrictedAgent,
+      staticPages: opts.staticPages,
       conversations: opts.conversations,
     }),
   };
@@ -185,6 +191,16 @@ export function composeShareViewer(opts: {
     repo: createArtifactLibraryRepository(opts.db),
     artifacts: opts.artifacts,
     agentResource: opts.agentResource,
+  });
+}
+
+export function composeRestrictedArtifactsCleanup(opts: {
+  db: Db;
+  artifacts: ArtifactService;
+}): RestrictedArtifactsCleanup {
+  return createRestrictedArtifactsCleanup({
+    repo: createArtifactLibraryRepository(opts.db),
+    artifacts: opts.artifacts,
   });
 }
 

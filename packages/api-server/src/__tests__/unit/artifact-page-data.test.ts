@@ -54,6 +54,7 @@ function page(overrides: Partial<ArtifactRow> = {}): ArtifactRow {
     version: 1,
     visibility: "private",
     interactive: true,
+    agentRestricted: false,
     expiresAt: null,
     viewCount: 0,
     createdAt: NOW,

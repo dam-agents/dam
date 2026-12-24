@@ -154,6 +154,7 @@ export function ArtifactPanel({
       <DeferredFrame
         key={frameKey}
         html={preview.data.html}
+        staticPage={preview.data.staticPage}
         title={artifact.title}
         className="h-full w-full bg-white"
         deferMs={0}

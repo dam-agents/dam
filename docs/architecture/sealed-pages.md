@@ -1,6 +1,6 @@
 # Sealed pages
 
-Last verified: 2026-12-17
+Last verified: 2026-12-24
 
 An [artifact](artifact-library.md) runs in the browser of whoever opens it, outside every network rule of the platform.
 A **Sealed Page** is an artifact shown under a policy that keeps what it shows and reads inside the page.
@@ -75,7 +75,7 @@ When an interactive page loads a script from a host other than the allowed ones,
 ### Rollout
 
 Today the feature is internal and off by default, so each owner turns it on for themselves.
-A Restricted Agent gets no rule of its own: the feature alone decides for its artifacts too ([restricted-agents](restricted-agents.md)).
+A Restricted Agent's artifacts are never Sealed Pages: they are static, by a stricter rule that follows the mark alone ([restricted-agent-content](restricted-agent-content.md#artifacts)).
 
 ## Guarantees
 

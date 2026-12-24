@@ -107,13 +107,16 @@ async function runDelete(
  * UNIT_BOUNDARY_DESCRIPTION: the question before an Agent is deleted. It
  * names the sub-agents that go with it, since deleting an Agent deletes its
  * sub-agents. When the list of Agents could not be read (null), it says that
- * any sub-agents go too, rather than naming none.
+ * any sub-agents go too, rather than naming none. A Restricted Agent's
+ * artifacts go with it, so its question says so; an ordinary Agent's stay.
  */
 export function deleteQuestion(
-  agent: { name: string },
+  agent: { name: string; restricted?: boolean },
   subAgents: readonly { name: string }[] | null,
 ): string {
-  const lose = "This destroys all persistent data and cannot be undone.";
+  const lose = agent.restricted
+    ? "This destroys all persistent data, the artifacts and their share links included, and cannot be undone."
+    : "This destroys all persistent data and cannot be undone.";
   if (subAgents === null)
     return `Delete agent "${agent.name}" and any sub-agents it has? ${lose}`;
   if (subAgents.length === 0) return `Delete agent "${agent.name}"? ${lose}`;

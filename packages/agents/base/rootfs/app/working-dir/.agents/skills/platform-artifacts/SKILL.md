@@ -85,6 +85,14 @@ You cannot tell whether an owner has sealed their artifacts, so write every arti
 - **A text artifact is shown only up to 10 MB.**
   A page with many images is an interactive page that keeps them in page data, not one file with every image inside it.
 
+### When you are a restricted agent
+
+A restricted agent publishes static pages only, and `dam artifact` refuses anything else with a list of what to change.
+Write the page with HTML and CSS alone: no `<script>`, no script handlers, no form, no frame, no React and no `--interactive`.
+Draw a chart as an inline `<svg>`, or put it into the page as a `data:` image.
+`<details>` folds and unfolds without a script.
+Your artifacts are deleted with you, so tell the user to download what they want to keep.
+
 ## Fixing an artifact whose content was blocked
 
 The owner asks you in a chat, for one artifact or for all of yours.

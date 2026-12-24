@@ -12,6 +12,7 @@
     "./trpc-telemetry": "./src/trpc-telemetry.ts",
     "./model-prices": "./src/modules/model-catalog/vendored-price-table.ts",
     "./chat-forms": "./src/modules/chat-forms/index.ts",
+    "./static-page": "./src/modules/static-page/index.ts",
     "./e2e-schemas": "./src/modules/e2e/schemas.ts",
     "./avatar/*": "./src/modules/agents/avatar/*.ts"
   },
@@ -19,12 +20,16 @@
     "@opentelemetry/api": "^1.10.0",
     "@trpc/server": "^11.31.0",
     "agent-runtime-api": "workspace:*",
+    "hast-util-from-html": "^2.1.0",
+    "hast-util-sanitize": "^5.0.2",
+    "hast-util-to-html": "^9.0.7",
     "redos-detector": "^6.1.4",
     "rrule-temporal": "2.3.0",
     "ts-pattern": "^5.9.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/hast": "^3.0.5",
     "dev-config": "workspace:*",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3"

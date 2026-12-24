@@ -166,6 +166,8 @@ export interface ArtifactDownloadTicket {
 export interface ArtifactPreview {
   html: string;
   sealed: boolean;
+  /** UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's page: the platform drew it without scripts, and the app frames it so that none can run. */
+  staticPage: boolean;
 }
 
 export interface ArtifactLibraryService {

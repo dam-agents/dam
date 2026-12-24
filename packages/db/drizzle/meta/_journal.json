@@ -211,6 +211,13 @@
       "when": 1797942444401,
       "tag": "0029_deleted_app_addresses",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798025822575,
+      "tag": "0030_glamorous_roland_deschain",
+      "breakpoints": true
     }
   ]
 }
