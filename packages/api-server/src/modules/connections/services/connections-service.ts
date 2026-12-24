@@ -3464,7 +3464,7 @@ export function createConnectionsService(deps: {
       ]);
       const views = new Map(library.map((view) => [view.id, view]));
       const connections = new Map(granted.map((conn) => [conn.id, conn]));
-      /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's grants answer with the tool access the egress gate enforces, where every write asks, so every place that shows a grant's tool access says what really happens. */
+      /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's grants answer with their tool access as the egress gate's tool-access policy reads it for a Restricted Agent, where every write asks, so every place that shows a grant's tool access says what that grant allows on its own; a channel limit and the other grants on the same host can still limit a call further. */
       const restricted = await deps.isRestrictedAgent(agentId);
       const enforced = (conn: Connection, access: GrantToolAccess) =>
         restricted

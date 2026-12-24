@@ -1,6 +1,6 @@
 # Connections
 
-Last verified: 2026-12-17
+Last verified: 2026-12-24
 
 A **Connection** is everything an agent needs to talk to one external service: a credential, the hosts to reach, config files, MCP entries and skills.
 An owner makes it from a **Connection Template**, a catalog entry in code, and **grants** it to an Agent.
@@ -113,6 +113,8 @@ A new grant starts at the stricter of that mode and a safe start: reads allowed,
 Setting the mode clears each grant's own access, so all Agents follow it.
 
 The gateway enforces tool access on the Connection's MCP host ([security-and-credentials](security-and-credentials.md)).
+A Rego policy in the api-server decides.
+Undecided requests are refused.
 A blocked tool gets an error the agent can read.
 A tool that asks creates a **tool-call approval**, beside network approvals and in Slack ([slack-owner-requests](slack-owner-requests.md)).
 The owner approves or denies once; nothing is remembered.

@@ -28,7 +28,10 @@ import {
 import type { GatewayBody } from "../domain/check-body.js";
 import type { WebSearchGate } from "./web-search-gate.js";
 import type { RestrictedModelGate } from "./restricted-model-gate.js";
-import type { ToolAccessGate } from "./tool-access-gate.js";
+import {
+  ToolAccessUndecided,
+  type ToolAccessGate,
+} from "./tool-access-gate.js";
 import { unheldConnectionRefusal } from "../domain/tool-access-refusal.js";
 import { createToolCallHold, type ToolCallLabels } from "./tool-call-hold.js";
 import { takeAllowOnce } from "./allow-once.js";
@@ -191,7 +194,7 @@ function createDecision(
   deps: Omit<CreateExtAuthzGateDeps, "bounds">,
 ): ExtAuthzGate {
   const toolCallHold = createToolCallHold(deps);
-  return {
+  const gate: ExtAuthzGate = {
     async gateRequest({
       agentId,
       host: requestHost,
@@ -870,6 +873,17 @@ function createDecision(
         };
       return verdict;
     },
+  };
+  return {
+    gateRequest: (input) =>
+      gate.gateRequest(input).catch((error: unknown) => {
+        if (!(error instanceof ToolAccessUndecided)) throw error;
+        return {
+          verdict: "refuse",
+          basis: "tool-access",
+          response: error.response,
+        };
+      }),
   };
 }
 

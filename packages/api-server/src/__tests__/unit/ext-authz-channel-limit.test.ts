@@ -17,11 +17,13 @@ import {
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import {
-  heldToolAccess,
-  toolAccessFor,
   type GrantedConnection,
   type ToolAccessTemplate,
 } from "../../modules/connections/domain/tool-access.js";
+import {
+  agentHolding,
+  toolAccessPolicy,
+} from "../helpers/tool-access-policy.js";
 
 const HOST = "mcp.slack.com";
 const OTHER_HOST = "mcp.other.example";
@@ -104,13 +106,9 @@ function gateFor(
 ) {
   const gate = createToolAccessGate({
     connections: {
-      forAgent: async () => ({
-        limiting: (request) => toolAccessFor(granted, templatesFor, request),
-        held: () => heldToolAccess(granted, templatesFor),
-        granted: (connectionId) =>
-          granted.some((grant) => grant.connection.id === connectionId),
-      }),
+      forAgent: async () => agentHolding(granted, templatesFor),
     },
+    policy: toolAccessPolicy,
   });
   const input = (
     body: GatewayBody | undefined,
@@ -192,7 +190,7 @@ describe("a grant limited to some Slack channels", () => {
     expect(answer.error.message).toContain("egress gateway");
   });
 
-  // TEST_SCENARIO: a channel limit stores channel ids, so an argument that is not an id in the limit cannot be one: a channel named as people write it, a list of ids, a number, a missing argument or no arguments at all, and the id of a direct message or a person. Each call is refused rather than read as something else.
+  // TEST_SCENARIO: a channel limit stores channel ids, so an argument that is not an id in the limit cannot be one: a channel named as people write it, a list of ids, a number, a missing argument or no arguments at all, the id of a direct message or a person, and another channel beside a picked one in an argument the tool does not read a channel from. Each call is refused rather than read as something else.
   it("refuses an argument that is no channel id in the limit", async () => {
     const { send } = limited();
     for (const args of [
@@ -202,6 +200,7 @@ describe("a grant limited to some Slack channels", () => {
       { channel_id: GENERAL.toLowerCase() },
       { channel_id: "D0123456789" },
       { channel_id: "U0123456789" },
+      { channel_id: RANDOM, note: GENERAL },
       {},
       undefined,
     ]) {
@@ -212,6 +211,25 @@ describe("a grant limited to some Slack channels", () => {
     const args = toolCall("slack_read_channel", 4);
     (args.params as Record<string, unknown>).arguments = null;
     expect((await send(bodyOf(args))).kind).toBe("refuse");
+  });
+
+  // TEST_SCENARIO: the Template reads the channel of two tools from arguments of different names. A picked channel in the other tool's argument does not make a call a read of that channel.
+  it("reads each tool's channel from that tool's own argument", async () => {
+    const { send } = gateFor(
+      [grantOf("conn-slack", [GENERAL], ALLOW_ALL)],
+      HOST,
+      (id) => ({
+        ...templateOf(id)!,
+        toolAccess: {
+          readTools: [],
+          channelReads: { read_channel: "channel_id", read_thread: "channel" },
+        },
+      }),
+    );
+    const read = async (args: Record<string, string>) =>
+      (await send(bodyOf(toolCall("read_channel", 1, args)))).kind;
+    expect(await read({ channel_id: GENERAL })).toBe("pass");
+    expect(await read({ channel: GENERAL })).toBe("refuse");
   });
 
   // TEST_SCENARIO: the grant's read list holds search tools too, and a search reads every channel there is, so naming a picked channel in the argument does not make it a read of that channel. A search is refused, as is a write tool and any tool the Template does not name as a channel read.
@@ -336,6 +354,20 @@ describe("a grant limited to some Slack channels", () => {
     ).toBe("pass");
   });
 
+  // TEST_SCENARIO: a batch sends the same refused method more than once, among others. The policy reads each different method once, and the refusal still names every message it refuses, in the order they were sent.
+  it("names a refused method as often as the batch sends it", async () => {
+    const { send } = limited();
+    const methods = ["prompts/get", "ping", "tasks/result", "prompts/get"];
+    const response = refused(
+      await send(
+        bodyOf(methods.map((method, id) => ({ jsonrpc: "2.0", id, method }))),
+      ),
+    );
+    expect(JSON.parse(response.body)[0].error.message).toContain(
+      '"prompts/get", "tasks/result", "prompts/get" are',
+    );
+  });
+
   // TEST_SCENARIO: a batch can name more tools than a person can read in one error. The refusal names five and counts the rest, so the agent still learns that every call was refused and why.
   it("names at most five tools and counts the rest", async () => {
     const response = refused(
@@ -395,6 +427,31 @@ describe("a grant limited to some Slack channels", () => {
     ).toBe("pass");
   });
 
+  // TEST_SCENARIO: the agent holds a second Slack Connection on the same host whose grant has no channel limit and blocks write tools, beside a limited grant that blocks none. A method such as resources/read calls no tool, so only the limit refuses it: the limit decides before the block, and the refusal names the limited Connection. Of two limited grants it names the one that blocks.
+  it("refuses a method outside the limit beside a grant that blocks", async () => {
+    const { send } = gateFor([
+      grantOf("conn-block", null, { ...ALLOW_ALL, write: "block" }),
+      grantOf("conn-slack", [GENERAL], ALLOW_ALL),
+    ]);
+    const response = refused(
+      await send(bodyOf({ jsonrpc: "2.0", id: 1, method: "resources/read" })),
+    );
+    expect(JSON.parse(response.body).error.message).toContain(
+      "conn-slack-name",
+    );
+    const two = gateFor([
+      grantOf("conn-slack", [GENERAL], ALLOW_ALL),
+      grantOf("conn-strict", [GENERAL], { ...ALLOW_ALL, write: "block" }),
+    ]);
+    const strict = refused(
+      await two.send(
+        bodyOf({ jsonrpc: "2.0", id: 1, method: "resources/read" }),
+        { connectionId: null },
+      ),
+    );
+    expect(JSON.parse(strict.body).error.message).toContain("conn-strict-name");
+  });
+
   // TEST_SCENARIO: a grant with no channel limit is what it was before the limit existed: the grant's own rule decides, so a read tool passes and a search is allowed, and nothing checks which channel a call names or which method it uses.
   it("leaves a grant with no channel limit alone", async () => {
     const { send } = gateFor([grantOf("conn-slack", null)]);
@@ -429,6 +486,18 @@ describe("where a channel limit applies", () => {
       "conn-slack-name",
     );
   });
+
+  // TEST_SCENARIO: the same row, with a Template whose MCP server has no auth, so no gateway reads the requests of its host. The limit holds on the stored host alone.
+  it("places no limit on the host of a Template without auth", async () => {
+    const { send } = gateFor(
+      [grantOf("conn-slack", [GENERAL], null, OTHER_HOST)],
+      HOST,
+      (id) => ({ ...templateOf(id)!, authKind: "none" }),
+    );
+    const search = bodyOf(toolCall("slack_search_public", 1));
+    expect((await send(search)).kind).toBe("pass");
+    refused(await send(search, { host: OTHER_HOST, tlsHost: OTHER_HOST }));
+  });
 });
 
 describe("the release of a call that waited", () => {
@@ -455,7 +524,7 @@ describe("the release of a call that waited", () => {
 });
 
 describe("a channel limit on a host with no MCP grant of its own", () => {
-  // TEST_SCENARIO: the owner of a header-only Connection pointed it at the Slack host, so the Agent's gateway adds that header there while the Agent's Slack Account is limited. The channel limit still holds for every request the Agent sends to that host, so a search is refused; a picked-channel read goes through and names the header-only Connection the request addressed.
+  // TEST_SCENARIO: the owner of a header-only Connection pointed it at the Slack host, so the Agent's gateway adds that header there while the Agent's Slack Account is limited. The channel limit still holds for every request the Agent sends to that host, so a search is refused; a picked-channel read goes through and names the header-only Connection the request addressed, whose stored host has capitals and a port.
   it("holds a header-only grant to a limit on the same host", async () => {
     const header = {
       ...grantOf("header-only", null),
@@ -474,7 +543,7 @@ describe("a channel limit on a host with no MCP grant of its own", () => {
         contributions: [
           {
             kind: "egress-inject",
-            host: HOST,
+            host: `${HOST.toUpperCase()}:443`,
             headerName: "X-Api-Key",
             valueFormat: "{value}",
           },
@@ -493,7 +562,7 @@ describe("a channel limit on a host with no MCP grant of its own", () => {
     ).toEqual({ kind: "pass", connectionIds: ["header-only"] });
   });
 
-  // TEST_SCENARIO: the stored Connection no longer reads as an MCP server, or never did, but its grant carries a channel limit. The Template places the limit on its own MCP host, so the limit still holds rather than vanishing with the Connection's contributions.
+  // TEST_SCENARIO: the stored Connection no longer reads as an MCP server, or never did, but its grant carries a channel limit. The Template places the limit on its own MCP host, so the limit still holds rather than vanishing with the Connection's contributions, and a request with no server name is refused for it.
   it("places a limited grant by its Template", async () => {
     const broken = grantOf("broken-slack", [GENERAL]);
     const withoutContributions = {
@@ -523,6 +592,14 @@ describe("a channel limit on a host with no MCP grant of its own", () => {
         )
       ).kind,
     ).toBe("refuse");
+    expect(
+      refused(
+        await send(bodyOf(toolCall("slack_search_public", 3)), {
+          host: OTHER_HOST,
+          tlsHost: null,
+        }),
+      ).status,
+    ).toBe(503);
   });
 
   // TEST_SCENARIO: a stored Connection row the store cannot decode still carries a channel limit, so the repository hands it over as a minimal Connection with no auth and no Contributions. The Template places the limit, so a second Connection on the host cannot lift it.
@@ -626,13 +703,9 @@ describe("a channel limit through the egress gate", () => {
       platformAllowedAuthorities: [],
       toolAccess: createToolAccessGate({
         connections: {
-          forAgent: async () => ({
-            limiting: (request) => toolAccessFor(granted, templateOf, request),
-            held: () => heldToolAccess(granted, templateOf),
-            granted: (connectionId) =>
-              granted.some((grant) => grant.connection.id === connectionId),
-          }),
+          forAgent: async () => agentHolding(granted, templateOf),
         },
+        policy: toolAccessPolicy,
       }),
       toolCallLabels: noToolCallLabels,
     });

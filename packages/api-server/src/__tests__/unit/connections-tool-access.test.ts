@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Connection, ToolMode } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
-import { toolAccessFor } from "../../modules/connections/domain/tool-access.js";
 import { configureOutboundTransport } from "../../modules/connections/infrastructure/outbound-fetch.js";
 import { configureOutboundTargets } from "../../modules/connections/infrastructure/refused-target.js";
 import { createToolCallLabels } from "../../modules/connections/services/tool-call-labels.js";
@@ -13,6 +12,12 @@ import {
   serviceHarness,
   type FakeMcpToolLister,
 } from "../helpers/connections-service.js";
+import {
+  agentHolding,
+  callOf,
+  questionOf,
+  toolAccessPolicy,
+} from "../helpers/tool-access-policy.js";
 
 const templates = createConnectionTemplateRegistry(
   buildCatalog({
@@ -348,20 +353,24 @@ describe("the tool list of an MCP Connection", () => {
     const granted = [
       { connection: h.rows.get(created.id)!, toolAccess: null, channels: null },
     ];
-    const limit = toolAccessFor(granted, (id) => templates.get(id), {
-      host: "mcp.example.com",
-      connectionId: null,
+    const { grants } = agentHolding(granted, (id) => templates.get(id));
+    const decide = (tool: string, host = "mcp.example.com") =>
+      toolAccessPolicy.decide(questionOf(host, grants, [callOf(tool)]));
+    expect(await decide("notes_search")).toEqual({
+      outcome: "pass",
+      connections: [created.id],
     });
-    expect(limit).toMatchObject({ connectionId: created.id });
-    expect(limit?.ruleOf("notes_search", {}).rule).toBe("allow");
-    expect(limit?.ruleOf("notes_write", {}).rule).toBe("block");
-    expect(limit?.ruleOf("notes_new_tool", {}).rule).toBe("block");
-    expect(
-      toolAccessFor(granted, (id) => templates.get(id), {
-        host: "api.example.com",
-        connectionId: null,
-      }),
-    ).toBeNull();
+    expect(await decide("notes_write")).toMatchObject({
+      refusal: "blocked",
+      connection: created.id,
+    });
+    expect(await decide("notes_new_tool")).toMatchObject({
+      refusal: "blocked",
+    });
+    expect(await decide("notes_write", "api.example.com")).toEqual({
+      outcome: "pass",
+      connections: [],
+    });
   });
 });
 

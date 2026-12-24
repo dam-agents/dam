@@ -2,6 +2,10 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
+import {
+  createToolAccessGate,
+  type ToolAccessGate,
+} from "../../modules/approvals/services/tool-access-gate.js";
 import { createWebSearchGate } from "../../modules/approvals/services/web-search-gate.js";
 import { createPatternQueryInspector } from "../../modules/approvals/services/query-inspector.js";
 import {
@@ -73,6 +77,7 @@ interface WorldOptions {
   namedConnection?: string;
   connections?: readonly string[];
   revokeOnRuleMatch?: boolean;
+  toolAccess?: ToolAccessGate;
   identity?: {
     ownerSub: string;
     agentId: string;
@@ -102,7 +107,7 @@ function world(options: WorldOptions = {}) {
   };
   const gate = createExtAuthzGate({
     bounds: noBounds,
-    toolAccess: {
+    toolAccess: options.toolAccess ?? {
       check: async () => ({ kind: "pass" as const, connectionIds: [] }),
       stillHeld: async ({ connectionIds }) => {
         if (unheldRead) {
@@ -396,6 +401,41 @@ describe("web search control at the gate", () => {
     expect(decision).toMatchObject({ verdict: "refuse", basis: "web-search" });
     expect(refusedText(decision)).toContain("holds no grant");
     expect(row.deliveredAt).toBeNull();
+  });
+
+  // TEST_SCENARIO: the owner allows a held search, and the check of its tool access before the release cannot be decided. The search is not sent: the agent gets that check's refusal, and one log line records the failure.
+  it("does not send an allowed search whose last check cannot be decided", async () => {
+    const log = vi.spyOn(securityLogModule, "securityLog");
+    const w = world({
+      toolAccess: createToolAccessGate({
+        connections: {
+          forAgent: async () => ({ restricted: false, grants: [] }),
+        },
+        policy: {
+          decide: async () => {
+            throw new Error("no decision");
+          },
+        },
+      }),
+    });
+    const inflight = w.call(searchBody("dam agents"));
+    await flushMicrotasks();
+    const row = w.repo.rows[0]!;
+    w.repo.resolve(row.id, "allow");
+    w.bus.fire(`approval:${row.id}`, "");
+    expect(await inflight).toMatchObject({
+      verdict: "refuse",
+      basis: "tool-access",
+      response: { status: 403 },
+    });
+    expect(log.mock.calls.filter(([level]) => level === "error")).toEqual([
+      [
+        "error",
+        "egress.decision",
+        expect.objectContaining({ reason: "tool-access-undecided" }),
+      ],
+    ]);
+    log.mockRestore();
   });
 
   // TEST_SCENARIO: a denied search is answered as a failed search, so the agent keeps working, and the text says the owner denied it.

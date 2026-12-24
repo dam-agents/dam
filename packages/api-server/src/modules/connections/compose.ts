@@ -62,13 +62,7 @@ import {
   createConnectionTemplateRegistry,
   type ConnectionTemplateRegistry,
 } from "./domain/connection-template.js";
-import {
-  heldToolAccess,
-  toolAccessFor,
-  type LimitingConnection,
-  type McpToolLister,
-  type ToolAccessLimit,
-} from "./domain/tool-access.js";
+import { toolAccessGrantOf, type McpToolLister } from "./domain/tool-access.js";
 import { buildCatalog, type OperatorCredentials } from "./domain/catalog.js";
 import {
   createConnectionsService,
@@ -467,33 +461,21 @@ export function createHeldCredentialKeys(
     );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: answers the egress gate which grant limits the tool calls of a request of an Agent to a host, and the rule of each tool. Any MCP Connection with a Secret can limit its own MCP host, so it reads the Agent's granted Connections with each grant's tool access once for each request, with no cache, and the owner's change holds from the next request. The one read answers every host the check looks up, and whether the Agent holds a limiting grant on any host, for a request whose real host the gateway did not say.
+// UNIT_BOUNDARY_DESCRIPTION: answers the egress gate the Agent's grants as the tool-access policy reads them, and whether it is a Restricted Agent. It reads the Agent's granted Connections with each grant's tool access and channel limit once for each request, with no cache, so the owner's change holds from the next request.
 export function createToolAccessConnections(
   db: Db,
   templates: Pick<ConnectionTemplateRegistry, "get">,
   isRestricted: (agentId: string) => Promise<boolean>,
-): {
-  forAgent(agentId: string): Promise<{
-    limiting(request: {
-      host: string;
-      connectionId: string | null;
-    }): ToolAccessLimit | null;
-    held(): LimitingConnection | null;
-    granted(connectionId: string): boolean;
-  }>;
-} {
+) {
   const repo = createConnectionsRepository(db);
-  const templateOf = (templateId: string) => templates.get(templateId);
   return {
-    async forAgent(agentId) {
+    async forAgent(agentId: string) {
       const granted = await repo.listGrantedConnections(agentId);
-      const restricted = await isRestricted(agentId);
       return {
-        limiting: (request) =>
-          toolAccessFor(granted, templateOf, request, restricted),
-        held: () => heldToolAccess(granted, templateOf, restricted),
-        granted: (connectionId) =>
-          granted.some((grant) => grant.connection.id === connectionId),
+        restricted: await isRestricted(agentId),
+        grants: granted.map((grant) =>
+          toolAccessGrantOf(grant, templates.get(grant.connection.templateId)),
+        ),
       };
     },
   };

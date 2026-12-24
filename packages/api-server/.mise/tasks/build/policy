@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Compile the tool-access policy to WebAssembly at dist/policy/tool_access.wasm"
+#MISE sources=["policy/tool_access.rego", "{{config_root}}/../../mise.lock"]
+#MISE outputs=["dist/policy/tool_access.wasm"]
+#USAGE arg "[wasm]" help="The file to write (default: dist/policy/tool_access.wasm)"
+# The tests run this file by path and set usage_wasm to a file of their own.
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+wasm="${usage_wasm:-dist/policy/tool_access.wasm}"
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+opa build --target wasm --entrypoint platform/tool_access/decision \
+  --output "$out/bundle.tar.gz" policy/tool_access.rego
+tar -xzf "$out/bundle.tar.gz" -C "$out" /policy.wasm
+mkdir -p "$(dirname "$wasm")"
+install -m 0644 "$out/policy.wasm" "$wasm"

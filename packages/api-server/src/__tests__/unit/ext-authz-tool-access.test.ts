@@ -1,22 +1,28 @@
-// TEST_OVERVIEW: the tool access of a grant at the ext_authz gate. Each Agent's grant of an MCP Connection gives each tool one rule: allow sends the call, ask holds it as a tool-call approval, and block refuses it. The rule of a tool is its override, else the rule of the read tools for a read tool, else the rule of every other tool, which a tool the read list does not name takes too. A grant that stores no access follows its Connection's tool mode: read only allows the read tools and blocks the rest, needs approval allows the read tools and asks for the rest, and allow all limits nothing. A blocked call is answered with a JSON-RPC error the agent can read that names the Connection and says the tool is blocked for this agent, and it is never sent on, even when an egress rule allows the host. A call that asks waits as a tool-call approval that names the tool and its arguments: approve once sends it, and deny once, the end of the hold window or a channel turn nobody attends answers it with a JSON-RPC error. The same call sent again within the approval's hold window joins it, and a batch with such a call is refused, since one approval answers one call; a batch of allowed calls only passes. A new approval also names the call's target, which the Connection's Template looks up; a lookup that fails or takes more than two seconds files the approval without a name. A held call whose client goes away stops waiting and leaves the approval pending. Each approve once makes exactly one call: the held call it releases, or else the next identical call sent before the hold window ends. The access is read once on every request, and each Agent gets the rules of its own grant. A request that names no Connection gets for each tool the strictest rule among the Agent's grants on the host: block, then ask, then allow. A request that names a Connection the Agent holds no grant of is refused, so a gateway that still carries a revoked Connection's credential does not spend it,  A body the gateway did not send, or that is not one strict JSON document, is refused rather than passed, and so is a TLS request with a body that comes without its server name while the Agent holds a grant that limits tool calls.
+// TEST_OVERVIEW: the tool access of a grant at the ext_authz gate. Each Agent's grant of an MCP Connection gives each tool one rule: allow sends the call, ask holds it as a tool-call approval, and block refuses it. The rule of a tool is its override, else the rule of the read tools for a read tool, else the rule of every other tool, which a tool the read list does not name takes too. A grant that stores no access follows its Connection's tool mode: read only allows the read tools and blocks the rest, needs approval allows the read tools and asks for the rest, and allow all limits nothing. A blocked call is answered with a JSON-RPC error the agent can read that names the Connection and says the tool is blocked for this agent, and it is never sent on, even when an egress rule allows the host. A call that asks waits as a tool-call approval that names the tool and its arguments: approve once sends it, and deny once, the end of the hold window or a channel turn nobody attends answers it with a JSON-RPC error. The same call sent again within the approval's hold window joins it, and a batch with such a call is refused, since one approval answers one call; a batch of allowed calls only passes. A new approval also names the call's target, which the Connection's Template looks up; a lookup that fails or takes more than two seconds files the approval without a name. A held call whose client goes away stops waiting and leaves the approval pending. Each approve once makes exactly one call: the held call it releases, or else the next identical call sent before the hold window ends. The access is read once on every request, and each Agent gets the rules of its own grant. A request that names no Connection gets for each tool the strictest rule among the Agent's grants on the host: block, then ask, then allow. A request that names a Connection the Agent holds no grant of is refused, so a gateway that still carries a revoked Connection's credential does not spend it. A body the gateway did not send, or that is not one strict JSON document, is refused rather than passed, and so is a TLS request with a body that comes without its server name while the Agent holds a grant that limits tool calls. A name that is not well-formed Unicode is judged as written, and a request the policy cannot decide is refused with its log line.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Connection, GrantToolAccess, ToolMode } from "api-server-api";
+import * as securityLogModule from "../../core/security-log.js";
 import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-gate.js";
 import type { MatchedEgressRule } from "../../modules/approvals/services/ext-authz-gate.js";
 import { createToolAccessGate } from "../../modules/approvals/services/tool-access-gate.js";
+import type { ToolAccessPolicy } from "../../modules/approvals/domain/tool-access-policy.js";
 import type { GatewayBody } from "../../modules/approvals/domain/check-body.js";
-import {
-  heldToolAccess,
-  toolAccessFor,
-  type GrantedConnection,
-} from "../../modules/connections/domain/tool-access.js";
+import type { GrantedConnection } from "../../modules/connections/domain/tool-access.js";
 import type { ToolCallLabels } from "../../modules/approvals/services/tool-call-hold.js";
+import { loadWasmToolAccessPolicy } from "../../modules/approvals/infrastructure/wasm-tool-access-policy.js";
 import {
   makeFakeApprovalsBus,
   makeFakeApprovalsRepo,
   noBounds,
   noToolCallLabels,
 } from "../helpers/approvals-fakes.js";
+import {
+  agentHolding,
+  callOf,
+  questionOf,
+  toolAccessPolicy,
+  toolAccessPolicyWasm,
+} from "../helpers/tool-access-policy.js";
 
 const unlinkedReach = { reachOf: async () => "unlinked" as const };
 
@@ -126,6 +132,7 @@ function world(
     rule?: { verdict: "allow" | "deny"; rule: MatchedEgressRule } | null;
     platformAuthorities?: readonly string[];
     onRuleMatch?: () => void;
+    policy?: ToolAccessPolicy;
   } = {},
 ) {
   const reads: string[] = [];
@@ -174,14 +181,10 @@ function world(
               ? granted
               : (opts.otherAgents?.[agentId] ?? [])),
           ];
-          return {
-            limiting: (request) => toolAccessFor(held, templateOf, request),
-            held: () => heldToolAccess(held, templateOf),
-            granted: (connectionId) =>
-              held.some((grant) => grant.connection.id === connectionId),
-          };
+          return agentHolding(held, templateOf);
         },
       },
+      policy: opts.policy ?? toolAccessPolicy,
     }),
     toolCallLabels: opts.labels ?? noToolCallLabels,
   });
@@ -408,9 +411,12 @@ describe("a grant that follows a read-only Connection at the gate", () => {
     expect(response.headers).not.toHaveProperty("retry-after");
   });
 
-  // TEST_SCENARIO: the gateway picks the chain and its credential by the TLS server name, and the agent writes the Host header. A request to the MCP host with a Host header of another host is still limited, because the gate also looks up the server name.
+  // TEST_SCENARIO: the gateway picks the chain and its credential by the TLS server name, and the agent writes the Host header. A request to the MCP host with a Host header of another host, where the Agent holds a limited Connection too, is limited as one to the MCP host, because the gate looks up the server name first.
   it("limits a request whose Host header names another host", async () => {
-    const { send } = world([grantOf("conn-a")]);
+    const { send } = world([
+      grantOf("conn-b", { host: "api.example.com" }),
+      grantOf("conn-a"),
+    ]);
     const response = refusalOf(
       await send(bodyOf(toolCall("notes_write")), {
         connectionId: "conn-a",
@@ -448,16 +454,17 @@ describe("a grant that follows a read-only Connection at the gate", () => {
     expect(response.body).toContain("conn-a-name");
   });
 
-  // TEST_SCENARIO: without a server name only a request that could change something is refused. Reads, a CONNECT that opens a tunnel, plain HTTP, which reaches no chain, and an Agent with no read-only Connection go on as before.
+  // TEST_SCENARIO: without a server name only a request that could change something is refused. Reads, a CONNECT that opens a tunnel, a check that names no method, plain HTTP, which reaches no chain, and an Agent with no read-only Connection go on as before.
   it("refuses only a TLS request with a body when the server name is missing", async () => {
     const limited = world([grantOf("conn-a")]);
     const elsewhere = { host: "api.example.com", tlsHost: null };
     expect(await limited.send(undefined, { ...elsewhere, method: "GET" })).toBe(
       "allow",
     );
-    expect(
-      await limited.send(undefined, { ...elsewhere, method: "CONNECT" }),
-    ).toBe("allow");
+    for (const method of ["CONNECT", "*"])
+      expect(await limited.send(undefined, { ...elsewhere, method })).toBe(
+        "allow",
+      );
     expect(
       await limited.send(bodyOf(toolCall("notes_write")), {
         ...elsewhere,
@@ -560,7 +567,7 @@ describe("a grant that follows a read-only Connection at the gate", () => {
 });
 
 async function flushMicrotasks(): Promise<void> {
-  for (let i = 0; i < 20; i++) await Promise.resolve();
+  for (let i = 0; i < 40; i++) await Promise.resolve();
 }
 
 describe("a Connection that needs approval at the gate", () => {
@@ -704,6 +711,40 @@ describe("a Connection that needs approval at the gate", () => {
     expect(response.status).toBe(503);
     expect(response.body).toContain("does not hold a grant of");
   });
+
+  // TEST_SCENARIO: the owner approves a held call, and the policy cannot decide the check that precedes its release: the one before the approval is used, which leaves it for a retry, or the one after. The agent reads the refusal of any request the policy cannot decide, not that it lost its grant, and the log holds that cause alone.
+  it.each([
+    ["before", 2, false],
+    ["after", 3, true],
+  ])(
+    "does not send an approved call the policy cannot decide %s its approval is used",
+    async (_when, failing, used) => {
+      const log = vi.spyOn(securityLogModule, "securityLog");
+      let asked = 0;
+      const w = world([grantOf("conn-a", { mode: "needs-approval" })], {
+        policy: {
+          decide: async (question) => {
+            if (++asked === failing) throw new Error("no answer");
+            return toolAccessPolicy.decide(question);
+          },
+        },
+      });
+      const inflight = w.send(bodyOf(toolCall("notes_write", 4)), named);
+      await flushMicrotasks();
+      const { id } = w.repo.rows[0]!;
+      approveOnce(w, id);
+      const response = refusalOf(await inflight);
+      expect(response.status).toBe(403);
+      expect(response.body).toContain("could not decide this request");
+      expect(
+        log.mock.calls.flatMap(([, , { decision, reason }]) =>
+          decision === "deny" ? [reason] : [],
+        ),
+      ).toEqual(["tool-access-undecided"]);
+      expect((await w.repo.repo.consumeAllowOnce({ id })) === null).toBe(used);
+      log.mockRestore();
+    },
+  );
 
   // TEST_SCENARIO: the owner approves the call, and the grant is revoked while the egress rules are read. An allow rule on the host must not send the call: the check that the Connection is still held comes last, after the rule lookup.
   it("does not send an approved call whose Connection was revoked during the rule lookup", async () => {
@@ -1469,5 +1510,141 @@ describe("tool access on the grant at the gate", () => {
       }),
     ]);
     expect(refusalOf(await limited.send(write, elsewhere)).status).toBe(503);
+  });
+});
+
+describe("the tool-access policy at the gate", () => {
+  // TEST_SCENARIO: calls name tools with an unpaired high or low surrogate, next to two tools the grant allows, one whose name holds the replacement character in its place and one whose name lacks it. Two more calls name tools that spell an allowed name as codes: an emoji, and the plain characters of an escape. They and a read call have an argument whose name is an unpaired surrogate. Each name is judged as written: the tools are none of the allowed tools, each refusal of an unpaired surrogate names its tool as the agent sent it, and the read passes.
+  it("judges names that are not well-formed Unicode as written", async () => {
+    const { send } = world([
+      grantOf("conn-a", {
+        access: {
+          read: "allow",
+          write: "block",
+          overrides: {
+            "a\uFFFD": "allow",
+            a: "allow",
+            "\u{1F600}": "allow",
+            "\\ud800": "allow",
+          },
+        },
+      }),
+    ]);
+    for (const tool of ["a\uD800", "a\uDC00"]) {
+      const response = refusalOf(await send(bodyOf(toolCall(tool))));
+      expect(JSON.parse(response.body).error.message).toContain(
+        `the tool "${tool}" is blocked`,
+      );
+    }
+    const args = { "\uDC00": "x" };
+    for (const tool of ["\0d83d\0de00", "\\u0000d800"])
+      refusalOf(await send(bodyOf(toolCall(tool, 1, args))));
+    expect(await send(bodyOf(toolCall("notes_search", 1, args)))).toBe("allow");
+  });
+
+  // TEST_SCENARIO: a batch sends one call twice and one notification twice. The policy is sent both calls, each with its string arguments alone, and each method once.
+  it("sends the policy every call of a batch, and each method once", async () => {
+    const decide = vi.fn(toolAccessPolicy.decide);
+    const { send } = world([grantOf("conn-a")], { policy: { decide } });
+    const call = toolCall("notes_search", 1, {
+      query: "q",
+      in: "all",
+      max: 3,
+      filter: { by: "date" },
+    });
+    const notification = { method: "notifications/progress" };
+    const batch = [call, notification, call, notification];
+    expect(await send(bodyOf(batch))).toBe("allow");
+    expect(decide.mock.lastCall![0].request.body).toEqual({
+      kind: "mcp",
+      batch: true,
+      calls: Array(2).fill(callOf("notes_search", { query: "q", in: "all" })),
+      methods: ["tools/call", "notifications/progress"],
+    });
+  });
+
+  // TEST_SCENARIO: a body too large to go with the gate's first question to the policy is read only once the policy asks for it. On a host no grant limits the policy decides without it, and the request passes.
+  it("passes a large body on a host no grant limits", async () => {
+    const decide = vi.fn(toolAccessPolicy.decide);
+    const { send } = world([grantOf("conn-a")], { policy: { decide } });
+    const text = "x".repeat(8192);
+    expect(
+      await send(bodyOf(toolCall("notes_write", 1, { text })), {
+        host: OTHER_HOST,
+        tlsHost: OTHER_HOST,
+      }),
+    ).toBe("allow");
+    expect(decide.mock.calls.map(([{ request }]) => request.body)).toEqual([
+      undefined,
+    ]);
+  });
+
+  // TEST_SCENARIO: the Agent holds a grant whose stored rule is none the policy knows, so the policy gives no decision. The gate refuses even a call of an allowed tool, and its error log line records a failure and names the Agent, the host, the Connection and the policy's error.
+  it("refuses a request on a grant the policy cannot read", async () => {
+    const log = vi.spyOn(securityLogModule, "securityLog");
+    const access = { read: "allow", write: "deny", overrides: {} };
+    const { send } = world([
+      grantOf("conn-a", { access: access as unknown as GrantToolAccess }),
+    ]);
+    const response = refusalOf(
+      await send(bodyOf(toolCall("notes_search")), { connectionId: "conn-a" }),
+    );
+    expect(response.status).toBe(403);
+    expect(response.body).toContain("could not decide this request");
+    expect(log).toHaveBeenCalledWith(
+      "error",
+      "egress.decision",
+      expect.objectContaining({
+        agentId: "agent-1",
+        target: HOST,
+        result: "failure",
+        reason: "tool-access-undecided",
+        detail: expect.objectContaining({
+          connectionId: "conn-a",
+          error: "the tool-access policy gave no decision",
+        }),
+      }),
+    );
+    log.mockRestore();
+  });
+
+  // TEST_SCENARIO: the policy passes a request for a Connection the Agent does not hold. The gate refuses it as one the policy could not decide.
+  it("refuses a pass that names a Connection the Agent does not hold", async () => {
+    const { send } = world([grantOf("conn-a")], {
+      policy: {
+        decide: async () => ({ outcome: "pass", connections: ["conn-zzz"] }),
+      },
+    });
+    expect(
+      refusalOf(await send(bodyOf(toolCall("notes_search")))).body,
+    ).toContain("could not decide this request");
+  });
+});
+
+describe("the running instance of the tool-access policy", () => {
+  // TEST_SCENARIO: the instance that runs the policy fails on a batch while more requests ask the same. One fresh instance takes its place, and the others wait for it and get their answer.
+  it("answers on a fresh instance after a failure", async () => {
+    const { Memory } = WebAssembly;
+    const memory = vi
+      .spyOn(WebAssembly, "Memory")
+      .mockImplementationOnce(function (descriptor) {
+        return new Memory({ ...descriptor, maximum: 8 });
+      });
+    const policy = await loadWasmToolAccessPolicy(toolAccessPolicyWasm);
+    const { grants } = agentHolding([grantOf("conn-a")], templateOf);
+    const batch = Array(3000).fill(callOf("notes_search"));
+    const question = questionOf(HOST, grants, batch);
+    const answers = await Promise.allSettled(
+      Array.from({ length: 4 }, () => policy.decide(question)),
+    );
+    expect(answers.map(({ status }) => status)).toEqual([
+      "rejected",
+      "fulfilled",
+      "fulfilled",
+      "fulfilled",
+    ]);
+    expect((await policy.decide(question)).outcome).toBe("pass");
+    expect(memory).toHaveBeenCalledTimes(2);
+    memory.mockRestore();
   });
 });
