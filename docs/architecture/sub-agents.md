@@ -1,6 +1,6 @@
 # Sub-agents
 
-Last verified: 2026-12-11
+Last verified: 2026-12-24
 
 A **sub-agent** is an ordinary Agent with a stored **parent**, another Agent of the same account.
 An Agent makes, lists, renames and deletes its own sub-agents with the `dam` CLI and its own key, through the same [access](access.md) decision as every other caller.
@@ -70,6 +70,8 @@ Only a connection that passed the check reaches the target's guest.
 The runner keeps each open link, and the api-server decides each again every minute with the same Agent and key.
 It does so at once when a key is revoked.
 A link the decision no longer allows is closed on the runner, and so is one whose decision cannot be made.
+A runner that cannot be reached keeps its links until it can, and is tried again on every sweep.
+Its failure is logged once for each reason, not on every sweep.
 
 An Agent without the platform's own Connection as itself holds no key.
 It enters no machine, its own Apps included.

@@ -1,6 +1,6 @@
 # VM runner
 
-Last verified: 2026-12-10
+Last verified: 2026-12-24
 
 A **VM Runner** is the pod that runs one owner's agents, each as a microVM of its own.
 There is one runner per owner: the controller creates it for the first Agent, [scales it to zero](vm-runner-scale-to-zero.md) while idle, and removes it with the last.
@@ -99,6 +99,7 @@ The sweep removes a machine only when a fresh read of the owner's Agents and the
 It waits a grace period first, since a read of the fleet can come back empty for a while.
 It removes the runner and its claim only when the owner has no Agent and the runner lists no machine.
 An unreachable runner of an owner with no Agents is removed, but its claim is kept and marked for an operator.
+The sweep also writes each runner's usage Secret, which the api-server reaches it with, so a runner that no reconcile builds again still gets its ticket key.
 
 A runner told to stop first stops each running machine cleanly.
 A replacement pod serves only once the old process has exited, and a start refuses a disk that a surviving VMM still holds.
