@@ -184,7 +184,7 @@ Do this only when sections 1–5 do not explain it, and only for the sessions th
 
 3. **Download, then extract locally**, never whole transcripts into your context.
    Find the files of the sessions in question with `dam file list <agent> <folder> -R`, then fetch only those into a temporary directory, each to a path of its own, with `dam file get <agent> <remote-path> -o "$dir/<name>"`; the remote path is relative to the agent's home directory.
-   A file over 50 MB is refused: say so, and answer from `dam session show` and the metrics instead.
+   An agent on an older version refuses a file over 50 MB: say so, and answer from `dam session show` and the metrics instead.
    Filter by session id, then take errors, failed tool calls with their output capped, the stop reason, and the few steps around the failure.
    The guide has the command for each harness's store.
    When the runtime still holds the Session, `dam session show <agent> <session-id> --json` gives the same two facts without a download: `jq '{error: .turn.lastError, failed: [.steps[] | select(.status == "failed") | {tool, output: .output[:500]}]}'`.

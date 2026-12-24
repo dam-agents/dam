@@ -8,9 +8,6 @@ import {
   useState,
 } from "react";
 
-import { getErrorMessage } from "@/lib/errors";
-
-import { emitToast } from "../../../lib/toast.js";
 import { useStore } from "../../../store.js";
 import { type BundleEntry, walkDataTransfer } from "../api/import-bundle.js";
 import { useDirSnapshot } from "../api/queries.js";
@@ -25,7 +22,7 @@ import {
 } from "../hooks/use-file-row-drag.js";
 import { useFileWatch } from "../hooks/use-file-watch.js";
 import { useWorkspaceWatch } from "../hooks/use-workspace-watch.js";
-import { downloadFileAt } from "../lib/download.js";
+import { downloadFileWithToast } from "../lib/download.js";
 import { DEFAULT_EXPANDED_DIRS } from "../store.js";
 import type { FileRowMenuAction } from "./file-row-menu-items.js";
 
@@ -200,12 +197,7 @@ export function useFilesPanelController({
           return;
         case "download":
           if (!isDir && selectedAgent) {
-            void downloadFileAt(selectedAgent, path).catch((err) =>
-              emitToast({
-                kind: "error",
-                message: `${getErrorMessage(err, "Couldn't download")}: ${path}`,
-              }),
-            );
+            void downloadFileWithToast(selectedAgent, path);
           }
           return;
         case "new-file":

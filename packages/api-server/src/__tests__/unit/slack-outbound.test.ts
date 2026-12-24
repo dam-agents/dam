@@ -5,6 +5,8 @@ import {
   type ChannelBlock,
 } from "../../modules/channels/domain/channel-blocks.js";
 import type { FakeSlackChannel } from "../../modules/channels/infrastructure/fake-slack-gateway.js";
+import type { AgentFileStreamsFactory } from "../../modules/channels/infrastructure/agent-file-streams.js";
+import { noFileStreams } from "../helpers/workspace-files.js";
 import { configureLogger } from "../../core/logger.js";
 import { artifactLinks, type StubArtifact } from "../helpers/artifact-links.js";
 import type { LinkOutboundArtifacts } from "../../modules/channels/infrastructure/outbound-artifact-links.js";
@@ -32,6 +34,7 @@ function harness(opts: {
   identityLinksFail?: boolean;
   artifacts?: StubArtifact[];
   linkArtifacts?: LinkOutboundArtifacts;
+  fileStreams?: AgentFileStreamsFactory;
 }) {
   const registry = {
     resolveSlackBindings: async () => [],
@@ -51,6 +54,7 @@ function harness(opts: {
   };
   const { gw, worker } = slackWorkerHarness({
     agentNames: {},
+    ...(opts.fileStreams ? { fileStreams: opts.fileStreams } : {}),
     deps: {
       identityLinks: {
         resolve: async () => null,
@@ -280,6 +284,31 @@ describe("slack outbound — cross-workspace reach", () => {
       },
     );
     expect(h.messages()).toMatchObject([{ channel: "D-UOWNER" }]);
+  });
+
+  it("sends a large file from the agent's home as it reads it", async () => {
+    const h = harness({
+      boundChannelId: BOUND,
+      channels: workspace,
+      fileStreams: (agentId) => ({
+        ...noFileStreams()(agentId),
+        open: async (path) => ({
+          body: new Blob([`${agentId}:${path}`]).stream(),
+          sizeBytes: 17,
+          close: () => {},
+        }),
+      }),
+    });
+    await h.post("the data", {
+      attachment: {
+        filename: "data.bin",
+        file: { agentId: "agent-1", path: "data.bin", sizeBytes: 17 },
+      },
+    });
+    expect(h.uploads()).toMatchObject([{ filename: "data.bin" }]);
+    expect(h.gw.sentFiles().map((f) => f.bytes.toString())).toEqual([
+      "agent-1:data.bin",
+    ]);
   });
 
   /**

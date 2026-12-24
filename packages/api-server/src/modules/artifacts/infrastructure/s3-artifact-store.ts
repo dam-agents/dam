@@ -18,6 +18,9 @@ import type {
   ArtifactStore,
 } from "../domain/artifact-store.js";
 import { contentDisposition } from "../../../core/content-disposition.js";
+import { putToLink } from "./put-to-link.js";
+
+const STREAMED_PUT_LINK_SECONDS = 60;
 
 export function createS3ArtifactStore(deps: {
   client: S3Client;
@@ -61,6 +64,15 @@ export function createS3ArtifactStore(deps: {
           ContentType: input.contentType,
         }),
       );
+    },
+
+    async putStream({ key, ...input }) {
+      const link = await getSignedUrl(
+        deps.client,
+        new PutObjectCommand({ Bucket: deps.bucket, Key: key }),
+        { expiresIn: STREAMED_PUT_LINK_SECONDS },
+      );
+      await putToLink(link, input);
     },
 
     async get(key): Promise<Artifact | null> {

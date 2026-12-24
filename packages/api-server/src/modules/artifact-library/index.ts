@@ -17,6 +17,13 @@ export { createContentApp } from "./viewer/content-app.js";
 export { createByLinkHostGate } from "./viewer/by-link-host-gate.js";
 export { createArtifactLibraryRoutes } from "./library-routes.js";
 export {
+  ARTIFACT_RELAY_PATH,
+  ARTIFACT_RELAY_TTL_MS,
+  type ArtifactRelayDownloads,
+  createArtifactRelayDownloads,
+  type RelayedArtifact,
+} from "./relay-downloads.js";
+export {
   composeArtifactPromptDelivery,
   composePageConversationAgent,
   composeShareAuth,

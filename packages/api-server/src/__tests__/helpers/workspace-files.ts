@@ -1,3 +1,4 @@
+import type { AgentFileStreamsFactory } from "../../modules/channels/infrastructure/agent-file-streams.js";
 import type { AgentWorkspaceFilesFactory } from "../../modules/channels/infrastructure/agent-workspace-files.js";
 
 export function stubWorkspaceFiles(): AgentWorkspaceFilesFactory {
@@ -31,4 +32,13 @@ export function recordingWorkspaceFiles(opts?: { failWith?: Error }): {
     },
   });
   return { factory, written };
+}
+
+export function noFileStreams(): AgentFileStreamsFactory {
+  const unexpected = () => Promise.reject(new Error("no file is streamed"));
+  return () => ({
+    sizeOf: async () => null,
+    open: unexpected,
+    receive: unexpected,
+  });
 }

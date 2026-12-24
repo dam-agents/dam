@@ -1,6 +1,7 @@
 // TEST_OVERVIEW: the `dam artifact` commands an agent publishes and reads its artifacts with, in place of the platform's artifact tools. A file goes inline when it is UTF-8 text that fits one call, and otherwise through a short-lived upload link whose size limit holds before any byte moves. A publish names the agent the CLI runs in and, for a new version, the Session it runs in, and its JSON carries the in-app link. Page data is read from files, and a download saves the bytes the link serves.
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { Readable } from "node:stream";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LibraryArtifact } from "api-server-api";
@@ -85,8 +86,8 @@ function world() {
     })),
   };
   const transfer = {
-    put: vi.fn(async () => {}),
-    get: vi.fn(async () => new TextEncoder().encode("bytes")),
+    put: vi.fn(async (_url: string, _file: Blob, _type: string) => {}),
+    get: vi.fn(async () => Readable.from([Buffer.from("bytes")])),
   } satisfies ArtifactTransfer;
   const deps: ArtifactCommandDeps = {
     ...okPreflightDeps(),
@@ -186,8 +187,11 @@ describe("dam artifact create", () => {
     expect(library.uploadUrl).toHaveBeenCalledWith({ fileName: "arch.png" });
     expect(transfer.put).toHaveBeenCalledWith(
       "https://objects.example/put",
-      new Uint8Array([0x89, 0, 1, 2]),
+      expect.any(Blob),
       "image/png",
+    );
+    expect(await transfer.put.mock.calls[0]![1].bytes()).toEqual(
+      new Uint8Array([0x89, 0, 1, 2]),
     );
     expect(library.create).toHaveBeenCalledWith(
       expect.objectContaining({

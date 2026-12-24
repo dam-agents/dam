@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ROLES, type Authenticated, type Permission } from "api-server-api";
 
 import type { ApiVariables } from "../../core/http-context.js";
+import { roomyBudget } from "../helpers/roomy-budget.js";
 import { createArtifactLibraryRoutes } from "../../modules/artifact-library/library-routes.js";
 import type { ArtifactLibraryServiceImpl } from "../../modules/artifact-library/services/artifact-library-service.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
@@ -44,15 +45,17 @@ function libraryWorld(as: Authenticated) {
         resolveContentRef: async () => null,
       }) as unknown as ArtifactLibraryServiceImpl,
   );
-  const put = vi.fn(async () => {});
+  const putStream = vi.fn(async () => {});
   const app = mount(
     createArtifactLibraryRoutes({
       artifactLibraryFor,
-      artifacts: { maxBytes: 1024, put } as unknown as ArtifactService,
+      artifacts: { maxBytes: 1024, putStream } as unknown as ArtifactService,
+      relayDownloads: { linkFor: async () => "/link" },
+      budget: roomyBudget(),
     }),
     as,
   );
-  return { app, artifactLibraryFor, put };
+  return { app, artifactLibraryFor, putStream };
 }
 
 const upload = (app: Hono<{ Variables: ApiVariables }>) =>
@@ -96,30 +99,30 @@ function telemetryWorld(as: Authenticated) {
 describe("the artifact library HTTP routes ask the scope of their procedure", () => {
   // TEST_SCENARIO: a key made for a satellite or for reading holds no way to stage a blob in the owner's store, so the upload is refused and nothing is written.
   it("refuses an upload from a key without agents:manage", async () => {
-    const { app, put } = libraryWorld(user(["satelliteJobs:manage"]));
+    const { app, putStream } = libraryWorld(user(["satelliteJobs:manage"]));
     const res = await upload(app);
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({
       error: "forbidden",
       message: 'This key does not hold "artifacts:manage".',
     });
-    expect(put).not.toHaveBeenCalled();
+    expect(putStream).not.toHaveBeenCalled();
   });
 
   // TEST_SCENARIO: staging an upload is the owner's own operation, as the create procedure says, so a key bound to an agent, which proves that agent, is refused even with the scope.
   it("refuses an upload from a key bound to agents", async () => {
-    const { app, put } = libraryWorld(AGENT_A1);
+    const { app, putStream } = libraryWorld(AGENT_A1);
     const res = await upload(app);
     expect(res.status).toBe(403);
-    expect(put).not.toHaveBeenCalled();
+    expect(putStream).not.toHaveBeenCalled();
   });
 
   // TEST_SCENARIO: the owner's key with agents:manage stages the upload.
   it("stages the upload for the owner", async () => {
-    const { app, put } = libraryWorld(user(["artifacts:manage"]));
+    const { app, putStream } = libraryWorld(user(["artifacts:manage"]));
     const res = await upload(app);
     expect(res.status).toBe(200);
-    expect(put).toHaveBeenCalledOnce();
+    expect(putStream).toHaveBeenCalledOnce();
   });
 
   // TEST_SCENARIO: a key with no agent scope reads nothing, so the download is refused before the library is asked.

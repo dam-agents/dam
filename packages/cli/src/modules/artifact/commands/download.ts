@@ -1,7 +1,9 @@
-import { writeFile } from "node:fs/promises";
+import type { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { Command } from "commander";
 import { EXIT_RUNTIME_FAILURE, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import { resolveActiveHost } from "../../shared/preflight.js";
+import { writeWhole } from "../../shared/part-file.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
@@ -46,28 +48,43 @@ export function buildDownloadCommand(deps: ArtifactCommandDeps): Command {
         }),
       );
       exitOnServiceError(ticket, host);
-      let bytes: Uint8Array;
+      let bytes: Readable;
       try {
         bytes = await deps.transfer.get(ticket.value.url);
       } catch (e) {
-        process.stderr.write(
-          `error: downloading ${id} failed: ${(e as Error).message}\n`,
-        );
-        process.exit(EXIT_RUNTIME_FAILURE);
+        return exitOnFailedDownload(id, e);
       }
-      if (opts.output === "-") return writeStdoutAndExit(bytes, EXIT_SUCCESS);
+      if (opts.output === "-") {
+        try {
+          await pipeline(bytes, process.stdout, { end: false });
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "EPIPE")
+            return exitOnFailedDownload(id, e);
+        }
+        return writeStdoutAndExit("", EXIT_SUCCESS);
+      }
       const path = opts.output ?? ticket.value.fileName;
       try {
-        await writeFile(path, bytes);
+        await writeWhole(path, async (openSink) => {
+          await pipeline(bytes, openSink());
+          return true;
+        });
       } catch (e) {
         process.stderr.write(
-          `error: cannot write ${path}: ${(e as Error).message}\n`,
+          `error: cannot save ${id} to ${path}: ${(e as Error).message}\n`,
         );
         process.exit(EXIT_RUNTIME_FAILURE);
       }
       process.stdout.write(
-        `Saved version ${String(ticket.value.version)} of ${id} to ${path} (${String(bytes.byteLength)} bytes).\n`,
+        `Saved version ${String(ticket.value.version)} of ${id} to ${path} (${String(ticket.value.sizeBytes)} bytes).\n`,
       );
       process.exit(EXIT_SUCCESS);
     });
+}
+
+function exitOnFailedDownload(id: string, e: unknown): never {
+  process.stderr.write(
+    `error: downloading ${id} failed: ${(e as Error).message}\n`,
+  );
+  process.exit(EXIT_RUNTIME_FAILURE);
 }

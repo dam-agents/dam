@@ -1,3 +1,4 @@
+import type { StreamedFile } from "./agent-file-streams.js";
 import type { SlackConversationLabel } from "api-server-api";
 import type { SlackPostOrigin } from "./slack-post-origin.js";
 import type { SlackSender } from "./slack-sender.js";
@@ -475,7 +476,7 @@ export interface SlackGateway {
   }): Promise<SlackReservedFile>;
   sendFileBytes(args: {
     reserved: SlackReservedFile;
-    file: Buffer;
+    file: Buffer | (() => Promise<StreamedFile>);
     filename: string;
     teamId: SlackWorkspace;
   }): Promise<void>;
@@ -503,6 +504,14 @@ export interface SlackGateway {
     maxBytes: number,
     teamId: SlackWorkspace,
   ): Promise<ArrayBuffer>;
+  /** UNIT_BOUNDARY_DESCRIPTION: a file of any size as it arrives from Slack.
+   *  Slack answers a file it will not hand over with a page to sign in to; a
+   *  body of another length than the file's is that page, and null is
+   *  answered for it. */
+  openFile(
+    file: Pick<SlackImageFile, "url_private" | "size">,
+    teamId: SlackWorkspace,
+  ): Promise<StreamedFile | null>;
   listBotChannels(teamId: SlackWorkspace): Promise<SlackChannelInfo[]>;
   getConversationInfo(
     channelId: string,

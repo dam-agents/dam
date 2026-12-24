@@ -31,6 +31,7 @@ export function withUnreachableAsUnavailable(
     };
   return {
     put: guard(store.put),
+    putStream: guard(store.putStream),
     get: guard(store.get),
     getStream: guard(store.getStream),
     getRange: guard(store.getRange),

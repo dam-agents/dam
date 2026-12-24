@@ -24,6 +24,8 @@ import type {
 } from "../../modules/harness-config/index.js";
 import type { RedisBus } from "../../core/redis-bus.js";
 import type { BrowserStreamTickets } from "./agent-proxies/browser-stream-tickets.js";
+import type { FileDownloadTickets } from "./agent-proxies/file-download-tickets.js";
+import type { TransferBudget } from "../../core/transfer-budget.js";
 import type { OwnerActivity } from "../../core/owner-activity.js";
 import type { SpendHoldGate, SpendSystem } from "../../modules/spend/index.js";
 import type { UserBudgetsForOperator } from "../../modules/budgets/index.js";
@@ -43,7 +45,10 @@ import type { KeycloakUserDirectory } from "../../modules/agents/infrastructure/
 import type { PublicAgentPageService } from "../../modules/agents/index.js";
 import type { composeApiKeysModule } from "../../modules/api-keys/index.js";
 import type { ArtifactService } from "../../modules/artifacts/services/artifact-service.js";
-import type { ArtifactLibraryFor } from "../../modules/artifact-library/index.js";
+import type {
+  ArtifactLibraryFor,
+  ArtifactRelayDownloads,
+} from "../../modules/artifact-library/index.js";
 import type {
   ApprovalsRelayService,
   WrapperFrameSender,
@@ -165,6 +170,7 @@ export interface ApiServerDeps {
   isTermsAccepted: IsAcceptedPort;
   e2e: E2eService;
   artifacts: ArtifactService;
+  artifactRelayDownloads: ArtifactRelayDownloads;
   liveEvents: LiveEventsService;
   userDirectory: Pick<
     KeycloakUserDirectory,
@@ -197,6 +203,8 @@ export interface ApiServerDeps {
   ownerActivity: OwnerActivity;
   sessionPins: SessionPinsModule;
   browserStreamTickets: BrowserStreamTickets;
+  fileDownloadTickets: FileDownloadTickets;
+  transferBudget: TransferBudget;
   sessionPresence: SessionPresence;
   wakeAgent: (agentId: string) => Promise<void>;
   artifactLibraryFor: ArtifactLibraryFor;

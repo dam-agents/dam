@@ -1,3 +1,4 @@
+import type { CarriedAttachment } from "../../modules/channels/services/worker-contract.js";
 import { describe, it, expect, vi } from "vitest";
 import { ChannelType } from "api-server-api";
 import { createBusRpc } from "../../core/bus-rpc.js";
@@ -238,7 +239,7 @@ describe("channel attachments across replicas", () => {
 
     expect(result).toEqual({ ok: true });
     const passed = vi.mocked(leaderWorker.postMessage).mock.calls[0]![2]!
-      .attachment!;
+      .attachment as CarriedAttachment;
     expect(Buffer.isBuffer(passed.data)).toBe(true);
     expect([...passed.data]).toEqual([...data]);
     expect(passed.filename).toBe("x.png");
@@ -280,11 +281,55 @@ describe("channel attachments across replicas", () => {
     expect(result).toEqual({ ok: true });
     const passed = vi.mocked(leaderWorker.reply).mock.calls[0]![1];
     expect(passed.threadTs).toBe("1.1");
-    expect([...passed.attachment!.data]).toEqual([...data]);
+    expect([...(passed.attachment as CarriedAttachment).data]).toEqual([
+      ...data,
+    ]);
     expect(blobs.store.size).toBe(0);
 
     await leader.stopAll();
     await follower.stopAll();
+  });
+
+  // TEST_SCENARIO: a file too large to carry crosses as its place in the Agent's home. Sending it takes longer than an ordinary call may, so the caller keeps waiting past the usual limit.
+  it("passes a large file by reference and waits for it", async () => {
+    vi.useFakeTimers();
+    try {
+      const bus = fakeBus();
+      const leaderWorker = fakeSlackWorker();
+      vi.mocked(leaderWorker.postMessage).mockImplementation(async () => {
+        await new Promise((r) => setTimeout(r, 60_000));
+        return { ok: true };
+      });
+      const rpc = () =>
+        createBusRpc<ChannelRpcRequest, unknown>({ bus, service: "channels" });
+      const leader = createChannelManager({
+        slackWorker: leaderWorker,
+        rpc: rpc(),
+        isLeader: () => true,
+      });
+      const follower = createChannelManager({
+        slackWorker: fakeSlackWorker(),
+        rpc: rpc(),
+        isLeader: () => false,
+      });
+      await leader.bootstrap(new Map());
+      const attachment = {
+        filename: "x.bin",
+        file: { agentId: "agent-1", path: "work/x.bin", sizeBytes: 9e8 },
+      };
+      const posted = follower.postMessage("agent-1", ChannelType.Slack, "hi", {
+        attachment,
+      });
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(await posted).toEqual({ ok: true });
+      expect(
+        vi.mocked(leaderWorker.postMessage).mock.calls[0]![2],
+      ).toMatchObject({ attachment });
+      await leader.stopAll();
+      await follower.stopAll();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("refuses rather than posting a message with the attachment silently missing", async () => {
@@ -835,7 +880,9 @@ describe("declarative RPC wire parity across replicas", () => {
       }),
     ).toEqual({ ok: true });
     const passed = vi.mocked(leaderWorker.editPost).mock.calls[0]![1];
-    expect([...passed.attachment!.data]).toEqual([...data]);
+    expect([...(passed.attachment as CarriedAttachment).data]).toEqual([
+      ...data,
+    ]);
     expect(blobs.store.size).toBe(0);
 
     await leader.stopAll();

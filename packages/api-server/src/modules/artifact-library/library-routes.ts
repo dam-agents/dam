@@ -2,10 +2,11 @@ import { Hono } from "hono";
 import { ownerOfAccount } from "api-server-api";
 
 import { securityLog } from "../../core/security-log.js";
+import type { TransferBudget } from "../../core/transfer-budget.js";
 import type { ArtifactService } from "../artifacts/services/artifact-service.js";
-import { contentDisposition } from "../../core/content-disposition.js";
 import { downloadFileName } from "./domain/artifact-kind.js";
 import { stagingKey } from "./domain/storage-key.js";
+import type { ArtifactRelayDownloads } from "./relay-downloads.js";
 import { parseVersion } from "./viewer/authorize.js";
 import {
   artifactScopeOf,
@@ -26,6 +27,8 @@ export interface ArtifactLibraryRoutesDeps {
     opts?: { scope?: ArtifactScope },
   ) => ArtifactLibraryServiceImpl;
   artifacts: ArtifactService;
+  relayDownloads: Pick<ArtifactRelayDownloads, "linkFor">;
+  budget: Pick<TransferBudget, "acquire">;
 }
 
 export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
@@ -51,19 +54,23 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
     if (declared > deps.artifacts.maxBytes) {
       return c.json(tooLargeBody(deps.artifacts.maxBytes), 413);
     }
-    const body = Buffer.from(await c.req.arrayBuffer());
-    if (body.byteLength === 0) return c.json({ error: "empty body" }, 400);
-    if (body.byteLength > deps.artifacts.maxBytes) {
-      return c.json(tooLargeBody(deps.artifacts.maxBytes), 413);
-    }
+    const body = c.req.raw.body;
+    if (declared === 0 || !body) return c.json({ error: "empty body" }, 400);
 
-    const key = stagingKey(ownerOfAccount(access.account), fileName);
-    await deps.artifacts.put({
-      key,
-      content: body,
-      contentType: c.req.header("content-type") ?? "application/octet-stream",
-    });
-    return c.json({ uploadRef: key });
+    const lease = await deps.budget.acquire(access.actor.id);
+    if (!lease) return c.json({ error: "transfers-busy" }, 503);
+    try {
+      const key = stagingKey(ownerOfAccount(access.account), fileName);
+      await deps.artifacts.putStream({
+        key,
+        body,
+        sizeBytes: declared,
+        contentType: c.req.header("content-type") ?? "application/octet-stream",
+      });
+      return c.json({ uploadRef: key });
+    } finally {
+      lease.release();
+    }
   });
 
   routes.get("/:id/download", async (c) => {
@@ -115,18 +122,18 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
       return c.json({ url: directUrl });
     }
 
-    const blob = await deps.artifacts.getStream(ref.storageRef);
-    if (!blob) {
+    if (!(await deps.artifacts.exists(ref.storageRef))) {
       audit("failure", { mode: "relay" }, "blob missing from the store");
       return c.json({ error: "not found" }, 404);
     }
     audit("success", { mode: "relay", version: ref.version });
-    return new Response(blob.stream, {
-      headers: {
-        "Content-Type": ref.contentType || "application/octet-stream",
-        "Content-Length": String(blob.sizeBytes),
-        "Content-Disposition": contentDisposition(filename),
-      },
+    return c.json({
+      url: await deps.relayDownloads.linkFor({
+        storageRef: ref.storageRef,
+        fileName: filename,
+        contentType: ref.contentType,
+        holder: access.actor.id,
+      }),
     });
   });
 

@@ -339,7 +339,7 @@ export function labelHistoryMessage(
   return `${label}${when}: ${message.text ?? ""}${edited}${attached}${marker}`;
 }
 
-function attachmentMarker(file: SlackImageFile): string {
+export function attachmentMarker(file: SlackImageFile): string {
   const name = promptSafeName(file.name.replace(/[[\]"]/g, " "));
   const type = file.mimetype ? `, ${file.mimetype}` : "";
   const size = file.size ? `, ${(file.size / 1_000_000).toFixed(1)} MB` : "";

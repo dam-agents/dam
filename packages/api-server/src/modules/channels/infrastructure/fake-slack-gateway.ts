@@ -146,6 +146,7 @@ export interface FakeSlackGateway extends SlackGateway {
   setGrantedScopes(scopes: string[] | null): void;
   setBotUserId(id: string | null): void;
   setFileBytes(urlPrivate: string, bytes: Buffer): void;
+  sentFiles(): { filename: string; bytes: Buffer }[];
   setFileInfo(info: SlackFileInfo): void;
   setMessageReactions(
     channel: string,
@@ -264,6 +265,7 @@ export function createFakeSlackGateway(): FakeSlackGateway {
   const emailLookups: string[] = [];
   let nextPostTs = 100000;
   const stagedFiles = new Map<string, string>();
+  const sentFiles: { filename: string; bytes: Buffer }[] = [];
   const fileShares = new Map<string, { channel: string; ts: string }>();
   let nextFileId = 1;
   let grantedScopes: Set<string> | null = null;
@@ -436,7 +438,19 @@ export function createFakeSlackGateway(): FakeSlackGateway {
       return { fileId, uploadUrl: `https://files.fake/${fileId}` };
     },
 
-    async sendFileBytes() {},
+    async sendFileBytes({ file, filename }) {
+      if (Buffer.isBuffer(file)) {
+        sentFiles.push({ filename, bytes: file });
+        return;
+      }
+      const opened = await file();
+      try {
+        const bytes = await new Response(opened.body).arrayBuffer();
+        sentFiles.push({ filename, bytes: Buffer.from(bytes) });
+      } finally {
+        opened.close();
+      }
+    },
 
     async shareFile(args) {
       if (!args.channelId) return;
@@ -466,6 +480,20 @@ export function createFakeSlackGateway(): FakeSlackGateway {
       const share = fileShares.get(fileId);
       return share?.channel === channelId ? share.ts : null;
     },
+
+    async openFile(file) {
+      const bytes = fileBytes.get(file.url_private);
+      if (!bytes) throw new Error(`HTTP 404`);
+      return bytes.byteLength === file.size
+        ? {
+            body: new Blob([new Uint8Array(bytes)]).stream(),
+            sizeBytes: file.size,
+            close: () => {},
+          }
+        : null;
+    },
+
+    sentFiles: () => sentFiles,
 
     async downloadFile(urlPrivate, maxBytes) {
       const bytes = fileBytes.get(urlPrivate);

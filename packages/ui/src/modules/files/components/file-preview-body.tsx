@@ -107,8 +107,8 @@ export function FilePreviewBody({
       <div className="py-12 text-center text-sm text-muted-foreground">
         <p>File too large to preview</p>
         <p className="mt-1 text-2xs">
-          Too large to load or download here. Ask the agent to compress or split
-          it.
+          Files over 50 MB are not shown here. Download it to open it on your
+          computer.
         </p>
       </div>
     );

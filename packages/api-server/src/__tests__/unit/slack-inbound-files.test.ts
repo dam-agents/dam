@@ -322,14 +322,15 @@ describe("slack inbound documents", () => {
     expect(h.notices()).toContain("Try resending");
   });
 
-  it("refuses a document over the size limit before downloading it", async () => {
+  // TEST_SCENARIO: a large document would hold up the turn and fill the disk of every agent that reads along, so the agent is told how to fetch it, and the sender is not told it failed.
+  it("names a large document to fetch instead of downloading it", async () => {
     const h = harness();
     await h.mentionWithFile({ size: 80_000_000 });
 
     expect(h.written).toHaveLength(0);
-    const notices = h.notices();
-    expect(notices).toContain("80.0 MB");
-    expect(notices).toContain("20.0 MB limit");
+    expect(h.notices()).not.toContain("Couldn't use");
+    expect(h.text()).toContain("80.0 MB, fileId F1]");
+    expect(h.text()).toContain("fetch_message_attachment");
     expect(h.text()).toContain("summarise this");
   });
 
@@ -475,7 +476,7 @@ describe("slack inbound documents", () => {
     expect(name).not.toContain(">");
   });
 
-  it("refuses a document whose real size exceeds what Slack declared", async () => {
+  it("leaves a document to fetch when its real size exceeds what Slack declared", async () => {
     const h = harness();
     await h.mentionWithFile({
       bytes: Buffer.alloc(25_000_000, 0x41),
@@ -483,10 +484,8 @@ describe("slack inbound documents", () => {
     });
 
     expect(h.written).toHaveLength(0);
-    const notices = h.notices();
-    expect(notices).toContain("20.0 MB limit");
-    expect(notices).not.toContain("bytes");
-    expect(notices).not.toContain("Try resending");
+    expect(h.notices()).not.toContain("Try resending");
+    expect(h.text()).toContain("fileId F1]");
   });
 
   it("delivers several documents on one message", async () => {
@@ -504,7 +503,7 @@ describe("slack inbound documents", () => {
     expect(h.written[0]!.path).not.toBe(h.written[1]!.path);
   });
 
-  it("stops at the per-message total, delivering what fit", async () => {
+  it("delivers what fits the per-message total and names the rest to fetch", async () => {
     const h = harness();
     await h.mentionWithFiles([
       { name: "first.pdf", size: 15_000_000 },
@@ -513,9 +512,8 @@ describe("slack inbound documents", () => {
 
     expect(h.written).toHaveLength(1);
     expect(h.written[0]!.path).toContain("first.pdf");
-    const notices = h.notices();
-    expect(notices).toContain("second.pdf");
-    expect(notices).toContain("add up to more than");
+    expect(h.text()).toContain('[attachment: "second.pdf"');
+    expect(h.text()).toContain("fileId F1]");
   });
 
   it("delivers a document sent in a direct message", async () => {

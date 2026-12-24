@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { openAsBlob } from "node:fs";
+import { access } from "node:fs/promises";
 import { basename } from "node:path";
 import {
   artifactInternalLink,
@@ -59,9 +60,10 @@ export async function agentIdOf(
     .id;
 }
 
-export async function readFileOrExit(path: string): Promise<Uint8Array> {
+export async function openFileOrExit(path: string): Promise<Blob> {
   try {
-    return new Uint8Array(await readFile(path));
+    await access(path);
+    return await openAsBlob(path);
   } catch (e) {
     process.stderr.write(
       `error: cannot read ${path}: ${(e as Error).message}\n`,
@@ -88,7 +90,7 @@ function utf8Text(bytes: Uint8Array): string | null {
 export interface Sender {
   send(
     fileName: string,
-    bytes: Uint8Array,
+    file: Blob,
   ): Promise<{ content: string } | { uploadRef: string }>;
 }
 
@@ -99,14 +101,15 @@ export function createSender(
 ): Sender {
   let inlined = 0;
   return {
-    async send(fileName, bytes) {
-      const text = utf8Text(bytes);
-      if (
-        text !== null &&
-        bytes.byteLength <= INLINE_CONTENT_MAX_BYTES &&
-        inlined + bytes.byteLength <= INLINE_TOTAL_MAX_BYTES
-      ) {
-        inlined += bytes.byteLength;
+    async send(fileName, file) {
+      const fitsInline =
+        file.size <= INLINE_CONTENT_MAX_BYTES &&
+        inlined + file.size <= INLINE_TOTAL_MAX_BYTES;
+      const text = fitsInline
+        ? utf8Text(new Uint8Array(await file.arrayBuffer()))
+        : null;
+      if (text !== null) {
+        inlined += file.size;
         return { content: text };
       }
       const ticket = await trpcCall(() =>
@@ -114,12 +117,12 @@ export function createSender(
       );
       exitOnServiceError(ticket, host);
       const { url, uploadRef, contentType, maxBytes } = ticket.value;
-      if (bytes.byteLength > maxBytes)
+      if (file.size > maxBytes)
         fail(
-          `${fileName} is ${String(bytes.byteLength)} bytes; the library takes at most ${String(maxBytes)}`,
+          `${fileName} is ${String(file.size)} bytes; the library takes at most ${String(maxBytes)}`,
         );
       try {
-        await deps.transfer.put(url, bytes, contentType);
+        await deps.transfer.put(url, file, contentType);
       } catch (e) {
         process.stderr.write(
           `error: uploading ${fileName} failed: ${(e as Error).message}\n`,
@@ -144,8 +147,8 @@ export async function piecesOf(
         `a piece is <name>=<path>, as in data/costs.json=./costs.json, not "${spec}"`,
       );
     const name = spec.slice(0, at);
-    const bytes = await readFileOrExit(spec.slice(at + 1));
-    pieces.push({ name, ...(await sender.send(name, bytes)) });
+    const file = await openFileOrExit(spec.slice(at + 1));
+    pieces.push({ name, ...(await sender.send(name, file)) });
   }
   return pieces;
 }
