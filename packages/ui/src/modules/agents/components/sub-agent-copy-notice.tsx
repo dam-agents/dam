@@ -29,11 +29,11 @@ const SAYS: Record<
   }),
   network: () => ({
     onSubAgent:
-      "It got a copy of its parent's web search control when it was made, and a change to its parent does not reach it. No network rule was copied.",
+      "Its network rules are its own, and it reaches only what its parent's rules allow too: a request its parent is not allowed either asks the owner for both. Web search control holds here while it is on for its parent, and its parent's web search rule holds too.",
     ofOne:
-      "got a copy of this agent's web search control when it was made. A change here does not reach it. No network rule was copied.",
+      "has network rules of its own, and reaches only what the rules here allow too. Web search control holds on it while it is on here, and the web search rule here holds on it too.",
     ofMany:
-      "each got a copy of this agent's web search control when they were made. A change here does not reach them. No network rule was copied.",
+      "each have network rules of their own, and reach only what the rules here allow too. Web search control holds on them while it is on here, and the web search rule here holds on them too.",
   }),
 };
 
@@ -42,8 +42,9 @@ const SAYS: Record<
  * what this page lists. Providers and connections it holds only as its parent
  * holds them: a change on the parent reaches it at once, it loses one when
  * its parent does, and only the platform's own connection is each Agent's
- * own. Of the network page it holds a copy of the web search control, taken
- * when it was made, which a later change does not reach. On a sub-agent it
+ * own. Its network rules are its own, and it reaches only what its parent's
+ * rules allow too, or what the owner allows for both. Web search control holds on it while it holds on its
+ * parent, and its parent's web search rule holds too. On a sub-agent it
  * names the parent; on an Agent with sub-agents it names them. It informs and
  * never blocks.
  */

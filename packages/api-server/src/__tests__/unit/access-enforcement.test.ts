@@ -55,6 +55,12 @@ const SCHEDULES = new Map([
   ["kims-nightly", { agentId: "kims" }],
   ["kims-shared-nightly", { agentId: "kims-shared" }],
 ]);
+const APPROVALS = new Map([
+  ["for-one", { agentIds: ["scratch"] }],
+  ["for-both", { agentIds: ["scratch", "triage"] }],
+  ["for-restricted-parent", { agentIds: ["scratch", "vault"] }],
+  ["for-foreign-parent", { agentIds: ["scratch", "kims"] }],
+]);
 
 const { decide, permissionsOn } = createEnforcement({
   agentResource: async (id) => AGENTS.get(id) ?? null,
@@ -66,7 +72,7 @@ const { decide, permissionsOn } = createEnforcement({
     schedule: async (id) => SCHEDULES.get(id) ?? null,
     egressRule: async () => null,
     environment: async () => null,
-    approval: async () => null,
+    approval: async (id) => APPROVALS.get(id) ?? null,
     artifact: async (id) =>
       id === "adas-own" ? { owner: "ada", agentId: null } : null,
   }),
@@ -263,6 +269,46 @@ describe("what the enforcement point refuses", () => {
       "access.deny",
       expect.objectContaining({ actor: "ada", reason: "scopeLacks" }),
     );
+  });
+
+  // TEST_SCENARIO: an approval can name the asking sub-agent's parent, and an answer is then about both. The owner answers it. Neither Agent answers it with its own key, not even the parent, and what stays allowed is refused when the parent is Restricted, though the sub-agent is not. A parent outside the owner's account makes the approval not found.
+  it("decides an approval on every Agent it names", async () => {
+    const answers = (approvalId: string): Target => ({
+      on: "agent",
+      agent: { kind: "approvals", approvalIds: [approvalId] },
+    });
+    const ada = signedIn("ada");
+    const allowAlways = "egressAllowances:manage";
+    for (const approvalId of ["for-one", "for-both"])
+      await expect(
+        decide(ada, allowAlways, answers(approvalId), mutation),
+      ).resolves.toMatchObject({ actor: person("ada") });
+    for (const agentId of ["scratch", "triage"])
+      expect(
+        await refusal(
+          decide(
+            agentsOwnKey(agentId, "ada"),
+            "approvals:manage",
+            answers("for-both"),
+            mutation,
+          ),
+        ),
+      ).toBe("NOT_FOUND");
+    expect(
+      await refusal(
+        decide(ada, allowAlways, answers("for-restricted-parent"), mutation),
+      ),
+    ).toBe("FORBIDDEN");
+    expect(
+      await refusal(
+        decide(
+          ada,
+          "approvals:manage",
+          answers("for-foreign-parent"),
+          mutation,
+        ),
+      ),
+    ).toBe("NOT_FOUND");
   });
 
   // TEST_SCENARIO: a person whose key carries no email is no editor, so a shared Agent is not found for the key.

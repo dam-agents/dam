@@ -8,8 +8,7 @@ import type {
 } from "api-server-api";
 import { TRPCError } from "@trpc/server";
 import type { ApprovalsRepository } from "../infrastructure/approvals-repository.js";
-import type { PendingApprovalRow } from "../domain/types.js";
-import { randomUUID } from "node:crypto";
+import { agentsAnsweredFor, type PendingApprovalRow } from "../domain/types.js";
 import {
   buildAcpPermissionResponse,
   pickOptionId,
@@ -35,33 +34,35 @@ interface WrittenEgressRule {
   source: EgressRuleSource;
 }
 
-type EgressRuleWriteOutcome =
-  | { kind: "inserted"; row: WrittenEgressRule }
-  | {
-      kind: "duplicate";
-      row: WrittenEgressRule;
-      tookOwnershipFrom?: EgressRuleSource;
-    }
-  | { kind: "verdict-clash"; existing: WrittenEgressRule };
-
-export interface EgressRuleWriter {
-  insert(input: {
-    id: string;
-    agentId: string;
-    host: string;
-    port?: number;
-    method: string;
-    pathPattern: string;
-    verdict: "allow" | "deny";
-    decidedBy: string;
-    source: EgressRuleSource;
-  }): Promise<EgressRuleWriteOutcome>;
+interface EgressRuleWritten {
+  kind: "inserted" | "duplicate";
+  row: WrittenEgressRule;
+  tookOwnershipFrom?: EgressRuleSource;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: writes an agent's one web search rule, replacing whatever it held, so a permanent verdict on a held web search allows or refuses every later one. It is the agent's own rule, apart from its egress rules.
+/* UNIT_BOUNDARY_DESCRIPTION: writes one rule for every Agent named, all of them or none: one that holds the opposite rule keeps it, and then nobody's rules change. */
+export interface EgressRuleWriter {
+  insertForEach(
+    agentIds: readonly string[],
+    rule: {
+      host: string;
+      port?: number;
+      method: string;
+      pathPattern: string;
+      verdict: "allow" | "deny";
+      decidedBy: string;
+      source: EgressRuleSource;
+    },
+  ): Promise<
+    | { kind: "written"; rules: readonly EgressRuleWritten[] }
+    | { kind: "verdict-clash"; agentId: string; existing: WrittenEgressRule }
+  >;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: writes the one web search rule of every agent named, all of them or none, replacing whatever each held, so a permanent verdict on a held web search allows or refuses every later one. It is an agent's own rule, apart from its egress rules.
 export interface WebSearchRuleWriter {
   write(input: {
-    agentId: string;
+    agentIds: readonly string[];
     verdict: "allow" | "deny";
     decidedBy: string;
   }): Promise<void>;
@@ -146,12 +147,12 @@ async function loadOwned(
     });
     return null;
   }
-  if (!matchesBinding(deps.agentBinding, row.agentId)) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: `API key is not bound to agent ${row.agentId}`,
-    });
-  }
+  for (const agentId of agentsAnsweredFor(row))
+    if (!matchesBinding(deps.agentBinding, agentId))
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: `API key is not bound to agent ${agentId}`,
+      });
   return row;
 }
 
@@ -160,7 +161,7 @@ function verdictConflict(
   row: PendingApprovalRow,
   attemptedVerdict: "allow" | "deny",
   ruleFields: Record<string, unknown>,
-  existing: WrittenEgressRule,
+  { agentId, existing }: { agentId: string; existing: WrittenEgressRule },
 ): TRPCError {
   securityLog("warn", "approval.verdict_conflict", {
     category: "approval",
@@ -172,25 +173,29 @@ function verdictConflict(
     detail: {
       attemptedVerdict,
       ...ruleFields,
+      ...(agentId === row.agentId ? {} : { parent: agentId }),
       existingRuleId: existing.id,
       existingVerdict: existing.verdict,
     },
   });
   return new TRPCError({
     code: "CONFLICT",
-    message: `an equivalent rule already exists with verdict '${existing.verdict}' — revoke it under the agent's Network access, then answer again`,
+    message: `an equivalent rule already exists with verdict '${existing.verdict}' — revoke it under ${agentId === row.agentId ? "the agent's" : "its parent's"} Network access, then answer again`,
   });
 }
 
 function auditRuleFields(
-  outcome: Exclude<EgressRuleWriteOutcome, { kind: "verdict-clash" }>,
+  written: readonly EgressRuleWritten[],
 ): Record<string, unknown> {
+  const fieldsOf = ({ kind, row, tookOwnershipFrom }: EgressRuleWritten) => ({
+    ruleWritten: kind === "inserted",
+    ruleId: row.id,
+    ...(tookOwnershipFrom ? { takenOverFromSource: tookOwnershipFrom } : {}),
+  });
+  const [own, forParent] = written;
   return {
-    ruleWritten: outcome.kind === "inserted",
-    ruleId: outcome.row.id,
-    ...(outcome.kind === "duplicate" && outcome.tookOwnershipFrom
-      ? { takenOverFromSource: outcome.tookOwnershipFrom }
-      : {}),
+    ...(own ? fieldsOf(own) : {}),
+    ...(forParent ? { forParent: fieldsOf(forParent) } : {}),
   };
 }
 
@@ -497,6 +502,14 @@ async function resolveOnce(
     : NOT_ACTIONABLE;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: whose rules an answer that stays writes: an allow opens the parent the approval names together with the sub-agent, and a denial is the sub-agent's alone. */
+function agentsWritten(
+  row: PendingApprovalRow,
+  verdict: "allow" | "deny",
+): readonly string[] {
+  return verdict === "allow" ? agentsAnsweredFor(row) : [row.agentId];
+}
+
 async function writeRuleAndResolve(
   deps: CreateApprovalsServiceDeps,
   row: PendingApprovalRow,
@@ -509,22 +522,12 @@ async function writeRuleAndResolve(
   },
   ruleFields: Record<string, unknown>,
 ): Promise<ApprovalActionOutcome> {
-  const written = await deps.egressRuleWriter.insert({
-    id: randomUUID(),
-    agentId: row.agentId,
-    ...rule,
-    decidedBy: deps.actor,
-    source: "inbox",
-  });
-  if (written.kind === "verdict-clash") {
-    throw verdictConflict(
-      deps,
-      row,
-      rule.verdict,
-      ruleFields,
-      written.existing,
-    );
-  }
+  const written = await deps.egressRuleWriter.insertForEach(
+    agentsWritten(row, rule.verdict),
+    { ...rule, decidedBy: deps.actor, source: "inbox" },
+  );
+  if (written.kind === "verdict-clash")
+    throw verdictConflict(deps, row, rule.verdict, ruleFields, written);
   const casWon = await deps.repo.resolvePending(
     row.id,
     rule.verdict,
@@ -537,7 +540,7 @@ async function writeRuleAndResolve(
   if (casWon || expiredFlipped) emitResolved(row, rule.verdict);
   auditVerdict(deps, row, rule.verdict, {
     verdict: rule.verdict,
-    ...auditRuleFields(written),
+    ...auditRuleFields(written.rules),
     ...ruleFields,
   });
   return {
@@ -559,7 +562,7 @@ async function writeWebSearchRuleAndResolve(
     : await deps.repo.resolveExpired(row.id, verdict, deps.actor);
   if (!casWon && !expiredFlipped) return NOT_ACTIONABLE;
   await deps.webSearchRuleWriter.write({
-    agentId: row.agentId,
+    agentIds: agentsWritten(row, verdict),
     verdict,
     decidedBy: deps.actor,
   });

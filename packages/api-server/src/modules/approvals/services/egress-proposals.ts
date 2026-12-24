@@ -47,6 +47,13 @@ function isConcrete(input: EgressProposalInput): boolean {
   );
 }
 
+interface AllowRule {
+  host: string;
+  port?: number;
+  method: string;
+  pathPattern: string;
+}
+
 /**
  * UNIT_BOUNDARY_DESCRIPTION: an Agent proposes an egress rule to its owner
  * before it needs it, rather than waiting for a held request that nobody may
@@ -60,11 +67,33 @@ export function createEgressProposals(deps: {
   ruleMatcher: EgressRuleMatcher;
   agentId: string;
   ownerSub: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent; null for every other Agent. */
+  parentOf: (agentId: string) => Promise<string | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether one Agent's own rules let through every request an allow rule would. */
+  reaches: (agentId: string) => Promise<(allow: AllowRule) => boolean>;
   /* UNIT_BOUNDARY_DESCRIPTION: whether the Agent is a Restricted Agent. Nobody can allow a rule for one, so its proposal is refused with the reason and its owner is never shown a rule that can only be declined. */
   isRestricted?: (agentId: string) => Promise<boolean>;
   now?: () => number;
 }): EgressProposals {
   const now = deps.now ?? (() => Date.now());
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the parent the owner is asked for too: a sub-agent's, when its own rules do not let the whole proposed rule through. */
+  async function parentAskedFor({
+    host,
+    port,
+    method,
+    path,
+  }: EgressProposalInput): Promise<string | null> {
+    const parentId = await deps.parentOf(deps.agentId);
+    if (parentId === null) return null;
+    const reached = (await deps.reaches(parentId))({
+      host,
+      ...(port !== undefined ? { port } : {}),
+      method,
+      pathPattern: path,
+    });
+    return reached ? null : parentId;
+  }
 
   async function alreadyAllowed(input: EgressProposalInput): Promise<boolean> {
     if (!isConcrete(input)) return false;
@@ -81,7 +110,9 @@ export function createEgressProposals(deps: {
 
   return {
     async propose(input) {
-      if (await alreadyAllowed(input)) return { status: "already-allowed" };
+      const parentAgentId = await parentAskedFor(input);
+      if (parentAgentId === null && (await alreadyAllowed(input)))
+        return { status: "already-allowed" };
       if (await deps.isRestricted?.(deps.agentId))
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -118,6 +149,7 @@ export function createEgressProposals(deps: {
           method: input.method,
           path: input.path,
           reason: input.reason,
+          ...(parentAgentId === null ? {} : { parentAgentId }),
         },
         expiresAt: new Date(now() + EGRESS_PROPOSAL_TTL_MS),
       });
@@ -137,6 +169,7 @@ export function createEgressProposals(deps: {
           port: input.port ?? null,
           method: input.method,
           ...auditPath(input.path),
+          parent: parentAgentId,
         },
       });
       emit({

@@ -70,6 +70,7 @@ describe("approvals repository newest-pending lookups", () => {
       port: undefined,
       method: "GET",
       path: "/v1",
+      parentAgentId: null,
     });
     const { sql, params } = render();
 
@@ -92,11 +93,22 @@ describe("approvals repository newest-pending lookups", () => {
   it("omits expiry on web-search lookup", async () => {
     const { repo, render } = captureNewestPending();
 
-    await repo.findActivePendingWebSearch({ agentId: "agent-1", key: "k1" });
+    await repo.findActivePendingWebSearch({
+      agentId: "agent-1",
+      key: "k1",
+      parentAgentId: "builder",
+    });
     const { sql, params } = render();
 
     expect(sql).not.toContain('"expires_at" > now()');
-    expect(params).toEqual(["agent-1", "pending", "web_search", "k1", 1]);
+    expect(params).toEqual([
+      "agent-1",
+      "pending",
+      "web_search",
+      "k1",
+      "builder",
+      1,
+    ]);
   });
 
   // TEST_SCENARIO: MCP tool-call and Slack-post lookups keep the expiry predicate so an expired hold is never rejoined.

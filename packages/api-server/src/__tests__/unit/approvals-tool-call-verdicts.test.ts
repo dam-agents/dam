@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
 import {
   allowMethods,
+  fakeRuleWriter,
   makeFakeApprovalsRepo,
   makePendingApprovalRow,
   makeTestApprovalsService,
@@ -41,12 +42,10 @@ function makeService(row = toolCallRow()) {
   const service = makeTestApprovalsService({
     repo,
     webSearchRuleWriter: { write: async (input) => void rules.push(input) },
-    egressRuleWriter: {
-      insert: async (input) => {
-        rules.push(input);
-        throw new Error("a tool-call verdict writes no egress rule");
-      },
-    },
+    egressRuleWriter: fakeRuleWriter((rule) => {
+      rules.push(rule);
+      throw new Error("a tool-call verdict writes no egress rule");
+    }),
   });
   return { rows: fake.rows, rules, service };
 }

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 
 import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
+import { AllowedForParentNote } from "../../approvals/components/allowed-for-parent-note.js";
 import { ApprovalActionsMenu } from "../../approvals/components/approval-actions-menu.js";
 import { ApprovalDetailText } from "../../approvals/components/approval-detail-text.js";
 import { EgressRequestContent } from "../../approvals/components/egress-request-content.js";
@@ -134,6 +135,7 @@ function FeedRequestCard({
         </p>
       )}
 
+      <AllowedForParentNote approval={approval} className="mt-2" />
       <EgressRequestContent approval={approval} className="mt-2" />
       {expiredNote && (
         <p className="mt-2 text-sm text-muted-foreground">{expiredNote}</p>

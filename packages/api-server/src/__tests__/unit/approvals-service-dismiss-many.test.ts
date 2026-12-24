@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
 import {
+  fakeRuleWriter,
   makeFakeApprovalsRepo,
   makePendingApprovalRow,
   makeTestApprovalsService,
@@ -38,11 +39,9 @@ function makeService(rows: PendingApprovalRow[]) {
   };
   const service = makeTestApprovalsService({
     repo: fake.repo,
-    egressRuleWriter: {
-      insert: async () => {
-        throw new Error("dismissMany must not write a rule");
-      },
-    },
+    egressRuleWriter: fakeRuleWriter(() => {
+      throw new Error("dismissMany must not write a rule");
+    }),
     wrapperFrameSender: {
       send: async (_agentId, frame) => {
         frames.push(frame);

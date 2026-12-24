@@ -95,6 +95,7 @@ import {
 } from "./modules/agents/infrastructure/labels.js";
 import {
   storedParentOf,
+  webSearchControlOf,
   composeRestrictedBindingsSweep,
   composeAgentEditors,
   composeAgentResources,
@@ -104,7 +105,7 @@ import {
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,
-  turnOnRestrictedModelChecks,
+  composeWebSearchControlSweep,
   connectionGrantProvisioner,
   createAgentsRepository,
   createAgentRegistrySecretPort,
@@ -1145,9 +1146,14 @@ export async function bootstrap() {
   const ownerRequestsAvailable = ownerRequestsMode !== "off";
   const resolveAgentName = async (agentId: string) =>
     (await agentsRepo.getLive(agentId, undefined))?.name ?? null;
-  const resolveWebSearchControl = async (agentId: string) =>
-    (await agentsRepo.getLive(agentId, undefined))?.spec.webSearchControl ===
-    true;
+  const resolveWebSearchControl = webSearchControlOf({
+    agentOf: (agentId) => agentsRepo.getLive(agentId, undefined),
+    parentOf: storedParentOf(db),
+  });
+  const webSearchControl = webSearchControlOf({
+    agentOf: (agentId) => agentsRepo.get(agentId),
+    parentOf: storedParentOf(db),
+  });
 
   const runtimeDelivery = composeRuntimeDelivery({
     db,
@@ -1448,8 +1454,15 @@ export async function bootstrap() {
     3_600_000,
     () => connectionsBoot.accountLabelBackfill.tickOnce(),
   );
-  await periodicJobs.register("restricted-agent-model-checks", 3_600_000, () =>
-    turnOnRestrictedModelChecks(agentsRepo, runtimeDelivery.runtimeMutator),
+  await periodicJobs.retire("restricted-agent-model-checks");
+  await periodicJobs.register(
+    "held-web-search-control",
+    3_600_000,
+    composeWebSearchControlSweep({
+      db,
+      repo: agentsRepo,
+      runtimeMutator: runtimeDelivery.runtimeMutator,
+    }),
   );
 
   const { service: termsService, isAcceptedPort: isTermsAccepted } =
@@ -2335,8 +2348,7 @@ export async function bootstrap() {
     decide: async ({ requestId, answer, ownerSub, slackUserId, teamId }) => {
       if (answer === "approve-path" || answer === "approve-host") {
         const asked = await ownerRequestPorts?.view(requestId);
-        if (asked && !(await opensNetwork(ownerSub, asked.agentId)))
-          return "forbidden";
+        if (asked?.noRememberedAllow) return "forbidden";
       }
       const { service } = composeApprovalsService({
         db,
@@ -2751,11 +2763,7 @@ export async function bootstrap() {
     redis: sharedRedis,
     spend: spend.check,
     webSearch: {
-      ...createWebSearchGatePorts(
-        db,
-        async (agentId) =>
-          (await agentsRepo.get(agentId))?.spec.webSearchControl === true,
-      ),
+      ...createWebSearchGatePorts(db, webSearchControl, storedParentOf(db)),
       sessions: {
         isScheduled: async (agentId, sessionId) =>
           (await sessionDirectory.categorize([agentId], [sessionId])).get(
@@ -3416,8 +3424,7 @@ export async function bootstrap() {
     ...(webSearchProvider
       ? {
           webSearchFor: async (agentId: string) => {
-            const agent = await agentsRepo.get(agentId);
-            if (agent?.spec.webSearchControl !== true) return null;
+            if (!(await webSearchControl(agentId))) return null;
             return createAgentWebSearch({
               provider: webSearchProvider,
               recordSearch: ({ sessionId }) => {

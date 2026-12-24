@@ -47,6 +47,7 @@ function rowOf(
       },
       search: null,
       from: null,
+      parentAgentId: null,
       refusedIn: null,
       timesToday: 0,
       restart: { path: false, host: false },

@@ -141,7 +141,11 @@ export function buildListCommand(
                 row.id,
                 row.type,
                 row.agentId,
-                title + (subtitle ? ` ${subtitle}` : ""),
+                title +
+                  (subtitle ? ` ${subtitle}` : "") +
+                  ("parentAgentId" in row.payload && row.payload.parentAgentId
+                    ? ` · also for its parent ${row.payload.parentAgentId}`
+                    : ""),
                 row.status,
                 row.status === "pending"
                   ? formatRelative(row.expiresAt, now)

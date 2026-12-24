@@ -2,12 +2,16 @@ import type { ToolAccessGate } from "../../modules/approvals/services/tool-acces
 import type { RequestBounds } from "../../modules/approvals/services/request-bounds.js";
 import type { ToolCallLabels } from "../../modules/approvals/services/tool-call-hold.js";
 import type { ApprovalsRepository } from "../../modules/approvals/infrastructure/approvals-repository.js";
-import { createApprovalsService } from "../../modules/approvals/services/approvals-service.js";
+import {
+  createApprovalsService,
+  type EgressRuleWriter,
+} from "../../modules/approvals/services/approvals-service.js";
 import type { RedisBus, BusListener } from "../../core/redis-bus.js";
 import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
 
 // TEST_OVERVIEW: the bounds of an egress check whose suite is about the check itself: every request stays within them.
 export const noBounds: RequestBounds = {
+  parent: async () => ({ kind: "within" }),
   grants: async () => null,
 };
 
@@ -78,13 +82,14 @@ export function makeFakeApprovalsRepo(): FakeRepo {
       const row = rows.find((r) => r.id === id);
       return row ? { ...row } : null;
     },
-    findActivePendingWebSearch: async ({ agentId, key }) =>
+    findActivePendingWebSearch: async ({ agentId, key, parentAgentId }) =>
       rows.find(
         (r) =>
           r.agentId === agentId &&
           r.status === "pending" &&
           r.payload.kind === "web_search" &&
-          r.payload.key === key,
+          r.payload.key === key &&
+          (r.payload.parentAgentId ?? null) === parentAgentId,
       ) ?? null,
     findActivePendingSlackPost: async () => null,
     findActivePendingMcpToolCall: async ({ agentId, key }) =>
@@ -106,8 +111,13 @@ export function makeFakeApprovalsRepo(): FakeRepo {
               r.payload.host === shape.host &&
               r.payload.port === shape.port &&
               r.payload.method === shape.method &&
-              r.payload.path === shape.path
-            : r.payload.kind === shape.type && r.payload.key === shape.key;
+              r.payload.path === shape.path &&
+              (r.payload.parentAgentId ?? null) === shape.parentAgentId
+            : shape.type === "web_search"
+              ? r.payload.kind === "web_search" &&
+                r.payload.key === shape.key &&
+                (r.payload.parentAgentId ?? null) === shape.parentAgentId
+              : r.payload.kind === shape.type && r.payload.key === shape.key;
         return (
           shaped &&
           r.agentId === target.agentId &&
@@ -152,6 +162,7 @@ export function makeFakeApprovalsRepo(): FakeRepo {
       method,
       path,
       contentKey,
+      parentAgentId,
     }) => {
       return (
         rows.find(
@@ -164,7 +175,8 @@ export function makeFakeApprovalsRepo(): FakeRepo {
             r.payload.host === host &&
             r.payload.port === port &&
             r.payload.method === method &&
-            r.payload.path === path,
+            r.payload.path === path &&
+            (r.payload.parentAgentId ?? null) === parentAgentId,
         ) ?? null
       );
     },
@@ -342,6 +354,31 @@ export function makePendingApprovalRow(
   };
 }
 
+type WrittenRule = Parameters<EgressRuleWriter["insertForEach"]>[1] & {
+  agentId: string;
+};
+
+export function fakeRuleWriter(
+  onWrite: (rule: WrittenRule) => void = () => {},
+): EgressRuleWriter {
+  return {
+    insertForEach: async (agentIds, rule) => ({
+      kind: "written",
+      rules: agentIds.map((agentId) => {
+        onWrite({ agentId, ...rule });
+        return {
+          kind: "inserted",
+          row: {
+            id: `rule-${agentId}`,
+            verdict: rule.verdict,
+            source: "inbox",
+          },
+        };
+      }),
+    }),
+  };
+}
+
 export function makeTestApprovalsService(
   overrides: Partial<Parameters<typeof createApprovalsService>[0]> & {
     repo: ApprovalsRepository;
@@ -349,12 +386,7 @@ export function makeTestApprovalsService(
 ) {
   return createApprovalsService({
     webSearchRuleWriter: { write: async () => {} },
-    egressRuleWriter: {
-      insert: async (input) => ({
-        kind: "inserted",
-        row: { id: input.id, verdict: input.verdict, source: "inbox" },
-      }),
-    },
+    egressRuleWriter: fakeRuleWriter(),
     wrapperFrameSender: { send: async () => {} },
     isAgentOwnedBy: async () => true,
     ownerSub: "owner-1",

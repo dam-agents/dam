@@ -266,7 +266,9 @@ dam agent delete tester --yes
 - With `--parent`, the create takes `--description`, the avatar flags, `--harness`, `--model`, `--wait`, `--timeout` and `--json`, and refuses every other flag.
   The sub-agent runs on its parent's template.
   It starts with one model provider its parent holds, and with DAM's own connection when its parent holds it.
-  It holds no other connection of its parent's and no network rule; its parent grants it connections and network rules the parent holds, and only the user grants it anything else.
+  It holds no other connection of its parent's and no network rule; its parent grants it connections and network rules the parent holds.
+  A request of a sub-agent goes out only when its parent's network rules allow it too.
+  Where the parent's rules say nothing of it, the user is asked once for both, and an allow opens it for the parent too; a deny of the parent refuses it without asking.
 - Sub-agents are one level deep: a sub-agent makes none.
   An agent holds at most ten, unless the operator changed the limit; the refusal says so.
 - `dam agent list` shows a PARENT column when one of the agents listed is a sub-agent.
@@ -316,7 +318,8 @@ The owner turns Apps on in the web app's Settings, and turns on the agent's `app
 - Enter it with `ssh app-<name>`, which wakes it first; `scp`, port forwards and `docker save IMAGE | ssh app-<name> k3s ctr images import -` work.
 - It starts with no connections and no network rules, so it reaches no host at first.
   Copy your rules for a host to it with `dam network copy <app-id> --host api.example.com`, and grant it a connection of yours with `dam connection grant <app-id> --connection github`.
-  Its network approvals are its own, named after it; only the user gives it more than you hold.
+  Its network approvals are its own, named after it.
+  Where your network rules say nothing of a request, the user is asked for both of you, and a deny of yours refuses it.
 
 ### Starter kits
 
@@ -657,6 +660,7 @@ dam approval list --json
 
 `dam approval approve <id>` and `dam approval deny <id>` answer a pending request.
 For a network request they write a permanent rule for its host, method and path unless you pass `--once`, which answers only this one request.
+A request marked `also for its parent` is a sub-agent's, for something its parent is not allowed either: approving it allows both, so say so to the user.
 A request to go past a spend limit is an approval too: approving it allows one more limit amount of spend today.
 A rule a DAM agent proposed ahead of need is one too: approving it writes that rule, denying it writes none.
 As an agent, propose a rule you will need, such as for a job that runs while nobody watches, with `dam network propose <host> --reason "<one sentence>"`.

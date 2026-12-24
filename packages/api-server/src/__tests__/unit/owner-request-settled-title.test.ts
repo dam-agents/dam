@@ -29,6 +29,7 @@ function rowOf(overrides: Partial<OwnerRequestView>): CardRow {
       network: null,
       search: { query: "dam release notes", followUps: 0, flagged: null },
       from: null,
+      parentAgentId: null,
       refusedIn: null,
       timesToday: 1,
       restart: { path: false, host: false },

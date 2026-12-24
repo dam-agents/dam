@@ -12,7 +12,8 @@ export interface RecordOwners {
   schedule: (id: string) => Promise<{ agentId: string } | null>;
   egressRule: (id: string) => Promise<{ agentId: string } | null>;
   environment: (id: string) => Promise<{ owningAgentId: string } | null>;
-  approval: (id: string) => Promise<{ agentId: string } | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: every Agent an answer to the approval is about: the one that asked, and the parent it names when the owner answers for both. */
+  approval: (id: string) => Promise<{ agentIds: readonly string[] } | null>;
   artifact: (
     id: string,
   ) => Promise<{ owner: string; agentId: string | null } | null>;
@@ -37,17 +38,19 @@ export function createResourceResolver(
     );
     return nodes.includes(null) ? null : (nodes as AgentResource[]);
   };
-  const each = <T>(
+  const each = async <T>(
     ids: readonly string[],
     read: (id: string) => Promise<T | null>,
-    agentOf: (record: T) => string,
-  ) =>
-    Promise.all(
-      ids.map(async (id) => {
-        const record = await read(id);
-        return record === null ? null : agentOf(record);
-      }),
-    );
+    agentOf: (record: T) => string | readonly string[],
+  ): Promise<readonly (string | null)[]> =>
+    (
+      await Promise.all(
+        ids.map(async (id) => {
+          const record = await read(id);
+          return record === null ? null : agentOf(record);
+        }),
+      )
+    ).flat();
 
   return (ref) =>
     match(ref)
@@ -68,7 +71,7 @@ export function createResourceResolver(
         ),
       )
       .with({ kind: "approvals" }, async ({ approvalIds }) =>
-        agentsOf(await each(approvalIds, owners.approval, (a) => a.agentId)),
+        agentsOf(await each(approvalIds, owners.approval, (a) => a.agentIds)),
       )
       .with({ kind: "artifact" }, async ({ artifactId }) => {
         const artifact = await owners.artifact(artifactId);
