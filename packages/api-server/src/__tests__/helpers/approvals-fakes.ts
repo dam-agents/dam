@@ -1,9 +1,15 @@
 import type { ToolAccessGate } from "../../modules/approvals/services/tool-access-gate.js";
+import type { RequestBounds } from "../../modules/approvals/services/request-bounds.js";
 import type { ToolCallLabels } from "../../modules/approvals/services/tool-call-hold.js";
 import type { ApprovalsRepository } from "../../modules/approvals/infrastructure/approvals-repository.js";
 import { createApprovalsService } from "../../modules/approvals/services/approvals-service.js";
 import type { RedisBus, BusListener } from "../../core/redis-bus.js";
 import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
+
+// TEST_OVERVIEW: the bounds of an egress check whose suite is about the check itself: every request stays within them.
+export const noBounds: RequestBounds = {
+  grants: async () => null,
+};
 
 export interface FakeRepo {
   repo: ApprovalsRepository;

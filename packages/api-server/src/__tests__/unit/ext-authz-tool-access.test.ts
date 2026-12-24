@@ -14,6 +14,7 @@ import type { ToolCallLabels } from "../../modules/approvals/services/tool-call-
 import {
   makeFakeApprovalsBus,
   makeFakeApprovalsRepo,
+  noBounds,
   noToolCallLabels,
 } from "../helpers/approvals-fakes.js";
 
@@ -132,6 +133,7 @@ function world(
   const repo = makeFakeApprovalsRepo();
   const bus = makeFakeApprovalsBus();
   const gate = createExtAuthzGate({
+    bounds: noBounds,
     repo: repo.repo,
     bus: bus.bus,
     cardReach: unlinkedReach,

@@ -4,6 +4,7 @@ import type {
   ExtAuthzDecision,
   ExtAuthzGate,
   GatewayBody,
+  InjectedCredential,
 } from "../../modules/approvals/compose.js";
 import {
   parseSpendMetadata,
@@ -38,6 +39,10 @@ const GRPC_STATUS_PERMISSION_DENIED = 7;
 // UNIT_BOUNDARY_DESCRIPTION: the largest Check the server takes: a gateway sends a model call's whole body when web search control is on, up to 32 MiB, the Messages API's own limit, and a request's whole body to a host whose Connection can be read only, up to 4 MiB; the request's attributes ride beside it.
 const MAX_CHECK_BYTES = 33 << 20;
 const PARTIAL_BODY_HEADER = "x-envoy-auth-partial-body";
+
+// UNIT_BOUNDARY_DESCRIPTION: where the route a request took names the Connection credentials the gateway injects on it: `<connection>=<key>` entries, comma-separated, with an empty key for a Connection's own Secret. An empty value injects none.
+const CREDENTIALS_CONTEXT_KEY = "platform.credentials";
+const CREDENTIAL_ENTRY = /^([A-Za-z0-9._~-]+)=([A-Za-z0-9._-]*)$/u;
 
 export interface ExtAuthzGrpcAppDeps {
   port: number;
@@ -147,6 +152,25 @@ export async function startExtAuthzGrpcApp(
           return;
         }
 
+        const injects = injectedCredentialsOf(
+          sentHttp !== undefined,
+          call.request.attributes?.contextExtensions,
+        );
+        if (injects === "malformed") {
+          securityLog("warn", "egress.decision", {
+            category: "egress",
+            actor: null,
+            actorKind: "agent",
+            surface: "ext-authz",
+            agentId,
+            target: host,
+            decision: "deny",
+            reason: "malformed-credentials",
+          });
+          callback(null, denied("malformed credentials context"));
+          return;
+        }
+
         const meter =
           call.request.attributes?.metadataContext?.filterMetadata[
             SPEND_METADATA_NAMESPACE
@@ -178,6 +202,7 @@ export async function startExtAuthzGrpcApp(
           connectionId:
             httpReq?.headers[CONNECTION_EGRESS_ADDRESS_HEADER] ?? null,
           tlsHost: sni ? stripPort(sni) : null,
+          injects,
           signal: cancelled.signal,
           spendCall: spend && {
             callId: spend.callId,
@@ -300,6 +325,24 @@ export function gatewayBodyOf(httpReq: {
       (length !== undefined && Number(length) !== bytes.length),
     bytes,
   };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the Connection credentials the gateway says it injects on a request. A connection it passes on without opening takes no credential, so it injects none. An opened request with no such context comes from a gateway rendered before it said so, and reads as null. A value that is not a well-formed list is malformed, and the caller refuses it.
+export function injectedCredentialsOf(
+  opened: boolean,
+  context: Readonly<Record<string, string>> | undefined,
+): readonly InjectedCredential[] | null | "malformed" {
+  if (!opened) return [];
+  const value = context?.[CREDENTIALS_CONTEXT_KEY];
+  if (value === undefined) return null;
+  if (value === "") return [];
+  const injects: InjectedCredential[] = [];
+  for (const entry of value.split(",")) {
+    const found = CREDENTIAL_ENTRY.exec(entry);
+    if (!found?.[1]) return "malformed";
+    injects.push({ connectionId: found[1], key: found[2] || null });
+  }
+  return injects;
 }
 
 function stripPort(host: string): string {

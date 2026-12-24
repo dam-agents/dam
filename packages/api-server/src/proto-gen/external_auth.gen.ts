@@ -26,11 +26,22 @@ export interface AttributeContext {
   destination: Peer | undefined;
   request: Request | undefined;
   /**
+   * Set by the route the request took: which Connection credentials the
+   * gateway injects on it, under the key `platform.credentials`.
+   */
+  contextExtensions: { [key: string]: string };
+  /**
    * Populated on model-provider chains: the gateway's spend meter writes its
    * metadata namespace before the ext_authz filter runs.
    */
   metadataContext: Metadata | undefined;
   tlsSession: TLSSession | undefined;
+  _unknownFields?: { [key: number]: Uint8Array[] } | undefined;
+}
+
+export interface AttributeContext_ContextExtensionsEntry {
+  key: string;
+  value: string;
   _unknownFields?: { [key: number]: Uint8Array[] } | undefined;
 }
 
@@ -253,6 +264,7 @@ function createBaseAttributeContext(): AttributeContext {
     source: undefined,
     destination: undefined,
     request: undefined,
+    contextExtensions: {},
     metadataContext: undefined,
     tlsSession: undefined,
     _unknownFields: {},
@@ -273,6 +285,14 @@ export const AttributeContext: MessageFns<AttributeContext> = {
     if (message.request !== undefined) {
       Request.encode(message.request, writer.uint32(34).fork()).join();
     }
+    globalThis.Object.entries(message.contextExtensions).forEach(
+      ([key, value]: [string, string]) => {
+        AttributeContext_ContextExtensionsEntry.encode(
+          { key: key as any, value },
+          writer.uint32(82).fork(),
+        ).join();
+      },
+    );
     if (message.metadataContext !== undefined) {
       Metadata.encode(message.metadataContext, writer.uint32(90).fork()).join();
     }
@@ -330,6 +350,20 @@ export const AttributeContext: MessageFns<AttributeContext> = {
             message.request = Request.decode(reader, reader.uint32());
             continue;
           }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            const entry10 = AttributeContext_ContextExtensionsEntry.decode(
+              reader,
+              reader.uint32(),
+            );
+            if (entry10.value !== undefined) {
+              message.contextExtensions[entry10.key] = entry10.value;
+            }
+            continue;
+          }
           case 11: {
             if (tag !== 90) {
               break;
@@ -383,6 +417,20 @@ export const AttributeContext: MessageFns<AttributeContext> = {
       object.request !== undefined && object.request !== null
         ? Request.fromPartial(object.request)
         : undefined;
+    message.contextExtensions = (
+      globalThis.Object.entries(object.contextExtensions ?? {}) as [
+        string,
+        string,
+      ][]
+    ).reduce(
+      (acc: { [key: string]: string }, [key, value]: [string, string]) => {
+        if (value !== undefined) {
+          acc[key] = globalThis.String(value);
+        }
+        return acc;
+      },
+      {},
+    );
     message.metadataContext =
       object.metadataContext !== undefined && object.metadataContext !== null
         ? Metadata.fromPartial(object.metadataContext)
@@ -394,6 +442,103 @@ export const AttributeContext: MessageFns<AttributeContext> = {
     return message;
   },
 };
+
+function createBaseAttributeContext_ContextExtensionsEntry(): AttributeContext_ContextExtensionsEntry {
+  return { key: "", value: "", _unknownFields: {} };
+}
+
+export const AttributeContext_ContextExtensionsEntry: MessageFns<AttributeContext_ContextExtensionsEntry> =
+  {
+    encode(
+      message: AttributeContext_ContextExtensionsEntry,
+      writer: BinaryWriter = new BinaryWriter(),
+    ): BinaryWriter {
+      if (message.key !== "") {
+        writer.uint32(10).string(message.key);
+      }
+      if (message.value !== "") {
+        writer.uint32(18).string(message.value);
+      }
+      if (message._unknownFields !== undefined) {
+        for (const [key, values] of globalThis.Object.entries(
+          message._unknownFields,
+        )) {
+          const tag = parseInt(key, 10);
+          for (const value of values) {
+            writer.uint32(tag).raw(value);
+          }
+        }
+      }
+      return writer;
+    },
+
+    decode(
+      input: BinaryReader | Uint8Array,
+      length?: number,
+    ): AttributeContext_ContextExtensionsEntry {
+      const reader =
+        input instanceof BinaryReader ? input : new BinaryReader(input);
+      const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+      if (previousRecursionDepth >= 100) {
+        throw new globalThis.Error("protobuf decode recursion limit exceeded");
+      }
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+      try {
+        const end = length === undefined ? reader.len : reader.pos + length;
+        const message = createBaseAttributeContext_ContextExtensionsEntry();
+        while (reader.pos < end) {
+          const tag = reader.uint32();
+          switch (tag >>> 3) {
+            case 1: {
+              if (tag !== 10) {
+                break;
+              }
+
+              message.key = reader.string();
+              continue;
+            }
+            case 2: {
+              if (tag !== 18) {
+                break;
+              }
+
+              message.value = reader.string();
+              continue;
+            }
+          }
+          if ((tag & 7) === 4 || tag === 0) {
+            break;
+          }
+          const buf = reader.skip(tag & 7);
+
+          const list = message._unknownFields![tag];
+
+          if (list === undefined) {
+            message._unknownFields![tag] = [buf];
+          } else {
+            list.push(buf);
+          }
+        }
+        return message;
+      } finally {
+        (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+      }
+    },
+
+    create(
+      base?: DeepPartial<AttributeContext_ContextExtensionsEntry>,
+    ): AttributeContext_ContextExtensionsEntry {
+      return AttributeContext_ContextExtensionsEntry.fromPartial(base ?? {});
+    },
+    fromPartial(
+      object: DeepPartial<AttributeContext_ContextExtensionsEntry>,
+    ): AttributeContext_ContextExtensionsEntry {
+      const message = createBaseAttributeContext_ContextExtensionsEntry();
+      message.key = object.key ?? "";
+      message.value = object.value ?? "";
+      return message;
+    },
+  };
 
 function createBaseMetadata(): Metadata {
   return { filterMetadata: {}, _unknownFields: {} };
