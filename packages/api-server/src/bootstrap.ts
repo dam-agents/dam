@@ -1334,6 +1334,7 @@ export async function bootstrap() {
     brandName: config.brand.name,
     damSkill,
     curveBenderDeployment: config.curveBenderDeployment !== null,
+    githubPersonalAccessTokens: config.connectionsGithubPersonalAccessTokens,
     e2eEnabled: config.e2eEnabled,
     secretStore,
     pendingFlowStore: createRedisTtlStore(

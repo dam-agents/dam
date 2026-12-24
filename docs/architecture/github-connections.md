@@ -1,6 +1,6 @@
 # GitHub Connections
 
-Last verified: 2026-12-10
+Last verified: 2026-12-24
 
 GitHub reaches an agent through three kinds of [Connection](connections.md): a personal access token, a sign-in made through a GitHub App, and a GitHub App installation.
 A token is an ordinary Connection.
@@ -16,6 +16,14 @@ An Agent holds a parent through a grant with its own scope, and its gateway send
 
 The gateway adds a github.com Connection's token on four hosts: the API, github.com for `git` over HTTPS, the raw file host, and the upload host for attachments.
 The agent holds only the Connection's placeholder ([credential-gateway](credential-gateway.md)).
+
+### Personal access tokens
+
+An install offers tokens only when `connections.githubPersonalAccessTokens` is on in the chart values ([`helm/values.yaml`](../../helm/values.yaml)); it is off by default.
+With it off, the catalog still names both token templates, for github.com and for GitHub Enterprise, but marks them turned off, so no connect form offers them.
+The api-server refuses a new token Connection, a new value for an existing one, and a secret-entry link for either, from every caller.
+A token Connection made while tokens were on keeps working.
+Its row says that tokens are off and that the owner connects GitHub through the sign-in or an App instead.
 
 ### Sign-ins and installations
 
@@ -89,6 +97,7 @@ Tokens and installations do not move; the user makes them again on the new host.
 - A refused scope fails one grant token and never falls back to a wider token.
 - A GitHub App's private key never leaves the api-server.
 - A token is never assumed valid on another host.
+- With personal access tokens off, no caller makes a token Connection or replaces a token's value.
 
 ## Related
 

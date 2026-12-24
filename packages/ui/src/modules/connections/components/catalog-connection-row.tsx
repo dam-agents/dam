@@ -19,6 +19,7 @@ import {
 } from "./connection-row-actions.js";
 import { ConnectionRowDetail } from "./connection-row-detail.js";
 import { ConnectionUsedBy } from "./connection-used-by.js";
+import { DisabledTemplateNote } from "./disabled-template-note.js";
 import { FullAccessMark } from "./full-access-mark.js";
 import { RetiredHostNote } from "./retired-host-note.js";
 
@@ -204,6 +205,7 @@ export function CatalogConnectionRow({
           </>
         )}
         {!paused && <RetiredHostNote connection={connection} />}
+        {!paused && <DisabledTemplateNote connection={connection} />}
         {agentAccess && agentsOpen && (
           <AgentAccessList connection={connection} lines={agentAccess.lines} />
         )}

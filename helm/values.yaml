@@ -1409,6 +1409,13 @@ connections:
     # way. The platform's own Connection is not affected: it is a header
     # Connection with no MCP endpoint, so setup reads no address for it.
     allowPrivateTargets: false
+  # -- Let users connect GitHub and GitHub Enterprise with a personal access
+  # token. Off by default: users connect GitHub through the GitHub sign-in or a
+  # GitHub App, the connect form offers no token, and the api-server refuses to
+  # make a token Connection or to replace an existing token. A token Connection
+  # made while this was on keeps working, and its row asks the owner to connect
+  # GitHub again through the sign-in or an App. Set it to true to offer tokens.
+  githubPersonalAccessTokens: false
 
 # -- API Server
 apiServer:

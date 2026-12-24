@@ -35,7 +35,9 @@ import { createAgentSecretRequests } from "../../modules/connections/services/ag
 
 configureLogger({ level: "error", write: () => {} });
 
-const templates = createConnectionTemplateRegistry(buildCatalog());
+const templates = createConnectionTemplateRegistry(
+  buildCatalog({}, { githubPersonalAccessTokens: true }),
+);
 
 function world(
   opts: {

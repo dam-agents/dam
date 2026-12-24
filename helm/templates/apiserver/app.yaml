@@ -382,6 +382,10 @@ spec:
             - name: CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS
               value: "true"
             {{- end }}
+            {{- if .Values.connections.githubPersonalAccessTokens }}
+            - name: CONNECTIONS_GITHUB_PERSONAL_ACCESS_TOKENS
+              value: "true"
+            {{- end }}
             - name: ACTIVITY_HMAC_KEY
               valueFrom:
                 secretKeyRef:
