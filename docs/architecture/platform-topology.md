@@ -1,6 +1,6 @@
 # Platform topology
 
-Last verified: 2026-12-09
+Last verified: 2026-12-23
 
 DAM runs as a few long-lived parts on Kubernetes.
 The `controller` turns the fleet's record into running parts.
