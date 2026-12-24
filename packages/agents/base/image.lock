@@ -96,6 +96,34 @@ checksum_source = "mise-versions"
 url = "https://github.com/docker/compose/releases/download/v5.8.0/docker-compose-linux-x86_64"
 url_api = "https://api.github.com/repos/docker/compose/releases/assets/759067214"
 
+[[tools."github:opencontainers/runc"]]
+version = "1.6.1"
+backend = "github:opencontainers/runc"
+specifiers = ["1.6.1"]
+
+[tools."github:opencontainers/runc".options]
+asset_pattern = "runc.arm64"
+
+[tools."github:opencontainers/runc"."platforms.linux-arm64"]
+checksum = "sha256:ee5749fa3e7478e8579c4c74db8d83f1a3636ce89f9527a83b573b468ab6eca5"
+url = "https://github.com/opencontainers/runc/releases/download/v1.6.1/runc.arm64"
+url_api = "https://api.github.com/repos/opencontainers/runc/releases/assets/899454126"
+provenance = "github-attestations"
+
+[[tools."github:opencontainers/runc"]]
+version = "1.6.1"
+backend = "github:opencontainers/runc"
+specifiers = ["1.6.1"]
+
+[tools."github:opencontainers/runc".options]
+asset_pattern = "runc.amd64"
+
+[tools."github:opencontainers/runc"."platforms.linux-x64"]
+checksum = "sha256:6365b6142b042ad76e8bee7e9d2e55713f6ff67e7a764590257fc70b1a63fac8"
+url = "https://github.com/opencontainers/runc/releases/download/v1.6.1/runc.amd64"
+url_api = "https://api.github.com/repos/opencontainers/runc/releases/assets/899454085"
+provenance = "github-attestations"
+
 [[tools."http:docker"]]
 version = "29.10.1"
 backend = "http:docker"
