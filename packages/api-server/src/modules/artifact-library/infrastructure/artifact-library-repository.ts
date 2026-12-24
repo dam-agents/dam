@@ -41,6 +41,7 @@ export interface ArtifactRow {
   version: number;
   visibility: ArtifactVisibility;
   interactive: boolean;
+  agentRestricted: boolean;
   expiresAt: Date | null;
   viewCount: number;
   createdAt: Date;
@@ -194,6 +195,10 @@ export interface ArtifactLibraryRepository {
   ): Promise<FolderWrite<true>>;
 
   listExpiredBefore(cutoff: Date, limit: number): Promise<ArtifactRow[]>;
+  listRestrictedAgentIds(): Promise<string[]>;
+  listOfRestrictedAgent(
+    agentId: string,
+  ): Promise<Pick<ArtifactRow, "id" | "owner">[]>;
 }
 
 async function lockFolderFor(
@@ -268,6 +273,7 @@ export function createArtifactLibraryRepository(
       artifactVisibilitySchema.parse(value),
     ),
     interactive: artifactsTable.interactive,
+    agentRestricted: artifactsTable.agentRestricted,
     expiresAt: artifactsTable.expiresAt,
     viewCount: artifactsTable.viewCount,
     createdAt: artifactsTable.createdAt,
@@ -312,6 +318,26 @@ export function createArtifactLibraryRepository(
         .where(and(eq(artifactsTable.id, id), eq(artifactsTable.owner, owner)))
         .limit(1);
       return row ?? null;
+    },
+
+    async listRestrictedAgentIds() {
+      const rows = await db
+        .selectDistinct({ agentId: artifactsTable.agentId })
+        .from(artifactsTable)
+        .where(eq(artifactsTable.agentRestricted, true));
+      return rows.flatMap((r) => (r.agentId === null ? [] : [r.agentId]));
+    },
+
+    async listOfRestrictedAgent(agentId) {
+      return db
+        .select({ id: artifactsTable.id, owner: artifactsTable.owner })
+        .from(artifactsTable)
+        .where(
+          and(
+            eq(artifactsTable.agentId, agentId),
+            eq(artifactsTable.agentRestricted, true),
+          ),
+        );
     },
 
     async getArtifactBySlug(slug) {

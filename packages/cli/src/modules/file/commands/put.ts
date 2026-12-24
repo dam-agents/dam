@@ -1,4 +1,5 @@
-import { type FileHandle, open } from "node:fs/promises";
+import { openAsBlob } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Command } from "commander";
 import type { AgentService } from "../../agent/index.js";
@@ -15,6 +16,7 @@ import {
   payloadTooLargeMessage,
   type FileCommandDeps,
 } from "./shared.js";
+import { TransferFailedError } from "../infrastructure/transfer.js";
 
 export function buildFilePutCommand(deps: FileCommandDeps): Command {
   return new Command("put")
@@ -34,65 +36,52 @@ export function buildFilePutCommand(deps: FileCommandDeps): Command {
         remotePath: string,
         opts: { server?: string; overwrite?: boolean },
       ) => {
-        const { host, svc, agent, trpc } = await openAgentFilesClient(
+        const { host, svc, agent, trpc, transfer } = await openAgentFilesClient(
           deps,
           ref,
           opts.server,
         );
 
         const absLocal = resolve(localPath);
-        let fh: FileHandle;
+        let blob: Blob;
         try {
-          fh = await open(absLocal, "r");
-        } catch (e) {
-          process.stderr.write(
-            `error: cannot read ${absLocal}: ${(e as Error).message}\n`,
-          );
-          process.exit(EXIT_INVALID_INPUT);
-        }
-        let buf: Buffer;
-        try {
-          const stats = await fh.stat();
-          if (stats.isDirectory()) {
-            await fh.close();
+          if ((await stat(absLocal)).isDirectory()) {
             process.stderr.write(
               `error: ${absLocal} is a directory; \`dam file put\` uploads a single file. Use \`dam import\` for directories.\n`,
             );
-            process.exit(EXIT_INVALID_INPUT);
+            return process.exit(EXIT_INVALID_INPUT);
           }
-          buf = await fh.readFile();
+          blob = await openAsBlob(absLocal);
         } catch (e) {
-          await fh.close();
           process.stderr.write(
             `error: cannot read ${absLocal}: ${(e as Error).message}\n`,
           );
-          process.exit(EXIT_RUNTIME_FAILURE);
-        } finally {
-          await fh.close();
+          return process.exit(EXIT_INVALID_INPUT);
         }
 
-        const contentBase64 = buf.toString("base64");
-
+        const overwrite = opts.overwrite === true;
         try {
-          await trpc.files.upload.mutate({
-            path: remotePath,
-            contentBase64,
-            overwrite: !!opts.overwrite,
-          });
+          const sent = await transfer.upload(remotePath, blob, overwrite);
+          if (!sent)
+            await trpc.files.upload.mutate({
+              path: remotePath,
+              contentBase64: await readFile(absLocal, "base64"),
+              overwrite,
+            });
         } catch (e) {
-          await printTrpcUploadError(e, remotePath, svc, agent, host);
+          await printUploadError(e, remotePath, svc, agent, host);
           process.exit(EXIT_RUNTIME_FAILURE);
         }
 
         process.stdout.write(
-          `Uploaded ${buf.length} bytes to ${remotePath} on ${agent.name}.\n`,
+          `Uploaded ${blob.size} bytes to ${remotePath} on ${agent.name}.\n`,
         );
         process.exit(EXIT_SUCCESS);
       },
     );
 }
 
-async function printTrpcUploadError(
+async function printUploadError(
   e: unknown,
   remotePath: string,
   svc: AgentService,
@@ -100,24 +89,23 @@ async function printTrpcUploadError(
   host: string,
 ): Promise<void> {
   const code = trpcErrorCode(e);
-  if (code === "CONFLICT") {
+  const status = e instanceof TransferFailedError ? e.status : undefined;
+  if (code === "CONFLICT" || status === 409) {
     process.stderr.write(
       `error: ${remotePath} already exists on the agent; pass --overwrite to clobber\n`,
     );
     return;
   }
-  if (code === "FORBIDDEN") {
+  if (code === "FORBIDDEN" || status === 403) {
     process.stderr.write(`error: forbidden path: ${remotePath}\n`);
     return;
   }
   if (code === "PAYLOAD_TOO_LARGE") {
-    process.stderr.write(
-      payloadTooLargeMessage(
-        remotePath,
-        e,
-        " (use `dam import` for bulk transfer)",
-      ),
-    );
+    process.stderr.write(payloadTooLargeMessage(remotePath, e));
+    return;
+  }
+  if (e instanceof TransferFailedError) {
+    process.stderr.write(`error: ${e.message}\n`);
     return;
   }
   return exitOnAgentCallError(e, svc, agent, host);

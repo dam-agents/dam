@@ -33,6 +33,7 @@ import {
   ChannelType,
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
 } from "api-server-api";
+import { LEAVING_PATH } from "api-server-api/static-page";
 import {
   createAgentInformer,
   createApi,
@@ -146,6 +147,10 @@ import {
   type SlackOAuthPending,
 } from "./modules/channels/infrastructure/slack.js";
 import type { SlackLinkConfirm } from "./modules/channels/infrastructure/slack-oauth.js";
+import {
+  type AgentFileStreamsFactory,
+  createAgentFileStreams,
+} from "./modules/channels/infrastructure/agent-file-streams.js";
 import { createAgentWorkspaceFiles } from "./modules/channels/infrastructure/agent-workspace-files.js";
 import { DEFAULT_SETTLE_MS } from "./modules/channels/domain/turn-coalescing.js";
 import { createBoltSlackGateway } from "./modules/channels/infrastructure/bolt-slack-gateway.js";
@@ -294,6 +299,11 @@ import {
   type StreamTicketHolder,
 } from "./apps/api-server/agent-proxies/browser-stream-tickets.js";
 import {
+  createFileDownloadTickets,
+  FILE_DOWNLOAD_TICKET_TTL_MS,
+  type FileDownloadTicketHolder,
+} from "./apps/api-server/agent-proxies/file-download-tickets.js";
+import {
   contentHostApp,
   createBrowserStreamApp,
 } from "./apps/api-server/routes/browser-stream.js";
@@ -321,6 +331,8 @@ import {
   createAgentApiClient,
   createByLinkHostGate,
   createContentApp,
+  createStaticPagesInWorker,
+  composeRestrictedArtifactsCleanup,
   createShareAuthRoutes,
   loginPath,
   readShareSignIn,
@@ -328,6 +340,9 @@ import {
   createShareHostApp,
   shareSessionCookie,
   type ArtifactLibraryFor,
+  ARTIFACT_RELAY_TTL_MS,
+  createArtifactRelayDownloads,
+  type RelayedArtifact,
 } from "./modules/artifact-library/index.js";
 import { withChannelArtifactLinks } from "./modules/artifact-library/channel-links.js";
 import type { LinkOutboundArtifacts } from "./modules/channels/infrastructure/outbound-artifact-links.js";
@@ -423,6 +438,8 @@ import {
   createRestrictedModelConnections,
   listRestrictedHarnesses,
   createRestrictedConnectionHosts,
+  createGrantRefresher,
+  createHeldCredentialKeys,
   createToolAccessConnections,
   createToolCallLabels,
   listConnectionGrantAgentIds,
@@ -448,6 +465,10 @@ import {
   type AgentCleanupSource,
 } from "./sagas/agent-artifacts-sweeper.js";
 import { createPeriodicJobs } from "./core/periodic-jobs.js";
+import {
+  createTransferBudget,
+  TRANSFER_WAIT_MS,
+} from "./core/transfer-budget.js";
 import { createRedisTtlStore } from "./core/ttl-store.js";
 import {
   createMeshSelfcheck,
@@ -543,7 +564,16 @@ export async function bootstrap() {
   reportUsageViewGrants(getLogger(), await reconcileUsageViewGrants(db));
   reportControlGrants(getLogger(), await reconcileControlGrants(db));
 
+  const transferBudget = createTransferBudget({
+    bytesPerSecond: config.transferBytesPerSecond,
+    maxConcurrent: config.transferMaxConcurrent,
+    maxPerHolder: Math.max(1, Math.floor(config.transferMaxConcurrent / 4)),
+    waitMs: TRANSFER_WAIT_MS,
+  });
+  const agentFileStreams: AgentFileStreamsFactory = (agentId) =>
+    createAgentFileStreams(agentId, config.namespace, transferBudget);
   const artifactsModule = composeArtifactsModule({
+    budget: transferBudget,
     maxBytes: config.maxArtifactBytes,
     objectStorage: config.objectStorageEndpoint
       ? {
@@ -938,6 +968,22 @@ export async function bootstrap() {
       "browser-stream:ticket",
       BROWSER_STREAM_TICKET_TTL_MS,
     ),
+  });
+  const fileDownloadTickets = createFileDownloadTickets({
+    held: createRedisTtlStore<FileDownloadTicketHolder>(
+      sharedRedis,
+      "file-download:ticket",
+      FILE_DOWNLOAD_TICKET_TTL_MS,
+    ),
+  });
+  const artifactRelayDownloads = createArtifactRelayDownloads({
+    held: createRedisTtlStore<RelayedArtifact>(
+      sharedRedis,
+      "artifact-download:ticket",
+      ARTIFACT_RELAY_TTL_MS,
+    ),
+    artifacts,
+    budget: transferBudget,
   });
   const shareRelayTokens = composeShareRelayTokens({ redis: sharedRedis });
   const shareSignInFor = (set: AddressSet, storePrefix: string) => ({
@@ -2104,6 +2150,14 @@ export async function bootstrap() {
     prompts: artifactPrompts,
   });
   const brandIcon = createBrandIconRoutes();
+  const staticPagesFor = createStaticPagesInWorker({
+    entry: new URL("./static-page-worker.js", import.meta.url),
+  });
+  const staticPagesInApp = staticPagesFor({
+    insideHosts,
+    leaving: LEAVING_PATH,
+    self: "about:srcdoc",
+  });
   const agentFavicon = createAgentFavicon({
     getAgent: (id, owner) => agentsRepo.get(id, owner),
   });
@@ -2155,6 +2209,11 @@ export async function bootstrap() {
             agentState: pageAgentState,
             shareBaseUrl: signIn.set.shareBaseUrl,
             sealed: sealedArtifactsOnFor,
+            staticPages: staticPagesFor({
+              insideHosts,
+              leaving: new URL(LEAVING_PATH, signIn.set.shareBaseUrl).href,
+              self: "",
+            }),
           }),
         }),
       },
@@ -2180,8 +2239,11 @@ export async function bootstrap() {
       sessionHeld: (agentId, sessionId) =>
         sessionDirectory.has(agentId, sessionId),
       sealed: sealedArtifactsOnFor,
-      isRestrictedAgent: async (agentId) =>
-        (await agentsRepo.get(agentId))?.restricted === true,
+      isRestrictedAgent: async (agentId) => {
+        const agent = await agentsRepo.get(agentId);
+        return agent ? agent.restricted === true : null;
+      },
+      staticPages: staticPagesInApp,
       conversations: pageConversationAgent,
     }).artifactLibrary;
 
@@ -2433,6 +2495,7 @@ export async function bootstrap() {
         attendance: turnAttendance,
         workspaceFiles: (agentId) =>
           createAgentWorkspaceFiles(agentId, config.namespace),
+        fileStreams: agentFileStreams,
         listWorkspaces: listActiveSlackWorkspaces,
         settleMs: DEFAULT_SETTLE_MS,
         readPodRestarts: async (agentId) => {
@@ -2673,6 +2736,14 @@ export async function bootstrap() {
       environmentName: environmentNameLookup(db),
     })),
     ruleMatcher: createEgressRuleMatchAdapter(db, restrictedEgress),
+    parentOf: storedParentOf(db),
+    heldKeysOf: createHeldCredentialKeys(db),
+    refreshGrants: createGrantRefresher({
+      ownerOf: async (agentId) =>
+        (await agentsRepo.resolveIdentity(agentId))?.owner ?? null,
+      refresh: (ownerId, agentId, connectionId) =>
+        connectionsServiceFor(ownerId).refreshAgent(agentId, connectionId),
+    }),
     promotionRulesOf: createPromotionRulesReader(db),
     opensNetwork,
     isRestricted: restrictedEgress.isRestricted,
@@ -3076,6 +3147,10 @@ export async function bootstrap() {
       listAgentIds: publicAgentPage.listLiveAgentIds,
       cleanup: publicAgentPage.retireProfile,
     },
+    {
+      name: "restricted-artifacts",
+      ...composeRestrictedArtifactsCleanup({ db, artifacts }),
+    },
   ];
   const agentCleanupHooks = agentCleanupSources.map((s) => s.cleanup);
 
@@ -3351,12 +3426,16 @@ export async function bootstrap() {
     ownerActivity,
     sessionPins,
     browserStreamTickets,
+    fileDownloadTickets,
+    transferBudget,
+    artifactRelayDownloads,
     sessionPresence,
     wakeAgent: wakeAgentFor,
     artifactLibraryFor,
     sessionMessages: runtimeDelivery.sessionMessages,
   };
   const harnessDeps = {
+    agentFileStreams,
     toolApprovalsFor: (owner: string) =>
       composeToolApprovalReports(approvalsRelay, owner),
     outsidePostRequestsFor: (owner: string, agentId: string) =>

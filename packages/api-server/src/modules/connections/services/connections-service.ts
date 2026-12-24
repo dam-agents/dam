@@ -316,6 +316,8 @@ export interface ManagedProviderConnections {
   ): Promise<void>;
   /* UNIT_BOUNDARY_DESCRIPTION: turns every connection made from one of the owner's GitHub sign-ins or installations into grants of the account itself, and removes those connections. It answers what it did. Server-side only, safe to run again: what is already converted is left alone. */
   convertChildConnections(): Promise<ChildConversionResult>;
+  /* UNIT_BOUNDARY_DESCRIPTION: writes one Agent's gateway, network rules and runtime again from the grants it holds now, as a change of its grants does. It grants nothing. Server-side only. */
+  refreshAgent(agentId: string, connectionId: string): Promise<void>;
 }
 
 export function createConnectionsService(deps: {
@@ -4762,6 +4764,16 @@ export function createConnectionsService(deps: {
         total.unconvertible += done.unconvertible;
       }
       return total;
+    },
+
+    async refreshAgent(agentId, connectionId) {
+      const owned = await deps.repo.listByOwner(deps.ownerId);
+      await fanOutToAgents(
+        connectionId,
+        [agentId],
+        new Set(owned.map((c) => c.id)),
+        "connection.refresh_agent.fanout_failed",
+      );
     },
 
     async forgetAgentDerived(agentId, connectionIds) {

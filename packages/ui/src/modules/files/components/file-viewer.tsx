@@ -15,7 +15,7 @@ import { useFilePromotion } from "../../artifacts/hooks/use-file-promotion.js";
 import { ArtifactIcon } from "../../artifacts/lib/artifact-icon.js";
 import { SidePanelCloseButton } from "../../sessions/components/side-panel-close-button.js";
 import { type FileContent, useFileWriteMutation } from "../api/queries.js";
-import { base64ToBlob, downloadFileContent } from "../lib/download.js";
+import { base64ToBlob, downloadFileWithToast } from "../lib/download.js";
 import { PLATFORM_INSTRUCTIONS_PATH } from "../lib/platform-instructions.js";
 import { saveFileDraft } from "../lib/save-file.js";
 import { FilePreviewBody } from "./file-preview-body.js";
@@ -42,9 +42,7 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
   const { path, content, binary, mimeType: mime, tooLarge } = file;
   const isPdf = mime === "application/pdf";
   const outside = useOutsideContent();
-  const shownAsSource = outside === "held" && mime === "text/html";
-  const renderable =
-    mime !== undefined && RENDERABLE_MIMES.has(mime) && !shownAsSource;
+  const renderable = mime !== undefined && RENDERABLE_MIMES.has(mime);
   const platformInstructions = path === PLATFORM_INSTRUCTIONS_PATH;
   const editable = !binary && !tooLarge && !platformInstructions;
 
@@ -214,12 +212,12 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
                 <span className={TOOLBAR_LABEL}>Edit</span>
               </Button>
             )}
-            {!tooLarge && (
+            {selectedAgent && (
               <Button
                 variant="ghost"
                 size="xs"
                 className="text-sm font-normal"
-                onClick={() => downloadFileContent(file)}
+                onClick={() => void downloadFileWithToast(selectedAgent, path)}
                 aria-label="Download"
                 tooltip="Download"
               >
@@ -244,12 +242,6 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
         <p className="px-4 py-2 border-b border-border text-xs text-muted-foreground">
           This file holds the platform's instructions and is read-only. Put your
           own instructions in <code>work/AGENTS.md</code>.
-        </p>
-      )}
-      {!editMode && shownAsSource && (
-        <p className="px-4 py-2 border-b border-border text-xs text-muted-foreground">
-          Shown as source: a page can send data outside your organization when
-          it opens.
         </p>
       )}
       <div

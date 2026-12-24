@@ -4,6 +4,7 @@ import type {
   Artifact,
   ArtifactStat,
   ArtifactStore,
+  ArtifactStreamInput,
 } from "../domain/artifact-store.js";
 
 const UPLOAD_URL_TTL_SECONDS = 15 * 60;
@@ -16,6 +17,7 @@ export interface ArtifactService {
     content: Buffer;
     contentType: string;
   }): Promise<void>;
+  putStream(input: ArtifactStreamInput): Promise<void>;
   get(key: string): Promise<Artifact | null>;
   getStream(key: string): ReturnType<ArtifactStore["getStream"]>;
   getRange(key: string, start: number, end: number): Promise<Buffer | null>;
@@ -50,6 +52,7 @@ export function createArtifactService(deps: {
       }
       await deps.store.put(input);
     },
+    putStream: (input) => deps.store.putStream(input),
     get: (key) => deps.store.get(key),
     getStream: (key) => deps.store.getStream(key),
     getRange: (key, start, end) => deps.store.getRange(key, start, end),

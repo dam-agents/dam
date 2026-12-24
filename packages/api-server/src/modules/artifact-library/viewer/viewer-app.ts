@@ -3,6 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { match } from "ts-pattern";
 
 import { artifactApiRequestInputSchema } from "agent-runtime-api";
+import { staticPolicy } from "api-server-api/static-page";
 import {
   artifactIconDataUrl,
   pageDataNameSchema,
@@ -76,7 +77,9 @@ export interface ShareViewerAppDeps {
   sealed: (ownerSub: string) => Promise<boolean>;
 }
 
-type ShareViewerEnv = { Variables: { sealed: boolean } };
+type ShareViewerEnv = {
+  Variables: { sealed: boolean; staticPage: boolean };
+};
 
 const pageDataReadSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("get"), name: pageDataNameSchema }),
@@ -131,8 +134,10 @@ export function createShareViewerApp(
     c.header(
       "Content-Security-Policy",
       c.req.path.endsWith("/raw")
-        ? "sandbox; frame-ancestors 'self'; form-action 'self'"
-        : c.get("sealed")
+        ? c.get("staticPage")
+          ? `sandbox; ${staticPolicy()}; frame-ancestors 'self'`
+          : "sandbox; frame-ancestors 'self'; form-action 'self'"
+        : c.get("sealed") || c.get("staticPage")
           ? `frame-ancestors 'self'; form-action 'self'; frame-src ${contentOrigin}`
           : "frame-ancestors 'self'; form-action 'self'",
     );
@@ -350,6 +355,7 @@ export function createShareViewerApp(
         version: snapshot.version,
         downloadName: artifact.fileName,
         sealed,
+        staticPage: false,
         snapshot: {
           takenAt: snapshot.takenAt,
           signInHref:
@@ -436,8 +442,10 @@ export function createShareViewerApp(
         ? await deps.agentFavicon(artifact.agentId, artifact.owner)
         : null);
 
-    const sealed = await deps.sealed(artifact.owner);
+    const staticPage = artifact.agentRestricted;
+    const sealed = !staticPage && (await deps.sealed(artifact.owner));
     c.set("sealed", sealed);
+    c.set("staticPage", staticPage);
     viewer.recordView(artifact);
     return c.html(
       renderWrapper({
@@ -449,6 +457,7 @@ export function createShareViewerApp(
         version,
         downloadName: artifact.fileName,
         sealed,
+        staticPage,
         ...(relay ? { relay } : {}),
         ...(invited && authorized.signIn
           ? {

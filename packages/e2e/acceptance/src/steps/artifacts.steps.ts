@@ -3,6 +3,7 @@ import { createBdd } from "playwright-bdd";
 import { OTHER_SITE } from "../drivers/driver.js";
 import { test } from "../fixtures.js";
 import type { Persona } from "../people.js";
+import { publishing } from "../scripted.js";
 
 const { Given, When, Then } = createBdd(test);
 
@@ -81,6 +82,33 @@ Given(
     }),
 );
 
+Given(
+  "{string} publishes the scripted page {string} when it answers",
+  async ({ setup, world }, agent: string, title: string) =>
+    setup.script(
+      agent,
+      publishing(
+        world.unique(title),
+        `<script>fetch("${OTHER_SITE}/track")</script>`,
+      ),
+    ),
+);
+
+Given(
+  "{string} has published the static page {string} for {word}",
+  async (
+    { setup, given, person, world },
+    agent: string,
+    title: string,
+    persona: Persona,
+  ) => {
+    await setup.script(agent, publishing(world.unique(title)));
+    const owner = await person(persona);
+    await given.chat.send(owner, agent, "publish the report");
+    await given.artifacts.expectInLibrary(owner, world.unique(title));
+  },
+);
+
 Given("{string} has a newer version", async ({ setup }, title: string) =>
   setup.artifactVersion(title),
 );
@@ -130,6 +158,25 @@ Then(
     driver.artifacts.expectInLibrary(
       await person(persona),
       world.unique(title),
+    ),
+);
+
+Then(
+  "{word} does not have the artifact {string}",
+  async ({ driver, person, world }, persona: Persona, title: string) =>
+    driver.artifacts.expectNotInLibrary(
+      await person(persona),
+      world.unique(title),
+    ),
+);
+
+Then(
+  "{word} sees that {string} was told to publish a static page",
+  async ({ driver, person }, persona: Persona, agent: string) =>
+    driver.chat.expectAnswer(
+      await person(persona),
+      agent,
+      "its pages are static",
     ),
 );
 

@@ -10,6 +10,8 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -69,6 +71,50 @@ describe("createS3ArtifactStore", () => {
       Key: "exp/agent/run/candidate.json",
       ContentType: "application/json",
     });
+  });
+
+  // TEST_SCENARIO: a large upload is passed on as it arrives, with its length named up front. A body that ends early fails the call, and the store, which never saw the whole length, keeps nothing.
+  it("putStream sends the body as it arrives and fails when it is cut short", async () => {
+    const stored: { url: string; length: string; body: string }[] = [];
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (d: Buffer) => chunks.push(d));
+      req.on("error", () => {});
+      req.on("end", () => {
+        stored.push({
+          url: req.url!.split("?")[0]!,
+          length: req.headers["content-length"]!,
+          body: Buffer.concat(chunks).toString(),
+        });
+        res.end();
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const store = createS3ArtifactStore({
+      client: signerClient(
+        `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      ),
+      bucket: "artifacts",
+      agentSigner: signerClient("http://agents-view:8333"),
+      browserSigner: null,
+    });
+    const put = (sizeBytes: number) =>
+      store.putStream({
+        key: "big.bin",
+        body: new Blob(["hello"]).stream(),
+        sizeBytes,
+        contentType: "application/octet-stream",
+      });
+    try {
+      await put(5);
+      await expect(put(9)).rejects.toThrow();
+      expect(stored).toEqual([
+        { url: "/artifacts/big.bin", length: "5", body: "hello" },
+      ]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 
   it("get returns the blob with metadata mapped from the object", async () => {

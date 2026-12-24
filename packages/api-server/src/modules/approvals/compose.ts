@@ -42,6 +42,7 @@ import {
   type AgentIdentityResolver,
   type PlatformItself,
 } from "./services/ext-authz-gate.js";
+import { heldCredentialsBound } from "./services/held-credentials-bound.js";
 import {
   createToolAccessGate,
   type ToolAccessConnections,
@@ -158,6 +159,12 @@ interface ComposeApprovalsSystemDeps {
   /* UNIT_BOUNDARY_DESCRIPTION: whether an owner's approve once outlives the client that asked, for a hold window after the answer: so for an owner with owner requests in Slack on; false keeps the rule from before that feature. */
   allowOnceOutlivesClient: (ownerSub: string) => Promise<boolean>;
   platformAllowedAuthorities: readonly string[];
+  /* UNIT_BOUNDARY_DESCRIPTION: the stored parent of a sub-agent, an App included; null for every other Agent. */
+  parentOf: (agentId: string) => Promise<string | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the key of the credential each grant of an Agent names now, by Connection; null names the Connection's own Secret. */
+  heldKeysOf: (agentId: string) => Promise<ReadonlyMap<string, string | null>>;
+  /* UNIT_BOUNDARY_DESCRIPTION: starts the usual refresh of an Agent's gateway from its grants, and returns at once. */
+  refreshGrants: (agentId: string, connectionId: string) => void;
   platformItself?: PlatformItself;
   promotionRulesOf: (
     agentId: string,
@@ -180,6 +187,7 @@ export type {
 } from "./services/restricted-model-gate.js";
 export type { OwnerRequestPorts } from "./services/owner-request-ports.js";
 export type { GatewayBody } from "./domain/check-body.js";
+export type { InjectedCredential } from "./services/ext-authz-gate.js";
 export type {
   HeldPromptOutcome,
   HeldPromptRequest,
@@ -215,6 +223,13 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     ...(deps.isRestricted ? { isRestricted: deps.isRestricted } : {}),
   };
   const gate = createExtAuthzGate({
+    bounds: {
+      grants: heldCredentialsBound({
+        heldKeysOf: deps.heldKeysOf,
+        parentOf: deps.parentOf,
+        refresh: deps.refreshGrants,
+      }),
+    },
     repo,
     bus: deps.bus,
     identityResolver: deps.identityResolver,

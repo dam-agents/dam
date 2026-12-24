@@ -81,6 +81,7 @@ import {
   type AttachmentBudget,
   type AttachmentClaim,
 } from "../attachment-budget.js";
+import type { AgentFileStreamsFactory } from "./agent-file-streams.js";
 import type { AgentWorkspaceFilesFactory } from "./agent-workspace-files.js";
 import {
   linkOutboundArtifacts,
@@ -89,6 +90,7 @@ import {
 import type {
   AddressedWorker,
   AttachmentQuery,
+  AttachmentResult,
   ChannelAttachment,
   ChannelCard,
   ChannelHistoryQuery,
@@ -257,6 +259,7 @@ import {
   labelHistoryMessage,
   marksThread,
   agentAuthor,
+  attachmentMarker,
   closingBlock,
   companionAgentLabel,
   footerCarriesHint,
@@ -477,6 +480,7 @@ type FetchedFailure = {
 type FetchAttachmentsResult = {
   images: FetchedImage[];
   files: FetchedFile[];
+  later: SlackImageFile[];
   failures: FetchedFailure[];
   release: () => void;
 };
@@ -560,6 +564,7 @@ async function fetchSlackAttachments(
   try {
     const images: FetchedImage[] = [];
     const staged: FetchedFile[] = [];
+    const later: SlackImageFile[] = [];
     const failures: FetchedFailure[] = [];
     const claims: AttachmentClaim[] = [];
 
@@ -635,27 +640,13 @@ async function fetchSlackAttachments(
     }
 
     let stagedBytes = 0;
-    const overCap = (size: number): string | null => {
-      if (size > MAX_FILE_BYTES) {
-        return (
-          `it is ${megabytes(size)} MB, over the ` +
-          `${megabytes(MAX_FILE_BYTES)} MB limit for a file the agent can be handed.`
-        );
-      }
-      if (stagedBytes + size > TOTAL_FILE_BYTES_CAP) {
-        return (
-          `the files on this message add up to more than ` +
-          `${megabytes(TOTAL_FILE_BYTES_CAP)} MB. Send them a few at a time.`
-        );
-      }
-      return null;
-    };
+    const overCap = (size: number): boolean =>
+      size > MAX_FILE_BYTES || stagedBytes + size > TOTAL_FILE_BYTES_CAP;
 
     for (const f of documents) {
       const name = attachmentName(f);
-      const declaredTooBig = overCap(f.size ?? 0);
-      if (declaredTooBig) {
-        failures.push({ name, kind: "file", reason: declaredTooBig });
+      if (overCap(f.size ?? 0)) {
+        later.push(f);
         continue;
       }
       const claim = budget.reserve(stagedFootprint(f.size || MAX_FILE_BYTES));
@@ -667,10 +658,9 @@ async function fetchSlackAttachments(
         const bytes = Buffer.from(
           await gateway.downloadFile(f.url_private, MAX_FILE_BYTES, teamId),
         );
-        const tooBig = overCap(bytes.length);
-        if (tooBig) {
+        if (overCap(bytes.length)) {
           claim.release();
-          failures.push({ name, kind: "file", reason: tooBig });
+          later.push(f);
           continue;
         }
         const head = bytes.subarray(0, 8192).toString("latin1");
@@ -715,20 +705,21 @@ async function fetchSlackAttachments(
         });
       } catch (err) {
         claim.release();
+        if (err instanceof FileTooLargeError) {
+          later.push(f);
+          continue;
+        }
         failures.push({
           name,
           kind: "file",
-          reason:
-            err instanceof FileTooLargeError
-              ? `it is over the ${megabytes(MAX_FILE_BYTES)} MB limit for a ` +
-                "file the agent can be handed."
-              : `${formatError(err)}. Try resending.`,
+          reason: `${formatError(err)}. Try resending.`,
         });
       }
     }
     return {
       images,
       files: staged,
+      later,
       failures,
       release: () => {
         for (const claim of claims) claim.release();
@@ -745,6 +736,16 @@ type TurnAttachments = {
   withheldNote: string;
   release: () => void;
 };
+
+function renderLargeFilesNote(files: SlackImageFile[]): string {
+  if (files.length === 0) return "";
+  return (
+    `\n\nToo large to be handed to you with this message, so not in your ` +
+    `workspace yet:${files.map(attachmentMarker).join("")} When the request ` +
+    `depends on such a file, call fetch_message_attachment with its fileId ` +
+    `to write it there.`
+  );
+}
 
 function renderWithheldNote(failures: FetchedFailure[]): string {
   if (failures.length === 0) return "";
@@ -1880,6 +1881,7 @@ export type SlackWorkerDeps = {
   ownerRequestHoldMs?: number;
   ownerActive?: (ownerSub: string) => Promise<boolean>;
   workspaceFiles: AgentWorkspaceFilesFactory;
+  fileStreams: AgentFileStreamsFactory;
   listWorkspaces: () => Promise<SlackWorkspace[]>;
   emit?: (event: DomainEvent) => void;
   settleMs?: number;
@@ -1959,6 +1961,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     uiBaseUrl,
     attendance,
     workspaceFiles,
+    fileStreams,
     listWorkspaces,
     emit = defaultEmit,
     settleMs = 0,
@@ -3525,7 +3528,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     try {
       reserved = await gw.reserveFile({
         filename: attachment.filename,
-        length: attachment.data.length,
+        length:
+          "file" in attachment
+            ? attachment.file.sizeBytes
+            : attachment.data.length,
         teamId,
       });
     } catch (err) {
@@ -3534,7 +3540,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     const bytesSent = gw
       .sendFileBytes({
         reserved,
-        file: attachment.data,
+        file:
+          "file" in attachment
+            ? () =>
+                fileStreams(attachment.file.agentId).open(attachment.file.path)
+            : attachment.data,
         filename: attachment.filename,
         teamId,
       })
@@ -7972,13 +7982,14 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     slackUserId: string,
   ): Promise<TurnAttachments | null> {
     if (!gateway) return null;
-    const { images, files, failures, release } = await fetchSlackAttachments(
-      gateway,
-      event.files,
-      slackUserId,
-      heldBudget,
-      event.teamId,
-    );
+    const { images, files, later, failures, release } =
+      await fetchSlackAttachments(
+        gateway,
+        event.files,
+        slackUserId,
+        heldBudget,
+        event.teamId,
+      );
     for (const f of failures) {
       await ephemeral(
         event.channel,
@@ -7991,9 +8002,57 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     return {
       images,
       files,
-      withheldNote: renderWithheldNote(failures),
+      withheldNote: renderWithheldNote(failures) + renderLargeFilesNote(later),
       release,
     };
+  }
+
+  async function fetchLargeFile(
+    gw: SlackGateway,
+    agentId: string,
+    { file, uploader }: SlackFileInfo,
+    target: SlackBoundConversation,
+  ): Promise<AttachmentResult | { error: string }> {
+    const name = attachmentName(file);
+    try {
+      const opened = await gw.openFile(file, target.teamId);
+      if (!opened) {
+        const reason = await withheldCopy(
+          gw,
+          target.teamId,
+          { kind: "web_page" },
+          "file",
+        );
+        return { error: `couldn't fetch ${name}: ${reason}` };
+      }
+      const path = await fileStreams(agentId).receive(
+        inboundFilePath({
+          conversation: target.id,
+          name,
+          unique: randomUUID().slice(0, 8),
+        }),
+        opened,
+      );
+      securityLog("info", "channel.file.delivered", {
+        category: "channel",
+        actor: uploader ?? "unknown",
+        actorKind: "external",
+        surface: "slack",
+        agentId,
+        result: "success",
+        target: path,
+        detail: { file: name, bytes: file.size },
+      });
+      return {
+        path,
+        name,
+        size: file.size,
+        ...(file.mimetype ? { contentType: file.mimetype } : {}),
+        conversationId: target.id,
+      };
+    } catch (err) {
+      return { error: `couldn't fetch ${name}: ${formatError(err)}` };
+    }
   }
 
   async function deliverTurnFiles(opts: {
@@ -8744,7 +8803,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     });
     const speaker = await speakerOf(sender);
     const key = ownedQueueKey(agentId, sessionId);
-    const withheldNote = renderWithheldNote(fetched.failures);
+    const withheldNote =
+      renderWithheldNote(fetched.failures) +
+      renderLargeFilesNote(fetched.later);
     const queue = getOrCreateQueue(ownedQueues, key, () =>
       createOwnedQueue(key, agentId, sessionId),
     );
@@ -9985,8 +10046,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           readAlongArrivals.delete(arrivalKey);
       }
     })();
-    const { images, files, failures, release, speaker } = fetched;
-    const withheldNote = renderWithheldNote(failures);
+    const { images, files, later, failures, release, speaker } = fetched;
+    const withheldNote =
+      renderWithheldNote(failures) + renderLargeFilesNote(later);
     const ownedBy = owned.owner ?? undefined;
 
     enqueueAmbient(event.channel, event.threadTs ?? null, {
@@ -11982,6 +12044,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         };
       }
       const { info, target } = found;
+      if (info.file.size > MAX_FILE_BYTES)
+        return fetchLargeFile(gw, instanceName, info, target);
 
       const fetched = await fetchSlackAttachments(
         gw,
@@ -11992,6 +12056,10 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         "handed",
       );
       try {
+        if (fetched.later.length > 0)
+          return {
+            error: `couldn't fetch ${attachmentName(info.file)}: Slack sent more than the size it gives for the file. Try again.`,
+          };
         const [failure] = fetched.failures;
         if (failure)
           return { error: `couldn't fetch ${failure.name}: ${failure.reason}` };

@@ -1523,6 +1523,8 @@ export const libraryArtifacts = pgTable(
     version: integer("version").notNull().default(1),
     visibility: text("visibility").notNull().default("private"),
     interactive: boolean("interactive").notNull().default(false),
+    /* UNIT_BOUNDARY_DESCRIPTION: whether the Agent that owns the artifact carried the restricted mark at its creation. The mark never changes, and here it outlives the Agent's record, so the artifact stays static and is still deleted with its Agent when that record is gone first. */
+    agentRestricted: boolean("agent_restricted").notNull().default(false),
     /* UNIT_BOUNDARY_DESCRIPTION: what a Session that a prompt from this interactive page opens runs on, in the two slots a channel binding keeps; all four null follows the agent's channel pair. */
     promptProfileId: text("prompt_profile_id").references(() => profiles.id, {
       onDelete: "restrict",

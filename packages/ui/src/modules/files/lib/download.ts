@@ -1,5 +1,11 @@
-import { downloadBlob } from "@/lib/download-blob";
+import { downloadBlob, openDownload } from "@/lib/download-blob";
 
+import { getErrorMessage } from "../../../lib/errors.js";
+import { emitToast } from "../../../lib/toast.js";
+import {
+  OutdatedAgentError,
+  requestFileDownload,
+} from "../api/download-file.js";
 import { fetchFileContent, type FileContent } from "../api/queries.js";
 
 export function base64ToBlob(base64: string, mimeType: string): Blob {
@@ -8,8 +14,7 @@ export function base64ToBlob(base64: string, mimeType: string): Blob {
   return new Blob([bytes], { type: mimeType });
 }
 
-export function downloadFileContent(file: FileContent): void {
-  if (file.tooLarge) throw new Error("File is too large to download");
+function saveLoadedFile(file: FileContent): void {
   const name = file.path.split("/").pop() ?? "download";
   const blob = file.binary
     ? base64ToBlob(file.content, file.mimeType ?? "application/octet-stream")
@@ -17,9 +22,26 @@ export function downloadFileContent(file: FileContent): void {
   downloadBlob(blob, name);
 }
 
-export async function downloadFileAt(
+async function downloadFileAt(agentId: string, path: string): Promise<void> {
+  try {
+    const { url } = await requestFileDownload(agentId, path);
+    openDownload(url, path.split("/").pop() ?? "download");
+  } catch (err) {
+    if (!(err instanceof OutdatedAgentError)) throw err;
+    const file = await fetchFileContent(agentId, path);
+    if (file.tooLarge) throw err;
+    saveLoadedFile(file);
+  }
+}
+
+export async function downloadFileWithToast(
   agentId: string,
   path: string,
 ): Promise<void> {
-  downloadFileContent(await fetchFileContent(agentId, path));
+  await downloadFileAt(agentId, path).catch((err) =>
+    emitToast({
+      kind: "error",
+      message: `${getErrorMessage(err, "Couldn't download")}: ${path}`,
+    }),
+  );
 }

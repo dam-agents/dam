@@ -1,3 +1,4 @@
+import { STATIC_FRAME_SANDBOX } from "api-server-api/static-page";
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
@@ -31,6 +32,7 @@ export function DeferredFrame({
   conversations,
   onBlocked,
   onApprovalWaiting,
+  staticPage = false,
 }: {
   html: string;
   title: string;
@@ -43,6 +45,7 @@ export function DeferredFrame({
   conversations?: ArtifactConversations;
   onBlocked?: () => void;
   onApprovalWaiting?: (waiting: readonly WaitingApproval[]) => void;
+  staticPage?: boolean;
 }) {
   const [mounted, setMounted] = useState(deferMs === 0);
   const [loaded, setLoaded] = useState(false);
@@ -70,7 +73,11 @@ export function DeferredFrame({
       {mounted && (
         <iframe
           ref={frameRef}
-          sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+          sandbox={
+            staticPage
+              ? STATIC_FRAME_SANDBOX
+              : "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+          }
           name={frameName}
           srcDoc={html}
           title={title}

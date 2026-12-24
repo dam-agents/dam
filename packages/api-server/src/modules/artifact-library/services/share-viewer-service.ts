@@ -66,11 +66,20 @@ export function createShareViewerService(deps: {
     return { expired: true, withinGrace: Date.now() < graceEnd };
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: whether this artifact is a deleted Restricted Agent's. Its links end with the Agent, also before its record and bytes are cleaned up. */
+  async function goesWithItsAgent(row: ArtifactRow): Promise<boolean> {
+    return (
+      row.agentRestricted &&
+      (row.agentId === null || (await deps.agentResource(row.agentId)) === null)
+    );
+  }
+
   return {
     async resolveArtifact(slug) {
       const row = await repo.getArtifactBySlug(slug);
       if (!row) return { state: "not-found" };
       if (row.visibility === "private") return { state: "not-found" };
+      if (await goesWithItsAgent(row)) return { state: "not-found" };
       const expiry = expiryState(row);
       if (expiry.expired) {
         return { state: "expired", withinGrace: expiry.withinGrace };
@@ -99,7 +108,9 @@ export function createShareViewerService(deps: {
     async resolveFolder(slug) {
       const folder = await repo.getFolderBySlug(slug);
       if (!folder) return { state: "not-found" };
-      const artifacts = await repo.listSharedInFolder(folder.id);
+      const shared = await repo.listSharedInFolder(folder.id);
+      const gone = await Promise.all(shared.map(goesWithItsAgent));
+      const artifacts = shared.filter((_row, index) => !gone[index]);
       if (artifacts.length === 0) return { state: "not-found" };
       return { state: "ok", folder, artifacts };
     },

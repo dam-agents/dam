@@ -5,6 +5,7 @@ import type { FileReadResult } from "agent-runtime-api";
 import type { AgentService } from "../../agent/index.js";
 import type { AgentView } from "../../agent/domain/agent-view.js";
 import { exitOnAgentCallError } from "../../agent/commands/errors.js";
+import { writeWhole } from "../../shared/part-file.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { trpcErrorCode } from "../../shared/trpc/classify.js";
 import {
@@ -17,6 +18,7 @@ import {
   payloadTooLargeMessage,
   type FileCommandDeps,
 } from "./shared.js";
+import { TransferFailedError } from "../infrastructure/transfer.js";
 
 export function buildFileGetCommand(deps: FileCommandDeps): Command {
   return new Command("get")
@@ -47,7 +49,7 @@ export function buildFileGetCommand(deps: FileCommandDeps): Command {
           overwrite?: boolean;
         },
       ) => {
-        const { host, svc, agent, trpc } = await openAgentFilesClient(
+        const { host, svc, agent, trpc, transfer } = await openAgentFilesClient(
           deps,
           ref,
           opts.server,
@@ -72,6 +74,26 @@ export function buildFileGetCommand(deps: FileCommandDeps): Command {
           }
         }
 
+        try {
+          const sent = opts.stdout
+            ? await transfer.download(remotePath, () => process.stdout)
+            : await writeWhole(localPath as string, (sink) =>
+                transfer.download(remotePath, sink),
+              );
+          if (sent) return process.exit(EXIT_SUCCESS);
+        } catch (e) {
+          if (isClosedPipe(e)) return process.exit(EXIT_SUCCESS);
+          if (e instanceof TransferFailedError) {
+            process.stderr.write(
+              e.status === 404
+                ? `error: not found: ${remotePath}\n`
+                : `error: ${e.message}\n`,
+            );
+            return process.exit(EXIT_RUNTIME_FAILURE);
+          }
+          return exitOnAgentCallError(e, svc, agent, host);
+        }
+
         let result: FileReadResult;
         try {
           result = await trpc.files.read.query({ path: remotePath });
@@ -94,6 +116,10 @@ export function buildFileGetCommand(deps: FileCommandDeps): Command {
         process.exit(EXIT_SUCCESS);
       },
     );
+}
+
+function isClosedPipe(e: unknown): boolean {
+  return (e as NodeJS.ErrnoException | null)?.code === "EPIPE";
 }
 
 interface OkResult<T> {

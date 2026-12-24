@@ -1,4 +1,7 @@
+import { LEAVING_PATH } from "api-server-api/static-page";
 import { Hono } from "hono";
+
+import { createLeavingRoutes } from "./leaving-page.js";
 
 export function createShareHostApp(deps: {
   viewer: { fetch: (req: Request) => Response | Promise<Response> };
@@ -15,6 +18,7 @@ export function createShareHostApp(deps: {
     c.header("Content-Security-Policy", "sandbox; default-src 'none'");
   });
   app.route("/brand", deps.brandIcon);
+  app.route(LEAVING_PATH, createLeavingRoutes());
   if (deps.environments) app.route("/e", deps.environments);
   app.all("*", (c) => deps.viewer.fetch(c.req.raw));
   return app;

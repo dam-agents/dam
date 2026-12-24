@@ -208,6 +208,7 @@ export {
   type BackgroundWorkItem,
 } from "./modules/background-work/schemas.js";
 export { importBundleResultSchema } from "./modules/import/types.js";
+export { FILE_DOWNLOAD_ROUTE } from "./modules/files/download.js";
 export {
   FILE_UPLOAD_ROUTE,
   type FileUploadResult,

@@ -20,6 +20,13 @@ export function apiArtifacts(world: World): ArtifactsDriver {
     async expectInLibrary(person, title) {
       expect((await library(person)).map((a) => a.title)).toContain(title);
     },
+    async expectNotInLibrary(person, title) {
+      await expect
+        .poll(async () => (await library(person)).map((a) => a.title), {
+          timeout: 30_000,
+        })
+        .not.toContain(title);
+    },
     async expectPublishedBy(person, title, agentName) {
       const item = (await library(person)).find((a) => a.title === title);
       expect(item, `no artifact "${title}" in the library`).toBeDefined();

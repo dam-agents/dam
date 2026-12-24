@@ -3,6 +3,7 @@ package reconciler
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -39,6 +40,7 @@ type bootstrapParams struct {
 	APIServerHost          string
 	APIServerPort          int
 	HealthPath             string
+	ExtAuthzAuthority      string
 	ExtAuthzHost           string
 	ExtAuthzPort           int
 	ExtAuthzTimeoutSeconds int
@@ -134,7 +136,8 @@ func newBootstrapParams(instanceID string, cfg *config.Config, chains []envoyHos
 		APIServerHost:          cfg.APIServerHost(),
 		APIServerPort:          cfg.APIServerPort,
 		HealthPath:             platformGatewayHealthPath,
-		ExtAuthzHost:           cfg.ExtAuthzHostFor(instanceID),
+		ExtAuthzAuthority:      cfg.ExtAuthzHostFor(instanceID),
+		ExtAuthzHost:           cfg.ExtAuthzHost(),
 		ExtAuthzPort:           cfg.ExtAuthzPort,
 		ExtAuthzTimeoutSeconds: extAuthzTimeoutSeconds,
 		Telemetry:              telemetry,
@@ -305,13 +308,13 @@ func buildOuterRoutes(p bootstrapParams) []any {
 		"typed_per_filter_config": extAuthzDisabledPerRoute(),
 	})
 	if p.ObjectStoreAuthority != "" {
-		routes = append(routes, ev{
+		routes = append(routes, withCredentialsContext(ev{
 			"match": ev{
 				"connect_matcher": ev{},
 				"headers":         []any{ev{"name": ":authority", "string_match": ev{"exact": p.ObjectStoreAuthority}}},
 			},
 			"route": ev{"cluster": "objectstore_passthrough", "upgrade_configs": connectUpgrade},
-		})
+		}, ""))
 	}
 	if p.Telemetry && p.OTel.Traces {
 		routes = append(routes, ev{
@@ -357,7 +360,7 @@ func buildOuterRoutes(p bootstrapParams) []any {
 	if p.OTel.Traces {
 		fallthroughRoute["request_headers_to_remove"] = []any{"traceparent", "tracestate"}
 	}
-	routes = append(routes, fallthroughRoute)
+	routes = append(routes, withCredentialsContext(fallthroughRoute, ""))
 	return routes
 }
 
@@ -779,7 +782,50 @@ func routeEntry(c envoyHostChain, connectionID, scope string, match ev, rewrite 
 	if disabled := disabledPerRoute(c, connectionID, scope); len(disabled) > 0 {
 		entry["typed_per_filter_config"] = disabled
 	}
-	return entry
+	return withCredentialsContext(entry, c.CredentialsInjectedAt(connectionID, scope))
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the context key under which a route tells the egress check which Connection credentials the gateway injects on it.
+const credentialsContextKey = "platform.credentials"
+
+// UNIT_BOUNDARY_DESCRIPTION: the Connection credentials a route may inject, as the egress check reads them: `<connection>=<key>` entries, sorted and comma-separated, with an empty key for a Connection's own Secret. A route of one Connection names that Connection's alone, since every other one skips a request addressed to it. A route of no Connection names every credential it leaves on, since which of them a request takes depends on a header the route does not match. A credential of no Connection is no grant's, and is left out.
+func (c envoyHostChain) CredentialsInjectedAt(connectionID, scope string) string {
+	off := map[string]bool{}
+	for _, cred := range c.CredentialsDisabledAt(connectionID, scope) {
+		off[cred.FilterName()] = true
+	}
+	entries := map[string]bool{}
+	add := func(id, key string) {
+		if id != "" && (connectionID == "" || id == connectionID) {
+			entries[id+"="+key] = true
+		}
+	}
+	for _, cred := range c.Credentials {
+		if !off[cred.FilterName()] {
+			add(cred.ConnectionID, cred.Key)
+		}
+	}
+	for _, signer := range c.Signers {
+		add(signer.ConnectionID, signer.Key)
+	}
+	return strings.Join(slices.Sorted(maps.Keys(entries)), ",")
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a route's own settings for the egress check, naming the credentials the route injects, so the check can refuse one its grant no longer names. A route that turns the check off keeps it off.
+func withCredentialsContext(route ev, credentials string) ev {
+	perFilter, _ := route["typed_per_filter_config"].(ev)
+	if perFilter == nil {
+		perFilter = ev{}
+	}
+	if _, set := perFilter["envoy.filters.http.ext_authz"]; set {
+		return route
+	}
+	perFilter["envoy.filters.http.ext_authz"] = ev{
+		"@type":          "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
+		"check_settings": ev{"context_extensions": ev{credentialsContextKey: credentials}},
+	}
+	route["typed_per_filter_config"] = perFilter
+	return route
 }
 
 func buildConnectionRoutes(c envoyHostChain, connectionID string) []any {
@@ -970,10 +1016,10 @@ func agentKeyHCM(p bootstrapParams, c envoyHostChain, statPrefix string) ev {
 				ev{
 					"name":    "environments",
 					"domains": []any{c.Host, c.Host + ":*"},
-					"routes": []any{ev{
+					"routes": []any{withCredentialsContext(ev{
 						"match": ev{"prefix": "/"},
 						"route": ev{"cluster": c.UpstreamCluster, "timeout": "0s", "idle_timeout": "14400s"},
-					}},
+					}, "")},
 					"request_headers_to_remove": append(chainHeadersToRemove(p), "x-forwarded-for", "x-real-ip"),
 				},
 				ev{
@@ -1059,7 +1105,7 @@ func buildL4CatchAllChain(p bootstrapParams) ev {
 					"failure_mode_allow":    false,
 					"include_tls_session":   true,
 					"grpc_service": ev{
-						"envoy_grpc": ev{"cluster_name": p.named("ext_authz_cluster"), "authority": p.ExtAuthzHost},
+						"envoy_grpc": ev{"cluster_name": p.named("ext_authz_cluster"), "authority": p.ExtAuthzAuthority},
 						"timeout":    fmt.Sprintf("%ds", p.ExtAuthzTimeoutSeconds),
 					},
 				},
@@ -1119,7 +1165,7 @@ func buildDecryptAnyChain(p bootstrapParams) ev {
 				ev{
 					"name":                      "default",
 					"domains":                   []any{"*"},
-					"routes":                    []any{ev{"match": ev{"prefix": "/"}, "route": ev{"cluster": "dynamic_forward_proxy_https", "timeout": "0s"}}},
+					"routes":                    []any{withCredentialsContext(ev{"match": ev{"prefix": "/"}, "route": ev{"cluster": "dynamic_forward_proxy_https", "timeout": "0s"}}, "")},
 					"request_headers_to_remove": append(chainHeadersToRemove(p), decryptAnyGatewayHeaders...),
 				},
 			},
@@ -1152,7 +1198,7 @@ func buildDecryptAnyChain(p bootstrapParams) ev {
 									"api_type":              "GRPC",
 									"transport_api_version": "V3",
 									"grpc_services": []any{ev{
-										"envoy_grpc": ev{"cluster_name": p.named("certificate_cluster"), "authority": p.ExtAuthzHost},
+										"envoy_grpc": ev{"cluster_name": p.named("certificate_cluster"), "authority": p.ExtAuthzAuthority},
 									}},
 								},
 							},
@@ -1172,7 +1218,7 @@ func buildDecryptAnyChain(p bootstrapParams) ev {
 	}
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: where a Restricted Agent's gateway asks for certificates: the api-server's gateway-facing port, at the address that names this Agent, as the egress check is. It is a cluster of its own so that the one open request per host name never takes a place from the egress checks.
+// UNIT_BOUNDARY_DESCRIPTION: where a Restricted Agent's gateway asks for certificates: the api-server's gateway-facing port, at the release's one ext-authz Service, with this Agent named in the gRPC authority, as the egress check is. It is a cluster of its own so that the one open request per host name never takes a place from the egress checks.
 func certificateCluster(p bootstrapParams) ev {
 	c := extAuthzCluster(p)
 	name := p.named("certificate_cluster")
@@ -1391,7 +1437,7 @@ func extAuthzHTTPFilter(p bootstrapParams) ev {
 			"transport_api_version": "V3",
 			"failure_mode_allow":    false,
 			"grpc_service": ev{
-				"envoy_grpc": ev{"cluster_name": p.named("ext_authz_cluster"), "authority": p.ExtAuthzHost},
+				"envoy_grpc": ev{"cluster_name": p.named("ext_authz_cluster"), "authority": p.ExtAuthzAuthority},
 				"timeout":    fmt.Sprintf("%ds", p.ExtAuthzTimeoutSeconds),
 			},
 		},

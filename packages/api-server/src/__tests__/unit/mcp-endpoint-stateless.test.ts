@@ -1,3 +1,4 @@
+import { noFileStreams } from "../helpers/workspace-files.js";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -27,6 +28,7 @@ function replica() {
       spec: {},
     }),
     namespace: "platform",
+    fileStreams: noFileStreams(),
     artifactLibraryFor: () => ({}),
     readsChannelHistory: async () => false,
     satelliteOps: { granted: async () => [] },

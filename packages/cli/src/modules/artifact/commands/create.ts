@@ -21,7 +21,7 @@ import {
   publishedJson,
   publishingSessionOf,
   publishedText,
-  readFileOrExit,
+  openFileOrExit,
   SESSION_OPTION,
   type ArtifactCommandDeps,
 } from "./shared.js";
@@ -135,7 +135,7 @@ export function buildCreateCommand(deps: ArtifactCommandDeps): Command {
       const trpc = deps.buildTrpc(host);
       const fileName = fileNameOf(file, opts.fileName);
       const sender = createSender(deps, trpc, host);
-      const body = await sender.send(fileName, await readFileOrExit(file));
+      const body = await sender.send(fileName, await openFileOrExit(file));
       const data = await piecesOf(opts.data, sender);
       const result = await trpcCall(() =>
         trpc.artifactLibrary.create.mutate({

@@ -10,6 +10,7 @@ import {
   AGENT_HOME_DIR,
   AGENT_WORK_DIR,
   STAGED_SKILLS_DIR,
+  FILE_DOWNLOAD_ROUTE,
   FILE_UPLOAD_ROUTE,
   backgroundWorkReportSchema,
   keepMarkRequestSchema,
@@ -22,6 +23,7 @@ import { startMemReaper, startRuntimeMetrics } from "./core/mem-reaper.js";
 import { expandHome } from "./core/expand-home.js";
 import { createFilesService } from "./modules/files.js";
 import { composeArtifactApi } from "./modules/artifact-api/compose.js";
+import { createFileDownloadHandler } from "./modules/file-download.js";
 import { createFileUploadHandler } from "./modules/file-upload.js";
 import { createImportHandlers, sweepStaging } from "./modules/import/index.js";
 import { composeSkills, resolveGitHubToken } from "./modules/skills/index.js";
@@ -226,6 +228,9 @@ const importHandlers = createImportHandlers(homeDir, workDir, (msg) =>
 );
 const fileUpload = createFileUploadHandler(homeDir, (msg) =>
   process.stderr.write(`[file-upload] ${msg}\n`),
+);
+const fileDownload = createFileDownloadHandler(homeDir, (msg) =>
+  process.stderr.write(`[file-download] ${msg}\n`),
 );
 const toolApprovalReporter = createToolApprovalReporter({
   client: harnessClient,
@@ -788,7 +793,7 @@ const server = http.createServer((req, res) => {
   if (req.url === "/api/status") {
     const acp = acpRuntime.status();
     const status = {
-      idle: acp.idle && !fileUpload.isBusy(),
+      idle: acp.idle && !fileUpload.isBusy() && !fileDownload.isBusy(),
       backgroundWork: acp.backgroundWork,
       keptProcesses: acp.keptProcesses,
       openLinks: acp.openLinks,
@@ -804,6 +809,14 @@ const server = http.createServer((req, res) => {
 
   if (req.method === "PUT" && req.url?.split("?")[0] === FILE_UPLOAD_ROUTE) {
     void fileUpload.handleFileUpload(req, res);
+    return;
+  }
+
+  if (
+    (req.method === "GET" || req.method === "HEAD") &&
+    req.url?.split("?")[0] === FILE_DOWNLOAD_ROUTE
+  ) {
+    void fileDownload.handleFileDownload(req, res);
     return;
   }
 

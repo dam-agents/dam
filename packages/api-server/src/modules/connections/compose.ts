@@ -448,6 +448,20 @@ export function createRestrictedConnectionHosts(
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: answers the egress check which credential each grant of an Agent names now, by Connection: the key of a derived credential, or null for the Connection's own Secret. It reads the grants for each request, with no cache, so a change holds from the next request. */
+export function createHeldCredentialKeys(
+  db: Db,
+): (agentId: string) => Promise<ReadonlyMap<string, string | null>> {
+  const repo = createConnectionsRepository(db);
+  return async (agentId) =>
+    new Map(
+      (await repo.listAgentGrants(agentId)).map((grant) => [
+        grant.connectionId,
+        grant.derivedKey,
+      ]),
+    );
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: answers the egress gate the Agent's grants as the tool-access policy reads them, and whether it is a Restricted Agent. It reads the Agent's granted Connections with each grant's tool access and channel limit once for each request, with no cache, so the owner's change holds from the next request.
 export function createToolAccessConnections(
   db: Db,
@@ -712,3 +726,5 @@ export {
   listConnectionsDerivedForAgent,
   listGitHubParentsGrantedTo,
 } from "./infrastructure/connections-repository.js";
+
+export { createGrantRefresher } from "./services/grant-refresher.js";

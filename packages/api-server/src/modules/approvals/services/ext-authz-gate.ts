@@ -35,6 +35,7 @@ import {
 import { unheldConnectionRefusal } from "../domain/tool-access-refusal.js";
 import { createToolCallHold, type ToolCallLabels } from "./tool-call-hold.js";
 import { takeAllowOnce } from "./allow-once.js";
+import { withinBounds, type RequestBounds } from "./request-bounds.js";
 
 export type ExtAuthzVerdict = "allow" | "deny";
 
@@ -52,6 +53,7 @@ export type ExtAuthzDecision =
         | "spend"
         | "rule"
         | "outside"
+        | "credential"
         | "web-search"
         | "restricted-model"
         | "restricted-platform"
@@ -65,6 +67,11 @@ type SpendCall = Omit<
   Parameters<SpendCheck["checkCall"]>[0],
   "agentId" | "ownerSub" | "startedAt"
 >;
+
+export interface InjectedCredential {
+  readonly connectionId: string;
+  readonly key: string | null;
+}
 
 interface ExtAuthzGateInput {
   agentId: string;
@@ -85,6 +92,8 @@ interface ExtAuthzGateInput {
   connectionId?: string | null;
   /* UNIT_BOUNDARY_DESCRIPTION: the server name of the request's TLS session, which a chain that checks bodies sends. It names the chain that carries the request, whatever Host header the agent wrote. */
   tlsHost?: string | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: the Connection credentials the gateway injects on the route the request took, each by its Connection and the key of its Secret, null for the Connection's own. An empty list injects none. Null, or left out, is a gateway rendered before it said so. */
+  injects?: readonly InjectedCredential[] | null;
   /* UNIT_BOUNDARY_DESCRIPTION: aborts when the gateway cancels the check, which it does when the client that sent the request goes away. A held tool call then stops waiting, so it never uses up an approval on a request nobody reads. */
   signal?: AbortSignal;
 }
@@ -134,6 +143,7 @@ export interface ProviderScopes {
 export type { EgressAttendance, OwnerCardReach } from "./hold-route.js";
 
 interface CreateExtAuthzGateDeps {
+  bounds: RequestBounds;
   repo: ApprovalsRepository;
   bus: RedisBus;
   identityResolver: AgentIdentityResolver;
@@ -175,7 +185,14 @@ export interface PlatformItself {
   isPlatformConnection: (connectionId: string) => Promise<boolean>;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the egress check the gateway asks about every request, inside its bounds. The decision within them is not exported, so nothing answers the gateway without them. */
 export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
+  return withinBounds(deps.bounds, createDecision(deps));
+}
+
+function createDecision(
+  deps: Omit<CreateExtAuthzGateDeps, "bounds">,
+): ExtAuthzGate {
   const toolCallHold = createToolCallHold(deps);
   const gate: ExtAuthzGate = {
     async gateRequest({
@@ -218,6 +235,8 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           agentId: identity.agentId,
           host,
           connectionId: connectionId ?? null,
+          method,
+          path,
         }))
       ) {
         securityLog("warn", "egress.decision", {
@@ -868,15 +887,24 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: whether a request to one of the platform's own addresses is refused because its Agent is a Restricted Agent: one to the web app or the sign-in service always, and one to the api-server unless it names the Agent's platform Connection. */
+const VERSION_PATH = "/api/version";
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a request to one of the platform's own addresses is refused because its Agent is a Restricted Agent: one to the web app or the sign-in service always, and one to the api-server unless it names the Agent's platform Connection. One question to the api-server needs no Connection: which version it runs. The CLI asks it before every command and sends no key with it, so without it no command of a Restricted Agent would run; the answer says nothing of anyone. */
 async function refusedOnPlatform(
   platform: PlatformItself,
-  request: { agentId: string; host: string; connectionId: string | null },
+  request: {
+    agentId: string;
+    host: string;
+    connectionId: string | null;
+    method: string;
+    path: string;
+  },
 ): Promise<boolean> {
   const signIn = platform.signInHosts.has(request.host);
   if (!signIn && request.host !== platform.apiHost) return false;
   if (!(await platform.isRestricted(request.agentId))) return false;
   if (signIn) return true;
+  if (request.method === "GET" && request.path === VERSION_PATH) return false;
   return (
     request.connectionId === null ||
     !(await platform.isPlatformConnection(request.connectionId))

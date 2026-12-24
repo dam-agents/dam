@@ -15,8 +15,10 @@ import {
   type ArtifactConversationResult,
   type ArtifactKind,
 } from "api-server-api";
+import { STATIC_FRAME_SANDBOX } from "api-server-api/static-page";
 import type { ArtifactApiCaller } from "agent-runtime-api";
-import { extensionOf } from "../domain/artifact-kind.js";
+import { codeLanguage } from "../domain/artifact-kind.js";
+import { MARKDOWN_CSS } from "../infrastructure/markdown-css.js";
 import { sealPolicy } from "../domain/page-seal.js";
 import {
   ARTIFACT_BRIDGE_SHIM,
@@ -30,6 +32,9 @@ import {
   ARTIFACT_BLOCK_REPORTER_BODY,
 } from "./block-reporter.js";
 import { escapeHtml } from "../../../core/escape-html.js";
+
+/* UNIT_BOUNDARY_DESCRIPTION: the frame of a static page on a share page. It may start a download, which the platform's own download page needs; the content host's policy takes that away again from every page an Agent wrote. */
+const STATIC_SHARE_FRAME_SANDBOX = `${STATIC_FRAME_SANDBOX} allow-downloads`;
 
 function iconHref(icon: string | null | undefined): string | null {
   return icon ? artifactIconDataUrl(icon) : null;
@@ -92,6 +97,7 @@ export interface WrapperInput {
   version: number;
   downloadName: string;
   sealed: boolean;
+  staticPage: boolean;
   relay?: { token: string; caller: ArtifactApiCaller };
   snapshot?: {
     takenAt: Date;
@@ -331,7 +337,7 @@ ${input.iconHref ? `<link rel="icon" href="${escapeHtml(input.iconHref)}"/>` : S
   ${liveForSignedIn ? `<span class="live">Live page${liveForSignedIn.email ? ` · signed in as ${escapeHtml(liveForSignedIn.email)}` : ""} · anyone else with the link sees a snapshot</span><a href="${escapeHtml(liveForSignedIn.publicHref)}">View as the public</a><form class="signout" method="post" action="/auth/logout"><input type="hidden" name="next" value="${escapeHtml(liveForSignedIn.signOutNext)}"><button type="submit">Sign out</button></form>` : ""}
   ${snapshot ? "" : `<a href="/a/${escapeHtml(slug)}/raw?v=${version}&download=1" download="${escapeHtml(input.downloadName)}">Source</a>`}
 </div>
-<iframe sandbox="${relay ? RELAYED_FRAME_SANDBOX : FRAME_SANDBOX}" data-src="${escapeHtml(input.contentUrl)}" title="${escapeHtml(input.title)}"></iframe>
+<iframe sandbox="${input.staticPage ? STATIC_SHARE_FRAME_SANDBOX : relay ? RELAYED_FRAME_SANDBOX : FRAME_SANDBOX}" data-src="${escapeHtml(input.contentUrl)}" title="${escapeHtml(input.title)}"></iframe>
 ${renderPageStorage(slug)}
 <script>${FRAME_FRAGMENT_BODY}</script>
 <script>${FRAME_PRINT_BODY}</script>
@@ -488,18 +494,7 @@ ${iconLink(icon)}
 ${blockReporter(sealed)}${ARTIFACT_SIZE_REPORTER}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js" integrity="sha384-/TQbtLCAerC3jgaim+N78RZSDYV7ryeoBCVqTuzRrFec2akfBkHS7ACQ3PQhvMVi" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js" integrity="sha384-+VfUPEb0PdtChMwmBcBmykRMDd+v6D/oFmB3rZM/puCMDYcIvF968OimRh4KQY9a" crossorigin="anonymous"></script>
-<style>
-  :root { color-scheme: light dark; }
-  body { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; font: 15px/1.65 system-ui, -apple-system, sans-serif; background: light-dark(#fff, #161616); color: light-dark(#121619, #fafaf9); }
-  h1, h2, h3 { line-height: 1.3; margin: 1.4em 0 0.5em; } h1:first-child { margin-top: 0; }
-  p, ul, ol, blockquote, pre, table { margin: 0 0 1em; }
-  code { font-family: ui-monospace, monospace; font-size: 0.9em; background: light-dark(#f2f4f8, #262626); border-radius: 4px; padding: 1px 5px; }
-  pre { background: light-dark(#f2f4f8, #262626); border-radius: 8px; padding: 14px; overflow-x: auto; } pre code { background: none; padding: 0; }
-  blockquote { border-left: 3px solid light-dark(#dde1e6, #393939); padding-left: 14px; color: light-dark(#57534e, #a8a29e); }
-  a { color: light-dark(#0f62fe, #4589ff); }
-  table { border-collapse: collapse; } th, td { border: 1px solid light-dark(#dde1e6, #393939); padding: 6px 10px; text-align: left; }
-  img { max-width: 100%; }
-</style>
+<style>${MARKDOWN_CSS}</style>
 </head>
 <body>
 <main id="content"></main>
@@ -513,26 +508,6 @@ for (const a of document.querySelectorAll("a[href]")) a.target = "_blank";
 </html>`;
 }
 
-const HLJS_LANG_BY_EXT: Record<string, string> = {
-  py: "python",
-  rs: "rust",
-  kt: "kotlin",
-  ts: "typescript",
-  tsx: "typescript",
-  js: "javascript",
-  jsx: "javascript",
-  mjs: "javascript",
-  cjs: "javascript",
-  sh: "bash",
-  zsh: "bash",
-  yml: "yaml",
-  rb: "ruby",
-  pl: "perl",
-  h: "c",
-  hpp: "cpp",
-  cs: "csharp",
-};
-
 function renderCodeInner(
   source: string,
   fileName: string,
@@ -540,8 +515,7 @@ function renderCodeInner(
   icon: string | null | undefined,
   sealed: boolean,
 ): string {
-  const ext = extensionOf(fileName);
-  const lang = HLJS_LANG_BY_EXT[ext] ?? ext;
+  const lang = codeLanguage(fileName);
   const langClass = lang ? ` class="language-${escapeHtml(lang)}"` : "";
   return `<!doctype html>
 <html lang="en">
@@ -630,12 +604,16 @@ export function renderSealedShell(inner: string): string {
 `;
 }
 
-export function renderImageInner(rawUrl: string, title: string): string {
+export function renderImageInner(
+  rawUrl: string,
+  title: string,
+  staticPage = false,
+): string {
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><title>${escapeHtml(title)}</title>
 <style>:root{color-scheme:light dark;} body { margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center; background: light-dark(#fafaf9, #0c0a09); } img { max-width: 100%; max-height: 100dvh; }</style>
-${ARTIFACT_SIZE_REPORTER}
+${staticPage ? "" : ARTIFACT_SIZE_REPORTER}
 </head>
 <body><img src="${escapeHtml(rawUrl)}" alt="${escapeHtml(title)}"/></body>
 </html>`;
@@ -665,6 +643,27 @@ ${ARTIFACT_SIZE_REPORTER}
 </div></div>
 </body>
 </html>`;
+}
+
+export function renderLeaving(address: URL | null): string {
+  if (!address)
+    return chromePage(
+      "Link not opened",
+      `<div class="center-card"><div class="card"><h1>This link opens nothing</h1><p>It names no web page. Close this tab to go back.</p></div></div>`,
+    );
+  const to = address.host
+    ? `, to <strong>${escapeHtml(address.host)}</strong>`
+    : "";
+  return chromePage(
+    "Open this link?",
+    `<div class="center-card"><div class="card" style="max-width:560px;text-align:left">
+  <h1>Open this link?</h1>
+  <p>An agent wrote this link. It goes outside your organization${to}. An address can carry data, so read all of it before you open it.</p>
+  <p style="max-height:50dvh;overflow:auto;padding:8px 10px;border:1px solid light-dark(#dde1e6, #393939);border-radius:6px;font-family:ui-monospace,monospace;font-size:12px;line-height:1.5;overflow-wrap:anywhere;color:inherit">${escapeHtml(address.href)}</p>
+  <a class="btn" href="${escapeHtml(address.href)}" rel="noopener noreferrer">Open link</a>
+  <p style="margin:12px 0 0">To stay, close this tab.</p>
+</div></div>`,
+  );
 }
 
 export function renderExpired(input: { withinGrace: boolean }): string {

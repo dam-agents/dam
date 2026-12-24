@@ -17,6 +17,7 @@ import { gatewayBodyOf } from "../../apps/ext-authz/grpc.js";
 import {
   makeFakeApprovalsBus,
   makeFakeApprovalsRepo,
+  noBounds,
   noToolCallLabels,
 } from "../helpers/approvals-fakes.js";
 
@@ -105,6 +106,7 @@ function world(options: WorldOptions = {}) {
     },
   };
   const gate = createExtAuthzGate({
+    bounds: noBounds,
     toolAccess: options.toolAccess ?? {
       check: async () => ({ kind: "pass" as const, connectionIds: [] }),
       stillHeld: async ({ connectionIds }) => {

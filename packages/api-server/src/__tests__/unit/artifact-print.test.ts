@@ -115,6 +115,7 @@ describe("the share page prints the whole artifact", () => {
       version: 1,
       downloadName: "report.md",
       sealed: false,
+      staticPage: false,
     });
     const print = /@media print \{([\s\S]*?)\n {2}\}/.exec(html)?.[1] ?? "";
     expect(print).toContain(".banner, .relay-status { display: none; }");

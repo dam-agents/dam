@@ -1,6 +1,11 @@
 import type { Hono } from "hono";
 import type { AuthConfig } from "api-server-api";
-import { createArtifactLibraryRoutes } from "../../../modules/artifact-library/index.js";
+import { LEAVING_PATH } from "api-server-api/static-page";
+import {
+  ARTIFACT_RELAY_PATH,
+  createArtifactLibraryRoutes,
+  createLeavingRoutes,
+} from "../../../modules/artifact-library/index.js";
 import { createSlackOAuthRoutes } from "../../../modules/channels/infrastructure/slack-oauth.js";
 import {
   createSlackInstallRoutes,
@@ -66,6 +71,7 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
   );
   app.get("/api/terms", (c) => c.json(terms.document()));
   app.route("/api/brand", createBrandRoutes(config.brand));
+  app.route(LEAVING_PATH, createLeavingRoutes());
   app.route(
     "/",
     createAgentDiscoveryRoutes({
@@ -117,8 +123,11 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
     createArtifactLibraryRoutes({
       artifactLibraryFor: boot.artifactLibraryFor,
       artifacts: boot.artifacts,
+      relayDownloads: boot.artifactRelayDownloads,
+      budget: boot.transferBudget,
     }),
   );
+  app.route(ARTIFACT_RELAY_PATH, boot.artifactRelayDownloads.routes);
 
   if (config.slackAppToken || config.e2eEnabled) {
     app.route(

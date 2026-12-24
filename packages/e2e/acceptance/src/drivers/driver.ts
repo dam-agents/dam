@@ -344,6 +344,7 @@ export const OTHER_SITE = "https://elsewhere.example";
 
 export interface ArtifactsDriver {
   expectInLibrary(person: Person, title: string): Promise<void>;
+  expectNotInLibrary(person: Person, title: string): Promise<void>;
   expectPublishedBy(
     person: Person,
     title: string,

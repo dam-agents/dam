@@ -11,6 +11,7 @@ export function createUnconfiguredArtifactStore(): ArtifactStore {
     });
   return {
     put: () => Promise.reject(unavailable()),
+    putStream: () => Promise.reject(unavailable()),
     get: () => Promise.resolve(null),
     getStream: () => Promise.resolve(null),
     getRange: () => Promise.resolve(null),

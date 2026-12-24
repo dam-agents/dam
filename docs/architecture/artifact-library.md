@@ -1,9 +1,9 @@
 # Artifact library
 
-Last verified: 2026-12-17
+Last verified: 2026-12-24
 
 The **Artifact Library** is where agents and users publish work products, such as HTML pages, React components, Markdown, code and files, and share them with people outside the platform.
-An **Artifact** belongs to its owner, names the Agent that published it, and outlives both the sandbox and the Agent.
+An **Artifact** belongs to its owner, names the Agent that published it, and outlives the sandbox and, unless the Agent is restricted, the Agent.
 Publishing again adds a version and keeps the share link.
 Owners organize artifacts into **Folders**.
 
@@ -100,13 +100,15 @@ A **Sealed Page** is an artifact shown under a policy that keeps it from reachin
 - **Agents** publish with `dam artifact` ([cli](cli.md)).
   Large or binary content goes straight to the object store through the agent's gateway, by a short-lived link, and downloads work the same way.
 - **Users** upload from the Artifacts page, through an authenticated route on the app origin.
+  Their downloads come straight from the object store when browsers can reach it.
+- What the api-server carries itself it streams, within one rate and one number of transfers per replica that Agent file transfers share, so a large file never slows sessions.
 - **Workspace files** promote into artifacts from the chat's file panel, attributed to the sandbox's Agent and labelled with the file's path.
 
 ### Lifecycle
 
 Deleting an artifact removes its row, all its versions, its page data and its snapshot together, then deletes the bytes.
 A periodic sweep permanently removes artifacts whose retention date passed a grace window ago.
-Deleting an Agent never touches its artifacts.
+Deleting an Agent keeps its artifacts, but a Restricted Agent's go with it ([restricted-agent-content](restricted-agent-content.md#artifacts)).
 
 Every change raises a domain event, for live updates in open browsers.
 Publishing, sharing, viewing and deleting are also recorded as [Activity Events](usage-tracking.md), only when a person caused them.

@@ -13,6 +13,7 @@ import { loadWasmToolAccessPolicy } from "../../modules/approvals/infrastructure
 import {
   makeFakeApprovalsBus,
   makeFakeApprovalsRepo,
+  noBounds,
   noToolCallLabels,
 } from "../helpers/approvals-fakes.js";
 import {
@@ -139,6 +140,7 @@ function world(
   const repo = makeFakeApprovalsRepo();
   const bus = makeFakeApprovalsBus();
   const gate = createExtAuthzGate({
+    bounds: noBounds,
     repo: repo.repo,
     bus: bus.bus,
     cardReach: unlinkedReach,
@@ -565,7 +567,7 @@ describe("a grant that follows a read-only Connection at the gate", () => {
 });
 
 async function flushMicrotasks(): Promise<void> {
-  for (let i = 0; i < 20; i++) await Promise.resolve();
+  for (let i = 0; i < 40; i++) await Promise.resolve();
 }
 
 describe("a Connection that needs approval at the gate", () => {

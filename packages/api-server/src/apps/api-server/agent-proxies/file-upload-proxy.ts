@@ -1,21 +1,19 @@
 import type { Context } from "hono";
 import { FILE_UPLOAD_ROUTE, MAX_FILE_UPLOAD_BYTES } from "agent-runtime-api";
-import { AGENT_UNREACHABLE, type AgentUnreachableBody } from "api-server-api";
 import { getLogger } from "../../../core/logger.js";
+import type { TransferBudget } from "../../../core/transfer-budget.js";
 import { emit, EventType, type TurnOutcome } from "../../../events.js";
-import {
-  describeWakeFailure,
-  isAgentStoppedError,
-  isAgentWakeTimeoutError,
-} from "../../../modules/agents/index.js";
 import { agentServiceAddress } from "../../../modules/agents/infrastructure/k8s.js";
 import { enforceRuntimeCall } from "../access/http-enforce.js";
 import type { ApiVariables } from "../deps.js";
+import { busyTransfers } from "./busy-transfers.js";
 import { streamToAgent } from "./stream-to-agent.js";
+import { unreachableAgentBody } from "./unreachable-agent.js";
 
 export interface FileUploadProxyDeps {
   namespace: string;
   ensureReady: (agentId: string) => Promise<unknown>;
+  budget: TransferBudget;
   maxBytes?: number;
   upstreamBase?: (agentId: string) => string;
 }
@@ -65,19 +63,12 @@ export function createFileUploadProxy(deps: FileUploadProxyDeps) {
         "file-upload-proxy.ensure-ready.failed",
       );
       fireEmit("failure");
-      const body: AgentUnreachableBody = {
-        error: AGENT_UNREACHABLE,
-        ...(isAgentWakeTimeoutError(err)
-          ? {
-              reason: err.failure.kind,
-              message: describeWakeFailure(err.failure),
-            }
-          : {}),
-        ...(isAgentStoppedError(err)
-          ? { reason: "stopped", message: "the agent is stopped" }
-          : {}),
-      };
-      return c.json(body, 502);
+      return c.json(unreachableAgentBody(err), 502);
+    }
+    const lease = await deps.budget.acquire(actor);
+    if (!lease) {
+      fireEmit("failure");
+      return busyTransfers(c);
     }
     const upstreamUrl = new URL(`${upstreamBase(agentId)}${FILE_UPLOAD_ROUTE}`);
     upstreamUrl.searchParams.set("path", path);
@@ -89,6 +80,8 @@ export function createFileUploadProxy(deps: FileUploadProxyDeps) {
       request: c.req.raw,
       maxBytes,
       tooLargeMessage,
+      budget: deps.budget,
+      lease,
       onOutcome: fireEmit,
     });
   };

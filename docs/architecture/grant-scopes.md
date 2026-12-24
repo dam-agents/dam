@@ -1,6 +1,6 @@
 # Grant scopes
 
-Last verified: 2026-12-18
+Last verified: 2026-12-23
 
 A **grant** gives one Agent one [Connection](connections.md).
 A grant may carry a **scope**: what this Agent reaches through the Connection, which is less than the Connection's own credential reaches.
@@ -33,6 +33,10 @@ For a scoped grant it is the Secret of the derived credential, and otherwise the
 The controller mounts it on the gateway pod as it mounts every credential ([credential-gateway](credential-gateway.md)).
 The agent holds the same placeholder either way.
 A change of a grant's derived credential renders that Agent's gateway again, as a change of its grants does.
+Until then the gateway may still hold the old one, so each request is checked too.
+Each route tells the [egress check](security-and-credentials.md#the-egress-gate) which Connection credentials it injects, each by its Secret's key.
+The check refuses the request when the grant does not name that credential at that moment, and asks the agent to retry.
+The refusal also starts the usual refresh of that gateway, so one that an earlier refresh missed recovers by itself.
 
 ### What a scope rests on
 
@@ -107,6 +111,7 @@ A later change of the parent's scope does not reach it.
 
 - A scoped grant never sends the Connection's own credential, also while its derived credential is not ready.
 - A gateway gets one Secret for each granted Connection.
+- A credential goes out only while the Agent's grant names it.
 - A derived credential is never a Connection of its own, and no owner grants one.
 - A scope exists only where the issuer of the credential enforces it.
 - Only the platform issues a grant's derived key, and it belongs to that Agent alone.

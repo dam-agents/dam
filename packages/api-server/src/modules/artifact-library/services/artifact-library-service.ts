@@ -50,6 +50,7 @@ import {
   detectKind,
   downloadFileName,
   effectiveContentType,
+  isSvg,
   isTextKind,
 } from "../domain/artifact-kind.js";
 import { generateSlug } from "../domain/share-crypto.js";
@@ -102,9 +103,13 @@ import type {
   PageDataWriteInput,
 } from "./page-data-service.js";
 import { emit, EventType } from "../../../events.js";
+import { staticPageRefusal } from "api-server-api/static-page";
+import type { StaticPages } from "../domain/static-pages.js";
+import { deleteArtifactForGood } from "./delete-artifact.js";
 
 const LIST_LIMIT = 500;
 const PREVIEW_MAX_BYTES = 10 * 1024 * 1024;
+const INTERACTIVE_PAGE_MAX_BYTES = 50 * 1024 * 1024;
 function storedIcon(raw: string): string {
   const icon = raw.trim();
   if (!isArtifactIcon(icon))
@@ -158,10 +163,11 @@ export interface ArtifactLibraryDeps {
   scanPage: (html: string) => PageScriptFacts;
   agentState?: (agentId: string) => Promise<PageAgentState>;
   promptChoices?: ArtifactPromptChoices;
-  /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent carries the restricted mark. A key never makes a Restricted Agent's artifact public: only a person signed in lets it leave the Agent. */
-  isRestrictedAgent: (agentId: string) => Promise<boolean>;
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent carries the restricted mark, and null when the Agent is gone. Nothing is published for an Agent that is gone, since its mark cannot be read. A key never makes a Restricted Agent's artifact public: only a person signed in lets it leave the Agent. */
+  isRestrictedAgent: (agentId: string) => Promise<boolean | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an owner's artifacts are shown as sealed pages, read for the artifact's owner and never for the caller. */
   sealed: (ownerSub: string) => Promise<boolean>;
+  staticPages: StaticPages;
   conversations: PageConversationAgent;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent's runtime reported holding this Session in its session directory; a version is tied only to a Session its own Agent holds, never to one a caller merely names. */
   sessionHeld?: (agentId: string, sessionId: string) => Promise<boolean>;
@@ -355,7 +361,11 @@ export function createArtifactLibraryService(
   ): Promise<ArtifactPreview> {
     const sealed = await deps.sealed(row.owner);
     const page = render(sealed);
-    return { html: sealed ? renderSealedShell(page) : page, sealed };
+    return {
+      html: sealed ? renderSealedShell(page) : page,
+      sealed,
+      staticPage: false,
+    };
   }
 
   async function findArtifact(id: string): Promise<ArtifactRow | null> {
@@ -518,16 +528,15 @@ export function createArtifactLibraryService(
   }
 
   /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's artifact is made public only from the web app or the signed-in CLI, the two surfaces a person signed in uses; every other surface, a key's and the Agent's own tools included, is refused. */
-  async function refusePublicByKey(
-    agentId: string | null | undefined,
+  function refusePublicByKey(
+    agentRestricted: boolean,
     visibility: ArtifactVisibility | undefined,
-  ): Promise<void> {
+  ): void {
     if (
       visibility !== "public" ||
       surface === "ui" ||
       surface === "cli" ||
-      !agentId ||
-      !(await deps.isRestrictedAgent(agentId))
+      !agentRestricted
     )
       return;
     throw new TRPCError({
@@ -740,9 +749,16 @@ export function createArtifactLibraryService(
   }
 
   async function checkPublishedPage(
-    storageRef: string,
+    { storageRef, sizeBytes }: { storageRef: string; sizeBytes: number },
     pieceNames: readonly string[],
   ): Promise<string[]> {
+    if (sizeBytes > INTERACTIVE_PAGE_MAX_BYTES) {
+      await artifacts.delete(storageRef).catch(() => {});
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `an interactive page holds at most ${INTERACTIVE_PAGE_MAX_BYTES} bytes (got ${sizeBytes}); move its data into page data`,
+      });
+    }
     const blob = await artifacts.get(storageRef);
     if (!blob) return [];
     const result = checkInteractivePage(
@@ -761,11 +777,59 @@ export function createArtifactLibraryService(
     );
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent publishes static pages only, whoever writes the version, the Agent or a person. A page that would have to lose something to be static is refused with the reasons and its stored bytes go, so what is published shows whole. An SVG image is held to the same rule, since a picture in it from outside never shows. A file too large to be shown is stored unread, as it only downloads. Bytes that cannot be read back are refused, never taken unread. `keep` leaves the bytes where they are: they are a version already published, checked again under a new name or type. */
+  async function refuseUnlessStatic(
+    kind: ArtifactKind,
+    fileName: string,
+    stored: { storageRef: string; sizeBytes: number; contentType: string },
+    opts: { keep?: boolean } = {},
+  ): Promise<void> {
+    if (stored.sizeBytes > PREVIEW_MAX_BYTES) return;
+    if (kind === "binary" && !isSvg(fileName, stored.contentType)) return;
+    const drop = async () => {
+      if (!opts.keep) await artifacts.delete(stored.storageRef).catch(() => {});
+    };
+    const blob = await artifacts.get(stored.storageRef);
+    if (!blob) {
+      await drop();
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "The file could not be read back to be checked. Publish it again.",
+      });
+    }
+    const source = blob.content.toString("utf8");
+    const checked =
+      kind === "binary"
+        ? deps.staticPages.checkDrawing(source)
+        : deps.staticPages.check(kind, source);
+    const problems = await checked.catch(async (error) => {
+      await drop();
+      throw error;
+    });
+    if (problems.length === 0) return;
+    await drop();
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: staticPageRefusal(problems),
+    });
+  }
+
+  function refuseRunningKind(kind: ArtifactKind, interactive: boolean): void {
+    if (!interactive && kind !== "jsx") return;
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `This agent is restricted, so its pages are static: ${interactive ? "an interactive page" : "a React component"} cannot run. Publish an HTML page without scripts instead, with charts as images or inline SVG.`,
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: `own` is set for a Restricted Agent. An uploaded file stays where its upload link points, and that link can be used again for a while, so the bytes could change after they were checked. With `own`, a file small enough to be shown is copied to a place no link reaches, and that copy is what is checked, stored and shown. A larger file only downloads, so it stays where it is. */
   async function ingestBytes(input: {
     content?: string;
     uploadRef?: string;
     key: string;
     contentType: string;
+    own?: boolean;
   }): Promise<{ storageRef: string; sizeBytes: number; contentType: string }> {
     if (input.content != null) {
       const buffer = Buffer.from(input.content, "utf8");
@@ -787,11 +851,21 @@ export function createArtifactLibraryService(
         message: "unknown uploadRef",
       });
     const stat = await artifacts.verifyUpload(ref);
-    return {
-      storageRef: ref,
-      sizeBytes: stat.sizeBytes,
-      contentType: stat.contentType || input.contentType,
-    };
+    const contentType = stat.contentType || input.contentType;
+    if (!input.own || stat.sizeBytes > PREVIEW_MAX_BYTES)
+      return { storageRef: ref, sizeBytes: stat.sizeBytes, contentType };
+    const bytes =
+      stat.sizeBytes === 0
+        ? Buffer.alloc(0)
+        : await artifacts.getRange(ref, 0, PREVIEW_MAX_BYTES);
+    await artifacts.delete(ref).catch(() => {});
+    if (!bytes || bytes.byteLength > PREVIEW_MAX_BYTES)
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "The upload changed while it was read. Upload the file again.",
+      });
+    await artifacts.put({ key: input.key, content: bytes, contentType });
+    return { storageRef: input.key, sizeBytes: bytes.byteLength, contentType };
   }
 
   return {
@@ -868,6 +942,7 @@ export function createArtifactLibraryService(
       const row = await findArtifact(id);
       if (!row || row.kind === "binary") return null;
       if (
+        !row.agentRestricted &&
         (version === undefined || version === row.version) &&
         (await pageAgent(row)) !== "live"
       ) {
@@ -888,6 +963,14 @@ export function createArtifactLibraryService(
       if (!ref || ref.sizeBytes > PREVIEW_MAX_BYTES) return null;
       const blob = await artifacts.get(ref.storageRef);
       if (!blob) return null;
+      if (row.agentRestricted) {
+        const html = await deps.staticPages.render(
+          row.kind as Exclude<ArtifactKind, "binary">,
+          blob.content.toString("utf8"),
+          { title: row.title, fileName: ref.fileName },
+        );
+        return html === null ? null : { html, sealed: false, staticPage: true };
+      }
       return shownAs(row, (sealed) =>
         renderTextKindInner(
           row.kind as Exclude<ArtifactKind, "binary">,
@@ -1011,7 +1094,19 @@ export function createArtifactLibraryService(
             "an interactive artifact can talk to your agent, so it cannot be public",
         });
       }
-      await refusePublicByKey(attribution?.agentId, input.visibility);
+      const mark =
+        attribution?.agentId === undefined
+          ? false
+          : await deps.isRestrictedAgent(attribution.agentId);
+      if (mark === null)
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message:
+            "This agent no longer exists, so nothing is published for it.",
+        });
+      const agentRestricted = mark;
+      refusePublicByKey(agentRestricted, input.visibility);
+      if (agentRestricted) refuseRunningKind(kind, interactive);
       const id = randomUUID();
       const key = versionKey(owner, id, 1, fileName);
       const stored = await ingestBytes({
@@ -1019,7 +1114,9 @@ export function createArtifactLibraryService(
         uploadRef: input.uploadRef,
         key,
         contentType,
+        own: agentRestricted,
       });
+      if (agentRestricted) await refuseUnlessStatic(kind, fileName, stored);
 
       if (data && !(interactive && kind === "html")) {
         await artifacts.delete(stored.storageRef).catch(() => {});
@@ -1040,13 +1137,12 @@ export function createArtifactLibraryService(
       };
       const pageWarnings =
         interactive && kind === "html"
-          ? await checkPublishedPage(
-              stored.storageRef,
-              pieceNamesAfter([], data),
-            ).catch(async (error) => {
-              await discardPrepared();
-              throw error;
-            })
+          ? await checkPublishedPage(stored, pieceNamesAfter([], data)).catch(
+              async (error) => {
+                await discardPrepared();
+                throw error;
+              },
+            )
           : [];
       const agentId = attribution?.agentId ?? null;
       const row = await repo
@@ -1067,6 +1163,7 @@ export function createArtifactLibraryService(
             version: 1,
             visibility: input.visibility ?? "private",
             interactive,
+            agentRestricted,
             expiresAt: expiresAtFrom(input.expiresInHours),
             sourcePath: input.sourcePath ?? null,
           },
@@ -1162,7 +1259,10 @@ export function createArtifactLibraryService(
           uploadRef: input.uploadRef,
           key,
           contentType,
+          own: row.agentRestricted,
         });
+        if (row.agentRestricted)
+          await refuseUnlessStatic(kind, fileName, stored);
         if (data && !(row.interactive && kind === "html")) {
           await artifacts.delete(stored.storageRef).catch(() => {});
           throw new TRPCError({
@@ -1183,7 +1283,7 @@ export function createArtifactLibraryService(
         const pageWarnings =
           row.interactive && kind === "html"
             ? await checkPublishedPage(
-                stored.storageRef,
+                stored,
                 pieceNamesAfter(
                   (await deps.pageData.list(row)).map((p) => p.name),
                   data,
@@ -1240,6 +1340,20 @@ export function createArtifactLibraryService(
       if (input.fileName !== undefined) patch.fileName = input.fileName;
       if (input.contentType !== undefined)
         patch.contentType = input.contentType;
+      if (
+        row.agentRestricted &&
+        (input.fileName !== undefined || input.contentType !== undefined)
+      )
+        await refuseUnlessStatic(
+          row.kind as ArtifactKind,
+          input.fileName ?? row.fileName,
+          {
+            storageRef: row.storageRef,
+            sizeBytes: row.sizeBytes,
+            contentType: input.contentType ?? row.contentType,
+          },
+          { keep: true },
+        );
 
       const updated = await repo.updateArtifact(id, owner, patch);
       if (!updated) throw new TRPCError({ code: "NOT_FOUND" });
@@ -1258,11 +1372,16 @@ export function createArtifactLibraryService(
       if (parsed.visibility !== undefined) patch.visibility = parsed.visibility;
       if (parsed.expiresInHours !== undefined)
         patch.expiresAt = expiresAtFrom(parsed.expiresInHours);
-      if (parsed.visibility === "public")
-        await refusePublicByKey(
-          (await findArtifact(id))?.agentId,
+      if (parsed.visibility === "public") {
+        const before = await findArtifact(id);
+        refusePublicByKey(
+          before !== null &&
+            (before.agentRestricted ||
+              (before.agentId !== null &&
+                (await deps.isRestrictedAgent(before.agentId)) === true)),
           parsed.visibility,
         );
+      }
       const change = await repo.updateSharing(
         id,
         owner,
@@ -1313,27 +1432,20 @@ export function createArtifactLibraryService(
 
     async delete(id) {
       await requireArtifact(id);
-      const deleted = await repo.deleteArtifactWithVersions(id, owner);
+      const deleted = await deleteArtifactForGood(
+        { repo, artifacts },
+        id,
+        owner,
+      );
       if (!deleted) throw new TRPCError({ code: "NOT_FOUND" });
       emit({
         type: EventType.ArtifactDeleted,
         artifactId: id,
         ownerSub: owner,
-        ...(deleted.artifact.agentId
-          ? { agentId: deleted.artifact.agentId }
-          : {}),
+        ...(deleted.agentId ? { agentId: deleted.agentId } : {}),
         actorSub: owner,
         surface,
       });
-      await Promise.allSettled(
-        [
-          ...new Set([
-            deleted.artifact.storageRef,
-            ...deleted.versions.map((v) => v.storageRef),
-            ...deleted.dataRefs,
-          ]),
-        ].map((ref) => artifacts.delete(ref)),
-      );
     },
 
     async createUploadUrl(fileName): Promise<ArtifactUploadTicket> {

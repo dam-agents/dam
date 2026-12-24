@@ -175,11 +175,11 @@ describe("loadConfig — object storage", () => {
     }
   });
 
-  it("defaults the artifact cap to 50 MiB and the store group sanely", () => {
+  it("defaults the artifact cap to 1 GiB and the store group sanely", () => {
     process.env.OBJECT_STORAGE_ENDPOINT = "http://seaweedfs:8333";
     const config = loadConfig();
     expect(config.objectStorageEndpoint).toBe("http://seaweedfs:8333");
-    expect(config.maxArtifactBytes).toBe(50 * 1024 * 1024);
+    expect(config.maxArtifactBytes).toBe(1024 ** 3);
     expect(config.objectStorageBucket).toBe("platform-artifacts");
     expect(config.objectStorageForcePathStyle).toBe(true);
   });

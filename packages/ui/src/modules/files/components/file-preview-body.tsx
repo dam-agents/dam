@@ -6,6 +6,7 @@ import { useOutsideContent } from "../../agents/contexts/outside-content-context
 import type { FileContent } from "../api/queries.js";
 import { CodeEditor } from "./code-editor.js";
 import { PdfPreview } from "./pdf-preview.js";
+import { StaticHtmlPreview } from "./static-html-preview.js";
 
 interface Props {
   file: FileContent;
@@ -107,8 +108,8 @@ export function FilePreviewBody({
       <div className="py-12 text-center text-sm text-muted-foreground">
         <p>File too large to preview</p>
         <p className="mt-1 text-2xs">
-          Too large to load or download here. Ask the agent to compress or split
-          it.
+          Files over 50 MB are not shown here. Download it to open it on your
+          computer.
         </p>
       </div>
     );
@@ -149,7 +150,11 @@ export function FilePreviewBody({
       </Markdown>
     );
   }
-  if (rendered && isHtml && outside === "allowed") {
+  if (rendered && isHtml && outside === "held")
+    return (
+      <StaticHtmlPreview content={content} filename={filename ?? "html"} />
+    );
+  if (rendered && isHtml) {
     return (
       <iframe
         srcDoc={content}
