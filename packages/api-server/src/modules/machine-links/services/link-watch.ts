@@ -59,9 +59,32 @@ const decidedBy = (link: OpenLink) =>
  * after another, so a machine that holds many links costs one decision.
  * Sweeps do not overlap: a request for one while one runs is answered by one
  * more run after it, and every step has a deadline, so a sweep always ends.
+ * A runner that fails is tried again on every sweep, but its failure is
+ * logged as a warning once for each reason, and again only when the reason
+ * changes or after it recovered: a runner whose Service is gone, or whose
+ * Secret holds no ticket key, fails the same way every minute, and logging
+ * each of those buried every other line the api-server writes.
  */
 export function createLinkWatch(deps: LinkWatchDeps): LinkWatch {
   const deadline = deps.stepDeadlineMs ?? LINK_STEP_DEADLINE_MS;
+  /* UNIT_BOUNDARY_DESCRIPTION: the reason each failing runner last failed for, by its URL. A runner no longer listed is forgotten, so this holds no more entries than there are runners. */
+  const failing = new Map<string, string>();
+
+  const failed = (runner: RunnerEndpoint, error: unknown): void => {
+    const reason = error instanceof Error ? error.message : String(error);
+    const fields = { err: error, url: runner.url };
+    if (failing.get(runner.url) === reason) {
+      getLogger().debug(fields, "machine_links.sweep_failed");
+      return;
+    }
+    failing.set(runner.url, reason);
+    getLogger().warn(fields, "machine_links.sweep_failed");
+  };
+
+  const answered = (runner: RunnerEndpoint): void => {
+    if (!failing.delete(runner.url)) return;
+    getLogger().info({ url: runner.url }, "machine_links.sweep_recovered");
+  };
 
   const sweepRunner = async (runner: RunnerEndpoint): Promise<void> => {
     const links = await deps.openLinks(runner);
@@ -95,15 +118,15 @@ export function createLinkWatch(deps: LinkWatchDeps): LinkWatch {
 
   const sweepAll = async (): Promise<void> => {
     const runners = await within(deps.runners(), deadline, "the runner list");
+    const listed = new Set(runners.map(({ url }) => url));
+    for (const url of failing.keys()) if (!listed.has(url)) failing.delete(url);
     for (let i = 0; i < runners.length; i += RUNNERS_AT_ONCE) {
       await Promise.all(
         runners.slice(i, i + RUNNERS_AT_ONCE).map((runner) =>
-          sweepRunner(runner).catch((error: unknown) => {
-            getLogger().warn(
-              { err: error, url: runner.url },
-              "machine_links.sweep_failed",
-            );
-          }),
+          sweepRunner(runner).then(
+            () => answered(runner),
+            (error: unknown) => failed(runner, error),
+          ),
         ),
       );
     }
