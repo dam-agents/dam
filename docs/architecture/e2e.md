@@ -1,6 +1,6 @@
 # End-to-end suite
 
-Last verified: 2026-12-10
+Last verified: 2026-12-14
 
 The **e2e suite** proves an install works from outside the cluster.
 Playwright drives the web UI and the public API against a real k3s install, and a mock harness answers the Agents' turns.
@@ -96,6 +96,8 @@ A failed tRPC call names its procedure, its status and the answer it got.
 A failed run dumps the cluster's state and every error line the `api-server` logged into the job log.
 It also writes the whole logs of the `controller`, the `api-server`, the agent namespace's pods and ztunnel into the suite's report artifact.
 Each running agent's `agent-runtime` log joins them, read from inside its machine.
+For each Agent that is not Ready and not asleep, the job log also gets the runtime's log from inside its machine and the `api-server`'s lines about it.
+A machine whose runtime never reported in stops its console at the hand-off to the runtime, so what went wrong after that is only there.
 
 The e2e install turns on each gateway's access log, which writes a line when a request ends.
 Those lines show how a request ended, not where it waited.
