@@ -1,0 +1,6 @@
+# The Python packages the guest kernel's build imports, installed by the oci
+# task into a virtualenv of its own (see "The guest kernel" there):
+# libkrunfw's bin2cbundle.py reads the kernel with pyelftools. Locked by hash;
+# uv refuses a download that does not match.
+pyelftools==0.33 \
+    --hash=sha256:f215ad5f47d3f1373a21496a6c9e0707c622840d0622f23ff7ce08678b020036
