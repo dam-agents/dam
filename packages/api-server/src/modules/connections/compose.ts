@@ -63,7 +63,6 @@ import {
   type ConnectionTemplateRegistry,
 } from "./domain/connection-template.js";
 import { toolAccessGrantOf, type McpToolLister } from "./domain/tool-access.js";
-import type { ToolAccessConnections } from "../approvals/services/tool-access-gate.js";
 import { buildCatalog, type OperatorCredentials } from "./domain/catalog.js";
 import {
   createConnectionsService,
@@ -467,10 +466,10 @@ export function createToolAccessConnections(
   db: Db,
   templates: Pick<ConnectionTemplateRegistry, "get">,
   isRestricted: (agentId: string) => Promise<boolean>,
-): ToolAccessConnections {
+) {
   const repo = createConnectionsRepository(db);
   return {
-    async forAgent(agentId) {
+    async forAgent(agentId: string) {
       const granted = await repo.listGrantedConnections(agentId);
       return {
         restricted: await isRestricted(agentId),

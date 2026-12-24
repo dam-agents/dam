@@ -1,8 +1,9 @@
 import { loadPolicy } from "@open-policy-agent/opa-wasm";
-import {
-  toolAccessDecision,
-  type ToolAccessPolicy,
-  type ToolAccessQuestion,
+import { z } from "zod";
+import type {
+  ToolAccessDecision,
+  ToolAccessPolicy,
+  ToolAccessQuestion,
 } from "../domain/tool-access-policy.js";
 
 /* UNIT_BOUNDARY_DESCRIPTION: one escape of a JSON text. The group holds the code of an unpaired surrogate, which JSON.stringify writes as an escape such as `\ud800` and the policy's JSON reader refuses. */
@@ -15,6 +16,36 @@ function jsonOf(question: ToolAccessQuestion): ArrayBuffer {
   );
   return new TextEncoder().encode(json).buffer;
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: the check that an answer of the compiled policy is a decision, since the compiler cannot see what the policy returns. It accepts nothing `ToolAccessDecision` does not allow, which the compiler holds. */
+const toolAccessDecision = z.discriminatedUnion("outcome", [
+  z.object({ outcome: z.literal("pass"), connections: z.array(z.string()) }),
+  z.object({ outcome: z.literal("read-body") }),
+  z.object({
+    outcome: z.literal("hold"),
+    connection: z.string(),
+    host: z.string(),
+    call: z.number().int().nonnegative(),
+  }),
+  z.object({
+    outcome: z.literal("refuse"),
+    refusal: z.enum([
+      "server-name-missing",
+      "method",
+      "body-not-sent",
+      "body-missing",
+      "body-unreadable",
+      "channel-method",
+      "channel-call",
+      "blocked",
+      "unnamed",
+      "ask-batch",
+    ]),
+    connection: z.string(),
+    host: z.string(),
+    refused: z.array(z.number().int().nonnegative()),
+  }),
+]) satisfies z.ZodType<ToolAccessDecision>;
 
 // UNIT_BOUNDARY_DESCRIPTION: the tool-access policy compiled to WebAssembly once and then run in this process, on one instance. An answer that is not a decision rejects, and so does a failure of the policy. An instance that failed often enough answers nothing more, so a fresh one takes its place after each failure.
 export async function loadWasmToolAccessPolicy(

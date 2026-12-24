@@ -1,6 +1,6 @@
 # Connections
 
-Last verified: 2026-12-17
+Last verified: 2026-12-24
 
 A **Connection** is everything an agent needs to talk to one external service: a credential, the hosts to reach, config files, MCP entries and skills.
 An owner makes it from a **Connection Template**, a catalog entry in code, and **grants** it to an Agent.

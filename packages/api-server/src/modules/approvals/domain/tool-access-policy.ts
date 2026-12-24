@@ -3,7 +3,6 @@ import type {
   GrantToolAccess,
   ToolMode,
 } from "api-server-api";
-import { z } from "zod";
 
 /* UNIT_BOUNDARY_DESCRIPTION: one grant of the Agent as the tool-access policy reads it, its rows as the Connections store gave them: the Connection with its stored tool mode and tool list, the grant's own tool access and channel limit, the Template's default mode and tool lists, and the hosts read from the Connection's URLs, since the policy cannot parse a URL. `server` is the MCP host whose requests the gateway reads, `mcp` the MCP host whatever the auth, `template` the MCP host the Template names, and `injects` the hosts the Connection adds its credential on. These are the field names the policy reads. */
 export interface ToolAccessGrant {
@@ -65,36 +64,32 @@ export interface ToolAccessQuestion {
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the policy's decision on one request. A pass names the Connections its tool calls go to. `read-body` asks for the question again with the body, which only a POST that a grant limits needs. A hold names the call that asks and the Connection it is filed for. A refusal says which refusal, the Connection it names, the host it was found on, and what it refused: places in the body's `methods` for `channel-method`, else in its `calls`. */
-export const toolAccessDecision = z.discriminatedUnion("outcome", [
-  z.object({ outcome: z.literal("pass"), connections: z.array(z.string()) }),
-  z.object({ outcome: z.literal("read-body") }),
-  z.object({
-    outcome: z.literal("hold"),
-    connection: z.string(),
-    host: z.string(),
-    call: z.number().int().nonnegative(),
-  }),
-  z.object({
-    outcome: z.literal("refuse"),
-    refusal: z.enum([
-      "server-name-missing",
-      "method",
-      "body-not-sent",
-      "body-missing",
-      "body-unreadable",
-      "channel-method",
-      "channel-call",
-      "blocked",
-      "unnamed",
-      "ask-batch",
-    ]),
-    connection: z.string(),
-    host: z.string(),
-    refused: z.array(z.number().int().nonnegative()),
-  }),
-]);
-
-export type ToolAccessDecision = z.infer<typeof toolAccessDecision>;
+export type ToolAccessDecision =
+  | { readonly outcome: "pass"; readonly connections: readonly string[] }
+  | { readonly outcome: "read-body" }
+  | {
+      readonly outcome: "hold";
+      readonly connection: string;
+      readonly host: string;
+      readonly call: number;
+    }
+  | {
+      readonly outcome: "refuse";
+      readonly refusal:
+        | "server-name-missing"
+        | "method"
+        | "body-not-sent"
+        | "body-missing"
+        | "body-unreadable"
+        | "channel-method"
+        | "channel-call"
+        | "blocked"
+        | "unnamed"
+        | "ask-batch";
+      readonly connection: string;
+      readonly host: string;
+      readonly refused: readonly number[];
+    };
 
 /* UNIT_BOUNDARY_DESCRIPTION: the tool-access policy: a question in, a decision out. It rejects when it cannot decide, and the gate refuses the request, so the step fails closed. */
 export interface ToolAccessPolicy {

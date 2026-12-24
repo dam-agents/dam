@@ -7,7 +7,6 @@ import type {
   ToolMode,
   ToolRule,
 } from "api-server-api";
-import type { ToolAccessGrant } from "../../approvals/domain/tool-access-policy.js";
 import type { ConnectionTemplate } from "./connection-template.js";
 
 export type ToolAccessTemplate = Pick<
@@ -243,7 +242,7 @@ function mcpHostOf(contributions: readonly Contribution[]): string | null {
 export function toolAccessGrantOf(
   grant: GrantedConnection,
   template: ToolAccessTemplate | null | undefined,
-): ToolAccessGrant {
+) {
   const { id, name, templateId, toolAccess, contributions } = grant.connection;
   return {
     connection: { id, name, templateId, toolAccess: toolAccess ?? null },
