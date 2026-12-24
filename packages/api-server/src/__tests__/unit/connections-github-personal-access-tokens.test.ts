@@ -5,7 +5,10 @@ import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import type { ConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import { createConnectionsService } from "../../modules/connections/services/connections-service.js";
-import { issueSecretRequest } from "../../modules/connections/services/secret-request-issuer.js";
+import {
+  issueSecretRequest,
+  SECRET_REQUEST_TTL_MS,
+} from "../../modules/connections/services/secret-request-issuer.js";
 import type { SecretStore } from "../../modules/secret-store/index.js";
 import { configureLogger } from "../../core/logger.js";
 import { createMemoryTtlStore } from "../../core/ttl-store.js";
@@ -175,8 +178,8 @@ describe("GitHub personal access tokens turned off", () => {
     const deps = {
       ownerId: "owner",
       uiBaseUrl: "https://ui.example.com",
-      pending: createMemoryTtlStore(),
-      outcomes: createMemoryTtlStore(),
+      pending: createMemoryTtlStore(SECRET_REQUEST_TTL_MS),
+      outcomes: createMemoryTtlStore(SECRET_REQUEST_TTL_MS),
       templates: catalog(false),
       repo: {
         get: async (connId: string) => before.rows.get(connId) ?? null,
