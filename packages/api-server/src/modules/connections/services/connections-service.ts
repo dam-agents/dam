@@ -559,6 +559,9 @@ export function createConnectionsService(deps: {
       name: conn.name,
       status: retiredHost ? "disconnected" : deriveStatus(conn),
       ...(retiredHost ? { retiredHost } : {}),
+      ...(template?.disabled
+        ? { disabledReason: template.disabled.reason }
+        : {}),
       authKind: conn.auth.kind,
       contributions: conn.contributions,
       hosts,
@@ -3350,6 +3353,13 @@ export function createConnectionsService(deps: {
               ? singleValueOf(credential)
               : credential.value;
           if (value) {
+            const disabled = deps.templates.get(conn.templateId)?.disabled;
+            if (disabled) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: disabled.reason,
+              });
+            }
             const check = await assertProviderKeyAccepted(
               conn.templateId,
               value,

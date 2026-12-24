@@ -24,6 +24,13 @@ The api-server stores secrets as K8s Secrets labelled with the owner's `sub`; th
 2. **Connect an OAuth app** — for GitHub, GitHub Enterprise, and other named providers, click Connect and complete the browser flow.
    The api-server stores the resulting tokens; the refresh-token loop re-mints them before expiry.
 
+### GitHub personal access tokens
+
+Users connect GitHub and GitHub Enterprise through the GitHub sign-in or a GitHub App.
+A personal access token is offered only when the install turns it on: `--set connections.githubPersonalAccessTokens=true`.
+It is off by default: the connect form offers no token, and the api-server refuses to make a token Connection or to replace a token's value.
+A token Connection made while tokens were on keeps working, and its row asks the owner to connect GitHub through the sign-in or an App instead ([github-connections](architecture/github-connections.md#personal-access-tokens)).
+
 ### Egress through a TLS-inspecting proxy
 
 Each agent's gateway verifies the upstream before it injects a credential.

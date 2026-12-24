@@ -310,6 +310,8 @@ export const connectionView = z.object({
   name: z.string(),
   status: connectionStatus,
   retiredHost: z.string().min(1).optional(),
+  /* UNIT_BOUNDARY_DESCRIPTION: the install turned this Connection's Template off. The Connection keeps working, but its credential cannot be replaced; the text tells the owner how to connect again. */
+  disabledReason: z.string().min(1).optional(),
   authKind: authKind,
   contributions: z.array(contribution),
   connectedAt: z.string().optional(),
@@ -379,6 +381,8 @@ export const connectionTemplateView = z.object({
   extras: z.record(z.string(), z.unknown()).optional(),
   toolAccess: connectionTemplateToolAccess.optional(),
   provider: connectionProviderView.optional(),
+  /* UNIT_BOUNDARY_DESCRIPTION: the install turned this Template off, so no new Connection is made from it; the text says how to connect instead. Absent while the Template is offered. */
+  disabledReason: z.string().min(1).optional(),
 });
 export type ConnectionTemplateView = z.infer<typeof connectionTemplateView>;
 

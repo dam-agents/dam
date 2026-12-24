@@ -69,6 +69,8 @@ export function useConnectionMaintenance() {
             : {}),
         };
       case "header":
+        if (connection.disabledReason) return undefined;
+        return { onUpdateCredential: () => openUpdate(connection) };
       case "client-credentials":
       case "sigv4":
         return { onUpdateCredential: () => openUpdate(connection) };

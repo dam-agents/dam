@@ -322,6 +322,8 @@ const configSchema = z.object({
   slackClientSecret: z.string().nullable().default(null),
   // UNIT_BOUNDARY_DESCRIPTION: the install's switch for the addresses inside its own network, which Connection setup reaches only when it is on. Off by default: an install that runs the service a Connection names sets it, and any other install keeps setup on the internet.
   connectionsOutboundAllowPrivateTargets: z.stringbool().default(false),
+  // UNIT_BOUNDARY_DESCRIPTION: the install's switch for GitHub personal access tokens. Off by default: a user connects GitHub through the GitHub sign-in or a GitHub App, and a token Connection made while it was on keeps working.
+  connectionsGithubPersonalAccessTokens: z.stringbool().default(false),
   slackTokenRotation: z.coerce.boolean().default(false),
   slackAppTokenRotation: z.coerce.boolean().default(false),
   telegramBotToken: z.string().nullable().default(null),
@@ -568,6 +570,8 @@ export function loadConfig(): Config {
     slackClientSecret: process.env.SLACK_CLIENT_SECRET,
     connectionsOutboundAllowPrivateTargets:
       process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS,
+    connectionsGithubPersonalAccessTokens:
+      process.env.CONNECTIONS_GITHUB_PERSONAL_ACCESS_TOKENS,
     slackTokenRotation: process.env.SLACK_TOKEN_ROTATION,
     slackAppTokenRotation: process.env.SLACK_APP_TOKEN_ROTATION,
     telegramBotToken: process.env.TELEGRAM_BOT_TOKEN,
