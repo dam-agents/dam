@@ -147,6 +147,10 @@ import {
   type SlackOAuthPending,
 } from "./modules/channels/infrastructure/slack.js";
 import type { SlackLinkConfirm } from "./modules/channels/infrastructure/slack-oauth.js";
+import {
+  type AgentFileStreamsFactory,
+  createAgentFileStreams,
+} from "./modules/channels/infrastructure/agent-file-streams.js";
 import { createAgentWorkspaceFiles } from "./modules/channels/infrastructure/agent-workspace-files.js";
 import { DEFAULT_SETTLE_MS } from "./modules/channels/domain/turn-coalescing.js";
 import { createBoltSlackGateway } from "./modules/channels/infrastructure/bolt-slack-gateway.js";
@@ -295,6 +299,11 @@ import {
   type StreamTicketHolder,
 } from "./apps/api-server/agent-proxies/browser-stream-tickets.js";
 import {
+  createFileDownloadTickets,
+  FILE_DOWNLOAD_TICKET_TTL_MS,
+  type FileDownloadTicketHolder,
+} from "./apps/api-server/agent-proxies/file-download-tickets.js";
+import {
   contentHostApp,
   createBrowserStreamApp,
 } from "./apps/api-server/routes/browser-stream.js";
@@ -331,6 +340,9 @@ import {
   createShareHostApp,
   shareSessionCookie,
   type ArtifactLibraryFor,
+  ARTIFACT_RELAY_TTL_MS,
+  createArtifactRelayDownloads,
+  type RelayedArtifact,
 } from "./modules/artifact-library/index.js";
 import { withChannelArtifactLinks } from "./modules/artifact-library/channel-links.js";
 import type { LinkOutboundArtifacts } from "./modules/channels/infrastructure/outbound-artifact-links.js";
@@ -450,6 +462,10 @@ import {
   type AgentCleanupSource,
 } from "./sagas/agent-artifacts-sweeper.js";
 import { createPeriodicJobs } from "./core/periodic-jobs.js";
+import {
+  createTransferBudget,
+  TRANSFER_WAIT_MS,
+} from "./core/transfer-budget.js";
 import { createRedisTtlStore } from "./core/ttl-store.js";
 import {
   createMeshSelfcheck,
@@ -545,7 +561,16 @@ export async function bootstrap() {
   reportUsageViewGrants(getLogger(), await reconcileUsageViewGrants(db));
   reportControlGrants(getLogger(), await reconcileControlGrants(db));
 
+  const transferBudget = createTransferBudget({
+    bytesPerSecond: config.transferBytesPerSecond,
+    maxConcurrent: config.transferMaxConcurrent,
+    maxPerHolder: Math.max(1, Math.floor(config.transferMaxConcurrent / 4)),
+    waitMs: TRANSFER_WAIT_MS,
+  });
+  const agentFileStreams: AgentFileStreamsFactory = (agentId) =>
+    createAgentFileStreams(agentId, config.namespace, transferBudget);
   const artifactsModule = composeArtifactsModule({
+    budget: transferBudget,
     maxBytes: config.maxArtifactBytes,
     objectStorage: config.objectStorageEndpoint
       ? {
@@ -940,6 +965,22 @@ export async function bootstrap() {
       "browser-stream:ticket",
       BROWSER_STREAM_TICKET_TTL_MS,
     ),
+  });
+  const fileDownloadTickets = createFileDownloadTickets({
+    held: createRedisTtlStore<FileDownloadTicketHolder>(
+      sharedRedis,
+      "file-download:ticket",
+      FILE_DOWNLOAD_TICKET_TTL_MS,
+    ),
+  });
+  const artifactRelayDownloads = createArtifactRelayDownloads({
+    held: createRedisTtlStore<RelayedArtifact>(
+      sharedRedis,
+      "artifact-download:ticket",
+      ARTIFACT_RELAY_TTL_MS,
+    ),
+    artifacts,
+    budget: transferBudget,
   });
   const shareRelayTokens = composeShareRelayTokens({ redis: sharedRedis });
   const shareSignInFor = (set: AddressSet, storePrefix: string) => ({
@@ -2451,6 +2492,7 @@ export async function bootstrap() {
         attendance: turnAttendance,
         workspaceFiles: (agentId) =>
           createAgentWorkspaceFiles(agentId, config.namespace),
+        fileStreams: agentFileStreams,
         listWorkspaces: listActiveSlackWorkspaces,
         settleMs: DEFAULT_SETTLE_MS,
         readPodRestarts: async (agentId) => {
@@ -3370,12 +3412,16 @@ export async function bootstrap() {
     ownerActivity,
     sessionPins,
     browserStreamTickets,
+    fileDownloadTickets,
+    transferBudget,
+    artifactRelayDownloads,
     sessionPresence,
     wakeAgent: wakeAgentFor,
     artifactLibraryFor,
     sessionMessages: runtimeDelivery.sessionMessages,
   };
   const harnessDeps = {
+    agentFileStreams,
     toolApprovalsFor: (owner: string) =>
       composeToolApprovalReports(approvalsRelay, owner),
     outsidePostRequestsFor: (owner: string, agentId: string) =>

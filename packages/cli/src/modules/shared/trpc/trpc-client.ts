@@ -162,6 +162,24 @@ function wrapFetchWithServerGates(
   }) as typeof fetch;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: a plain request to the server with the caller's sign-in, held to the same gates as a tRPC call: a redirect, a stale sign-in, terms not accepted, an agent that cannot start or an answer that is no API answer is thrown as the same error. */
+export function createServerFetch(deps: {
+  host: string;
+  tokenProvider: TokenProvider;
+}): (path: string, init?: RequestInit) => Promise<Response> {
+  const gated = wrapFetchWithServerGates(deps.host);
+  const authHeaders = buildAuthHeaders(deps);
+  return async (path, init) => {
+    const headers = new Headers(init?.headers);
+    for (const [name, value] of Object.entries(await authHeaders()))
+      headers.set(name, value);
+    return gated(`${deps.host.replace(/\/+$/, "")}${path}`, {
+      ...init,
+      headers,
+    });
+  };
+}
+
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Calls that hold their request open on the server.
  * A batch answers only when every call in it has, so a long poll sharing one

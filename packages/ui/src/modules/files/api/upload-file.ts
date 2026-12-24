@@ -6,6 +6,7 @@ import {
 
 import { authFetch } from "../../../auth.js";
 import { formatBytes } from "../../../lib/format-size.js";
+import { responseError } from "./response-error.js";
 
 export const MAX_UPLOAD_BYTES = MAX_FILE_UPLOAD_BYTES;
 
@@ -45,16 +46,6 @@ async function fileToBase64(file: File): Promise<string> {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
-}
-
-async function errorOf(res: Response): Promise<string> {
-  const text = await res.text().catch(() => "");
-  try {
-    const body = JSON.parse(text) as { error?: unknown; message?: unknown };
-    const message = body.message ?? body.error;
-    if (typeof message === "string" && message) return message;
-  } catch {}
-  return text || res.statusText || `upload failed (${res.status})`;
 }
 
 async function viaRelay(
@@ -106,6 +97,6 @@ export async function uploadFile(
     return viaRelay(input, client);
   }
   if (res.status === 409) throw new UploadConflictError(path);
-  if (!res.ok) throw new Error(await errorOf(res));
+  if (!res.ok) throw new Error((await responseError(res, "upload")).message);
   return fileUploadResultSchema.parse(await res.json());
 }

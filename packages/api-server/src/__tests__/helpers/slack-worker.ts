@@ -20,7 +20,8 @@ import type { SlackUntaggedReplyNotes } from "../../modules/channels/infrastruct
 import type { AgentWorkspaceFilesFactory } from "../../modules/channels/infrastructure/agent-workspace-files.js";
 import type { ChannelPair } from "../../modules/channels/infrastructure/channel-profile.js";
 import { stubTurnAttendance } from "./turn-attendance.js";
-import { stubWorkspaceFiles } from "./workspace-files.js";
+import type { AgentFileStreamsFactory } from "../../modules/channels/infrastructure/agent-file-streams.js";
+import { noFileStreams, stubWorkspaceFiles } from "./workspace-files.js";
 import { noArtifacts } from "./artifact-links.js";
 
 export const SLACK_HARNESS_OWNER = "kc|owner-1";
@@ -45,6 +46,7 @@ export function slackWorkerHarness(
     settleMs?: number;
     makeAcp?: (base: AcpClient, agentId: string) => AcpClient;
     workspaceFiles?: AgentWorkspaceFilesFactory;
+    fileStreams?: AgentFileStreamsFactory;
     channelPair?: ChannelPair;
     dmBridges?: SlackDmBridgePort;
     dmPairing?: SlackDmPairingPort;
@@ -199,6 +201,7 @@ export function slackWorkerHarness(
     linkArtifacts: noArtifacts,
     attendance: stubTurnAttendance(),
     workspaceFiles: opts.workspaceFiles ?? stubWorkspaceFiles(),
+    fileStreams: opts.fileStreams ?? noFileStreams(),
     listWorkspaces: async () => [],
     emit: (event) => events.push(event),
     settleMs: opts.settleMs ?? 0,

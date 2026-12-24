@@ -49,6 +49,7 @@ function recordingLog() {
 function stubStore(overrides: Partial<ArtifactStore> = {}): ArtifactStore {
   return {
     put: vi.fn().mockResolvedValue(undefined),
+    putStream: vi.fn().mockResolvedValue(undefined),
     get: vi.fn().mockResolvedValue(null),
     getStream: vi.fn().mockResolvedValue(null),
     getRange: vi.fn().mockResolvedValue(null),

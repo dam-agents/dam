@@ -15,7 +15,7 @@ import { useFilePromotion } from "../../artifacts/hooks/use-file-promotion.js";
 import { ArtifactIcon } from "../../artifacts/lib/artifact-icon.js";
 import { SidePanelCloseButton } from "../../sessions/components/side-panel-close-button.js";
 import { type FileContent, useFileWriteMutation } from "../api/queries.js";
-import { base64ToBlob, downloadFileContent } from "../lib/download.js";
+import { base64ToBlob, downloadFileWithToast } from "../lib/download.js";
 import { PLATFORM_INSTRUCTIONS_PATH } from "../lib/platform-instructions.js";
 import { saveFileDraft } from "../lib/save-file.js";
 import { FilePreviewBody } from "./file-preview-body.js";
@@ -212,12 +212,12 @@ export function FileViewer({ file, onClose, onOpenFile }: Props) {
                 <span className={TOOLBAR_LABEL}>Edit</span>
               </Button>
             )}
-            {!tooLarge && (
+            {selectedAgent && (
               <Button
                 variant="ghost"
                 size="xs"
                 className="text-sm font-normal"
-                onClick={() => downloadFileContent(file)}
+                onClick={() => void downloadFileWithToast(selectedAgent, path)}
                 aria-label="Download"
                 tooltip="Download"
               >

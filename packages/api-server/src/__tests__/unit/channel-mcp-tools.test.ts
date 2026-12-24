@@ -1,3 +1,4 @@
+import { noFileStreams } from "../helpers/workspace-files.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ChannelType } from "api-server-api";
@@ -153,6 +154,7 @@ async function mcpHarness(opts?: {
     ...(opts?.sessionRef ? { sessionRef: opts.sessionRef } : {}),
     channelManager,
     namespace: "platform",
+    fileStreams: noFileStreams(),
     maxArtifactBytes: 10 * 1024 * 1024,
     artifactLibrary: {
       get: async (id: string) => opts?.artifacts?.[id] ?? null,

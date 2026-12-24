@@ -578,6 +578,10 @@ spec:
             - name: MAX_IMPORT_BUNDLE_BYTES
               value: {{ .Values.apiServer.maxImportBundleBytes | quote }}
             {{- end }}
+            - name: TRANSFER_BYTES_PER_SECOND
+              value: {{ .Values.apiServer.transfers.bytesPerSecond | int64 | quote }}
+            - name: TRANSFER_MAX_CONCURRENT
+              value: {{ .Values.apiServer.transfers.maxConcurrent | int64 | quote }}
             {{- if .Values.apiServer.maxArtifactBytes }}
             - name: MAX_ARTIFACT_BYTES
               value: {{ .Values.apiServer.maxArtifactBytes | quote }}

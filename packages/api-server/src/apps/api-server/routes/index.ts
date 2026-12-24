@@ -2,6 +2,7 @@ import type { Hono } from "hono";
 import type { AuthConfig } from "api-server-api";
 import { LEAVING_PATH } from "api-server-api/static-page";
 import {
+  ARTIFACT_RELAY_PATH,
   createArtifactLibraryRoutes,
   createLeavingRoutes,
 } from "../../../modules/artifact-library/index.js";
@@ -122,8 +123,11 @@ export function mountRoutes(app: App, boot: ApiServerDeps): void {
     createArtifactLibraryRoutes({
       artifactLibraryFor: boot.artifactLibraryFor,
       artifacts: boot.artifacts,
+      relayDownloads: boot.artifactRelayDownloads,
+      budget: boot.transferBudget,
     }),
   );
+  app.route(ARTIFACT_RELAY_PATH, boot.artifactRelayDownloads.routes);
 
   if (config.slackAppToken || config.e2eEnabled) {
     app.route(

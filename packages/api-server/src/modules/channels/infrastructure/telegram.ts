@@ -317,6 +317,8 @@ export function telegramPayload(
   options?: Pick<PostMessageOptions, "attachment" | "card">,
 ): string | PostableCard | { markdown: string; files?: FileUpload[] } {
   const { attachment, card } = options ?? {};
+  if (attachment && "file" in attachment)
+    throw new Error("a file over 50 MB is not sent to Telegram");
   const files: FileUpload[] | undefined = attachment
     ? [
         {

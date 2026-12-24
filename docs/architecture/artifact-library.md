@@ -100,6 +100,8 @@ A **Sealed Page** is an artifact shown under a policy that keeps it from reachin
 - **Agents** publish with `dam artifact` ([cli](cli.md)).
   Large or binary content goes straight to the object store through the agent's gateway, by a short-lived link, and downloads work the same way.
 - **Users** upload from the Artifacts page, through an authenticated route on the app origin.
+  Their downloads come straight from the object store when browsers can reach it.
+- What the api-server carries itself it streams, within one rate and one number of transfers per replica that Agent file transfers share, so a large file never slows sessions.
 - **Workspace files** promote into artifacts from the chat's file panel, attributed to the sandbox's Agent and labelled with the file's path.
 
 ### Lifecycle

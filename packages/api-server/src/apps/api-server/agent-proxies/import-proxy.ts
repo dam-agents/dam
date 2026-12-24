@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import { getLogger } from "../../../core/logger.js";
+import type { TransferBudget } from "../../../core/transfer-budget.js";
 import { emit, EventType, type TurnOutcome } from "../../../events.js";
 import {
   isAgentStoppedError,
@@ -8,11 +9,13 @@ import {
 import { agentServiceAddress } from "../../../modules/agents/infrastructure/k8s.js";
 import { enforceRuntimeCall } from "../access/http-enforce.js";
 import type { ApiVariables } from "../deps.js";
+import { busyTransfers } from "./busy-transfers.js";
 import { streamToAgent } from "./stream-to-agent.js";
 
 export interface ImportProxyDeps {
   namespace: string;
   maxImportBundleBytes: number;
+  budget: TransferBudget;
   ensureReady: (agentId: string) => Promise<unknown>;
 }
 
@@ -75,6 +78,11 @@ export function createImportProxy(deps: ImportProxyDeps) {
         502,
       );
     }
+    const lease = await deps.budget.acquire(actor);
+    if (!lease) {
+      fireEmit("failure");
+      return busyTransfers(c);
+    }
     return streamToAgent({
       upstreamUrl: new URL(
         `http://${agentServiceAddress(agentId, deps.namespace)}/api/import`,
@@ -83,6 +91,8 @@ export function createImportProxy(deps: ImportProxyDeps) {
       request: c.req.raw,
       maxBytes: deps.maxImportBundleBytes,
       tooLargeMessage: `bundle exceeds maximum size of ${deps.maxImportBundleBytes} bytes`,
+      budget: deps.budget,
+      lease,
       onOutcome: fireEmit,
     });
   };

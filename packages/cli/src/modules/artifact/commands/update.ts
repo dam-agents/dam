@@ -14,7 +14,7 @@ import {
   publishedJson,
   publishingSessionOf,
   publishedText,
-  readFileOrExit,
+  openFileOrExit,
   SESSION_OPTION,
   type ArtifactCommandDeps,
 } from "./shared.js";
@@ -89,7 +89,7 @@ export function buildUpdateCommand(deps: ArtifactCommandDeps): Command {
             ? {}
             : await sender.send(
                 fileNameOf(file, opts.fileName),
-                await readFileOrExit(file),
+                await openFileOrExit(file),
               );
         const data = await piecesOf(opts.data, sender);
         const sessionId =

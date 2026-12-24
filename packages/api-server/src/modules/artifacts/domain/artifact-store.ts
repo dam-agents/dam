@@ -11,12 +11,20 @@ export interface ArtifactStat {
   sizeBytes: number;
 }
 
+export interface ArtifactStreamInput {
+  key: string;
+  body: ReadableStream<Uint8Array>;
+  sizeBytes: number;
+  contentType: string;
+}
+
 export interface ArtifactStore {
   put(input: {
     key: string;
     content: Buffer;
     contentType: string;
   }): Promise<void>;
+  putStream(input: ArtifactStreamInput): Promise<void>;
   get(key: string): Promise<Artifact | null>;
   getStream(key: string): Promise<{
     stream: ReadableStream<Uint8Array>;

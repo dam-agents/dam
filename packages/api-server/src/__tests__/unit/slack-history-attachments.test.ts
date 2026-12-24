@@ -2,7 +2,10 @@ import { describe, it, expect } from "vitest";
 import { configureLogger } from "../../core/logger.js";
 import type { SlackImageFile } from "../../modules/channels/infrastructure/slack-gateway.js";
 import { slackWorkerHarness } from "../helpers/slack-worker.js";
-import { recordingWorkspaceFiles } from "../helpers/workspace-files.js";
+import {
+  noFileStreams,
+  recordingWorkspaceFiles,
+} from "../helpers/workspace-files.js";
 
 configureLogger({ level: "error", write: () => {} });
 
@@ -97,6 +100,36 @@ describe("an attachment on an earlier message", () => {
       contentType: "image/png",
     });
     expect(fetched).toHaveProperty("path", `/home/agent/${h.written[0]!.path}`);
+  });
+
+  // TEST_SCENARIO: a recording too large to hold in memory goes from Slack into the agent's home as it arrives.
+  it("streams a large file into the workspace", async () => {
+    const bytes = Buffer.alloc(21_000_000, 7);
+    const file = { ...TABLE, id: "F0BIG", name: "big.mp4", size: bytes.length };
+    const received: { path: string; size: number }[] = [];
+    const h = slackWorkerHarness({
+      boundChannelId: BOUND,
+      channels: [{ id: BOUND, name: "general", botIsMember: true }],
+      fileStreams: (agentId) => ({
+        ...noFileStreams()(agentId),
+        receive: async (path, { body }) => {
+          const size = (await new Response(body).arrayBuffer()).byteLength;
+          received.push({ path, size });
+          return `/home/agent/${path}`;
+        },
+      }),
+    });
+    h.gw.setFileBytes(file.url_private, bytes);
+    h.gw.setFileInfo({ file, uploader: "U999", sharedIn: [BOUND] });
+    await h.worker.connect();
+    expect(
+      await h.worker.fetchAttachment("agent-1", { fileId: file.id }),
+    ).toMatchObject({
+      name: "big.mp4",
+      path: `/home/agent/${received[0]!.path}`,
+      size: bytes.length,
+    });
+    expect(received[0]!.size).toBe(bytes.length);
   });
 
   /**
