@@ -114,14 +114,18 @@ export function streamToAgent(input: StreamToAgentInput): Promise<Response> {
         cb(null, chunk);
       },
     });
+    const pace = input.budget.pace();
+    pace.on("error", () => upstreamReq.destroy());
+    upstreamReq.on("close", () => pace.destroy());
     counter.on("error", () => {
+      pace.destroy();
       try {
         upstreamReq.destroy();
       } catch {}
       report("failure");
       resolveOnce(json({ error: tooLargeMessage }, 413));
     });
-    counter.pipe(input.budget.pace()).pipe(upstreamReq);
+    counter.pipe(pace).pipe(upstreamReq);
     source
       .on("error", () => {
         try {
