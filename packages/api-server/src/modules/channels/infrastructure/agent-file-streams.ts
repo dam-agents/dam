@@ -1,4 +1,4 @@
-import { Readable } from "node:stream";
+import { pipeline, Readable } from "node:stream";
 import {
   FILE_DOWNLOAD_ROUTE,
   FILE_UPLOAD_ROUTE,
@@ -13,9 +13,11 @@ import { agentServiceAddress } from "../../agents/infrastructure/k8s.js";
 
 const STAT_TIMEOUT_MS = 15_000;
 
+/* UNIT_BOUNDARY_DESCRIPTION: a file as it arrives, with what holds it open. Whoever takes one closes it when its work is over, whatever came of it: a send that never connects reads nothing, so nothing else would end the stream or give its place in the transfer budget back. */
 export interface StreamedFile {
   body: ReadableStream<Uint8Array>;
   sizeBytes: number;
+  close(): void;
 }
 
 export interface AgentFileStreams {
@@ -30,17 +32,15 @@ function pacedBody(
   body: ReadableStream<Uint8Array>,
   budget: TransferBudget,
   lease: TransferLease,
-): ReadableStream<Uint8Array> {
+): Pick<StreamedFile, "body" | "close"> {
   const source = Readable.fromWeb(
     body as Parameters<typeof Readable.fromWeb>[0],
   );
-  const paced = source.pipe(budget.pace());
-  source.on("error", (err) => paced.destroy(err));
-  paced.on("close", () => {
-    source.destroy();
-    lease.release();
-  });
-  return Readable.toWeb(paced) as ReadableStream<Uint8Array>;
+  const paced = pipeline(source, budget.pace(), () => lease.release());
+  return {
+    body: Readable.toWeb(paced) as ReadableStream<Uint8Array>,
+    close: () => paced.destroy(),
+  };
 }
 
 async function refusalOf(res: Response): Promise<string> {
@@ -52,7 +52,7 @@ async function refusalOf(res: Response): Promise<string> {
     : "the agent runs an older version that cannot take a file this large; restart it and try again";
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a file too large to hold in memory, moved between a messenger and an Agent's home as it arrives. Each transfer takes a place in the transfer budget and moves at its pace, like a download from the Files panel. A runtime from before raw transfers has no size for any file, so its caller falls back to the small-file way.
+// UNIT_BOUNDARY_DESCRIPTION: a file too large to hold in memory, moved between a messenger and an Agent's home as it arrives. Each transfer takes a place in the transfer budget and moves at its pace, like a download from the Files panel. `receive` closes the file it is given, and what `open` gives is the caller's to close. A runtime from before raw transfers has no size for any file, so its caller falls back to the small-file way.
 export function createAgentFileStreams(
   agentId: string,
   namespace: string,
@@ -87,7 +87,7 @@ export function createAgentFileStreams(
         });
         if (!res.ok || !res.body) throw new Error(await refusalOf(res));
         return {
-          body: pacedBody(res.body, budget, lease),
+          ...pacedBody(res.body, budget, lease),
           sizeBytes: Number(res.headers.get("content-length")),
         };
       } catch (err) {
@@ -97,11 +97,9 @@ export function createAgentFileStreams(
     },
 
     async receive(path, file) {
-      const lease = await place().catch(async (err: unknown) => {
-        await file.body.cancel();
-        throw err;
-      });
+      let paced: ReturnType<typeof pacedBody> | undefined;
       try {
+        paced = pacedBody(file.body, budget, await place());
         const res = await fetch(
           urlOf(FILE_UPLOAD_ROUTE, { path, overwrite: "1" }),
           {
@@ -111,7 +109,7 @@ export function createAgentFileStreams(
               "content-type": "application/octet-stream",
               "content-length": String(file.sizeBytes),
             },
-            body: pacedBody(file.body, budget, lease),
+            body: paced.body,
             // @ts-expect-error -- node fetch supports duplex
             duplex: "half",
           },
@@ -119,7 +117,8 @@ export function createAgentFileStreams(
         if (!res.ok) throw new Error(await refusalOf(res));
         return fileUploadResultSchema.parse(await res.json()).absolutePath;
       } finally {
-        lease.release();
+        paced?.close();
+        file.close();
       }
     },
   };

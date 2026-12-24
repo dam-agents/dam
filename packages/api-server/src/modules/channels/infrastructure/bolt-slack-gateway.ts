@@ -1058,13 +1058,15 @@ export function createBoltSlackGateway(
         },
       });
       const declared = res.headers.get("content-length");
+      const { body } = res;
+      const close = () => void body?.cancel().catch(() => {});
       if (
         res.ok &&
-        res.body &&
+        body &&
         (declared === null || Number(declared) === file.size)
       )
-        return { body: res.body, sizeBytes: file.size };
-      await res.body?.cancel().catch(() => {});
+        return { body, sizeBytes: file.size, close };
+      close();
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return null;
     },

@@ -439,10 +439,17 @@ export function createFakeSlackGateway(): FakeSlackGateway {
     },
 
     async sendFileBytes({ file, filename }) {
-      const bytes = Buffer.isBuffer(file)
-        ? file
-        : Buffer.from(await new Response((await file()).body).arrayBuffer());
-      sentFiles.push({ filename, bytes });
+      if (Buffer.isBuffer(file)) {
+        sentFiles.push({ filename, bytes: file });
+        return;
+      }
+      const opened = await file();
+      try {
+        const bytes = await new Response(opened.body).arrayBuffer();
+        sentFiles.push({ filename, bytes: Buffer.from(bytes) });
+      } finally {
+        opened.close();
+      }
     },
 
     async shareFile(args) {
@@ -481,6 +488,7 @@ export function createFakeSlackGateway(): FakeSlackGateway {
         ? {
             body: new Blob([new Uint8Array(bytes)]).stream(),
             sizeBytes: file.size,
+            close: () => {},
           }
         : null;
     },

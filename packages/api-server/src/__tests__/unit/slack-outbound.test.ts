@@ -295,6 +295,7 @@ describe("slack outbound — cross-workspace reach", () => {
         open: async (path) => ({
           body: new Blob([`${agentId}:${path}`]).stream(),
           sizeBytes: 17,
+          close: () => {},
         }),
       }),
     });

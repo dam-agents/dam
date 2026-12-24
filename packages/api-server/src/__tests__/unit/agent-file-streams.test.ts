@@ -27,7 +27,51 @@ const streamsAt = (base: string) =>
     base,
   );
 
+function unreadFile() {
+  const seen = { cancelled: false, closed: 0 };
+  const file = {
+    body: new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        await new Promise((r) => setImmediate(r));
+        controller.enqueue(new Uint8Array(1024));
+      },
+      cancel: () => void (seen.cancelled = true),
+    }),
+    sizeBytes: 1024 * 1024,
+    close: () => void seen.closed++,
+  };
+  return { file, seen };
+}
+
 describe("agent file streams", () => {
+  // TEST_SCENARIO: a send that never connects, or that the other side answers before it read the file, reads nothing from the stream. The file is closed all the same, and its place in the budget, here the only one, is free for the next transfer.
+  it("closes a file whose send read nothing", async () => {
+    const refused = await serve(() => {});
+    closers.pop()!();
+    const inbound = unreadFile();
+    await expect(
+      streamsAt(refused).receive("in.bin", inbound.file),
+    ).rejects.toThrow();
+    await expect
+      .poll(() => inbound.seen)
+      .toEqual({ cancelled: true, closed: 1 });
+
+    const outbound = unreadFile();
+    const slack = await serve((_req, res) => void res.writeHead(400).end());
+    await expect(
+      postFileBytes(slack, "token", async () => outbound.file, "x.bin"),
+    ).rejects.toThrow("HTTP 400");
+    expect(outbound.seen.closed).toBe(1);
+
+    const files = streamsAt(
+      await serve((_req, res) => {
+        res.writeHead(200, { "content-length": 5 }).end("hello");
+      }),
+    );
+    (await files.open("x.bin")).close();
+    await expect(files.open("x.bin")).resolves.toMatchObject({ sizeBytes: 5 });
+  });
+
   it("posts an agent's file to Slack, reading it again on a retry", async () => {
     const files = streamsAt(
       await serve((req, res) => {
@@ -74,7 +118,11 @@ describe("agent file streams", () => {
         });
       }),
     );
-    const file = () => ({ body: new Blob(["hello"]).stream(), sizeBytes: 5 });
+    const file = () => ({
+      body: new Blob(["hello"]).stream(),
+      sizeBytes: 5,
+      close: () => {},
+    });
     expect(await files.receive("in.bin", file())).toBe("/home/agent/hello");
     full = true;
     await expect(files.receive("in.bin", file())).rejects.toThrow(
