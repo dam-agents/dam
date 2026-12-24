@@ -119,6 +119,7 @@ function setup(
       grantSet: async (_agentId: string, { grants: wanted }) => {
         for (const row of wanted) await grant(row.connectionId);
       },
+      listHeldThrough: async () => [],
       revoke: async (connectionId: string) => {
         grants.delete(connectionId);
       },

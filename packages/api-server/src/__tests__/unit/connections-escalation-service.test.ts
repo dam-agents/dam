@@ -190,7 +190,7 @@ describe("an Agent grants its sub-agent a Connection", () => {
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       message:
-        'An agent grants only a connection it holds. builder does not hold "news"; only the owner, signed in, grants it.',
+        'An agent grants only a connection it holds, and a sub-agent holds only connections its parent holds. builder does not hold "news"; the owner, signed in, grants it to builder first.',
     });
 
     expect(w.heldBy(TESTER)).toEqual([]);
@@ -332,13 +332,13 @@ describe("the hosts a given Connection brings", () => {
     expect(asked).toEqual([BUILDER]);
   });
 
-  // TEST_SCENARIO: the owner, signed in, grants a Connection; nothing bounds the hosts it brings, and the rules are the owner's
+  // TEST_SCENARIO: the owner, signed in, grants a Connection to an Agent with no parent; nothing bounds the hosts it brings, and the rules are the owner's
   it("is every host when the owner grants, signed in", async () => {
     const w = world({ reaches: () => false });
 
     await w
       .as("ada signed in")
-      .updateAgentConnections(TESTER, { grant: ["weather"], revoke: [] });
+      .updateAgentConnections(SCRATCH, { grant: ["weather"], revoke: [] });
 
     const sync = w.synced.at(-1)!;
     expect(sync.decidedBy).toBe(OWNER);
@@ -433,7 +433,7 @@ describe("a person grants a sub-agent a Connection", () => {
     ).rejects.toMatchObject({
       code: "FORBIDDEN",
       message:
-        'An agent grants only a connection it holds. builder does not hold "news"; only the owner, signed in, grants it.',
+        'An agent grants only a connection it holds, and a sub-agent holds only connections its parent holds. builder does not hold "news"; the owner, signed in, grants it to builder first.',
     });
     await w
       .as("ada's key")
@@ -453,15 +453,25 @@ describe("a person grants a sub-agent a Connection", () => {
     expect(w.heldBy(SCRATCH)).toEqual(["news"]);
   });
 
-  // TEST_SCENARIO: the owner, signed in, grants the sub-agent a Connection its parent does not hold
-  it("grants a sub-agent more than its parent holds when signed in", async () => {
+  // TEST_SCENARIO: the owner, signed in, names a Connection the sub-agent's parent does not hold, then one it holds
+  it("is held to the parent's Connections when signed in too", async () => {
     const w = world();
+    w.hold(BUILDER, "weather");
 
+    await expect(
+      w
+        .as("ada signed in")
+        .updateAgentConnections(TESTER, { grant: ["news"], revoke: [] }),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message:
+        'An agent grants only a connection it holds, and a sub-agent holds only connections its parent holds. builder does not hold "news"; the owner, signed in, grants it to builder first.',
+    });
     await w
       .as("ada signed in")
-      .updateAgentConnections(TESTER, { grant: ["news"], revoke: [] });
+      .updateAgentConnections(TESTER, { grant: ["weather"], revoke: [] });
 
-    expect(w.heldBy(TESTER)).toEqual(["news"]);
+    expect(w.heldBy(TESTER)).toEqual(["weather"]);
   });
 
   // TEST_SCENARIO: a person's API key removes a sub-agent's Connections, the last model provider included
@@ -572,9 +582,11 @@ describe("who gives a Slack Connection", () => {
     expect(w.heldBy(TESTER)).toEqual(["weather"]);
   });
 
-  // TEST_SCENARIO: the owner, signed in, gives the Slack Account and the bot token to a top-level Agent and to a sub-agent
+  // TEST_SCENARIO: the owner, signed in, gives the Slack Account and the bot token to a top-level Agent, and to a sub-agent whose parent holds both
   it("lets the owner, signed in, give Slack to any Agent", async () => {
     const w = world();
+    w.hold(BUILDER, "slack");
+    w.hold(BUILDER, "slack-bot");
 
     await w
       .as("ada signed in")

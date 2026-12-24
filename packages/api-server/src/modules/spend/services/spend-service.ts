@@ -31,7 +31,6 @@ import {
   ceilingCounter,
   limitCounter,
   limitEscalation,
-  providersBeyond,
   readCeiling,
   readLimit,
   sameKindOn,
@@ -118,7 +117,7 @@ export function createSpendService(deps: {
     throw new TRPCError({ code: "FORBIDDEN", message });
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: the one place a limit on an Agent is held to its granting principal. A caller bounded by nothing, the owner signed in or a person's API key on an Agent with no parent, sets any limit. Any other caller, an Agent or a person's API key on a sub-agent, sets a limit only on a sub-agent of the boundary Agent, only while that sub-agent holds no model provider the boundary Agent lacks, and no higher than that Agent's own limit of the same kind. Removing a limit is not held to an amount: the sub-agent's spend counts against its parent's limits either way. */
+  /* UNIT_BOUNDARY_DESCRIPTION: the one place a limit on an Agent is held to its granting principal. A caller bounded by nothing, the owner signed in or a person's API key on an Agent with no parent, sets any limit. Any other caller, an Agent or a person's API key on a sub-agent, sets a limit only on a sub-agent of the boundary Agent, and no higher than that Agent's own limit of the same kind. Removing a limit is not held to an amount: the sub-agent's spend counts against its parent's limits either way. */
   const checkEscalation = async (
     scope: Extract<SpendLimitScope, { kind: "agent" | "connection" }>,
     amountMicros: number | null,
@@ -131,16 +130,6 @@ export function createSpendService(deps: {
         agentId,
         "not-its-parent",
         "An agent sets a spend limit only on its own sub-agent; its own limits are the owner's to set.",
-      );
-    const [beyond] = providersBeyond(
-      await deps.connections.grantedTo(agentId),
-      await deps.connections.grantedTo(boundary),
-    );
-    if (beyond !== undefined)
-      refused(
-        agentId,
-        "provider-beyond-its-parent",
-        `${agentId} holds a model provider that its parent ${boundary} does not hold, so only the owner, signed in, sets its spend limits.`,
       );
     if (amountMicros === null) return;
     const kind = sameKindOn(scope, boundary);
