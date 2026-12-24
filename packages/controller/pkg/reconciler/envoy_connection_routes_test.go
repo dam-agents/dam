@@ -103,16 +103,25 @@ func routeAddressedTo(t *testing.T, routes []any, prefix, connectionID string) e
 	return nil
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: perFilterKeys names the filters a route switches off. The egress check's own settings, which every route of a chain carries, switch nothing off and are left out.
 func perFilterKeys(route ev) []string {
-	cfg, ok := route["typed_per_filter_config"].(ev)
-	if !ok {
-		return nil
-	}
+	cfg := credentialsSwitchedOff(route)
 	out := make([]string, 0, len(cfg))
 	for k := range cfg {
 		out = append(out, k)
 	}
 	sort.Strings(out)
+	return out
+}
+
+func credentialsSwitchedOff(route ev) ev {
+	cfg, _ := route["typed_per_filter_config"].(ev)
+	out := ev{}
+	for k, v := range cfg {
+		if k != "envoy.filters.http.ext_authz" {
+			out[k] = v
+		}
+	}
 	return out
 }
 
@@ -131,8 +140,8 @@ func routeMatchPrefixes(routes []any) []string {
 
 func firstRoutePerFilterConfig(t *testing.T, routes []any) ev {
 	t.Helper()
-	cfg, ok := routes[0].(ev)["typed_per_filter_config"].(ev)
-	require.True(t, ok, "addressed route carries per-filter overrides")
+	cfg := credentialsSwitchedOff(routes[0].(ev))
+	require.NotEmpty(t, cfg, "addressed route carries per-filter overrides")
 	return cfg
 }
 
@@ -199,7 +208,7 @@ func TestBuildChainForwardRoutes_ComplementaryHeadersKeepTheInjectingCatchAll(t 
 	catchAll := routes[len(routes)-1].(ev)
 	assert.NotContains(t, catchAll, "direct_response")
 	assert.Equal(t, "upstream_test", catchAll["route"].(ev)["cluster"])
-	assert.NotContains(t, routes[0].(ev), "typed_per_filter_config",
+	assert.Empty(t, perFilterKeys(routes[0].(ev)),
 		"no header is contested, so neither connection shadows the other")
 }
 
@@ -357,10 +366,10 @@ func TestBuildChainForwardRoutes_RequireAddressSendsTheUnaddressedPathUpstream(t
 	assert.NotContains(t, catchAll, "direct_response",
 		"a public download naming no account goes upstream as anyone's would")
 	assert.Equal(t, "upstream_test", catchAll["route"].(ev)["cluster"])
-	assert.NotContains(t, catchAll, "typed_per_filter_config",
+	assert.Empty(t, perFilterKeys(catchAll),
 		"the injectors skip it by their own gate, so the route switches nothing off")
 
-	perFilter := routeAddressedTo(t, routes, "/", "conn-aaa")["typed_per_filter_config"].(ev)
+	perFilter := credentialsSwitchedOff(routeAddressedTo(t, routes, "/", "conn-aaa"))
 	assert.Contains(t, perFilter, chain.Credentials[1].FilterName(),
 		"naming one account still keeps the other's credential off")
 }
@@ -465,7 +474,7 @@ func TestBuildChainForwardRoutes_TwoSigningConnectionsOnOneHostAreNotRivals(t *t
 	}, routeMatchPrefixes(routes))
 	for _, r := range routes {
 		assert.NotContains(t, r.(ev), "direct_response")
-		assert.NotContains(t, r.(ev), "typed_per_filter_config", "a signer is gated by its address, never by the route")
+		assert.Empty(t, perFilterKeys(r.(ev)), "a signer is gated by its address, never by the route")
 	}
 }
 

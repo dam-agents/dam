@@ -27,6 +27,9 @@ message AttributeContext {
   Peer source = 1;
   Peer destination = 2;
   Request request = 4;
+  // Set by the route the request took: which Connection credentials the
+  // gateway injects on it, under the key `platform.credentials`.
+  map<string, string> context_extensions = 10;
   // Populated on model-provider chains: the gateway's spend meter writes its
   // metadata namespace before the ext_authz filter runs.
   Metadata metadata_context = 11;
