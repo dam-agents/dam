@@ -215,6 +215,8 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
           agentId: identity.agentId,
           host,
           connectionId: connectionId ?? null,
+          method,
+          path,
         }))
       ) {
         securityLog("warn", "egress.decision", {
@@ -854,15 +856,24 @@ export function createExtAuthzGate(deps: CreateExtAuthzGateDeps): ExtAuthzGate {
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: whether a request to one of the platform's own addresses is refused because its Agent is a Restricted Agent: one to the web app or the sign-in service always, and one to the api-server unless it names the Agent's platform Connection. */
+const VERSION_PATH = "/api/version";
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a request to one of the platform's own addresses is refused because its Agent is a Restricted Agent: one to the web app or the sign-in service always, and one to the api-server unless it names the Agent's platform Connection. One question to the api-server needs no Connection: which version it runs. The CLI asks it before every command and sends no key with it, so without it no command of a Restricted Agent would run; the answer says nothing of anyone. */
 async function refusedOnPlatform(
   platform: PlatformItself,
-  request: { agentId: string; host: string; connectionId: string | null },
+  request: {
+    agentId: string;
+    host: string;
+    connectionId: string | null;
+    method: string;
+    path: string;
+  },
 ): Promise<boolean> {
   const signIn = platform.signInHosts.has(request.host);
   if (!signIn && request.host !== platform.apiHost) return false;
   if (!(await platform.isRestricted(request.agentId))) return false;
   if (signIn) return true;
+  if (request.method === "GET" && request.path === VERSION_PATH) return false;
   return (
     request.connectionId === null ||
     !(await platform.isPlatformConnection(request.connectionId))

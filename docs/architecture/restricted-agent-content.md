@@ -1,6 +1,6 @@
 # What a Restricted Agent shows
 
-Last verified: 2026-12-23
+Last verified: 2026-12-24
 
 A reply, a chat form and a file preview are loaded by the viewer's browser, not by the Agent.
 No network rule and no approval sees what they load.
@@ -77,6 +77,8 @@ Missing support assets stop the preview and show an error.
 A Restricted Agent publishes **static pages**: they run no script, and load nothing but the bytes they carry.
 One cleaner decides what a static page is.
 It reads the page with an HTML parser and keeps an allow-list of elements, attributes and styles.
+A browser reads the written page again, and can read it otherwise than the cleaner left it.
+So the cleaner reads its own output again until it comes out unchanged: what is shown is what was checked.
 
 - **At publish**, a page the cleaner would have to change is refused.
   The refusal names each script, outside address, frame or form with its line, so the Agent can fix it.
@@ -85,6 +87,10 @@ It reads the page with an HTML parser and keeps an allow-list of elements, attri
 - **When shown**, the server draws the page through the cleaner, with Markdown and code rendered there.
   The browser gets a policy that allows no script and no request, and a frame that allows none either.
   This holds in the app, on a share link and on the raw file's address.
+  The raw address shows a picture made of pixels and downloads every other file, an SVG included.
+  Its header names one media type, never the stored text.
+- **An uploaded file** small enough to be shown is copied to a place its upload link does not reach.
+  The copy is what is checked and shown, so the bytes cannot change after the check.
 
 The Agent chooses the text, and some texts take a parser minutes.
 So the server reads and draws pages in a thread of their own, with a time limit, and refuses a page that takes too long.

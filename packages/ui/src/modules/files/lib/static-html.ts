@@ -25,6 +25,8 @@ export async function drawStaticHtml(
       isInside: (host) => insideHostFor(insideHosts, host) !== null,
     }),
   );
+  if (problems.some((problem) => problem.kind === "unsettled"))
+    throw new Error("the page does not read the same twice");
   return {
     html: page.staticDocument(clean, { title }),
     sandbox: page.STATIC_FRAME_SANDBOX,

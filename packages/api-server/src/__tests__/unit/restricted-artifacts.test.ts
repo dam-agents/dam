@@ -34,6 +34,7 @@ function world() {
   const rows = new Map<string, ArtifactRow>();
   const bytes = new Map<string, { content: Buffer; contentType: string }>();
   const agents = new Set([VAULT, PLAIN]);
+  const sharing = { reached: false };
 
   const repo = {
     insertArtifact: async (row) => {
@@ -53,6 +54,15 @@ function world() {
       const next = { ...rows.get(id)!, ...patch };
       rows.set(id, next);
       return next;
+    },
+    updateArtifact: async (id, _owner, patch) => {
+      const next = { ...rows.get(id)!, ...patch };
+      rows.set(id, next);
+      return next;
+    },
+    updateSharing: async () => {
+      sharing.reached = true;
+      return null;
     },
     listViewers: async () => [],
     listRestrictedAgentIds: async () =>
@@ -92,25 +102,33 @@ function world() {
     delete: async (key) => {
       bytes.delete(key);
     },
+    verifyUpload: async (key) => {
+      const held = bytes.get(key)!;
+      return { sizeBytes: held.content.byteLength, contentType: "" };
+    },
+    getRange: async (key, start, end) =>
+      bytes.get(key)?.content.subarray(start, end + 1) ?? null,
   } as Partial<ArtifactService> as ArtifactService;
 
-  const library: ArtifactLibraryService = createArtifactLibraryService({
-    repo,
-    artifacts,
-    owner: "ada",
-    surface: "ui",
-    shareBaseUrl: "https://share.test",
-    agentExists: async (id) => agents.has(id),
-    ensureReady: async () => {},
-    agentApi: { request: () => Promise.reject(new Error("not expected")) },
-    prompts: { deliver: () => Promise.reject(new Error("not expected")) },
-    pageData: pageDataStub(),
-    scanPage: () => Promise.reject(new Error("not expected")) as never,
-    conversations: {} as never,
-    isRestrictedAgent: async (id) => id === VAULT,
-    sealed: async () => false,
-    staticPages,
-  } as Parameters<typeof createArtifactLibraryService>[0]);
+  const libraryOn = (surface: "ui" | "other"): ArtifactLibraryService =>
+    createArtifactLibraryService({
+      repo,
+      artifacts,
+      owner: "ada",
+      surface,
+      shareBaseUrl: "https://share.test",
+      agentExists: async (id) => agents.has(id),
+      ensureReady: async () => {},
+      agentApi: { request: () => Promise.reject(new Error("not expected")) },
+      prompts: { deliver: () => Promise.reject(new Error("not expected")) },
+      pageData: pageDataStub(),
+      scanPage: () => Promise.reject(new Error("not expected")) as never,
+      conversations: {} as never,
+      isRestrictedAgent: async (id) => (agents.has(id) ? id === VAULT : null),
+      sealed: async () => false,
+      staticPages,
+    } as Parameters<typeof createArtifactLibraryService>[0]);
+  const library = libraryOn("ui");
 
   const viewer: ShareViewerService = createShareViewerService({
     repo,
@@ -138,7 +156,9 @@ function world() {
     rows,
     bytes,
     agents,
+    sharing,
     library,
+    byKey: libraryOn("other"),
     viewer,
     content,
     publish,
@@ -222,6 +242,72 @@ describe("publishing for a Restricted Agent", () => {
     expect(bytes.size).toBe(0);
   });
 
+  // TEST_SCENARIO: an uploaded file stays where its upload link points, and the link works again for a while. The Agent could publish a good page and then upload another one over it, which nobody checked. So the checked bytes are kept apart from the upload, and the upload goes.
+  it("keeps what it checked when the upload is written again", async () => {
+    const { library, rows, bytes } = world();
+    const uploadRef = "library/ada/staging/u1/report.html";
+    bytes.set(uploadRef, { content: Buffer.from(STATIC), contentType: "" });
+    const { id } = await library.create(
+      { title: "Report", uploadRef, fileName: "report.html" },
+      { author: "agent", agentId: VAULT },
+    );
+    const stored = rows.get(id)!.storageRef;
+    expect(stored).not.toBe(uploadRef);
+    expect(bytes.has(uploadRef)).toBe(false);
+
+    bytes.set(uploadRef, { content: Buffer.from(SCRIPTED), contentType: "" });
+    expect(bytes.get(stored)!.content.toString()).toBe(STATIC);
+  });
+
+  // TEST_SCENARIO: a new name or type alone makes other bytes of the same file a drawing, with no new bytes to check. The check runs on the bytes that are there, and a refusal leaves the published version as it was.
+  it("checks the file again when only its name changes", async () => {
+    const { publish, library, rows, bytes } = world();
+    const { id } = await publish(
+      VAULT,
+      '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.test/a.png"/></svg>',
+      { kind: "binary", fileName: "chart.png", contentType: "image/png" },
+    );
+    await expect(library.update(id, { fileName: "chart.svg" })).rejects.toThrow(
+      /loads https:\/\/evil\.test\/a\.png/,
+    );
+    await expect(
+      library.update(id, { contentType: "image/svg+xml" }),
+    ).rejects.toThrow(/loads https:\/\/evil\.test\/a\.png/);
+    expect(rows.get(id)!.fileName).toBe("chart.png");
+    expect(bytes.size).toBe(1);
+  });
+
+  // TEST_SCENARIO: bytes that cannot be read back were not checked, so they are not published.
+  it("refuses a file it cannot read back", async () => {
+    const { library, bytes, rows } = world();
+    const uploadRef = "library/ada/staging/u2/report.html";
+    bytes.set(uploadRef, { content: Buffer.from(STATIC), contentType: "" });
+    const get = bytes.get.bind(bytes);
+    bytes.get = (key) => (key === uploadRef ? get(key) : undefined);
+    await expect(
+      library.create(
+        { title: "Report", uploadRef, fileName: "report.html" },
+        { author: "agent", agentId: VAULT },
+      ),
+    ).rejects.toThrow(/could not be read back/);
+    expect(rows.size).toBe(0);
+  });
+
+  // TEST_SCENARIO: an Agent that is gone has no mark to read. Nothing is published for it, so no artifact is ever marked by a guess; and an ordinary Agent's artifact that outlived it is shared by a key as before.
+  it("publishes nothing for an Agent that is gone, and guesses no mark", async () => {
+    const { publish, agents, byKey, sharing } = world();
+    const { id } = await publish(PLAIN, STATIC, {
+      kind: "html",
+      visibility: "private",
+    });
+    agents.delete(PLAIN);
+    await expect(
+      publish(PLAIN, STATIC, { kind: "html" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await byKey.setSharing(id, { visibility: "public" }).catch(() => {});
+    expect(sharing.reached).toBe(true);
+  });
+
   // TEST_SCENARIO: code that mentions a script is text on a page, never markup.
   it("publishes source code as it is", async () => {
     const { publish, content } = world();
@@ -263,6 +349,51 @@ describe("showing a Restricted Agent's page", () => {
     expect(policy).toContain("script-src 'none'");
     expect(policy).toMatch(/^sandbox allow-popups/);
     expect(policy).not.toContain("https://cdnjs");
+  });
+
+  // TEST_SCENARIO: a browser that gets two media types in one header takes the last. A file stored as "an image, and HTML" would be served as an image and shown as a page, with links that leave unasked. The header names one type, and of a Restricted Agent only a picture of pixels is shown at this address.
+  it.each([
+    ["chart.png", "image/png, text/html", "image/png", null],
+    ["chart.bin", "image/png, text/html", "application/octet-stream", "attach"],
+    ["chart.svg", "image/svg+xml", "image/svg+xml", "attach"],
+    ["chart.x", "image/x+xml", "image/x+xml", "attach"],
+    ["chart.x", "image/png; a=1, text/html", "image/png", null],
+  ])(
+    "serves %s stored as %s under one type",
+    async (fileName, contentType, served, disposition) => {
+      const { publish, content } = world();
+      const { slug } = await publish(VAULT, "<h1>x</h1>", {
+        kind: "binary",
+        fileName,
+        contentType,
+      });
+      const raw = await content.request(`/a/${slug}/raw`);
+      expect(raw.status).toBe(200);
+      expect(raw.headers.get("Content-Type")).toBe(served);
+      expect(raw.headers.get("Content-Disposition") !== null).toBe(
+        disposition !== null,
+      );
+    },
+  );
+
+  // TEST_SCENARIO: a file that only downloads is offered on a page of the platform inside the static frame. That page alone may start a download; a page the Agent wrote may not.
+  it("lets only the platform's download page start a download", async () => {
+    const { publish, content } = world();
+    const file = await publish(VAULT, "bytes", {
+      kind: "binary",
+      fileName: "notes.bin",
+    });
+    const page = await publish(VAULT, STATIC, { kind: "html" });
+    const policyOf = async (slug: string) =>
+      (await content.request(`/a/${slug}`)).headers.get(
+        "Content-Security-Policy",
+      );
+    expect(await policyOf(file.slug)).toMatch(
+      /^sandbox allow-popups allow-popups-to-escape-sandbox allow-downloads;/,
+    );
+    expect(await policyOf(page.slug)).toMatch(
+      /^sandbox allow-popups allow-popups-to-escape-sandbox;/,
+    );
   });
 
   // TEST_SCENARIO: an SVG opened at its own address is a document that loads what it names, so the raw address carries the rule too.

@@ -75,6 +75,23 @@ const markdown = unified()
   .use(rehypeRaw)
   .use(rehypeHighlight);
 
+/* UNIT_BOUNDARY_DESCRIPTION: a Markdown text as the tree to clean, already inside the `main` element its styles expect, so the cleaner checks the page as it is written and nothing is put around it afterwards. */
+function markdownTree(source: string): Root {
+  return {
+    type: "root",
+    children: [
+      {
+        type: "element",
+        tagName: "main",
+        properties: {},
+        children: markdown
+          .runSync(markdown.parse(source))
+          .children.filter((node) => node.type !== "doctype"),
+      },
+    ],
+  };
+}
+
 function codeTree(source: string, fileName: string): Root {
   const language = codeLanguage(fileName);
   const highlighted =
@@ -123,7 +140,7 @@ export function createStaticPages(opts: StaticPagesOptions): StaticPages {
     match(kind)
       .with("html", () => ({ page: cleanHtml(source, links), css: "" }))
       .with("markdown", () => ({
-        page: cleanPage(markdown.runSync(markdown.parse(source)), links),
+        page: cleanPage(markdownTree(source), links),
         css: MARKDOWN_CSS + HIGHLIGHT_CSS,
       }))
       .with("jsx", "code", "text", () => ({
@@ -154,11 +171,9 @@ export function createStaticPages(opts: StaticPagesOptions): StaticPages {
     render: async (kind, source, { title, fileName }) =>
       unlessTooDeep(() => {
         const { page, css } = clean(kind, source, fileName);
-        const wrapped =
-          kind === "markdown"
-            ? { ...page, body: `<main>${page.body}</main>` }
-            : page;
-        return staticDocument(wrapped, {
+        if (page.problems.some((problem) => problem.kind === "unsettled"))
+          return null;
+        return staticDocument(page, {
           title,
           ...(css ? { head: `<style>${css}</style>` } : {}),
         });

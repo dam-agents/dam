@@ -27,7 +27,7 @@ function escaped(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: a cleaned page as a whole document. The platform writes the document, so the policy is its first tag and nothing of the page stands before it. `head` is the platform's own markup, never the page's. */
+/* UNIT_BOUNDARY_DESCRIPTION: a cleaned page as a whole document. The platform writes the document, so the policy is its first tag and nothing of the page stands before it. `head` is the platform's own markup, never the page's, and `page.styles` holds the page's stylesheets as the elements the cleaner wrote. */
 export function staticDocument(
   page: Omit<CleanPage, "problems">,
   opts: { title: string; head?: string },
@@ -41,7 +41,7 @@ ${page.rootAttributes}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escaped(opts.title)}</title>
 ${opts.head ?? ""}
-${page.styles ? `<style>${page.styles}</style>` : ""}
+${page.styles}
 </head>
 ${page.bodyAttributes}${page.body}</body>
 </html>`;

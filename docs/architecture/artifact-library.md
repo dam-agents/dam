@@ -1,6 +1,6 @@
 # Artifact library
 
-Last verified: 2026-12-17
+Last verified: 2026-12-24
 
 The **Artifact Library** is where agents and users publish work products, such as HTML pages, React components, Markdown, code and files, and share them with people outside the platform.
 An **Artifact** belongs to its owner, names the Agent that published it, and outlives the sandbox and, unless the Agent is restricted, the Agent.

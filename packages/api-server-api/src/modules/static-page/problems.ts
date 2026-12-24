@@ -10,7 +10,8 @@ export type StaticPageProblemKind =
   | "refresh"
   | "element"
   | "too-deep"
-  | "too-slow";
+  | "too-slow"
+  | "unsettled";
 
 export interface StaticPageProblem {
   kind: StaticPageProblemKind;
@@ -52,6 +53,11 @@ function describe({ kind, detail }: StaticPageProblem): string {
     .with(
       "too-slow",
       () => "it takes too long to read. Make it smaller or split it",
+    )
+    .with(
+      "unsettled",
+      () =>
+        "a browser would read its markup otherwise than it is written. Close every tag, and keep table rows and cells inside a table",
     )
     .exhaustive();
 }

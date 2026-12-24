@@ -1,6 +1,6 @@
 # Persistence
 
-Last verified: 2026-12-10
+Last verified: 2026-12-24
 
 DAM keeps its state in three durable places: Postgres, an object store, and each Agent's Machine Disk, the agent's only durable surface.
 The platform owns Postgres and the object store; the agent holds no credential for either.
@@ -122,6 +122,7 @@ The root outside the home is replaced when an image of another root generation a
 - The api-server also runs one cleanup per kind of agent-scoped record: it deletes rows and cancels queued fires.
 - A periodic sweep finds records whose Agent no longer exists and runs the same cleanups, so a half-done deletion ends in the same state.
 - **Kept after a delete, on purpose:** library artifacts, the activity log, the soft-deleted usage row, the session directory and the spend ledger.
+  A Restricted Agent's artifacts are the exception: they are deleted with it ([restricted-agent-content](restricted-agent-content.md#artifacts)).
 - An Agent on a private image has its own image-pull Secret, which the api-server writes at create and removes on delete ([security-and-credentials](security-and-credentials.md)).
 - **Sessions** are files on the Machine Disk, so they go with it.
 

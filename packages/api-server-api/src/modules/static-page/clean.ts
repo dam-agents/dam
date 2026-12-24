@@ -50,7 +50,25 @@ const PAINT_ATTRIBUTES = new Set([
 ]);
 const REFERENCES = ["href", "xLinkHref"] as const;
 const SOURCE_TAGS = new Set(["img", "video", "audio", "image"]);
-const MEDIA_QUERY = /^[\w\s(),:.\-<>=/]+$/;
+const TEXT_ONLY = new Set(["title", "textarea"]);
+const KEEPS_FIRST_LINE_BREAK = new Set(["pre", "textarea"]);
+const SETTLE_PASSES = 6;
+
+/** UNIT_BOUNDARY_DESCRIPTION: where in the page an element stands: inside a drawing or a formula, a browser reads tags by other rules, so the cleaner is stricter there. */
+interface Where {
+  foreign: boolean;
+  svg: boolean;
+}
+
+const IN_HTML: Where = { foreign: false, svg: false };
+
+interface Pass {
+  tree: Root;
+  styles: string[];
+  rootAttributes: Properties | null;
+  bodyAttributes: Properties | null;
+  problems: StaticPageProblem[];
+}
 
 function text(value: Properties[string]): string {
   if (Array.isArray(value)) return value.join(" ");
@@ -82,12 +100,35 @@ function textOf(node: Element): string {
     .join("");
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: makes a page static. It keeps what shows by itself and takes out what runs, loads from an address, holds another page, posts a form or sends the page elsewhere, and it names each such thing it took out. Publishing refuses a page with any of them, and showing draws what is left, so the check and the view are one rule and cannot disagree. A link keeps its text and gets the address `links` answers. The page is read by the parser browsers follow, and what is left passes an allow-list of elements and attributes. The styles come out as one text, so no style text is ever written back inside other markup. */
-export function cleanPage(tree: Root, links: PageLinks): CleanPage {
+function attribute(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a browser drops one line break right after the start of these elements, so the text is written with one more and reads back as it was. Inside a drawing or a formula it drops none, so nothing is added there. */
+function keepingFirstLineBreak(node: Element, where: Where): Element {
+  const [first, ...rest] = node.children;
+  if (
+    where.foreign ||
+    !KEEPS_FIRST_LINE_BREAK.has(node.tagName) ||
+    first?.type !== "text" ||
+    !first.value.startsWith("\n")
+  )
+    return node;
+  return {
+    ...node,
+    children: [{ type: "text", value: `\n${first.value}` }, ...rest],
+  };
+}
+
+function cleanOnce(tree: Root, links: PageLinks): Pass {
   const problems: StaticPageProblem[] = [];
   const styles: string[] = [];
-  let rootAttributes: Properties = {};
-  let bodyAttributes: Properties = {};
+  let rootAttributes: Properties | null = null;
+  let bodyAttributes: Properties | null = null;
 
   const report = (
     kind: StaticPageProblemKind,
@@ -116,7 +157,7 @@ export function cleanPage(tree: Root, links: PageLinks): CleanPage {
         };
   };
 
-  const attributesOf = (node: Element): Properties => {
+  const attributesOf = (node: Element, where: Where): Properties => {
     const kept: Properties = {};
     const isLink = node.tagName === "a" || node.tagName === "area";
     for (const [name, value] of Object.entries(node.properties)) {
@@ -134,17 +175,20 @@ export function cleanPage(tree: Root, links: PageLinks): CleanPage {
         const address = addressOf(value);
         if (address.startsWith("#"))
           kept[name] = isLink ? `${links.self}${address}` : address;
+        else if (isLink && links.self && address.startsWith(`${links.self}#`))
+          kept[name] = address;
         else if (isLink) {
           if (/^(?:javascript|vbscript|data):/i.test(address))
             report("script-link", address, node);
-          const to = links.out(address);
+          const to = links.own(address) ? address : links.out(address);
           if (to !== null) {
             kept[name] = to;
             kept.target = "_blank";
             kept.rel = ["noopener"];
           }
         } else if (
-          /^data:/i.test(address) &&
+          /^data:image\//i.test(address) &&
+          where.svg &&
           (node.tagName === "image" || node.tagName === "feImage")
         )
           kept[name] = address;
@@ -154,31 +198,34 @@ export function cleanPage(tree: Root, links: PageLinks): CleanPage {
     return kept;
   };
 
+  /* UNIT_BOUNDARY_DESCRIPTION: one stylesheet of the page, as the element the document gets. Each sheet is read alone and written alone, with its media as an attribute, so a comment or a string left open in one never reaches the next. `</` is made harmless before the text is read, since the reader must see the very text the browser gets. */
   const cleanStyle = (node: Element) => {
-    const cleaned = cleanCss(textOf(node));
+    const cleaned = cleanCss(textOf(node).replace(/<\//g, "<\\/"));
     for (const address of cleaned.outside) report("outside", address, node);
     const media = text(node.properties.media).trim();
-    if (!cleaned.css) return;
+    if (!cleaned.css.trim() || cleaned.css.includes("</")) return;
     styles.push(
-      media && media !== "all"
-        ? MEDIA_QUERY.test(media)
-          ? `@media ${media} {\n${cleaned.css}\n}`
-          : ""
-        : cleaned.css,
+      `<style${media && media !== "all" ? ` media="${attribute(media)}"` : ""}>${cleaned.css}</style>`,
     );
   };
 
-  const childrenOf = (node: Element | Root): ElementContent[] =>
+  const childrenOf = (node: Element | Root, where: Where): ElementContent[] =>
     node.children.flatMap((child) =>
       child.type === "element"
-        ? cleanElement(child)
+        ? cleanElement(child, where)
         : child.type === "text"
           ? [child]
           : [],
     );
 
-  const cleanElement = (node: Element): ElementContent[] => {
+  const cleanElement = (node: Element, around: Where): ElementContent[] => {
     const tag = node.tagName;
+    const where: Where =
+      tag === "svg"
+        ? { foreign: true, svg: true }
+        : tag === "math"
+          ? { foreign: true, svg: false }
+          : around;
     if (tag === "script") {
       if (!DATA_SCRIPT.test(text(node.properties.type)))
         report("script", addressOf(node.properties.src), node);
@@ -207,30 +254,34 @@ export function cleanPage(tree: Root, links: PageLinks): CleanPage {
       return link ? [link] : [];
     }
     if (tag === "html" || tag === "body") {
-      const attributes = attributesOf(node);
+      const attributes = attributesOf(node, where);
       if (tag === "html") rootAttributes = attributes;
       else bodyAttributes = attributes;
-      return childrenOf(node);
+      return childrenOf(node, where);
     }
     if (tag === "head")
-      return childrenOf({
-        ...node,
-        children: node.children.filter(
-          (child) => child.type !== "element" || child.tagName !== "title",
-        ),
-      });
-    if (tag === "noscript") return childrenOf(node);
+      return childrenOf(
+        {
+          ...node,
+          children: node.children.filter(
+            (child) => child.type !== "element" || child.tagName !== "title",
+          ),
+        },
+        where,
+      );
+    if (tag === "noscript") return childrenOf(node, where);
     if (tag === "form") {
       report("form", addressOf(node.properties.action), node);
-      return childrenOf(node);
+      return childrenOf(node, where);
     }
     if (SILENT.has(tag)) return [];
     if (!STATIC_TAGS.has(tag)) {
       report("element", tag, node);
-      return childrenOf(node);
+      /* UNIT_BOUNDARY_DESCRIPTION: inside a drawing or a formula an unknown element goes with what it holds. Some of them decide how a browser reads their children, so the children alone would be read as something else than was checked here. */
+      return where.foreign ? [] : childrenOf(node, where);
     }
     const before = problems.length;
-    const properties = attributesOf(node);
+    const properties = attributesOf(node, where);
     const source = addressOf(
       node.properties.src ?? node.properties.href ?? node.properties.xLinkHref,
     );
@@ -247,31 +298,63 @@ export function cleanPage(tree: Root, links: PageLinks): CleanPage {
       ]);
       return link ? [link] : [];
     }
-    return [{ ...node, properties, children: childrenOf(node) }];
+    /* UNIT_BOUNDARY_DESCRIPTION: these two hold text only. In HTML a browser reads their content as text up to their end tag, so an element kept inside one could end it early with a tag written in an attribute. */
+    const children = TEXT_ONLY.has(tag)
+      ? node.children.filter((child) => child.type === "text")
+      : childrenOf(node, where);
+    return [keepingFirstLineBreak({ ...node, properties, children }, where)];
   };
 
-  const openingTag = (tagName: "html" | "body", properties: Properties) => {
-    const root = sanitize(
-      { type: "element", tagName: "div", properties, children: [] },
-      STATIC_SCHEMA,
-    );
-    const shown = toHtml({
-      type: "element",
-      tagName,
-      properties: root.type === "element" ? root.properties : {},
-      children: [],
-    });
-    return shown.slice(0, -`</${tagName}>`.length);
-  };
-
-  const body = toHtml(
-    sanitize({ type: "root", children: childrenOf(tree) }, STATIC_SCHEMA),
+  const cleaned = sanitize(
+    { type: "root", children: childrenOf(tree, IN_HTML) },
+    STATIC_SCHEMA,
   );
   return {
-    body,
-    styles: styles.filter(Boolean).join("\n").replace(/<\//g, "<\\/"),
-    rootAttributes: openingTag("html", rootAttributes),
-    bodyAttributes: openingTag("body", bodyAttributes),
+    tree: cleaned.type === "root" ? cleaned : { type: "root", children: [] },
+    styles,
+    rootAttributes,
+    bodyAttributes,
+    problems,
+  };
+}
+
+function openingTag(tagName: "html" | "body", properties: Properties): string {
+  const root = sanitize(
+    { type: "element", tagName: "div", properties, children: [] },
+    STATIC_SCHEMA,
+  );
+  const shown = toHtml({
+    type: "element",
+    tagName,
+    properties: root.type === "element" ? root.properties : {},
+    children: [],
+  });
+  return shown.slice(0, -`</${tagName}>`.length);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: makes a page static. It keeps what shows by itself and takes out what runs, loads from an address, holds another page, posts a form or sends the page elsewhere, and it names each such thing it took out. Publishing refuses a page with any of them, and showing draws what is left, so the check and the view are one rule and cannot disagree. A link keeps its text and gets the address `links` answers. The page is read by the parser browsers follow, and what is left passes an allow-list of elements and attributes. Each stylesheet comes out as an element of its own for the head, so no style text is ever written back inside other markup.
+
+A browser reads the written page again, and can read it otherwise than the tree it was written from: a tag closed early, an element moved to another parent. So the written page is read and cleaned again until it comes out as it went in. What is shown is then exactly what was checked, by construction and not by a list of known tricks. A page that never comes to rest is shown empty and named a problem. */
+export function cleanPage(tree: Root, links: PageLinks): CleanPage {
+  const first = cleanOnce(tree, links);
+  const problems = [...first.problems];
+  const styles = [...first.styles];
+  let body = toHtml(first.tree);
+  let settled = false;
+  for (let pass = 0; pass < SETTLE_PASSES && !settled; pass += 1) {
+    const again = cleanOnce(fromHtml(`<!doctype html><body>${body}`), links);
+    const next = toHtml(again.tree);
+    problems.push(...again.problems.map((p) => ({ ...p, line: null })));
+    styles.push(...again.styles);
+    settled = next === body;
+    body = next;
+  }
+  if (!settled) problems.push({ kind: "unsettled", detail: "", line: null });
+  return {
+    body: settled ? body : "",
+    styles: styles.join("\n"),
+    rootAttributes: openingTag("html", first.rootAttributes ?? {}),
+    bodyAttributes: openingTag("body", first.bodyAttributes ?? {}),
     problems,
   };
 }

@@ -2195,8 +2195,10 @@ export async function bootstrap() {
       sessionHeld: (agentId, sessionId) =>
         sessionDirectory.has(agentId, sessionId),
       sealed: sealedArtifactsOnFor,
-      isRestrictedAgent: async (agentId) =>
-        (await agentsRepo.get(agentId))?.restricted !== false,
+      isRestrictedAgent: async (agentId) => {
+        const agent = await agentsRepo.get(agentId);
+        return agent ? agent.restricted === true : null;
+      },
       staticPages: staticPagesInApp,
       conversations: pageConversationAgent,
     }).artifactLibrary;

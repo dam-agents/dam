@@ -14,16 +14,19 @@ export function StaticHtmlPreview({
   filename: string;
 }) {
   const { insideHosts } = useContentScope();
-  const [drawn, setDrawn] = useState<StaticHtml | "failed" | null>(null);
+  const [drawing, setDrawing] = useState<{
+    of: string;
+    result: StaticHtml | "failed";
+  } | null>(null);
 
   useEffect(() => {
     let current = true;
     drawStaticHtml(content, filename, insideHosts ?? []).then(
       (result) => {
-        if (current) setDrawn(result);
+        if (current) setDrawing({ of: content, result });
       },
       () => {
-        if (current) setDrawn("failed");
+        if (current) setDrawing({ of: content, result: "failed" });
       },
     );
     return () => {
@@ -31,6 +34,7 @@ export function StaticHtmlPreview({
     };
   }, [content, filename, insideHosts]);
 
+  const drawn = drawing?.of === content ? drawing.result : null;
   if (drawn === null) return <PanelMessage>Loading preview…</PanelMessage>;
   if (drawn === "failed")
     return (

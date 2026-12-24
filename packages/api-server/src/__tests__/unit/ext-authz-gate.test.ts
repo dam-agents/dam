@@ -1505,7 +1505,7 @@ describe("ext-authz gate", () => {
 });
 
 describe("ext-authz gate: the platform itself, from a Restricted Agent", () => {
-  // TEST_SCENARIO: a Restricted Agent's machine reaches the platform with its own key only. Its request to the api-server goes on when it names its platform Connection, and is refused when it names none or another one, so a person's sign-in sent from that machine never arrives; the web app and the sign-in service are refused outright, even where a rule would allow them. An Agent that is not restricted is not held to any of it.
+  // TEST_SCENARIO: a Restricted Agent's machine reaches the platform with its own key only. Its request to the api-server goes on when it names its platform Connection, and is refused when it names none or another one, so a person's sign-in sent from that machine never arrives; the web app and the sign-in service are refused outright, even where a rule would allow them. The one request that needs no Connection is the version question the CLI asks, with no key, before every command: refused, no command of the Agent would run. An Agent that is not restricted is not held to any of it.
   it("lets only the Agent's platform Connection through", async () => {
     const gateFor = (restricted: boolean) =>
       createExtAuthzGate({
@@ -1535,14 +1535,17 @@ describe("ext-authz gate: the platform itself, from a Restricted Agent", () => {
       gate: ReturnType<typeof gateFor>,
       host: string,
       connectionId: string | null,
+      request: { method: string; path: string } = {
+        method: "GET",
+        path: "/api/trpc/agents.list",
+      },
     ) =>
       gate.gateRequest({
         agentId: "inst-1",
         host,
         port: 443,
         tls: true,
-        method: "GET",
-        path: "/api/trpc/agents.list",
+        ...request,
         connectionId,
       });
     const refused = { verdict: "refuse", basis: "restricted-platform" };
@@ -1561,5 +1564,22 @@ describe("ext-authz gate: the platform itself, from a Restricted Agent", () => {
     expect(
       await ask(gateFor(false), "platform-apiserver.default.svc", null),
     ).toBe("allow");
+
+    const api = "platform-apiserver.default.svc";
+    expect(
+      await ask(vault, api, null, { method: "GET", path: "/api/version" }),
+    ).toBe("allow");
+    for (const request of [
+      { method: "POST", path: "/api/version" },
+      { method: "GET", path: "/api/version?x=1" },
+      { method: "GET", path: "/api/version/x" },
+    ])
+      expect(await ask(vault, api, null, request)).toMatchObject(refused);
+    expect(
+      await ask(vault, "app.example.test", null, {
+        method: "GET",
+        path: "/api/version",
+      }),
+    ).toMatchObject(refused);
   });
 });

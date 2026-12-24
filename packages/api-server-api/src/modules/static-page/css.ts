@@ -5,12 +5,15 @@ const NAME_START = /[a-z_\-\u0080-\uffff]/i;
 const NAME = /[\w\-\u0080-\uffff]/;
 const SPACE = /\s/;
 const HEX = /[0-9a-f]/i;
+const LINE_BREAK = /[\n\r\f]/;
 
 interface Address {
   value: string;
   from: number;
   to: number;
-  written: "url" | "string";
+  written: "url" | "string" | "function";
+  /** UNIT_BOUNDARY_DESCRIPTION: an address that counts as outside whatever it names: a stylesheet that `@import` brings in is never read here, also when the page carries its bytes. */
+  always?: boolean;
 }
 
 function carried(address: string): boolean {
@@ -71,9 +74,14 @@ class Reader {
     const quote = this.peek();
     const parts: string[] = [];
     this.at += 1;
-    while (this.peek() && this.peek() !== quote && this.peek() !== "\n") {
+    while (
+      this.peek() &&
+      this.peek() !== quote &&
+      !LINE_BREAK.test(this.peek())
+    ) {
       if (this.escapes()) parts.push(this.escaped());
-      else if (this.peek() === "\\") this.at += 2;
+      else if (this.peek() === "\\")
+        this.at += this.css.startsWith("\r\n", this.at + 1) ? 3 : 2;
       else {
         parts.push(this.peek());
         this.at += 1;
@@ -109,8 +117,11 @@ function addressesIn(css: string): Address[] {
   let rule: "import" | "namespace" | null = null;
 
   const add = (value: string, from: number, written: Address["written"]) => {
-    if (rule !== "namespace")
-      found.push({ value, from, to: reader.at, written });
+    if (rule === "namespace") return;
+    const always =
+      rule === "import" &&
+      (open.length === 0 || (open.length === 1 && open[0] === "url"));
+    found.push({ value, from, to: reader.at, written, always });
   };
 
   while (reader.at < css.length) {
@@ -136,7 +147,13 @@ function addressesIn(css: string): Address[] {
         LOADING_FUNCTIONS.has(open[open.length - 1] ?? "") &&
         !PLAIN_IN_LOADING.test(name)
       )
-        found.push({ value: `${name}()`, from, to: from, written: "string" });
+        found.push({
+          value: `${name}()`,
+          from,
+          to: reader.at,
+          written: "function",
+          always: true,
+        });
       if (name === "url") {
         reader.skipSpace();
         if (reader.peek() !== '"' && reader.peek() !== "'") {
@@ -155,17 +172,28 @@ function addressesIn(css: string): Address[] {
       }
     }
   }
-  return found.filter(({ value }) => !carried(value));
+  return found.filter(({ value, always }) => always || !carried(value));
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: a stylesheet, a style attribute or a drawing's attribute without what it loads from an address, and those addresses. It reads the text as a browser does, token by token, so a comment mark inside a string hides nothing and an escaped name is read as the name. Each outside address gives way to an empty one and the rest of the text stays as written. One pass, so the time grows with the length alone. */
-export function cleanCss(css: string): { css: string; outside: string[] } {
+const WRITTEN: Record<Address["written"], string> = {
+  url: "url(data:,)",
+  string: '"data:,"',
+  function: "none(",
+};
+
+/* UNIT_BOUNDARY_DESCRIPTION: the text as a browser's CSS reader first makes it: every kind of line break is one line feed, and a null character is the replacement character. Without it a form feed or a carriage return would end a string for the browser and not for this reader. */
+function asRead(css: string): string {
+  return css.replace(/\r\n?|\f/g, "\n").replace(/\0/g, "\ufffd");
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a stylesheet, a style attribute or a drawing's attribute without what it loads from an address, and those addresses. It reads the text as a browser does, token by token, so a comment mark inside a string hides nothing and an escaped name is read as the name. Each outside address gives way to an empty one, a function that could hand an address to a loading function gives way to one that means nothing, and the rest of the text stays as written. The text it answers is the text to write: reading a changed copy of it would not be reading what the browser gets. One pass, so the time grows with the length alone. */
+export function cleanCss(written: string): { css: string; outside: string[] } {
+  const css = asRead(written);
   const addresses = addressesIn(css);
   const parts: string[] = [];
   let at = 0;
-  for (const { from, to, written } of addresses) {
-    parts.push(css.slice(at, from));
-    if (to > from) parts.push(written === "url" ? "url(data:,)" : '"data:,"');
+  for (const { from, to, written: how } of addresses) {
+    parts.push(css.slice(at, from), WRITTEN[how]);
     at = to;
   }
   parts.push(css.slice(at));

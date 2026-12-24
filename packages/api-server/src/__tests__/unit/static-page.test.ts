@@ -42,7 +42,7 @@ describe("a page that is static already", () => {
   it("reads the same when cleaned again", () => {
     const once = clean(REPORT);
     const twice = clean(
-      `<style>${once.styles}</style>${once.bodyAttributes}${once.body}</body>`,
+      `${once.styles}${once.bodyAttributes}${once.body}</body>`,
     );
     expect(twice.body).toBe(once.body);
     expect(twice.problems).toEqual([]);
@@ -116,6 +116,36 @@ describe("what a static page may not hold", () => {
       "outside",
     ],
     [
+      "a style address after a comment mark that the end of a tag breaks",
+      "<style></*{} p{background:url(//evil.test)} /**/</style>",
+      "outside",
+    ],
+    [
+      "a style address after a string that a form feed ends",
+      "<style>p{content:'x\f; background:url(//evil.test); --a:'}</style>",
+      "outside",
+    ],
+    [
+      "a style address after a string that a carriage return ends",
+      `<p style="content:'x&#13;; background:url(//evil.test); --a:'">`,
+      "outside",
+    ],
+    [
+      "a style address after a string that goes on over a line break",
+      `<p style="content:'x\\&#13;&#10;y'; background:url(//evil.test); --a:''">`,
+      "outside",
+    ],
+    [
+      "a stylesheet that brings in another, whatever its address",
+      `<style>@import url("data:text/css,p{background:url(//evil.test)}");</style>`,
+      "outside",
+    ],
+    [
+      "a page in a formula's picture",
+      '<math><image href="data:text/html,<a href=//evil.test>x</a>"></image></math>',
+      "outside",
+    ],
+    [
       "an outside mask of a drawing",
       '<svg><rect mask="url(https://evil.test/a)"/></svg>',
       "outside",
@@ -149,7 +179,27 @@ describe("what a static page may not hold", () => {
       '<svg><style>&lt;/style&gt;&lt;a href="https://evil.test"&gt;x</style></svg>',
     );
     expect(page.body).toBe("<svg></svg>");
-    expect(page.styles).not.toContain("</style");
+    expect(page.styles.match(/<\/style/g)).toHaveLength(1);
+    expect(page.styles.endsWith("</style>")).toBe(true);
+  });
+
+  // TEST_SCENARIO: an address a variable hands to an image set cannot be found in the text. A file's preview refuses nothing, so there the function that takes the variable has to go.
+  it("takes the meaning from what would hand over a hidden address", () => {
+    const page = clean(
+      `<p style='--a:"//evil.test";background:image-set(var(--a) 1x)'>`,
+    );
+    expect(page.body).toContain("image-set(none(--a) 1x)");
+  });
+
+  // TEST_SCENARIO: stylesheets joined into one text read differently than each alone: a comment, a string or an address left open in one would take in the next, and a media query could do the same. Each is written as its own element.
+  it("writes each stylesheet alone", () => {
+    const page = clean(
+      `<style>a{} /*</style><style media='url("'>"*/ p{color:red} "</style>`,
+    );
+    expect(page.problems).toEqual([]);
+    expect(page.styles).toBe(
+      `<style>a{} /*</style>\n<style media="url(&quot;">"*/ p{color:red} "</style>`,
+    );
   });
 
   // TEST_SCENARIO: a style that only mentions an address, in a comment, a string or a namespace, loads nothing, and refusing it would send the agent after a problem that is not there.
@@ -157,7 +207,7 @@ describe("what a static page may not hold", () => {
     const css = `@namespace svg url(http://www.w3.org/2000/svg); /* url(//a.test) */ p{content:"url(//a.test)";background:url( "data:,x" )}`;
     const page = clean(`<style>${css}</style>`);
     expect(page.problems).toEqual([]);
-    expect(page.styles).toBe(css);
+    expect(page.styles).toBe(`<style>${css}</style>`);
   });
 
   // TEST_SCENARIO: browsers drop what an unloaded or data block holds without running it, so it is no reason to refuse a page.
@@ -187,6 +237,49 @@ describe("a page keeps what it wrote", () => {
       ? `${page.rootAttributes}${page.bodyAttributes}${page.body}</body></html>`
       : page.body;
     expect(shown).toBe(html);
+  });
+});
+
+describe("a page a browser reads otherwise than it is written", () => {
+  // TEST_SCENARIO: the browser parses what the cleaner wrote. Where an element taken out decided how its children are read, text in an attribute came alive as tags on that second reading: a link to preconnect to, which no browser policy stops, and a link out with no question.
+  it.each([
+    `<math><mtext><mglyph><title><a title="</title><link rel=preconnect href=https://evil.test><a href=https://evil.test>x</a>"></a></title></mglyph></mtext></math>`,
+    `<math><annotation-xml encoding="text/html"><div></div></annotation-xml><title><mi title="</title><link rel=preconnect href=https://evil.test>"></mi></title></math>`,
+    `<math><mtext><mglyph><textarea><a title="</textarea><meta http-equiv=refresh content='0;url=https://evil.test'>"></a></textarea></mglyph></mtext></math>`,
+    `<svg><desc><malignmark><title><b id="</title><base href=https://evil.test>"></b></title></malignmark></desc></svg>`,
+  ])("shows what it checked: %s", (html) => {
+    const page = clean(html);
+    expect(page.problems.map((p) => p.kind)).toContain("element");
+    const read = clean(`<!doctype html><body>${page.body}`);
+    expect(read.body).toBe(page.body);
+    expect(read.problems).toEqual([]);
+    expect(page.body).not.toMatch(/<(?:link|meta|base)\b|href="https:/);
+  });
+
+  // TEST_SCENARIO: the cleaner itself makes shapes no parser writes, such as a link where a frame stood, inside another link. The browser pulls them apart, so the page is settled before it is shown, and stays whole.
+  it("settles a page the cleaning itself bent", () => {
+    const page = clean(
+      '<a href="https://git.example.test/a"><iframe src="https://evil.test/f"></iframe>text</a>',
+    );
+    const read = clean(`<!doctype html><body>${page.body}`);
+    expect(read.body).toBe(page.body);
+    expect(page.body).toContain("text");
+    expect(page.body).toContain("/leaving?to=https%3A%2F%2Fevil.test%2Ff");
+  });
+
+  // TEST_SCENARIO: a title and a text field hold text alone. An element inside one could end it early for a browser, with an end tag written in an attribute.
+  it("keeps text alone in a title and a text field", () => {
+    expect(
+      clean('<svg><title>Sales <a title="</title>">2026</a></title></svg>')
+        .body,
+    ).toBe("<svg><title>Sales </title></svg>");
+  });
+
+  // TEST_SCENARIO: a browser drops the first line break of preformatted text. Settling must not eat one more blank line on each reading.
+  it("keeps the blank lines a block of text starts with", () => {
+    const page = clean("<pre>\n\n\n\n\n\n\n\na</pre>");
+    expect(page.problems).toEqual([]);
+    expect(page.body).toBe("<pre>\n\n\n\n\n\n\n\na</pre>");
   });
 });
 

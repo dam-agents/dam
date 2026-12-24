@@ -50,7 +50,12 @@ export interface ContentAppDeps {
 }
 
 type ContentEnv = {
-  Variables: { sealed: boolean; staticPage: boolean; ownImages: boolean };
+  Variables: {
+    sealed: boolean;
+    staticPage: boolean;
+    ownImages: boolean;
+    downloads: boolean;
+  };
 };
 
 export function createContentApp(deps: ContentAppDeps): Hono<ContentEnv> {
@@ -66,7 +71,7 @@ export function createContentApp(deps: ContentAppDeps): Hono<ContentEnv> {
     if (c.get("staticPage")) {
       const sandbox = c.req.path.endsWith("/raw")
         ? "sandbox"
-        : `sandbox ${STATIC_FRAME_SANDBOX}`;
+        : `sandbox ${STATIC_FRAME_SANDBOX}${c.get("downloads") ? " allow-downloads" : ""}`;
       c.header(
         "Content-Security-Policy",
         `${sandbox}; ${staticPolicy({ ownImages: c.get("ownImages") })}; frame-ancestors ${shareOrigin}`,
@@ -180,13 +185,16 @@ export function createContentApp(deps: ContentAppDeps): Hono<ContentEnv> {
       (isRestricted(artifact) && token !== undefined
         ? `&t=${encodeURIComponent(token)}`
         : "");
-    const downloadInner = () =>
-      renderDownloadInner({
+    /* UNIT_BOUNDARY_DESCRIPTION: the platform's own page with the download button. Only this page may start a download from inside the static frame: a page an Agent wrote never may. */
+    const downloadInner = () => {
+      c.set("downloads", true);
+      return renderDownloadInner({
         title: artifact.title,
         fileName: artifact.fileName,
         sizeBytes: artifact.sizeBytes,
         rawUrl: `${rawUrl}&download=1`,
       });
+    };
     if (kind !== "binary") {
       const blob = await viewer.content(artifact, RENDER_MAX_BYTES);
       if (staticPage) {

@@ -33,6 +33,9 @@ import {
 } from "./block-reporter.js";
 import { escapeHtml } from "../../../core/escape-html.js";
 
+/* UNIT_BOUNDARY_DESCRIPTION: the frame of a static page on a share page. It may start a download, which the platform's own download page needs; the content host's policy takes that away again from every page an Agent wrote. */
+const STATIC_SHARE_FRAME_SANDBOX = `${STATIC_FRAME_SANDBOX} allow-downloads`;
+
 function iconHref(icon: string | null | undefined): string | null {
   return icon ? artifactIconDataUrl(icon) : null;
 }
@@ -334,7 +337,7 @@ ${input.iconHref ? `<link rel="icon" href="${escapeHtml(input.iconHref)}"/>` : S
   ${liveForSignedIn ? `<span class="live">Live page${liveForSignedIn.email ? ` · signed in as ${escapeHtml(liveForSignedIn.email)}` : ""} · anyone else with the link sees a snapshot</span><a href="${escapeHtml(liveForSignedIn.publicHref)}">View as the public</a><form class="signout" method="post" action="/auth/logout"><input type="hidden" name="next" value="${escapeHtml(liveForSignedIn.signOutNext)}"><button type="submit">Sign out</button></form>` : ""}
   ${snapshot ? "" : `<a href="/a/${escapeHtml(slug)}/raw?v=${version}&download=1" download="${escapeHtml(input.downloadName)}">Source</a>`}
 </div>
-<iframe sandbox="${input.staticPage ? STATIC_FRAME_SANDBOX : relay ? RELAYED_FRAME_SANDBOX : FRAME_SANDBOX}" data-src="${escapeHtml(input.contentUrl)}" title="${escapeHtml(input.title)}"></iframe>
+<iframe sandbox="${input.staticPage ? STATIC_SHARE_FRAME_SANDBOX : relay ? RELAYED_FRAME_SANDBOX : FRAME_SANDBOX}" data-src="${escapeHtml(input.contentUrl)}" title="${escapeHtml(input.title)}"></iframe>
 ${renderPageStorage(slug)}
 <script>${FRAME_FRAGMENT_BODY}</script>
 <script>${FRAME_PRINT_BODY}</script>

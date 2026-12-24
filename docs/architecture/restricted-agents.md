@@ -1,6 +1,6 @@
 # Restricted Agents
 
-Last verified: 2026-12-23
+Last verified: 2026-12-24
 
 A **Restricted Agent** is an Agent that carries the restricted mark.
 The mark stands for a constraint on where the Agent's data can go.
@@ -45,6 +45,7 @@ Its own key acts on itself and its sub-agents only, which are restricted too.
 
 Its machine reaches the platform only through its platform Connection, with that key.
 The egress gate refuses every other request it sends to the api-server.
+One request needs no Connection: the version question the CLI asks before every command, which carries no key and whose answer names nobody.
 It refuses every request to the web app or the sign-in service too, also when the install lists them as inside hosts.
 So a person's sign-in, typed in its browser or approved for its CLI, never works from its machine.
 

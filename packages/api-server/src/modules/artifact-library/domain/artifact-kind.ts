@@ -160,8 +160,33 @@ const INLINE_SAFE_CONTENT_TYPE_BY_EXTENSION = new Map<string, string>([
   ["pdf", "application/pdf"],
 ]);
 
+const ONE_MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
+
+const PICTURE_TYPES: ReadonlySet<string> = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "image/bmp",
+  "image/x-icon",
+  "image/vnd.microsoft.icon",
+  "image/tiff",
+]);
+
+/* UNIT_BOUNDARY_DESCRIPTION: the one media type a content type names, without its parameters. This is what goes into a response header: a browser that gets several types in one header takes the last, so a stored text with a list in it must never be sent as it is. */
+export function mediaType(contentType: string): string {
+  const named = (contentType.split(";")[0] ?? "").trim().toLowerCase();
+  return ONE_MEDIA_TYPE.test(named) ? named : "application/octet-stream";
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a media type is a picture made of pixels alone, which can hold no markup, no link and no script. */
+export function isPicture(contentType: string): boolean {
+  return PICTURE_TYPES.has(mediaType(contentType));
+}
+
 export function effectiveContentType(fileName: string, stored: string): string {
-  const mime = (stored.split(";")[0] ?? "").trim().toLowerCase();
+  const mime = mediaType(stored);
   if (!GENERIC_CONTENT_TYPES.has(mime)) return stored;
   const fromExtension = INLINE_SAFE_CONTENT_TYPE_BY_EXTENSION.get(
     extensionOf(fileName),
@@ -219,6 +244,7 @@ export function codeLanguage(fileName: string): string {
 
 export function isSvg(fileName: string, contentType: string): boolean {
   return (
-    extensionOf(fileName) === "svg" || /^image\/svg\+xml\b/i.test(contentType)
+    extensionOf(fileName) === "svg" ||
+    mediaType(contentType) === "image/svg+xml"
   );
 }

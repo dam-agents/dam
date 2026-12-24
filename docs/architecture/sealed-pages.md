@@ -1,6 +1,6 @@
 # Sealed pages
 
-Last verified: 2026-12-17
+Last verified: 2026-12-24
 
 An [artifact](artifact-library.md) runs in the browser of whoever opens it, outside every network rule of the platform.
 A **Sealed Page** is an artifact shown under a policy that keeps what it shows and reads inside the page.
