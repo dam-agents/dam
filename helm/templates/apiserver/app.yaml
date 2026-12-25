@@ -3,7 +3,7 @@
 ---
 # Public Service. Carries only the public HTTP/tRPC port; harness
 # moves to the -harness Service (waypoint-fronted) and ext-authz to the
-# controller's per-agent Services and the -extauthz Service below. This Service therefore
+# -extauthz Service below. This Service therefore
 # never carries the istio.io/use-waypoint label — browser traffic continues
 # to authenticate via Keycloak JWT, no mesh hop needed.
 apiVersion: v1

@@ -1,6 +1,6 @@
 # Security and credentials
 
-Last verified: 2026-12-15
+Last verified: 2026-12-23
 
 Three rules carry DAM's security model.
 An agent never holds an upstream credential: the gateway adds it on the wire.
