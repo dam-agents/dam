@@ -796,6 +796,7 @@ export type {
   ArgumentRule,
   ArgumentValue,
   GrantToolAccess,
+  ToolArgument,
   ToolEntry,
   ToolRule,
 } from "./modules/connections/tool-rules.js";
@@ -806,6 +807,7 @@ export {
   asksBecause,
   grantToolAccess as grantToolAccessSchema,
   rulesOfEntry,
+  toolArgument as toolArgumentSchema,
   toolEntryOf,
   toolRule as toolRuleSchema,
   withoutGroupRules,

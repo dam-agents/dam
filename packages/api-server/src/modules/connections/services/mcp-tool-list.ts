@@ -20,6 +20,8 @@ import { oauthAccessToken, type OAuthAuth } from "./oauth-token.js";
 
 export interface McpToolList {
   read(conn: Connection): Promise<ConnectionToolAccessRecord | null>;
+  /* UNIT_BOUNDARY_DESCRIPTION: the server's tools with their arguments at this moment, stored nowhere. */
+  list(conn: Connection): Promise<McpToolListOutcome>;
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: reads the tool list of an MCP Connection's server with the Connection's own credential, and stores it on the Connection. The gate never sees the server's answer and the agent cannot be trusted to report it, so the api-server asks the server itself. A list that came back replaces the stored tools and sets `listedAt`; a failure keeps the old tools and stores a short reason in `listError`. Where the Template declares its own read list, that list decides which stored tools read. An OAuth token about to expire is refreshed first, under the Connection's refresh lock. The tools are written under the same lock, so a mode set meanwhile is kept. Null means the Connection has no MCP server the gateway reads, or is gone.
@@ -85,19 +87,30 @@ export function createMcpToolList(deps: {
     });
   }
 
+  async function outcomeOf(
+    conn: Connection,
+    server: McpServer,
+  ): Promise<McpToolListOutcome> {
+    return listed(conn, server).catch((err) => ({
+      ok: false,
+      reason:
+        err instanceof Error
+          ? err.message.slice(0, 200)
+          : "the tool list could not be read",
+    }));
+  }
+
   return {
+    async list(conn) {
+      const server = mcpServerOf(conn);
+      return server
+        ? outcomeOf(conn, server)
+        : { ok: false, reason: "it has no MCP server the platform reads" };
+    },
     async read(conn) {
       const server = mcpServerOf(conn);
       if (!server) return null;
-      const outcome = await listed(conn, server).catch(
-        (err): McpToolListOutcome => ({
-          ok: false,
-          reason:
-            err instanceof Error
-              ? err.message.slice(0, 200)
-              : "the tool list could not be read",
-        }),
-      );
+      const outcome = await outcomeOf(conn, server);
       const template = deps.templates.get(conn.templateId);
       const stored = await deps.connectionLock(
         connectionRefreshLockKey(conn.id),

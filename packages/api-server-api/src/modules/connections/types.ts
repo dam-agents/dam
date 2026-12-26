@@ -2,7 +2,11 @@ import { z } from "zod";
 import { contribution } from "agent-runtime-api";
 import { DEFAULT_KEY_SWITCH_IDS } from "../access/key-switches.js";
 import { secretRef, type SecretRef } from "../secret-store/types.js";
-import { grantToolAccess, type GrantToolAccess } from "./tool-rules.js";
+import {
+  grantToolAccess,
+  type GrantToolAccess,
+  type ToolArgument,
+} from "./tool-rules.js";
 import type { ProviderPresetType } from "./providers.js";
 import type { OwnerModelCatalogView } from "../model-catalog/types.js";
 import type {
@@ -553,6 +557,12 @@ export interface ConnectionsService {
 
   /** UNIT_BOUNDARY_DESCRIPTION: reads the tool list of an MCP Connection's server again, with the Connection's own credential, and returns its tool access. A list that came back replaces the stored tools and `listedAt`; a failure keeps the old tools and says why in `listError`. Only an MCP Connection with a credential has a list to read. */
   refreshTools(input: { id: string }): Promise<ConnectionToolAccess>;
+
+  /** UNIT_BOUNDARY_DESCRIPTION: the arguments one tool of an MCP Connection's server takes, read from the server at this moment with the Connection's own credential, for its owner to pick from when writing an argument rule. Nothing of it is stored. A server that cannot be read, or a tool it does not list, is an error that says so. */
+  listToolArguments(input: {
+    id: string;
+    tool: string;
+  }): Promise<ToolArgument[]>;
 
   /** UNIT_BOUNDARY_DESCRIPTION: points a GitHub Enterprise sign-in, and every connection made from it, at another host the install offers. Names, grants and scopes stay; the tokens of the old host are dropped, so the sign-in reads expired until its owner authorizes it on the new host. */
   moveToHost(input: { id: string; host: string }): Promise<void>;

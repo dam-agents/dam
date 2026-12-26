@@ -219,3 +219,13 @@ export function asksBecause(
     ? `${words.slice(0, MAX_REASON - 1).join("")}…`
     : words.join("");
 }
+
+// UNIT_BOUNDARY_DESCRIPTION: one argument a tool of an MCP server says it takes, as the owner picks it for an argument rule: its name, the kind of value it takes when the server says one, the values it, or each item of a list, is limited to, for a list the kind of its items when the server says one, and whether every call must carry it.
+export const toolArgument = z.object({
+  name: argumentName,
+  type: z.enum(["text", "number", "boolean", "list", "object"]).optional(),
+  items: z.enum(["text", "number", "boolean"]).optional(),
+  values: z.array(argumentValue).min(1).optional(),
+  required: z.boolean(),
+});
+export type ToolArgument = z.infer<typeof toolArgument>;

@@ -125,6 +125,7 @@
   "connections.list": "query credentials:read on account",
   "connections.listSlackChannels": "query grantScopes:manage on account",
   "connections.listTemplates": "query credentials:read on account",
+  "connections.listToolArguments": "query credentials:manage on account",
   "connections.moveToHost": "mutation credentials:manage on account",
   "connections.probeClusterCa": "mutation credentials:manage on account",
   "connections.probeGitHubAppInstallation": "mutation credentials:manage on account",

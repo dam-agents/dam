@@ -292,6 +292,11 @@ export const connectionSetGrantToolAccessInputSchema = z.object({
   access: grantToolAccess,
 });
 
+export const connectionListToolArgumentsInputSchema = z.object({
+  id: z.string().min(1),
+  tool: z.string().min(1),
+});
+
 export const connectionMoveToHostInputSchema = z.object({
   id: z.string().min(1),
   host: connectionHostSchema,

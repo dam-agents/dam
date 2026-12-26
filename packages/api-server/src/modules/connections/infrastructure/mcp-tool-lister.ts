@@ -4,11 +4,12 @@ import {
   StreamableHTTPError,
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import type { ConnectionTool } from "api-server-api";
 import type {
+  ListedMcpTool,
   McpToolLister,
   McpToolListOutcome,
 } from "../domain/tool-access.js";
+import { toolArgumentsOf } from "../domain/tool-arguments.js";
 import { outboundFetch } from "./outbound-fetch.js";
 import { RefusedTarget } from "./refused-target.js";
 
@@ -57,7 +58,7 @@ export function createMcpToolLister(): McpToolLister {
       const options = { signal: deadline, timeout: TIMEOUT_MS };
       try {
         await client.connect(transport, options);
-        const tools: ConnectionTool[] = [];
+        const tools: ListedMcpTool[] = [];
         let cursor: string | undefined;
         do {
           const page = await client.listTools(
@@ -69,6 +70,7 @@ export function createMcpToolLister(): McpToolLister {
             tools.push({
               name: tool.name,
               readOnly: tool.annotations?.readOnlyHint === true,
+              arguments: toolArgumentsOf(tool.inputSchema),
             });
           }
           cursor = page.nextCursor;

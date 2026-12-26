@@ -10,6 +10,31 @@ describe("createMcpToolLister", () => {
     configureOutboundTargets({ allowPrivateTargets: false });
   });
 
+  // TEST_SCENARIO: a server lists one tool that takes one argument. The lister returns the tool with that argument, which the owner then picks from.
+  it("returns the arguments of a tool", async () => {
+    configureOutboundTargets({
+      allowPrivateTargets: false,
+      resolveHost: async () => [{ address: "203.0.113.10", family: 4 }],
+    });
+    const result = {
+      protocolVersion: "2025-06-18",
+      capabilities: { tools: {} },
+      serverInfo: { name: "s", version: "1" },
+      tools: [
+        { name: "w", inputSchema: { type: "object", properties: { a: {} } } },
+      ],
+    };
+    configureOutboundTransport(async (_url, init) => {
+      const { id } = JSON.parse(String(init?.body ?? "{}"));
+      if (id === undefined) return new Response(null, { status: 202 });
+      return Response.json({ jsonrpc: "2.0", id, result });
+    });
+    const url = new URL("https://mcp.example.com/mcp");
+    expect(await createMcpToolLister().list(url, {})).toMatchObject({
+      tools: [{ name: "w", arguments: [{ name: "a", required: false }] }],
+    });
+  });
+
   // TEST_SCENARIO: an MCP server answers with an unreadable response or a JSON-RPC error carrying provider text; the returned failure reason reports only fixed text or error codes and omits the provider text.
   it("keeps provider response text out of the failure reason", async () => {
     const marker = "MCP_LISTER_SECRET_MARKER_618";

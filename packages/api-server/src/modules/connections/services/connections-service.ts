@@ -4530,6 +4530,31 @@ export function createConnectionsService(deps: {
       }
       return view;
     },
+
+    async listToolArguments(input) {
+      const conn = await deps.repo.get(input.id, deps.ownerId);
+      if (!conn) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "connection not found",
+        });
+      }
+      const listed = await toolList.list(conn);
+      if (!listed.ok) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `The tool list of "${conn.name}" could not be read: ${listed.reason}`,
+        });
+      }
+      const tool = listed.tools.find(({ name }) => name === input.tool);
+      if (!tool) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `The server of "${conn.name}" does not list this tool.`,
+        });
+      }
+      return [...(tool.arguments ?? [])];
+    },
   };
 
   const managedProviders: readonly ManagedProvider[] = [

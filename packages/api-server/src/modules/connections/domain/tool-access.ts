@@ -4,6 +4,7 @@ import type {
   ConnectionTool,
   Contribution,
   GrantToolAccess,
+  ToolArgument,
   ToolMode,
   ToolRule,
 } from "api-server-api";
@@ -30,8 +31,12 @@ export interface McpServer {
   readonly valueFormat: string;
 }
 
+export interface ListedMcpTool extends ConnectionTool {
+  readonly arguments?: readonly ToolArgument[];
+}
+
 export type McpToolListOutcome =
-  | { readonly ok: true; readonly tools: readonly ConnectionTool[] }
+  | { readonly ok: true; readonly tools: readonly ListedMcpTool[] }
   | { readonly ok: false; readonly reason: string };
 
 /* UNIT_BOUNDARY_DESCRIPTION: reads the tools an MCP server lists, with the credential the caller passes as request headers. A failure is an outcome with a short reason the owner can read, not a throw. */
