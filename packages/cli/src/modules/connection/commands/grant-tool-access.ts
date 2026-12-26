@@ -12,6 +12,7 @@ import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import { EXIT_INVALID_INPUT, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import {
+  changedTools,
   changeToolAccess,
   formatToolAccess,
   toolAccessLines,
@@ -74,10 +75,7 @@ export async function scopeGrantToolAccess(deps: {
 
   let access = current;
   if (change) {
-    const unlisted = unlistedNames(
-      [...change.tools.keys(), ...change.reset],
-      tools,
-    );
+    const unlisted = unlistedNames(changedTools(change), tools);
     if (unlisted.length > 0) {
       process.stderr.write(
         `warning: ${unlisted.join(", ")} ${unlisted.length === 1 ? "is" : "are"} not in the tool list of ${connection.name}; ` +

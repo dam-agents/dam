@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: Tool access of one Agent on one MCP connection, kept on the grant. Each tool is allow, ask or block: --read sets the rule of the read tools, --write the rule of every other tool, and --tool gives one tool its own rule. `dam connection scope <connection> --agent <agent>` shows that access, and with the flags reads the grant's current access, changes only what the flags name, sends it with setGrantToolAccess for that one Agent and prints what the server stored. `dam connection list <agent>` shows the access in the SCOPE column and carries grantToolAccess in --json, `dam connection tools --agent` prints each tool with its rule, and `dam connection grant` prints what the Agent starts with.
+// TEST_OVERVIEW: Tool access of one Agent on one MCP connection, kept on the grant. Each tool is allow, ask or block: --read sets the rule of the read tools, --write the rule of every other tool, and --tool gives one tool its own rule. `dam connection scope <connection> --agent <agent>` shows that access, and with the flags reads the grant's current access, changes only what the flags name, sends it with setGrantToolAccess for that one Agent and prints what the server stored. `dam connection list <agent>` shows the access in the SCOPE column and carries grantToolAccess in --json, `dam connection tools --agent` prints each tool with its rule, and `dam connection grant` prints what the Agent starts with. --when adds a rule for some calls of a tool, chosen by their arguments, and --clear-when drops them; every view prints those rules in words.
 import type {
   ConnectionToolAccess,
   GrantToolAccess,
@@ -79,7 +79,7 @@ const openMcp = view({
 const access = (
   read: ToolRule,
   write: ToolRule,
-  overrides: Record<string, ToolRule> = {},
+  overrides: GrantToolAccess["overrides"] = {},
 ): GrantToolAccess => ({ read, write, overrides });
 
 const READ_ONLY = access("allow", "block");
@@ -167,6 +167,76 @@ describe("dam connection scope --agent", () => {
       connectionId: "conn-slack",
       access: access("allow", "ask", { slack_send_message: "block" }),
     });
+  });
+
+  /** TEST_SCENARIO: a tool has a rule for some of its calls. A new rule for the whole tool or a reset keeps it, --when adds another beside it, and --clear-when with --when replaces it. */
+  it("changes a tool's rule and its rules for some calls apart", async () => {
+    const tool = "slack_send_message";
+    const noDrafts = {
+      matchExpressions: [{ key: "draft", operator: "Exists" as const }],
+      rule: "block" as const,
+    };
+    const toOne = {
+      matchExpressions: [{ key: "to", operator: "In", values: ["C1", 42] }],
+      rule: "allow",
+    };
+    const adding = ["--when", `${tool}=${JSON.stringify(toOne)}`];
+    for (const [flags, entry] of [
+      [["--tool", `${tool}=allow`], { rule: "allow", when: [noDrafts] }],
+      [["--reset-tool", tool], { when: [noDrafts] }],
+      [
+        [...adding, ...adding],
+        { rule: "block", when: [noDrafts, toOne, toOne] },
+      ],
+      [[...adding, "--clear-when", tool], { rule: "block", when: [toOne] }],
+      [["--clear-when", tool], "block"],
+    ] as const) {
+      const stored = { [tool]: { rule: "block" as const, when: [noDrafts] } };
+      const svc = service([
+        grant("conn-slack", access("allow", "ask", stored)),
+      ]);
+      await run(scope(svc), ["slack-account", "--agent", "standup", ...flags]);
+      expect(svc.setGrantToolAccess).toHaveBeenCalledWith(
+        expect.objectContaining({
+          access: access("allow", "ask", { [tool]: entry } as never),
+        }),
+      );
+    }
+  });
+
+  /** TEST_SCENARIO: the access holds a rule for some calls that lets a write go without asking. The command prints it in words, counts the tool in the summary, and notes that the agent can write without asking. */
+  it("prints the rules for some calls in words", async () => {
+    const matchExpressions = [
+      { key: "to", operator: "In" as const, values: ["42", 42] },
+      { key: "draft", operator: "DoesNotExist" as const },
+    ];
+    const when = [{ matchExpressions, rule: "allow" as const }];
+    const some = access("allow", "ask", { slack_send_message: { when } });
+    const svc = service([grant("conn-slack", some)]);
+    const args = ["slack-account", "--agent", "standup"];
+    const line = 'allow when to is one of "42", 42 and draft does not exist';
+    const printed = await run(scope(svc), args);
+    expect(printed).toContain("writing, rules for some calls of 1 tool\n");
+    expect(printed).toContain(`  By arguments: slack_send_message ${line}\n`);
+    expect(output.stderr).toContain("without asking");
+    expect(await run(buildToolsCommand(deps(svc, agents)), args)).toContain(
+      `slack_send_message  ask\n    ${line}\n`,
+    );
+  });
+
+  /** TEST_SCENARIO: --when gets something that is no rule: no tool, no JSON, an operator without its values, an unknown rule. Nothing is sent, and the error shows the form and where it is wrong. */
+  it.each([
+    ['={"rule":"block"}', "not '="],
+    ["w={state}", "is not JSON"],
+    ['w={"matchExpressions":[{"key":"a","operator":"In"}]}', "s.0.values"],
+    ['w={"rule":"deny","matchExpressions":[]}', "at "],
+  ])("refuses --when %s", async (when, why) => {
+    const svc = service([grant("conn-slack", READ_ONLY)]);
+    const args = ["slack-account", "--agent", "standup", "--when", when];
+    await run(scope(svc), args, EXIT_INVALID_INPUT);
+    expect(svc.setGrantToolAccess).not.toHaveBeenCalled();
+    expect(output.stderr).toContain("--when takes <tool>=<rule as JSON>");
+    expect(output.stderr).toContain(why);
   });
 
   /** TEST_SCENARIO: the server drops an exception equal to its group's rule, so the command prints what the server stored, not what it sent. */

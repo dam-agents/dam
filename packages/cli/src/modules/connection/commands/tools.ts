@@ -1,8 +1,9 @@
 import { Command } from "commander";
-import type {
-  ConnectionToolAccess,
-  ConnectionView,
-  GrantToolAccess,
+import {
+  type ConnectionToolAccess,
+  type ConnectionView,
+  type GrantToolAccess,
+  toolEntryOf,
 } from "api-server-api";
 import type { AgentService } from "../../agent/index.js";
 import type { AgentView } from "../../agent/domain/agent-view.js";
@@ -19,6 +20,7 @@ import {
   unresolvedConnectionRef,
 } from "../domain/connection-ref.js";
 import {
+  argumentRuleLines,
   formatToolAccess,
   isException,
   ruleOfTool,
@@ -63,7 +65,8 @@ export function buildToolsCommand(
     .option(
       "--json",
       "emit { id, name, toolAccess: { mode, modes, defaultMode, tools, listedAt, listError } } as JSON; " +
-        "with --agent also agentId, agentName, grantToolAccess { read, write, overrides } and rules, the rule of each listed tool by name",
+        "with --agent also agentId, agentName, grantToolAccess { read, write, overrides } and rules, the rule of each listed tool by name; " +
+        "the rules for some calls of a tool are in grantToolAccess.overrides",
     )
     .addHelpText(
       "after",
@@ -189,7 +192,10 @@ function agentTools(
     ...unlisted.map((n) => n.length),
   );
   const row = (name: string, rule: string, exception: boolean) =>
-    `  ${name.padEnd(width)}  ${rule}${exception ? " (exception)" : ""}`;
+    [
+      `  ${name.padEnd(width)}  ${rule}${exception ? " (exception)" : ""}`,
+      ...argumentRuleLines(access, name).map((line) => `    ${line}`),
+    ].join("\n");
   const group = (title: string, readOnly: boolean, rule: string) => {
     const members = tools.filter((t) => t.readOnly === readOnly);
     return [
@@ -219,7 +225,7 @@ function agentTools(
     lines.push(
       `Exceptions for tools not in the list (${unlisted.length}):`,
       ...unlisted.map((name) =>
-        row(name, access.overrides[name] ?? access.write, false),
+        row(name, toolEntryOf(access, name).rule ?? access.write, false),
       ),
     );
   }
