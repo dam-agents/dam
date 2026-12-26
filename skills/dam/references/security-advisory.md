@@ -82,7 +82,7 @@ dam satellite list --json
   So ambient mode is a problem only when you know that an app there posts what outsiders wrote.
   When you do not know, ask the user if they are in the chat with you, and do not call ambient mode a problem by itself.
 - `dam connection list` lists what the agent holds, and whose account each connection acts as.
-  `grantToolAccess` on an MCP connection says what this agent may do with its tools: a `write` of `allow`, or an `allow` in `overrides` for a tool that writes, lets it post and change things as the user without asking.
+  `grantToolAccess` on an MCP connection says what this agent may do with its tools: a `write` of `allow`, or an `allow` in `overrides` for a tool that writes, also one in its `when` for some calls, lets it post and change things as the user without asking.
 - `grantedAgentIds` in `dam satellite list` names the agents that reach each satellite.
 
 When anyone besides the user steers the agent, or will after the change, also [check what the agent's instructions say](#check-what-the-agents-instructions-say).
