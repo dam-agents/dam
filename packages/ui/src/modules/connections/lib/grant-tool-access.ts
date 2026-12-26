@@ -1,4 +1,15 @@
-import type { ConnectionTool, GrantToolAccess, ToolRule } from "api-server-api";
+import {
+  type ArgumentRule,
+  type ConnectionTool,
+  type GrantToolAccess,
+  rulesOfEntry,
+  toolEntryOf,
+  type ToolRule,
+  withoutGroupRules,
+  withToolEntry,
+  writesAsk as writesAskOnly,
+  writesWithoutAsking as writesUnasked,
+} from "api-server-api";
 import { match } from "ts-pattern";
 
 export type ToolGroup = "read" | "write";
@@ -24,14 +35,15 @@ export const TOOL_GROUP_TITLE: Record<ToolGroup, string> = {
 
 export const TOOL_RULES: readonly ToolRule[] = ["allow", "ask", "block"];
 
-// UNIT_BOUNDARY_DESCRIPTION: the tool's own rule, or undefined. It reads only the overrides' own keys, so a tool named like a built-in property of an object, such as `toString`, has no rule by accident.
-export function overrideOf(
+function overrideOf(
   access: GrantToolAccess,
   name: string,
 ): ToolRule | undefined {
-  return Object.prototype.hasOwnProperty.call(access.overrides, name)
-    ? access.overrides[name]
-    : undefined;
+  return toolEntryOf(access, name).rule;
+}
+
+function readToolsOf(tools: ListedTools): readonly string[] {
+  return (tools ?? []).filter((t) => t.readOnly).map((t) => t.name);
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: the group a tool belongs to. A tool is in the read group only where the stored list marks it as read only; a tool the list does not name is in the write group, as the gateway treats it.
@@ -51,7 +63,7 @@ function isListed(name: string, tools: ListedTools): boolean {
   return (tools ?? []).some((t) => t.name === name);
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the tools that have their own rule but that the stored list does not name, because the list was never read, a read failed, or the server dropped the tool. The gateway still applies their rule, and they belong to the write group.
+// UNIT_BOUNDARY_DESCRIPTION: the tools that have their own rule, for every call or for some, but that the stored list does not name, because the list was never read, a read failed, or the server dropped the tool. The gateway still applies their rule, and they belong to the write group.
 export function unlistedOverrides(
   access: GrantToolAccess,
   tools: ListedTools,
@@ -89,38 +101,26 @@ export function exceptionsOf(
   });
 }
 
-function withoutOverridesLike(
-  access: GrantToolAccess,
-  tools: ListedTools,
-): GrantToolAccess {
-  const overrides = Object.fromEntries(
-    Object.entries(access.overrides).filter(
-      ([name, rule]) => rule !== access[toolGroupOf(name, tools)],
-    ),
-  );
-  return { ...access, overrides };
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: sets the rule of a whole group. A tool whose own rule now matches its group is no longer an exception, so it drops out of the overrides.
+// UNIT_BOUNDARY_DESCRIPTION: sets the rule of a whole group. A tool whose own rule now matches its group is no longer an exception, so its rule drops out of the overrides; its rules for some calls stay.
 export function withGroupRule(
   access: GrantToolAccess,
   group: ToolGroup,
   rule: ToolRule,
   tools: ListedTools,
 ): GrantToolAccess {
-  return withoutOverridesLike({ ...access, [group]: rule }, tools);
+  return withoutGroupRules({ ...access, [group]: rule }, readToolsOf(tools));
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: sets the rule of one tool. A rule that differs from the tool's group is kept as an exception; the group's own rule removes the exception.
+// UNIT_BOUNDARY_DESCRIPTION: sets the rule of one tool. A rule that differs from the tool's group is kept as an exception; the group's own rule removes the exception. Either way its rules for some calls stay.
 export function withToolRule(
   access: GrantToolAccess,
   name: string,
   rule: ToolRule,
   tools: ListedTools,
 ): GrantToolAccess {
-  return withoutOverridesLike(
-    { ...access, overrides: { ...access.overrides, [name]: rule } },
-    tools,
+  return withoutGroupRules(
+    withToolEntry(access, name, { ...toolEntryOf(access, name), rule }),
+    readToolsOf(tools),
   );
 }
 
@@ -128,10 +128,23 @@ export function withoutException(
   access: GrantToolAccess,
   name: string,
 ): GrantToolAccess {
-  const overrides = Object.fromEntries(
-    Object.entries(access.overrides).filter(([tool]) => tool !== name),
-  );
-  return { ...access, overrides };
+  const { when } = toolEntryOf(access, name);
+  return withToolEntry(access, name, { when });
+}
+
+export function argumentRulesOf(
+  access: GrantToolAccess,
+  name: string,
+): readonly ArgumentRule[] {
+  return toolEntryOf(access, name).when;
+}
+
+export function withArgumentRules(
+  access: GrantToolAccess,
+  name: string,
+  when: readonly ArgumentRule[],
+): GrantToolAccess {
+  return withToolEntry(access, name, { ...toolEntryOf(access, name), when });
 }
 
 export function sameAccess(a: GrantToolAccess, b: GrantToolAccess): boolean {
@@ -139,22 +152,23 @@ export function sameAccess(a: GrantToolAccess, b: GrantToolAccess): boolean {
     ...Object.keys(a.overrides),
     ...Object.keys(b.overrides),
   ]);
+  const said = (access: GrantToolAccess, name: string) => {
+    const { rule, when } = toolEntryOf(access, name);
+    return JSON.stringify([rule, when]);
+  };
   return (
     a.read === b.read &&
     a.write === b.write &&
-    [...names].every((name) => overrideOf(a, name) === overrideOf(b, name))
+    [...names].every((name) => said(a, name) === said(b, name))
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether a tool that does not read can run without asking, the same rule as the CLI's: the write group allows, so a tool the server adds later runs at once, or a tool that is not a listed read tool has its own allow.
+// UNIT_BOUNDARY_DESCRIPTION: whether a tool that does not read can run without asking, the same rule as the CLI's, for every call or for some.
 export function writesWithoutAsking(
   access: GrantToolAccess,
   tools: ListedTools,
 ): boolean {
-  if (access.write === "allow") return true;
-  return Object.entries(access.overrides).some(
-    ([name, rule]) => rule === "allow" && toolGroupOf(name, tools) === "write",
-  );
+  return writesUnasked(access, readToolsOf(tools));
 }
 
 interface Counts {
@@ -301,10 +315,31 @@ function toneOf(
   return asks ? "asks" : "quiet";
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: a summary of the tools' own rules, with the number of tools whose rule depends on a call's arguments beside it, so no summary says more or less than the grant allows. Its tone is that of the riskiest call.
+function withArgumentTools(
+  access: GrantToolAccess,
+  tools: ListedTools,
+  summary: AccessSummary,
+): AccessSummary {
+  const entries = Object.keys(access.overrides).flatMap((name) => {
+    const entry = toolEntryOf(access, name);
+    const own = toolRuleOf(access, name, tools);
+    return entry.when.some(({ rule }) => rule !== own) ? [entry] : [];
+  });
+  if (entries.length === 0) return summary;
+  const asks =
+    summary.tone === "asks" ||
+    entries.some((entry) => rulesOfEntry(entry).includes("ask"));
+  return {
+    text: `${summary.text} · some calls of ${plural(entries.length, "tool", "tools")} differ`,
+    tone: toneOf(access, tools, asks),
+  };
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the summary where no tool is listed: the two group rules, then the tools whose own rule differs from the write group they fall in, since the gateway applies those rules all the same.
 function unlistedSummary(access: GrantToolAccess): AccessSummary {
   const differing = unlistedOverrides(access, null).filter(
-    (tool) => overrideOf(access, tool.name) !== access.write,
+    (tool) => (overrideOf(access, tool.name) ?? access.write) !== access.write,
   );
   const counts = countRules(
     access,
@@ -322,8 +357,15 @@ function unlistedSummary(access: GrantToolAccess): AccessSummary {
   return { text, tone: toneOf(access, null, asks) };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what one Agent may do with an MCP Connection, in a few words, and its tone: `writes` where a tool that does not read can run without asking, `asks` where a call waits for an answer, `quiet` otherwise. A common setting has its own name, such as "Read only" or "Asks before writing"; any other setting counts its tools. Every tool with its own rule counts, also one the list does not name, and the summary says so when only a tool the server adds later would write without asking.
+// UNIT_BOUNDARY_DESCRIPTION: what one Agent may do with an MCP Connection, in a few words, and its tone: `writes` where a tool that does not read can run without asking, `asks` where a call waits for an answer, `quiet` otherwise. A common setting has its own name, such as "Read only" or "Asks before writing"; any other setting counts its tools. Every tool with its own rule counts, also one the list does not name, and the summary says so when only a tool the server adds later would write without asking. Where some calls of a tool have a rule by their arguments, it says how many tools do.
 export function accessSummary(
+  access: GrantToolAccess,
+  tools: ListedTools,
+): AccessSummary {
+  return withArgumentTools(access, tools, toolSummary(access, tools));
+}
+
+function toolSummary(
   access: GrantToolAccess,
   tools: ListedTools,
 ): AccessSummary {
@@ -344,7 +386,7 @@ export function accessSummary(
   if (named) return named;
   const tone = toneOf(access, tools, counts.asked > 0);
   const parts = countParts(counts);
-  if (tone === "writes" && counts.writesAllowed === 0)
+  if (access.write === "allow" && counts.writesAllowed === 0)
     parts.push(NEW_TOOLS_WRITE);
   if (parts.length === 0) return { text: groupText(access), tone };
   return { text: joined(parts), tone };
@@ -366,15 +408,5 @@ export function writesAsk(
   access: GrantToolAccess,
   tools: ListedTools,
 ): GrantToolAccess {
-  const ask = (rule: ToolRule): ToolRule => (rule === "allow" ? "ask" : rule);
-  return {
-    read: access.read,
-    write: ask(access.write),
-    overrides: Object.fromEntries(
-      Object.entries(access.overrides).map(([name, rule]) => [
-        name,
-        toolGroupOf(name, tools) === "read" ? rule : ask(rule),
-      ]),
-    ),
-  };
+  return writesAskOnly(access, readToolsOf(tools));
 }

@@ -7,12 +7,14 @@ import { DisclosureToggle } from "@/components/ui/disclosure";
 
 import { ToolRuleControl } from "../forms/tool-rule-control.js";
 import {
+  argumentRulesOf,
   exceptionsOf,
   type ListedTools,
   TOOL_GROUP_TITLE,
   type ToolGroup,
   toolRuleOf,
   toolsOfGroup,
+  withArgumentRules,
   withGroupRule,
   withoutException,
   withToolRule,
@@ -38,7 +40,14 @@ function exceptionsLine(
   return `${count}: ${named}`;
 }
 
+function argumentRulesLine(names: readonly string[]): string | null {
+  return names.length === 0
+    ? null
+    : `Rules for some calls: ${names.join(", ")}`;
+}
+
 interface Props {
+  connectionId: string;
   group: ToolGroup;
   access: GrantToolAccess;
   tools: ListedTools;
@@ -48,8 +57,9 @@ interface Props {
   rules?: readonly ToolRule[];
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one group of an MCP connection's tools in the tool access dialog: its Allow, Ask or Block rule and how many tools it holds. Opened, it lists each tool with its own rule; a tool that differs from its group is an exception with a reset, and a closed group names its exceptions. The write group also lists every tool with its own rule that the tool list does not name, so no rule the gateway applies is hidden.
+// UNIT_BOUNDARY_DESCRIPTION: one group of an MCP connection's tools in the tool access dialog: its Allow, Ask or Block rule and how many tools it holds. Opened, it lists each tool with its own rule; a tool that differs from its group is an exception with a reset, and a closed group names its exceptions and the tools with rules for some calls. The write group also lists every tool with its own rule that the tool list does not name, so no rule the gateway applies is hidden.
 export function ToolRuleGroup({
+  connectionId,
   group,
   access,
   tools,
@@ -62,7 +72,14 @@ export function ToolRuleGroup({
   const groupTools = toolsOfGroup(access, tools, group);
   const exceptions = exceptionsOf(access, group, tools);
   const exceptionNames = new Set(exceptions.map((e) => e.name));
-  const line = exceptionsLine(exceptions);
+  const lines = [
+    exceptionsLine(exceptions),
+    argumentRulesLine(
+      groupTools
+        .map((tool) => tool.name)
+        .filter((name) => argumentRulesOf(access, name).length > 0),
+    ),
+  ].filter((line) => line !== null);
   return (
     <div
       className="rounded-lg border border-border"
@@ -82,12 +99,12 @@ export function ToolRuleGroup({
               {groupTools.length}
             </Badge>
           </DisclosureToggle>
-          {line && (
+          {lines.length > 0 && (
             <p
               className="mt-0.5 break-words pl-6 text-xs text-muted-foreground"
               data-testid={`tool-group-${group}-exceptions`}
             >
-              {line}
+              {lines.join(" · ")}
             </p>
           )}
         </div>
@@ -106,6 +123,7 @@ export function ToolRuleGroup({
           {groupTools.map(({ name, listed }) => (
             <ToolRuleRow
               key={name}
+              connectionId={connectionId}
               name={name}
               listed={listed}
               rule={toolRuleOf(access, name, tools)}
@@ -114,6 +132,10 @@ export function ToolRuleGroup({
                 onChange(withToolRule(access, name, rule, tools))
               }
               onReset={() => onChange(withoutException(access, name))}
+              argumentRules={argumentRulesOf(access, name)}
+              onArgumentRules={(next) =>
+                onChange(withArgumentRules(access, name, next))
+              }
               {...(rules ? { rules } : {})}
             />
           ))}

@@ -1,6 +1,12 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The Tool access dialog for one Agent on one MCP connection. Its subtitle names the connection and the Agent. It shows two groups, "Tools that read" and "Tools that post or change", each with an Allow / Ask / Block control and a count; a group opens to its tools, each with the same control, and a tool that differs from its group is an exception with a reset that a closed group names. One line says a tool the server adds later follows the second group. Save sends the Agent's whole access for that one grant, and the saved access shows again when the dialog opens on it. A tool with its own rule that the tool list does not name shows in the second group too, marked as not in the tool list, with its control and a reset, because the gateway applies its rule.
-import type { ConnectionView, GrantToolAccess, ToolRule } from "api-server-api";
+// TEST_OVERVIEW: The Tool access dialog for one Agent on one MCP connection. Its subtitle names the connection and the Agent. It shows two groups, "Tools that read" and "Tools that post or change", each with an Allow / Ask / Block control and a count; a group opens to its tools, each with the same control, and a tool that differs from its group is an exception with a reset that a closed group names. One line says a tool the server adds later follows the second group. Save sends the Agent's whole access for that one grant, and the saved access shows again when the dialog opens on it. A tool with its own rule that the tool list does not name shows in the second group too, marked as not in the tool list, with its control and a reset, because the gateway applies its rule. Under a tool the owner adds, changes and removes rules for some of its calls: conditions on the call's arguments, and what such a call gets. The arguments are read from the MCP server each time that form opens and do not change under it; where the server says none, the owner types the names.
+import type {
+  ArgumentRule,
+  ConnectionView,
+  GrantToolAccess,
+  ToolArgument,
+  ToolRule,
+} from "api-server-api";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +16,8 @@ vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 const server = vi.hoisted(() => ({
   saved: [] as unknown[],
   refreshed: [] as unknown[],
+  asked: vi.fn(),
+  listArguments: async (): Promise<unknown> => [],
 }));
 
 vi.mock("@/components/ui/tooltip", () => ({
@@ -31,6 +39,24 @@ vi.mock("../../modules/connections/api/mutations.js", () => ({
   }),
 }));
 
+vi.mock("../../trpc.js", () => ({
+  trpc: {
+    connections: {
+      listToolArguments: {
+        queryOptions: (asked: unknown) => {
+          server.asked(asked);
+          return {
+            queryKey: ["arguments"],
+            queryFn: () => server.listArguments(),
+          };
+        },
+      },
+    },
+  },
+}));
+
+const { focusManager, QueryClient, QueryClientProvider } =
+  await import("@tanstack/react-query");
 const { GrantToolAccessDialog } =
   await import("../../modules/connections/components/grant-tool-access-dialog.js");
 
@@ -73,16 +99,20 @@ let closed: number;
 const byTestId = (id: string) =>
   document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
-function open(access: GrantToolAccess, connection: ConnectionView = SLACK) {
+function open(
+  access: GrantToolAccess,
+  connection: ConnectionView = SLACK,
+  restricted = false,
+) {
+  const dialog = createElement(GrantToolAccessDialog, {
+    agent: { id: "agent-standup", name: "Standup writer", restricted },
+    connection,
+    access,
+    onClose: () => closed++,
+  });
+  const client = new QueryClient();
   act(() =>
-    root.render(
-      createElement(GrantToolAccessDialog, {
-        agent: { id: "agent-standup", name: "Standup writer" },
-        connection,
-        access,
-        onClose: () => closed++,
-      }),
-    ),
+    root.render(createElement(QueryClientProvider, { client }, dialog)),
   );
 }
 
@@ -257,5 +287,176 @@ describe("the Tool access dialog", () => {
         access: READ_ONLY,
       },
     ]);
+  });
+});
+
+describe("the rules of a tool for some calls", () => {
+  const tool = WRITES[0]!;
+  const rules = `argument-rules-${tool}`;
+  const required = false;
+  const ARGUMENTS: readonly ToolArgument[] = [
+    { name: "method", type: "text", values: ["create", "update"], required },
+    { name: "number", type: "number", required },
+    { name: "labels", type: "list", required },
+    { name: "flags", type: "list", items: "boolean", required },
+  ];
+  const ANOTHER = "\n";
+
+  async function step(change: () => void) {
+    await act(async () => change());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  }
+  const field = (name: string, i = 0) =>
+    byTestId(`argument-expression-${i}${name}`) as HTMLInputElement;
+  const text = (id: string) => byTestId(id)!.textContent;
+  const click = (id: string) => step(() => byTestId(id)!.click());
+  const press = (label: string) =>
+    step(() =>
+      document.querySelector<HTMLElement>(`[aria-label='${label}']`)!.click(),
+    );
+  const fill = (name: string, value: string, i = 0) =>
+    step(() => {
+      const input = field(name, i);
+      const type = Object.getPrototypeOf(input);
+      Object.getOwnPropertyDescriptor(type, "value")!.set!.call(input, value);
+      const event = input.tagName === "SELECT" ? "change" : "input";
+      input.dispatchEvent(new Event(event, { bubbles: true }));
+    });
+  const add = () => click(`${rules}-add`);
+  const edit = () => click(`${rules}-0-edit`);
+  const keep = () => click("argument-rule-submit");
+  const openWith = (entry: GrantToolAccess["overrides"][string]) =>
+    open({ read: "allow", write: "ask", overrides: { [tool]: entry } });
+  const saved = async () => {
+    await save();
+    const { access } = server.saved[server.saved.length - 1] as {
+      access: GrantToolAccess;
+    };
+    return access.overrides[tool];
+  };
+
+  beforeEach(() => {
+    server.listArguments = async () => ARGUMENTS;
+  });
+
+  afterEach(() => focusManager.setFocused(undefined));
+
+  // TEST_SCENARIO: the owner blocks updates of an issue. The form asks for an argument first and for values once one is named. They type a name, go back to the list, and pick one argument and then another: nothing filled in for the earlier ones is left, and a value they untick is out. The rule shows in words under the tool, the summary counts it, and Save sends it.
+  it("adds a rule picked from what the server lists", async () => {
+    open({ ...READ_ONLY, write: "ask" });
+    await add();
+    const asked = { id: SLACK.id, tool };
+    expect(server.asked).toHaveBeenLastCalledWith(asked);
+    await keep();
+    expect(field("").textContent).toContain("Name an argument");
+    expect(field("-value")).toBeNull();
+    await fill("-key", ANOTHER);
+    expect(document.activeElement).toBe(field("-typed-key"));
+    await fill("-typed-key", "other");
+    await fill("-value", "x");
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
+    await step(() => field("-value").dispatchEvent(enter));
+    expect(field("-value-items").textContent).toContain('"x"');
+    await click("argument-expression-0-pick");
+    expect(field("-key").value).toBe("");
+    await fill("-key", "number");
+    expect(field("-value-items")).toBeNull();
+    await fill("-value", "5");
+    await click("argument-expression-0-value-add");
+    await fill("-value", "left behind");
+    await fill("-key", "method");
+    for (const value of ["create", "update", "create"])
+      await click(`argument-expression-0-value-${value}`);
+    await click("argument-rule-add-expression");
+    await fill("-key", "flags", 1);
+    await click("argument-expression-1-value-true");
+    const form = document.body.textContent;
+    expect(form).toContain("all of these hold");
+    expect(form).toContain("the tool’s own, Ask.");
+    expect(byTestId("argument-rule-exact")).not.toBeNull();
+    await keep();
+    expect(text(`${rules}-0`)).toContain(
+      'Block when method is "update" and flags has any of true',
+    );
+    const counted = `Rules for some calls: ${tool}`;
+    expect(text("tool-group-write-exceptions")).toContain(counted);
+    expect(text("grant-tool-access-summary")).toContain("some calls of 1 tool");
+    const matchExpressions = [
+      { key: "method", operator: "In", values: ["update"] },
+      { key: "flags", operator: "AnyIn", values: [true] },
+    ];
+    const when = [{ matchExpressions, rule: "block" }];
+    expect(await saved()).toEqual({ when });
+  });
+
+  // TEST_SCENARIO: a rule written elsewhere holds a value and a name the server does not list, and compares a list as one value. The form shows all as stored and says what the last does. Keeping the rule as it is changes nothing. The owner then drops two conditions and types another value in place of the first, which stays in sight until it is kept. The second rule stays as it was, and is alone once the first is removed.
+  it("changes and removes a stored rule the list does not fit", async () => {
+    const matchExpressions: ArgumentRule["matchExpressions"] = [
+      { key: "method", operator: "In", values: ["old"] },
+      { key: "gone", operator: "DoesNotExist" },
+      { key: "labels", operator: "NotIn", values: ["x", true] },
+    ];
+    const second = { matchExpressions, rule: "ask" as const };
+    openWith({
+      rule: "block",
+      when: [{ matchExpressions, rule: "allow" }, second],
+    });
+    expect(byTestId(`${rules}-0`)).toBeNull();
+    await click(`${rules}-toggle`);
+    expect(text(`${rules}-0`)).toContain(
+      'Allow when method is "old" and gone does not exist and labels is not one of "x", true',
+    );
+    await edit();
+    expect(field("-typed-key", 1).value).toBe("gone");
+    expect(field("-operator", 2).value).toBe("NotIn");
+    expect(field("-note", 2).textContent).toContain("holds for every call");
+    await keep();
+    expect(byTestId("grant-tool-access-submit")!.hasAttribute("disabled")).toBe(
+      true,
+    );
+    await edit();
+    await press("Remove condition 3");
+    await press("Remove condition 2");
+    await fill("-value", "new");
+    await press('Remove "old"');
+    expect(field("-value").value).toBe("new");
+    await keep();
+    const changed = [{ key: "method", operator: "In", values: ["new"] }];
+    expect(await saved()).toEqual({
+      rule: "block",
+      when: [{ matchExpressions: changed, rule: "allow" }, second],
+    });
+    await press(`Remove rule 1 of ${tool}`);
+    expect(await saved()).toEqual({ rule: "block", when: [second] });
+  });
+
+  // TEST_SCENARIO: the owner of a restricted Agent, which gets no Allow, opens the form, closes it, and opens it again. The form waits for the server and offers nothing it read before. This time the server fails, so they type a name, look at another tab and come back, and the app reads the list again. The form stays as it is while that read runs and after it.
+  it("reads the arguments at each opening, and not under an open form", async () => {
+    open({ ...READ_ONLY, write: "ask" }, SLACK, true);
+    await add();
+    expect(byTestId("argument-rule-outcome-ask")).not.toBeNull();
+    expect(byTestId("argument-rule-outcome-allow")).toBeNull();
+    await click("argument-rule-close");
+    let answered = (_: unknown) => {};
+    server.listArguments = () => new Promise((resolve) => (answered = resolve));
+    await add();
+    expect(byTestId("argument-rule-loading")).not.toBeNull();
+    expect(field("-key")).toBeNull();
+    await step(() => answered(Promise.reject(new Error("down"))));
+    await fill("-typed-key", "repo");
+    await fill("-kind", "number");
+    await fill("-value", "2");
+    const failed = answered;
+    await step(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(answered).not.toBe(failed);
+    expect(field("-typed-key").value).toBe("repo");
+    await step(() => answered(ARGUMENTS));
+    expect(field("-typed-key").value).toBe("repo");
+    expect(byTestId("argument-rule-unread")).not.toBeNull();
+    await keep();
+    expect(text(`${rules}-0`)).toContain("Block when repo is 2");
   });
 });

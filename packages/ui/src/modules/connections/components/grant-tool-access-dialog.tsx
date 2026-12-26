@@ -85,12 +85,14 @@ export function GrantToolAccessDialog({
       />
       <DialogBody className="flex flex-col gap-3">
         <ToolRuleGroup
+          connectionId={connection.id}
           group="read"
           access={shown}
           tools={tools}
           onChange={setDraft}
         />
         <ToolRuleGroup
+          connectionId={connection.id}
           group="write"
           access={shown}
           tools={tools}

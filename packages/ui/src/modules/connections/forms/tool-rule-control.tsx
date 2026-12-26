@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 
 import { TOOL_RULES } from "../lib/grant-tool-access.js";
 
-const RULE_LABEL: Record<ToolRule, string> = {
+export const RULE_LABEL: Record<ToolRule, string> = {
   allow: "Allow",
   ask: "Ask",
   block: "Block",

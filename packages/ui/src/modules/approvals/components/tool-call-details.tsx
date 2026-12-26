@@ -1,4 +1,8 @@
-import type { ApprovalView, McpToolCallPayload } from "api-server-api";
+import {
+  type ApprovalView,
+  asksBecause,
+  type McpToolCallPayload,
+} from "api-server-api";
 
 import {
   approvalToolCallSource,
@@ -15,6 +19,7 @@ export function ToolCallDetails({
   payload: McpToolCallPayload;
 }) {
   const args = toolCallArgumentsOf(payload, approval.status);
+  const because = asksBecause(payload.by);
   return (
     <div
       data-testid="tool-call-details"
@@ -26,6 +31,14 @@ export function ToolCallDetails({
       >
         {approvalToolCallSource(approval)}
       </p>
+      {because && (
+        <p
+          data-testid="tool-call-rule"
+          className="text-xs break-words text-muted-foreground"
+        >
+          {because}
+        </p>
+      )}
       {args.kind === "whole" && <ArgumentsBlock text={args.json} />}
       <p className="text-xs text-muted-foreground">{MCP_TOOL_CALL_ONCE_NOTE}</p>
     </div>
