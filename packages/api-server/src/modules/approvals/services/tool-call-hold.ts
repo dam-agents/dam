@@ -238,6 +238,7 @@ export function createToolCallHold(deps: {
               MCP_TOOL_CALL_ARGUMENTS_MAX_BYTES,
             ),
             ...label,
+            ...(toolCall.by ? { by: toolCall.by } : {}),
             ...(via ? { viaAgentId: via } : {}),
             ...(identity.environment
               ? { viaEnvironment: identity.environment }

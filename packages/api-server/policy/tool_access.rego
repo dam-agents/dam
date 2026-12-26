@@ -45,7 +45,8 @@ read_tools(g) := g.template.toolAccess.readTools if {
 	g.template.toolAccess != null
 } else := [t.name | some t in g.connection.toolAccess.tools; t.readOnly]
 
-rules(a) := {a.read, a.write} | {r | some r in a.overrides}
+# Every rule a tool access can give, those for some calls of a tool included.
+rules(a) := (({a.read, a.write} | {r | some r in a.overrides; is_string(r)}) | {entry.rule | some entry in a.overrides}) | {given.rule | some entry in a.overrides; some given in entry.when}
 
 # On a Restricted Agent every grant limits, since its write tools ask at least.
 limits(g) if g.channels != null
@@ -125,12 +126,25 @@ subjects := subjects_on(host)
 
 calls := request.body.calls
 
-# The rule a grant's tool access gives a tool.
-stored_rule(g, tool) := r if {
+# The rule a grant's tool access gives a tool: its own, as a word alone or in an
+# entry, else its group's.
+tool_rule(g, tool) := r if {
 	r := access(g).overrides[tool]
+	is_string(r)
+} else := r if {
+	r := access(g).overrides[tool].rule
 } else := access(g).read if {
 	tool in read_tools(g)
 } else := access(g).write
+
+# The rule it gives one call: the strictest of the tool's argument rules that
+# match the call, else the tool's.
+stored_rule(g, call) := first([rule |
+	some rule in ["block", "ask", "allow"]
+	matching(g, call)[_].rule == rule
+]) if {
+	count(matching(g, call)) > 0
+} else := tool_rule(g, call.tool)
 
 channel_read(g, call) if {
 	argument := g.template.toolAccess.channelReads[call.tool]
@@ -138,16 +152,19 @@ channel_read(g, call) if {
 }
 
 # A channel-limited grant gives a call its own rule only when the call reads
-# one of the limit's channels by id; it blocks every other call. On a Restricted
-# Agent a tool that is not a read tool asks where its rule would allow it.
+# one of the limit's channels by id; it blocks every other call.
 call_rule(g, call) := "channel-block" if {
 	g.channels != null
 	not channel_read(g, call)
-} else := "ask" if {
+} else := for_agent(g, call.tool, stored_rule(g, call))
+
+# On a Restricted Agent a tool that is not a read tool asks where a rule would
+# allow it.
+for_agent(g, tool, rule) := "ask" if {
 	input.agent.restricted
-	not call.tool in read_tools(g)
-	stored_rule(g, call.tool) == "allow"
-} else := stored_rule(g, call.tool)
+	not tool in read_tools(g)
+	rule == "allow"
+} else := rule
 
 # The rules, strictest first. "channel-block" is the block a channel limit
 # gives. No grant stores it.
@@ -159,10 +176,11 @@ verdict(call) := {"rule": "unnamed"} if {
 	call.tool == null
 } else := first([{"rule": rule, "grant": g} |
 	some tier in strictest_first
-	some g in subjects
-	rule := call_rule(g, call)
+	some [rule, g] in given
 	rule in tier
-])
+]) if {
+	given := [[call_rule(g, call), g] | some g in subjects]
+}
 
 verdicts := [verdict(call) | some call in calls]
 
@@ -180,7 +198,91 @@ refused_methods := [i |
 	not startswith(method, "notifications/")
 ]
 
+# --- The argument rules of a tool --------------------------------------------
+
+# The argument rules of the call's tool that match the call. They have the form
+# and the meaning of the terms of a Kubernetes node affinity: every expression of
+# a rule must hold, and any rule may match. The operators for lists have the names
+# of Kyverno's. A rule says nothing about an argument it does not name.
+matching(g, call) := [rule |
+	some rule in access(g).overrides[call.tool].when
+	every expression in rule.matchExpressions { holds(expression, call.arguments) }
+]
+
+holds(expression, arguments) if {
+	expression.operator == "In"
+	listed(expression, arguments)
+}
+
+# Also for a call without the argument.
+holds(expression, arguments) if {
+	expression.operator == "NotIn"
+	not listed(expression, arguments)
+}
+
+holds(expression, arguments) if {
+	expression.operator == "Exists"
+	exists(expression.key, arguments)
+}
+
+holds(expression, arguments) if {
+	expression.operator == "DoesNotExist"
+	not exists(expression.key, arguments)
+}
+
+holds(expression, arguments) if {
+	expression.operator == "AnyIn"
+	some item in items(arguments[expression.key])
+	item in expression.values
+}
+
+holds(expression, arguments) if {
+	expression.operator == "AnyNotIn"
+	some item in items(arguments[expression.key])
+	not item in expression.values
+}
+
+# Also for an empty list, and so does AllNotIn.
+holds(expression, arguments) if {
+	expression.operator == "AllIn"
+	every item in items(arguments[expression.key]) { item in expression.values }
+}
+
+holds(expression, arguments) if {
+	expression.operator == "AllNotIn"
+	every item in items(arguments[expression.key]) { not item in expression.values }
+}
+
+# A value is compared exactly, and by type.
+listed(expression, arguments) if arguments[expression.key] in expression.values
+
+# The items the operators for lists read. A single value counts as a list of one.
+# A missing argument, a null and an object have none, so there no such operator
+# holds.
+items(value) := value if is_array(value)
+
+items(value) := [value] if {
+	not is_array(value)
+	not is_object(value)
+	value != null
+}
+
+exists(key, arguments) if _ = arguments[key]
+
 # --- The decision ------------------------------------------------------------
+
+# The expressions of the argument rule that gave a call its rule, when one did and
+# the tool's own would have given another.
+decided_by(g, call) := first([rule.matchExpressions |
+	given := stored_rule(g, call)
+	for_agent(g, call.tool, given) != for_agent(g, call.tool, tool_rule(g, call.tool))
+	some rule in matching(g, call)
+	rule.rule == given
+])
+
+naming_rule(decision, indexes) := object.union(decision, {"by": by}) if {
+	by := decided_by(giver(indexes), calls[first(indexes)])
+} else := decision
 
 # The grant that gave the first of these calls its rule.
 giver(indexes) := verdicts[first(indexes)].grant
@@ -235,7 +337,7 @@ answer := pass([]) if {
 	count(calls) == 0
 } else := refuse_calls("channel-call", channel_blocked) if {
 	count(channel_blocked) > 0
-} else := refuse_calls("blocked", blocked) if {
+} else := naming_rule(refuse_calls("blocked", blocked), blocked) if {
 	count(blocked) > 0
 } else := refuse_request("unnamed", []) if {
 	count(unnamed) > 0
@@ -243,12 +345,15 @@ answer := pass([]) if {
 	count(allowed) == count(calls)
 } else := refuse("ask-batch", attributed(giver(asked)), host, []) if {
 	request.body.batch
-} else := {
-	"outcome": "hold",
-	"connection": attributed(giver(asked)),
-	"host": host,
-	"call": first(asked),
-}
+} else := naming_rule(
+	{
+		"outcome": "hold",
+		"connection": attributed(giver(asked)),
+		"host": host,
+		"call": first(asked),
+	},
+	asked,
+)
 
 # A grant or a body the policy cannot read gives no decision, and the api-server
 # refuses the request.
@@ -291,6 +396,7 @@ readable(g) if {
 
 	own := unless_null(g.toolAccess, access_of_mode["allow-all"])
 	is_object(own.overrides)
+	every entry in own.overrides { readable_entry(entry) }
 	count(rules(own) - stored_rules) == 0
 
 	template := unless_null(g.template, {"defaultToolMode": null, "toolAccess": null})
@@ -300,6 +406,33 @@ readable(g) if {
 	channel_reads := unless_null(object.get(lists, "channelReads", null), {})
 	is_object(channel_reads)
 	strings([argument | some argument in channel_reads])
+}
+
+readable_entry(entry) if is_string(entry)
+
+readable_entry(entry) if {
+	count(object.keys(entry) - {"rule", "when"}) == 0
+	is_array(object.get(entry, "when", []))
+	every rule in object.get(entry, "when", []) {
+		object.keys(rule) == {"rule", "matchExpressions"}
+		is_array(rule.matchExpressions)
+		count(rule.matchExpressions) > 0
+		every expression in rule.matchExpressions { readable_expression(expression) }
+	}
+}
+
+readable_expression(expression) if {
+	expression.operator in {"In", "NotIn", "AnyIn", "AllIn", "AnyNotIn", "AllNotIn"}
+	object.keys(expression) == {"key", "operator", "values"}
+	is_string(expression.key)
+	is_array(expression.values)
+	count(expression.values) > 0
+}
+
+readable_expression(expression) if {
+	expression.operator in {"Exists", "DoesNotExist"}
+	object.keys(expression) == {"key", "operator"}
+	is_string(expression.key)
 }
 
 unless_null(value, instead) := instead if {

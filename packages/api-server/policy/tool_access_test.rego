@@ -161,3 +161,146 @@ test_a_request_without_a_server_name_is_refused_for_the_host_it_names if {
 		"host": "api.example.com", "refused": [],
 	}
 }
+
+# --- Rules on the arguments of a call ----------------------------------------
+
+is_in(key, values) := {"key": key, "operator": "In", "values": values}
+
+exists(key) := {"key": key, "operator": "Exists"}
+
+rule(outcome, expressions) := {"rule": outcome, "matchExpressions": expressions}
+
+calls_w(arguments) := [{"tool": "w", "arguments": arguments}]
+
+# A grant that asks before it writes, with this entry for the tool "w".
+writer(entry) := grant("w", {"toolAccess": access("allow", "ask", {"w": entry})})
+
+# The rule that grant gives a call of "w".
+given(entry, arguments) := {"pass": "allow", "hold": "ask", "refuse": "block"}[ask([writer(entry)], calls_w(arguments)).outcome]
+
+# The decision about one call of a Restricted Agent.
+restricted(g, calls) := d if {
+	d := decision with input as object.union(
+		question([g], {"body": {"kind": "mcp", "batch": false, "calls": calls, "methods": []}}),
+		{"agent": {"restricted": true}},
+	)
+}
+
+# The operators that hold for these arguments, with "x", 1, false and "" as values.
+holding := [
+	[{"In", "AnyIn", "AllIn", "Exists"}, [{"a": "x"}, {"a": 1}, {"a": false}, {"a": ""}]],
+	[
+		{"NotIn", "AnyNotIn", "AllNotIn", "Exists"},
+		[{"a": "X"}, {"a": " x "}, {"a": "1"}, {"a": true}, {"a": 0}, {"a": ["y", "X", "1"]}, {"a": [null]}, {"a": [["x"]]}],
+	],
+	[{"NotIn", "AnyIn", "AllIn", "Exists"}, [{"a": ["x"]}, {"a": ["x", 1, false]}]],
+	[{"NotIn", "AnyIn", "AnyNotIn", "Exists"}, [{"a": ["y", "x"]}, {"a": ["x", ["x"]]}, {"a": [true, false]}]],
+	[{"NotIn", "AllIn", "AllNotIn", "Exists"}, [{"a": []}]],
+	[{"NotIn", "Exists"}, [{"a": null}, {"a": {"a": "x"}}]],
+	[{"NotIn", "DoesNotExist"}, [{}, {"A": "x"}]],
+]
+
+test_each_operator_holds_for_exact_values if {
+	operators := union({operators | some [operators, _] in holding})
+	count(operators) == 8
+	every group in holding {
+		[holds, calls] := group
+		every arguments in calls {
+			every operator in operators {
+				expression := object.filter(
+					{"key": "a", "operator": operator, "values": ["x", 1, false, ""]},
+					{true: ["key", "operator"], false: ["key", "operator", "values"]}[operator in {"Exists", "DoesNotExist"}],
+				)
+				given({"when": [rule("block", [expression])]}, arguments) == {true: "block", false: "ask"}[operator in holds]
+			}
+		}
+	}
+}
+
+test_all_expressions_of_a_rule_hold_and_any_rule_matches if {
+	entry := {"when": [
+		rule("allow", [is_in("repo", ["notes"])]),
+		rule("allow", [is_in("title", ["hello"]), exists("draft")]),
+	]}
+	given(entry, {"repo": "notes", "title": "bye"}) == "allow"
+	given(entry, {"title": "hello"}) == "ask"
+	given(entry, {"title": "hello", "draft": true}) == "allow"
+	other := grant("w", {"toolAccess": access("allow", "ask", {"other": entry})})
+	ask([other], calls_w({"repo": "notes"})).outcome == "hold"
+}
+
+test_the_strictest_matching_rule_holds_whatever_the_order_or_the_tools_own if {
+	every own in ["allow", "ask", "block"] {
+		every pair in [["allow", "ask"], ["ask", "block"], ["allow", "block"]] {
+			every order in [pair, array.reverse(pair)] {
+				given({"rule": own, "when": [rule(outcome, [exists("a")]) | some outcome in order]}, {"a": 1}) == pair[1]
+			}
+		}
+		given({"rule": own, "when": [rule("allow", [exists("a")])]}, {"a": 1}) == "allow"
+		given({"rule": own, "when": [rule("allow", [exists("a")])]}, {}) == own
+	}
+}
+
+test_an_argument_rule_never_lifts_what_holds_beside_it if {
+	allows := {"when": [rule("allow", [is_in("c", ["C1"])])]}
+	c1 := {"c": "C1"}
+	ask([writer(allows)], calls_w(c1)).outcome == "pass"
+	ask([writer(allows), asking], calls_w(c1)).outcome == "hold"
+
+	# A channel limit stays.
+	read_c1 := [{"tool": "notes_read", "arguments": c1}]
+	reader := grant("r", {
+		"toolAccess": access("ask", "ask", {"notes_read": allows}),
+		"template": {"toolAccess": {"readTools": ["notes_read"], "channelReads": {"notes_read": "c"}}},
+	})
+	ask([object.union(reader, {"channels": ["C1"]})], read_c1).outcome == "pass"
+	ask([object.union(reader, {"channels": ["C2"]})], read_c1).refusal == "channel-call"
+
+	# A Restricted Agent's write still asks, and the rule is named only where it changed something.
+	restricted(reader, read_c1).outcome == "pass"
+	restricted(writer(object.union(allows, {"rule": "block"})), calls_w(c1)).by == [is_in("c", ["C1"])]
+	every entry in [allows, object.union(allows, {"rule": "allow"})] {
+		restricted(writer(entry), calls_w(c1)).outcome == "hold"
+		not restricted(writer(entry), calls_w(c1)).by
+	}
+}
+
+test_a_grant_that_allows_all_but_some_calls_has_its_body_read if {
+	every entry in [{"when": [rule("block", [exists("a")])]}, {"rule": "block"}] {
+		decide([grant("g", {"toolAccess": access("allow", "allow", {"w": entry})})], {}).outcome == "read-body"
+	}
+}
+
+test_a_decision_carries_the_expressions_that_gave_it if {
+	entry := {"rule": "allow", "when": [
+		rule("allow", [exists("a")]),
+		rule("ask", [exists("a")]),
+		rule("block", [exists("b")]),
+		rule("block", [exists("c")]),
+	]}
+	ask([writer(entry)], calls_w({"a": 1})).by == [exists("a")]
+	ask([writer(entry)], calls_w({"a": 1, "c": 1})).by == [exists("c")]
+	not ask([writer(entry)], [call("other")]).by
+	not ask([writer(object.union(entry, {"rule": "block"}))], calls_w({"b": 1})).by
+}
+
+test_an_argument_rule_the_policy_cannot_read_gives_no_decision if {
+	good := rule("block", [is_in("a", ["x"])])
+	given({"rule": "allow", "when": [good]}, {}) == "allow"
+	expressions := [
+		{"key": "a", "operator": "In"},
+		{"key": "a", "operator": "In", "values": []},
+		{"key": "a", "operator": "AnyIn", "values": "x"},
+		{"key": ["a"], "operator": "In", "values": ["x"]},
+		{"key": "a", "operator": "In", "values": ["x"], "unless": 1},
+		{"key": "a", "operator": "Gt", "values": ["x"]},
+		{"key": "a", "operator": "Exists", "values": ["x"]},
+		{"key": ["a"], "operator": "Exists"},
+	]
+	changes := [{"rule": "deny"}, {"unless": []}, {"matchExpressions": []}, {"matchExpressions": {"a": is_in("a", ["x"])}}]
+	rules := array.concat([object.union(good, change) | some change in changes], [rule("block", [e]) | some e in expressions])
+	entries := array.concat([{"when": [r]} | some r in rules], [7, {"when": {}}, {"rule": "deny"}, {"if": []}])
+	every entry in entries {
+		not given(entry, {})
+	}
+}

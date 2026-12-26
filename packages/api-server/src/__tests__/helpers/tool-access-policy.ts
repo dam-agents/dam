@@ -49,7 +49,7 @@ export const agentHolding = (
 
 export const callOf = (
   tool: string,
-  args: Record<string, string> = {},
+  args: Record<string, unknown> = {},
 ): ToolAccessCall => ({ tool, arguments: args });
 
 // UNIT_BOUNDARY_DESCRIPTION: the question the gate asks about a TLS POST to `host` that names no Connection: one call alone, several as a batch, and without `calls` the first question, which carries no body.

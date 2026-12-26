@@ -52,6 +52,9 @@ import {
   type ToolMode,
   platformOwnScope,
   refuseKeySwitches,
+  toolEntryOf,
+  withoutGroupRules,
+  writesAsk,
 } from "api-server-api";
 import type { SecretStore } from "../../secret-store/index.js";
 import type { ConnectionsRepository } from "../infrastructure/connections-repository.js";
@@ -85,12 +88,11 @@ import {
   grantAccessOf,
   isMcpConnection,
   limitsToolCalls,
+  MAX_TOOL_ACCESS_BYTES,
   MAX_TOOL_ACCESS_OVERRIDES,
   MAX_TOOL_NAME_LENGTH,
   mcpServerOf,
-  normalizedAccess,
   readToolsOf,
-  writesAsk,
   startingAccessOf,
   toolModeOf,
   toolModesOf,
@@ -260,10 +262,16 @@ function assertNoUnaddressableRival(
 }
 
 function loggedAccess(access: GrantToolAccess): Record<string, unknown> {
+  const tools = Object.keys(access.overrides);
+  const argumentRules = tools.reduce(
+    (sum, tool) => sum + toolEntryOf(access, tool).when.length,
+    0,
+  );
   return {
     read: access.read,
     write: access.write,
-    overrides: Object.keys(access.overrides).length,
+    overrides: tools.length,
+    ...(argumentRules > 0 && { argumentRules }),
   };
 }
 
@@ -4252,14 +4260,20 @@ export function createConnectionsService(deps: {
         });
       }
       const template = deps.templates.get(conn.templateId);
-      const access = normalizedAccess(
+      const access = withoutGroupRules(
         input.access,
         readToolsOf(conn, template),
       );
       if (Object.keys(access.overrides).length > MAX_TOOL_ACCESS_OVERRIDES) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: `The tool access can name at most ${MAX_TOOL_ACCESS_OVERRIDES} tools whose rule differs from their group's.`,
+          message: `The tool access can name at most ${MAX_TOOL_ACCESS_OVERRIDES} tools that have a rule of their own.`,
+        });
+      }
+      if (Buffer.byteLength(JSON.stringify(access)) > MAX_TOOL_ACCESS_BYTES) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `The tool access can hold at most ${MAX_TOOL_ACCESS_BYTES / 1024} KiB of rules.`,
         });
       }
       if (

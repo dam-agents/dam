@@ -216,7 +216,7 @@ function toPendingRow(r: ApprovalRecord): PendingApprovalRow {
   };
 }
 
-const payloadLeavingPending = sql`CASE WHEN ${pendingApprovals.type} = 'mcp_tool_call' THEN ${pendingApprovals.payload} - 'arguments' WHEN ${pendingApprovals.type} = 'slack_post' THEN ${pendingApprovals.payload} - 'text' WHEN ${pendingApprovals.type} = 'ext_authz' THEN ${pendingApprovals.payload} - 'content' ELSE ${pendingApprovals.payload} END`;
+const payloadLeavingPending = sql`CASE WHEN ${pendingApprovals.type} = 'mcp_tool_call' THEN ${pendingApprovals.payload} - 'arguments' - 'by' WHEN ${pendingApprovals.type} = 'slack_post' THEN ${pendingApprovals.payload} - 'text' WHEN ${pendingApprovals.type} = 'ext_authz' THEN ${pendingApprovals.payload} - 'content' ELSE ${pendingApprovals.payload} END`;
 
 function sameShape(shape: AllowOnceShape) {
   if (shape.type !== "ext_authz")
@@ -234,7 +234,7 @@ function sameShape(shape: AllowOnceShape) {
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the approvals store. A tool-call approval keeps the call's arguments only while it waits, and an approval of a post outside the connected conversations keeps its text only while it waits: every update that moves a row out of `pending` (a verdict or an expiry) drops `arguments` or `text` from its payload in the same statement. For a network, web-search or tool-call approval, `delivered_at` marks an approve once that a request has used up, and for a platform search also a deny once that a call has read; no frame is ever delivered for one, so nothing else reads or sets it on such a row.
+// UNIT_BOUNDARY_DESCRIPTION: the approvals store. A tool-call approval keeps the call's arguments, and the argument rule that made it ask, whose values can be the call's, only while it waits, and an approval of a post outside the connected conversations keeps its text only while it waits: every update that moves a row out of `pending` (a verdict or an expiry) drops `arguments` and `by`, or `text`, from its payload in the same statement. For a network, web-search or tool-call approval, `delivered_at` marks an approve once that a request has used up, and for a platform search also a deny once that a call has read; no frame is ever delivered for one, so nothing else reads or sets it on such a row.
 export function createApprovalsRepository(db: Db): ApprovalsRepository {
   async function findNewestPending(
     agentId: string,

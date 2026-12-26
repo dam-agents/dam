@@ -2,6 +2,7 @@ import { z } from "zod";
 import { contribution } from "agent-runtime-api";
 import { DEFAULT_KEY_SWITCH_IDS } from "../access/key-switches.js";
 import { secretRef, type SecretRef } from "../secret-store/types.js";
+import { grantToolAccess, type GrantToolAccess } from "./tool-rules.js";
 import type { ProviderPresetType } from "./providers.js";
 import type { OwnerModelCatalogView } from "../model-catalog/types.js";
 import type {
@@ -138,18 +139,6 @@ export const connectionTool = z.object({
   readOnly: z.boolean(),
 });
 export type ConnectionTool = z.infer<typeof connectionTool>;
-
-// UNIT_BOUNDARY_DESCRIPTION: what an Agent may do with one tool of an MCP Connection: `allow` sends the call, `ask` holds it until someone answers it, and `block` refuses it.
-export const toolRule = z.enum(["allow", "ask", "block"]);
-export type ToolRule = z.infer<typeof toolRule>;
-
-// UNIT_BOUNDARY_DESCRIPTION: the tool access of one Agent on one MCP Connection, kept on the grant. `read` is the rule of the read tools and `write` the rule of every other tool, a tool the stored list does not name included. `overrides` names the tools whose rule differs from their group's.
-export const grantToolAccess = z.object({
-  read: toolRule,
-  write: toolRule,
-  overrides: z.record(z.string(), toolRule),
-});
-export type GrantToolAccess = z.infer<typeof grantToolAccess>;
 
 // UNIT_BOUNDARY_DESCRIPTION: an Agent's own scope on the platform Connection, kept on its grant. Its derived credential is an API key that belongs to the Agent. Reach `own` is the Agent itself. `switches` is the one list of what the owner granted that key, by switch id, as an OAuth grant lists its scopes: the key holds every read of its `agent` and `parentAgent` roles and the permissions of these switches. A grant written with no list gets the default switches, every one but making sub-agents and Apps; a switch added later reaches no grant until its owner grants it. The service refuses an id no switch has.
 export const platformGrantScope = z.strictObject({

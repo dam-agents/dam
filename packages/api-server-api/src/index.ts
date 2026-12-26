@@ -763,8 +763,6 @@ export type {
   ConnectionToolAccessRecord,
   ConnectionTemplateToolAccess,
   ToolMode,
-  ToolRule,
-  GrantToolAccess,
   GrantScope,
   DerivedCredential,
   ConnectionTemplateView,
@@ -793,14 +791,35 @@ export type {
   SlackChannelChoice,
   SlackChannelChoices,
 } from "./modules/connections/types.js";
+export type {
+  ArgumentExpression,
+  ArgumentRule,
+  ArgumentValue,
+  GrantToolAccess,
+  ToolEntry,
+  ToolRule,
+} from "./modules/connections/tool-rules.js";
+export {
+  argumentExpression as argumentExpressionSchema,
+  argumentRule as argumentRuleSchema,
+  argumentValue as argumentValueSchema,
+  asksBecause,
+  grantToolAccess as grantToolAccessSchema,
+  rulesOfEntry,
+  toolEntryOf,
+  toolRule as toolRuleSchema,
+  withoutGroupRules,
+  withToolEntry,
+  wordsOfExpressions,
+  writesAsk,
+  writesWithoutAsking,
+} from "./modules/connections/tool-rules.js";
 export { credentialExpiresSoon } from "./modules/connections/credential-expiry.js";
 export { platformOwnScope } from "./modules/connections/types.js";
 export {
   authConfig as connectionAuthConfigSchema,
   connectionToolAccessRecord as connectionToolAccessRecordSchema,
   toolMode as toolModeSchema,
-  toolRule as toolRuleSchema,
-  grantToolAccess as grantToolAccessSchema,
   grantScope as grantScopeSchema,
   providerKeyCheck as providerKeyCheckSchema,
   credentialCheck as credentialCheckSchema,

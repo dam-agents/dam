@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 import { RESERVED_MCP_SERVER_NAMES, resourceNameSchema } from "../shared.js";
-import { grantScope, grantToolAccess, toolMode } from "./types.js";
+import { grantToolAccess } from "./tool-rules.js";
+import { grantScope, toolMode } from "./types.js";
 
 const GATEWAY_HOST =
   /^(?:\*\.)?[a-zA-Z0-9](?:[-a-zA-Z0-9]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[-a-zA-Z0-9]{0,61}[a-zA-Z0-9])?)*$/;

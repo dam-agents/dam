@@ -1,3 +1,4 @@
+import { asksBecause } from "../connections/tool-rules.js";
 import { formatSpendAmount } from "../spend/format.js";
 import type {
   AcpPermissionOption,
@@ -41,13 +42,16 @@ export function describeApprovalPayload(payload: ApprovalPayload): {
     };
   }
   if (payload.kind === "mcp_tool_call") {
+    const source = payload.viaEnvironment
+      ? `from App ${payload.viaEnvironment}`
+      : payload.viaAgentId
+        ? `via ${payload.viaAgentId}`
+        : null;
     return {
       title: `${payload.tool} on ${payload.connectionName}`,
-      subtitle: payload.viaEnvironment
-        ? `from App ${payload.viaEnvironment}`
-        : payload.viaAgentId
-          ? `via ${payload.viaAgentId}`
-          : "",
+      subtitle: [source, asksBecause(payload.by)]
+        .filter((part) => part !== null)
+        .join(", "),
     };
   }
   if (payload.kind === "slack_post") {

@@ -1,4 +1,5 @@
 import {
+  asksBecause,
   answerableOption,
   describeApprovalPayload,
   gatewayRestartImpact,
@@ -43,6 +44,7 @@ export interface OwnerRequestViewData {
     templateId: string | null;
     argumentsValue: unknown;
     argumentsBytes: number;
+    because?: string;
   } | null;
   network: {
     method: string;
@@ -115,6 +117,7 @@ function callOf(row: PendingApprovalRow): OwnerRequestViewData["call"] {
   const { payload } = row;
   if (payload.kind !== "mcp_tool_call") return null;
   const args = payload.arguments;
+  const because = asksBecause(payload.by);
   return {
     tool: payload.tool,
     connectionName: payload.connectionName,
@@ -128,6 +131,7 @@ function callOf(row: PendingApprovalRow): OwnerRequestViewData["call"] {
     templateId: payload.templateId ?? null,
     argumentsValue: args,
     argumentsBytes: payload.argumentsBytes,
+    ...(because && { because }),
   };
 }
 

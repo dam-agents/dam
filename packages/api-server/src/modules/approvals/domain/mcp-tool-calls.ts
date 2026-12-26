@@ -13,7 +13,7 @@ export interface McpMessage {
   };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the body of a request to an MCP server says about tool calls. `messages` holds one entry per JSON-RPC message, `batch` says the body was an array of them, and an entry has `toolCall` when its method is `tools/call`; the name is null when the call names no tool as a string, and `arguments` is the call's `params.arguments` as sent, undefined when it has none. An entry whose message has a method also has that `method`, trimmed and in lower case, so a check can tell a `tools/call` from the `resources/` and `prompts/` reads it may also refuse. `request` says the message has a method, so it is a request or a notification and not the client's answer to the server. Keys are read in any letter case, and two keys of one object that differ only in case count as repeated, since a server may match keys either way. `unreadable` is a body that is not one strict JSON document with unique keys whose messages are all objects: a server could read such a body another way, and find a tool call this reader missed.
+// UNIT_BOUNDARY_DESCRIPTION: what the body of a request to an MCP server says about tool calls. `messages` holds one entry per JSON-RPC message, `batch` says the body was an array of them, and an entry has `toolCall` when its method is `tools/call`; the name is null when the call names no tool as a string, and `arguments` is the call's `params.arguments` as sent, undefined when it has none. An entry whose message has a method also has that `method`, trimmed and in lower case, so a check can tell a `tools/call` from the `resources/` and `prompts/` reads it may also refuse. `request` says the message has a method, so it is a request or a notification and not the client's answer to the server. Keys are read in any letter case, and two keys of one object that differ only in case count as repeated, since a server may match keys either way. `unreadable` is a body that is not one strict JSON document with unique keys whose messages are all objects, or that calls a tool with `arguments` that are no object: a server could read such a body another way, and find a tool call this reader missed.
 export type McpRequestBody =
   | { readonly kind: "unreadable" }
   | {
@@ -70,11 +70,10 @@ export function readMcpRequestBody(text: string): McpRequestBody {
   const values = Array.isArray(parsed) ? parsed : [parsed];
   if (!values.every(isRecord)) return { kind: "unreadable" };
   if (hasRepeatedKey(text)) return { kind: "unreadable" };
-  return {
-    kind: "messages",
-    batch: Array.isArray(parsed),
-    messages: values.map(messageOf),
-  };
+  const messages = values.map(messageOf);
+  if (messages.some(({ toolCall }) => !isRecord(toolCall?.arguments ?? {})))
+    return { kind: "unreadable" };
+  return { kind: "messages", batch: Array.isArray(parsed), messages };
 }
 
 function canonicalJson(value: unknown): string {
