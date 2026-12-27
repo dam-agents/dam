@@ -292,6 +292,19 @@ export interface DcrResult {
   clientSecret?: string;
 }
 
+export class ClientRegistrationError extends Error {
+  readonly refused: boolean;
+
+  constructor(status: number) {
+    super(
+      `The sign-in service answered client registration with HTTP ${status}`,
+    );
+    this.name = "ClientRegistrationError";
+    this.refused =
+      status >= 400 && status < 500 && status !== 408 && status !== 429;
+  }
+}
+
 export async function registerOAuthClient(opts: {
   registrationEndpoint: string;
   clientName: string;
@@ -308,12 +321,15 @@ export async function registerOAuthClient(opts: {
       token_endpoint_auth_method: "none",
     }),
   });
-  if (!res.ok) throw new Error(`DCR failed with ${res.status}`);
+  if (!res.ok) throw new ClientRegistrationError(res.status);
   const data = (await res.json().catch(() => null)) as {
     client_id?: string;
     client_secret?: string;
   } | null;
-  if (!data?.client_id) throw new Error("DCR answered without a client_id");
+  if (!data?.client_id)
+    throw new Error(
+      "The sign-in service answered client registration without a client_id",
+    );
   return {
     clientId: data.client_id,
     ...(data.client_secret ? { clientSecret: data.client_secret } : {}),
