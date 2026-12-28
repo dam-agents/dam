@@ -199,9 +199,10 @@ function AgentSessionList({
   const paused = pagesLeft === 0 && !isFetchingNextPage && !fetchNextPageFailed;
   useLoadOnScrollEnd({
     endRef,
-    enabled: hasNextPage && !isFetchingNextPage && !paused && list.answerable,
+    enabled: hasNextPage && !isFetchingNextPage && list.answerable,
     failed: fetchNextPageFailed,
     onEnd: () => {
+      if (paused) return;
       if (!fetchNextPageFailed) setPagesLeft(pagesLeft - 1);
       void fetchNextPage();
     },
@@ -297,7 +298,10 @@ function AgentSessionList({
             <OlderSessionsRow
               paused={paused}
               filtered={filtered}
-              onKeepLooking={() => setPagesLeft(PAGES_IN_A_ROW)}
+              onKeepLooking={() => {
+                setPagesLeft(PAGES_IN_A_ROW - 1);
+                void fetchNextPage();
+              }}
             />
           ) : (
             <ListNote>Older sessions load once the agent is awake.</ListNote>

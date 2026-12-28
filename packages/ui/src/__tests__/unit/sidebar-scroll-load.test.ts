@@ -200,6 +200,25 @@ it("loads at most five pages in a row, then offers Keep looking", async () => {
   expect(fetchNextPage).toHaveBeenCalledTimes(6);
 });
 
+// TEST_SCENARIO: the fifth page in a row pushes the end out of sight; the count starts again, so the next scroll to the end loads a page and the list offers no Keep looking.
+it("starts the count again once the end is out of sight", () => {
+  const fetchNextPage = vi.fn(async () => {});
+  const none = { sessions: [], hasNextPage: true, fetchNextPage };
+  setList(none);
+  const render = mount();
+  for (let page = 1; page < 5; page++) loadPage(render, none);
+  expect(fetchNextPage).toHaveBeenCalledTimes(5);
+
+  endInSight = false;
+  const filled = { sessions: sessions(20), hasNextPage: true, fetchNextPage };
+  loadPage(render, filled);
+  expect(keepLooking()?.textContent).not.toBe("Keep looking");
+
+  endInSight = true;
+  loadPage(render, filled);
+  expect(fetchNextPage).toHaveBeenCalledTimes(6);
+});
+
 // TEST_SCENARIO: a page fails; the list offers no Retry and asks again by itself after ten seconds.
 it("asks again by itself after a failed page", () => {
   vi.useFakeTimers();
