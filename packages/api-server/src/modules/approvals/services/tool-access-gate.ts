@@ -301,10 +301,13 @@ export function createToolAccessGate(deps: {
       connection: input.connectionId,
     };
     const ask = (read: ReadBody | undefined) =>
-      deps.policy.decide({
-        agent,
-        request: read ? { ...request, body: policyBody(read) } : request,
-      });
+      deps.policy.decide(
+        {
+          agent,
+          request: read ? { ...request, body: policyBody(read) } : request,
+        },
+        { owner: input.identity.ownerSub, agent: input.agentId },
+      );
     const large =
       input.body?.sent && input.body.bytes.length > UP_FRONT_BODY_BYTES;
     let read = large ? undefined : readBody(input.body);
