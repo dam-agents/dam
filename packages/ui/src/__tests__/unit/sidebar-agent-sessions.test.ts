@@ -8,15 +8,11 @@ import {
 } from "../../modules/home/lib/activity-filter.js";
 import { matchesActivityFilters } from "../../modules/home/lib/activity-sessions.js";
 import {
-  fillsStep,
   newestFirst,
   nextSessionCursor,
-  SIDEBAR_SESSION_STEP,
-  sidebarSessionWindow,
-  viewMore,
 } from "../../modules/sessions/lib/sidebar-session-window.js";
 
-// TEST_OVERVIEW: The sidebar's agent view lists the Agent's Sessions newest activity first, and no Session twice. It shows the first five Sessions, and each click on View more shows five more, loading further pages until the rows fill the window or the list ends. Paging stops when the Agent's cursor does not move or a page brings no new Session. The Agent's session filter applies to the attention record and to the Agent's own session list alike.
+// TEST_OVERVIEW: The sidebar's agent view lists the Agent's Sessions newest activity first, and no Session twice. Older pages go below the rows already shown. Paging stops when the Agent's cursor does not move or a page brings no new Session. The Agent's session filter applies to the attention record and to the Agent's own session list alike.
 
 describe("the order of an agent's sessions", () => {
   const session = (id: string, at: string | null) => ({ id, at });
@@ -38,7 +34,7 @@ describe("the order of an agent's sessions", () => {
     ).toEqual(["now", "hour", "week"]);
   });
 
-  // TEST_SCENARIO: View more appends an older page to the Sessions already shown. The rows on screen keep their places, and the older Sessions go below them, whatever order the pages came in.
+  // TEST_SCENARIO: scrolling to the end appends an older page to the Sessions already shown. The rows on screen keep their places, and the older Sessions go below them, whatever order the pages came in.
   it("keeps the rows already shown in place when an older page arrives", () => {
     const first = [
       session("s1", "2026-10-17T08:00:00Z"),
@@ -67,58 +63,7 @@ describe("the order of an agent's sessions", () => {
   });
 });
 
-describe("an agent's session window", () => {
-  const n = SIDEBAR_SESSION_STEP;
-  const sessions = Array.from({ length: 12 }, (_, i) => `s${i + 1}`);
-  const none = () => false;
-
-  it("TEST_SCENARIO: a list shows the newest five, and each View more five more", () => {
-    expect(sidebarSessionWindow(sessions, n, none)).toEqual(
-      sessions.slice(0, 5),
-    );
-    expect(sidebarSessionWindow(sessions, 2 * n, none)).toEqual(
-      sessions.slice(0, 10),
-    );
-    expect(sidebarSessionWindow(sessions, 3 * n, none)).toEqual(sessions);
-  });
-
-  it("TEST_SCENARIO: the open Session stays visible, after the newest five", () => {
-    expect(sidebarSessionWindow(sessions, n, (s) => s === "s9")).toEqual([
-      ...sessions.slice(0, 5),
-      "s9",
-    ]);
-    expect(sidebarSessionWindow(sessions, n, (s) => s === "s2")).toEqual(
-      sessions.slice(0, 5),
-    );
-  });
-
-  it("TEST_SCENARIO: View more shows while rows are hidden or another page waits, and an active Session past the window does not count as hidden", () => {
-    const more = (total: number, shown: number, hasNextPage: boolean) =>
-      viewMore({ total, shown, limit: n, hasNextPage }).more;
-    expect(more(n, n, false)).toBe(false);
-    expect(more(n, n, true)).toBe(true);
-    expect(more(n + 1, n, false)).toBe(true);
-    expect(more(n + 1, n + 1, false)).toBe(false);
-    expect(
-      viewMore({ total: n, shown: n, limit: n, hasNextPage: true }),
-    ).toEqual({ more: true, limit: 2 * n });
-  });
-
-  it("TEST_SCENARIO: after View more, the list loads further pages while its rows fall short of the window and another page waits; the first window, a failed page or the list's end loads none", () => {
-    const fills = (
-      total: number,
-      limit: number,
-      hasNextPage = true,
-      fetchNextPageFailed = false,
-    ) => fillsStep({ total, limit, hasNextPage, fetchNextPageFailed });
-    expect(fills(2 * n - 1, 2 * n)).toBe(true);
-    expect(fills(0, 2 * n)).toBe(true);
-    expect(fills(2 * n, 2 * n)).toBe(false);
-    expect(fills(0, n)).toBe(false);
-    expect(fills(0, 2 * n, false)).toBe(false);
-    expect(fills(0, 2 * n, true, true)).toBe(false);
-  });
-
+describe("paging an agent's sessions", () => {
   it("TEST_SCENARIO: paging stops when the cursor does not move or a page brings no new Session", () => {
     const page = (ids: string[], next: string | null) => ({
       sessions: ids.map((sessionId) => ({ sessionId })),
