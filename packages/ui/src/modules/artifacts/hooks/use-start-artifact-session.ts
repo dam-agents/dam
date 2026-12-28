@@ -2,7 +2,7 @@ import type { LibraryArtifact } from "api-server-api";
 import { useCallback } from "react";
 
 import { useStore } from "../../../store.js";
-import { useAgentsList } from "../../agents/api/queries.js";
+import { useAgent } from "../../agents/api/queries.js";
 import { artifactSessionPrefill } from "../lib/session-prefill.js";
 
 interface StartArtifactSession {
@@ -21,13 +21,12 @@ interface StartArtifactSession {
 export function useStartArtifactSession(
   artifact: LibraryArtifact | undefined,
 ): StartArtifactSession {
-  const agents = useAgentsList();
   const appendNewSessionDraft = useStore((s) => s.appendNewSessionDraft);
   const selectAgent = useStore((s) => s.selectAgent);
   const setMobileScreen = useStore((s) => s.setMobileScreen);
   const leaveChatContext = useStore((s) => s.leaveChatContext);
 
-  const agent = agents.find((a) => a.id === artifact?.agentId);
+  const agent = useAgent(artifact?.agentId ?? null);
 
   const start = useCallback(() => {
     if (!artifact || !agent) return;
@@ -45,5 +44,5 @@ export function useStartArtifactSession(
     setMobileScreen,
   ]);
 
-  return { available: agent !== undefined, start };
+  return { available: agent !== null, start };
 }

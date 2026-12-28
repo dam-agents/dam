@@ -49,8 +49,14 @@ vi.mock("../../modules/artifacts/api/mutations.js", () => ({
   useCallAgentApi: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock("../../modules/agents/api/queries.js", () => ({
-  useAgentsList: () =>
-    fake.agentListed ? [{ id: "agent-1", name: "Jeeves" }] : [],
+  useAgent: () =>
+    fake.agentListed
+      ? {
+          id: "agent-1",
+          name: "Jeeves",
+          access: { role: "owner", editors: [] },
+        }
+      : null,
   cachedAgent: () => undefined,
   useIsAgentOperable: () => true,
 }));

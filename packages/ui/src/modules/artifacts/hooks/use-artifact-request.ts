@@ -22,6 +22,7 @@ function signedInEmail(): string | null {
 export function useArtifactRequest(
   frame: RefObject<HTMLIFrameElement | null>,
   artifactId: string | undefined,
+  role: "owner" | "viewer" = "owner",
 ): void {
   const { mutateAsync: callAgentApi } = useCallAgentApi();
   useEffect(() => {
@@ -36,7 +37,7 @@ export function useArtifactRequest(
           type: ARTIFACT_RESPONSE_TYPE,
           id: whoami.data.id,
           ok: true,
-          role: "owner",
+          role,
           email: signedInEmail(),
           sub: getUser()?.profile.sub ?? "",
         };
@@ -78,5 +79,5 @@ export function useArtifactRequest(
       mounted = false;
       window.removeEventListener("message", receive);
     };
-  }, [frame, artifactId, callAgentApi]);
+  }, [frame, artifactId, role, callAgentApi]);
 }

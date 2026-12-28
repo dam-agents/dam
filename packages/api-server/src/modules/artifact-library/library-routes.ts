@@ -37,9 +37,13 @@ export function createArtifactLibraryRoutes(deps: ArtifactLibraryRoutesDeps) {
   }>();
 
   routes.post("/upload", async (c) => {
-    const access = await c.get("enforce")("artifacts:manage", {
-      on: "account",
-    });
+    const agentId = c.req.query("agentId");
+    const access = await c.get("enforce")(
+      "artifacts:manage",
+      agentId
+        ? { on: "agent", agent: { kind: "agent", agentId } }
+        : { on: "account" },
+    );
     const fileName = c.req.query("filename");
     if (!fileName) return c.json({ error: "filename query is required" }, 400);
 

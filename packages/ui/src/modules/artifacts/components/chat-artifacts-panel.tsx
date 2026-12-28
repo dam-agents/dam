@@ -18,6 +18,7 @@ import { formatBytes } from "@/lib/format-size";
 import { cn } from "@/lib/utils";
 
 import { useStore } from "../../../store.js";
+import { useAgentsList, useSharedAgents } from "../../agents/api/queries.js";
 import { useListedEnvironments } from "../../environments/api/queries.js";
 import { EnvironmentsGroup } from "../../environments/components/environments-group.js";
 import { visibleEnvironments } from "../../environments/lib/environment-list.js";
@@ -29,9 +30,12 @@ import {
   useFolderDropTarget,
 } from "../hooks/use-artifact-row-drag.js";
 import { useFolderDragOrchestration } from "../hooks/use-folder-drag-orchestration.js";
+import { useInSharedAgent } from "../hooks/use-in-shared-agent.js";
 import { useOpenArtifact } from "../hooks/use-open-artifact.js";
+import { agentFilterGroups } from "../lib/agent-filter.js";
 import { folderDisplayNames } from "../lib/folders.js";
 import { groupArtifactsByFolder } from "../lib/group-artifacts.js";
+import { AgentFilterMenu } from "./agent-filter-menu.js";
 import { ArtifactListRow } from "./artifact-list-row.js";
 import { FolderActionsMenu } from "./folder-actions-menu.js";
 import { FolderDialog } from "./folder-dialog.js";
@@ -43,6 +47,7 @@ import { ShareDialog } from "./share-dialog.js";
 import { SidebarFolderGroup } from "./sidebar-folder-group.js";
 import { UploadArtifactDialog } from "./upload-artifact-dialog.js";
 
+const EMPTY_ARTIFACTS: readonly LibraryArtifact[] = Object.freeze([]);
 const ALL_SCOPE = "__all__";
 const ENVIRONMENTS_KEY = "__environments__";
 const UPLOAD_HIGHLIGHT_MS = 3000;
@@ -68,8 +73,40 @@ export function ChatArtifactsPanel({
     open ? (agentId ? { agentId } : {}) : null,
   );
   const foldersQuery = useArtifactFolders(open);
-  const { data: artifacts = [] } = artifactsQuery;
+  const listedEnvironments = useListedEnvironments(open);
+  const { data: listed = EMPTY_ARTIFACTS } = artifactsQuery;
   const { data: folders = [] } = foldersQuery;
+  const ownAgents = useAgentsList();
+  const sharedAgents = useSharedAgents();
+  const [chosenAgentId, setChosenAgentId] = useState<string | null>(null);
+  const filterGroups = useMemo(
+    () =>
+      agentId !== null
+        ? []
+        : agentFilterGroups(
+            [
+              ...listed,
+              ...listedEnvironments.data.map((e) => ({
+                agentId: e.owningAgentId,
+              })),
+            ],
+            ownAgents,
+            sharedAgents,
+          ),
+    [agentId, listed, listedEnvironments.data, ownAgents, sharedAgents],
+  );
+  const filteredAgentId = filterGroups.some((group) =>
+    group.agents.some((agent) => agent.id === chosenAgentId),
+  )
+    ? chosenAgentId
+    : null;
+  const artifacts = useMemo(
+    () =>
+      filteredAgentId === null
+        ? listed
+        : listed.filter((a) => a.agentId === filteredAgentId),
+    [listed, filteredAgentId],
+  );
   const [search, setSearch] = useState("");
   const term = search.trim().toLowerCase();
   const shown = useMemo(
@@ -83,15 +120,15 @@ export function ChatArtifactsPanel({
         : artifacts,
     [artifacts, term],
   );
+  const inSharedAgent = useInSharedAgent({ agentId });
   const shownBytes = shown.reduce((sum, a) => sum + a.sizeBytes, 0);
-  const listedEnvironments = useListedEnvironments(open);
   const environments = useMemo(
     () =>
       visibleEnvironments(listedEnvironments.data, {
-        agentId,
+        agentId: agentId ?? filteredAgentId,
         term,
       }),
-    [listedEnvironments.data, agentId, term],
+    [listedEnvironments.data, agentId, filteredAgentId, term],
   );
   const openArtifactId = useStore((s) =>
     s.dock?.kind === "artifact" ? s.dock.id : null,
@@ -133,11 +170,20 @@ export function ChatArtifactsPanel({
   );
   const groups = useMemo(() => {
     const all = groupArtifactsByFolder(shown, folders, {
-      omitEmptyFolders: agentId !== null && !dragInProgress,
+      omitEmptyFolders:
+        (agentId !== null || filteredAgentId !== null) && !dragInProgress,
       keepFolderIds: keptFolders.ids,
     });
     return term ? all.filter((g) => g.artifacts.length > 0) : all;
-  }, [shown, folders, term, agentId, dragInProgress, keptFolders.ids]);
+  }, [
+    shown,
+    folders,
+    term,
+    agentId,
+    filteredAgentId,
+    dragInProgress,
+    keptFolders.ids,
+  ]);
   const libraryFailed = artifactsQuery.isError || foldersQuery.isError;
   const failed =
     libraryFailed || (listedEnvironments.failed && groups.length === 0);
@@ -179,7 +225,11 @@ export function ChatArtifactsPanel({
       active={artifact.id === openArtifactId}
       highlighted={artifact.id === highlightId}
       onClick={() => void openRow(artifact.id)}
-      drag={dropCallbacks}
+      drag={
+        sharedAgents.some((agent) => agent.id === artifact.agentId)
+          ? undefined
+          : dropCallbacks
+      }
       showCreator={agentId === null}
       onEdit={(a) => void openArtifact(a.id, { edit: true })}
       onRename={setRenameTarget}
@@ -211,19 +261,21 @@ export function ChatArtifactsPanel({
           >
             <Upload size={16} />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="New folder"
-            tooltip="New folder"
-            onClick={() => setCreatingFolder(true)}
-          >
-            <FolderAdd size={16} />
-          </Button>
+          {!inSharedAgent && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="New folder"
+              tooltip="New folder"
+              onClick={() => setCreatingFolder(true)}
+            >
+              <FolderAdd size={16} />
+            </Button>
+          )}
         </>
       }
     >
-      <div className="flex shrink-0 flex-col gap-2 border-b border-border px-3 py-2">
+      <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
         <Input
           type="search"
           size="sm"
@@ -232,6 +284,13 @@ export function ChatArtifactsPanel({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        {filterGroups.length > 0 && (
+          <AgentFilterMenu
+            groups={filterGroups}
+            value={filteredAgentId}
+            onChange={setChosenAgentId}
+          />
+        )}
       </div>
       {failed ? (
         <LoadFailed
@@ -362,11 +421,12 @@ export function ChatArtifactsPanel({
       )}
       {uploading && (
         <UploadArtifactDialog
-          folders={folders}
+          folders={inSharedAgent ? null : folders}
           agentId={agentId}
           onClose={() => setUploading(false)}
           onUploaded={(artifact) => {
             setSearch("");
+            setChosenAgentId(null);
             if (artifact.folderId)
               setFolderCollapsed(collapseScope, artifact.folderId, false);
             setHighlightId(artifact.id);

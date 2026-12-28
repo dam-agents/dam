@@ -14,6 +14,8 @@ const fake = vi.hoisted(() => ({
   drag: null as unknown,
   onCreated: null as unknown,
   uploadAgentId: undefined as unknown,
+  onUploaded: null as unknown,
+  filterBy: null as unknown,
   moved: [] as unknown[],
 }));
 
@@ -42,6 +44,11 @@ vi.mock("../../modules/artifacts/api/queries.js", () => ({
   }),
 }));
 
+vi.mock("../../modules/agents/api/queries.js", () => ({
+  useAgent: () => null,
+  useAgentsList: () => [{ id: "agent-a", name: "Jeeves" }],
+  useSharedAgents: () => [],
+}));
 vi.mock("../../modules/environments/api/queries.js", () => ({
   useEnvironmentsEnabled: () => true,
   useListedEnvironments: () => ({
@@ -87,8 +94,21 @@ vi.mock("../../modules/artifacts/components/folder-actions-menu.js", () => ({
 }));
 
 vi.mock("../../modules/artifacts/components/upload-artifact-dialog.js", () => ({
-  UploadArtifactDialog: ({ agentId }: { agentId?: string | null }) => {
+  UploadArtifactDialog: ({
+    agentId,
+    onUploaded,
+  }: {
+    agentId?: string | null;
+    onUploaded: unknown;
+  }) => {
     fake.uploadAgentId = agentId;
+    fake.onUploaded = onUploaded;
+    return null;
+  },
+}));
+vi.mock("../../modules/artifacts/components/agent-filter-menu.js", () => ({
+  AgentFilterMenu: ({ onChange }: { onChange: unknown }) => {
+    fake.filterBy = onChange;
     return null;
   },
 }));
@@ -207,6 +227,19 @@ it("uploads from an Agent's chat as that Agent's artifact", () => {
   mount("agent-b");
   act(() => button("Upload artifact").click());
   expect(fake.uploadAgentId).toBe("agent-b");
+});
+
+// TEST_SCENARIO: the Artifacts page is filtered to agent A when the person uploads a file of their own, which no Agent published; the filter clears, so the new file shows.
+it("shows an uploaded file though an agent filter was on", () => {
+  const mine = { ...artifact("mine", "", null), agentId: null };
+  fake.artifacts = [...fake.artifacts, mine];
+  mount(null);
+  const row = () => container.querySelector("[data-artifact='mine']");
+  act(() => (fake.filterBy as (id: string) => void)("agent-a"));
+  expect(row()).toBeNull();
+  act(() => button("Upload artifact").click());
+  act(() => (fake.onUploaded as (a: LibraryArtifact) => void)(mine));
+  expect(row()).not.toBeNull();
 });
 
 // TEST_SCENARIO: AC-4 — agent B drags its unfiled artifact; Reports shows while the drag lasts, takes the drop, and stays listed after it.

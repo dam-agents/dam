@@ -46,6 +46,8 @@ function setup(caller: Authenticated) {
       ok: false,
       reason: "invalid-request",
     })),
+    sendPrompt: vi.fn(async () => ({ ok: false, reason: "not-allowed" })),
+    callAgentApi: vi.fn(async () => ({ ok: false, reason: "not-allowed" })),
   };
   const ctx = callerContext({ artifactLibrary }, caller, WORLD);
   markTermsProven(ctx);
@@ -137,6 +139,25 @@ describe("an Agent Editor and the Shared Agent's artifacts", () => {
       { artifactId: "art-triage" },
       ben,
     );
+  });
+
+  // TEST_SCENARIO: a button on a page of triage asks its Agent something: decided on triage, so Ben's click reaches the library, and the same click on a page of scratch is not found.
+  it("asks a Shared Agent through its page, and no other Agent", async () => {
+    const { api, artifactLibrary } = setup(BEN);
+    const ask = async (artifactId: string) => {
+      await api.artifactLibrary.sendPrompt({ artifactId, prompt: "go" });
+      await api.artifactLibrary.callAgentApi({
+        artifactId,
+        method: "GET",
+        path: "/",
+      });
+    };
+    await ask("art-triage");
+    await expect(ask("art-scratch")).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    expect(artifactLibrary.sendPrompt).toHaveBeenCalledTimes(1);
+    expect(artifactLibrary.callAgentApi).toHaveBeenCalledTimes(1);
   });
 
   // TEST_SCENARIO: Ada, the owner, opens her own upload, which belongs to no Agent: it is decided on her account, where she is the owner.

@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 import { useConfirmDeleteArtifact } from "../hooks/use-confirm-delete-artifact.js";
+import { useInSharedAgent } from "../hooks/use-in-shared-agent.js";
 import { useStartArtifactSession } from "../hooks/use-start-artifact-session.js";
 import { isEditableArtifact } from "../lib/editable.js";
 import { picksPromptModel } from "../lib/prompt-model.js";
@@ -53,6 +54,7 @@ export function ArtifactRowMenuItems({
   const { Item, Separator } = MENU_PARTS[menu];
   const confirmAndDelete = useConfirmDeleteArtifact();
   const startSession = useStartArtifactSession(artifact);
+  const inSharedAgent = useInSharedAgent(artifact);
 
   return (
     <>
@@ -66,10 +68,12 @@ export function ArtifactRowMenuItems({
         <Edit size={14} />
         Rename
       </Item>
-      <Item onSelect={() => onMove(artifact)}>
-        <FolderMoveTo size={14} />
-        Move
-      </Item>
+      {!inSharedAgent && (
+        <Item onSelect={() => onMove(artifact)}>
+          <FolderMoveTo size={14} />
+          Move
+        </Item>
+      )}
       <Item onSelect={() => onShare(artifact)}>
         <Share size={14} />
         Share
@@ -84,12 +88,14 @@ export function ArtifactRowMenuItems({
           Start a new session
         </Item>
       )}
-      {startSession.available && picksPromptModel(artifact) && (
-        <Item onSelect={() => onSetPromptModel(artifact)}>
-          <MachineLearningModel size={14} />
-          Set model
-        </Item>
-      )}
+      {startSession.available &&
+        !inSharedAgent &&
+        picksPromptModel(artifact) && (
+          <Item onSelect={() => onSetPromptModel(artifact)}>
+            <MachineLearningModel size={14} />
+            Set model
+          </Item>
+        )}
       <Separator />
       <Item onSelect={() => onSetRetention(artifact)}>
         <Calendar size={14} />

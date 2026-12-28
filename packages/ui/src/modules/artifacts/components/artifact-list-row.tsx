@@ -15,7 +15,7 @@ import { clickableProps } from "@/lib/clickable";
 import { cn } from "@/lib/utils";
 
 import { useStore } from "../../../store.js";
-import { useAgentsList } from "../../agents/api/queries.js";
+import { useAgent } from "../../agents/api/queries.js";
 import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
 import {
   type ArtifactDragCallbacks,
@@ -167,7 +167,7 @@ function CreatorByline({ agentId }: { agentId: string | null }) {
 
 function AgentCreatorLink({ agentId }: { agentId: string }) {
   const selectAgent = useStore((s) => s.selectAgent);
-  const agent = useAgentsList().find((a) => a.id === agentId);
+  const agent = useAgent(agentId);
   if (!agent) return <span className="truncate">{agentId}</span>;
   const agentName = agent.name;
   return (

@@ -21,6 +21,7 @@ import {
 import { RowActionsMenu } from "@/components/ui/row-actions-menu";
 
 import { routeToPath } from "../../platform/lib/routes.js";
+import { useAudience } from "../hooks/use-audience.js";
 import { downloadArtifact } from "../lib/transfer.js";
 import { VISIBILITY_OPTIONS } from "./share-visibility-choice.js";
 
@@ -31,7 +32,8 @@ export function ArtifactShareButton({
   artifact: LibraryArtifact;
   onShare: () => void;
 }) {
-  const { label, description, Icon } = VISIBILITY_OPTIONS[artifact.visibility];
+  const { label, Icon } = VISIBILITY_OPTIONS[artifact.visibility];
+  const description = useAudience(artifact)[artifact.visibility];
   return (
     <Button
       variant="outline"
@@ -101,7 +103,7 @@ export function ArtifactPanelMenu({
   onDelete,
 }: {
   onRename: () => void;
-  onMove: () => void;
+  onMove?: () => void;
   onEdit?: () => void;
   onStartSession?: () => void;
   source: boolean;
@@ -115,10 +117,12 @@ export function ArtifactPanelMenu({
         <Edit size={14} />
         Rename
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={onMove}>
-        <FolderMoveTo size={14} />
-        Move
-      </DropdownMenuItem>
+      {onMove && (
+        <DropdownMenuItem onSelect={onMove}>
+          <FolderMoveTo size={14} />
+          Move
+        </DropdownMenuItem>
+      )}
       {(onEdit || onStartSession) && <DropdownMenuSeparator />}
       {onEdit && (
         <DropdownMenuItem onSelect={onEdit}>

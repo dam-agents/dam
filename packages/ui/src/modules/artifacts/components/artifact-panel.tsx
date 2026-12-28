@@ -19,6 +19,7 @@ import { useArtifactEditor } from "../hooks/use-artifact-editor.js";
 import { useArtifactSessionPrompt } from "../hooks/use-artifact-session-prompt.js";
 import { useConfirmDeleteArtifact } from "../hooks/use-confirm-delete-artifact.js";
 import { useFrameConversations } from "../hooks/use-frame-conversations.js";
+import { useInSharedAgent } from "../hooks/use-in-shared-agent.js";
 import { useStartArtifactSession } from "../hooks/use-start-artifact-session.js";
 import {
   canSendArtifactChatPrompt,
@@ -117,6 +118,7 @@ export function ArtifactPanel({
     shownVersion,
   );
   const startSession = useStartArtifactSession(artifact);
+  const inSharedAgent = useInSharedAgent(artifact);
   const confirmDelete = useConfirmDeleteArtifact();
 
   const pageState = useArtifactPageState(
@@ -161,6 +163,7 @@ export function ArtifactPanel({
         onSendPrompt={chatPromptOpen ? onSendPrompt : undefined}
         onNewSessionPrompt={sessionPrompt}
         agentApiArtifactId={agentApiOpen ? artifact.id : undefined}
+        agentApiRole={inSharedAgent ? "viewer" : "owner"}
         pageDataArtifactId={artifact.interactive ? artifact.id : undefined}
         conversations={conversations.conversations}
         onBlocked={onBlocked}
@@ -220,7 +223,7 @@ export function ArtifactPanel({
               <ArtifactBarActions artifact={artifact} newTab={!standalone} />
               <ArtifactPanelMenu
                 onRename={() => setDialog("rename")}
-                onMove={() => setDialog("move")}
+                onMove={inSharedAgent ? undefined : () => setDialog("move")}
                 onEdit={
                   editor.editable
                     ? () => {

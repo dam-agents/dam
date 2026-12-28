@@ -1,6 +1,6 @@
 # Interactive pages
 
-Last verified: 2026-12-18
+Last verified: 2026-12-28
 
 An **interactive page** is an HTML [artifact](artifact-library.md) that talks to the Agent that published it.
 It shows content the platform keeps for it, sends the Agent prompts, and shares live state with the Agent's own server.
@@ -18,7 +18,7 @@ The page holds no credential: the host checks the sending frame and makes every 
 - **A prompt.** A button can send a prompt into the open chat with the publishing Agent, through the normal chat path.
   Outside that chat, the page can ask for a Session of its own, one per owner and artifact, or one per named conversation.
 - **A request.** A page can share state with its Agent through the **Artifact API**, an HTTP server the Agent runs on loopback in its sandbox.
-  It works wherever the owner opens the page in the app.
+  It works wherever the owner, or an editor of the Agent, opens the page in the app; an editor's prompt and requests carry the editor's name, as a viewer's do.
   The `api-server` reads the Agent from the artifact, never from the caller, so a page reaches only the Agent that published it.
   Every request names who is calling, owner or viewer, in headers the page cannot set.
   That identity tells the server whose data to serve and grants nothing, because every call runs under the owner's grant.
