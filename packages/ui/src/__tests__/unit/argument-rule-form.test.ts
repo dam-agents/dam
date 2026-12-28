@@ -42,6 +42,7 @@ describe("the form of a rule for some calls", () => {
     [{ typed: "x", operator: "Exists" }, undefined],
     [{ key: " " }, "Name an argument"],
     [{ key: "a ", typed: "x" }, "no space at either end"],
+    [{ key: "café", typed: "x" }, "only plain ASCII"],
     [{}, "Give at least one value"],
     [{ typed: "4x", kind: "number" }, "This is not a number"],
     [{ typed: "yes", kind: "boolean" }, "Type true or false"],

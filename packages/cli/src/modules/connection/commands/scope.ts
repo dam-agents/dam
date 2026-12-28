@@ -267,7 +267,10 @@ export function buildScopeCommand(
         "A block stops only the exact value it names, and another spelling gets the\n" +
         "tool's own rule. If that matters, let the tool ask, and allow the values you\n" +
         "expect. A list never equals a value: In and NotIn are not for lists. Of an\n" +
-        "object a rule reads only whether it is there.\n" +
+        "object a rule reads only whether it is there. A rule names an argument in\n" +
+        "plain ASCII. Since a server may read names in any letter case, or also\n" +
+        "ignoring dashes and underscores, a call is read all three ways and the\n" +
+        "strictest rule holds: a block on state also stops State.\n" +
         "\nOn the platform's own connection, --agent shows whether that agent calls the\n" +
         "platform as you or as itself. Every agent holds it as itself unless you chose\n" +
         "otherwise, and `dam connection grant` gives it the same way. --as-itself\n" +

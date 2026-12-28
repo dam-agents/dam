@@ -73,9 +73,19 @@ A call with another spelling gets the tool's rule, unless another argument rule 
 If that matters, let the tool ask, and allow the values you expect.
 An unexpected spelling then waits for the owner.
 An allow with `NotIn`, `AllNotIn` or `AnyNotIn` has the same gap, because another spelling is not among its values.
-The same goes for the name of an argument.
 
 The web app says so about values where an owner writes such a rule.
+
+### Names are read the ways a server may read them
+
+A rule names an argument as the tool does, in plain ASCII.
+Servers match the names of a call in one of three ways.
+Most match them exactly, Go's standard JSON reader in any letter case, and its v2, for a field marked `case:ignore`, also ignores dashes and underscores.
+The policy cannot know which, so it reads the call all three ways, and the strictest rule wins.
+So a block on `state` also stops `State`, and an allow on `draft` does not let `Draft` through: there the tool's rule holds.
+A call may carry two names that one reading cannot tell apart, such as `pull_number` and `pullNumber`.
+Where a rule reads that name, the call is blocked, since no one can say which of them a server reads.
+A server that accepts other names in its own code, such as aliases, is not covered.
 
 ### Where it lives
 
@@ -89,7 +99,7 @@ They are not stored, and an owner can type a name the server does not list.
 
 ## Guarantees
 
-- An argument rule applies only to a call for which every one of its expressions holds exactly.
+- An argument rule applies only to a call for which every one of its expressions holds exactly, in one of the ways a server may read the call's names.
 - A refusal and the log name the arguments a rule reads, never a value of the call.
 - A tool without argument rules is decided as if there were none.
 

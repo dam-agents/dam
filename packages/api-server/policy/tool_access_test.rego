@@ -197,7 +197,9 @@ holding := [
 	[{"NotIn", "AnyIn", "AnyNotIn", "Exists"}, [{"a": ["y", "x"]}, {"a": ["x", ["x"]]}, {"a": [true, false]}]],
 	[{"NotIn", "AllIn", "AllNotIn", "Exists"}, [{"a": []}]],
 	[{"NotIn", "Exists"}, [{"a": null}, {"a": {"a": "x"}}]],
-	[{"NotIn", "DoesNotExist"}, [{}, {"A": "x"}]],
+	[{"NotIn", "DoesNotExist"}, [{}, {"a b": "x"}]],
+	# A server may read these names as "a", and another may not, so both hold.
+	[{"In", "NotIn", "AnyIn", "AllIn", "Exists", "DoesNotExist"}, [{"A": "x"}, {"_A-": "x"}]],
 ]
 
 test_each_operator_holds_for_exact_values if {
@@ -215,6 +217,36 @@ test_each_operator_holds_for_exact_values if {
 			}
 		}
 	}
+}
+
+# A server may read a call's names exactly, in any letter case, or also ignoring
+# dashes and underscores. The call gets the strictest rule of the three readings.
+test_a_call_gets_the_strictest_rule_of_the_ways_its_names_can_be_read if {
+	blocks := {"when": [rule("block", [is_in("state", ["closed"])])]}
+	every name in ["state", "State", "STATE", "st_ate", "S-TATE"] {
+		given(blocks, {name: "closed"}) == "block"
+	}
+	given(blocks, {"State": "open"}) == "ask"
+	given({"when": [rule("block", [exists("x"), {"key": "y_z", "operator": "DoesNotExist"}])]}, {"X": 1, "yz": 1}) == "block"
+	ask([writer(blocks)], calls_w({"State": "closed"})).by == [is_in("state", ["closed"])]
+	given({"rule": "allow", "when": [rule("ask", [is_in("state", ["closed"])])]}, {"State": "closed"}) == "ask"
+	allows := {"when": [rule("allow", [is_in("draft", [true])])]}
+	given(allows, {"draft": true}) == "allow"
+	every name in ["Draft", "dr_aft"] {
+		given(allows, {name: true}) == "ask"
+	}
+
+	# Two names one reading cannot tell apart are blocked where a rule reads that name.
+	given({"when": [rule("allow", [exists("pull_number")])]}, {"pullNumber": 1, "pull_number": 2}) == "block"
+	given(allows, {"Draft": true, "pullNumber": 1, "pull_number": 2}) == "ask"
+	elsewhere := grant("e", {
+		"toolAccess": access("allow", "ask", {"w": {"when": [rule("block", [exists("b")])]}}),
+		"hosts": {"server": "elsewhere.example.com", "mcp": "elsewhere.example.com"},
+	})
+	ask([writer(allows), elsewhere], calls_w({"Draft": true, "B": 1, "b_": 2})).outcome == "hold"
+	other := {"w": allows, "other": {"when": [rule("block", [exists("b")])]}}
+	ask([grant("w", {"toolAccess": access("allow", "ask", other)})], calls_w({"Draft": true, "B": 1, "b_": 2})).outcome == "hold"
+	given({"when": [rule("allow", [exists("pull_number")]), rule("block", [exists("pullNumber")])]}, {"pull_number": 1}) == "block"
 }
 
 test_all_expressions_of_a_rule_hold_and_any_rule_matches if {

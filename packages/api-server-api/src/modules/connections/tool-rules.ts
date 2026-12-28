@@ -16,9 +16,12 @@ const plainText = z
   .refine((text) => !CONTROL_CHARACTER.test(text), "no control characters")
   .refine((text) => !HALF_CHARACTER.test(text), "not a whole character");
 
+const PLAIN_ASCII = /^[\x20-\x7e]*$/;
+
 const argumentName = plainText
   .min(1)
-  .refine((name) => name === name.trim(), "no space at either end");
+  .refine((name) => name === name.trim(), "no space at either end")
+  .refine((name) => PLAIN_ASCII.test(name), "only plain ASCII characters");
 
 export const argumentValue = z.union([
   plainText,

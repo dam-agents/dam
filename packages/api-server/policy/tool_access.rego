@@ -138,13 +138,29 @@ tool_rule(g, tool) := r if {
 } else := access(g).write
 
 # The rule it gives one call: the strictest of the tool's argument rules that
-# match the call, else the tool's.
-stored_rule(g, call) := first([rule |
-	some rule in ["block", "ask", "allow"]
-	matching(g, call)[_].rule == rule
-]) if {
-	count(matching(g, call)) > 0
-} else := tool_rule(g, call.tool)
+# match the call, else the tool's, in the reading of the call's names that gives
+# the strictest. A call with two names that one reading cannot tell apart, where
+# a rule reads that name, is blocked, since no one can say which a server reads.
+stored_rule(g, call) := tool_rule(g, call.tool) if {
+	count(argument_rules(g, call.tool)) == 0
+} else := read_rule(g, call, "exact", []) if {
+	not near_miss(g, call)
+} else := near_miss_rule(g, call, candidates(g, call))
+
+near_miss_rule(g, call, near) := "block" if {
+	ambiguous(near)
+} else := strictest({read_rule(g, call, reading, near) | some reading in readings}, "block")
+
+read_rule(g, call, reading, near) := strictest({rule.rule | some rule in matching(g, call, reading, near)}, tool_rule(g, call.tool))
+
+# The strictest of these rules, or the one given for none.
+strictest(outcomes, otherwise) := "block" if {
+	"block" in outcomes
+} else := "ask" if {
+	"ask" in outcomes
+} else := "allow" if {
+	"allow" in outcomes
+} else := otherwise
 
 channel_read(g, call) if {
 	argument := g.template.toolAccess.channelReads[call.tool]
@@ -200,61 +216,134 @@ refused_methods := [i |
 
 # --- The argument rules of a tool --------------------------------------------
 
-# The argument rules of the call's tool that match the call. They have the form
-# and the meaning of the terms of a Kubernetes node affinity: every expression of
-# a rule must hold, and any rule may match. The operators for lists have the names
-# of Kyverno's. A rule says nothing about an argument it does not name.
-matching(g, call) := [rule |
-	some rule in access(g).overrides[call.tool].when
-	every expression in rule.matchExpressions { holds(expression, call.arguments) }
+argument_rules(g, tool) := access(g).overrides[tool].when if {
+	is_object(access(g).overrides[tool])
+} else := []
+
+# The ways a JSON reader matches a call's argument names to the names a tool
+# takes: exactly; in any letter case, as Go's encoding/json does; and in any
+# letter case ignoring dashes and underscores, as its v2 does for a field marked
+# "case:ignore". A rule's names are plain ASCII, so these folds read them as Go
+# does.
+readings := ["exact", "case", "loose"]
+
+name(key, "exact") := key
+
+name(key, "case") := upper(lower(key))
+
+name(key, "loose") := replace(replace(upper(lower(key)), "-", ""), "_", "")
+
+# The names a grant's argument rules read for a tool, and the loose reading of them,
+# made once a check for each grant, by its Connection, which an Agent holds once.
+names_by_grant[id] := {tool: names |
+	some tool, _ in access(g).overrides
+	names := {expression.key |
+		some rule in argument_rules(g, tool)
+		some expression in rule.matchExpressions
+	}
+} if {
+	some g in grants
+	id := g.connection.id
+}
+
+folded_by_grant[id] := {tool: {name(key, "loose") | some key in names} | some tool, names in by_tool} if {
+	some id, by_tool in names_by_grant
+}
+
+# The tools of a grant whose rules read two names that one reading takes for one.
+colliding_by_grant[id] := {tool | some tool, names in by_tool; count(folded_by_grant[id][tool]) < count(names)} if {
+	some id, by_tool in names_by_grant
+}
+
+folded_names(g, tool) := object.get(folded_by_grant[g.connection.id], tool, set())
+
+# Where every name of a call is either one a rule names, or one no reading takes
+# for a name a rule names, every reading gives the same rule.
+near_miss(g, call) if call.tool in colliding_by_grant[g.connection.id]
+
+near_miss(g, call) if {
+	names := names_by_grant[g.connection.id][call.tool]
+	folded := folded_by_grant[g.connection.id][call.tool]
+	some key, _ in call.arguments
+	not key in names
+	name(key, "loose") in folded
+}
+
+# The names of a call that some reading may take for one a rule of the grant reads.
+candidates(g, call) := [key |
+	folded := folded_names(g, call.tool)
+	some key, _ in call.arguments
+	name(key, "loose") in folded
 ]
 
-holds(expression, arguments) if {
+# Two of them that the loose reading takes for one name.
+ambiguous(near) if count({name(key, "loose") | some key in near}) < count(near)
+
+# A call read another way keeps only the names that reading may take for one a
+# rule reads.
+read(call, "exact", _) := call.arguments
+
+read(call, reading, near) := {name(key, reading): call.arguments[key] | some key in near} if reading != "exact"
+
+# The argument rules of the call's tool that match the call, with its names read
+# one way. They have the form and the meaning of the terms of a Kubernetes node
+# affinity: every expression of a rule must hold, and any rule may match. The
+# operators for lists have the names of Kyverno's. A rule says nothing about an
+# argument it does not name.
+matching(g, call, reading, near) := [rule |
+	arguments := read(call, reading, near)
+	some rule in argument_rules(g, call.tool)
+	every expression in rule.matchExpressions {
+		holds(expression, name(expression.key, reading), arguments)
+	}
+]
+
+holds(expression, key, arguments) if {
 	expression.operator == "In"
-	listed(expression, arguments)
+	listed(expression, key, arguments)
 }
 
 # Also for a call without the argument.
-holds(expression, arguments) if {
+holds(expression, key, arguments) if {
 	expression.operator == "NotIn"
-	not listed(expression, arguments)
+	not listed(expression, key, arguments)
 }
 
-holds(expression, arguments) if {
+holds(expression, key, arguments) if {
 	expression.operator == "Exists"
-	exists(expression.key, arguments)
+	exists(key, arguments)
 }
 
-holds(expression, arguments) if {
+holds(expression, key, arguments) if {
 	expression.operator == "DoesNotExist"
-	not exists(expression.key, arguments)
+	not exists(key, arguments)
 }
 
-holds(expression, arguments) if {
+holds(expression, key, arguments) if {
 	expression.operator == "AnyIn"
-	some item in items(arguments[expression.key])
+	some item in items(arguments[key])
 	item in expression.values
 }
 
-holds(expression, arguments) if {
+holds(expression, key, arguments) if {
 	expression.operator == "AnyNotIn"
-	some item in items(arguments[expression.key])
+	some item in items(arguments[key])
 	not item in expression.values
 }
 
 # Also for an empty list, and so does AllNotIn.
-holds(expression, arguments) if {
+holds(expression, key, arguments) if {
 	expression.operator == "AllIn"
-	every item in items(arguments[expression.key]) { item in expression.values }
+	every item in items(arguments[key]) { item in expression.values }
 }
 
-holds(expression, arguments) if {
+holds(expression, key, arguments) if {
 	expression.operator == "AllNotIn"
-	every item in items(arguments[expression.key]) { not item in expression.values }
+	every item in items(arguments[key]) { not item in expression.values }
 }
 
 # A value is compared exactly, and by type.
-listed(expression, arguments) if arguments[expression.key] in expression.values
+listed(expression, key, arguments) if arguments[key] in expression.values
 
 # The items the operators for lists read. A single value counts as a list of one.
 # A missing argument, a null and an object have none, so there no such operator
@@ -276,7 +365,10 @@ exists(key, arguments) if _ = arguments[key]
 decided_by(g, call) := first([rule.matchExpressions |
 	given := stored_rule(g, call)
 	for_agent(g, call.tool, given) != for_agent(g, call.tool, tool_rule(g, call.tool))
-	some rule in matching(g, call)
+	near := candidates(g, call)
+	not ambiguous(near)
+	some reading in readings
+	some rule in matching(g, call, reading, near)
 	rule.rule == given
 ])
 
