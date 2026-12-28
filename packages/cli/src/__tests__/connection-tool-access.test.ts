@@ -169,25 +169,24 @@ describe("dam connection scope --agent", () => {
     });
   });
 
-  /** TEST_SCENARIO: a tool has a rule for some of its calls. A new rule for the whole tool or a reset keeps it, --when adds another beside it, and --clear-when with --when replaces it. */
+  /** TEST_SCENARIO: a tool has a rule for some of its calls. A new rule for the whole tool or a reset keeps it, --when adds another beside it once, even when given twice or stored with its keys in another order, and --clear-when with --when replaces it. */
   it("changes a tool's rule and its rules for some calls apart", async () => {
     const tool = "slack_send_message";
     const noDrafts = {
-      matchExpressions: [{ key: "draft", operator: "Exists" as const }],
       rule: "block" as const,
+      matchExpressions: [{ operator: "Exists" as const, key: "draft" }],
     };
     const toOne = {
       matchExpressions: [{ key: "to", operator: "In", values: ["C1", 42] }],
       rule: "allow",
     };
     const adding = ["--when", `${tool}=${JSON.stringify(toOne)}`];
+    const again = `${tool}={"matchExpressions":[{"key":"draft","operator":"Exists"}],"rule":"block"}`;
     for (const [flags, entry] of [
       [["--tool", `${tool}=allow`], { rule: "allow", when: [noDrafts] }],
       [["--reset-tool", tool], { when: [noDrafts] }],
-      [
-        [...adding, ...adding],
-        { rule: "block", when: [noDrafts, toOne, toOne] },
-      ],
+      [[...adding, ...adding], { rule: "block", when: [noDrafts, toOne] }],
+      [["--when", again], { rule: "block", when: [noDrafts] }],
       [[...adding, "--clear-when", tool], { rule: "block", when: [toOne] }],
       [["--clear-when", tool], "block"],
     ] as const) {

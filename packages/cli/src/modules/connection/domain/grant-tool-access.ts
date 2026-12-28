@@ -156,7 +156,27 @@ export function changedTools(change: ToolAccessChange): readonly string[] {
   ];
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a tool access with one change made. A tool's rule and its argument rules change apart: a new rule or a reset keeps the argument rules, and new argument rules join the ones there are unless the change clears those.
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (typeof value === "object" && value !== null)
+    return `{${Object.entries(value)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`)
+      .join(",")}}`;
+  return JSON.stringify(value ?? null);
+}
+
+function once(rules: readonly ArgumentRule[]): ArgumentRule[] {
+  const seen = new Set<string>();
+  return rules.filter((rule) => {
+    const key = canonicalJson(rule);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a tool access with one change made. A tool's rule and its argument rules change apart: a new rule or a reset keeps the argument rules, and new argument rules join the ones there are unless the change clears those. A rule the tool already has, whatever the order of its keys, is not added again.
 export function changeToolAccess(
   current: GrantToolAccess,
   change: ToolAccessChange,
@@ -174,7 +194,7 @@ export function changeToolAccess(
     const kept = change.clearWhen.has(name) ? [] : entry.when;
     return withToolEntry(access, name, {
       ...(rule && { rule }),
-      when: [...kept, ...(change.when.get(name) ?? [])],
+      when: once([...kept, ...(change.when.get(name) ?? [])]),
     });
   }, groups);
 }
