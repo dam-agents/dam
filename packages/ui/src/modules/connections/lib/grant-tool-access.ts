@@ -18,11 +18,29 @@ export interface GroupTool {
 }
 
 export const TOOL_GROUP_TITLE: Record<ToolGroup, string> = {
-  read: "Tools that read",
-  write: "Tools that post or change",
+  read: "Reads",
+  write: "Posts or changes",
 };
 
 export const TOOL_RULES: readonly ToolRule[] = ["allow", "ask", "block"];
+
+export const ACCESS_PRESETS = [
+  "read-only",
+  "ask-before-changes",
+  "allow-everything",
+] as const;
+
+export type AccessPreset = (typeof ACCESS_PRESETS)[number];
+
+const PRESET_WRITE_RULE: Record<AccessPreset, ToolRule> = {
+  "read-only": "block",
+  "ask-before-changes": "ask",
+  "allow-everything": "allow",
+};
+
+export function presetAccess(preset: AccessPreset): GrantToolAccess {
+  return { read: "allow", write: PRESET_WRITE_RULE[preset], overrides: {} };
+}
 
 // UNIT_BOUNDARY_DESCRIPTION: the tool's own rule, or undefined. It reads only the overrides' own keys, so a tool named like a built-in property of an object, such as `toString`, has no rule by accident.
 export function overrideOf(
@@ -78,17 +96,6 @@ export function toolsOfGroup(
   return [...listed, ...unlisted];
 }
 
-export function exceptionsOf(
-  access: GrantToolAccess,
-  group: ToolGroup,
-  tools: ListedTools,
-): readonly { name: string; rule: ToolRule }[] {
-  return toolsOfGroup(access, tools, group).flatMap(({ name }) => {
-    const rule = overrideOf(access, name);
-    return rule && rule !== access[group] ? [{ name, rule }] : [];
-  });
-}
-
 function withoutOverridesLike(
   access: GrantToolAccess,
   tools: ListedTools,
@@ -99,16 +106,6 @@ function withoutOverridesLike(
     ),
   );
   return { ...access, overrides };
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: sets the rule of a whole group. A tool whose own rule now matches its group is no longer an exception, so it drops out of the overrides.
-export function withGroupRule(
-  access: GrantToolAccess,
-  group: ToolGroup,
-  rule: ToolRule,
-  tools: ListedTools,
-): GrantToolAccess {
-  return withoutOverridesLike({ ...access, [group]: rule }, tools);
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: sets the rule of one tool. A rule that differs from the tool's group is kept as an exception; the group's own rule removes the exception.
@@ -124,16 +121,6 @@ export function withToolRule(
   );
 }
 
-export function withoutException(
-  access: GrantToolAccess,
-  name: string,
-): GrantToolAccess {
-  const overrides = Object.fromEntries(
-    Object.entries(access.overrides).filter(([tool]) => tool !== name),
-  );
-  return { ...access, overrides };
-}
-
 export function sameAccess(a: GrantToolAccess, b: GrantToolAccess): boolean {
   const names = new Set([
     ...Object.keys(a.overrides),
@@ -143,6 +130,18 @@ export function sameAccess(a: GrantToolAccess, b: GrantToolAccess): boolean {
     a.read === b.read &&
     a.write === b.write &&
     [...names].every((name) => overrideOf(a, name) === overrideOf(b, name))
+  );
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the preset an access matches exactly, or null where a group or a single tool has another rule. A tool with its own rule counts also where the tool list does not name it, because the gateway applies that rule.
+export function presetOf(
+  access: GrantToolAccess,
+  tools: ListedTools,
+): AccessPreset | null {
+  const plain = withoutOverridesLike(access, tools);
+  return (
+    ACCESS_PRESETS.find((preset) => sameAccess(plain, presetAccess(preset))) ??
+    null
   );
 }
 
