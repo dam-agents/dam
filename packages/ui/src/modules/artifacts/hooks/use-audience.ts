@@ -17,3 +17,13 @@ export function useAudience(
     public: "Anyone with the link, no sign-in",
   };
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: the hover of a control that opens the Share dialog: who can open the artifact now, and what the dialog is for, which for a shared artifact includes its link. */
+export function useShareHint(
+  artifact: Pick<LibraryArtifact, "agentId" | "visibility" | "shareUrl">,
+): string {
+  const audience = useAudience(artifact)[artifact.visibility];
+  return artifact.shareUrl === null
+    ? `${audience}. Click to share it`
+    : `${audience}. Click to get the share link or change who can open it`;
+}
