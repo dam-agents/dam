@@ -173,9 +173,9 @@ describe("an Agent's Connections", () => {
     render(panel(access("allow", "block")));
     act(() => byTestId(`grant-tool-access-${SLACK.id}`)!.click());
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
-      "slack-account · for Standup writer",
+      "slack-accountTool access",
     );
-    act(() => byTestId("tool-group-write-rule-ask")!.click());
+    act(() => byTestId("tool-access-ask-before-changes")!.click());
     await act(async () => byTestId("grant-tool-access-submit")!.click());
     expect(server.saved).toEqual([
       {
@@ -299,9 +299,16 @@ describe("a connection's row on the Connections page", () => {
       byTestId(`connection-agent-${SLACK.id}-agent-1-tool-access`)!.click(),
     );
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
-      "slack-account · for Standup writer",
+      "Tool access for Standup writer",
     );
-    act(() => byTestId("tool-rule-slack_add_reaction-rule-block")!.click());
+    act(() => byTestId("tool-access-custom")!.click());
+    act(() => {
+      const select = byTestId(
+        "tool-rule-slack_add_reaction-rule",
+      ) as HTMLSelectElement;
+      select.value = "block";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     await act(async () => byTestId("grant-tool-access-submit")!.click());
     expect(server.saved).toEqual([
       {

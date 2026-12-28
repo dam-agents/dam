@@ -1,16 +1,15 @@
-// TEST_OVERVIEW: The tool access of one Agent on one MCP connection, as the web app reads and edits it. A tool follows its group, the tools that read or the tools that post or change, unless it has its own rule; a tool the stored list does not name is in the second group. The summary names a common setting ("Read only", "Asks before writing", "Allows everything", "Blocks everything") and counts the tools of any other, and its tone warns where a tool that does not read runs without asking. Setting a group or a tool keeps only the tools that differ from their group as exceptions.
+// TEST_OVERVIEW: The tool access of one Agent on one MCP connection, as the web app reads and edits it. A tool follows its group, the tools that read or the tools that post or change, unless it has its own rule; a tool the stored list does not name is in the second group. The summary names a common setting ("Read only", "Asks before writing", "Allows everything", "Blocks everything") and counts the tools of any other, and its tone warns where a tool that does not read runs without asking. An access matches one of three presets, or none when a group or a tool has another rule. Setting a tool keeps only the tools that differ from their group as rules of their own.
 import type { ConnectionTool, GrantToolAccess } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
 import {
   accessSummary,
   byRisk,
-  exceptionsOf,
+  presetAccess,
+  presetOf,
   sameAccess,
   toolRuleOf,
   toolsOfGroup,
-  withGroupRule,
-  withoutException,
   withToolRule,
   writesWithoutAsking,
 } from "../../modules/connections/lib/grant-tool-access.js";
@@ -180,8 +179,8 @@ describe("the summary of an Agent's access", () => {
 });
 
 describe("changing an Agent's access", () => {
-  // TEST_SCENARIO: a tool set to another rule than its group is an exception; set back to the group's rule, or reset, it is no longer one.
-  it("keeps a tool as an exception only while it differs from its group", () => {
+  // TEST_SCENARIO: a tool set to another rule than its group has a rule of its own; set back to the group's rule, it has none.
+  it("keeps a tool's own rule only while it differs from its group", () => {
     const start = access("allow", "ask");
     const allowed = withToolRule(
       start,
@@ -190,29 +189,28 @@ describe("changing an Agent's access", () => {
       SLACK_TOOLS,
     );
     expect(allowed.overrides).toEqual({ slack_add_reaction: "allow" });
-    expect(exceptionsOf(allowed, "write", SLACK_TOOLS)).toEqual([
-      { name: "slack_add_reaction", rule: "allow" },
-    ]);
     expect(
       withToolRule(allowed, "slack_add_reaction", "ask", SLACK_TOOLS).overrides,
     ).toEqual({});
-    expect(withoutException(allowed, "slack_add_reaction").overrides).toEqual(
-      {},
-    );
   });
 
-  // TEST_SCENARIO: setting a group keeps the exceptions that still differ from it and drops the ones that now match it.
-  it("drops the exceptions a group change makes equal", () => {
-    const start = access("allow", "ask", {
-      slack_add_reaction: "allow",
-      slack_create_conversation: "block",
-    });
-    expect(withGroupRule(start, "write", "allow", SLACK_TOOLS)).toEqual(
-      access("allow", "allow", { slack_create_conversation: "block" }),
+  // TEST_SCENARIO: the dialog opens on a preset only where every tool follows it: one tool or the read group set differently makes it Custom, also a tool the list does not name.
+  it("matches a preset only where every tool follows it", () => {
+    expect(presetOf(presetAccess("read-only"), SLACK_TOOLS)).toBe("read-only");
+    expect(presetOf(access("allow", "ask"), null)).toBe("ask-before-changes");
+    expect(presetOf(access("allow", "allow"), SLACK_TOOLS)).toBe(
+      "allow-everything",
     );
+    expect(presetOf(access("ask", "ask"), SLACK_TOOLS)).toBeNull();
+    expect(
+      presetOf(
+        access("allow", "ask", { slack_delete_message: "block" }),
+        SLACK_TOOLS,
+      ),
+    ).toBeNull();
   });
 
-  // TEST_SCENARIO: Save is offered only for a real change, whatever order the exceptions were set in.
+  // TEST_SCENARIO: Save is offered only for a real change, whatever order the tools were set in.
   it("compares two settings by what they allow", () => {
     expect(
       sameAccess(
@@ -246,16 +244,13 @@ describe("a tool rule the tool list does not show", () => {
     ).toEqual({ text: "Read only, except asks before 1 tool", tone: "asks" });
   });
 
-  // TEST_SCENARIO: a tool the server dropped from its list keeps its own rule at the gateway, so it counts as a tool that posts or changes and is an exception of that group.
+  // TEST_SCENARIO: a tool the server dropped from its list keeps its own rule at the gateway, so it counts as a tool that posts or changes.
   it("counts an own rule on a tool the list does not name", () => {
     const dropped = access("allow", "block", { slack_delete_message: "allow" });
     expect(accessSummary(dropped, SLACK_TOOLS)).toEqual({
       text: "1 writes without asking · 7 blocked",
       tone: "writes",
     });
-    expect(exceptionsOf(dropped, "write", SLACK_TOOLS)).toEqual([
-      { name: "slack_delete_message", rule: "allow" },
-    ]);
     expect(
       toolsOfGroup(dropped, SLACK_TOOLS, "write").filter((t) => !t.listed),
     ).toEqual([{ name: "slack_delete_message", listed: false }]);
@@ -277,7 +272,6 @@ describe("a tool named like a property every object has", () => {
     const plain = access("allow", "ask");
     expect(toolRuleOf(plain, "toString", tools)).toBe("allow");
     expect(toolRuleOf(plain, "constructor", tools)).toBe("ask");
-    expect(exceptionsOf(plain, "write", tools)).toEqual([]);
     expect(accessSummary(plain, tools)).toEqual({
       text: "Asks before writing",
       tone: "asks",
@@ -285,6 +279,5 @@ describe("a tool named like a property every object has", () => {
     expect(sameAccess(plain, access("allow", "ask"))).toBe(true);
     const own = withToolRule(plain, "constructor", "block", tools);
     expect(toolRuleOf(own, "constructor", tools)).toBe("block");
-    expect(withoutException(own, "constructor").overrides).toEqual({});
   });
 });
