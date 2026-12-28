@@ -426,6 +426,7 @@ export function ChatArtifactsPanel({
           onClose={() => setUploading(false)}
           onUploaded={(artifact) => {
             setSearch("");
+            setChosenAgentId(null);
             if (artifact.folderId)
               setFolderCollapsed(collapseScope, artifact.folderId, false);
             setHighlightId(artifact.id);
