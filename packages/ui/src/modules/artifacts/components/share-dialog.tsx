@@ -11,7 +11,6 @@ import {
   Modal,
 } from "@/components/modal";
 import { Callout } from "@/components/ui/callout";
-import { CopyField } from "@/components/ui/copy-field";
 
 import { trpc } from "../../../trpc.js";
 import { useRefreshSnapshot } from "../api/mutations.js";
@@ -19,7 +18,7 @@ import { useAudience } from "../hooks/use-audience.js";
 import { useInSharedAgent } from "../hooks/use-in-shared-agent.js";
 import { useShareForm } from "../hooks/use-share-form.js";
 import { PUBLIC_SHARE_TITLE, publicShareMessage } from "../lib/public-share.js";
-import { toastCopyOutcome } from "../lib/share-link.js";
+import { ShareLinkField } from "./share-link-field.js";
 import { ShareVisibilityChoice } from "./share-visibility-choice.js";
 import { SnapshotCheck } from "./snapshot-check.js";
 import { ViewerListEditor } from "./viewer-list-editor.js";
@@ -187,10 +186,9 @@ export function ShareDialog({ artifact, onClose }: Props) {
                 </p>
               )}
               {hasLink && (
-                <CopyField
-                  value={shareUrl}
-                  label="Share link"
-                  onResult={toastCopyOutcome}
+                <ShareLinkField
+                  url={shareUrl}
+                  primary={!form.formState.isDirty}
                 />
               )}
             </div>

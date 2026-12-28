@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The artifact panel's top bar shows only the actions users take most: the title, the version switcher, Share with the current visibility, Download, Open in new tab, a ⋮ menu and close. Open in new tab opens the app's own page for the artifact, so a private artifact, which has no share link, opens in its own tab too, and its icon is Launch, the one for every link that opens a new tab. The ⋮ menu holds the rest: Rename and Move, then Edit source and Start a new session, then View source, then Set expiration and Delete. There is no Full page: a wider panel or Open in new tab covers it. The artifact page in its own tab shows the same bar without the actions it has no use for, and another artifact's route starts it afresh.
+// TEST_OVERVIEW: The artifact panel's top bar shows only the actions users take most: the title, the version switcher, Share with the current visibility, Copy link on a shared artifact, Download, Open in new tab, a ⋮ menu and close. Open in new tab opens the app's own page for the artifact, so a private artifact, which has no share link, opens in its own tab too, and its icon is Launch, the one for every link that opens a new tab. The ⋮ menu holds the rest: Rename and Move, then Edit source and Start a new session, then View source, then Set expiration and Delete. There is no Full page: a wider panel or Open in new tab covers it. The artifact page in its own tab shows the same bar without the actions it has no use for, and another artifact's route starts it afresh.
 import { Launch } from "@carbon/icons-react";
 import type { ArtifactVersionInfo, LibraryArtifact } from "api-server-api";
 import { act, createElement } from "react";
@@ -207,14 +207,15 @@ describe("artifact panel top bar", () => {
     expect(text.indexOf("📊")).toBeLessThan(text.indexOf("PM dashboard"));
   });
 
-  // TEST_SCENARIO: the Share button names the visibility the artifact has now, so the state and the means to change it sit in one place.
-  it("names the current visibility on Share", () => {
+  // TEST_SCENARIO: a shared artifact's Share button names its visibility, and Copy link sits right after it, so the owner finds the link again without the Share dialog. A private one has no link and no Copy link.
+  it("names the visibility and offers the link of a shared artifact", () => {
     fake.artifact = artifact({
       visibility: "public",
       shareUrl: "https://share.example.com/a/pm-dashboard",
     });
     render();
-    expect(barLabels()).toContain("Share: Public");
+    const labels = barLabels();
+    expect(labels[labels.indexOf("Share: Public") + 1]).toBe("Copy link");
   });
 
   // TEST_SCENARIO: AC-3 — the ⋮ menu lists Rename and Move first, then Edit source and Start a new session, then View source, then Set expiration and Delete. It offers no Full page.

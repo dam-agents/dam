@@ -95,7 +95,6 @@ export function ArtifactListRow({
           ref={rowRef}
           {...clickableProps(onClick)}
           {...(drag ? dragProps : {})}
-          title={artifact.title}
           className={cn(
             "group flex h-8 w-full cursor-pointer items-center gap-1.5 pr-3 text-left text-sm text-muted-foreground transition-colors hover:bg-muted",
             active && "bg-muted text-foreground",
@@ -115,7 +114,10 @@ export function ArtifactListRow({
           </div>
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <ArtifactIcon icon={artifact.icon} />
-            <span className="min-w-12 shrink-[100000] truncate">
+            <span
+              className="min-w-12 shrink-[100000] truncate"
+              title={artifact.title}
+            >
               {artifact.title}
             </span>
             {(artifact.expiresAt !== null ||

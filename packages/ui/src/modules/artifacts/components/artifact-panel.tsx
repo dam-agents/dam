@@ -49,12 +49,12 @@ type ArtifactDialog = "share" | "rename" | "move" | "retention";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: One artifact with its top bar: the title, the
- * version switcher, Share with the current visibility, Download, Open in new
- * tab and a ⋮ menu for the rest. The side panel docks it beside a page or a
- * chat, and the artifact page shows it alone in its own browser tab, so both
- * places offer the same actions. `close` is the side panel's X, the bar's last
- * control; the artifact page has none, and as it already fills its tab it
- * offers no Open in new tab.
+ * version switcher, Share with the current visibility, Copy link when it has a
+ * share link, Download, Open in new tab and a ⋮ menu for the rest. The side
+ * panel docks it beside a page or a chat, and the artifact page shows it alone
+ * in its own browser tab, so both places offer the same actions. `close` is the
+ * side panel's X, the bar's last control; the artifact page has none, and as it
+ * already fills its tab it offers no Open in new tab.
  */
 export function ArtifactPanel({
   artifactId,
