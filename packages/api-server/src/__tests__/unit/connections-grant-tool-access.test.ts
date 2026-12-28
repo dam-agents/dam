@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the tool access of one grant: one Agent on one MCP Connection. Only the Connection's owner sets it, only for an Agent that holds the Connection, and only on a Connection whose requests the gateway reads. A change for one Agent leaves every other Agent's access as it was. An override equal to the rule of its tool's group is dropped, and the number of overrides and the length of a tool name are capped. A rule that limits tool calls writes the Connection's Secret again first, so an older Secret asks the gateway for request bodies. A new grant starts safe: read only on a Template whose default mode is read only, as the Slack Account, and reads allowed with every other tool asking elsewhere. Each grant's access comes with the Agent's Connections: the stored access, else the access of the Connection's mode, and none for a Connection the gateway does not read. A grant that is new when it is written starts safe, also when another request revoked it after the first read. A new grant never starts looser than its Connection's tool mode: each group takes the stricter rule of the safe start and the mode. A new grant of a sub-agent copies what its parent's grant of that Connection stores, nothing included, and a Connection the parent does not hold takes the starting access; a later change of the parent's access does not reach the sub-agent.
+// TEST_OVERVIEW: the tool access of one grant: one Agent on one MCP Connection. Only the Connection's owner sets it, only for an Agent that holds the Connection, and only on a Connection whose requests the gateway reads. A change for one Agent leaves every other Agent's access as it was. An override equal to the rule of its tool's group is dropped, and the number of overrides and the length of a tool name are capped. A rule that limits tool calls writes the Connection's Secret again first, so an older Secret asks the gateway for request bodies. A new grant starts safe: read only on a Template whose default mode is read only, as the Slack Account, and reads allowed with every other tool asking elsewhere. Each grant's access comes with the Agent's Connections: the stored access, else the access of the Connection's mode, and none for a Connection the gateway does not read. A grant that is new when it is written starts safe, also when another request revoked it after the first read. A new grant never starts looser than its Connection's tool mode: each group takes the stricter rule of the safe start and the mode. A sub-agent is granted only what its parent holds, and its grant has no access of its own to change.
 import { describe, expect, it } from "vitest";
 import type { Connection, GrantToolAccess } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
@@ -648,40 +648,56 @@ describe("the grants of a sub-agent", () => {
     return { notes: notes.id, slack: slack.id, other, unheld };
   }
 
-  // TEST_SCENARIO: a sub-agent gets its grants at create. Each copies the parent's grant: the access the owner opened for the parent, looser than the safe start, the parent's read only on Slack, and nothing where the parent stores nothing. A Connection the parent does not hold takes the starting access.
-  it("copies the parent's access at create", async () => {
+  // TEST_SCENARIO: a sub-agent is given three Connections its parent holds and one it does not; then the three alone.
+  it("is granted only what its parent holds", async () => {
     const children: Record<string, string[]> = {};
     const h = harness({ children });
     const ids = await parentWithThreeGrants(h);
     children["agent-1"] = ["child-1"];
+
+    await expect(
+      h.svc.setAgentConnections("child-1", [
+        ids.notes,
+        ids.slack,
+        ids.other,
+        ids.unheld,
+      ]),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
     await h.svc.setAgentConnections("child-1", [
       ids.notes,
       ids.slack,
       ids.other,
-      ids.unheld,
     ]);
-    expect(h.grantAccess.get(`${ids.notes}|child-1`)).toEqual(ALLOW_ALL);
-    expect(h.grantAccess.get(`${ids.slack}|child-1`)).toEqual(READ_ONLY);
-    expect(h.grantAccess.has(`${ids.other}|child-1`)).toBe(true);
-    expect(h.grantAccess.get(`${ids.other}|child-1`)).toBeNull();
-    expect(h.grantAccess.get(`${ids.unheld}|child-1`)).toEqual(ASK_WRITES);
+
+    expect(h.grants.has(`${ids.unheld}|child-1`)).toBe(false);
+    expect(h.grants.has(`${ids.notes}|child-1`)).toBe(true);
   });
 
-  // TEST_SCENARIO: a sub-agent given some of its parent's connections copies the parent's grants at create the same way. Its grant set is not kept in step with the parent's, and neither is its access: a later change of the parent's access does not reach it.
-  it("copies the parent's access at create once", async () => {
+  // TEST_SCENARIO: the owner, signed in, sets the tool access of a grant a sub-agent holds as its parent does. The same change on the parent's grant is written.
+  it("has no tool access of its own to change", async () => {
     const children: Record<string, string[]> = {};
     const h = harness({ children });
     const ids = await parentWithThreeGrants(h);
     children["agent-1"] = ["child-1"];
-    await h.svc.setAgentConnections("child-1", [ids.notes, ids.other]);
-    expect(h.grantAccess.get(`${ids.notes}|child-1`)).toEqual(ALLOW_ALL);
-    expect(h.grantAccess.get(`${ids.other}|child-1`)).toBeNull();
+    await h.svc.setAgentConnections("child-1", [ids.notes]);
 
+    await expect(
+      h.svc.setGrantToolAccess({
+        agentId: "child-1",
+        connectionId: ids.notes,
+        access: READ_ONLY,
+      }),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message:
+        'A sub-agent holds "my-notes" as its parent holds it. Change its tool access on its parent; the sub-agent follows at once.',
+    });
     await h.svc.setGrantToolAccess({
       agentId: "agent-1",
       connectionId: ids.notes,
       access: READ_ONLY,
     });
-    expect(h.grantAccess.get(`${ids.notes}|child-1`)).toEqual(ALLOW_ALL);
+
+    expect(h.grantAccess.get(`${ids.notes}|agent-1`)).toEqual(READ_ONLY);
   });
 });

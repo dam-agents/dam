@@ -1,19 +1,15 @@
-import { type ReactNode, useCallback, useState } from "react";
-
-import { CheckboxItem } from "@/components/ui/checkbox";
+import { type ReactNode, useCallback } from "react";
 
 import { queryClient } from "../../../query-client.js";
 import { useStore } from "../../../store.js";
 import { trpc } from "../../../trpc.js";
 import type { AgentView } from "../../../types.js";
-import { useChangeAgentConnections } from "../api/mutations.js";
 import { AgentNames } from "../components/agent-names.js";
 import { holds } from "../lib/agent-permissions.js";
 import { useSubAgents } from "./use-sub-agents.js";
 
 export interface RemovalRequest {
   connectionId: string;
-  section: "connections" | "providers";
   title: string;
   confirmLabel: string;
   body?: ReactNode;
@@ -27,51 +23,37 @@ interface Holders {
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The removal of a Connection from an Agent whose
- * sub-agents hold it too, as a copy taken when they were made or as a grant
- * of their own. Only at that moment, and only for that
- * Connection, it reads the sub-agents the caller may change Connections on.
- * When some hold it, the confirmation names them with "Remove it from them
- * too" ticked; a sub-agent it could not read is named apart, so a failed read
- * never looks like one that does not hold it. With nothing to name and no
- * question of its own, the removal goes on without a dialog, as before.
- * Resolves true when the removal from this Agent goes ahead; the caller makes
- * that removal.
+ * sub-agents hold it too. They hold it as this Agent holds it, so the server
+ * takes it from them in the same step and nothing here removes it from them.
+ * Only at that moment, and only for that Connection, it reads the sub-agents
+ * whose Connections the caller may read. When some hold it, the confirmation
+ * names them and says they lose it too; a sub-agent it could not read is
+ * named apart, so a failed read never looks like one that does not hold it.
+ * With nothing to name and no question of its own, the removal goes on
+ * without a dialog, as before. Resolves true when the removal from this Agent
+ * goes ahead; the caller makes that removal.
  */
 export function useRemoveFromSubAgents(
   agentId: string,
 ): (request: RemovalRequest) => Promise<boolean> {
   const subAgents = useSubAgents(agentId);
   const showConfirm = useStore((s) => s.showConfirm);
-  const change = useChangeAgentConnections();
 
   return useCallback(
-    async ({ connectionId, section, title, confirmLabel, body, alwaysAsk }) => {
+    async ({ connectionId, title, confirmLabel, body, alwaysAsk }) => {
       const { holding, unread } = await holdersOf(
-        subAgents.filter((s) => holds(s.access, "connections:manage")),
+        subAgents.filter((s) => holds(s.access, "connections:read")),
         connectionId,
       );
       if (!alwaysAsk && holding.length === 0 && unread.length === 0)
         return true;
-      const choice = { alsoFromSubAgents: true };
-      const ok = await showConfirm(
-        <RemovalBody
-          body={body}
-          section={section}
-          holding={holding}
-          unread={unread}
-          onAlsoChange={(value) => {
-            choice.alsoFromSubAgents = value;
-          }}
-        />,
+      return showConfirm(
+        <RemovalBody body={body} holding={holding} unread={unread} />,
         title,
         { kind: "destructive", confirmLabel },
       );
-      if (ok && choice.alsoFromSubAgents)
-        for (const sub of holding)
-          change.mutate({ agentId: sub.id, grant: [], revoke: [connectionId] });
-      return ok;
     },
-    [subAgents, showConfirm, change],
+    [subAgents, showConfirm],
   );
 }
 
@@ -98,57 +80,32 @@ async function holdersOf(
   return holders;
 }
 
-const PAGE: Record<RemovalRequest["section"], string> = {
-  connections: "Connections",
-  providers: "Providers",
-};
-
 function RemovalBody({
   body,
-  section,
   holding,
   unread,
-  onAlsoChange,
 }: {
   body?: ReactNode;
-  section: RemovalRequest["section"];
   holding: readonly AgentView[];
   unread: readonly AgentView[];
-  onAlsoChange: (value: boolean) => void;
 }) {
-  const [also, setAlso] = useState(true);
-  const one = holding.length === 1;
   return (
     <div className="flex flex-col gap-4">
       {body}
       {holding.length > 0 && (
         <p data-testid="remove-from-sub-agents-holding">
-          {one ? "Its sub-agent " : "Its sub-agents "}
-          <AgentNames agents={holding} /> {one ? "holds" : "hold"} it too.
-          Removing it from this agent leaves it on{" "}
-          {one ? "that sub-agent" : "those sub-agents"}.
+          {holding.length === 1 ? "Its sub-agent " : "Its sub-agents "}
+          <AgentNames agents={holding} />{" "}
+          {holding.length === 1 ? "loses" : "lose"} it too.
         </p>
-      )}
-      {holding.length > 0 && (
-        <CheckboxItem
-          label={
-            one
-              ? "Remove it from this sub-agent too"
-              : "Remove it from these sub-agents too"
-          }
-          checked={also}
-          onCheckedChange={(value) => {
-            const next = value === true;
-            setAlso(next);
-            onAlsoChange(next);
-          }}
-          testId="remove-from-sub-agents"
-        />
       )}
       {unread.length > 0 && (
         <p data-testid="remove-from-sub-agents-unread">
-          Could not check <AgentNames agents={unread} />: look at{" "}
-          {unread.length === 1 ? "its" : "their"} {PAGE[section]} page.
+          Could not check <AgentNames agents={unread} />. If{" "}
+          {unread.length === 1
+            ? "it holds it, it loses"
+            : "they hold it, they lose"}{" "}
+          it too.
         </p>
       )}
     </div>

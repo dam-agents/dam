@@ -8,35 +8,44 @@ import { getBrand } from "../../../brand.js";
 import { useParentAgent, useSubAgents } from "../hooks/use-sub-agents.js";
 import { AgentNames } from "./agent-names.js";
 
-type CopiedOn = "providers" | "network";
+type NoticeOn = "providers" | "connections" | "network";
 
-const COPIED: Record<
-  CopiedOn,
-  {
-    fromParent: (brand: string) => string;
-    fromThis: (brand: string) => string;
-    notCopied: string;
-  }
+const SAYS: Record<
+  NoticeOn,
+  (brand: string) => { onSubAgent: string; ofOne: string; ofMany: string }
 > = {
-  providers: {
-    fromParent: () => "one of its parent's providers",
-    fromThis: () => "one of this agent's providers",
-    notCopied: "",
-  },
-  network: {
-    fromParent: () => "its parent's web search control",
-    fromThis: () => "this agent's web search control",
-    notCopied: " No network rule was copied.",
-  },
+  providers: () => ({
+    onSubAgent:
+      "It holds only providers its parent holds, and it loses a provider when its parent does.",
+    ofOne:
+      "holds only providers this agent holds, and loses a provider when this agent does.",
+    ofMany:
+      "hold only providers this agent holds, and lose a provider when this agent does.",
+  }),
+  connections: (brand) => ({
+    onSubAgent: `It holds each connection as its parent holds it. Change what a connection reaches, or its tool access, on its parent: this agent follows at once. It loses a connection when its parent does. The ${brand} connection is each agent's own.`,
+    ofOne: `holds connections only as this agent holds them. A change here reaches it at once, and it loses a connection when this agent does. The ${brand} connection is each agent's own.`,
+    ofMany: `hold connections only as this agent holds them. A change here reaches them at once, and they lose a connection when this agent does. The ${brand} connection is each agent's own.`,
+  }),
+  network: () => ({
+    onSubAgent:
+      "It got a copy of its parent's web search control when it was made, and a change to its parent does not reach it. No network rule was copied.",
+    ofOne:
+      "got a copy of this agent's web search control when it was made. A change here does not reach it. No network rule was copied.",
+    ofMany:
+      "each got a copy of this agent's web search control when they were made. A change here does not reach them. No network rule was copied.",
+  }),
 };
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: The standing reminder that what a sub-agent
- * holds from its parent is a copy, taken when it was made, and what part of
- * this page that copy covers. On a sub-agent it names the parent; on an Agent
- * with sub-agents it names them. Either way a change on this page stays on
- * this Agent. It informs and never blocks; a removal that the sub-agents
- * could follow asks on its own.
+ * UNIT_BOUNDARY_DESCRIPTION: The standing reminder of how a sub-agent holds
+ * what this page lists. Providers and connections it holds only as its parent
+ * holds them: a change on the parent reaches it at once, it loses one when
+ * its parent does, and only the platform's own connection is each Agent's
+ * own. Of the network page it holds a copy of the web search control, taken
+ * when it was made, which a later change does not reach. On a sub-agent it
+ * names the parent; on an Agent with sub-agents it names them. It informs and
+ * never blocks.
  */
 export function SubAgentCopyNotice({
   agentId,
@@ -44,20 +53,17 @@ export function SubAgentCopyNotice({
   className,
 }: {
   agentId: string;
-  section: CopiedOn;
+  section: NoticeOn;
   className?: string;
 }) {
   const parent = useParentAgent(agentId);
   const subAgents = useSubAgents(agentId);
-  const brand = getBrand().name;
-  const copied = COPIED[section];
+  const says = SAYS[section](getBrand().name);
   if (parent)
     return (
       <CopyCallout className={className}>
         This agent is a sub-agent of{" "}
-        <AgentNames agents={[parent]} section={section} />. It got a copy of{" "}
-        {copied.fromParent(brand)} when it was made, and a change to its parent
-        does not reach it.{copied.notCopied}
+        <AgentNames agents={[parent]} section={section} />. {says.onSubAgent}
       </CopyCallout>
     );
   if (subAgents.length === 0) return null;
@@ -65,10 +71,8 @@ export function SubAgentCopyNotice({
   return (
     <CopyCallout className={className}>
       {one ? "Its sub-agent " : "Its sub-agents "}
-      <AgentNames agents={subAgents} section={section} />
-      {one ? " got a copy" : " each got a copy"} of {copied.fromThis(brand)}{" "}
-      when {one ? "it was" : "they were"} made. A change here does not reach{" "}
-      {one ? "it" : "them"}.{copied.notCopied}
+      <AgentNames agents={subAgents} section={section} />{" "}
+      {one ? says.ofOne : says.ofMany}
     </CopyCallout>
   );
 }

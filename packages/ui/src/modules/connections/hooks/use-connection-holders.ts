@@ -9,6 +9,7 @@ export interface ConnectionHolder {
   id: string;
   name: string;
   restricted?: boolean;
+  subAgent?: boolean;
   toolAccess?: GrantToolAccess;
 }
 
@@ -20,7 +21,8 @@ export type ConnectionHolders = ReadonlyMap<
 /**
  * UNIT_BOUNDARY_DESCRIPTION: Which agents hold each connection, by id and name, for
  * the Connections page, where a row says who uses it, with each grant's own
- * tool access where it has one. It counts the viewer's
+ * tool access where it has one; a sub-agent's is its parent's, and it is
+ * marked as one. It counts the viewer's
  * own agents and the agents shared with the viewer, since the viewer can add a
  * connection to both. It reads every agent's grants and is null until all of
  * them are read, so a row never shows a count that is still filling in.
@@ -41,6 +43,7 @@ export function useConnectionHolders(): ConnectionHolders | null {
               id: agent.id,
               name: agent.name,
               ...(agent.restricted && { restricted: true }),
+              ...(agent.parentId && { subAgent: true }),
               ...(toolAccess && { toolAccess }),
             },
           ]);

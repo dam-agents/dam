@@ -25,10 +25,7 @@ const onKey = (agentId: string): SpendLimitScope => ({
   connectionId: KEY,
 });
 
-const PLAN = "conn-plan";
-const REPO = "conn-repo";
-
-function world(testerAlsoHolds: Readonly<Record<string, string>> = {}) {
+function world() {
   const parents: Record<string, string> = {
     [TESTER]: BUILDER,
     [REVIEWER]: SCRATCH,
@@ -39,10 +36,7 @@ function world(testerAlsoHolds: Readonly<Record<string, string>> = {}) {
     granted: Object.fromEntries(
       [BUILDER, TESTER, SCRATCH, REVIEWER].map((agentId) => [
         agentId,
-        {
-          [KEY]: "anthropic",
-          ...(agentId === TESTER ? testerAlsoHolds : {}),
-        },
+        { [KEY]: "anthropic" },
       ]),
     ),
   });
@@ -152,38 +146,6 @@ describe("an Agent sets a spend limit on its sub-agent", () => {
     expect(w.closedQuestions).toHaveLength(2);
   });
 
-  // TEST_SCENARIO: Ada granted tester a model provider that builder does not hold, and set tester $2 and $1 on that provider. builder has no limit of its own. It may not set, raise, lower or clear either limit: tester spends where builder was never let, so only the owner bounds it. Nothing is written.
-  it("is refused every limit while its sub-agent holds a provider it lacks", async () => {
-    const w = world({ [PLAN]: "ibm-litellm" });
-    const onPlan: SpendLimitScope = {
-      kind: "connection",
-      agentId: TESTER,
-      connectionId: PLAN,
-    };
-    w.given(agentLimit(TESTER), 2);
-    w.given(onPlan, 1);
-
-    for (const scope of [agentLimit(TESTER), onKey(TESTER), onPlan]) {
-      for (const dollars of [1, 2, 1_000, null]) {
-        expect(await refusal(w.sets("builder", scope, dollars))).toBe(
-          "FORBIDDEN: tester holds a model provider that its parent builder does not hold, so only the owner, signed in, sets its spend limits.",
-        );
-      }
-    }
-    expect(w.limitOf(agentLimit(TESTER))).toBe(2);
-    expect(w.limitOf(onPlan)).toBe(1);
-    expect(w.limitOf(onKey(TESTER))).toBeNull();
-    expect(w.closedQuestions).toEqual([]);
-  });
-
-  // TEST_SCENARIO: tester holds a Connection that is no model provider and that builder does not hold. It costs no metered spend, so builder still sets tester's limit.
-  it("still sets a limit while its sub-agent holds a Connection that is no provider", async () => {
-    const w = world({ [REPO]: "github" });
-
-    await w.sets("builder", agentLimit(TESTER), 2);
-    expect(w.limitOf(agentLimit(TESTER))).toBe(2);
-  });
-
   // TEST_SCENARIO: every Agent that is not builder's own sub-agent: builder itself, another Agent with no parent, and another Agent's sub-agent. Setting and clearing are both refused, and nothing is written.
   it.each([BUILDER, SCRATCH, REVIEWER])(
     "is refused on %s, which is not its own sub-agent",
@@ -239,24 +201,6 @@ describe("a person sets a spend limit", () => {
     expect(w.limitOf(agentLimit(TESTER))).toBeNull();
     await w.sets("ada's key", agentLimit(TESTER), 5);
     expect(w.limitOf(agentLimit(TESTER))).toBe(5);
-  });
-
-  // TEST_SCENARIO: tester holds a model provider that builder does not. An API key of Ada's is refused tester's limits as builder is, to set and to clear. Ada, signed in, sets and clears them.
-  it("with an API key, not while the sub-agent holds a provider its parent lacks", async () => {
-    const w = world({ [PLAN]: "ibm-litellm" });
-    w.given(agentLimit(TESTER), 2);
-
-    for (const dollars of [1, null]) {
-      expect(
-        await refusal(w.sets("ada's key", agentLimit(TESTER), dollars)),
-      ).toMatch(/^FORBIDDEN: tester holds a model provider that its parent/);
-    }
-    expect(w.limitOf(agentLimit(TESTER))).toBe(2);
-
-    await w.sets("ada signed in", agentLimit(TESTER), 5);
-    expect(w.limitOf(agentLimit(TESTER))).toBe(5);
-    await w.sets("ada signed in", agentLimit(TESTER), null);
-    expect(w.limitOf(agentLimit(TESTER))).toBeNull();
   });
 
   // TEST_SCENARIO: the same API key on an Agent with no parent, and for all agents: bounded by nothing, as before.

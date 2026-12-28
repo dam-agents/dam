@@ -10,6 +10,7 @@ import { AccessSummaryLabel } from "./access-summary-label.js";
 import { GrantToolAccessDialog } from "./grant-tool-access-dialog.js";
 
 const SHOWN_AT_FIRST = 6;
+const HELD_AS_PARENT = "Held as its parent holds it. Change it on its parent.";
 
 function agentsLabel(count: number): string {
   return `${count} agent${count === 1 ? "" : "s"}`;
@@ -68,6 +69,8 @@ function AgentAccessRow({
           size="sm"
           className="col-start-2 row-start-1 @md:col-start-3"
           onClick={() => onEdit(agent)}
+          disabled={agent.subAgent}
+          tooltip={agent.subAgent ? HELD_AS_PARENT : undefined}
           aria-label={`Tool access for ${agent.name}`}
           data-testid={`${testId}-tool-access`}
         >
@@ -78,7 +81,7 @@ function AgentAccessRow({
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the agents that use a connection, opened inside its row on the Connections page: one line per agent with what its grant lets it do and its own Tool access. The list shows six agents first, so a connection that many agents use does not push the page down.
+// UNIT_BOUNDARY_DESCRIPTION: the agents that use a connection, opened inside its row on the Connections page: one line per agent with what its grant lets it do and its own Tool access. A sub-agent's Tool access is off and says where to change it: it holds the connection as its parent holds it. The list shows six agents first, so a connection that many agents use does not push the page down.
 export function AgentAccessList({
   connection,
   lines,

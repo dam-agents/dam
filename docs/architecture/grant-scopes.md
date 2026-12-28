@@ -97,15 +97,13 @@ Its derived credential is a token GitHub makes for that scope ([github-connectio
 
 ### Sub-agents
 
-A [sub-agent](sub-agents.md), an [App](apps.md) included, that takes a Connection from its parent takes the parent's scope with it.
-It gets a derived credential of its own, never the parent's.
+A [sub-agent](sub-agents.md), an [App](apps.md) included, holds a Connection as its parent holds it ([granting](granting.md#a-connection)).
+Its grant has no scope of its own: it is read with its parent's scope and names the token for that scope.
+So a change of the parent's scope holds for the sub-agent at once, and its gateway is rendered again.
 On the DAM Connection a sub-agent always acts as itself, also when its parent acts as its owner.
 Its grant lists the switches of every new grant, whatever its parent's lists.
 Owner access never passes to a sub-agent, and the owner cannot give it to one.
-Its scoped grant is written with its credential before the sub-agent itself, so the sub-agent never holds the Connection's own, and its gateway is built once.
-
-A sub-agent takes the scope once, when the Connection is granted, and keeps it ([granting](granting.md)).
-A later change of the parent's scope does not reach it.
+Its grants are written before the sub-agent itself, so the sub-agent never holds the Connection's own credential, and its gateway is built once.
 
 ## Guarantees
 
@@ -119,7 +117,7 @@ A later change of the parent's scope does not reach it.
 - An Agent's own key acts only inside the `agent` role on itself and the `parentAgent` role on its sub-agents.
 - An Agent's own key never holds a switch its grant does not list.
 - An Agent with Agent Editors never acts as its owner.
-- A sub-agent never gets more than its parent's scope, never the parent's credential, and never its owner's access to the platform.
+- A sub-agent never reaches more than its parent's scope, and never has its owner's access to the platform.
 
 ## Related
 
