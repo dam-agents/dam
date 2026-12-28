@@ -456,6 +456,10 @@ export function ChatView() {
     TELEMETRY_MAX_SINCE_HOURS,
     telemetryLive,
   );
+  const turnsUnreadable =
+    telemetryEnabled &&
+    (sessionTurns.isError ||
+      (sessionTurns.isPending && sessionTurns.errorUpdateCount > 0));
   const turnsUnavailable =
     telemetryEnabled && sessionTurns.data?.available === false
       ? sessionTurns.data.reason
@@ -1071,7 +1075,7 @@ export function ChatView() {
                 onDelete={deleteMessage}
               />
             )}
-            {telemetryEnabled && sessionTurns.isError && (
+            {turnsUnreadable && (
               <p className="py-1 text-2xs text-muted-foreground/70">
                 Telemetry for this session could not be read.
               </p>
