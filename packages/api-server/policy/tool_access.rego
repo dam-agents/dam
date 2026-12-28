@@ -141,8 +141,12 @@ tool_rule(g, tool) := r if {
 # match the call, else the tool's, in the reading of the call's names that gives
 # the strictest. A call with two names that one reading cannot tell apart, where
 # a rule reads that name, is blocked, since no one can say which a server reads.
+# So is a call whose arguments are not under the key "arguments" spelled exactly:
+# the gate reads that key in any letter case, and a server may see no arguments.
 stored_rule(g, call) := tool_rule(g, call.tool) if {
 	count(argument_rules(g, call.tool)) == 0
+} else := "block" if {
+	call.argumentsKey != "arguments"
 } else := read_rule(g, call, "exact", []) if {
 	not near_miss(g, call)
 } else := near_miss_rule(g, call, candidates(g, call))
@@ -464,6 +468,7 @@ readable_body if {
 	every call in calls {
 		is_string(unless_null(call.tool, ""))
 		is_object(call.arguments)
+		is_string(object.get(call, "argumentsKey", ""))
 	}
 }
 

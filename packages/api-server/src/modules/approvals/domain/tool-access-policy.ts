@@ -35,10 +35,11 @@ export interface ToolAccessAgent {
   readonly grants: readonly ToolAccessGrant[];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: one `tools/call` of a request body: the tool it names, or null when it names none, and its arguments, an object among them, or in a list, without its content. A call that sends none, or null, has an empty object. */
+/* UNIT_BOUNDARY_DESCRIPTION: one `tools/call` of a request body: the tool it names, or null when it names none, and its arguments, an object among them, or in a list, without its content. A call that sends none, or null, has an empty object. `argumentsKey` is the key the call sent them under, as spelled, since a server may read only `arguments`. */
 export interface ToolAccessCall {
   readonly tool: string | null;
   readonly arguments: Readonly<Record<string, unknown>>;
+  readonly argumentsKey?: string;
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: what the gate read of a request body. `mcp` is a body read as JSON-RPC messages, of which the policy is sent what its rules read: every tool call, and each method the messages name, once. `not-sent` is a body the gateway did not send with the check while the request declares one, or a check that carried no HTTP request; `missing` a body it did not send while the request declares none, since an HTTP/2 request can carry one without a length header; `unreadable` a body sent in part, or one that is not one strict JSON document whose tool calls have an object as their arguments. */

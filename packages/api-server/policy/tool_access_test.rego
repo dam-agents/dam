@@ -88,6 +88,7 @@ test_a_body_the_policy_cannot_read_gives_no_decision if {
 		{"tool": "notes_read"},
 		{"tool": 7, "arguments": {}},
 		{"arguments": {}},
+		{"tool": "notes_read", "arguments": {}, "argumentsKey": 7},
 	] {
 		not ask([notes], [call("notes_read"), unreadable])
 	}
@@ -247,6 +248,20 @@ test_a_call_gets_the_strictest_rule_of_the_ways_its_names_can_be_read if {
 	other := {"w": allows, "other": {"when": [rule("block", [exists("b")])]}}
 	ask([grant("w", {"toolAccess": access("allow", "ask", other)})], calls_w({"Draft": true, "B": 1, "b_": 2})).outcome == "hold"
 	given({"when": [rule("allow", [exists("pull_number")]), rule("block", [exists("pullNumber")])]}, {"pull_number": 1}) == "block"
+}
+
+# The gate reads the key of a call's arguments in any letter case, and a server
+# may read it only as "arguments", so it would see none. Where the tool has
+# argument rules, a call that spells the key otherwise is blocked.
+test_a_call_that_spells_its_arguments_key_otherwise_is_blocked_where_rules_read_them if {
+	allows := {"when": [rule("allow", [is_in("branch", ["scratch"])])]}
+	sent := {"tool": "w", "arguments": {"branch": "scratch"}}
+	ask([writer(allows)], [sent]).outcome == "pass"
+	ask([writer(allows)], [object.union(sent, {"argumentsKey": "arguments"})]).outcome == "pass"
+	every key in ["Arguments", "ARGUMENTS"] {
+		ask([writer(allows)], [object.union(sent, {"argumentsKey": key})]).outcome == "refuse"
+	}
+	ask([writer({"rule": "allow"})], [object.union(sent, {"argumentsKey": "Arguments"})]).outcome == "pass"
 }
 
 test_all_expressions_of_a_rule_hold_and_any_rule_matches if {

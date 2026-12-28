@@ -1537,6 +1537,29 @@ describe("a rule on the arguments of a call at the gate", () => {
     params: { name: "notes_write", arguments: args },
   });
 
+  // TEST_SCENARIO: the owner lets the agent write notes without asking only into one folder. A call that sends that folder under "Arguments" is refused, since a server that reads the key exactly would see no folder; under "arguments" it passes, and a tool without argument rules keeps its own rule whatever the key. Two keys count as one only where a reader matching keys letter by letter in any case takes them so: "Straße" and "Strasse" stay two.
+  it("refuses a call whose arguments key is spelled otherwise where rules read it", async () => {
+    const { send } = holding({
+      matchExpressions: [
+        { key: "folder", operator: "In", values: ["scratch"] },
+      ],
+      rule: "allow",
+    });
+    const spelled = (tool: string, key: string) => ({
+      ...toolCall(tool),
+      params: { name: tool, [key]: { folder: "scratch" } },
+    });
+    expect(await send(bodyOf(spelled("notes_write", "arguments")))).toBe(
+      "allow",
+    );
+    refusalOf(await send(bodyOf(spelled("notes_write", "Arguments"))));
+    expect(await send(bodyOf(spelled("notes_read", "Arguments")))).toBe(
+      "allow",
+    );
+    const twoKeys = write({ folder: "scratch", Straße: 1, Strasse: 2 });
+    expect(await send(bodyOf(twoKeys))).toBe("allow");
+  });
+
   // TEST_SCENARIO: the owner lets the agent write notes but never close one, with a rule that reads seven arguments. A call that closes one is refused and any other call passes. The refusal and its log line name five of the seven, and hold neither the call's values nor the rule's.
   it("refuses only the calls it blocks and says which arguments decided", async () => {
     const log = vi.spyOn(securityLogModule, "securityLog");
@@ -1663,7 +1686,7 @@ describe("the tool-access policy at the gate", () => {
     expect(await send(bodyOf(toolCall("notes_search", 1, args)))).toBe("allow");
   });
 
-  // TEST_SCENARIO: a batch sends one call twice and one notification twice. The policy is sent both calls, each with all its arguments but the content of an object, and each method once. A number too large for JavaScript is sent as a list that holds no value, which equals none.
+  // TEST_SCENARIO: a batch sends one call twice and one notification twice. The policy is sent both calls, each with all its arguments but the content of an object and the key it sent them under, and each method once. A number too large for JavaScript is sent as a list that holds no value, which equals none.
   it("sends the policy every call of a batch, and each method once", async () => {
     const decide = vi.fn(toolAccessPolicy.decide);
     const { send } = world([grantOf("conn-a")], { policy: { decide } });
@@ -1683,8 +1706,8 @@ describe("the tool-access policy at the gate", () => {
     expect(decide.mock.lastCall![0].request.body).toEqual({
       kind: "mcp",
       batch: true,
-      calls: Array(2).fill(
-        callOf("notes_search", {
+      calls: Array(2).fill({
+        ...callOf("notes_search", {
           query: "q",
           in: "all",
           max: 3,
@@ -1693,7 +1716,8 @@ describe("the tool-access policy at the gate", () => {
           filter: {},
           tags: ["a", {}],
         }),
-      ),
+        argumentsKey: "arguments",
+      }),
       methods: ["tools/call", "notifications/progress"],
     });
   });

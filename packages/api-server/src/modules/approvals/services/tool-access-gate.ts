@@ -147,6 +147,9 @@ function policyBody(read: ReadBody): ToolAccessBody {
     calls: toolCallsOf(read.messages).map((call) => ({
       tool: call.name,
       arguments: argumentsOf(call.arguments),
+      ...(call.argumentsKey !== undefined && {
+        argumentsKey: call.argumentsKey,
+      }),
     })),
     methods: methodsOf(read.messages),
   };

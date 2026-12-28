@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { hasRepeatedKey } from "./repeated-key.js";
+import { foldedKey, hasRepeatedKey } from "./repeated-key.js";
 
 export type JsonRpcId = string | number | null;
 
@@ -10,10 +10,11 @@ export interface McpMessage {
   readonly toolCall?: {
     readonly name: string | null;
     readonly arguments: unknown;
+    readonly argumentsKey?: string;
   };
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: what the body of a request to an MCP server says about tool calls. `messages` holds one entry per JSON-RPC message, `batch` says the body was an array of them, and an entry has `toolCall` when its method is `tools/call`; the name is null when the call names no tool as a string, and `arguments` is the call's `params.arguments` as sent, undefined when it has none. An entry whose message has a method also has that `method`, trimmed and in lower case, so a check can tell a `tools/call` from the `resources/` and `prompts/` reads it may also refuse. `request` says the message has a method, so it is a request or a notification and not the client's answer to the server. Keys are read in any letter case, and two keys of one object that differ only in case count as repeated, since a server may match keys either way. `unreadable` is a body that is not one strict JSON document with unique keys whose messages are all objects, or that calls a tool with `arguments` that are no object: a server could read such a body another way, and find a tool call this reader missed.
+// UNIT_BOUNDARY_DESCRIPTION: what the body of a request to an MCP server says about tool calls. `messages` holds one entry per JSON-RPC message, `batch` says the body was an array of them, and an entry has `toolCall` when its method is `tools/call`; the name is null when the call names no tool as a string, `arguments` is the call's `params.arguments` as sent, undefined when it has none, and `argumentsKey` that key as it was spelled. An entry whose message has a method also has that `method`, trimmed and in lower case, so a check can tell a `tools/call` from the `resources/` and `prompts/` reads it may also refuse. `request` says the message has a method, so it is a request or a notification and not the client's answer to the server. Keys are read in any letter case, compared by their folded form, and two keys of one object with the same folded form count as repeated, since a server may match keys either way. `unreadable` is a body that is not one strict JSON document with unique keys whose messages are all objects, or that calls a tool with `arguments` that are no object: a server could read such a body another way, and find a tool call this reader missed.
 export type McpRequestBody =
   | { readonly kind: "unreadable" }
   | {
@@ -28,10 +29,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function keyOf(value: Record<string, unknown>, name: string) {
+  const folded = foldedKey(name);
+  return Object.keys(value).find((key) => foldedKey(key) === folded);
+}
+
 function field(value: Record<string, unknown>, name: string): unknown {
-  for (const key of Object.keys(value))
-    if (key.toLowerCase() === name) return value[key];
-  return undefined;
+  const key = keyOf(value, name);
+  return key === undefined ? undefined : value[key];
 }
 
 function idOf(value: Record<string, unknown>): { id?: JsonRpcId } {
@@ -49,6 +54,9 @@ function messageOf(value: Record<string, unknown>): McpMessage {
     return { ...idOf(value), request: true, method: methodName };
   const params = field(value, "params");
   const name = isRecord(params) ? field(params, "name") : undefined;
+  const argumentsKey = isRecord(params)
+    ? keyOf(params, "arguments")
+    : undefined;
   return {
     ...idOf(value),
     request: true,
@@ -56,6 +64,7 @@ function messageOf(value: Record<string, unknown>): McpMessage {
     toolCall: {
       name: typeof name === "string" ? name : null,
       arguments: isRecord(params) ? field(params, "arguments") : undefined,
+      ...(argumentsKey !== undefined && { argumentsKey }),
     },
   };
 }

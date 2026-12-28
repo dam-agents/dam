@@ -85,6 +85,7 @@ The policy cannot know which, so it reads the call all three ways, and the stric
 So a block on `state` also stops `State`, and an allow on `draft` does not let `Draft` through: there the tool's rule holds.
 A call may carry two names that one reading cannot tell apart, such as `pull_number` and `pullNumber`.
 Where a rule reads that name, the call is blocked, since no one can say which of them a server reads.
+A call that sends its arguments under a key other than `arguments`, such as `Arguments`, is blocked where the tool has argument rules.
 A server that accepts other names in its own code, such as aliases, is not covered.
 
 ### Where it lives
