@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { HintTooltip, Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
+import { useAudience } from "../hooks/use-audience.js";
 import { deletionState, deletionTooltip } from "../lib/format.js";
 import { VISIBILITY_OPTIONS } from "./share-visibility-choice.js";
 
@@ -42,7 +43,8 @@ export function ArtifactVisibilityButton({
   onShare: () => void;
 }) {
   const option = VISIBILITY_OPTIONS[artifact.visibility];
-  const label = `${option.label} — ${option.description.toLowerCase()}`;
+  const audience = useAudience(artifact);
+  const label = `${option.label} — ${audience[artifact.visibility].toLowerCase()}`;
   const { Icon } = option;
   return (
     <Button

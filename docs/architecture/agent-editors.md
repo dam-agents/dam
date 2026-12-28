@@ -1,6 +1,6 @@
 # Agent editors
 
-Last verified: 2026-12-21
+Last verified: 2026-12-28
 
 An Agent has exactly one owner, who can name **Agent Editors**: other people who work on the Agent with them.
 The Agent's **Editor List** holds them, and an Agent with at least one editor is a **Shared Agent**, shown as **Shared**.
@@ -16,6 +16,7 @@ They chat, start and continue its sessions, and answer the tool calls it asks to
 They change the files in its home, start, stop, restart and update it, and answer and stop its sub-agents.
 They manage its schedules, skills, artifacts, chat forms and Apps, read the rest of it, and may take themselves off the Editor List.
 They publish a skill it made as a pull request, as the Agent itself may.
+The artifacts it publishes are in each editor's own library too ([artifact-library](artifact-library.md)); the folders and the model an interactive page runs on stay the owner's.
 They make, rename and delete its [sub-agents](sub-agents.md), and are editors of each.
 
 What changes what the Agent holds, or who can reach it, stays with the owner.

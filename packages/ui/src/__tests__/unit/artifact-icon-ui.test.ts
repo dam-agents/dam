@@ -27,7 +27,7 @@ vi.mock("../../modules/artifacts/api/mutations.js", () => ({
   }),
 }));
 vi.mock("../../modules/agents/api/queries.js", () => ({
-  useAgentsList: () => [],
+  useAgent: () => null,
   cachedAgent: () => undefined,
 }));
 

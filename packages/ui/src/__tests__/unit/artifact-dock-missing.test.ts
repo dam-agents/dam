@@ -65,6 +65,7 @@ vi.mock("../../modules/artifacts/hooks/use-start-artifact-session.js", () => ({
   useStartArtifactSession: () => ({ available: false, start: vi.fn() }),
 }));
 vi.mock("../../modules/agents/api/queries.js", () => ({
+  useAgent: () => null,
   useIsAgentOperable: () => true,
 }));
 

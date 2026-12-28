@@ -222,20 +222,24 @@ export const artifactLibraryRouter = t.router({
     .input(folderIdInputSchema)
     .query(({ ctx, input }) => ctx.artifactLibrary.folderShareUrl(input.id)),
 
-  callAgentApi: onAgents({ permission: "sessions:manage" })
-    .input(artifactCallAgentApiInputSchema)
-    .mutation(({ ctx, input }) =>
-      ctx.artifactLibrary.callAgentApi(input, {
-        agentIds: ctx.access.agents,
-        email: signedInEmailOf(ctx.caller),
-      }),
-    ),
+  callAgentApi: onAgent({
+    permission: "sessions:manage",
+    input: artifactCallAgentApiInputSchema,
+    agent: (input) => ({ kind: "artifact", artifactId: input.artifactId }),
+  }).mutation(({ ctx, input }) =>
+    ctx.artifactLibrary.callAgentApi(input, {
+      agentIds: ctx.access.agents,
+      email: signedInEmailOf(ctx.caller),
+    }),
+  ),
 
-  sendPrompt: onAgents({ permission: "sessions:manage" })
-    .input(artifactSendPromptInputSchema)
-    .mutation(({ ctx, input }) =>
-      ctx.artifactLibrary.sendPrompt(input, { agentIds: ctx.access.agents }),
-    ),
+  sendPrompt: onAgent({
+    permission: "sessions:manage",
+    input: artifactSendPromptInputSchema,
+    agent: (input) => ({ kind: "artifact", artifactId: input.artifactId }),
+  }).mutation(({ ctx, input }) =>
+    ctx.artifactLibrary.sendPrompt(input, { agentIds: ctx.access.agents }),
+  ),
 
   openConversation: onAgents({ permission: "sessions:manage" })
     .input(artifactOpenConversationInputSchema)

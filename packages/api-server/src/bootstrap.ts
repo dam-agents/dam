@@ -2229,6 +2229,8 @@ export async function bootstrap() {
       surface,
       shareBaseUrl: config.shareBaseUrl,
       agentExists: opts?.agentExists,
+      editor: opts?.editor,
+      sharedAgents: opts?.sharedAgents,
       scope: opts?.scope,
       ensureReady: (agentId) => agentsRepo.ensureReady(agentId),
       agentApi: agentApiClient,

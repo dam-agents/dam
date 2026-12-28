@@ -42,6 +42,11 @@ vi.mock("../../modules/artifacts/api/queries.js", () => ({
   }),
 }));
 
+vi.mock("../../modules/agents/api/queries.js", () => ({
+  useAgent: () => null,
+  useAgentsList: () => [],
+  useSharedAgents: () => [],
+}));
 vi.mock("../../modules/environments/api/queries.js", () => ({
   useEnvironmentsEnabled: () => true,
   useListedEnvironments: () => ({

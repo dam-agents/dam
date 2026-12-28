@@ -20,7 +20,8 @@ import { folderDisplayNames } from "../lib/folders.js";
 import { uploadArtifactFile } from "../lib/transfer.js";
 
 interface Props {
-  folders: ArtifactFolder[];
+  /* UNIT_BOUNDARY_DESCRIPTION: null offers no folder: an Agent Editor files nothing into the owner's. */
+  folders: ArtifactFolder[] | null;
   agentId?: string | null;
   onClose: () => void;
   onUploaded: (artifact: LibraryArtifact) => void;
@@ -32,7 +33,7 @@ export function UploadArtifactDialog({
   onClose,
   onUploaded,
 }: Props) {
-  const folderNames = folderDisplayNames(folders);
+  const folderNames = folderDisplayNames(folders ?? []);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
@@ -46,7 +47,7 @@ export function UploadArtifactDialog({
     setUploading(true);
     setError(null);
     try {
-      const uploadRef = await uploadArtifactFile(file);
+      const uploadRef = await uploadArtifactFile(file, agentId);
       create.mutate(
         {
           title: title.trim() || file.name,
@@ -104,19 +105,21 @@ export function UploadArtifactDialog({
             />
           </FormField>
 
-          <FormField label="Folder">
-            <Select
-              value={folderId}
-              onChange={(e) => setFolderId(e.target.value)}
-            >
-              <option value="">No folder</option>
-              {folders.map((folder) => (
-                <option key={folder.id} value={folder.id}>
-                  {folderNames.get(folder.id) ?? folder.name}
-                </option>
-              ))}
-            </Select>
-          </FormField>
+          {folders !== null && (
+            <FormField label="Folder">
+              <Select
+                value={folderId}
+                onChange={(e) => setFolderId(e.target.value)}
+              >
+                <option value="">No folder</option>
+                {folders.map((folder) => (
+                  <option key={folder.id} value={folder.id}>
+                    {folderNames.get(folder.id) ?? folder.name}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+          )}
 
           <FormError message={error ?? undefined} />
           <p className="text-sm text-muted-foreground">

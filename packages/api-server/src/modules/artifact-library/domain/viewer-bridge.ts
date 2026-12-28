@@ -146,16 +146,36 @@ export function viewerPromptText(input: {
   ].join("\n");
 }
 
-export function ownerPromptText(input: {
-  artifactId: string;
-  artifactTitle: string;
-  prompt: string;
-}): string {
+function ownPagePromptText(
+  sender: string,
+  input: { artifactId: string; artifactTitle: string; prompt: string },
+): string {
   return [
-    `Your owner sent this from a button on the interactive artifact "${input.artifactTitle}" (id ${input.artifactId}), opened outside a chat with you, so it starts or continues a Session of its own.`,
+    `${sender} sent this from a button on the interactive artifact "${input.artifactTitle}" (id ${input.artifactId}), opened outside a chat with you, so it starts or continues a Session of its own.`,
     "They see the page, and this Session only when they open it. To show them a result, change the data the page reads from you, or publish a new version of the artifact.",
     "Nobody answers permission prompts on this turn: a tool call that asks is refused.",
     "",
     `Message: ${input.prompt}`,
   ].join("\n");
+}
+
+export function ownerPromptText(input: {
+  artifactId: string;
+  artifactTitle: string;
+  prompt: string;
+}): string {
+  return ownPagePromptText("Your owner", input);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: an Agent Editor's prompt from a page reads as the owner's does, but names the editor, so the Agent never takes them for its owner. */
+export function editorPromptText(input: {
+  editor: string;
+  artifactId: string;
+  artifactTitle: string;
+  prompt: string;
+}): string {
+  return ownPagePromptText(
+    `${input.editor}, who edits you with your owner,`,
+    input,
+  );
 }

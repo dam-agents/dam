@@ -28,6 +28,7 @@ export function DeferredFrame({
   onSendPrompt,
   onNewSessionPrompt,
   agentApiArtifactId,
+  agentApiRole,
   pageDataArtifactId,
   conversations,
   onBlocked,
@@ -41,6 +42,7 @@ export function DeferredFrame({
   onSendPrompt?: (prompt: string) => Promise<void>;
   onNewSessionPrompt?: ArtifactSessionPrompt;
   agentApiArtifactId?: string;
+  agentApiRole?: "owner" | "viewer";
   pageDataArtifactId?: string;
   conversations?: ArtifactConversations;
   onBlocked?: () => void;
@@ -51,7 +53,7 @@ export function DeferredFrame({
   const [loaded, setLoaded] = useState(false);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   useArtifactPrompt(frameRef, onSendPrompt, onNewSessionPrompt);
-  useArtifactRequest(frameRef, agentApiArtifactId);
+  useArtifactRequest(frameRef, agentApiArtifactId, agentApiRole);
   useArtifactConversations(frameRef, conversations, html, onApprovalWaiting);
   useArtifactData(frameRef, pageDataArtifactId);
   const frameName = useArtifactStorage(frameRef, pageDataArtifactId);

@@ -54,7 +54,11 @@ vi.mock("../../modules/artifacts/hooks/use-file-promotion.js", () => ({
   useFilePromotion: () => ({ pending: false, linked: false, run: vi.fn() }),
 }));
 vi.mock("../../modules/agents/api/queries.js", () => ({
-  useAgentsList: () => [{ id: "agent-a", name: "Jeeves" }],
+  useAgent: () => ({
+    id: "agent-a",
+    name: "Jeeves",
+    access: { role: "owner", editors: [] },
+  }),
   cachedAgent: () => undefined,
   useIsAgentOperable: () => true,
 }));
