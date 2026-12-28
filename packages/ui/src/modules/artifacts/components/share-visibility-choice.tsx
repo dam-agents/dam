@@ -16,22 +16,21 @@ interface Props {
   value: ArtifactVisibility;
   onChange: (value: ArtifactVisibility) => void;
   disabled: boolean;
+  audience: Record<ArtifactVisibility, string>;
   unavailable?: Partial<Record<ArtifactVisibility, string>>;
 }
 
 export const VISIBILITY_OPTIONS: Record<
   ArtifactVisibility,
-  { label: string; description: string; Icon: CarbonIconType }
+  { label: string; Icon: CarbonIconType }
 > = {
-  private: { label: "Private", description: "Only you", Icon: Locked },
+  private: { label: "Private", Icon: Locked },
   restricted: {
     label: "Restricted",
-    description: "Only invited people",
     Icon: Link,
   },
   public: {
     label: "Public",
-    description: "Anyone with the link, no sign-in",
     Icon: Earth,
   },
 };
@@ -40,6 +39,7 @@ export function ShareVisibilityChoice({
   value,
   onChange,
   disabled,
+  audience,
   unavailable = {},
 }: Props) {
   return (
@@ -53,7 +53,8 @@ export function ShareVisibilityChoice({
       }}
     >
       {artifactVisibilitySchema.options.map((visibility) => {
-        const { label, description, Icon } = VISIBILITY_OPTIONS[visibility];
+        const { label, Icon } = VISIBILITY_OPTIONS[visibility];
+        const description = audience[visibility];
         const unavailableReason = unavailable[visibility];
         if (unavailableReason !== undefined) {
           return (

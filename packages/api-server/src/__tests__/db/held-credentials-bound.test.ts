@@ -9,7 +9,7 @@ import { createHeldCredentialKeys } from "../../modules/connections/compose.js";
 import { createConnectionsRepository } from "../../modules/connections/infrastructure/connections-repository.js";
 import { freshDatabase, type FreshDatabase } from "./fresh-database.js";
 
-// TEST_OVERVIEW: the credentials the gateway injects, held to the grants on a real database, with the reads the api-server wires. Builder holds a GitHub Connection through a derived key and a mail Connection through its own Secret; tester is its sub-agent.
+// TEST_OVERVIEW: the credentials the gateway injects, held to the grants on a real database, with the reads the api-server wires. Builder holds a GitHub Connection through a derived key and a mail Connection through its own Secret; tester is its sub-agent and holds both as builder does.
 
 const OWNER = "sub-credential-binding";
 const BUILDER = "builder";
@@ -89,6 +89,13 @@ describe("the credentials the gateway injects, on a real database", () => {
       ],
       rescopes: [],
     });
+    await repo.grantSet(TESTER, {
+      grants: [
+        { connectionId: GITHUB, toolAccess: TOOLS, channels: null },
+        { connectionId: MAIL, toolAccess: TOOLS, channels: null },
+      ],
+      rescopes: [],
+    });
     bound = heldCredentialsBound({
       heldKeysOf: createHeldCredentialKeys(db),
       parentOf: storedParentOf(db),
@@ -102,12 +109,14 @@ describe("the credentials the gateway injects, on a real database", () => {
   });
 
   it("holds to the key each grant names, and to a Connection's own Secret", async () => {
-    expect(await reasonFor(BUILDER, github("github-narrow"))).toBeNull();
-    expect(await reasonFor(BUILDER, mail)).toBeNull();
-    expect(await reasonFor(BUILDER, github("github-full"))).toBe(
-      "credential-stale",
-    );
-    expect(await reasonFor(BUILDER, github(null))).toBe("credential-stale");
+    for (const agentId of [BUILDER, TESTER]) {
+      expect(await reasonFor(agentId, github("github-narrow"))).toBeNull();
+      expect(await reasonFor(agentId, mail)).toBeNull();
+      expect(await reasonFor(agentId, github("github-full"))).toBe(
+        "credential-stale",
+      );
+      expect(await reasonFor(agentId, github(null))).toBe("credential-stale");
+    }
   });
 
   it("refuses a gateway that names nothing for the sub-agent alone", async () => {
@@ -115,13 +124,16 @@ describe("the credentials the gateway injects, on a real database", () => {
     expect(await reasonFor(TESTER, null)).toBe("credentials-unsent");
   });
 
-  it("takes up a changed scope and a removed grant at once", async () => {
+  // TEST_SCENARIO: only builder's grants change; the gateways of both still hold what they held before.
+  it("takes up a changed scope and a removed grant at once, for the sub-agent too", async () => {
     await repo.setGrantScope(GITHUB, BUILDER, scopeOf(8), "github-other");
-    expect(await reasonFor(BUILDER, github("github-narrow"))).toBe(
-      "credential-stale",
-    );
-    expect(await reasonFor(BUILDER, github("github-other"))).toBeNull();
     await repo.revoke(MAIL, BUILDER);
-    expect(await reasonFor(BUILDER, mail)).toBe("credential-unheld");
+    for (const agentId of [BUILDER, TESTER]) {
+      expect(await reasonFor(agentId, github("github-narrow"))).toBe(
+        "credential-stale",
+      );
+      expect(await reasonFor(agentId, github("github-other"))).toBeNull();
+      expect(await reasonFor(agentId, mail)).toBe("credential-unheld");
+    }
   });
 });

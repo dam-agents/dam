@@ -33,19 +33,23 @@ async function uploadLimit(response: Response): Promise<string> {
     : "";
 }
 
-export async function uploadArtifactFile(file: File): Promise<string> {
+export async function uploadArtifactFile(
+  file: File,
+  agentId?: string | null,
+): Promise<string> {
   const token = await getAccessToken();
-  const response = await fetch(
-    `/api/artifact-library/upload?filename=${encodeURIComponent(file.name)}`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": file.type || "application/octet-stream",
-      },
-      body: file,
+  const query = new URLSearchParams({
+    filename: file.name,
+    ...(agentId ? { agentId } : {}),
+  });
+  const response = await fetch(`/api/artifact-library/upload?${query}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": file.type || "application/octet-stream",
     },
-  );
+    body: file,
+  });
   if (!response.ok) {
     const message =
       response.status === 413

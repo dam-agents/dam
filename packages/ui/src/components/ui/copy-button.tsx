@@ -1,4 +1,9 @@
-import { Checkmark, Copy, Warning } from "@carbon/icons-react";
+import {
+  type CarbonIconType,
+  Checkmark,
+  Copy,
+  Warning,
+} from "@carbon/icons-react";
 
 import { Button } from "@/components/ui/button";
 import { type CopyState, useCopy } from "@/hooks/use-copy";
@@ -6,7 +11,7 @@ import { cn } from "@/lib/utils";
 
 type CopyValue = string | (() => Promise<string | null>);
 
-const ICON = { idle: Copy, copied: Checkmark, failed: Warning } as const;
+const OUTCOME_ICON = { copied: Checkmark, failed: Warning } as const;
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The icon button that copies a value to the
@@ -19,6 +24,8 @@ export function CopyButton({
   label,
   variant = "ghost",
   size = "icon-xs",
+  icon = Copy,
+  iconSize = 14,
   stopPropagation = false,
   onResult,
   className,
@@ -27,12 +34,14 @@ export function CopyButton({
   label: string;
   variant?: "ghost" | "outline";
   size?: "icon-xs" | "icon-sm";
+  icon?: CarbonIconType;
+  iconSize?: 14 | 16;
   stopPropagation?: boolean;
   onResult?: (state: CopyState) => void;
   className?: string;
 }) {
   const { copy, state } = useCopy();
-  const Icon = ICON[state];
+  const Icon = state === "idle" ? icon : OUTCOME_ICON[state];
   const shown =
     state === "copied"
       ? "Copied"
@@ -58,7 +67,7 @@ export function CopyButton({
           state === "failed" && "text-danger opacity-100 hover:text-danger",
         )}
       >
-        <Icon size={14} />
+        <Icon size={iconSize} />
       </Button>
       <span role="status" aria-live="polite" className="sr-only">
         {state === "idle" ? "" : shown}

@@ -22,7 +22,7 @@ import {
   createConnectionRulesSync,
   type ConnectionRulesSync,
 } from "./services/connection-rules-sync.js";
-import { createEgressRuleWriter } from "./services/egress-rule-writer.js";
+import { createApprovedRuleWriter } from "./services/approved-rule-writer.js";
 import { reachesPastAgent } from "./domain/agent-reach.js";
 import { createAgentL7HostsPort } from "./infrastructure/k8s-agent-l7-hosts-port.js";
 import type { AgentL7HostsPort } from "./infrastructure/k8s-agent-l7-hosts-port.js";
@@ -186,8 +186,10 @@ export function createEgressRuleWriterAdapter(
   db: Db,
   l7Hosts: AgentL7HostsPort,
 ) {
-  return createEgressRuleWriter({
+  return createApprovedRuleWriter({
     repo: createEgressRulesRepository(db),
+    inTransaction: (write) =>
+      db.transaction((tx) => write(createEgressRulesRepository(tx))),
     l7Hosts,
   });
 }

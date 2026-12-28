@@ -9,11 +9,11 @@ import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 
 import { useDebouncedValue } from "../../../hooks/use-debounced-value.js";
+import { useLoadOnScrollEnd } from "../../../hooks/use-load-on-scroll-end.js";
 import type { AgentView } from "../../../types.js";
 import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
 import { isOwnAgent } from "../../agents/lib/agent-editors.js";
 import { SessionListSkeleton } from "../../sessions/components/session-list-skeleton.js";
-import { useLoadOnScrollEnd } from "../hooks/use-load-on-scroll-end.js";
 import { useMoreList } from "../hooks/use-more-list.js";
 import type { MoreSections, ShownRows } from "../lib/more-list.js";
 import { type MoreRowActions, NavTreeMoreRow } from "./nav-tree-more-row.js";
@@ -72,7 +72,8 @@ function headerSummary(
  * tree: the Agent's avatar and name with the count of its other Sessions, or
  * on a Shared Agent only how many of them run, a "N new" button once
  * Sessions arrived after the list opened, a search by name, and the rows.
- * Rows load page by page as the list scrolls to its end. Until the Agent's
+ * Rows load page by page as the list scrolls to its end, and a page that
+ * failed is asked for again without a click. Until the Agent's
  * own list is read, a line says that the Agent wakes or the list loads; when
  * the read fails or the Agent cannot wake, a retry shows instead. Only a list
  * read for this opening can say that nothing matches or that no other
@@ -101,17 +102,12 @@ export function NavTreeMoreList({
     title,
   );
   const shared = !isOwnAgent(agent);
-  const scrollRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const { hasNextPage, isFetchingNextPage, fetchNextPageFailed } = list;
   useLoadOnScrollEnd({
-    rootRef: scrollRef,
     endRef,
-    enabled:
-      hasNextPage &&
-      !isFetchingNextPage &&
-      !fetchNextPageFailed &&
-      load === "current",
+    enabled: hasNextPage && !isFetchingNextPage && load === "current",
+    failed: fetchNextPageFailed,
     onEnd: () => void list.fetchNextPage(),
   });
 
@@ -169,7 +165,6 @@ export function NavTreeMoreList({
         />
       </div>
       <div
-        ref={scrollRef}
         data-testid="nav-tree-more-rows"
         aria-busy={load === "waiting"}
         className="min-h-0 flex-1 overflow-y-auto pb-2"
@@ -228,16 +223,7 @@ export function NavTreeMoreList({
               : "No other sessions."}
           </Note>
         )}
-        {hasNextPage && fetchNextPageFailed && (
-          <button
-            type="button"
-            onClick={() => void list.fetchNextPage()}
-            className={NOTE_BUTTON}
-          >
-            Couldn't load the rest. Retry
-          </button>
-        )}
-        {isFetchingNextPage && (
+        {(isFetchingNextPage || (hasNextPage && fetchNextPageFailed)) && (
           <div className="flex justify-center py-2">
             <Spinner />
           </div>

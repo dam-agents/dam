@@ -61,9 +61,11 @@ import {
   type ViewerAllowlistRefusal,
 } from "../domain/viewer-allowlist.js";
 import {
+  editorPromptText,
   ownerPromptText,
   ownerSessionTitle,
   viewerSessionKey,
+  viewerSessionTitle,
 } from "../domain/viewer-bridge.js";
 import {
   findPageConversation,
@@ -155,6 +157,10 @@ export interface ArtifactLibraryDeps {
   scope?: ArtifactScope;
   surface: ArtifactSurface;
   shareBaseUrl: string;
+  /* UNIT_BOUNDARY_DESCRIPTION: who acts in the library, when it is not its owner: a person who edits the one Agent it is scoped to. What they do is recorded and told to the Agent as theirs, and the owner's folders are hidden from them. */
+  editor?: { id: string; email: string | null };
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agents of other accounts whose artifacts a list of the whole library shows beside the owner's own, each with its owner. Given only for a person signed in, on their own account. */
+  sharedAgents?: () => Promise<readonly { agentId: string; owner: string }[]>;
   agentExists?: (agentId: string) => Promise<boolean>;
   ensureReady: (agentId: string) => Promise<void>;
   agentApi: AgentApiClient;
@@ -308,7 +314,8 @@ function expiresAtFrom(expiresInHours: number | null | undefined): Date | null {
 export function createArtifactLibraryService(
   deps: ArtifactLibraryDeps,
 ): ArtifactLibraryServiceImpl {
-  const { repo, artifacts, owner, shareBaseUrl, surface } = deps;
+  const { repo, artifacts, owner, shareBaseUrl, surface, editor } = deps;
+  const actorSub = editor?.id ?? owner;
   const scope: ArtifactScope = deps.scope ?? { kind: "library" };
 
   function inScope(row: ArtifactRow): boolean {
@@ -464,8 +471,43 @@ export function createArtifactLibraryService(
     return row;
   }
 
+  function shown(row: ArtifactRow, viewers: string[]): LibraryArtifact {
+    const artifact = toLibraryArtifact(row, shareBaseUrl, viewers);
+    return editor || row.owner !== owner
+      ? { ...artifact, folderId: null }
+      : artifact;
+  }
+
   async function withViewers(row: ArtifactRow): Promise<LibraryArtifact> {
-    return toLibraryArtifact(row, shareBaseUrl, await repo.listViewers(row.id));
+    return shown(row, await repo.listViewers(row.id));
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: folders hold artifacts of any of the owner's Agents, so an Agent Editor neither sees them nor files an artifact in or out of one. */
+  function refuseFolderByEditor(folderId: string | null | undefined): void {
+    if (!editor || folderId === undefined) return;
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only the agent's owner files its artifacts into folders.",
+    });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the artifacts of the Agents shared with the person who lists their whole library. They are in none of that person's folders, so a list of one folder has none of them. */
+  async function sharedRows(
+    filter: ArtifactListFilter | undefined,
+  ): Promise<ArtifactRow[]> {
+    if (!deps.sharedAgents || filter?.folderId) return [];
+    const agents = await deps.sharedAgents();
+    const rows = await Promise.all(
+      agents.map((agent) =>
+        repo.listArtifacts({
+          owner: agent.owner,
+          agentId: agent.agentId,
+          search: filter?.search,
+          limit: LIST_LIMIT,
+        }),
+      ),
+    );
+    return rows.flat();
   }
 
   function requireSharingPermission(
@@ -880,8 +922,8 @@ export function createArtifactLibraryService(
               .with({ kind: "agent" }, (s) => [s.agentId])
               .with({ kind: "agents" }, (s) => [...s.agentIds])
               .exhaustive();
-      const rows = (
-        await Promise.all(
+      const [own, shared] = await Promise.all([
+        Promise.all(
           agentIds.map((agentId) =>
             repo.listArtifacts({
               owner,
@@ -891,15 +933,14 @@ export function createArtifactLibraryService(
               limit: LIST_LIMIT,
             }),
           ),
-        )
-      )
-        .flat()
-        .filter(inScope)
+        ),
+        asked === undefined ? sharedRows(filter) : [],
+      ]);
+      const rows = [...own.flat().filter(inScope), ...shared]
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
         .slice(0, LIST_LIMIT);
       const viewers = await repo.listViewersForMany(rows.map((r) => r.id));
-      return rows.map((r) =>
-        toLibraryArtifact(r, shareBaseUrl, viewers.get(r.id) ?? []),
-      );
+      return rows.map((r) => shown(r, viewers.get(r.id) ?? []));
     },
 
     async get(id) {
@@ -1066,6 +1107,7 @@ export function createArtifactLibraryService(
     },
 
     async create(input, attribution, data) {
+      refuseFolderByEditor(input.folderId);
       if (input.folderId) await requireOwnedFolder(input.folderId);
       if (attribution?.agentId) await ensureAgent(attribution.agentId);
       const icon = input.icon === undefined ? null : storedIcon(input.icon);
@@ -1197,7 +1239,7 @@ export function createArtifactLibraryService(
       });
       emit({
         type: EventType.ArtifactPublished,
-        actorSub: owner,
+        actorSub,
         artifactId: row.id,
         agentId: attribution?.agentId ?? null,
         kind: row.kind,
@@ -1226,6 +1268,7 @@ export function createArtifactLibraryService(
           message: "This artifact has a newer version. Reload before saving.",
         });
       }
+      refuseFolderByEditor(input.folderId);
       if (input.folderId != null) await requireOwnedFolder(input.folderId);
 
       const author: ArtifactVersionAuthor | null =
@@ -1421,13 +1464,13 @@ export function createArtifactLibraryService(
       if (before.visibility === "private" && after.visibility !== "private") {
         emit({
           type: EventType.ArtifactShared,
-          actorSub: owner,
+          actorSub,
           artifactId: id,
           visibility: after.visibility,
           surface,
         });
       }
-      return toLibraryArtifact(after, shareBaseUrl, viewers);
+      return shown(after, viewers);
     },
 
     async delete(id) {
@@ -1443,7 +1486,7 @@ export function createArtifactLibraryService(
         artifactId: id,
         ownerSub: owner,
         ...(deleted.agentId ? { agentId: deleted.agentId } : {}),
-        actorSub: owner,
+        actorSub,
         surface,
       });
     },
@@ -1588,7 +1631,7 @@ export function createArtifactLibraryService(
       if (!access.allowed) {
         securityLog("warn", "authz.artifact_api_denied", {
           category: "authz",
-          actor: owner,
+          actor: actorSub,
           actorKind: "user",
           surface: securitySurface(surface),
           decision: "deny",
@@ -1606,9 +1649,9 @@ export function createArtifactLibraryService(
       return deps.agentApi.request(access.agentId, {
         ...request,
         caller: {
-          role: "owner",
+          role: editor ? "viewer" : "owner",
           email: artifactApiCallerEmail(email),
-          sub: owner,
+          sub: actorSub,
         },
       });
     },
@@ -1622,7 +1665,7 @@ export function createArtifactLibraryService(
       const denial = access.allowed ? null : access.denial;
       securityLog(denial === null ? "info" : "warn", "artifact.owner_prompt", {
         category: "authz",
-        actor: owner,
+        actor: actorSub,
         actorKind: "user",
         surface: securitySurface(surface),
         decision: denial === null ? "allow" : "deny",
@@ -1632,16 +1675,29 @@ export function createArtifactLibraryService(
         ...(conversation === undefined ? {} : { detail: { conversation } }),
       });
       if (!row || !access.allowed) return { ok: false, reason: "not-allowed" };
+      const page = {
+        artifactId: row.id,
+        artifactTitle: row.title,
+        prompt,
+      };
+      const editorName = editor?.email ?? "An editor";
       const outcome = await deps.prompts.deliver({
         agentId: access.agentId,
         artifactId: row.id,
-        sessionKey: viewerSessionKey(row.id, owner, conversation),
-        sessionTitle: ownerSessionTitle(row.title, conversation),
-        prompt: ownerPromptText({
-          artifactId: row.id,
-          artifactTitle: row.title,
-          prompt,
-        }),
+        sessionKey: viewerSessionKey(row.id, actorSub, conversation),
+        ...(editor
+          ? {
+              sessionTitle: viewerSessionTitle(
+                editorName,
+                row.title,
+                conversation,
+              ),
+              prompt: editorPromptText({ ...page, editor: editorName }),
+            }
+          : {
+              sessionTitle: ownerSessionTitle(row.title, conversation),
+              prompt: ownerPromptText(page),
+            }),
       });
       return outcome.ok
         ? { ok: true, agentId: access.agentId, sessionId: outcome.sessionId }

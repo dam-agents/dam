@@ -1,5 +1,6 @@
 import { match } from "ts-pattern";
 import {
+  allowedForParentNote,
   flaggedQueryLine,
   flaggedQueryNote,
   messageVerb,
@@ -180,6 +181,9 @@ export interface OwnerRequestView {
     flagged: SensitiveDataKind[] | null;
   } | null;
   from: { kind: "environment"; name: string } | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: the parent of a sub-agent when it is not allowed the request either, so an allow is for both; its display name comes with the agent's. */
+  parentAgentId: string | null;
+  parentName?: string;
   refusedIn: "slack" | "telegram" | "artifact" | "unknown" | "schedule" | null;
   timesToday: number;
   restart: { path: boolean; host: boolean };
@@ -481,6 +485,11 @@ function fromLine(view: OwnerRequestView): string | null {
   return `From its App ${view.from.name}`;
 }
 
+function parentLine(views: readonly OwnerRequestView[]): string | null {
+  const view = views.find(({ parentAgentId }) => parentAgentId !== null);
+  return view ? allowedForParentNote(view.parentName) : null;
+}
+
 const RESTART_NOTE =
   "This restarts the agent's network access, so its outbound requests stop for a moment.";
 
@@ -697,12 +706,14 @@ export function networkRow(
 ): SlackBlock[] {
   const { view } = row;
   const search = view.kind === "web_search";
+  const parent = view.status === "resolved" ? null : parentLine([view]);
   if (!isWaiting(view)) {
     const line = clipped(requestLine(view), SUMMARY_MAX);
     return [
       { type: "section", text: plainText(line.text) },
       ...contextOf([
         view.refusedIn ? REFUSED_IN[view.refusedIn] : outcomeLine(row),
+        ...(parent ? [parent] : []),
         ...(view.search?.flagged
           ? [flaggedQueryLine(view.search.flagged)]
           : []),
@@ -730,6 +741,7 @@ export function networkRow(
         ...(query ? [`Query: ${query.text}`] : []),
         ...(search ? followUpLines(view) : []),
         ...(from ? [from] : []),
+        ...(parent ? [parent] : []),
         ...cutNote(title, query),
       ],
       threads ? turnWaitText(row, threads) : waitText([row]),
@@ -812,6 +824,7 @@ export function hostRow(
   const refused = open.find((row) => row.view.refusedIn !== null)?.view
     .refusedIn;
   const from = fromLine(first);
+  const parent = parentLine(open.map((row) => row.view));
   const timesToday = Math.max(...views.map((view) => view.timesToday));
   const listed =
     shown.length > 0 && !(paths.length === 1 && paths[0] === "*")
@@ -835,6 +848,7 @@ export function hostRow(
             )
           : []),
         ...(from ? [from] : []),
+        ...(parent ? [parent] : []),
         ...(waiting.length === 0
           ? [
               refused ? REFUSED_IN[refused] : outcomeLine(open.at(-1)!),

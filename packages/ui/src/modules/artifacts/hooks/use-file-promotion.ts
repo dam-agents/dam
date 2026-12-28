@@ -62,6 +62,7 @@ export function useFilePromotion(
           () =>
             uploadArtifactFile(
               new File([file.content], name, { type: contentType }),
+              agentId,
             ),
           "Publishing the file failed",
         );

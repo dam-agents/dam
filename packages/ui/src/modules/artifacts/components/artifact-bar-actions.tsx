@@ -7,6 +7,7 @@ import {
   Edit,
   FolderMoveTo,
   Launch,
+  Link,
   RequestQuote,
   TrashCan,
   View,
@@ -14,6 +15,7 @@ import {
 import type { LibraryArtifact } from "api-server-api";
 
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/copy-button";
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -21,6 +23,8 @@ import {
 import { RowActionsMenu } from "@/components/ui/row-actions-menu";
 
 import { routeToPath } from "../../platform/lib/routes.js";
+import { useShareHint } from "../hooks/use-audience.js";
+import { toastCopyOutcome } from "../lib/share-link.js";
 import { downloadArtifact } from "../lib/transfer.js";
 import { VISIBILITY_OPTIONS } from "./share-visibility-choice.js";
 
@@ -31,7 +35,8 @@ export function ArtifactShareButton({
   artifact: LibraryArtifact;
   onShare: () => void;
 }) {
-  const { label, description, Icon } = VISIBILITY_OPTIONS[artifact.visibility];
+  const { label, Icon } = VISIBILITY_OPTIONS[artifact.visibility];
+  const hint = useShareHint(artifact);
   return (
     <Button
       variant="outline"
@@ -39,7 +44,7 @@ export function ArtifactShareButton({
       className="shrink-0"
       aria-haspopup="dialog"
       aria-label={`Share: ${label}`}
-      tooltip={`${label} — ${description.toLowerCase()}. Change who can open it`}
+      tooltip={hint}
       onClick={onShare}
     >
       <Icon size={14} />
@@ -58,6 +63,17 @@ export function ArtifactBarActions({
 }) {
   return (
     <>
+      {artifact.shareUrl !== null && (
+        <CopyButton
+          value={artifact.shareUrl}
+          label="Copy link"
+          size="icon-sm"
+          icon={Link}
+          iconSize={16}
+          className="text-foreground"
+          onResult={toastCopyOutcome}
+        />
+      )}
       <Button
         variant="ghost"
         size="icon-sm"
@@ -101,7 +117,7 @@ export function ArtifactPanelMenu({
   onDelete,
 }: {
   onRename: () => void;
-  onMove: () => void;
+  onMove?: () => void;
   onEdit?: () => void;
   onStartSession?: () => void;
   source: boolean;
@@ -115,10 +131,12 @@ export function ArtifactPanelMenu({
         <Edit size={14} />
         Rename
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={onMove}>
-        <FolderMoveTo size={14} />
-        Move
-      </DropdownMenuItem>
+      {onMove && (
+        <DropdownMenuItem onSelect={onMove}>
+          <FolderMoveTo size={14} />
+          Move
+        </DropdownMenuItem>
+      )}
       {(onEdit || onStartSession) && <DropdownMenuSeparator />}
       {onEdit && (
         <DropdownMenuItem onSelect={onEdit}>

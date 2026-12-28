@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import type { PendingApprovalRow } from "../../modules/approvals/domain/types.js";
 import {
+  fakeRuleWriter,
   makeFakeApprovalsRepo,
   makePendingApprovalRow,
   makeTestApprovalsService,
@@ -23,15 +24,9 @@ function makeService(seed: PendingApprovalRow) {
   const inserts: { verdict: string; agentId: string }[] = [];
   const service = makeTestApprovalsService({
     repo: fake.repo,
-    egressRuleWriter: {
-      insert: async (input) => {
-        inserts.push({ verdict: input.verdict, agentId: input.agentId });
-        return {
-          kind: "inserted",
-          row: { id: input.id, verdict: input.verdict, source: "inbox" },
-        };
-      },
-    },
+    egressRuleWriter: fakeRuleWriter(({ verdict, agentId }) => {
+      inserts.push({ verdict, agentId });
+    }),
   });
   return { rows: fake.rows, service, inserts };
 }

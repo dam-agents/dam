@@ -22,7 +22,12 @@ export type OwnerRoute = "turn" | "background";
 export type RefusedIn =
   "slack" | "telegram" | "artifact" | "unknown" | "schedule";
 
-interface ExtAuthzPayload {
+/* UNIT_BOUNDARY_DESCRIPTION: `parentAgentId` is set when a sub-agent asked for what its parent is not allowed either. The owner then answers for both: an allow that stays is written on the parent too, in one step with the sub-agent's, and an allow once lets this one request through. A denial is the sub-agent's alone. */
+interface AsksForParent {
+  parentAgentId?: string;
+}
+
+interface ExtAuthzPayload extends AsksForParent {
   kind: "ext_authz";
   host: string;
   port?: number;
@@ -100,7 +105,7 @@ export interface EgressProposalsService {
   status(agentId: string, id: string): Promise<EgressProposalState>;
 }
 
-export interface EgressProposalPayload {
+export interface EgressProposalPayload extends AsksForParent {
   kind: "egress_proposal";
   host: string;
   port?: number;
@@ -110,7 +115,7 @@ export interface EgressProposalPayload {
 }
 
 // UNIT_BOUNDARY_DESCRIPTION: a web search that waits for an answer. Without `platform` it is a model call the gateway holds because it declares a native web search tool: `query` is what the search looks up when the call has Claude Code's shape, its separate search request whose prompt names the query; null when the model chooses the query itself, and an allowed call may run more queries that the model writes. With `platform` it is a call of the platform's own search tool: `query` is always known, and an allowed search runs that one query and no other. `key` tells a retry of the same search, which joins this approval, from a different one. `flagged` is set when the query looks like it holds personal data or a secret: such a search waits for the owner whatever the agent's web search rule says, and it takes only the answers approve once and deny once.
-export interface WebSearchPayload {
+export interface WebSearchPayload extends AsksForParent {
   kind: "web_search";
   query: string | null;
   key: string;

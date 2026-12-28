@@ -1,6 +1,6 @@
 # Artifact library
 
-Last verified: 2026-12-24
+Last verified: 2026-12-28
 
 The **Artifact Library** is where agents and users publish work products, such as HTML pages, React components, Markdown, code and files, and share them with people outside the platform.
 An **Artifact** belongs to its owner, names the Agent that published it, and outlives the sandbox and, unless the Agent is restricted, the Agent.
@@ -23,11 +23,13 @@ An Agent's own key changes only the artifacts that Agent published, and reads on
 So a person who talks to a shared Agent cannot reach the owner's other work through it.
 Folders are the owner's: an Agent's key is refused them, and files an artifact into a folder only by the id it is given.
 The owner sees the whole library on the **Artifacts** page, and an Agent's chat lists that Agent's artifacts alone.
+An [Agent Editor](agent-editors.md) finds a Shared Agent's artifacts on their own Artifacts page and works with them as its owner does.
+The owner's folders stay hidden from them.
 
 Every publish appends a version; the owner reads the whole history in the app, or edits a text artifact's current version.
 A version records who wrote it and, when known, the Session that produced it.
 The CLI sends the calling Session's id with a publish, and the version records it only when the artifact's Agent holds that Session in its [Session directory](metrics.md).
-The id only says where the version came from: the publish is authorized exactly as without it.
+The id never authorizes the publish.
 Of two concurrent publishes, one wins and the other is refused.
 An owner's edit in the app names the version it changed and is refused when a newer one exists, so it never silently replaces an Agent's revision.
 
@@ -57,14 +59,14 @@ The two that have a link share one URL on the share host, keyed by an unguessabl
 - **Public** opens the link to anyone, and the slug is the whole access control.
   An interactive page's public link serves its snapshot ([interactive-pages](interactive-pages.md#live-page-or-snapshot)).
 
-A restricted artifact stays restricted until the owner changes it in the Share dialog.
+A restricted artifact stays restricted until the owner, or an editor of its Agent, changes it in the Share dialog.
 A person signed in to the CLI can add and remove its viewers, but cannot make it private or public.
 An API key, an Agent's own included, sets no viewer list and leaves a restricted artifact alone: it only makes an artifact private or public.
 No key makes an artifact of a [Restricted Agent](restricted-agents.md#what-only-a-person-publishes) public.
 Nor can they clear the viewer list a private artifact keeps, or make that artifact public.
 So no sequence of calls from those surfaces turns an owner's restriction into a public link.
 An artifact an agent creates is private unless the agent asks for public, and the agent changes sharing only when the user asks.
-Only the owner widens the audience of an interactive page, public included.
+The same holds for widening an interactive page's audience.
 
 A share link serves only the current version, so removing something in a revision removes it from everyone holding the link.
 An optional retention date schedules the artifact's permanent deletion, whatever its visibility.
@@ -119,7 +121,7 @@ Sharing counts only when an artifact leaves private.
 - An Agent's key changes only the artifacts that Agent published, and reads only those and its sub-agents'.
 - An artifact's kind never changes after creation.
 - A share link only ever serves the current version, or an interactive page's latest snapshot.
-- Only the owner, in the Share dialog, lifts a restriction or widens an interactive page's audience.
+- Only the owner or an editor of its Agent, in the Share dialog, lifts a restriction or widens an interactive page's audience.
 - User content never runs on the app origin, and the by-link hosts share no cookie or token with it.
 - A vendor file an artifact page loads from cdnjs states the hash of that file.
 - A version is never misattributed: when the Session is unknown, or not one of the artifact's Agent's own, it stays unattributed.

@@ -28,6 +28,7 @@ import {
   type OAuthConnectionTemplate,
   type OperatorHostApp,
   type Sigv4ConnectionTemplate,
+  type TemplateDisabled,
 } from "./connection-template.js";
 import {
   CUSTOM_HEADER_FAMILY,
@@ -907,6 +908,17 @@ const GITHUB_PAT: HeaderConnectionTemplate = {
   contributions: [...GITHUB_CONTRIBUTIONS],
 };
 
+const PERSONAL_ACCESS_TOKENS_OFF: TemplateDisabled = {
+  reason:
+    "Personal access tokens are turned off on this install. Connect GitHub through the GitHub sign-in or a GitHub App instead.",
+};
+
+function githubPat(enabled: boolean): HeaderConnectionTemplate {
+  return enabled
+    ? GITHUB_PAT
+    : { ...GITHUB_PAT, disabled: PERSONAL_ACCESS_TOKENS_OFF };
+}
+
 const GITHUB_APP: GitHubAppConnectionTemplate = {
   id: "github-app",
   family: GITHUB_FAMILY,
@@ -923,10 +935,12 @@ const GITHUB_APP: GitHubAppConnectionTemplate = {
 };
 
 function githubEnterprisePat(
+  enabled: boolean,
   creds?: GitHubEnterpriseCredentials,
 ): HeaderConnectionTemplate {
   const { defaults, hostFields } = githubEnterpriseHosts(creds);
   return {
+    ...(enabled ? {} : { disabled: PERSONAL_ACCESS_TOKENS_OFF }),
     id: "github-enterprise-pat",
     family: GITHUB_ENTERPRISE_FAMILY,
     name: "GitHub Enterprise (Personal Access Token)",
@@ -1078,6 +1092,7 @@ export function buildCatalog(
   creds: OperatorCredentials = {},
   opts: {
     curveBenderDeployment?: boolean;
+    githubPersonalAccessTokens?: boolean;
     damBaseUrl?: string;
     brandName?: string;
     /* UNIT_BOUNDARY_DESCRIPTION: the `dam` skill the api-server image carries, which the DAM Connection writes into an Agent. */
@@ -1101,10 +1116,13 @@ export function buildCatalog(
     S3_COMPATIBLE,
     MODAL,
     github(creds.github),
-    GITHUB_PAT,
+    githubPat(opts.githubPersonalAccessTokens ?? false),
     GITHUB_APP,
     githubEnterprise(creds.githubEnterprise),
-    githubEnterprisePat(creds.githubEnterprise),
+    githubEnterprisePat(
+      opts.githubPersonalAccessTokens ?? false,
+      creds.githubEnterprise,
+    ),
     githubEnterpriseApp(creds.githubEnterprise),
     KUBERNETES,
     spotify(creds.spotify),

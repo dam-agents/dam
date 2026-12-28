@@ -6,6 +6,7 @@ import { emitToast } from "../../../lib/toast.js";
 import { cachedAgent } from "../../agents/api/queries.js";
 import { useOpenSession } from "../../sessions/hooks/use-open-session.js";
 import { useSendArtifactPrompt } from "../api/mutations.js";
+import { artifactMissing } from "../lib/load-failure.js";
 import type { ArtifactSessionPrompt } from "./use-artifact-prompt.js";
 
 const SENT_TTL_MS = 10_000;
@@ -56,6 +57,9 @@ export function useArtifactSessionPrompt(
         artifactId,
         prompt,
         ...(conversation !== undefined && { conversation }),
+      }).catch((error: unknown): ArtifactSendPromptResult => {
+        if (artifactMissing(error)) return { ok: false, reason: "not-allowed" };
+        throw error;
       });
       if (!result.ok) throw new Error(refusal(result.reason));
       const { agentId, sessionId } = result;

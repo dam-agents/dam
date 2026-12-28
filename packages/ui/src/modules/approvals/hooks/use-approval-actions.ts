@@ -163,7 +163,7 @@ export function useApprovalActions(
       tooltip: restart.permanentTooltip,
       resolvedLabel: "Always allowed",
       run: () =>
-        confirmed(restart.confirmNarrow, "Allow & restart", () =>
+        confirmed(restart.confirmAllowPath, "Allow & restart", () =>
           each(approvePermanent.mutateAsync),
         ),
     },
@@ -205,7 +205,7 @@ export function useApprovalActions(
       tooltip: restart.denyForeverTooltip,
       resolvedLabel: "Always denied",
       run: () =>
-        confirmed(restart.confirmNarrow, "Deny & restart", () =>
+        confirmed(restart.confirmDenyPath, "Deny & restart", () =>
           each(denyForever.mutateAsync),
         ),
     },
@@ -222,7 +222,7 @@ export function useApprovalActions(
       tooltip: "Writes the rule the agent proposed",
       resolvedLabel: "Allowed",
       run: () =>
-        confirmed(restart.confirmNarrow, "Allow & restart", () =>
+        confirmed(restart.confirmAllowPath, "Allow & restart", () =>
           each(approvePermanent.mutateAsync),
         ),
     },

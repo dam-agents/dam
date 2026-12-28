@@ -10,6 +10,7 @@ import {
   hostnameOf,
   isRetiredHost,
   operatorAppFor,
+  refuseIfDisabled,
   type ConfigInputSpec,
   type ConnectionTemplate,
 } from "./connection-template.js";
@@ -17,6 +18,7 @@ import {
   discoverIssuerFromResourceHost,
   discoverIssuerMetadata,
   discoverMcpAuth,
+  ClientRegistrationError,
   registerOAuthClient,
 } from "../infrastructure/mcp-discovery.js";
 import {
@@ -72,6 +74,7 @@ export async function buildConnection(
       `template ${template.id} expects authKind=${template.authKind}, got ${input.authKind}`,
     );
   }
+  refuseIfDisabled(template);
 
   if ("host" in input && typeof input.host === "string" && input.host.trim()) {
     parseClusterEndpoint(input.host);
@@ -356,6 +359,16 @@ async function buildOAuthDcr(
         clientName:
           template.registrationClientName ?? platformOAuthClientName(brandName),
         redirectUris: [oauthCallbackUrl],
+      }).catch((err: unknown) => {
+        if (
+          err instanceof ClientRegistrationError &&
+          err.refused &&
+          !template.mcpUrl
+        )
+          throw new Error(
+            `${err.message}. Register a client there with the redirect URL ${oauthCallbackUrl}, then enter its client ID`,
+          );
+        throw err;
       });
       clientId = dcr.clientId;
       clientSecret = dcr.clientSecret;

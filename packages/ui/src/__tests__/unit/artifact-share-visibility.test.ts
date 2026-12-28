@@ -13,6 +13,7 @@ function render(unavailable?: { public: string }): string {
       value: "private",
       onChange: () => {},
       disabled: false,
+      audience: { private: "a", restricted: "b", public: "c" },
       unavailable,
     }),
   );

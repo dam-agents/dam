@@ -22,4 +22,20 @@ describe("filterOfferedTemplates", () => {
       templates.map((t) => t.id),
     );
   });
+
+  test("never offers a template the install turned off", () => {
+    const withTokens = [
+      { id: "github" },
+      {
+        id: "github-pat",
+        disabledReason: "Personal access tokens are turned off.",
+      },
+    ];
+    expect(filterOfferedTemplates(withTokens, false).map((t) => t.id)).toEqual([
+      "github",
+    ]);
+    expect(filterOfferedTemplates(withTokens, true).map((t) => t.id)).toEqual([
+      "github",
+    ]);
+  });
 });

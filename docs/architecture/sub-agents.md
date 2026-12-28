@@ -1,6 +1,6 @@
 # Sub-agents
 
-Last verified: 2026-12-11
+Last verified: 2026-12-23
 
 A **sub-agent** is an ordinary Agent with a stored **parent**, another Agent of the same account.
 An Agent makes, lists, renames and deletes its own sub-agents with the `dam` CLI and its own key, through the same [access](access.md) decision as every other caller.
@@ -37,7 +37,6 @@ A list across Agents reaches, for an Agent, itself and its own sub-agents.
 
 Everything inside a sub-agent is decided on the sub-agent, through `parentAgent`: its sessions, files and machine, starting, stopping and restarting it, and its schedules.
 A sub-agent holds nothing its parent does not, so none of this reaches more than the parent holds.
-What the owner grants a sub-agent beyond that, its parent reaches too, and so does whoever steers the parent.
 What binds a parent there is what the platform enforces outside the machine: network rules and their approvals, Connections, spend and every platform call.
 A prompt a parent sends names the parent as its Sender, by its name ([agent editors](agent-editors.md#who-did-what)).
 No Agent prompts itself or enters its own machine, since the `agent` role includes neither `sessions:manage` nor `terminal:manage`.
@@ -90,11 +89,12 @@ The service decides the rest from the parent:
 A harness or a model that no provider of the parent runs is refused, and nothing is made.
 Its parent or the owner grants it more ([granting](granting.md)).
 
-What a sub-agent holds is a copy, taken when it is made.
-A later change to its parent's Connections, scopes, web search control or tool approval does not reach it.
-The platform's automatic grants skip a sub-agent: the owner's first provider and the install's shared provider go to Agents of the account only.
-The web app says so on the Providers and network pages of a parent and of each sub-agent.
-Switching a Connection or a provider off on a parent names the sub-agents that hold it, and offers to remove it from them too.
+A sub-agent holds each Connection as its parent does, and loses it with its parent ([granting](granting.md#a-connection)).
+Its tool approval is a copy taken at create.
+Its [web search control](web-search-control.md) stays on while its parent's is; its parent's search rule holds too.
+The platform's automatic grants skip a sub-agent: the owner's first provider and the install's shared provider go to top-level Agents only.
+The web app says so on the Providers, Connections and network pages of a parent and of each sub-agent.
+Switching a Connection or provider off on a parent names the sub-agents that lose it too.
 
 ### In the web app and the CLI
 
@@ -124,6 +124,7 @@ The orphan sweep ([persistence](persistence.md#lifetime)) forgets the records of
 - A sub-agent has one parent, in its own account, which never changes.
 - Sub-agents are one level deep, whichever code writes the record.
 - A new sub-agent holds no Connection its parent does not hold.
+- A sub-agent's request goes out only when its parent's network rules, or the owner for both, allow it.
 - No Agent disables or enables an Agent.
 - An Agent never renames or deletes itself, its parent or a sibling.
 - Deleting an Agent through the platform deletes its sub-agents.

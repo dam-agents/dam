@@ -20,7 +20,7 @@ import { unaddressableRivalHost } from "api-server-api";
 import { buildConnection } from "../../modules/connections/domain/build-connection.js";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 
-const catalog = buildCatalog();
+const catalog = buildCatalog({}, { githubPersonalAccessTokens: true });
 
 function templateContributions(id: string): Contribution[] {
   const template = catalog.find((t) => t.id === id);
