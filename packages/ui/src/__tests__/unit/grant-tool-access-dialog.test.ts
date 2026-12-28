@@ -389,7 +389,7 @@ describe("the rules of a tool for some calls", () => {
     expect(await saved()).toEqual({ when });
   });
 
-  // TEST_SCENARIO: a rule written elsewhere holds a value and a name the server does not list, and compares a list as one value. The form shows all as stored and says what the last does. Keeping the rule as it is changes nothing. The owner then drops two conditions and types another value in place of the first, which stays in sight until it is kept. The second rule stays as it was, and is alone once the first is removed.
+  // TEST_SCENARIO: a rule written elsewhere holds a value and a name the server does not list, and compares a list as one value. The form shows all as stored and says what the last does. Its values of two kinds are not marked, and keeping the rule as it is changes nothing. The owner then drops two conditions and types another value in place of the first, which stays in sight until it is kept. The second rule stays as it was, and is alone once the first is removed.
   it("changes and removes a stored rule the list does not fit", async () => {
     const matchExpressions: ArgumentRule["matchExpressions"] = [
       { key: "method", operator: "In", values: ["old"] },
@@ -410,7 +410,12 @@ describe("the rules of a tool for some calls", () => {
     expect(field("-typed-key", 1).value).toBe("gone");
     expect(field("-operator", 2).value).toBe("NotIn");
     expect(field("-note", 2).textContent).toContain("holds for every call");
+    const marked = field("-value-items", 2).querySelector(
+      "[aria-invalid=true]",
+    );
+    expect(marked).toBeNull();
     await keep();
+    expect(byTestId("argument-rule-submit")).toBeNull();
     expect(byTestId("grant-tool-access-submit")!.hasAttribute("disabled")).toBe(
       true,
     );
@@ -430,7 +435,7 @@ describe("the rules of a tool for some calls", () => {
     expect(await saved()).toEqual({ rule: "block", when: [second] });
   });
 
-  // TEST_SCENARIO: the owner of a restricted Agent, which gets no Allow, opens the form, closes it, and opens it again. The form waits for the server and offers nothing it read before. This time the server fails, so they type a name, look at another tab and come back, and the app reads the list again. The form stays as it is while that read runs and after it.
+  // TEST_SCENARIO: the owner of a restricted Agent, which gets no Allow, opens the form, closes it, and opens it again. The form waits for the server and offers nothing it read before. This time the server fails, so they type a name, add 2 as text, then make it a number, look at another tab and come back, and the app reads the list again. The form stays as it is while that read runs and after it, and the rule compares the number 2.
   it("reads the arguments at each opening, and not under an open form", async () => {
     open({ ...READ_ONLY, write: "ask" }, SLACK, true);
     await add();
@@ -444,8 +449,9 @@ describe("the rules of a tool for some calls", () => {
     expect(field("-key")).toBeNull();
     await step(() => answered(Promise.reject(new Error("down"))));
     await fill("-typed-key", "repo");
-    await fill("-kind", "number");
     await fill("-value", "2");
+    await click("argument-expression-0-value-add");
+    await fill("-kind", "number");
     const failed = answered;
     await step(() => {
       focusManager.setFocused(false);

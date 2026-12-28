@@ -14,6 +14,7 @@ import {
   ruleDraft,
   ruleOf,
   withKey,
+  withKind,
   withPicked,
 } from "../../modules/connections/lib/argument-rule-form.js";
 
@@ -36,7 +37,11 @@ describe("the form of a rule for some calls", () => {
   // TEST_SCENARIO: the owner fills in one condition and keeps the rule, with the last value typed but not added. It becomes an expression with its values by kind, or is refused with what to change.
   it.each<[Partial<ExpressionDraft>, unknown]>([
     [{ typed: " x " }, [" x "]],
-    [{ typed: "42", kind: "number", values: ["42"] }, ["42", 42]],
+    [{ typed: "42", kind: "number", values: [7] }, [7, 42]],
+    [
+      { kind: "number", values: ["42"] },
+      "Remove the values that are not a number",
+    ],
     [{ typed: "x", values: ["x"] }, ["x"]],
     [{ typed: "True ", kind: "boolean" }, [true]],
     [{ typed: "x", operator: "Exists" }, undefined],
@@ -114,6 +119,51 @@ describe("the form of a rule for some calls", () => {
     expect(draftOf(rule, "ask", KNOWN).expressions[0]?.kind).toBe("number");
     expect(draftOf(undefined, "ask", KNOWN).rule).toBe("block");
     expect(draftOf(undefined, "block", KNOWN).rule).toBe("ask");
+  });
+
+  // TEST_SCENARIO: the owner adds "500" as text, then sees the argument takes numbers and changes the kind. Every value of the condition takes the new kind where it can, and one that cannot stays as it was, so the form refuses it.
+  it("gives every value of a condition the kind the owner changes to", () => {
+    const changed = (values: unknown[], kind: ExpressionDraft["kind"]) =>
+      withKind(filled({ values: values as ExpressionDraft["values"] }), kind);
+    expect(changed(["500", 500, "abc"], "number").values).toEqual([500, "abc"]);
+    expect(changed([500, true], "text").values).toEqual(["500", "true"]);
+    expect(changed(["True", 1], "boolean").values).toEqual([true, 1]);
+    expect(changed(["500"], "number").kind).toBe("number");
+  });
+
+  // TEST_SCENARIO: the owner types a name the server does not list and adds "42" as text, then picks the listed argument that takes numbers, and later leaves it again. The values take the kind the name gives, where they can, as they would for a kind the owner changes.
+  it("gives the values the kind a new name gives", () => {
+    const typed = filled({ key: "numbe", values: ["42", "abc"] });
+    const picked = withKey(typed, "number", KNOWN);
+    expect(picked.values).toEqual([42, "abc"]);
+    expect(withKey(picked, "number_ref", KNOWN).values).toEqual(["42", "abc"]);
+    expect(withKey(typed, "other", KNOWN).values).toEqual(["42", "abc"]);
+  });
+
+  // TEST_SCENARIO: a rule written with the CLI compares values of several kinds. The form keeps it as it is, while a value of another kind added in the form is refused.
+  it("keeps the stored values of a condition whatever their kind", () => {
+    for (const values of [
+      ["C1", 42],
+      [42, "C1"],
+      ["x", true],
+    ]) {
+      const matchExpressions = [{ key: "to", operator: "In" as const, values }];
+      const stored = { matchExpressions, rule: "allow" as const };
+      const read = ruleDraft.safeParse(draftOf(stored, "ask", KNOWN));
+      expect(read.success).toBe(true);
+      expect(ruleOf(read.data!)).toEqual(stored);
+    }
+    const stored = {
+      matchExpressions: [
+        { key: "to", operator: "In" as const, values: ["C1"] },
+      ],
+      rule: "allow" as const,
+    };
+    const draft = draftOf(stored, "ask", KNOWN);
+    const added = { ...draft.expressions[0]!, values: ["C1", 42] };
+    expect(
+      ruleDraft.safeParse({ ...draft, expressions: [added] }).success,
+    ).toBe(false);
   });
 
   // TEST_SCENARIO: a comparison leaves something open, or can tell no calls apart, since the server says the argument is a list or an object.

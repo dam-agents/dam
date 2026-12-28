@@ -2,9 +2,10 @@ import { Close } from "@carbon/icons-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 
 interface Props {
-  items: readonly { key: string; text: string }[];
+  items: readonly { key: string; text: string; invalid?: boolean }[];
   onRemove: (index: number) => void;
   typed: string;
   onType: (text: string) => void;
@@ -15,7 +16,7 @@ interface Props {
   testId: string;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a list the owner types one item at a time: each item with a button that removes it, then a field whose Enter or Add puts its text in the list.
+// UNIT_BOUNDARY_DESCRIPTION: a list the owner types one item at a time: each item with a button that removes it, then a field whose Enter or Add puts its text in the list. An item marked invalid is shown so.
 export function TypedList({
   items,
   onRemove,
@@ -31,10 +32,14 @@ export function TypedList({
     <div className="flex flex-1 flex-col gap-2">
       {items.length > 0 && (
         <ul className="flex flex-wrap gap-1.5" data-testid={`${testId}-items`}>
-          {items.map(({ key, text }, i) => (
+          {items.map(({ key, text, invalid: wrong }, i) => (
             <li
               key={key}
-              className="inline-flex max-w-full items-center gap-1 rounded-md bg-muted py-0.5 pl-2 pr-1 font-mono text-xs"
+              aria-invalid={wrong}
+              className={cn(
+                "inline-flex max-w-full items-center gap-1 rounded-md bg-muted py-0.5 pl-2 pr-1 font-mono text-xs",
+                wrong && "text-destructive ring-1 ring-destructive",
+              )}
             >
               <span className="min-w-0 break-all">{text}</span>
               <button

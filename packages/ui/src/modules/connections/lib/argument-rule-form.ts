@@ -101,6 +101,31 @@ export function valueOf(
     .exhaustive();
 }
 
+const KIND_OF_VALUE: Record<ValueKind, string> = {
+  text: "string",
+  number: "number",
+  boolean: "boolean",
+};
+
+const NOT_OF_KIND: Record<ValueKind, string> = {
+  text: "text",
+  number: "a number",
+  boolean: "true or false",
+};
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a value has the kind of its condition. */
+export function ofKind(value: ArgumentValue, kind: ValueKind): boolean {
+  return typeof value === KIND_OF_VALUE[kind];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a value of a condition may stay: it has the condition's kind, or the stored rule already held it, as a rule written elsewhere may compare values of several kinds. */
+export function fitsKind(
+  value: ArgumentValue,
+  expression: Pick<ExpressionDraft, "kind" | "stored">,
+): boolean {
+  return ofKind(value, expression.kind) || expression.stored.includes(value);
+}
+
 const expressionDraft = z
   .object({
     key: z.string().regex(/\S/, "Name an argument"),
@@ -108,6 +133,7 @@ const expressionDraft = z
     values: z.array(z.union([z.string(), z.number(), z.boolean()])),
     kind: z.enum(kindNames),
     typed: z.string(),
+    stored: z.array(z.union([z.string(), z.number(), z.boolean()])),
   })
   .superRefine((expression, context) => {
     const compares = comparesValues(expression.operator);
@@ -124,6 +150,15 @@ const expressionDraft = z
           expression.kind === "number"
             ? "This is not a number"
             : "Type true or false",
+      });
+    else if (
+      compares &&
+      expression.values.some((value) => !fitsKind(value, expression))
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["typed"],
+        message: `Remove the values that are not ${NOT_OF_KIND[expression.kind]}`,
       });
     else if (compares && !typed && expression.values.length === 0)
       context.addIssue({
@@ -158,6 +193,7 @@ export const NEW_EXPRESSION: ExpressionDraft = {
   values: [],
   kind: "text",
   typed: "",
+  stored: [],
 };
 
 /* UNIT_BOUNDARY_DESCRIPTION: whether a rule lets a forbidden value through when a call writes it another way: it blocks some values, or allows all but some. Values are compared exactly. An ask is read as the one of the two it is beside the tool's own rule. */
@@ -188,7 +224,7 @@ export function valueKindOf(
   return type === "object" ? undefined : type;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: a condition with its argument's name changed. A value typed for it is of the kind the server says the argument has. Where the server says none the owner chooses the kind, starting from text once a listed name is left. */
+/* UNIT_BOUNDARY_DESCRIPTION: a condition with its argument's name changed. A value typed for it is of the kind the server says the argument has. Where the server says none the owner chooses the kind, starting from text once a listed name is left. The values take the new kind as they do for a kind the owner changes. */
 export function withKey(
   expression: ExpressionDraft,
   key: string,
@@ -197,7 +233,7 @@ export function withKey(
   const listed = valueKindOf(argumentOf(key, known));
   const left = valueKindOf(argumentOf(expression.key, known));
   const kind = listed ?? (left ? "text" : expression.kind);
-  return { ...expression, key, kind };
+  return withKind({ ...expression, key }, kind);
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: a condition on an argument picked from the server's list. The comparison stays where the argument can have it. */
@@ -225,7 +261,7 @@ function draftOfExpression(
       ? (typeof first as "number" | "boolean")
       : "text";
   const draft = withKey({ ...NEW_EXPRESSION, kind }, key, known);
-  return { ...draft, operator, values };
+  return { ...draft, operator, values, stored: values };
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the form of a stored rule, or of a new one, which starts as the strictest rule that differs from the tool's own. */
@@ -245,6 +281,17 @@ export function draftOf(
       draftOfExpression(expression, known),
     ),
   };
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: a condition whose values all take the kind the owner changes to, where they can: 500 becomes the text "500", and the text "500" the number 500. A value that cannot take it stays as it was, so the form refuses it until the owner removes it, unless the stored rule held it. */
+export function withKind(
+  expression: ExpressionDraft,
+  kind: ValueKind,
+): ExpressionDraft {
+  const converted = expression.values.map((value) =>
+    ofKind(value, kind) ? value : (valueOf(String(value), kind) ?? value),
+  );
+  return { ...expression, kind, values: [...new Set(converted)] };
 }
 
 export function withTypedValue(expression: ExpressionDraft): ExpressionDraft {

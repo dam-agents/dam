@@ -13,6 +13,7 @@ import {
   argumentOf,
   comparesValues,
   type ExpressionDraft,
+  fitsKind,
   noteOf,
   type Operator,
   OPERATORS,
@@ -22,6 +23,7 @@ import {
   type ValueKind,
   valueKindOf,
   withKey,
+  withKind,
   withPicked,
   withTypedValue,
 } from "../lib/argument-rule-form.js";
@@ -246,6 +248,7 @@ function ExpressionValues({
             items={typedOnly.map((value) => ({
               key: JSON.stringify(value),
               text: JSON.stringify(value),
+              invalid: !fitsKind(value, expression),
             }))}
             onRemove={(i) => change({ values: without(typedOnly[i]!) })}
             typed={expression.typed}
@@ -264,7 +267,7 @@ function ExpressionValues({
                 data-testid={`${testId}-kind`}
                 value={expression.kind}
                 onChange={(event) =>
-                  change({ kind: event.target.value as ValueKind })
+                  change(withKind(expression, event.target.value as ValueKind))
                 }
               >
                 {Object.entries(VALUE_KINDS).map(([kind, words]) => (
