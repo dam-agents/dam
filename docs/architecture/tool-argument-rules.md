@@ -102,6 +102,7 @@ They are not stored, and an owner can type a name the server does not list.
 
 - An argument rule applies only to a call for which every one of its expressions holds exactly, in one of the ways a server may read the call's names.
 - A refusal and the log name the arguments a rule reads, never a value of the call.
+- A call blocked for how it spells its names or its arguments key is told so, and how to send it again; the owner's rules still decide the call sent again.
 - A tool without argument rules is decided as if there were none.
 
 ## Related

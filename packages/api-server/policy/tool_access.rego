@@ -259,6 +259,8 @@ colliding_by_grant[id] := {tool | some tool, names in by_tool; count(folded_by_g
 	some id, by_tool in names_by_grant
 }
 
+rule_names(g, tool) := object.get(names_by_grant[g.connection.id], tool, set())
+
 folded_names(g, tool) := object.get(folded_by_grant[g.connection.id], tool, set())
 
 # Where every name of a call is either one a rule names, or one no reading takes
@@ -376,7 +378,28 @@ decided_by(g, call) := first([rule.matchExpressions |
 	rule.rule == given
 ])
 
-naming_rule(decision, indexes) := object.union(decision, {"by": by}) if {
+# A call blocked for how it spells its arguments key, or for two names that read
+# as one, where the tool's own rule does not block, says which, so the Agent can
+# send it again. It names the rule's names, never what the call sent.
+spelled(g, call) := {"kind": "arguments"} if {
+	call.argumentsKey != "arguments"
+} else := {"kind": "twice", "names": twice} if {
+	near_miss(g, call)
+	near := candidates(g, call)
+	ambiguous(near)
+	twice := sort([key |
+		some key in rule_names(g, call.tool)
+		count([sent | some sent in near; name(sent, "loose") == name(key, "loose")]) > 1
+	])
+}
+
+naming_rule(decision, indexes) := object.union(decision, {"spelled": spelling}) if {
+	decision.outcome == "refuse"
+	g := giver(indexes)
+	call := calls[first(indexes)]
+	tool_rule(g, call.tool) != "block"
+	spelling := spelled(g, call)
+} else := object.union(decision, {"by": by}) if {
 	by := decided_by(giver(indexes), calls[first(indexes)])
 } else := decision
 

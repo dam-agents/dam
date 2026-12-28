@@ -1,5 +1,7 @@
 import { PLATFORM_REFUSAL_HEADER } from "api-server-api";
+import { match } from "ts-pattern";
 import type { JsonRpcId } from "./mcp-tool-calls.js";
+import type { ToolAccessSpelling } from "./tool-access-policy.js";
 
 export interface ToolAccessRefusal {
   readonly status: number;
@@ -74,7 +76,7 @@ function firstOf(names: readonly string[]): string {
   return `${toolList(names.slice(0, MAX_SHOWN_TOOLS))}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call of a tool that is blocked for this agent. It is a JSON-RPC error on a successful HTTP reply, one for each request of the body that has an id, and none for an answer the client sent to the server, so the MCP client hands the text to the agent as the tool's error and the session goes on. The text says that the platform's gateway refused the call, not the server, names the tool and the Connection, says the tool is blocked for this agent, and says who can allow it and where. When the owner's rule for some calls of the first refused tool refused it (`by`), the text says so and names the arguments that rule reads, at most five and then how many more there are, never a value.
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call of a tool that is blocked for this agent. It is a JSON-RPC error on a successful HTTP reply, one for each request of the body that has an id, and none for an answer the client sent to the server, so the MCP client hands the text to the agent as the tool's error and the session goes on. The text says that the platform's gateway refused the call, not the server, names the tool and the Connection, says the tool is blocked for this agent, and says who can allow it and where. When the owner's rule for some calls of the first refused tool refused it (`by`), the text says so and names the arguments that rule reads, at most five and then how many more there are, never a value. When the first refused call was blocked for how it is spelled (`spelled`), the text says the call was not made, why, how to send it again, and that the call sent again is still decided by the owner's rules, and names no way to the owner, who cannot change the spelling.
 export function refusedToolCalls(
   limit: ToolAccessLimit,
   input: {
@@ -82,9 +84,35 @@ export function refusedToolCalls(
     ids: readonly JsonRpcId[];
     batch: boolean;
     by?: readonly string[];
+    spelled?: ToolAccessSpelling;
   },
 ): ToolAccessRefusal {
   const unsent = input.batch ? " No request of this batch was sent." : "";
+  if (input.spelled) {
+    const calls =
+      input.refused.length === 1
+        ? `the call of the tool ${toolList(input.refused)} was not made, because it`
+        : `calls of the tools ${toolList(input.refused)} were not made, because the first`;
+    const still =
+      "The call sent again is still decided by the owner's rules for this tool.";
+    const why = match(input.spelled)
+      .with(
+        { kind: "arguments" },
+        () =>
+          'sends its arguments under a key other than "arguments", which a server may not read. Send them under "arguments".',
+      )
+      .with(
+        { kind: "twice" },
+        ({ names }) =>
+          `names the ${names.length === 1 ? "argument" : "arguments"} ${firstOf(names)} more than once, in spellings a server may read as one. Send each argument once, as the tool names it.`,
+      )
+      .exhaustive();
+    return jsonRpcErrors(
+      `Refused by the platform's egress gateway, not by ${limit.host}: ${calls} ${why} ${still}${unsent}`,
+      input.ids,
+      input.batch,
+    );
+  }
   const tools =
     input.refused.length === 1
       ? `the tool ${toolList(input.refused)} is`

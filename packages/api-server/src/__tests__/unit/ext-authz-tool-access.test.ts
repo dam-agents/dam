@@ -1536,8 +1536,10 @@ describe("a rule on the arguments of a call at the gate", () => {
     ...toolCall("notes_write"),
     params: { name: "notes_write", arguments: args },
   });
+  const STILL_DECIDED =
+    "The call sent again is still decided by the owner's rules for this tool.";
 
-  // TEST_SCENARIO: the owner lets the agent write notes without asking only into one folder. A call that sends that folder under "Arguments" is refused, since a server that reads the key exactly would see no folder; under "arguments" it passes, and a tool without argument rules keeps its own rule whatever the key. Two keys count as one only where a reader matching keys letter by letter in any case takes them so: "Straße" and "Strasse" stay two.
+  // TEST_SCENARIO: the owner lets the agent write notes without asking only into one folder. A call that sends that folder under "Arguments" is refused, since a server that reads the key exactly would see no folder, and told that sent again under "arguments" it is still decided by the owner's rules; under "arguments" it passes, and a tool without argument rules keeps its own rule whatever the key. Two keys count as one only where a reader matching keys letter by letter in any case takes them so: "Straße" and "Strasse" stay two.
   it("refuses a call whose arguments key is spelled otherwise where rules read it", async () => {
     const { send } = holding({
       matchExpressions: [
@@ -1552,12 +1554,34 @@ describe("a rule on the arguments of a call at the gate", () => {
     expect(await send(bodyOf(spelled("notes_write", "arguments")))).toBe(
       "allow",
     );
-    refusalOf(await send(bodyOf(spelled("notes_write", "Arguments"))));
+    const { body } = refusalOf(
+      await send(bodyOf(spelled("notes_write", "Arguments"))),
+    );
+    const message = JSON.parse(body).error.message;
+    expect(message).toContain(
+      'sends its arguments under a key other than "arguments"',
+    );
+    expect(message).toContain(STILL_DECIDED);
+    expect(message).not.toContain("blocked for this agent");
     expect(await send(bodyOf(spelled("notes_read", "Arguments")))).toBe(
       "allow",
     );
     const twoKeys = write({ folder: "scratch", Straße: 1, Strasse: 2 });
     expect(await send(bodyOf(twoKeys))).toBe("allow");
+  });
+
+  // TEST_SCENARIO: the owner lets the agent write without asking into a folder it names, and the agent names the folder twice, as "folder" and "fol-der". The call is refused, and the refusal names the argument the rule reads and says to send it once, still decided by the owner's rules, without a value.
+  it("says a call is refused for naming an argument twice", async () => {
+    const { send } = holding({
+      matchExpressions: [{ key: "folder", operator: "Exists" }],
+      rule: "allow",
+    });
+    const sent = write({ folder: "scratch", "fol-der": "main" });
+    const { body } = refusalOf(await send(bodyOf(sent)));
+    const message = JSON.parse(body).error.message;
+    expect(message).toContain('names the argument "folder" more than once');
+    expect(message).toContain(STILL_DECIDED);
+    expect(message).not.toMatch(/scratch|main|blocked for this agent/);
   });
 
   // TEST_SCENARIO: the owner lets the agent write notes but never close one, with a rule that reads seven arguments. A call that closes one is refused and any other call passes. The refusal and its log line name five of the seven, and hold neither the call's values nor the rule's.

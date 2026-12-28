@@ -65,7 +65,11 @@ export interface ToolAccessQuestion {
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the policy's decision on one request. A pass names the Connections its tool calls go to. `read-body` asks for the question again with the body, which only a POST that a grant limits needs. A hold names the call that asks and the Connection it is filed for. A refusal says which refusal, the Connection it names, the host it was found on, and what it refused: places in the body's `methods` for `channel-method`, else in its `calls`. `by` is the expressions of the argument rule that gave the first refused or the held call its rule, when one did. */
+/* UNIT_BOUNDARY_DESCRIPTION: the policy's decision on one request. A pass names the Connections its tool calls go to. `read-body` asks for the question again with the body, which only a POST that a grant limits needs. A hold names the call that asks and the Connection it is filed for. A refusal says which refusal, the Connection it names, the host it was found on, and what it refused: places in the body's `methods` for `channel-method`, else in its `calls`. `by` is the expressions of the argument rule that gave the first refused or the held call its rule, when one did. `spelled` says that the first refused call was blocked for how it is spelled, before its rules are read: its arguments under a key other than `arguments`, or names that read as one, with the names of the rule they read as. */
+export type ToolAccessSpelling =
+  | { readonly kind: "arguments" }
+  | { readonly kind: "twice"; readonly names: readonly string[] };
+
 export type ToolAccessDecision =
   | { readonly outcome: "pass"; readonly connections: readonly string[] }
   | { readonly outcome: "read-body" }
@@ -93,6 +97,7 @@ export type ToolAccessDecision =
       readonly host: string;
       readonly refused: readonly number[];
       readonly by?: readonly ArgumentExpression[] | undefined;
+      readonly spelled?: ToolAccessSpelling | undefined;
     };
 
 /* UNIT_BOUNDARY_DESCRIPTION: the tool-access policy: a question in, a decision out. It rejects when it cannot decide, and the gate refuses the request, so the step fails closed. */

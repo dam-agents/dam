@@ -331,6 +331,20 @@ test_a_decision_carries_the_expressions_that_gave_it if {
 	not ask([writer(object.union(entry, {"rule": "block"}))], calls_w({"b": 1})).by
 }
 
+# A call blocked for how it spells a name or its arguments key says so, so the
+# Agent can send it again; where the tool's own rule blocks, that is the reason.
+test_a_block_for_a_spelling_says_which if {
+	allows := {"when": [rule("allow", [exists("pull_number"), exists("draft")])]}
+	twice := ask([writer(allows)], calls_w({"pullNumber": 1, "pull_number": 2, "draft": true}))
+	twice.outcome == "refuse"
+	twice.spelled == {"kind": "twice", "names": ["pull_number"]}
+	not twice.by
+	keyed := ask([writer(allows)], [{"tool": "w", "arguments": {"pull_number": 1}, "argumentsKey": "Arguments"}])
+	keyed.spelled == {"kind": "arguments"}
+	not ask([writer(object.union(allows, {"rule": "block"}))], calls_w({"pullNumber": 1, "pull_number": 2})).spelled
+	not ask([writer({"when": [rule("block", [exists("b")])]})], calls_w({"b": 1})).spelled
+}
+
 test_an_argument_rule_the_policy_cannot_read_gives_no_decision if {
 	good := rule("block", [is_in("a", ["x"])])
 	given({"rule": "allow", "when": [good]}, {}) == "allow"

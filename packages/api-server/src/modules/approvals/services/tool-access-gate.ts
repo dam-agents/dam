@@ -239,7 +239,7 @@ export function createToolAccessGate(deps: {
         },
       }))
       .with({ outcome: "refuse" }, (refusing) => {
-        const { refusal, connection, host, refused, by } = refusing;
+        const { refusal, connection, host, refused, by, spelled } = refusing;
         const limit = { ...connectionOf(connection), host };
         const ids = messages.flatMap((message) =>
           message.request && message.id !== undefined ? [message.id] : [],
@@ -293,9 +293,11 @@ export function createToolAccessGate(deps: {
                 ids,
                 batch,
                 ...(read && { by: read }),
+                ...(spelled && { spelled }),
               }),
               {
                 tools: tools.map(loggedName),
+                ...(spelled && { spelled: spelled.kind }),
                 ...(read && {
                   ruleArguments: read
                     .slice(0, MAX_LOGGED_TOOLS)
