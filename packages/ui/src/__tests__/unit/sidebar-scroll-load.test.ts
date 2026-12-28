@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: With a filter on an Agent, each View more fills the next five rows of matching Sessions: the list loads one page after another while its rows fall short and the Agent has more, and stops at five more rows or at the list's end, where it no longer offers View more. One click loads at most five pages, saying it is looking, then offers Keep looking. The list names the filter and offers to clear it, and an open Session the filter would hide is marked as open.
+// TEST_OVERVIEW: An Agent's Sessions in the sidebar load page by page while the end of the list is in sight, with no click, and stop at the list's end. A page that failed is asked for again after ten seconds. While few Sessions match a filter, at most five pages load in a row, then the list offers Keep looking. A sleeping Agent is asked for nothing. The list names the filter and offers to clear it, and an open Session the filter would hide is marked as open.
 import { createElement } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -96,6 +96,7 @@ function setList(over: Record<string, unknown>) {
     sessions: [],
     rowState: () => ({ active: false }),
     operable: true,
+    answerable: true,
     loading: false,
     provisional: false,
     failed: false,
@@ -108,6 +109,19 @@ function setList(over: Record<string, unknown>) {
     ...over,
   };
 }
+
+let endInSight = true;
+vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+vi.stubGlobal(
+  "IntersectionObserver",
+  class {
+    constructor(private seen: (records: unknown[]) => void) {}
+    observe() {
+      this.seen([{ isIntersecting: endInSight }]);
+    }
+    disconnect() {}
+  },
+);
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -127,7 +141,7 @@ const shown = () =>
   [...container.querySelectorAll("[data-session-id]")].map((el) =>
     el.getAttribute("data-session-id"),
   );
-const viewMore = () =>
+const keepLooking = () =>
   container.querySelector<HTMLButtonElement>(
     "[data-testid='sidebar-agent-sessions-more']",
   );
@@ -136,86 +150,90 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   fake.filter = null;
+  endInSight = true;
+  vi.useRealTimers();
 });
 
-// TEST_SCENARIO: the first page brings two matching Sessions and the Agent has more; one View more loads pages until ten rows show, also when a page brings only two, and loads no page once they do.
-it("loads pages after View more until the rows fill the next five", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+function loadPage(render: () => void, over: Record<string, unknown>) {
+  setList({ ...over, isFetchingNextPage: true });
+  render();
+  setList(over);
+  render();
+}
+
+// TEST_SCENARIO: every listed Session shows at once; the next page loads only when the end comes in sight, and none loads once the list has ended.
+it("loads the next page at the end of the list and stops at the last one", () => {
   const fetchNextPage = vi.fn(async () => {});
-  setList({ sessions: sessions(2), hasNextPage: true, fetchNextPage });
+  endInSight = false;
+  setList({ sessions: sessions(12), hasNextPage: true, fetchNextPage });
   const render = mount();
-  expect(shown()).toEqual(["s1", "s2"]);
+  expect(shown()).toHaveLength(12);
   expect(fetchNextPage).not.toHaveBeenCalled();
 
-  await act(async () => viewMore()?.click());
-  expect(fetchNextPage).toHaveBeenCalledTimes(1);
-
-  setList({
-    sessions: sessions(4),
+  endInSight = true;
+  loadPage(render, {
+    sessions: sessions(12),
     hasNextPage: true,
-    isFetchingNextPage: true,
     fetchNextPage,
   });
-  render();
-  setList({ sessions: sessions(4), hasNextPage: true, fetchNextPage });
-  render();
-  expect(fetchNextPage).toHaveBeenCalledTimes(2);
-
-  setList({ sessions: sessions(12), hasNextPage: true, fetchNextPage });
-  render();
-  expect(shown()).toHaveLength(10);
-  expect(fetchNextPage).toHaveBeenCalledTimes(2);
-  expect(viewMore()).not.toBeNull();
-});
-
-// TEST_SCENARIO: the list ends before the next five fill; the rows that match show, and View more is no longer offered.
-it("stops at the end of the list and offers no View more", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const fetchNextPage = vi.fn(async () => {});
-  setList({ sessions: sessions(5), hasNextPage: true, fetchNextPage });
-  const render = mount();
-  await act(async () => viewMore()?.click());
   expect(fetchNextPage).toHaveBeenCalledTimes(1);
 
-  setList({ sessions: sessions(7), hasNextPage: false, fetchNextPage });
-  render();
-  expect(shown()).toHaveLength(7);
+  loadPage(render, { sessions: sessions(20), fetchNextPage });
+  expect(shown()).toHaveLength(20);
   expect(fetchNextPage).toHaveBeenCalledTimes(1);
-  expect(viewMore()).toBeNull();
+  expect(keepLooking()).toBeNull();
 });
 
-// TEST_SCENARIO: no Session matches page after page (Unread on an Agent whose latest sessions are all read); one click loads five pages while the button says it is looking, then stops and offers Keep looking, which loads five more.
-it("loads at most five pages per click, then offers Keep looking", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+// TEST_SCENARIO: no Session matches page after page; five pages load while the list says it is looking, then it stops and offers Keep looking, which goes on.
+it("loads at most five pages in a row, then offers Keep looking", async () => {
   const fetchNextPage = vi.fn(async () => {});
-  setList({ sessions: [], hasNextPage: true, fetchNextPage });
+  const none = { sessions: [], hasNextPage: true, fetchNextPage };
+  setList(none);
   const render = mount();
-  expect(container.textContent).toContain("None of the latest sessions match.");
-  expect(viewMore()?.textContent).toBe("Look further");
-
-  await act(async () => viewMore()?.click());
-  expect(viewMore()?.textContent).toContain("Looking for more…");
-  for (let page = 1; page < 8; page++) {
-    setList({
-      sessions: [],
-      hasNextPage: true,
-      isFetchingNextPage: true,
-      fetchNextPage,
-    });
-    render();
-    setList({ sessions: [], hasNextPage: true, fetchNextPage });
-    render();
-  }
+  expect(keepLooking()?.textContent).toContain("Looking for more…");
+  for (let page = 1; page < 8; page++) loadPage(render, none);
   expect(fetchNextPage).toHaveBeenCalledTimes(5);
-  expect(viewMore()?.textContent).toBe("Keep looking");
+  expect(keepLooking()?.textContent).toBe("Keep looking");
+  expect(container.textContent).toContain("None of the latest sessions match.");
 
-  await act(async () => viewMore()?.click());
+  await act(async () => keepLooking()?.click());
   expect(fetchNextPage).toHaveBeenCalledTimes(6);
+});
+
+// TEST_SCENARIO: a page fails; the list offers no Retry and asks again by itself after ten seconds.
+it("asks again by itself after a failed page", () => {
+  vi.useFakeTimers();
+  const fetchNextPage = vi.fn(async () => {});
+  setList({
+    sessions: sessions(5),
+    hasNextPage: true,
+    fetchNextPageFailed: true,
+    fetchNextPage,
+  });
+  mount();
+  expect(container.textContent).not.toContain("Retry");
+  act(() => vi.advanceTimersByTime(9_000));
+  expect(fetchNextPage).not.toHaveBeenCalled();
+  act(() => vi.advanceTimersByTime(1_000));
+  expect(fetchNextPage).toHaveBeenCalledTimes(1);
+});
+
+// TEST_SCENARIO: the Agent sleeps while older Sessions remain; nothing is asked, and the list says why it ends here.
+it("asks a sleeping Agent for nothing", () => {
+  const fetchNextPage = vi.fn(async () => {});
+  setList({
+    sessions: sessions(5),
+    hasNextPage: true,
+    answerable: false,
+    fetchNextPage,
+  });
+  mount();
+  expect(fetchNextPage).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("once the agent is awake");
 });
 
 // TEST_SCENARIO: a filter is on; the list names it and Clear filter sets the Agent's filter back to the default.
 it("names the filter and clears it", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   setList({ sessions: sessions(2) });
   mount();
   expect(
@@ -238,7 +256,6 @@ it("names the filter and clears it", async () => {
 
 // TEST_SCENARIO: the open Session is a Slack thread, which the Chat filter hides; it stays in the list, marked as outside the filter, while matching rows are not marked.
 it("keeps the open Session and marks it outside the filter", () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const slack = { ...session(9), type: "channel_slack", mode: "chat" };
   setList({
     sessions: [session(1), slack],
@@ -250,21 +267,4 @@ it("keeps the open Session and marks it outside the filter", () => {
     ...container.querySelectorAll("[data-outside-filter='true']"),
   ].map((el) => el.getAttribute("data-session-id"));
   expect(marked).toEqual(["s9"]);
-});
-
-// TEST_SCENARIO: after a View more the user picks another filter; the list starts again at five rows and loads no page by itself, as with no click at all.
-it("starts again at five rows when the filter changes", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const fetchNextPage = vi.fn(async () => {});
-  setList({ sessions: sessions(12), hasNextPage: true, fetchNextPage });
-  const render = mount();
-  await act(async () => viewMore()?.click());
-  expect(shown()).toHaveLength(10);
-
-  fake.filter = { channelTypes: new Set(["chat"]), state: "unread" };
-  setList({ sessions: [], hasNextPage: true, fetchNextPage });
-  render();
-  render();
-  expect(fetchNextPage).not.toHaveBeenCalled();
-  expect(viewMore()?.textContent).toBe("Look further");
 });
