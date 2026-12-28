@@ -281,7 +281,7 @@ export function buildConnectCommand(
         "  dam connection connect slack --mode allow-all   # the mode also allows posting as you\n" +
         "  dam connection connect slack --mode needs-approval   # the mode asks before each write\n" +
         "  dam connection connect github-enterprise --host research.ghe.example.com\n" +
-        "  dam connection connect github-pat   # the token is entered on a DAM web page\n" +
+        "  dam connection connect github-pat   # where the install offers tokens; entered on a DAM web page\n" +
         "  dam connection connect custom-header --host api.example.com \\\n" +
         "      --header-name X-API-Key --value-format '{value}'   # the key, on the page\n" +
         "  dam connection connect custom-client-credentials --host api.example.com \\\n" +

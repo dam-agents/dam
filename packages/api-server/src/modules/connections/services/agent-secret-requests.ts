@@ -109,9 +109,10 @@ export function createAgentSecretRequests(
   return {
     async options() {
       const templates = deps.templates.list().flatMap((t) => {
-        const hosts = isSecretRequestAuthKind(t.authKind)
-          ? agentPresetHosts(t)
-          : null;
+        const hosts =
+          isSecretRequestAuthKind(t.authKind) && !t.disabled
+            ? agentPresetHosts(t)
+            : null;
         if (!hosts) return [];
         const inputs = inputsOf(t);
         return [

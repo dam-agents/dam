@@ -20,10 +20,13 @@ import {
 } from "../helpers/connections-service.js";
 
 const templates = createConnectionTemplateRegistry(
-  buildCatalog({
-    github: { clientId: "Iv1.client", clientSecret: "shh" },
-    slack: { clientId: "slack-client", clientSecret: "shh" },
-  }),
+  buildCatalog(
+    {
+      github: { clientId: "Iv1.client", clientSecret: "shh" },
+      slack: { clientId: "slack-client", clientSecret: "shh" },
+    },
+    { githubPersonalAccessTokens: true },
+  ),
 );
 
 const HOSTS_ANNOTATION = "agent-platform.ai/injection-hosts";

@@ -10,6 +10,7 @@ import {
   hostnameOf,
   isRetiredHost,
   operatorAppFor,
+  refuseIfDisabled,
   type ConfigInputSpec,
   type ConnectionTemplate,
 } from "./connection-template.js";
@@ -72,6 +73,7 @@ export async function buildConnection(
       `template ${template.id} expects authKind=${template.authKind}, got ${input.authKind}`,
     );
   }
+  refuseIfDisabled(template);
 
   if ("host" in input && typeof input.host === "string" && input.host.trim()) {
     parseClusterEndpoint(input.host);
