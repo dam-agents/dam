@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { PANEL_ONLY_NOTE } from "./create.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { EXIT_SUCCESS } from "../../shared/exit-codes.js";
@@ -72,7 +73,10 @@ export function buildListCommand(deps: AppCommandDeps): Command {
             app.endpoints.map((e) => e.url ?? `${e.name}:${e.port}`).join(" "),
           ]),
         ];
-        return writeStdoutAndExit(renderTable(rows), EXIT_SUCCESS);
+        const note = own.value.some((app) => app.panelOnly)
+          ? `${PANEL_ONLY_NOTE}\n`
+          : "";
+        return writeStdoutAndExit(`${renderTable(rows)}${note}`, EXIT_SUCCESS);
       },
     );
 }

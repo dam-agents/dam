@@ -22,6 +22,10 @@ function invalid(message: string): never {
   process.exit(EXIT_INVALID_INPUT);
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: what the maker of a Restricted Agent's App reads about who sees it: its addresses answer no person's own browser, so a link passed on opens the Agent's browser panel in the web app, for the people who share the Agent. */
+export const PANEL_ONLY_NOTE =
+  "People see it only in this agent's browser panel in the web app: show it there with a browser link, and its owner shares the agent, not the App.";
+
 export function buildCreateCommand(deps: AppCommandDeps): Command {
   return new Command("create")
     .description(
@@ -125,6 +129,7 @@ export function buildCreateCommand(deps: AppCommandDeps): Command {
             (e) => `  ${e.name}: ${e.url ?? "no address on this install"}`,
           ),
           `Enter it: ${sshShortcut(app.name)}`,
+          ...(app.panelOnly ? [PANEL_ONLY_NOTE] : []),
         ];
         return writeStdoutAndExit(`${lines.join("\n")}\n`, EXIT_SUCCESS);
       },

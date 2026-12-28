@@ -7,6 +7,7 @@ import {
   environmentIdInputSchema,
   environmentListInputSchema,
   environmentMembersInputSchema,
+  environmentPanelTargetInputSchema,
   environmentSetAwakeInputSchema,
   environmentSharedWithInputSchema,
   environmentUpdateInputSchema,
@@ -61,6 +62,15 @@ export const environmentsRouter = t.router({
 
   listAll: onAccount({ permission: "apps:read" }).query(({ ctx }) =>
     ctx.environments.listAll(),
+  ),
+
+  /* UNIT_BOUNDARY_DESCRIPTION: checks a link to a Restricted Agent's App before the web app opens the Agent's browser panel on it. The caller is whoever may use that Agent's sessions, which is who may open its panel: its owner and its editors. The address comes from outside the web app, so the platform decides whether it names a page of one of that Agent's own Apps, and answers the address in its own writing. */
+  panelTarget: onAgent({
+    permission: "sessions:manage",
+    input: environmentPanelTargetInputSchema,
+    agent: (input) => agentRef(input.owningAgentId),
+  }).query(({ ctx, input }) =>
+    ctx.environments.panelTarget(input.owningAgentId, input.address),
   ),
 
   agentMembers: onAgent({

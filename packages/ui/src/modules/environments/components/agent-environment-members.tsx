@@ -5,6 +5,7 @@ import { SectionLabel } from "@/components/ui/section-label";
 
 import { useStore } from "../../../store.js";
 import { useAgent } from "../../agents/api/queries.js";
+import { RESTRICTED_APP_SHARING } from "../../agents/lib/restricted-agent-copy.js";
 import { ViewerListEditor } from "../../artifacts/components/viewer-list-editor.js";
 import { sameViewers } from "../../artifacts/lib/viewer-allowlist.js";
 import type { SectionHeaderSlot } from "../../sandboxes/components/sandbox-home-header.js";
@@ -84,6 +85,19 @@ function AgentEnvironmentMembers({ agentId }: { agentId: string }) {
   const [agentDraft, setAgentDraft] = useState("");
   const agentEdits = useAgentEdits(saved.data?.agents ?? NO_AGENTS);
   const restricted = useAgent(agentId)?.restricted === true;
+
+  if (restricted)
+    return (
+      <div
+        className="mb-6 flex flex-col gap-2"
+        data-testid="environment-access"
+      >
+        <SectionLabel>Who sees its Apps</SectionLabel>
+        <p className="text-sm text-muted-foreground">
+          {RESTRICTED_APP_SHARING}
+        </p>
+      </div>
+    );
 
   return (
     <div className="mb-6 flex flex-col gap-2" data-testid="environment-access">

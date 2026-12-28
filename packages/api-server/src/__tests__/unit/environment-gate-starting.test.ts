@@ -98,6 +98,8 @@ async function world(
     domain: DOMAIN,
     scheme: "http",
     frontDoorUrl: () => "http://share.test/e/x",
+    panelUrl: (agent: string, address: string, next: string) =>
+      `https://app.test/chat/${agent}?open-app=${address}${next}`,
     signOutUrl: () => "http://share.test/out",
     repo: { getByHost: async (h) => (h === record.host ? record : null) },
     environmentResource: environmentResourceFor("owner-sub"),

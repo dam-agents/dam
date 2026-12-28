@@ -1,4 +1,4 @@
-import type { AgentVisitor } from "./domain/gate.js";
+import { OPEN_APP_PARAM, safeNext, type AgentVisitor } from "./domain/gate.js";
 import type { Redis } from "ioredis";
 import type { Hono } from "hono";
 import { createRedisTtlStore } from "../../core/ttl-store.js";
@@ -253,6 +253,8 @@ export interface ComposeEnvironmentGateDeps {
   redis: Redis;
   urlTemplate: string | null;
   shareBaseUrl: string;
+  // UNIT_BOUNDARY_DESCRIPTION: the web app's address, where a person who asks for a Restricted Agent's App is sent to see it in the Agent's browser panel.
+  uiBaseUrl: string;
   share: ShareSignIn;
   platform: PlatformCredentials;
   // UNIT_BOUNDARY_DESCRIPTION: the identity provider's public issuer and signing keys a person's OAuth client gets its token from; see EnvironmentGateDeps.oauth.
@@ -296,6 +298,17 @@ export function composeEnvironmentGate(
   const addressUrl = (address: string) =>
     template.replace("{host}", () => address);
   const shareBase = deps.shareBaseUrl.replace(/\/+$/, "");
+  const uiBase = deps.uiBaseUrl.replace(/\/+$/, "");
+  const panelUrl = (owningAgentId: string, address: string, next: string) => {
+    const origin = new URL(addressUrl(address)).origin;
+    const shown = new URL(safeNext(next), origin);
+    const url = new URL(`${uiBase}/chat/${encodeURIComponent(owningAgentId)}`);
+    url.searchParams.set(
+      OPEN_APP_PARAM,
+      shown.origin === origin ? shown.href : `${origin}/`,
+    );
+    return url.href;
+  };
   const repo = createEnvironmentsRepository(deps.db);
   const members = createMembersRepository(deps.db);
   const environmentResource = createEnvironmentResources({
@@ -330,6 +343,7 @@ export function composeEnvironmentGate(
     },
     signOutUrl: (address) =>
       deps.share.logoutUrl(`${FRONT_DOOR_PREFIX}${address}`),
+    panelUrl,
     repo,
     environmentResource,
     agentOfKey: deps.agentOfKey,
@@ -350,6 +364,7 @@ export function composeEnvironmentGate(
   const frontDoor = createEnvironmentFrontDoor({
     domain,
     addressUrl,
+    panelUrl,
     repo,
     environmentResource,
     signIn,

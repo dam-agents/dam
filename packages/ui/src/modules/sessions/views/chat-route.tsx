@@ -3,7 +3,9 @@ import { useEffect } from "react";
 import { useStore } from "../../../store.js";
 import { useAgent } from "../../agents/api/queries.js";
 import { AgentContentScope } from "../../agents/contexts/outside-content-context.js";
+import { OwnAppLinkContext } from "../../agents/contexts/own-app-link-context.js";
 import { holds } from "../../agents/lib/agent-permissions.js";
+import { useOwnAppLinkOpener } from "../../environments/hooks/use-open-app-in-panel.js";
 import { routeToPath } from "../../platform/lib/routes.js";
 import { ChatView } from "./chat-view.js";
 
@@ -27,9 +29,13 @@ export function ChatRoute() {
     useStore.getState().openAgentSettings(agentId);
   }, [barred, agentId]);
 
+  const openOwnApp = useOwnAppLinkOpener(barred ? null : agentId);
+
   return barred ? null : (
     <AgentContentScope agentId={agentId}>
-      <ChatView />
+      <OwnAppLinkContext.Provider value={openOwnApp}>
+        <ChatView />
+      </OwnAppLinkContext.Provider>
     </AgentContentScope>
   );
 }

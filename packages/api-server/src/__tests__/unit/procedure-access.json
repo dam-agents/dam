@@ -48,6 +48,7 @@
   "apps.listAll": "query apps:read on account",
   "apps.lookupAgent": "query apps:read on account",
   "apps.ofAgent": "query apps:read on agent",
+  "apps.panelTarget": "query sessions:manage on agent",
   "apps.setAgentMembers": "mutation appMembers:manage on agent",
   "apps.setAwake": "mutation apps:manage on agent",
   "apps.setMembers": "mutation appMembers:manage on agent",

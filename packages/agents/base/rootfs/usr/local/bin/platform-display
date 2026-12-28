@@ -57,11 +57,14 @@ wait_for "$pulse_socket" "PipeWire's PulseAudio server"
 # it) so a stall does not drop sound; the page's jitter buffer drops past
 # 80 ms itself, so the depth adds no steady lag. File transfer is off, and its
 # directory, which Selkies creates even then, is kept out of the agent's home.
+# Printing is off too: it would hand a document printed in the session to the
+# viewer's browser as a file, and the panel shows the screen and nothing else.
 /opt/selkies/bin/selkies \
   --port=5999 \
   --enable-basic-auth=false \
   --gamepad-enabled=false \
   --file-transfers=none \
+  --printing-enabled=false \
   --file-manager-path="$XDG_RUNTIME_DIR/selkies-files" \
   --use-css-scaling=true \
   --backpressure-queue-size=25 \

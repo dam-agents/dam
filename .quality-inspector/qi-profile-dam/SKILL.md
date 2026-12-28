@@ -93,6 +93,8 @@ Builds published before these accounts were added have only `qa-owner`; there an
   It publishes static pages only: a page with a script, an outside address, a frame or a form is refused with a list of what to change, and so are a React component and an interactive page.
   An outside link in its artifact or HTML file opens a tab *Open this link?* with the whole address and *Open link*.
   Deleting it also deletes its artifacts: the question counts them and says how many share links stop working.
+  Its Apps open only in its browser panel: in the Artifacts list the App's name opens the panel in the agent's chat, the row says *In the agent's browser* where another App says who it is shared with, its menu has no *Share*, and the agent's *Apps* settings show *Who sees its Apps* with no list to edit.
+  Its App address opened in a browser tab lands in the agent's chat with the panel on that page.
   A PDF shows a *Read-only preview* with *Previous page*, *Next page*, *Zoom out* and *Zoom in*; its scripts, links, forms and attachments never become active, and no native PDF viewer opens.
   Text selection and interactive PDF content are unavailable; an unrenderable PDF shows an error instead of a download-only or native-viewer fallback.
   An ordinary agent's replies and files show as before.

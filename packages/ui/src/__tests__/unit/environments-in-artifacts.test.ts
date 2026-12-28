@@ -21,6 +21,12 @@ const state = vi.hoisted(() => ({
   saveMembers: [] as unknown[],
   extended: [] as unknown[],
   awake: [] as unknown[],
+  openedInPanel: [] as [string, string][],
+}));
+
+vi.mock("../../modules/environments/hooks/use-open-app-in-panel.js", () => ({
+  useOpenAppInPanel: () => (agentId: string, url: string) =>
+    void state.openedInPanel.push([agentId, url]),
 }));
 
 vi.mock("../../modules/environments/api/mutations.js", () => ({
@@ -119,6 +125,7 @@ function environment(
     idleTimeoutMin: 60,
     createdAt: new Date().toISOString(),
     state: "running",
+    panelOnly: false,
     ...extra,
   };
 }
@@ -158,6 +165,36 @@ function renderGroup(environments: EnvironmentView[], showAgent = true) {
     }),
   );
 }
+
+describe("a Restricted Agent's App in the Artifacts list", () => {
+  // TEST_SCENARIO: a Restricted Agent's App is shown in its Agent's browser panel alone, so its row opens the panel on the address and never a tab of the person's own browser, says where it is seen in place of who it is shared with, and offers no Share.
+  it("opens in the agent's browser panel and cannot be shared alone", () => {
+    const vault = environment("vault-1", "agent-dev", { panelOnly: true });
+    const doc = mount(
+      createElement(EnvironmentsGroup, {
+        environments: [vault],
+        showAgent: true,
+        collapsed: false,
+        onToggle: vi.fn(),
+      }),
+    );
+    const row = doc.querySelector('[data-testid="environment-row"]')!;
+    expect(
+      row.querySelector('[data-testid="environment-panel-only"]')?.textContent,
+    ).toBe("In the agent's browser");
+    expect(row.querySelector('button[aria-haspopup="dialog"]')).toBeNull();
+
+    const link = row.querySelector<HTMLAnchorElement>(
+      '[data-testid="environment-link"]',
+    )!;
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    act(() => void link.dispatchEvent(click));
+    expect(click.defaultPrevented).toBe(true);
+    expect(state.openedInPanel).toEqual([
+      ["agent-dev", "https://app-vault-1.env.example.com"],
+    ]);
+  });
+});
 
 describe("Environments in the Artifacts list", () => {
   // TEST_SCENARIO: AC-1 — each Environment is a row of the Environments group, with its name, whether it runs, its agent, and a link per address that opens a new tab.

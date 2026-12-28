@@ -27,6 +27,7 @@ function apps() {
     setAgentMembers: vi.fn(async () => ({ emails: [], agents: [] })),
     setMembers: vi.fn(),
     lookupAgent: vi.fn(async () => ({ found: false as const })),
+    panelTarget: vi.fn(async () => ({ url: null })),
     setAwake: vi.fn(),
     delete: vi.fn(async () => {}),
     remove: vi.fn(async () => {}),

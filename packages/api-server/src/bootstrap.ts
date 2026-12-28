@@ -1036,6 +1036,7 @@ export async function bootstrap() {
       redis: sharedRedis,
       urlTemplate: config.environmentsUrl,
       shareBaseUrl: config.shareBaseUrl,
+      uiBaseUrl: config.uiBaseUrl,
       share: {
         visitor: async (c) => {
           const signIn = await readShareSignIn(c, shareAuth, shareCookie);

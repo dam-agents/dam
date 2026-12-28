@@ -39,6 +39,8 @@ function world(record: EnvironmentRecord | DeletedEnvironmentRecord) {
     repo,
     environmentResource,
     frontDoorUrl: () => "http://share.test/e/app-preview-abcdef",
+    panelUrl: (agent: string, address: string, next: string) =>
+      `https://app.test/chat/${agent}?open-app=${address}${next}`,
     signOutUrl: () => "http://share.test/out",
     agentOfKey: async () => null,
     recordAgentVisit: async () => {},
@@ -60,6 +62,8 @@ function world(record: EnvironmentRecord | DeletedEnvironmentRecord) {
   app.use("*", gate.middleware);
   const share = createEnvironmentFrontDoor({
     domain: DOMAIN,
+    panelUrl: (agent: string, address: string, next: string) =>
+      `https://app.test/chat/${agent}?open-app=${address}${next}`,
     addressUrl: (address) => `http://${address}.${DOMAIN}`,
     repo,
     environmentResource,

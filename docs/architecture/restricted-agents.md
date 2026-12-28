@@ -1,6 +1,6 @@
 # Restricted Agents
 
-Last verified: 2026-12-24
+Last verified: 2026-12-27
 
 A **Restricted Agent** is an Agent that carries the restricted mark.
 The mark stands for a constraint on where the Agent's data can go.
@@ -50,8 +50,21 @@ It refuses every request to the web app or the sign-in service too, also when th
 So a person's sign-in, typed in its browser or approved for its CLI, never works from its machine.
 
 No other Agent opens its Apps, and it opens no App it did not start ([apps](apps.md)).
-An App Members list of a Restricted Agent names people only, and a list of any App refuses a Restricted Agent's id.
-Only its owner, signed in, names those people.
+A list of any App refuses a Restricted Agent's id.
+
+### Its Apps
+
+An App's page runs in the browser that opens it, and a person's own browser is outside every network rule of the Agent.
+So a Restricted Agent's App answers no person at its address: no browser session, no token of a person's own client, no WebSocket.
+The App's gate sends a page load to the web app, which opens the Agent's [browser panel](browser-panel.md) on that page.
+There the page runs in the Agent's own browser, under the Agent's network rules, and the person sees the screen.
+
+- The people who see its Apps are the ones who open its panel: its owner and its Agent Editors.
+  Its member lists name nobody, and the web app says to share the Agent in place of an App.
+- The Agent reaches its Apps as before, with its Agent Key, for its tools and for the browser the panel shows.
+- The web app opens the panel only on an address of one of that Agent's own Apps, whatever a link asks for.
+- A link to such an App in a reply opens the panel too, with no question, since nothing leaves the organization.
+- An Agent with no browser panel has no viewer for its Apps, and the web app says so.
 
 ### What only a person publishes
 
@@ -82,6 +95,7 @@ A person's choice of a Restricted Agent in the create menu is recorded as the sa
 - A Restricted Agent's parent is a Restricted Agent.
 - Only a person signed in publishes what a Restricted Agent holds or makes its artifacts public.
 - A Restricted Agent holds no Satellite, and no other Agent opens its Apps.
+- No byte of a Restricted Agent's App reaches a person's own browser or tool.
 - In Slack, a Restricted Agent talks only with its owner, in the owner's DM, and posts elsewhere only what its owner approved ([slack-outbound-reach](slack-outbound-reach.md#a-restricted-agent)).
 - The web UI offers a Restricted Agent only to a person with the feature on.
 
@@ -101,3 +115,4 @@ A person's choice of a Restricted Agent in the create menu is recorded as the sa
 - [access](access.md): roles and permissions, which the constraint builds on.
 - [grant-scopes](grant-scopes.md): the scope of a grant.
 - [features](features.md): internal features.
+- [browser-panel](browser-panel.md): where people see a Restricted Agent's Apps.
