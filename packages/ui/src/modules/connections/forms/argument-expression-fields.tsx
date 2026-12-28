@@ -22,10 +22,10 @@ import {
   VALUE_KINDS,
   type ValueKind,
   valueKindOf,
+  withAddedValue,
   withKey,
   withKind,
   withPicked,
-  withTypedValue,
 } from "../lib/argument-rule-form.js";
 import { TypedList } from "./typed-list.js";
 
@@ -253,7 +253,8 @@ function ExpressionValues({
             onRemove={(i) => change({ values: without(typedOnly[i]!) })}
             typed={expression.typed}
             onType={(typed) => change({ typed })}
-            onAdd={() => change(withTypedValue(expression))}
+            onAdd={() => change(withAddedValue(expression))}
+            addsEmpty={expression.kind === "text"}
             label={label}
             placeholder="Value"
             invalid={invalid}

@@ -10,19 +10,21 @@ interface Props {
   typed: string;
   onType: (text: string) => void;
   onAdd: () => void;
+  addsEmpty?: boolean;
   label: string;
   placeholder: string;
   invalid: boolean;
   testId: string;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: a list the owner types one item at a time: each item with a button that removes it, then a field whose Enter or Add puts its text in the list. An item marked invalid is shown so.
+// UNIT_BOUNDARY_DESCRIPTION: a list the owner types one item at a time: each item with a button that removes it, then a field whose Enter or Add puts its text in the list. Where it adds empty, Add in an empty field puts the empty text in the list; Enter there adds nothing. An item marked invalid is shown so.
 export function TypedList({
   items,
   onRemove,
   typed,
   onType,
   onAdd,
+  addsEmpty = false,
   label,
   placeholder,
   invalid,
@@ -67,7 +69,7 @@ export function TypedList({
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
             event.preventDefault();
-            onAdd();
+            if (typed !== "") onAdd();
           }}
         />
         <Button
@@ -75,7 +77,7 @@ export function TypedList({
           variant="outline"
           size="sm"
           data-testid={`${testId}-add`}
-          disabled={typed === ""}
+          disabled={typed === "" && !addsEmpty}
           onClick={onAdd}
         >
           Add

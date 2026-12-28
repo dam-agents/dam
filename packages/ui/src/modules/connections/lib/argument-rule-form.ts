@@ -307,6 +307,15 @@ export function withTypedValue(expression: ExpressionDraft): ExpressionDraft {
   };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: a condition with the value the owner adds: the one they typed, or the empty text when they typed nothing and the condition compares text. */
+export function withAddedValue(expression: ExpressionDraft): ExpressionDraft {
+  if (expression.typed !== "" || expression.kind !== "text")
+    return withTypedValue(expression);
+  return expression.values.includes("")
+    ? expression
+    : { ...expression, values: [...expression.values, ""] };
+}
+
 function expressionOf(draft: ExpressionDraft): ArgumentExpression {
   const { key, operator } = draft;
   return comparesValues(operator)

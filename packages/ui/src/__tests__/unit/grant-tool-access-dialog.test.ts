@@ -389,6 +389,26 @@ describe("the rules of a tool for some calls", () => {
     expect(await saved()).toEqual({ when });
   });
 
+  // TEST_SCENARIO: the owner blocks calls whose title is empty. Add is off in an empty field for a number, and on for a text: Enter there adds nothing, Add adds the empty text, and Save sends it.
+  it("adds the empty text as a value", async () => {
+    open({ ...READ_ONLY, write: "ask" });
+    await add();
+    await fill("-key", "number");
+    expect(field("-value-add").hasAttribute("disabled")).toBe(true);
+    await fill("-key", ANOTHER);
+    await fill("-typed-key", "title");
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
+    await step(() => field("-value").dispatchEvent(enter));
+    expect(field("-value-items")).toBeNull();
+    await click("argument-expression-0-value-add");
+    expect(field("-value-items").textContent).toContain('""');
+    await keep();
+    const matchExpressions = [{ key: "title", operator: "In", values: [""] }];
+    expect(await saved()).toEqual({
+      when: [{ matchExpressions, rule: "block" }],
+    });
+  });
+
   // TEST_SCENARIO: a rule written elsewhere holds a value and a name the server does not list, and compares a list as one value. The form shows all as stored and says what the last does. Its values of two kinds are not marked, and keeping the rule as it is changes nothing. The owner then drops two conditions and types another value in place of the first, which stays in sight until it is kept. The second rule stays as it was, and is alone once the first is removed.
   it("changes and removes a stored rule the list does not fit", async () => {
     const matchExpressions: ArgumentRule["matchExpressions"] = [

@@ -13,6 +13,7 @@ import {
   operatorsFor,
   ruleDraft,
   ruleOf,
+  withAddedValue,
   withKey,
   withKind,
   withPicked,
@@ -164,6 +165,16 @@ describe("the form of a rule for some calls", () => {
     expect(
       ruleDraft.safeParse({ ...draft, expressions: [added] }).success,
     ).toBe(false);
+  });
+
+  // TEST_SCENARIO: the owner adds with nothing typed. A text condition gets the empty text, once; a number or a boolean gets nothing.
+  it("adds the empty text only where a condition compares text", () => {
+    const added = (kind: ExpressionDraft["kind"], values = [] as string[]) =>
+      withAddedValue(filled({ kind, values })).values;
+    expect(added("text")).toEqual([""]);
+    expect(added("text", [""])).toEqual([""]);
+    expect(added("number")).toEqual([]);
+    expect(added("boolean")).toEqual([]);
   });
 
   // TEST_SCENARIO: a comparison leaves something open, or can tell no calls apart, since the server says the argument is a list or an object.
