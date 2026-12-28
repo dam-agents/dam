@@ -42,7 +42,9 @@ type Config struct {
 
 	VM VMConfig
 
-	HarnessServerURL       string
+	HarnessServerURL string
+	// UNIT_BOUNDARY_DESCRIPTION: the address template of App endpoints, `scheme://{host}.domain[:port]`, or empty when the install serves no Apps.
+	EnvironmentsURL        string
 	HarnessServerPort      int
 	EnvoyImage             string
 	MachineDNSImage        string
@@ -289,6 +291,7 @@ func LoadFromEnv() (*Config, error) {
 	cfg.GatewayOTLPProtocol = os.Getenv("PLATFORM_GATEWAY_OTLP_PROTOCOL")
 
 	cfg.HarnessServerURL = os.Getenv("PLATFORM_HARNESS_SERVER_URL")
+	cfg.EnvironmentsURL = os.Getenv("PLATFORM_ENVIRONMENTS_URL")
 	cfg.HarnessServerPort = envOrDefaultInt("PLATFORM_HARNESS_SERVER_PORT", 4001)
 	cfg.EnvoyImage = envOrDefault("ENVOY_IMAGE", "mirror.gcr.io/envoyproxy/envoy:distroless-v1.40.2")
 	cfg.MachineDNSImage = os.Getenv("MACHINE_DNS_IMAGE")

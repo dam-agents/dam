@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -326,7 +327,7 @@ func agentPlatformEnv(name string, cfg *config.Config, agentHome, proxyAddr stri
 		"-Duser.home=%s -Dhttp.proxyHost=%s -Dhttp.proxyPort=%s -Dhttps.proxyHost=%s -Dhttps.proxyPort=%s",
 		agentHome, proxyHost, proxyPort, proxyHost, proxyPort,
 	)
-	return []corev1.EnvVar{
+	env := []corev1.EnvVar{
 		{Name: "JAVA_TOOL_OPTIONS", Value: javaToolOptions},
 		{Name: "HTTPS_PROXY", Value: proxyAddr},
 		{Name: "HTTP_PROXY", Value: proxyAddr},
@@ -344,6 +345,27 @@ func agentPlatformEnv(name string, cfg *config.Config, agentHome, proxyAddr stri
 		{Name: "HOME", Value: agentHome},
 		{Name: "PLATFORM_MCP_URL", Value: fmt.Sprintf("%s/api/agents/%s/mcp", cfg.HarnessServerURL, name)},
 	}
+	if port := appsRelayPort(cfg.EnvironmentsURL); port != "" {
+		env = append(env, corev1.EnvVar{Name: appsRelayPortEnv, Value: port})
+	}
+	return env
+}
+
+const appsRelayPortEnv = "PLATFORM_APPS_RELAY_PORT"
+
+/* UNIT_BOUNDARY_DESCRIPTION: the port an agent's machine relays to its gateway, or none. Where App addresses are plain HTTP under `.localhost`, as on a local install and in an install inside an App, every such name means the machine that asks: a tool or a browser there would look for the App on its own loopback and never reach the gateway, which holds the route to the App gate and the Agent's key. So the machine listens on that port of its loopback and hands each connection to the gateway. Any other address needs none, since its name already leaves the machine through the gateway. */
+func appsRelayPort(template string) string {
+	u, err := url.Parse(strings.ReplaceAll(template, "{host}", "app"))
+	if err != nil || u.Scheme != "http" {
+		return ""
+	}
+	if host := u.Hostname(); host != "localhost" && !strings.HasSuffix(host, ".localhost") {
+		return ""
+	}
+	if port := u.Port(); port != "" {
+		return port
+	}
+	return "80"
 }
 
 const (

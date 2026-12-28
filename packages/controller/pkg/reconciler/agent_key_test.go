@@ -89,22 +89,32 @@ func TestAgentKeyChain_InjectsTheKeyAndSendsToTheGate(t *testing.T) {
 	assert.NotContains(t, string(raw), "transport_socket", "the api-server's public port is plain HTTP inside the cluster")
 }
 
-// TEST_SCENARIO: an agent names an Environment address in the TLS handshake but another host in the request, hoping its key reaches another route of the api-server. Only a Host under the domain is relayed; anything else is refused at the gateway, before ext_authz, and the client address headers it could have set never reach the gate.
+// TEST_SCENARIO: an agent names an Environment address in the TLS handshake but another host in the request, hoping its key reaches another route of the api-server. Only a Host under the domain is relayed, with or without a port, since a local install's addresses carry one; anything else is refused at the gateway, before ext_authz, and the client address headers it could have set never reach the gate.
 func TestAgentKeyChain_RelaysOnlyTheDomainAndDropsClientAddresses(t *testing.T) {
 	_, doc := agentKeyBootstrap(t, []corev1.Secret{agentKeySecret("agent-key-a", "agent-a")})
 	hcm := agentKeyChainConfig(t, doc)
 	vhosts := hcm["route_config"].(map[string]any)["virtual_hosts"].([]any)
-	require.Len(t, vhosts, 2)
+	require.Len(t, vhosts, 1)
 
 	env := vhosts[0].(map[string]any)
-	assert.Equal(t, []any{testEnvironmentsDomain, testEnvironmentsDomain + ":*"}, env["domains"])
-	route := env["routes"].([]any)[0].(map[string]any)["route"].(map[string]any)
-	assert.Equal(t, "environments_gate", route["cluster"])
+	assert.Equal(t, []any{"*"}, env["domains"])
+	routes := env["routes"].([]any)
+	require.Len(t, routes, 2)
+	relayed := routes[0].(map[string]any)
+	assert.Equal(t, "environments_gate", relayed["route"].(map[string]any)["cluster"])
+	authority := relayed["match"].(map[string]any)["headers"].([]any)[0].(map[string]any)
+	assert.Equal(t, ":authority", authority["name"])
+	pattern := regexp.MustCompile(authority["string_match"].(map[string]any)["safe_regex"].(map[string]any)["regex"].(string))
+	under := "app-pr-1" + strings.TrimPrefix(testEnvironmentsDomain, "*")
+	for _, host := range []string{under, under + ":4444", under + ":443"} {
+		assert.True(t, pattern.MatchString(host), "%s is an address under the domain, with or without a port", host)
+	}
+	for _, host := range []string{"api.example.com", under + ".evil.test", "a.b" + strings.TrimPrefix(testEnvironmentsDomain, "*"), under + ":x", "evil.test:4444"} {
+		assert.False(t, pattern.MatchString(host), "%s is not one label under the domain", host)
+	}
 	assert.Subset(t, env["request_headers_to_remove"], []any{"x-forwarded-for", "x-real-ip"})
 
-	elsewhere := vhosts[1].(map[string]any)
-	assert.Equal(t, []any{"*"}, elsewhere["domains"])
-	refused := elsewhere["routes"].([]any)[0].(map[string]any)
+	refused := routes[1].(map[string]any)
 	assert.EqualValues(t, 421, refused["direct_response"].(map[string]any)["status"])
 
 	assert.Equal(t, []any{ev{"upgrade_type": "websocket"}}, toEv(hcm["upgrade_configs"]), "an Environment's WebSocket reaches the gate too")
@@ -206,4 +216,23 @@ func toEv(v any) []any {
 		}
 	}
 	return out
+}
+
+// TEST_SCENARIO: on a local install and in an install inside an App, App addresses are plain HTTP under `.localhost`, a name that means the asking machine itself. The agent's machine is told the port to relay to its gateway there, and nowhere else: a real deployment's addresses leave the machine by themselves, and its agents get no new variable.
+func TestAppsRelayPort_OnlyForPlainAddressesUnderLocalhost(t *testing.T) {
+	for template, want := range map[string]string{
+		"http://{host}.env.localhost:4444":    "4444",
+		"http://{host}.env.localhost":         "80",
+		"https://{host}.env.localhost:4444":   "",
+		"https://{host}.env.example.com":      "",
+		"http://{host}.env.localtest.me:4444": "",
+		"":                                    "",
+	} {
+		assert.Equal(t, want, appsRelayPort(template), template)
+	}
+	relayed := *testConfig
+	relayed.EnvironmentsURL = "http://{host}.env.localhost:4444"
+	assert.Equal(t, "4444", envToMap(agentPlatformEnv("a", &relayed, agentHomeDir, "http://10.0.0.1:10000"))[appsRelayPortEnv])
+	_, set := envToMap(agentPlatformEnv("a", testConfig, agentHomeDir, "http://10.0.0.1:10000"))[appsRelayPortEnv]
+	assert.False(t, set)
 }
