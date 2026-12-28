@@ -8,6 +8,7 @@ import { useStore } from "../../../store.js";
 import { useAgent } from "../../agents/api/queries.js";
 import { OwnerConnectionsNote } from "../../agents/components/owner-connections-note.js";
 import { useApprovalsForAgent } from "../../approvals/api/queries.js";
+import { AllowedForParentNote } from "../../approvals/components/allowed-for-parent-note.js";
 import { ApprovalActionsMenu } from "../../approvals/components/approval-actions-menu.js";
 import { ApprovalDetailText } from "../../approvals/components/approval-detail-text.js";
 import { EgressRequestContent } from "../../approvals/components/egress-request-content.js";
@@ -147,6 +148,7 @@ function EgressApprovalCard({
           {reason}
         </p>
       )}
+      <AllowedForParentNote approval={approval} className="pl-4" />
       <EgressRequestContent approval={approval} className="pl-4" />
       <OwnerConnectionsNote agentId={approval.agentId} className="pl-4" />
       <div className="flex flex-wrap items-center gap-2">

@@ -43,6 +43,7 @@ import {
   type PlatformItself,
 } from "./services/ext-authz-gate.js";
 import { heldCredentialsBound } from "./services/held-credentials-bound.js";
+import { parentRulesBound } from "./services/parent-rules-bound.js";
 import {
   createToolAccessGate,
   type ToolAccessConnections,
@@ -222,6 +223,13 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
   };
   const gate = createExtAuthzGate({
     bounds: {
+      parent: parentRulesBound({
+        parentOf: deps.parentOf,
+        ruleMatcher: deps.ruleMatcher,
+        providerScopes: deps.providerScopes,
+        rulesOf: deps.promotionRulesOf,
+        platformAllowedAuthorities: deps.platformAllowedAuthorities,
+      }),
       grants: heldCredentialsBound({
         heldKeysOf: deps.heldKeysOf,
         parentOf: deps.parentOf,
@@ -345,29 +353,25 @@ export function composeOutsidePostRequests(deps: {
   });
 }
 
-export function composeEgressProposals(deps: {
-  db: Db;
-  ruleMatcher: EgressRuleMatcher;
-  agentId: string;
-  ownerSub: string;
-  isRestricted?: (agentId: string) => Promise<boolean>;
-}): EgressProposals {
+type EgressProposalsDeps = Omit<
+  Parameters<typeof createEgressProposals>[0],
+  "repo" | "now"
+> & { db: Db };
+
+export function composeEgressProposals({
+  db,
+  ...deps
+}: EgressProposalsDeps): EgressProposals {
   return createEgressProposals({
-    repo: createApprovalsRepository(deps.db),
-    ruleMatcher: deps.ruleMatcher,
-    agentId: deps.agentId,
-    ownerSub: deps.ownerSub,
-    ...(deps.isRestricted ? { isRestricted: deps.isRestricted } : {}),
+    repo: createApprovalsRepository(db),
+    ...deps,
   });
 }
 
 /* UNIT_BOUNDARY_DESCRIPTION: the network rules proposed through the API for the owner's Agents, each for the one Agent the call names, after the enforcement point decided the call on that Agent. A proposal is an approval only the owner answers. */
-export function composeEgressProposalsForOwner(deps: {
-  db: Db;
-  ruleMatcher: EgressRuleMatcher;
-  ownerSub: string;
-  isRestricted?: (agentId: string) => Promise<boolean>;
-}): EgressProposalsService {
+export function composeEgressProposalsForOwner(
+  deps: Omit<EgressProposalsDeps, "agentId">,
+): EgressProposalsService {
   const forAgent = (agentId: string) =>
     composeEgressProposals({ ...deps, agentId });
   return {

@@ -1,4 +1,5 @@
 // TEST_OVERVIEW: what the web search decision does with a query that looks like it holds personal data or a secret. Such a search never runs on the agent's "always allow" rule: it waits for the owner as an approval that records the kinds found and where, and that offers the once answers only. A deny rule still refuses it, and a run nobody attends is refused at once with a text that names the kinds and not the data. A query the inspector could not check is refused, never run unchecked. A query with nothing found follows the rule as before. The security log names the kinds and never the query or the data.
+import { webSearchStanding } from "../../modules/web-search/domain/search-standing.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlatformSearchHold } from "../../modules/approvals/services/platform-search-hold.js";
 import { createPatternQueryInspector } from "../../modules/approvals/services/query-inspector.js";
@@ -36,7 +37,9 @@ function world(options: WorldOptions = {}) {
     },
     holdSeconds: 30,
     allowOnceOutlivesClient: async () => false,
-    rules: { verdictOf: async () => options.rule ?? null },
+    rules: {
+      standingOf: async () => webSearchStanding(options.rule ?? null, null),
+    },
     sessions: { isScheduled: async () => options.scheduled === true },
     inspector: options.inspector ?? createPatternQueryInspector(),
   });

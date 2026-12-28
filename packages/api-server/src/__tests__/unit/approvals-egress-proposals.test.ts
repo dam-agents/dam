@@ -6,6 +6,7 @@ import * as securityLogModule from "../../core/security-log.js";
 import { createEgressProposals } from "../../modules/approvals/services/egress-proposals.js";
 import {
   allowMethods,
+  fakeRuleWriter,
   makeFakeApprovalsRepo,
   makeTestApprovalsService,
 } from "../helpers/approvals-fakes.js";
@@ -16,14 +17,26 @@ import {
 
 configureLogger({ level: "error", write: () => {} });
 
-function world(opts: { allowed?: boolean; restricted?: boolean } = {}) {
+function world(
+  opts: {
+    allowed?: boolean;
+    restricted?: boolean;
+    parent?: { reaches: boolean };
+  } = {},
+) {
   const repo = allowMethods(makeFakeApprovalsRepo().repo, [
     "insertPending",
     "getPending",
     "listPendingForInstance",
     "resolvePending",
   ]);
-  const written: { host: string; method: string; pathPattern: string }[] = [];
+  const written: {
+    agentId: string;
+    host: string;
+    method: string;
+    pathPattern: string;
+  }[] = [];
+  const askedOfParent: unknown[] = [];
   const proposals = createEgressProposals({
     repo,
     ruleMatcher: {
@@ -37,21 +50,18 @@ function world(opts: { allowed?: boolean; restricted?: boolean } = {}) {
     },
     agentId: "agent-1",
     ownerSub: "owner-1",
+    parentOf: async () => (opts.parent ? "builder" : null),
+    reaches: async (agentId) => (allow) => {
+      askedOfParent.push([agentId, allow]);
+      return opts.parent?.reaches === true;
+    },
     ...(opts.restricted ? { isRestricted: async () => true } : {}),
   });
   const approvals = makeTestApprovalsService({
     repo,
-    egressRuleWriter: {
-      insert: async (input) => {
-        written.push(input);
-        return {
-          kind: "inserted",
-          row: { id: input.id, verdict: input.verdict, source: "inbox" },
-        };
-      },
-    },
+    egressRuleWriter: fakeRuleWriter((rule) => void written.push(rule)),
   });
-  return { proposals, approvals, written };
+  return { proposals, approvals, written, repo, askedOfParent };
 }
 
 const issues = {
@@ -128,6 +138,38 @@ describe("egress proposals", () => {
         issues,
       ),
     ).toEqual({ status: "already-allowed" });
+  });
+
+  // TEST_SCENARIO: agent-1 is a sub-agent of builder and proposes a rule builder's own rules do not cover, although agent-1's own rules would already let the request through. The proposal names builder, and the owner's allow writes the rule for both, so agent-1 can then use it.
+  it("proposes a sub-agent's rule for its parent too when the parent lacks it", async () => {
+    const w = world({ allowed: true, parent: { reaches: false } });
+    const { id } = (await w.proposals.propose(issues)) as { id: string };
+    expect(w.askedOfParent).toEqual([
+      [
+        "builder",
+        { host: issues.host, method: issues.method, pathPattern: issues.path },
+      ],
+    ]);
+    expect((await w.repo.getPending(id))?.payload).toMatchObject({
+      parentAgentId: "builder",
+    });
+
+    await w.approvals.approvePermanent(id);
+    expect(w.written.map((rule) => [rule.agentId, rule.pathPattern])).toEqual([
+      ["agent-1", issues.path],
+      ["builder", issues.path],
+    ]);
+  });
+
+  // TEST_SCENARIO: builder's rules already cover what its sub-agent proposes, so the owner is asked about the sub-agent alone, and the allow writes nothing for builder.
+  it("names no parent when the parent's rules cover the proposal", async () => {
+    const w = world({ parent: { reaches: true } });
+    const { id } = (await w.proposals.propose(issues)) as { id: string };
+    expect((await w.repo.getPending(id))?.payload).not.toHaveProperty(
+      "parentAgentId",
+    );
+    await w.approvals.approvePermanent(id);
+    expect(w.written.map((rule) => rule.agentId)).toEqual(["agent-1"]);
   });
 
   // TEST_SCENARIO: the owner reads the agent's path and reason in a terminal too, so a control character that could rewrite what the owner sees is refused.

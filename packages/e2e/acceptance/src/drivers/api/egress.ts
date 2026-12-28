@@ -65,8 +65,20 @@ export function apiEgress(world: World): EgressDriver {
       if (verdict === "once") return answerOnce(person, agentName);
       const held = world.held.get(agentName);
       expect(held, `${agentName} holds no request`).toBeDefined();
-      await person.api.approvals.approvePermanent.mutate({
-        id: held!.approvalId,
+      const answer =
+        verdict === "always"
+          ? person.api.approvals.approvePermanent
+          : person.api.approvals.denyForever;
+      await answer.mutate({ id: held!.approvalId });
+    },
+    async expectForParent(person, agentName, request, parentName) {
+      const [approval] = await waitingApprovals(
+        person,
+        world.agent(agentName).id,
+        request,
+      );
+      expect(approval?.payload).toMatchObject({
+        parentAgentId: world.agent(parentName).id,
       });
     },
     async openChat() {

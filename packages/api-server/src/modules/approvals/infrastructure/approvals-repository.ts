@@ -65,10 +65,12 @@ export interface ApprovalsRepository {
     method: string;
     path: string;
     contentKey?: string | undefined;
+    parentAgentId: string | null;
   }): Promise<PendingApprovalRow | null>;
   findActivePendingWebSearch(input: {
     agentId: string;
     key: string;
+    parentAgentId: string | null;
   }): Promise<PendingApprovalRow | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: the newest pending approval of a tool call, by its key, whose hold window has not ended. A pending approval past its window can no longer be approved, so a call sent again files a new one instead of joining it. */
   findActivePendingMcpToolCall(input: {
@@ -105,7 +107,7 @@ export interface ApprovalsRepository {
         }
       | { id: string },
   ): Promise<string | null>;
-  /* UNIT_BOUNDARY_DESCRIPTION: uses up one deny once of a platform search, by its key: the oldest one that no call has read and whose approval has not reached its expiry. A platform search's tool call stops waiting before its approval ends, so a deny given while no call waits has only the next call with that query to reach. It returns the id it used, or null when there was none. */
+  /* UNIT_BOUNDARY_DESCRIPTION: uses up one deny once of a platform search, by its key, whether or not it was asked for the parent too: the oldest one that no call has read and whose approval has not reached its expiry. A platform search's tool call stops waiting before its approval ends, so a deny given while no call waits has only the next call with that query to reach. It returns the id it used, or null when there was none. */
   consumeDenyOnce(target: {
     agentId: string;
     key: string;
@@ -175,6 +177,7 @@ export interface NewPendingApproval {
   ownerRoute?: OwnerRoute | null;
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: which requests one approval stands for. `parentAgentId` is the parent the owner is asked for too, or null: an answer for a sub-agent alone and one for both are never taken for each other. */
 export type AllowOnceShape =
   | {
       type: "ext_authz";
@@ -183,8 +186,10 @@ export type AllowOnceShape =
       method: string;
       path: string;
       contentKey?: string | undefined;
+      parentAgentId: string | null;
     }
-  | { type: "web_search" | "mcp_tool_call"; key: string };
+  | { type: "web_search"; key: string; parentAgentId: string | null }
+  | { type: "mcp_tool_call"; key: string };
 
 type ApprovalRecord = typeof pendingApprovals.$inferSelect;
 
@@ -218,14 +223,21 @@ function toPendingRow(r: ApprovalRecord): PendingApprovalRow {
 
 const payloadLeavingPending = sql`CASE WHEN ${pendingApprovals.type} = 'mcp_tool_call' THEN ${pendingApprovals.payload} - 'arguments' WHEN ${pendingApprovals.type} = 'slack_post' THEN ${pendingApprovals.payload} - 'text' WHEN ${pendingApprovals.type} = 'ext_authz' THEN ${pendingApprovals.payload} - 'content' ELSE ${pendingApprovals.payload} END`;
 
+function sameKey(type: "web_search" | "mcp_tool_call", key: string) {
+  return and(
+    eq(pendingApprovals.type, type),
+    sql`${pendingApprovals.payload}->>'key' = ${key}`,
+  );
+}
+
 function sameShape(shape: AllowOnceShape) {
-  if (shape.type !== "ext_authz")
-    return and(
-      eq(pendingApprovals.type, shape.type),
-      sql`${pendingApprovals.payload}->>'key' = ${shape.key}`,
-    );
+  if (shape.type === "mcp_tool_call") return sameKey(shape.type, shape.key);
+  const sameParent = sql`${pendingApprovals.payload}->>'parentAgentId' IS NOT DISTINCT FROM ${shape.parentAgentId}`;
+  if (shape.type === "web_search")
+    return and(sameKey(shape.type, shape.key), sameParent);
   return and(
     eq(pendingApprovals.type, "ext_authz"),
+    sameParent,
     sql`${pendingApprovals.payload}->>'host' = ${shape.host}`,
     sql`${pendingApprovals.payload}->>'port' IS NOT DISTINCT FROM ${shape.port === undefined ? null : String(shape.port)}`,
     sql`${pendingApprovals.payload}->>'method' = ${shape.method}`,
@@ -348,15 +360,27 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
       method,
       path,
       contentKey,
+      parentAgentId,
     }) {
       return findNewestPending(
         agentId,
-        sameShape({ type: "ext_authz", host, port, method, path, contentKey }),
+        sameShape({
+          type: "ext_authz",
+          host,
+          port,
+          method,
+          path,
+          contentKey,
+          parentAgentId,
+        }),
       );
     },
 
-    findActivePendingWebSearch({ agentId, key }) {
-      return findNewestPending(agentId, sameShape({ type: "web_search", key }));
+    findActivePendingWebSearch({ agentId, key, parentAgentId }) {
+      return findNewestPending(
+        agentId,
+        sameShape({ type: "web_search", key, parentAgentId }),
+      );
     },
 
     findActivePendingMcpToolCall({ agentId, key }) {
@@ -477,7 +501,7 @@ export function createApprovalsRepository(db: Db): ApprovalsRepository {
                   and(
                     unread,
                     eq(pendingApprovals.agentId, agentId),
-                    sameShape({ type: "web_search", key }),
+                    sameKey("web_search", key),
                     sql`${pendingApprovals.expiresAt} > now()`,
                   ),
                 )
