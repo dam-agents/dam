@@ -34,7 +34,7 @@ export function ToolCallDetails({
       {because && (
         <p
           data-testid="tool-call-rule"
-          className="text-xs break-words text-muted-foreground"
+          className="text-xs wrap-anywhere text-muted-foreground"
         >
           {because}
         </p>

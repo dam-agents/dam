@@ -82,7 +82,7 @@ export function ArgumentRules({
                 className="flex items-start gap-2 rounded-md bg-muted/40 px-2.5 py-1.5 text-xs"
                 data-testid={`${testId}-${i}`}
               >
-                <span className="min-w-0 flex-1 break-words">
+                <span className="min-w-0 flex-1 wrap-anywhere">
                   <span className="font-medium">{RULE_LABEL[rule.rule]}</span>
                   {` when ${wordsOfExpressions(rule.matchExpressions)}`}
                 </span>

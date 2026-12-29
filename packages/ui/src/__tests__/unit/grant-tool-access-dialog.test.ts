@@ -409,6 +409,20 @@ describe("the rules of a tool for some calls", () => {
     });
   });
 
+  // TEST_SCENARIO: a stored rule compares a path of several hundred letters without a space. Its line in the list breaks inside that path, so the line and its Edit stay inside the dialog.
+  it("wraps a long value of a rule inside the dialog", async () => {
+    const path = "folder/".repeat(50);
+    const matchExpressions: ArgumentRule["matchExpressions"] = [
+      { key: "path", operator: "In", values: [path] },
+    ];
+    openWith({ rule: "allow", when: [{ matchExpressions, rule: "block" }] });
+    await click(`${rules}-toggle`);
+    const words = byTestId(`${rules}-0`)!.querySelector("span")!;
+    expect(words.textContent).toContain(path);
+    expect(words.className).toContain("wrap-anywhere");
+    expect(words.className).not.toContain("break-words");
+  });
+
   // TEST_SCENARIO: a rule written elsewhere holds a value and a name the server does not list, and compares a list as one value. The form shows all as stored and says what the last does. Its values of two kinds are not marked, and keeping the rule as it is changes nothing. The owner then drops two conditions and types another value in place of the first, which stays in sight until it is kept. The second rule stays as it was, and is alone once the first is removed.
   it("changes and removes a stored rule the list does not fit", async () => {
     const matchExpressions: ArgumentRule["matchExpressions"] = [

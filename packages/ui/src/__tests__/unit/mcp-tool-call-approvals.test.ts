@@ -132,6 +132,22 @@ describe("why a held tool call asks", () => {
     expect(reason()).toBe("");
     expect(details()).not.toContain("tool-call-rule");
   });
+
+  // TEST_SCENARIO: the rule compares a path of several hundred letters without a space. The line that says why the call asks breaks inside it, so it stays inside the card.
+  it("wraps a long reason inside the card", () => {
+    const by = [
+      { key: "path", operator: "In" as const, values: ["folder/".repeat(50)] },
+    ];
+    const call = payload({ by });
+    const props = { approval: toolCall({}, call), payload: call };
+    const html = renderToStaticMarkup(createElement(ToolCallDetails, props));
+    expect(html).toMatch(
+      /data-testid="tool-call-rule" class="[^"]*wrap-anywhere/,
+    );
+    expect(html).not.toMatch(
+      /data-testid="tool-call-rule" class="[^"]*break-words/,
+    );
+  });
 });
 
 describe("the arguments of a tool call", () => {
