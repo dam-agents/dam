@@ -203,22 +203,37 @@ holding := [
 	[{"In", "NotIn", "AnyIn", "AllIn", "Exists", "DoesNotExist"}, [{"A": "x"}, {"_A-": "x"}]],
 ]
 
-test_each_operator_holds_for_exact_values if {
-	operators := union({operators | some [operators, _] in holding})
-	count(operators) == 8
+# One test for each operator, so that each stays well inside the time a test may take.
+holds_exactly(operator) if {
 	every group in holding {
 		[holds, calls] := group
 		every arguments in calls {
-			every operator in operators {
-				expression := object.filter(
-					{"key": "a", "operator": operator, "values": ["x", 1, false, ""]},
-					{true: ["key", "operator"], false: ["key", "operator", "values"]}[operator in {"Exists", "DoesNotExist"}],
-				)
-				given({"when": [rule("block", [expression])]}, arguments) == {true: "block", false: "ask"}[operator in holds]
-			}
+			expression := object.filter(
+				{"key": "a", "operator": operator, "values": ["x", 1, false, ""]},
+				{true: ["key", "operator"], false: ["key", "operator", "values"]}[operator in {"Exists", "DoesNotExist"}],
+			)
+			given({"when": [rule("block", [expression])]}, arguments) == {true: "block", false: "ask"}[operator in holds]
 		}
 	}
 }
+
+test_the_table_names_every_operator if count(union({operators | some [operators, _] in holding})) == 8
+
+test_in_holds_for_exact_values if holds_exactly("In")
+
+test_not_in_holds_for_exact_values if holds_exactly("NotIn")
+
+test_any_in_holds_for_exact_values if holds_exactly("AnyIn")
+
+test_all_in_holds_for_exact_values if holds_exactly("AllIn")
+
+test_any_not_in_holds_for_exact_values if holds_exactly("AnyNotIn")
+
+test_all_not_in_holds_for_exact_values if holds_exactly("AllNotIn")
+
+test_exists_holds_for_exact_values if holds_exactly("Exists")
+
+test_does_not_exist_holds_for_exact_values if holds_exactly("DoesNotExist")
 
 # A server may read a call's names exactly, in any letter case, or also ignoring
 # dashes and underscores. The call gets the strictest rule of the three readings.
