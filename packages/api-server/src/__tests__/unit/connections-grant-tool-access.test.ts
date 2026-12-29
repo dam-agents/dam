@@ -355,12 +355,12 @@ describe("setting the tool access of one grant", () => {
     ).rejects.toThrow(/at most 256 KiB/);
   });
 
-  // TEST_SCENARIO: a rule compares an argument with a text, a number and false. A name or a text of more than 256 characters is not accepted, nor a comparison without its values. Neither is a whole number JavaScript does not hold exactly, nor half a character or a control character, nor a field the platform does not know.
+  // TEST_SCENARIO: a rule compares an argument with a long text, a number and false, and names an argument with a long name: only the size of the whole access bounds them. A comparison without its values is not accepted, nor a whole number JavaScript does not hold exactly, nor half a character or a control character, nor a field the platform does not know.
   it("accepts only well-formed argument rules", () => {
     const accepts = (w: object) =>
       grantToolAccessSchema.safeParse({ ...ASK_WRITES, overrides: { w } })
         .success;
-    const values = ["x".repeat(254) + "😀", 2 ** 53 - 1, false];
+    const values = ["x".repeat(10_000) + "😀", 2 ** 53 - 1, false];
     const on = (expression: object, more: object = {}) => ({
       when: [
         {
@@ -373,10 +373,10 @@ describe("setting the tool access of one grant", () => {
       ],
     });
     expect(accepts(on({}))).toBe(true);
+    expect(accepts(on({ key: "a".repeat(10_000) }))).toBe(true);
     for (const entry of [
       on({ values: undefined }),
       on({ values: [] }),
-      on({ values: ["x".repeat(257)] }),
       on({ values: [2 ** 53] }),
       on({ values: ["\ud800"] }),
       on({ values: ["a\n"] }),

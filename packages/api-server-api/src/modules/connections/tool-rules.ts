@@ -4,7 +4,6 @@ import { z } from "zod";
 export const toolRule = z.enum(["allow", "ask", "block"]);
 export type ToolRule = z.infer<typeof toolRule>;
 
-const MAX_NAME_LENGTH = 256;
 const MAX_REASON = 300;
 
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
@@ -12,7 +11,6 @@ const HALF_CHARACTER = /\p{Surrogate}/u;
 
 const plainText = z
   .string()
-  .max(MAX_NAME_LENGTH, `at most ${MAX_NAME_LENGTH} characters`)
   .refine((text) => !CONTROL_CHARACTER.test(text), "no control characters")
   .refine((text) => !HALF_CHARACTER.test(text), "not a whole character");
 
