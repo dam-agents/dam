@@ -22,7 +22,9 @@ import { OPEN_APP_PARAM, ownAppAddress } from "../lib/panel-app.js";
  */
 export function useOpenAppInPanel() {
   const selectAgent = useStore((s) => s.selectAgent);
-  const selected = useStore((s) => s.selectedAgent);
+  const selected = useStore((s) =>
+    s.view === "chat" ? s.selectedAgent : null,
+  );
   const openBrowser = useOpenBrowser();
   const { wake } = useWakeAgent();
   const { data } = useAgents();
@@ -50,16 +52,18 @@ export function useOpenAppInPanel() {
  * they asked for. The link comes from outside the web app, and the panel's
  * browser holds the Agent's sign-ins, so the platform decides what it may
  * open: a page of one of that Agent's own Apps that are shown in its panel
- * alone, for a person who may use the Agent's sessions. The parameter leaves
+ * alone, for a person who may use the Agent's sessions. It waits for the list
+ * of Agents, which says whether the Agent sleeps or has no panel. The parameter leaves
  * the address at once, so a reload opens nothing again, and a link the
  * platform does not take opens nothing and says so.
  */
 export function useOpenAppFromLink(agentId: string | null) {
   const open = useOpenAppInPanel();
+  const agentsLoaded = useAgents().data !== undefined;
   const panelTarget = usePanelTarget();
   const handled = useRef<string | null>(null);
   useEffect(() => {
-    if (!agentId) return;
+    if (!agentId || !agentsLoaded) return;
     const here = new URL(location.href);
     const asked = here.searchParams.get(OPEN_APP_PARAM);
     if (asked === null || handled.current === `${agentId} ${asked}`) return;
@@ -81,7 +85,7 @@ export function useOpenAppFromLink(agentId: string | null) {
           message: "That link could not be checked, so nothing was opened.",
         }),
     );
-  }, [agentId, open, panelTarget]);
+  }, [agentId, agentsLoaded, open, panelTarget]);
 }
 
 /**
