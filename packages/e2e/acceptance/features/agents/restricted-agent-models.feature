@@ -8,12 +8,53 @@ Feature: A restricted agent's models
   # implementation of #6015.
 
   @skip @wip
-  Rule: A new restricted agent runs on the shared CurveBender
+  Rule: A new restricted agent starts on the first in-house provider its owner can use
 
     Example: vault starts on the shared CurveBender
       Given Ada has the restricted agents feature turned on
       When Ada makes a restricted agent, known here as "vault"
-      Then "vault" runs on a model of the shared CurveBender
+      Then "vault" runs on "Inkling Small 2" of the shared CurveBender
+
+    Example: Ada's own CurveBender stands in for the shared one
+      Given the install has no shared CurveBender
+      And Ada has her own CurveBender and an Anthropic provider connected
+      When Ada makes a restricted agent, known here as "vault"
+      Then "vault" runs on an in-house model of Ada's own CurveBender
+
+    Example: Ada's IBM LiteLLM stands in when she has no CurveBender
+      Given the install has no shared CurveBender
+      And Ada has an IBM LiteLLM provider connected
+      When Ada makes a restricted agent, known here as "vault"
+      Then "vault" runs on an in-house model of Ada's IBM LiteLLM
+
+  @skip @wip
+  Rule: The owner's default for new agents counts when it is in-house
+
+    Example: vault starts on Ada's in-house default
+      Given Ada's default for new agents is "DeepSeek V4.1 Flash" of her own CurveBender on Pi
+      When Ada makes a restricted agent, known here as "vault"
+      Then "vault" runs on "DeepSeek V4.1 Flash" of Ada's own CurveBender
+
+    Example: vault does not start on Ada's Anthropic default
+      Given Ada's default for new agents is an Anthropic model on Claude Code
+      When Ada makes a restricted agent, known here as "vault"
+      Then "vault" runs on "Inkling Small 2" of the shared CurveBender
+
+  @skip @wip
+  Rule: A restricted agent with no in-house provider says so, and its owner attaches one
+
+    @ui
+    Example: Ada has only an Anthropic provider
+      Given the install has no shared CurveBender
+      And Ada has an Anthropic provider connected
+      When Ada makes a restricted agent, known here as "vault"
+      Then Ada sees "No internal provider attached" in the chat of "vault"
+      And Ada is offered no Anthropic provider for "vault"
+
+    Example: A provider connected later is not attached by itself
+      Given Ada has a restricted agent called "vault" with no provider
+      When Ada connects her own CurveBender
+      Then "vault" holds no provider
 
   @skip @wip
   Rule: A restricted agent shows no model or provider outside the organization

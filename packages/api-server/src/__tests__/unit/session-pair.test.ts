@@ -1,3 +1,4 @@
+import type { OwnerModelCatalogView, SessionPair } from "api-server-api";
 import { describe, expect, it } from "vitest";
 import type { HarnessCapability } from "agent-runtime-api";
 import {
@@ -263,56 +264,98 @@ describe("resolveFirePair", () => {
 });
 
 describe("resolveRememberedPair before the agent's first hello", () => {
+  const before = (
+    saved: SessionPair | null,
+    providers: OwnerModelCatalogView["providers"] = [],
+  ) =>
+    resolveRememberedPair(
+      {
+        ownerCatalog: async () => ({ providers }),
+        pairRepo: {
+          readSaved: async () => ({
+            chat: null,
+            channel: null,
+            scheduled: null,
+            chatProfileId: null,
+          }),
+          read: async () => saved,
+          grantedProviders: async () => [
+            { id: "claude", type: "anthropic" },
+            { id: "oai", type: "openai" },
+          ],
+        },
+        catalog: {
+          default: "claude-code",
+          harnesses: [
+            {
+              name: "claude-code",
+              displayName: "Claude",
+              providers: ["anthropic"],
+              tags: [],
+              experimental: false,
+            },
+            {
+              name: "codex",
+              displayName: "Codex",
+              providers: ["openai"],
+              tags: [],
+              experimental: false,
+            },
+          ],
+          telemetryEnv: () => [],
+        },
+        specHarness: async () => "codex",
+        getCapabilities: async () => null,
+      },
+      "agent-1",
+      "chat",
+    );
+
   /** TEST_SCENARIO: A new agent from a template whose harness is not the
    * catalog default has reported no capabilities yet. Its expected pair is
    * that harness on a provider it fits, not the catalog default's. */
   it("starts on the Agent's own harness", async () => {
-    expect(
-      await resolveRememberedPair(
-        {
-          ownerCatalog: async () => ({ providers: [] }),
-          pairRepo: {
-            readSaved: async () => ({
-              chat: null,
-              channel: null,
-              scheduled: null,
-              chatProfileId: null,
-            }),
-            read: async () => null,
-            grantedProviders: async () => [
-              { id: "claude", type: "anthropic" },
-              { id: "oai", type: "openai" },
-            ],
+    expect(await before(null)).toEqual({
+      harness: "codex",
+      provider: "oai",
+      model: null,
+    });
+  });
+
+  /** TEST_SCENARIO: Nothing is saved and the provider has listed its models. The chat names the automatic model while the agent still starts. */
+  it("names the automatic model when none is saved", async () => {
+    const listed = [
+      {
+        connectionId: "oai",
+        alias: "openai",
+        status: "listed",
+        models: [
+          {
+            name: "openai/gpt-6.1-sol",
+            upstreamId: "gpt-6.1-sol",
+            harnesses: ["codex"],
           },
-          catalog: {
-            default: "claude-code",
-            harnesses: [
-              {
-                name: "claude-code",
-                displayName: "Claude",
-                providers: ["anthropic"],
-                tags: [],
-                experimental: false,
-              },
-              {
-                name: "codex",
-                displayName: "Codex",
-                providers: ["openai"],
-                tags: [],
-                experimental: false,
-              },
-            ],
-            telemetryEnv: () => [],
-          },
-          specHarness: async () => "codex",
-          getCapabilities: async () => null,
-        },
-        "agent-1",
-        "chat",
-      ),
-    ).toEqual({ harness: "codex", provider: "oai", model: null });
+        ],
+      },
+    ] as unknown as OwnerModelCatalogView["providers"];
+    expect(await before(null, listed)).toEqual({
+      harness: "codex",
+      provider: "oai",
+      model: "openai/gpt-6.1-sol",
+    });
+  });
+
+  /** TEST_SCENARIO: The create saved a model. The chat names it while the agent still starts. */
+  it("keeps the model its create saved", async () => {
+    const saved = {
+      harness: "codex",
+      provider: "oai",
+      model: "openai/gpt-6.1",
+    };
+    expect(await before(saved)).toEqual(saved);
   });
 });
+
 describe("resolveFirePair on an agent too old for session pairs", () => {
   /** TEST_SCENARIO: An image built before session settings carries Pi with a
    * harness config but drops a lease's model, so Pi would fall back to its

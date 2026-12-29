@@ -813,12 +813,12 @@ export function createAgentsService(deps: {
   restrictedHarnesses?: ReadonlySet<string>;
   telemetry?: boolean;
   storageGate?: StorageGatePort;
-  /** UNIT_BOUNDARY_DESCRIPTION: what a new Agent starts on: the owner's default profile (its name), else the base default (no name); its harness, the Connection a new Agent on that harness is granted in place of the harness's provider order, and the binding of the Agent's chat default to it, which answers why it did not bind; null while there is none to offer. */
-  newAgentDefault?: () => Promise<{
+  /** UNIT_BOUNDARY_DESCRIPTION: what a new Agent starts on: the owner's default profile (its name), else the base default (no name); its harness, the Connection a new Agent on that harness is granted in place of the harness's provider order, and the binding of the Agent's chat default to it, which answers why it did not bind; null while there is none to offer. `restricted` asks for a Restricted Agent's, which runs In-house Models alone, on the harness its create settled, or null while it settled none; its model is null while the provider it is granted could not be read, and its Connection too when the owner holds none for it. */
+  newAgentDefault?: (restricted?: { harness: string | null }) => Promise<{
     name: string | null;
-    model: string;
+    model: string | null;
     harness: string;
-    connectionId: string;
+    connectionId: string | null;
     bind: (agentId: string) => Promise<string | null>;
   } | null>;
   grantProvisioner?: {
@@ -2042,19 +2042,23 @@ export function createAgentsService(deps: {
       let spec: Record<string, unknown>;
       let templateId: string | undefined;
       let templateProviders: readonly string[] | undefined;
-      /* UNIT_BOUNDARY_DESCRIPTION: a kit that names its model or its providers and an Environment decide their own default, so the default for new agents stays out of them. */
-      const newDefault =
+      const readNewDefault = (restricted?: { harness: string | null }) =>
+        deps.newAgentDefault!(restricted).catch((err: unknown) => {
+          getLogger().warn(
+            { err },
+            "agent create: the default for new agents could not be read; the create goes on without it",
+          );
+          return null;
+        });
+      const startsInHouse = input.restricted === true;
+      /* UNIT_BOUNDARY_DESCRIPTION: a kit that names its model or its providers and an Environment decide their own default, so the default for new agents stays out of them. A create marked restricted starts on the default a Restricted Agent can run, read further down once its harness is known. */
+      let newDefault =
         deps.newAgentDefault &&
+        !startsInHouse &&
         input.starterKitDefaultModel === undefined &&
         input.starterKitProviders === undefined &&
         input.environmentOf === undefined
-          ? await deps.newAgentDefault().catch((err: unknown) => {
-              getLogger().warn(
-                { err },
-                "agent create: the default for new agents could not be read; the harness's provider order decides",
-              );
-              return null;
-            })
+          ? await readNewDefault()
           : null;
       const requestedTemplate =
         input.templateId ??
@@ -2087,6 +2091,13 @@ export function createAgentsService(deps: {
         if (input.harness !== undefined) spec.harness = input.harness;
         if (Object.hasOwn(RETIRED_TEMPLATE_HARNESS, requestedTemplate))
           spec.harness ??= RETIRED_TEMPLATE_HARNESS[requestedTemplate];
+        if (startsInHouse && deps.newAgentDefault) {
+          if (spec.harness !== undefined)
+            restrictedHarness(spec, input.harness);
+          newDefault = await readNewDefault({
+            harness: typeof spec.harness === "string" ? spec.harness : null,
+          });
+        }
         if (requestedTemplate === DEFAULT_TEMPLATE_ID)
           spec.harness ??= await defaultTemplateHarness(
             input.noDefaultProvider ? undefined : input.providerConnectionId,
@@ -2156,22 +2167,24 @@ export function createAgentsService(deps: {
         });
       const restricted =
         input.restricted === true || launcherAgent?.restricted === true;
-      /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's gateway sends the body of every model call to the egress check, which refuses a call on a model that is not in-house; web search control is the switch that makes the gateway send them. A create marked restricted also starts on the shared CurveBender: no provider or model is picked for it by default, so its first hello grants that CurveBender, and a model the create names is not used. A restricted child keeps the provider and model its parent gives it. */
+      /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's gateway sends the body of every model call to the egress check, which refuses a call on a model that is not in-house; web search control is the switch that makes the gateway send them. A create marked restricted takes its provider and model from the default a Restricted Agent can run, never from the harness's provider order, which holds outside providers, and a model the create names is not used. A restricted child keeps the provider and model its parent gives it. */
       if (restricted) spec.webSearchControl = true;
-      const startsInHouse = input.restricted === true;
       if (restricted) restrictedHarness(spec, input.harness);
 
       const providerConnectionId = input.providerConnectionId;
       /* UNIT_BOUNDARY_DESCRIPTION: a create that names its provider, or the model it starts on, chose for itself, so the default for new agents decides only where it names that same provider and the create names no model; a sub-agent's inherited provider is the platform's choice, not its caller's, and keeps the rule it had. */
+      const defaultConnection = newDefault?.connectionId ?? null;
       const startsOnDefault =
-        !startsInHouse &&
-        newDefault?.harness === spec.harness &&
+        newDefault !== null &&
+        newDefault !== undefined &&
+        defaultConnection !== null &&
+        newDefault.harness === spec.harness &&
         (providerConnectionId === undefined ||
           input.noDefaultProvider === true ||
-          providerConnectionId === newDefault?.connectionId) &&
-        input.model === undefined &&
+          providerConnectionId === defaultConnection) &&
+        (startsInHouse || input.model === undefined) &&
         input.settings === undefined
-          ? newDefault
+          ? { ...newDefault, connectionId: defaultConnection }
           : null;
       const ordered =
         providerConnectionId === undefined &&
@@ -2191,7 +2204,21 @@ export function createAgentsService(deps: {
               },
             )) ?? null)
           : null;
-      const orderedProviders = ordered?.ids ?? [];
+      const namesProvider =
+        startsInHouse &&
+        ((
+          await deps.grantProvisioner?.providerHarnesses(
+            input.connectionIds ?? [],
+          )
+        )?.size ?? 0) > 0;
+      const orderedProviders = !startsInHouse
+        ? (ordered?.ids ?? [])
+        : startsOnDefault &&
+            providerConnectionId === undefined &&
+            !input.noDefaultProvider &&
+            !namesProvider
+          ? [startsOnDefault.connectionId]
+          : [];
       /* UNIT_BOUNDARY_DESCRIPTION: one provider either way (#5578): the default's in place of the first in harness order, so the chat default exists before the first hello and the onboarding turn has a model. */
       const defaultProviders =
         orderedProviders.length > 0 && startsOnDefault
@@ -2502,13 +2529,14 @@ export function createAgentsService(deps: {
               ? "default"
               : "profile"
             : (ordered?.source ?? "harness"),
-          profile: startsOnDefault
-            ? {
-                name: startsOnDefault.name,
-                model: startsOnDefault.model,
-                harness: startsOnDefault.harness,
-              }
-            : null,
+          profile:
+            startsOnDefault && startsOnDefault.model !== null
+              ? {
+                  name: startsOnDefault.name,
+                  model: startsOnDefault.model,
+                  harness: startsOnDefault.harness,
+                }
+              : null,
         };
       if (
         deps.grantProvisioner &&

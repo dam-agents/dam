@@ -1,5 +1,9 @@
 import type { Db, DbTx } from "db";
-import type { HarnessCatalog, SessionPair } from "api-server-api";
+import type {
+  HarnessCatalog,
+  OwnerModelCatalogView,
+  SessionPair,
+} from "api-server-api";
 import type { SubPseudonymizer } from "../../core/sub-pseudonymizer.js";
 import { createProfilesRepository } from "./infrastructure/profiles-repository.js";
 import {
@@ -7,6 +11,7 @@ import {
   createProfilesService,
   newAgentDefault,
   profileResolver,
+  restrictedAgentDefault,
   type RestrictedProfileFit,
 } from "./services/profiles-service.js";
 
@@ -28,6 +33,7 @@ export function composeProfilesForOwner(deps: {
   catalog: Pick<HarnessCatalog, "default" | "harnesses">;
   sharedCurveBender: boolean;
   reconcileConnections?: () => Promise<void>;
+  inHouseCatalog: () => Promise<OwnerModelCatalogView>;
   republish: (agentId: string) => Promise<string | null>;
   settingsProblem: (pair: SessionPair) => Promise<string | null>;
   restrictedFit?: (agentId: string) => Promise<RestrictedProfileFit | null>;
@@ -50,11 +56,18 @@ export function composeProfilesForOwner(deps: {
       ...(deps.restrictedFit && { restrictedFit: deps.restrictedFit }),
     }),
     resolveProfile,
-    newAgentDefault: async () => {
-      const chosen = await newAgentDefault({
+    /* UNIT_BOUNDARY_DESCRIPTION: what a new Agent of this owner starts on; `restricted` asks for a Restricted Agent's, on the harness its create settled, or null while it settled none. */
+    newAgentDefault: async (restricted?: { harness: string | null }) => {
+      const reads = {
         ...owner,
         reconcileConnections: deps.reconcileConnections,
-      });
+      };
+      const chosen = restricted
+        ? await restrictedAgentDefault(
+            { ...reads, inHouseCatalog: deps.inHouseCatalog },
+            restricted.harness,
+          )
+        : await newAgentDefault(reads);
       return (
         chosen && {
           name: chosen.profile?.name ?? null,

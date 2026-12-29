@@ -11,7 +11,7 @@ import type {
   SessionChoiceSlots,
   SessionPair,
 } from "api-server-api";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import {
   Popover,
@@ -21,6 +21,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 
 import { useStore } from "../../../store.js";
+import { useAgent } from "../../agents/api/queries.js";
 import { RestrictedModelsNote } from "../../agents/components/restricted-models-note.js";
 import { useProfiles } from "../../profiles/api/queries.js";
 import {
@@ -34,12 +35,13 @@ import {
   useHarnessCatalogModels,
   useHarnessConfigured,
   useProviderConnections,
+  useRememberedPair,
   useSessionDefaults,
 } from "../api/session-pair.js";
 import { keepOpenWhileDialog } from "../hooks/use-connect-on-pick.js";
 import { useNextSessionPair } from "../hooks/use-next-session-pair.js";
 import { findModel, modelGroups, sameModel } from "../lib/catalog-groups.js";
-import { harnessDisplayName, pairLabel } from "../lib/session-pair-options.js";
+import { harnessDisplayName } from "../lib/session-pair-options.js";
 import { pairSummary, settingDefaults } from "../lib/session-settings.js";
 import {
   heldSubagent,
@@ -220,6 +222,7 @@ export function SessionPairPicker(props: Props) {
     agentId ?? (target ? undefined : null),
   );
   const setPair = useStore((s) => s.setNextSessionPair);
+  const restricted = useAgent(agentId)?.restricted === true && !edit && !target;
 
   const connections = useProviderConnections(agentId);
   const providers =
@@ -236,6 +239,13 @@ export function SessionPairPicker(props: Props) {
     : props.defaultHarness;
   const next = useNextSessionPair(agentId, names, defaultHarness);
   const saved = useSessionDefaults(edit || target ? null : agentId).data;
+  const remembered = useRememberedPair(edit || target ? null : agentId);
+  /* UNIT_BOUNDARY_DESCRIPTION: the label waits for the agent's providers and its saved default, so it never names a pair that the next answer replaces. */
+  const settled =
+    !agentId ||
+    !!edit ||
+    !!target ||
+    ((providers.loaded || providers.failed) && !remembered.isPending);
   const valueOnly = target?.valueOnly === true;
   /* UNIT_BOUNDARY_DESCRIPTION: the slots a pick is stored into, kept apart from the values it displays: a stored reference names a profile, and the effective pair is what the pick runs on. A destination that keeps only values never holds a primary reference. */
   const storedReferences: SlotReferences = target
@@ -527,18 +537,26 @@ export function SessionPairPicker(props: Props) {
         });
     },
   });
+  if (providers.loaded && restricted && providers.granted.length === 0)
+    return <NoInternalProviderPrompt onClick={onConnectProviders} />;
   if (providers.loaded && providers.owned.length === 0)
     return <ConnectProvidersPrompt onClick={onConnectProviders} />;
 
-  if (props.pending)
+  /* UNIT_BOUNDARY_DESCRIPTION: while the agent starts, the label is the saved model as the started agent will name it, or a loader. A pair with settings waits too, since only the agent's harness list says how they read. */
+  if (props.pending) {
+    const saved = providers.granted.find((p) => p.id === pair?.provider);
+    const known =
+      pair?.model && saved && Object.keys(pair.settings ?? {}).length === 0;
     return (
       <Popover open={open} onOpenChange={onOpenChange}>
         <PopoverTrigger asChild>
           <SessionPairTrigger
             harness={pair?.harness}
             label={
-              pair
-                ? pairLabel(pair, catalog?.harnesses, providers.granted)
+              known
+                ? pairSummary(pair.model, {
+                    provider: shortProviderName(saved),
+                  })
                 : undefined
             }
             aria-busy
@@ -560,6 +578,7 @@ export function SessionPairPicker(props: Props) {
         </PopoverContent>
       </Popover>
     );
+  }
 
   if (!routed) {
     const booted = props.hasRun ?? carried.length > 0;
@@ -665,10 +684,11 @@ export function SessionPairPicker(props: Props) {
             <SessionPairTrigger
               harness={pair?.harness}
               label={
-                catalog &&
-                (pair
-                  ? label
-                  : (target?.placeholder ?? "Choose a harness and model"))
+                !catalog || !settled
+                  ? undefined
+                  : pair
+                    ? label
+                    : (target?.placeholder ?? "Choose a harness and model")
               }
             />
           )}
@@ -769,18 +789,40 @@ function subagentFor(
 
 export function ConnectProvidersPrompt({ onClick }: { onClick: () => void }) {
   return (
+    <ProvidersPrompt onClick={onClick}>
+      <span className="underline underline-offset-2">
+        Connect an LLM provider
+      </span>{" "}
+      first.
+    </ProvidersPrompt>
+  );
+}
+
+function NoInternalProviderPrompt({ onClick }: { onClick: () => void }) {
+  return (
+    <ProvidersPrompt onClick={onClick}>
+      <span className="underline underline-offset-2">
+        No internal provider attached
+      </span>
+    </ProvidersPrompt>
+  );
+}
+
+function ProvidersPrompt({
+  onClick,
+  children,
+}: {
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
     <button
       type="button"
       onClick={onClick}
       className="flex items-center gap-1.5 pl-3 text-sm text-muted-foreground transition-colors hover:text-foreground"
     >
       <WarningAltFilled size={14} className="shrink-0 text-warning" />
-      <span>
-        <span className="underline underline-offset-2">
-          Connect an LLM provider
-        </span>{" "}
-        first.
-      </span>
+      <span>{children}</span>
     </button>
   );
 }

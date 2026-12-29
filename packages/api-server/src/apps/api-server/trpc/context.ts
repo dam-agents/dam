@@ -82,6 +82,7 @@ import {
 import {
   composeProfileResolverOn,
   composeProfilesForOwner,
+  inHouseProfileFit,
 } from "../../../modules/profiles/index.js";
 import { composeFeaturesForOwner } from "../../../modules/features/index.js";
 import {
@@ -356,7 +357,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       mcpToolLister: connectionsBoot.mcpToolLister,
       newAgentProvider: async () => {
         const chosen = await newAgentDefault();
-        return chosen
+        return chosen?.connectionId
           ? { connectionId: chosen.connectionId, harness: chosen.harness }
           : null;
       },
@@ -401,6 +402,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         (await findExternalUsersByIdentity(db)(ChannelType.Slack, owner))
           .length === 0,
     });
+    const inHouseCatalog = () =>
+      connections.modelCatalog(undefined, { inHouseOnly: true });
     const { profiles, resolveProfile, newAgentDefault } =
       composeProfilesForOwner({
         db,
@@ -413,6 +416,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         ...(config.curveBenderDeployment && {
           reconcileConnections: () => connections.reconcileManagedConnections(),
         }),
+        inHouseCatalog,
         republish: (agentId) => harnessConfig.republishDefaults(agentId),
         settingsProblem: async (pair) => {
           const catalog = await connections.modelCatalog();
@@ -420,24 +424,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
         },
         restrictedFit: async (agentId) => {
           if ((await agentsRepo.get(agentId))?.restricted !== true) return null;
-          const catalog = await connections.modelCatalog(undefined, {
-            inHouseOnly: true,
-          });
-          const harnessesOffered = new Set(
-            catalog.harnesses.map((h) => h.name),
-          );
-          const models = new Set(
-            catalog.providers.flatMap((p) =>
-              p.models.map((m) => `${p.template} ${m.name}`),
-            ),
-          );
-          return (profile) =>
-            harnessesOffered.has(profile.harness) &&
-            models.has(`${profile.providerTemplate} ${profile.model}`) &&
-            (profile.subagentModel === null ||
-              models.has(
-                `${profile.subagentProviderTemplate} ${profile.subagentModel}`,
-              ));
+          return inHouseProfileFit(await inHouseCatalog());
         },
       });
     const { agents, isOwnedAgent } = composeAgentsModule({
