@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: a GitHub sign-in or App installation that one Agent holds. On the Agent's Connections it is a row of its own that says what the Agent reaches through it, the account, repositories and permissions of the grant's scope or full access, and the owner changes that in a dialog that saves the scope on this Agent's grant. When GitHub refused to renew the token for that scope, the row warns so. Adding one to an Agent goes through the same dialog, so the Agent gets it with the scope chosen, or with full access named on purpose.
+// TEST_OVERVIEW: a GitHub sign-in or App installation that one Agent holds. On the Agent's Connections it is a row of its own that says what the Agent reaches through it, the account, repositories and permissions of the grant's scope or full access, and the owner changes that in a dialog that saves the scope on this Agent's grant. When GitHub refused to renew the token for that scope, the row warns so. A sub-agent's row says what it reaches, which is what its parent reaches, and has no Change. Adding one to an Agent goes through the same dialog, so the Agent gets it with the scope chosen, or with full access named on purpose.
 import type { ConnectionView, GrantScope } from "api-server-api";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -126,6 +126,7 @@ function panel(
   scope: GrantScope | undefined,
   owner = true,
   tokenRefused = false,
+  subAgent = false,
 ) {
   const grants = new Map<string, GrantDetails>([
     [
@@ -152,7 +153,13 @@ function panel(
     onOpenCatalog: () => {},
     grants,
     ...(owner
-      ? { toolAccessFor: { id: "agent-docs", name: "Docs writer" } }
+      ? {
+          toolAccessFor: {
+            id: "agent-docs",
+            name: "Docs writer",
+            ...(subAgent && { subAgent: true }),
+          },
+        }
       : {}),
   } as unknown as Parameters<typeof GrantedConnectionsPanel>[0]);
 }
@@ -214,6 +221,15 @@ describe("a GitHub sign-in on an Agent's Connections", () => {
     act(() => root.render(panel(undefined, false)));
     expect(byTestId(`connection-scope-${SIGN_IN.id}`)!.textContent).toContain(
       "Full access",
+    );
+    expect(byTestId(`grant-scope-${SIGN_IN.id}`)).toBeNull();
+  });
+
+  // TEST_SCENARIO: the Agent is a sub-agent, which holds the sign-in as its parent holds it. Its owner reads what it reaches, the scope of its parent's grant, and gets no Change: the server refuses a scope set on a sub-agent's grant.
+  it("shows the line without Change to the owner of a sub-agent", () => {
+    act(() => root.render(panel(SCOPE, true, false, true)));
+    expect(byTestId(`connection-scope-${SIGN_IN.id}`)!.textContent).toContain(
+      "acme",
     );
     expect(byTestId(`grant-scope-${SIGN_IN.id}`)).toBeNull();
   });

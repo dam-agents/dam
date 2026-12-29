@@ -59,6 +59,7 @@ export async function issueSecretRequest(
     if (!template) {
       throw badRequest(`unknown template ${input.connection.templateId}`);
     }
+    if (template.disabled) throw badRequest(template.disabled.reason);
     let planned: PlannedConnection;
     try {
       planned = planConnection(template, input.connection);
@@ -103,6 +104,8 @@ export async function issueSecretRequest(
         `'${conn.name}' mints its token with the private key of the GitHub App installation it was made from; replace the key on the installation`,
       );
     }
+    const disabled = deps.templates.get(conn.templateId)?.disabled;
+    if (disabled) throw badRequest(disabled.reason);
     if (
       agentId &&
       !(await deps.repo.listAgentsForConnection(conn.id)).includes(agentId)

@@ -173,7 +173,9 @@ function harness(rows: Connection[]) {
     purpose: "connection:github-enterprise",
   });
   return serviceHarness({
-    templates: createConnectionTemplateRegistry(buildCatalog(CREDS)),
+    templates: createConnectionTemplateRegistry(
+      buildCatalog(CREDS, { githubPersonalAccessTokens: true }),
+    ),
     store,
     brandName: "Test",
   });
@@ -239,7 +241,7 @@ describe("the GitHub Enterprise hosts an install offers", () => {
   // TEST_SCENARIO: once a host is retired nobody may make a new connection to it, by sign-in, token or app installation.
   it("refuses a new connection on a retired host", async () => {
     await expect(build(OLD)).rejects.toThrow(/retired/);
-    const pat = buildCatalog(CREDS).find(
+    const pat = buildCatalog(CREDS, { githubPersonalAccessTokens: true }).find(
       (t) => t.id === "github-enterprise-pat",
     )!;
     await expect(
@@ -261,7 +263,9 @@ describe("the GitHub Enterprise hosts an install offers", () => {
 
   // TEST_SCENARIO: the client secret used to renew a sign-in must be the one of the app on that sign-in's host, not the first host's.
   it("renews a sign-in with the client secret of its host's app", async () => {
-    const templates = createConnectionTemplateRegistry(buildCatalog(CREDS));
+    const templates = createConnectionTemplateRegistry(
+      buildCatalog(CREDS, { githubPersonalAccessTokens: true }),
+    );
     const conn = signInOn(NEW);
     if (conn.auth.kind !== "oauth") throw new Error("not oauth");
     await expect(
@@ -329,7 +333,7 @@ describe("a host typed as a URL", () => {
       authorizationUrl: "https://ghe.own.example.com/login/oauth/authorize",
     });
 
-    const pat = buildCatalog(CREDS).find(
+    const pat = buildCatalog(CREDS, { githubPersonalAccessTokens: true }).find(
       (t) => t.id === "github-enterprise-pat",
     )!;
     const token = await buildConnection(
@@ -379,7 +383,7 @@ describe("a host typed as a URL", () => {
 describe("a GitHub Enterprise host with a port", () => {
   // TEST_SCENARIO: a token on a host that listens on another port must keep that port, or its egress rules address port 443 and every call fails; a sign-in or app installation has no way to carry a port, so it is refused with a message rather than silently dropped.
   it("keeps a token's port, and refuses one for a sign-in or app", async () => {
-    const pat = buildCatalog(CREDS).find(
+    const pat = buildCatalog(CREDS, { githubPersonalAccessTokens: true }).find(
       (t) => t.id === "github-enterprise-pat",
     )!;
     const token = await buildConnection(
@@ -404,7 +408,7 @@ describe("a GitHub Enterprise host with a port", () => {
     await expect(build(`${NEW}:8443`)).rejects.toThrow(
       /names a port\. A GitHub Enterprise sign-in or app installation reaches its host on port 443/,
     );
-    const app = buildCatalog(CREDS).find(
+    const app = buildCatalog(CREDS, { githubPersonalAccessTokens: true }).find(
       (t) => t.id === "github-enterprise-app",
     )!;
     await expect(
@@ -496,7 +500,9 @@ describe("a connection on a retired host", () => {
       repo: unused<ConnectionsRepository>({
         get: async (id) => rows.get(id) ?? null,
       }),
-      templates: createConnectionTemplateRegistry(buildCatalog(CREDS)),
+      templates: createConnectionTemplateRegistry(
+        buildCatalog(CREDS, { githubPersonalAccessTokens: true }),
+      ),
       secretStore: unused(),
       runtimeMutator: unused(),
       ownerId: "owner",

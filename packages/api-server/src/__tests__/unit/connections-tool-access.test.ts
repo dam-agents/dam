@@ -379,7 +379,10 @@ describe("the tool list of an MCP Connection", () => {
     ];
     const { grants } = agentHolding(granted, (id) => templates.get(id));
     const decide = (tool: string, host = "mcp.example.com") =>
-      toolAccessPolicy.decide(questionOf(host, grants, [callOf(tool)]));
+      toolAccessPolicy.decide(questionOf(host, grants, [callOf(tool)]), {
+        owner: "user-1",
+        agent: "agent-1",
+      });
     expect(await decide("notes_search")).toEqual({
       outcome: "pass",
       connections: [created.id],

@@ -15,10 +15,13 @@ export function isInternalOnlyTemplate(id: string): boolean {
   );
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what the catalog offers: the internal-only templates only for a tester who turned the advanced-connections switch on. */
+/* UNIT_BOUNDARY_DESCRIPTION: what the catalog offers: never a template the install turned off, and the internal-only templates only for a tester who turned the advanced-connections switch on. */
 export function filterOfferedTemplates<
-  T extends Pick<ConnectionTemplateView, "id">,
+  T extends Pick<ConnectionTemplateView, "id" | "disabledReason">,
 >(templates: readonly T[], showInternal: boolean): T[] {
-  if (showInternal) return [...templates];
-  return templates.filter((t) => !isInternalOnlyTemplate(t.id));
+  return templates.filter(
+    (t) =>
+      t.disabledReason === undefined &&
+      (showInternal || !isInternalOnlyTemplate(t.id)),
+  );
 }

@@ -31,7 +31,7 @@ function compiled() {
   }
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the api-server's tool-access policy as it ships: compiled from this tree's Rego by the package's own build task, once for each test worker, and loaded by the api-server's own adapter. */
+/* UNIT_BOUNDARY_DESCRIPTION: the api-server's tool-access policy as it ships: compiled from this tree's Rego by the package's own build task, once for each test worker, and run in the test's own thread. The server runs the same module in threads of its own, which answer as this does. */
 export const toolAccessPolicyWasm = compiled();
 
 export const toolAccessPolicy =

@@ -137,6 +137,7 @@ export interface ComposeConnectionsAtBootOpts {
   secretRequestStores: SecretRequestStores;
   operatorCredentials?: OperatorCredentials;
   curveBenderDeployment?: boolean;
+  githubPersonalAccessTokens?: boolean;
   damBaseUrl?: string;
   brandName?: string;
   damSkill?: readonly DamSkillFile[];
@@ -152,6 +153,7 @@ export function composeConnectionsAtBoot(
       ...(opts.brandName ? { brandName: opts.brandName } : {}),
       ...(opts.damSkill ? { damSkill: opts.damSkill } : {}),
       curveBenderDeployment: opts.curveBenderDeployment ?? false,
+      githubPersonalAccessTokens: opts.githubPersonalAccessTokens ?? false,
     }),
   );
 

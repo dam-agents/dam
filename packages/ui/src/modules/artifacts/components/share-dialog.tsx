@@ -11,13 +11,14 @@ import {
   Modal,
 } from "@/components/modal";
 import { Callout } from "@/components/ui/callout";
-import { CopyField } from "@/components/ui/copy-field";
 
 import { trpc } from "../../../trpc.js";
 import { useRefreshSnapshot } from "../api/mutations.js";
+import { useAudience } from "../hooks/use-audience.js";
+import { useInSharedAgent } from "../hooks/use-in-shared-agent.js";
 import { useShareForm } from "../hooks/use-share-form.js";
 import { PUBLIC_SHARE_TITLE, publicShareMessage } from "../lib/public-share.js";
-import { toastCopyOutcome } from "../lib/share-link.js";
+import { ShareLinkField } from "./share-link-field.js";
 import { ShareVisibilityChoice } from "./share-visibility-choice.js";
 import { SnapshotCheck } from "./snapshot-check.js";
 import { ViewerListEditor } from "./viewer-list-editor.js";
@@ -32,6 +33,8 @@ const SNAPSHOT_SHARE_TITLE = "Share a snapshot with anyone who has the link?";
 export function ShareDialog({ artifact, onClose }: Props) {
   const { form, shareUrl, needsPublicConfirm, submit, isPending } =
     useShareForm(artifact, onClose);
+  const audience = useAudience(artifact);
+  const inSharedAgent = useInSharedAgent(artifact);
   const [draftEmail, setDraftEmail] = useState("");
   const [confirmingPublic, setConfirmingPublic] = useState(false);
   const confirmShown = confirmingPublic && needsPublicConfirm;
@@ -73,6 +76,12 @@ export function ShareDialog({ artifact, onClose }: Props) {
           disabled={isPending}
           draft={draftEmail}
           onDraftChange={setDraftEmail}
+          {...(inSharedAgent && field.value.length === 0
+            ? {
+                caption:
+                  "Only the agent's owner can open the link. Add people to share it.",
+              }
+            : {})}
         />
       )}
     />
@@ -142,6 +151,7 @@ export function ShareDialog({ artifact, onClose }: Props) {
                     value={field.value}
                     onChange={field.onChange}
                     disabled={isPending}
+                    audience={audience}
                   />
                 )}
               />
@@ -153,18 +163,17 @@ export function ShareDialog({ artifact, onClose }: Props) {
                   role="note"
                   className="text-xs"
                 >
-                  People you invite use this page as you do: it can read and
-                  change your agent&apos;s data, and its buttons send your agent
-                  prompts. Your agent acts on them under your account and sees
-                  their email.
+                  {inSharedAgent
+                    ? "People you invite use this page as you do: it can read and change the agent's data, and its buttons send the agent prompts. The agent acts on them under its owner's account and sees their email."
+                    : "People you invite use this page as you do: it can read and change your agent's data, and its buttons send your agent prompts. Your agent acts on them under your account and sees their email."}
                 </Callout>
               )}
               {artifact.interactive && visibility === "public" && (
                 <Callout tone="info" size="sm" role="note" className="text-xs">
                   Anyone with the link sees a snapshot: the page and its content
-                  as of its last update, without your agent. Nothing they do
-                  reaches your agent. People on your viewer list who sign in
-                  still get the live page.
+                  as of its last update, without the agent. Nothing they do
+                  reaches the agent. People on the viewer list who sign in still
+                  get the live page.
                   {publicPieces === 1 &&
                     " Its one piece of page data becomes public too, even if the page does not show it."}
                   {publicPieces > 1 &&
@@ -177,10 +186,9 @@ export function ShareDialog({ artifact, onClose }: Props) {
                 </p>
               )}
               {hasLink && (
-                <CopyField
-                  value={shareUrl}
-                  label="Share link"
-                  onResult={toastCopyOutcome}
+                <ShareLinkField
+                  url={shareUrl}
+                  primary={!form.formState.isDirty}
                 />
               )}
             </div>

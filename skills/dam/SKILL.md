@@ -15,7 +15,7 @@ DAM runs the user's AI agents in isolated sandboxes on a server.
 The `dam` CLI on this machine is how you drive it: everything the DAM web app does has a `dam` command.
 You act as the user, with the user's own rights, so treat every command as if the user typed it.
 
-This page describes `dam` CLI 0.3.9.
+This page describes `dam` CLI 0.3.10.
 Before you rely on it, compare that with the CLI you have: see [Match this skill to the CLI](#match-this-skill-to-the-cli).
 
 ## Hard rules
@@ -162,7 +162,7 @@ For `dam connection connect` and `dam connection update`, the user types the sec
 3. The command ends when the user saves (exit `0`; `--json` gives the connection's ID), cancels, or lets the link expire after ten minutes (exit `1`).
    Run it again for a new link.
 4. Read the `check` in the `--json` output before you tell the user the connection is ready.
-   These connections are checked when they are saved: a GitHub token (`github-pat`, `github-enterprise-pat`), a GitHub App (`github-app`, `github-enterprise-app`), a Kubernetes token, and a model provider key.
+   These connections are checked when they are saved: a GitHub token (`github-pat`, `github-enterprise-pat`, on an install that offers tokens), a GitHub App (`github-app`, `github-enterprise-app`), a Kubernetes token, and a model provider key.
    `"status": "passed"` names the `account` when the check can tell it, so tell the user which account it is.
    A model provider check names it only where the provider tells it: an Anthropic OAuth token's email and organization, an Anthropic or OpenAI key's organization, an IBM LiteLLM or Bob key's user, a Bedrock key's AWS account.
    It may still come without an `account`: then tell the user the key works but you can't tell whose it is.
@@ -266,7 +266,9 @@ dam agent delete tester --yes
 - With `--parent`, the create takes `--description`, the avatar flags, `--harness`, `--model`, `--wait`, `--timeout` and `--json`, and refuses every other flag.
   The sub-agent runs on its parent's template.
   It starts with one model provider its parent holds, and with DAM's own connection when its parent holds it.
-  It holds no other connection of its parent's and no network rule; its parent grants it connections and network rules the parent holds, and only the user grants it anything else.
+  It holds no other connection of its parent's and no network rule; its parent grants it connections and network rules the parent holds.
+  A request of a sub-agent goes out only when its parent's network rules allow it too.
+  Where the parent's rules say nothing of it, the user is asked once for both, and an allow opens it for the parent too; a deny of the parent refuses it without asking.
 - Sub-agents are one level deep: a sub-agent makes none.
   An agent holds at most ten, unless the operator changed the limit; the refusal says so.
 - `dam agent list` shows a PARENT column when one of the agents listed is a sub-agent.
@@ -276,11 +278,12 @@ dam agent delete tester --yes
 - Deleting an agent deletes its sub-agents: name them when you ask the user whether to go ahead (hard rule 3).
 - A sub-agent's model calls count toward its parent's spend limits, whatever limit the sub-agent has.
   A parent sets a daily limit on its sub-agent, no higher than its own: `dam spend limit set tester --usd 2`, and `dam spend limit clear tester` removes it.
-  The platform refuses a limit on any other agent, a higher one, and any limit while the sub-agent holds a model provider its parent does not; the user, signed in, sets those.
+  The platform refuses a limit on any other agent and a higher one; the user, signed in, sets those.
   Only the user continues past a limit.
 - A parent grants its sub-agent a connection the parent holds itself: `dam connection grant tester --connection github`.
-  The sub-agent gets it as the parent holds it, with the same scope and tool access, and a credential of its own.
-  The platform refuses a connection the parent does not hold; only the user, signed in, grants a sub-agent that.
+  The sub-agent holds it as the parent holds it: the same scope and tool access, which follow the parent's when they change.
+  It loses the connection when the parent does.
+  The platform refuses a connection the parent does not hold, from anyone; the user grants it to the parent first.
   `dam connection revoke tester --connection github` takes a connection from the sub-agent, whoever gave it, a model provider too.
   With an agent's key, a name is read among the connections the parent holds, which `dam connection list <agent>` shows.
 - A parent copies its own network rules for one host to its sub-agent, the denies with the allows: `dam network copy tester --host api.example.com`.
@@ -315,7 +318,8 @@ The owner turns Apps on in the web app's Settings, and turns on the agent's `app
 - Enter it with `ssh app-<name>`, which wakes it first; `scp`, port forwards and `docker save IMAGE | ssh app-<name> k3s ctr images import -` work.
 - It starts with no connections and no network rules, so it reaches no host at first.
   Copy your rules for a host to it with `dam network copy <app-id> --host api.example.com`, and grant it a connection of yours with `dam connection grant <app-id> --connection github`.
-  Its network approvals are its own, named after it; only the user gives it more than you hold.
+  Its network approvals are its own, named after it.
+  Where your network rules say nothing of a request, the user is asked for both of you, and a deny of yours refuses it.
 
 ### Starter kits
 
@@ -657,6 +661,7 @@ dam approval list --json
 
 `dam approval approve <id>` and `dam approval deny <id>` answer a pending request.
 For a network request they write a permanent rule for its host, method and path unless you pass `--once`, which answers only this one request.
+A request marked `also for its parent` is a sub-agent's, for something its parent is not allowed either: approving it allows both, so say so to the user.
 A request to go past a spend limit is an approval too: approving it allows one more limit amount of spend today.
 A rule a DAM agent proposed ahead of need is one too: approving it writes that rule, denying it writes none.
 As an agent, propose a rule you will need, such as for a job that runs while nobody watches, with `dam network propose <host> --reason "<one sentence>"`.

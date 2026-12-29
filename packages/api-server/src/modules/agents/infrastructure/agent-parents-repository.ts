@@ -1,5 +1,6 @@
 import type { Db } from "db";
-import { agentParents, eq, inArray, lt, or, sql } from "db";
+import { agentParents, connectionGrants, eq, inArray, lt, or, sql } from "db";
+import { violatesConstraint } from "../../../core/db-errors.js";
 
 /* UNIT_BOUNDARY_DESCRIPTION: what recording a sub-agent's parent answered: recorded; refused because the parent is itself a sub-agent (or the new Agent already is a parent), which the table's own guard decides; or refused because the parent already holds as many sub-agents as the limit. */
 export type ParentRecorded = "recorded" | "nested" | "tooMany";
@@ -23,18 +24,8 @@ export interface AgentParentsRepository {
 /* UNIT_BOUNDARY_DESCRIPTION: how long a row may name a sub-agent that does not exist yet before the sweep reads it as left behind. A create writes its Agent within seconds of its row. */
 const BEING_MADE_MS = 15 * 60_000;
 
+/* UNIT_BOUNDARY_DESCRIPTION: the name the table's guard raises with when it refuses a second level. */
 const GUARD = "agent_parents_one_level";
-
-/* UNIT_BOUNDARY_DESCRIPTION: whether a failed write was the table's guard refusing a second level, read from the constraint name the guard raises with, on the error or any cause under it. */
-function refusedAsNested(err: unknown): boolean {
-  let cur: unknown = err;
-  for (let depth = 0; depth < 5 && cur && typeof cur === "object"; depth++) {
-    const obj = cur as { constraint_name?: unknown; cause?: unknown };
-    if (obj.constraint_name === GUARD) return true;
-    cur = obj.cause;
-  }
-  return false;
-}
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: The stored parent of every sub-agent,
@@ -83,11 +74,21 @@ export function createAgentParentsRepository(db: Db): AgentParentsRepository {
             .from(agentParents)
             .where(eq(agentParents.parentAgentId, parentAgentId));
           if ((held?.n ?? 0) >= limit) return "tooMany" as const;
+          /* UNIT_BOUNDARY_DESCRIPTION: a grant is written as held through the parent only when this row is already there. So an Agent that holds a Connection never becomes a sub-agent: its grants would stay its own. */
+          const [grant] = await tx
+            .select({ connectionId: connectionGrants.connectionId })
+            .from(connectionGrants)
+            .where(eq(connectionGrants.agentId, agentId))
+            .limit(1);
+          if (grant !== undefined)
+            throw new Error(
+              `${agentId} already holds a connection, so it cannot become a sub-agent`,
+            );
           await tx.insert(agentParents).values({ agentId, parentAgentId });
           return "recorded" as const;
         });
       } catch (err) {
-        if (refusedAsNested(err)) return "nested";
+        if (violatesConstraint(err, GUARD)) return "nested";
         throw err;
       }
     },

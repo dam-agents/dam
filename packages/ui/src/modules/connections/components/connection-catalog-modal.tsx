@@ -173,10 +173,12 @@ export function ConnectionCatalogModal({
   };
 
   const [scoping, setScoping] = useState<ConnectionView | null>(null);
-  /* UNIT_BOUNDARY_DESCRIPTION: a GitHub sign-in or installation is added to an Agent by first asking what the Agent reaches through it; where there is no Agent to add to, the list says the account is there and how an Agent gets it. */
+  const heldAsParent = sandbox?.scopeFor?.subAgent === true;
+  /* UNIT_BOUNDARY_DESCRIPTION: a GitHub sign-in or installation is added to an Agent by first asking what the Agent reaches through it; where there is no Agent to add to, the list says the account is there and how an Agent gets it. A sub-agent is asked nothing: it reaches what its parent reaches, so an account its parent holds is added as it is, and a new one is only said to be there. */
   const offerAccount = (account: ConnectionView) => {
     setPane({ kind: "browse" });
-    if (sandbox?.scopeFor || sandbox?.chooseScope) setScoping(account);
+    if ((sandbox?.scopeFor && !heldAsParent) || sandbox?.chooseScope)
+      setScoping(account);
     else emitToast({ kind: "success", message: parentAddedMessage(account) });
   };
   const grantSandbox = sandbox && {
@@ -185,7 +187,8 @@ export function ConnectionCatalogModal({
       void (async () => {
         const connection = connectionsQ.data?.find((c) => c.id === id);
         if (on && !(await confirmShare(connection))) return;
-        if (on && connection?.isParent) offerAccount(connection);
+        if (on && connection?.isParent && !heldAsParent)
+          offerAccount(connection);
         else sandbox.onToggleGrant(id, on);
       })(),
   };
@@ -204,6 +207,8 @@ export function ConnectionCatalogModal({
       };
     });
 
+  /* UNIT_BOUNDARY_DESCRIPTION: a Connection made here is added to the Agent the catalog grants to, except to a sub-agent: it holds only what its parent holds, and its parent does not hold a Connection made just now. */
+  const addsCreatedTo = heldAsParent ? undefined : sandbox;
   const grantCreated = async (id: string) => {
     const created = await fetchConnection(id).catch(() => null);
     const toast = (stem: string) =>
@@ -223,17 +228,19 @@ export function ConnectionCatalogModal({
       onClose();
       return;
     }
-    if (sandbox) {
+    if (addsCreatedTo) {
       const rivalry = created && grantRivalry(created, grantedConnections);
       if (rivalry) {
         emitToast({ kind: "warning", message: grantSkippedMessage(rivalry) });
         onClose();
         return;
       }
-      sandbox.onToggleGrant(id, true);
+      addsCreatedTo.onToggleGrant(id, true);
     }
     emitToast(
-      toast(sandbox ? "Connection added to this agent" : "Connection created"),
+      toast(
+        addsCreatedTo ? "Connection added to this agent" : "Connection created",
+      ),
     );
     onClose();
   };

@@ -12,7 +12,10 @@ import { createExtAuthzGate } from "../../modules/approvals/services/ext-authz-g
 import { createOwnerRequestPorts } from "../../modules/approvals/services/owner-request-ports.js";
 import type { MatchedEgressRule } from "../../modules/approvals/services/ext-authz-gate.js";
 import { createToolAccessGate } from "../../modules/approvals/services/tool-access-gate.js";
-import type { ToolAccessPolicy } from "../../modules/approvals/domain/tool-access-policy.js";
+import type {
+  ToolAccessAsker,
+  ToolAccessPolicy,
+} from "../../modules/approvals/domain/tool-access-policy.js";
 import type { GatewayBody } from "../../modules/approvals/domain/check-body.js";
 import type { GrantedConnection } from "../../modules/connections/domain/tool-access.js";
 import type { ToolCallLabels } from "../../modules/approvals/services/tool-call-hold.js";
@@ -720,6 +723,24 @@ describe("a Connection that needs approval at the gate", () => {
     expect(response.body).toContain("does not hold a grant of");
   });
 
+  // TEST_SCENARIO: the gate tells the policy whose request each question is, the owner and its Agent, so the policy's threads can give each its turn.
+  it("asks the policy as the request's owner and Agent", async () => {
+    const askers: ToolAccessAsker[] = [];
+    const w = world([grantOf("conn-a", { mode: "needs-approval" })], {
+      policy: {
+        decide: async (question, asker) => {
+          askers.push(asker);
+          return toolAccessPolicy.decide(question, asker);
+        },
+      },
+    });
+    void w.send(bodyOf(toolCall("notes_write", 4)), named);
+    await flushMicrotasks();
+    expect(askers.length).toBeGreaterThan(0);
+    for (const asker of askers)
+      expect(asker).toEqual({ owner: "user-1", agent: "agent-1" });
+  });
+
   // TEST_SCENARIO: the owner approves a held call, and the policy cannot decide the check that precedes its release: the one before the approval is used, which leaves it for a retry, or the one after. The agent reads the refusal of any request the policy cannot decide, not that it lost its grant, and the log holds that cause alone.
   it.each([
     ["before", 2, false],
@@ -731,9 +752,9 @@ describe("a Connection that needs approval at the gate", () => {
       let asked = 0;
       const w = world([grantOf("conn-a", { mode: "needs-approval" })], {
         policy: {
-          decide: async (question) => {
+          decide: async (question, asker) => {
             if (++asked === failing) throw new Error("no answer");
-            return toolAccessPolicy.decide(question);
+            return toolAccessPolicy.decide(question, asker);
           },
         },
       });
@@ -1682,7 +1703,7 @@ describe("a rule on the arguments of a call at the gate", () => {
 });
 
 describe("the tool-access policy at the gate", () => {
-  // TEST_SCENARIO: calls name tools with an unpaired high or low surrogate, next to two tools the grant allows, one whose name holds the replacement character in its place and one whose name lacks it. Two more calls name tools that spell an allowed name as codes: an emoji, and the plain characters of an escape. They and a read call have an argument whose name is an unpaired surrogate. Each name is judged as written: the tools are none of the allowed tools, each refusal of an unpaired surrogate names its tool as the agent sent it, and the read passes.
+  // TEST_SCENARIO: calls name tools with an unpaired high or low surrogate, one of them right after a backslash, next to two tools the grant allows, one whose name holds the replacement character in its place and one whose name lacks it. Two more calls name tools that spell an allowed name as codes: an emoji, and the plain characters of an escape. They and a read call have an argument whose name is an unpaired surrogate. Each name is judged as written: the tools are none of the allowed tools, each refusal of an unpaired surrogate names its tool as the agent sent it, and the read passes.
   it("judges names that are not well-formed Unicode as written", async () => {
     const { send } = world([
       grantOf("conn-a", {
@@ -1698,7 +1719,7 @@ describe("the tool-access policy at the gate", () => {
         },
       }),
     ]);
-    for (const tool of ["a\uD800", "a\uDC00"]) {
+    for (const tool of ["a\uD800", "a\uDC00", "\\\uD800"]) {
       const response = refusalOf(await send(bodyOf(toolCall(tool))));
       expect(JSON.parse(response.body).error.message).toContain(
         `the tool "${tool}" is blocked`,
@@ -1818,7 +1839,9 @@ describe("the running instance of the tool-access policy", () => {
     const batch = Array(3000).fill(callOf("notes_search"));
     const question = questionOf(HOST, grants, batch);
     const answers = await Promise.allSettled(
-      Array.from({ length: 4 }, () => policy.decide(question)),
+      Array.from({ length: 4 }, () =>
+        policy.decide(question, { owner: "user-1", agent: "agent-1" }),
+      ),
     );
     expect(answers.map(({ status }) => status)).toEqual([
       "rejected",
@@ -1826,7 +1849,10 @@ describe("the running instance of the tool-access policy", () => {
       "fulfilled",
       "fulfilled",
     ]);
-    expect((await policy.decide(question)).outcome).toBe("pass");
+    expect(
+      (await policy.decide(question, { owner: "user-1", agent: "agent-1" }))
+        .outcome,
+    ).toBe("pass");
     expect(memory).toHaveBeenCalledTimes(2);
     memory.mockRestore();
   });

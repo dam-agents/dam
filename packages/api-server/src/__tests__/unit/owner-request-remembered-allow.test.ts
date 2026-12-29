@@ -13,7 +13,10 @@ import {
 
 const APP_URL = "https://dam.example.com";
 
-function viewOf(opensNetwork?: (owner: string, agent: string) => boolean) {
+function viewOf(
+  opensNetwork?: (owner: string, agent: string) => boolean,
+  parentAgentId?: string,
+) {
   const fake = makeFakeApprovalsRepo();
   fake.setInitial(
     makePendingApprovalRow({
@@ -23,6 +26,7 @@ function viewOf(opensNetwork?: (owner: string, agent: string) => boolean) {
         kind: "web_search",
         key: "search-key",
         query: "dam release notes",
+        ...(parentAgentId === undefined ? {} : { parentAgentId }),
       },
       status: "pending",
     }),
@@ -61,6 +65,7 @@ function cardView(overrides: Partial<OwnerRequestView>): OwnerRequestView {
     network: null,
     search: { query: "dam release notes", followUps: 0, flagged: null },
     from: null,
+    parentAgentId: null,
     refusedIn: null,
     timesToday: 1,
     restart: { path: false, host: false },
@@ -114,6 +119,51 @@ describe("the remembered allowance on a card outside the web UI", () => {
   it("leaves the view of an owner who may open it unmarked", async () => {
     expect((await viewOf(() => true))?.noRememberedAllow).toBeUndefined();
     expect((await viewOf())?.noRememberedAllow).toBeUndefined();
+  });
+
+  // TEST_SCENARIO: the request names the sub-agent's parent, so a remembered allow opens both. An owner who may open only one of the two is offered no remembered allow, whichever it is.
+  it("marks the view of an owner who may not open the parent's network", async () => {
+    const both = await viewOf(() => true, "builder");
+    expect(both).toMatchObject({ parentAgentId: "builder" });
+    expect(both?.noRememberedAllow).toBeUndefined();
+    for (const closed of ["agent-1", "builder"])
+      expect(
+        (await viewOf((_owner, agent) => agent !== closed, "builder"))
+          ?.noRememberedAllow,
+      ).toBe(true);
+  });
+
+  // TEST_SCENARIO: the card of a request that names the parent says that an allow is for both, with the parent's name; a card of one Agent alone says nothing of a parent.
+  it("says on the card that an allow is for the parent too", () => {
+    const textOf = (view: OwnerRequestView) =>
+      JSON.stringify(
+        hostRow(
+          [
+            {
+              view,
+              nobodyWaits: false,
+              dismissed: false,
+              answeredHere: false,
+              deciderName: null,
+            },
+          ],
+          APP_URL,
+        ),
+      );
+    const said =
+      "Its parent, Builder, is not allowed this yet. If you allow it, you allow it for both.";
+    for (const kind of [{}, NETWORK]) {
+      expect(
+        textOf(
+          cardView({
+            ...kind,
+            parentAgentId: "builder",
+            parentName: "Builder",
+          }),
+        ),
+      ).toContain(said);
+      expect(textOf(cardView(kind))).not.toContain("Its parent");
+    }
   });
 
   // TEST_SCENARIO: a marked web search keeps "Always deny web search…" and loses "Always allow web search"; an unmarked one has both.

@@ -46,6 +46,12 @@ interface TemplateCommon {
   extras?: Record<string, unknown>;
   hostChoices?: readonly string[];
   retiredHosts?: readonly string[];
+  disabled?: TemplateDisabled;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a Template the install turned off. No new Connection is made from it, and its credential cannot be replaced; an existing Connection keeps working and shows the reason, which tells the owner how to connect instead.
+export interface TemplateDisabled {
+  reason: string;
 }
 
 export interface OperatorHostApp {
@@ -199,6 +205,10 @@ export function isRetiredHost(
   return !!host && (t.retiredHosts?.includes(hostnameOf(host)) ?? false);
 }
 
+export function refuseIfDisabled(t: ConnectionTemplate): void {
+  if (t.disabled) throw new Error(t.disabled.reason);
+}
+
 export function isHostChoice(t: ConnectionTemplate, host: string): boolean {
   return t.hostChoices?.includes(hostnameOf(host)) ?? false;
 }
@@ -238,6 +248,7 @@ export function templateToView(
     inputs: inputsFor(t, familyPreset),
     ...(Object.keys(extras).length > 0 ? { extras } : {}),
     ...(toolAccess ? { toolAccess } : {}),
+    ...(t.disabled ? { disabledReason: t.disabled.reason } : {}),
   };
 }
 

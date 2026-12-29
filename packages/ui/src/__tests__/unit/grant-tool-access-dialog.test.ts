@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// TEST_OVERVIEW: The Tool access dialog for one Agent on one MCP connection. Its subtitle names the connection and the Agent. It shows two groups, "Tools that read" and "Tools that post or change", each with an Allow / Ask / Block control and a count; a group opens to its tools, each with the same control, and a tool that differs from its group is an exception with a reset that a closed group names. One line says a tool the server adds later follows the second group. Save sends the Agent's whole access for that one grant, and the saved access shows again when the dialog opens on it. A tool with its own rule that the tool list does not name shows in the second group too, marked as not in the tool list, with its control and a reset, because the gateway applies its rule. Under a tool the owner adds, changes and removes rules for some of its calls: conditions on the call's arguments, and what such a call gets. The arguments are read from the MCP server each time that form opens and do not change under it; where the server says none, the owner types the names.
+// TEST_OVERVIEW: The Tool access dialog for one Agent on one MCP connection, titled with the connection. It asks one choice: Read only, Ask before changes, Allow everything, or Custom. The first three reset every tool; Custom lists the tools, reads first, each with Allow, Ask or Block. It opens on Custom when any tool has another rule than its preset, also a tool the tool list does not name. A Restricted Agent cannot pick Allow everything. Save sends the Agent's whole access for that one grant. The menu reads the tool list again. Under Custom, under a tool, the owner adds, changes and removes rules for some of its calls: conditions on the call's arguments, and what such a call gets; an access with such rules opens on Custom, and a preset clears them. The arguments are read from the MCP server each time that form opens and do not change under it; where the server says none, the owner types the names.
 import type {
   ArgumentRule,
   ConnectionView,
@@ -22,6 +22,19 @@ const server = vi.hoisted(() => ({
 
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("@/components/ui/dropdown-menu", () => ({
+  DropdownMenu: ({ children }: { children: ReactNode }) => children,
+  DropdownMenuTrigger: ({ children }: { children: ReactNode }) => children,
+  DropdownMenuContent: ({ children }: { children: ReactNode }) => children,
+  DropdownMenuItem: ({
+    onSelect,
+    children,
+    ...rest
+  }: {
+    onSelect: () => void;
+    children: ReactNode;
+  }) => createElement("button", { ...rest, onClick: onSelect }, children),
 }));
 vi.mock("../../modules/connections/api/mutations.js", () => ({
   useSetGrantToolAccess: () => ({
@@ -101,8 +114,10 @@ const byTestId = (id: string) =>
 
 function open(
   access: GrantToolAccess,
-  connection: ConnectionView = SLACK,
-  restricted = false,
+  {
+    connection = SLACK,
+    restricted = false,
+  }: { connection?: ConnectionView; restricted?: boolean } = {},
 ) {
   const dialog = createElement(GrantToolAccessDialog, {
     agent: { id: "agent-standup", name: "Standup writer", restricted },
@@ -116,9 +131,29 @@ function open(
   );
 }
 
-function pick(control: string, rule: ToolRule) {
-  act(() => byTestId(`${control}-${rule}`)!.click());
+function choose(choice: string) {
+  act(() => byTestId(`tool-access-${choice}`)!.click());
 }
+
+function chosen(): string[] {
+  return [
+    ...document.querySelectorAll('[role="radio"][aria-checked="true"]'),
+  ].map((radio) => radio.getAttribute("aria-label")!);
+}
+
+const ruleSelect = (tool: string) =>
+  byTestId(`tool-rule-${tool}-rule`) as HTMLSelectElement;
+
+function pick(tool: string, rule: ToolRule) {
+  act(() => {
+    const select = ruleSelect(tool);
+    select.value = rule;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+const savedAccess = () =>
+  (server.saved as { access: GrantToolAccess }[]).map((s) => s.access);
 
 function save() {
   return act(async () => byTestId("grant-tool-access-submit")!.click());
@@ -139,154 +174,98 @@ afterEach(() => {
 });
 
 describe("the Tool access dialog", () => {
-  // TEST_SCENARIO: the dialog is about one Agent on one connection, so its subtitle names both; the two groups carry their counts, the tools that post or change open at once, and the line about tools added later names that group.
-  it("opens for one Agent with the two groups", () => {
+  // TEST_SCENARIO: an owner who only wants a default sees the four choices and no tool; nothing changed yet, so Save waits.
+  it("opens on the preset the access matches, without the tools", () => {
     open(READ_ONLY);
     const dialog = document.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).toContain("Tool access");
-    expect(dialog.textContent).toContain("slack-account · for Standup writer");
-    expect(byTestId("tool-group-read")!.textContent).toContain(
-      "Tools that read2",
-    );
-    expect(byTestId("tool-group-write")!.textContent).toContain(
-      "Tools that post or change3",
-    );
-    expect(byTestId("tool-rule-slack_read_channel")).toBeNull();
-    expect(byTestId("tool-rule-slack_send_message")).not.toBeNull();
-    expect(dialog.textContent).toContain(
-      "A tool the server adds later follows “Tools that post or change”.",
-    );
-    expect(byTestId("grant-tool-access-summary")!.textContent).toBe(
-      "Read only",
-    );
-    expect(dialog.textContent).toContain("Tools listed");
-  });
-
-  // TEST_SCENARIO: nothing changed yet, so Save waits; a group control changes the whole group and the summary at once.
-  it("changes a whole group", () => {
-    open(READ_ONLY);
+    expect(dialog.querySelector("h2")!.textContent).toBe("slack-account");
+    expect(chosen()).toEqual(["Read only"]);
+    expect(byTestId("tool-group-write")).toBeNull();
     expect(byTestId("grant-tool-access-submit")!.hasAttribute("disabled")).toBe(
       true,
     );
-    pick("tool-group-write-rule", "ask");
-    expect(byTestId("grant-tool-access-summary")!.textContent).toBe(
-      "Asks before writing",
-    );
-    expect(
-      byTestId("tool-rule-slack_send_message-rule-ask")!.getAttribute(
-        "aria-checked",
-      ),
-    ).toBe("true");
-    expect(byTestId("grant-tool-access-submit")!.hasAttribute("disabled")).toBe(
-      false,
-    );
   });
 
-  // TEST_SCENARIO: one tool set apart from its group is marked as an exception with a reset; the closed group still names it, and reset makes it follow its group again.
-  it("sets one tool as an exception", () => {
-    open(READ_ONLY);
-    pick("tool-rule-slack_add_reaction-rule", "allow");
-    const row = byTestId("tool-rule-slack_add_reaction")!;
-    expect(row.dataset.exception).toBe("true");
-    expect(row.textContent).toContain("exception");
-    expect(byTestId("grant-tool-access-summary")!.textContent).toBe(
-      "1 writes without asking · 2 blocked",
-    );
-
-    act(() => byTestId("tool-group-write-toggle")!.click());
-    expect(byTestId("tool-rule-slack_add_reaction")).toBeNull();
-    expect(byTestId("tool-group-write-exceptions")!.textContent).toBe(
-      "1 exception: slack_add_reaction allowed",
-    );
-
-    act(() => byTestId("tool-group-write-toggle")!.click());
-    act(() => byTestId("tool-rule-slack_add_reaction-reset")!.click());
-    expect(byTestId("tool-rule-slack_add_reaction")!.dataset.exception).toBe(
-      undefined,
-    );
-    expect(byTestId("tool-group-write-exceptions")).toBeNull();
-  });
-
-  // TEST_SCENARIO: Save sends this Agent's whole access for this one connection, a group rule and an exception together, and closes; opened again on what was saved, the dialog shows the same group rule and the same exception.
-  it("saves a group rule and an exception, and shows them again", async () => {
-    open(READ_ONLY);
-    pick("tool-group-write-rule", "ask");
-    pick("tool-rule-slack_create_canvas-rule", "block");
-    await save();
-
-    const saved = {
+  // TEST_SCENARIO: one tool set apart opens the dialog on Custom with the tools in their groups; picking a preset then drops that tool's own rule, and Save sends the Agent's whole access.
+  it("opens on Custom for a tool set apart, and a preset resets it", async () => {
+    open({
       read: "allow",
       write: "ask",
       overrides: { slack_create_canvas: "block" },
-    } satisfies GrantToolAccess;
+    });
+    expect(chosen()).toEqual(["Custom"]);
+    expect(byTestId("tool-group-read")!.textContent).toContain(
+      "slack_read_channel",
+    );
+    expect(ruleSelect("slack_create_canvas").value).toBe("block");
+    expect(ruleSelect("slack_send_message").value).toBe("ask");
+
+    choose("allow-everything");
+    expect(byTestId("tool-group-write")).toBeNull();
+    await save();
     expect(server.saved).toEqual([
       {
         agentId: "agent-standup",
         connectionId: "conn-slack",
-        access: saved,
+        access: { read: "allow", write: "allow", overrides: {} },
       },
     ]);
     expect(closed).toBe(1);
-
-    act(() => root.unmount());
-    root = createRoot(host);
-    open(saved);
-    expect(
-      byTestId("tool-group-write-rule-ask")!.getAttribute("aria-checked"),
-    ).toBe("true");
-    expect(byTestId("tool-rule-slack_create_canvas")!.dataset.exception).toBe(
-      "true",
-    );
-    expect(byTestId("grant-tool-access-summary")!.textContent).toBe(
-      "Asks before 2 tools · 1 blocked",
-    );
   });
 
-  // TEST_SCENARIO: Refresh reads the connection's tool list again.
+  // TEST_SCENARIO: Custom starts from the preset that was picked, and stays open while a tool goes back to the preset's rule, so the list does not close under the pointer.
+  it("sets single tools under Custom", async () => {
+    open(READ_ONLY);
+    choose("custom");
+    pick("slack_add_reaction", "allow");
+    pick("slack_add_reaction", "block");
+    expect(chosen()).toEqual(["Custom"]);
+    pick("slack_send_message", "ask");
+    await save();
+    expect(savedAccess()).toEqual([
+      { ...READ_ONLY, overrides: { slack_send_message: "ask" } },
+    ]);
+  });
+
+  // TEST_SCENARIO: the tools of a Restricted Agent that post or change always ask, so it can pick neither Allow everything nor Allow for such a tool.
+  it("offers a restricted agent no allow for a change", () => {
+    open({ read: "allow", write: "ask", overrides: {} }, { restricted: true });
+    expect(byTestId("tool-access-allow-everything")!).toHaveProperty(
+      "disabled",
+      true,
+    );
+    choose("custom");
+    const rules = (tool: string) =>
+      [...ruleSelect(tool).options].map((option) => option.value);
+    expect(rules("slack_send_message")).toEqual(["ask", "block"]);
+    expect(rules("slack_read_channel")).toEqual(["allow", "ask", "block"]);
+  });
+
+  // TEST_SCENARIO: the menu's Refresh reads the connection's tool list again.
   it("refreshes the tool list", () => {
     open(READ_ONLY);
     act(() => byTestId("tool-access-refresh")!.click());
     expect(server.refreshed).toEqual([{ id: "conn-slack" }]);
   });
 
-  // TEST_SCENARIO: the tool list failed to load and the owner allowed slack_send_message from the CLI; the dialog shows that tool under "Tools that post or change" as not in the tool list, the summary warns, and Reset takes the rule away.
+  // TEST_SCENARIO: the tool list failed to load and the owner allowed slack_send_message from the CLI; the gateway lets the post through, so the dialog opens on Custom with that tool marked. Set back to its group's rule, the tool keeps its row until the dialog closes.
   it("shows a tool rule the tool list does not name", async () => {
     const unread = {
       ...SLACK,
       toolAccess: { ...SLACK.toolAccess!, tools: null, listedAt: null },
     } as ConnectionView;
-    open({ ...READ_ONLY, overrides: { slack_send_message: "allow" } }, unread);
-    const row = byTestId("tool-rule-slack_send_message")!;
-    expect(row.closest('[data-testid="tool-group-write"]')).not.toBeNull();
-    expect(byTestId("tool-rule-slack_send_message-unlisted")!.textContent).toBe(
-      "not in the tool list",
+    open(
+      { ...READ_ONLY, overrides: { slack_send_message: "allow" } },
+      { connection: unread },
     );
-    expect(byTestId("tool-group-write")!.textContent).toContain(
-      "Tools that post or change1",
-    );
-    expect(
-      byTestId("tool-rule-slack_send_message-rule-allow")!.getAttribute(
-        "aria-checked",
-      ),
-    ).toBe("true");
-    expect(byTestId("grant-tool-access-summary")!.textContent).toBe(
-      "Read only, except 1 writes without asking",
-    );
-    expect(byTestId("grant-tool-access-summary")!.dataset.tone).toBe("writes");
+    expect(chosen()).toEqual(["Custom"]);
+    expect(byTestId("tool-rule-slack_send_message-unlisted")).not.toBeNull();
+    expect(ruleSelect("slack_send_message").value).toBe("allow");
 
-    act(() => byTestId("tool-rule-slack_send_message-reset")!.click());
-    expect(byTestId("tool-rule-slack_send_message")).toBeNull();
-    expect(byTestId("grant-tool-access-summary")!.textContent).toBe(
-      "Read only",
-    );
+    pick("slack_send_message", "block");
+    expect(ruleSelect("slack_send_message").value).toBe("block");
     await save();
-    expect(server.saved).toEqual([
-      {
-        agentId: "agent-standup",
-        connectionId: "conn-slack",
-        access: READ_ONLY,
-      },
-    ]);
+    expect(savedAccess()).toEqual([READ_ONLY]);
   });
 });
 
@@ -341,9 +320,10 @@ describe("the rules of a tool for some calls", () => {
 
   afterEach(() => focusManager.setFocused(undefined));
 
-  // TEST_SCENARIO: the owner blocks updates of an issue. The form asks for an argument first and for values once one is named. They type a name, go back to the list, and pick one argument and then another: nothing filled in for the earlier ones is left, and a value they untick is out. The rule shows in words under the tool, the summary counts it, and Save sends it.
+  // TEST_SCENARIO: the owner blocks updates of an issue. The form asks for an argument first and for values once one is named. They type a name, go back to the list, and pick one argument and then another: nothing filled in for the earlier ones is left, and a value they untick is out. The rule shows in words under the tool, and Save sends it.
   it("adds a rule picked from what the server lists", async () => {
     open({ ...READ_ONLY, write: "ask" });
+    choose("custom");
     await add();
     const asked = { id: SLACK.id, tool };
     expect(server.asked).toHaveBeenLastCalledWith(asked);
@@ -378,9 +358,6 @@ describe("the rules of a tool for some calls", () => {
     expect(text(`${rules}-0`)).toContain(
       'Block when method is "update" and flags has any of true',
     );
-    const counted = `Rules for some calls: ${tool}`;
-    expect(text("tool-group-write-exceptions")).toContain(counted);
-    expect(text("grant-tool-access-summary")).toContain("some calls of 1 tool");
     const matchExpressions = [
       { key: "method", operator: "In", values: ["update"] },
       { key: "flags", operator: "AnyIn", values: [true] },
@@ -389,9 +366,23 @@ describe("the rules of a tool for some calls", () => {
     expect(await saved()).toEqual({ when });
   });
 
+  // TEST_SCENARIO: a tool with a rule for some calls opens the dialog on Custom with that rule under it; picking a preset clears it with every other tool's rule.
+  it("opens on Custom for a rule for some calls, and a preset clears it", async () => {
+    const matchExpressions: ArgumentRule["matchExpressions"] = [
+      { key: "method", operator: "Exists" },
+    ];
+    openWith({ when: [{ matchExpressions, rule: "block" }] });
+    expect(chosen()).toEqual(["Custom"]);
+    expect(byTestId(`${rules}-toggle`)).not.toBeNull();
+    choose("ask-before-changes");
+    expect(byTestId(rules)).toBeNull();
+    expect(await saved()).toBeUndefined();
+  });
+
   // TEST_SCENARIO: the owner blocks calls whose title is empty. Add is off in an empty field for a number, and on for a text: Enter there adds nothing, Add adds the empty text, and Save sends it.
   it("adds the empty text as a value", async () => {
     open({ ...READ_ONLY, write: "ask" });
+    choose("custom");
     await add();
     await fill("-key", "number");
     expect(field("-value-add").hasAttribute("disabled")).toBe(true);
@@ -471,10 +462,11 @@ describe("the rules of a tool for some calls", () => {
 
   // TEST_SCENARIO: the owner of a restricted Agent, which gets no Allow, opens the form, closes it, and opens it again. The form waits for the server and offers nothing it read before. This time the server fails, so they type a name, add 2 as text, then make it a number, look at another tab and come back, and the app reads the list again. The form stays as it is while that read runs and after it, and the rule compares the number 2.
   it("reads the arguments at each opening, and not under an open form", async () => {
-    open({ ...READ_ONLY, write: "ask" }, SLACK, true);
+    open({ ...READ_ONLY, write: "ask" }, { restricted: true });
+    choose("custom");
     await add();
-    expect(byTestId("argument-rule-outcome-ask")).not.toBeNull();
-    expect(byTestId("argument-rule-outcome-allow")).toBeNull();
+    const outcome = byTestId("argument-rule-outcome") as HTMLSelectElement;
+    expect([...outcome.options].map((o) => o.value)).toEqual(["ask", "block"]);
     await click("argument-rule-close");
     let answered = (_: unknown) => {};
     server.listArguments = () => new Promise((resolve) => (answered = resolve));

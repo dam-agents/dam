@@ -1,7 +1,3 @@
-export const SIDEBAR_SESSION_STEP = 5;
-
-export const SIDEBAR_FILL_PAGES = 5;
-
 function activityTime(at: string | null | undefined): number {
   const time = at ? Date.parse(at) : Number.NaN;
   return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
@@ -21,66 +17,6 @@ export function newestFirst<T>(
     const [idA, idB] = [idOf(a), idOf(b)];
     return idA < idB ? -1 : idA > idB ? 1 : 0;
   });
-}
-
-export function sidebarSessionWindow<T>(
-  sessions: readonly T[],
-  limit: number,
-  isActive: (session: T) => boolean,
-): T[] {
-  const head = sessions.slice(0, limit);
-  if (head.some(isActive)) return head;
-  const active = sessions.find(isActive);
-  return active ? [...head, active] : head;
-}
-
-export function viewMore({
-  total,
-  shown,
-  limit,
-  hasNextPage,
-}: {
-  total: number;
-  shown: number;
-  limit: number;
-  hasNextPage: boolean;
-}): { more: boolean; limit: number } {
-  return {
-    more: total > shown || hasNextPage,
-    limit: limit + SIDEBAR_SESSION_STEP,
-  };
-}
-
-export type FillState = "idle" | "searching" | "paused";
-
-export function fillState({
-  filling,
-  pagesLeft,
-}: {
-  filling: boolean;
-  pagesLeft: number;
-}): FillState {
-  if (!filling) return "idle";
-  return pagesLeft > 0 ? "searching" : "paused";
-}
-
-export function fillsStep({
-  total,
-  limit,
-  hasNextPage,
-  fetchNextPageFailed,
-}: {
-  total: number;
-  limit: number;
-  hasNextPage: boolean;
-  fetchNextPageFailed: boolean;
-}): boolean {
-  return (
-    limit > SIDEBAR_SESSION_STEP &&
-    hasNextPage &&
-    !fetchNextPageFailed &&
-    total < limit
-  );
 }
 
 export function nextSessionCursor<C>(

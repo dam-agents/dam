@@ -90,6 +90,8 @@ export interface ComposeArtifactLibraryForOwnerOpts {
   surface: string;
   scope?: ArtifactScope;
   shareBaseUrl: string;
+  editor?: ArtifactLibraryDeps["editor"];
+  sharedAgents?: ArtifactLibraryDeps["sharedAgents"];
   agentExists?: (agentId: string) => Promise<boolean>;
   ensureReady: (agentId: string) => Promise<void>;
   agentApi: AgentApiClient;
@@ -108,7 +110,7 @@ export type ArtifactLibraryFor = (
   surface: string,
   opts?: Pick<
     ComposeArtifactLibraryForOwnerOpts,
-    "agentExists" | "scope" | "validateChoice"
+    "agentExists" | "editor" | "scope" | "sharedAgents" | "validateChoice"
   >,
 ) => ArtifactLibraryServiceImpl;
 
@@ -126,6 +128,8 @@ export function composeArtifactLibraryForOwner(
         .parse(opts.surface),
       ...(opts.scope ? { scope: opts.scope } : {}),
       shareBaseUrl: opts.shareBaseUrl,
+      ...(opts.editor ? { editor: opts.editor } : {}),
+      ...(opts.sharedAgents ? { sharedAgents: opts.sharedAgents } : {}),
       ...(opts.agentExists ? { agentExists: opts.agentExists } : {}),
       ensureReady: opts.ensureReady,
       agentApi: opts.agentApi,

@@ -6,6 +6,7 @@ import { SectionLabel } from "@/components/ui/section-label";
 import { cn } from "@/lib/utils";
 
 import { getUser } from "../../../auth.js";
+import { useLoadOnScrollEnd } from "../../../hooks/use-load-on-scroll-end.js";
 import { useStore } from "../../../store.js";
 import type { SessionView } from "../../../types.js";
 import { useAgentsList, useSharedAgents } from "../../agents/api/queries.js";
@@ -52,10 +53,10 @@ interface Props {
 /**
  * UNIT_BOUNDARY_DESCRIPTION: the sidebar's one list of Sessions. In All
  * agents it lists the attention record's rows for every Agent the person
- * owns, newest activity first, each with its Agent, and its filter is the
- * one kept for this list. In an agent view it lists that Agent's own list
- * instead, and its filter is the one kept for that Agent. Opening a Session
- * never changes the view.
+ * owns, newest activity first, each with its Agent, and shows more rows as
+ * the user scrolls to its end; its filter is the one kept for this list. In
+ * an agent view it lists that Agent's own list instead, and its filter is the
+ * one kept for that Agent. Opening a Session never changes the view.
  */
 export function SidebarSessions({ stickyHeaderClassName, onNavigate }: Props) {
   const sidebarAgent = useStore((s) => s.sidebarAgent);
@@ -158,6 +159,13 @@ function AllAgentsSessions({
     (item) => !pinnedKeys.has(item.id),
   );
   const visible = matching.slice(0, shown);
+  const endRef = useRef<HTMLDivElement>(null);
+  useLoadOnScrollEnd({
+    endRef,
+    enabled: matching.length > shown,
+    shown,
+    onEnd: () => setShown(shown + PAGE),
+  });
   const repositoriesOf = useListedRepositories(
     [...pinned, ...visible].map((item) => item.session),
     agents,
@@ -219,15 +227,7 @@ function AllAgentsSessions({
       <div className="flex flex-col gap-1">
         {visible.map((item) => row(item, false))}
       </div>
-      {matching.length > shown && (
-        <button
-          type="button"
-          onClick={() => setShown(shown + PAGE)}
-          className="mt-px flex h-[30px] w-full items-center rounded-lg px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          View more
-        </button>
-      )}
+      <div ref={endRef} aria-hidden className="h-px" />
       {renaming && (
         <RenameSessionDialog
           agentId={renaming.agentId}

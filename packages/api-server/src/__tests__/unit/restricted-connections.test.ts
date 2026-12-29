@@ -137,6 +137,7 @@ describe("a Restricted Agent's Connections", () => {
     const decideOn = (restricted: boolean) =>
       toolAccessPolicy.decide(
         questionOf(host, [grant], [callOf("write")], { restricted }),
+        { owner: "user-1", agent: "agent-1" },
       );
     expect((await decideOn(true)).outcome).toBe("hold");
     expect((await decideOn(false)).outcome).toBe("pass");
@@ -208,6 +209,7 @@ describe("a Restricted Agent's Connections", () => {
                   questionOf(host, [grant], tool ? [callOf(tool)] : undefined, {
                     restricted,
                   }),
+                  { owner: "user-1", agent: "agent-1" },
                 );
               expect((await decide()).outcome).toBe(
                 limitsToolCalls(shown) ? "read-body" : "pass",

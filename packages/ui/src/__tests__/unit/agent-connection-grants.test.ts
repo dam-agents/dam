@@ -287,14 +287,13 @@ describe("the grant read", () => {
 });
 
 describe("switching a Connection off on an Agent with sub-agents", () => {
-  // TEST_SCENARIO: switching GitHub off asks first whether the Agent's sub-agents that hold it lose it too, with its own title, and removes it from the Agent once that is answered.
-  it("asks about the sub-agents before it removes the Connection", async () => {
+  // TEST_SCENARIO: switching GitHub off first has the owner confirm, under its own title, a dialog that names the Agent's sub-agents that lose it too, and removes it from the Agent once that is confirmed. The one write is the Agent's own: the server takes it from the sub-agents.
+  it("confirms with the sub-agents that lose it before it removes the Connection", async () => {
     await render();
     await settle();
     await act(async () => grants.toggleGrant("c-gh", false));
     expect(server.removeFrom).toHaveBeenCalledWith({
       connectionId: "c-gh",
-      section: "connections",
       title: "Remove GitHub from this agent?",
       confirmLabel: "Remove",
     });

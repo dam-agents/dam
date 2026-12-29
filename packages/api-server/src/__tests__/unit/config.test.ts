@@ -104,20 +104,24 @@ describe("loadConfig — version", () => {
 
 describe("loadConfig — Connection setup", () => {
   const saved: Record<string, string | undefined> = {};
+  const SWITCHES = [
+    "CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS",
+    "CONNECTIONS_GITHUB_PERSONAL_ACCESS_TOKENS",
+  ];
 
   beforeEach(() => {
-    saved.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS =
-      process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
-    delete process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
+    for (const name of SWITCHES) {
+      saved[name] = process.env[name];
+      delete process.env[name];
+    }
     Object.assign(process.env, REQUIRED_ENV);
   });
 
   afterEach(() => {
-    if (saved.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS === undefined)
-      delete process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
-    else
-      process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS =
-        saved.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS;
+    for (const name of SWITCHES) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
   });
 
   // TEST_SCENARIO: an install turns the private and cluster half of Connection setup on with one value, and naming it false keeps it off.
@@ -127,6 +131,20 @@ describe("loadConfig — Connection setup", () => {
     expect(loadConfig().connectionsOutboundAllowPrivateTargets).toBe(true);
     process.env.CONNECTIONS_OUTBOUND_ALLOW_PRIVATE_TARGETS = "false";
     expect(loadConfig().connectionsOutboundAllowPrivateTargets).toBe(false);
+  });
+
+  // TEST_SCENARIO: GitHub personal access tokens are off unless the install turns them on; the chart's default is off too.
+  it("parses CONNECTIONS_GITHUB_PERSONAL_ACCESS_TOKENS, off by default", () => {
+    expect(loadConfig().connectionsGithubPersonalAccessTokens).toBe(false);
+    process.env.CONNECTIONS_GITHUB_PERSONAL_ACCESS_TOKENS = "true";
+    expect(loadConfig().connectionsGithubPersonalAccessTokens).toBe(true);
+    const values = load(
+      readFileSync(
+        new URL("../../../../../helm/values.yaml", import.meta.url),
+        "utf8",
+      ),
+    ) as { connections?: { githubPersonalAccessTokens?: boolean } };
+    expect(values.connections?.githubPersonalAccessTokens).toBe(false);
   });
 
   // TEST_SCENARIO: a local cluster install, an Environment's included, reaches private addresses in Connection setup, because outside names resolve to the gateway's private address there; every other install keeps the chart's default, off.

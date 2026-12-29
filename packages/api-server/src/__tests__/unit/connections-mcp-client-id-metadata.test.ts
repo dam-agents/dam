@@ -48,6 +48,7 @@ const METADATA_URL = `${UI}/api/oauth/client-metadata.json`;
 
 interface AsMetadata {
   registration?: boolean;
+  registrationStatus?: number;
   cimd?: boolean;
   scopes?: string[];
 }
@@ -81,7 +82,10 @@ function mcpServer(as: AsMetadata): { calls: string[] } {
         ...(as.cimd ? { client_id_metadata_document_supported: true } : {}),
       });
     if (url === `${AS}/register` && init?.method === "POST")
-      return Response.json({ client_id: "dcr-client" });
+      return Response.json(
+        { client_id: "dcr-client" },
+        { status: as.registrationStatus ?? 201 },
+      );
     return new Response("not found", { status: 404 });
   });
   return { calls };
@@ -576,6 +580,45 @@ describe("custom MCP OAuth client", () => {
     const built = await build("http://localhost:4444/api/oauth/callback");
 
     expect(built.auth).toMatchObject({ clientId: "dcr-client" });
+  });
+
+  // TEST_SCENARIO: an authorization server can publish a registration endpoint and still refuse callers it does not trust. The user can only go on with a client registered by hand, so the error names the redirect URL to register and the client ID to enter.
+  it("tells the user to register a client by hand when registration is refused", async () => {
+    mcpServer({ registration: true, registrationStatus: 403 });
+
+    const failure = await build().catch((err: Error) => err);
+
+    expect((failure as Error).message).toBe(
+      `The sign-in service answered client registration with HTTP 403. Register a client there with the redirect URL ${CALLBACK}, then enter its client ID`,
+    );
+  });
+
+  // TEST_SCENARIO: a rate limit or an outage of the registration endpoint passes, so the error does not send the user to register a client by hand.
+  it.each([429, 503])(
+    "reports only the status when registration answers %i",
+    async (status) => {
+      mcpServer({ registration: true, registrationStatus: status });
+
+      await expect(build()).rejects.toThrow(new RegExp(`HTTP ${status}$`));
+    },
+  );
+
+  // TEST_SCENARIO: a template with a fixed MCP server address has no client ID input, so a refused registration must not ask for one.
+  it("does not ask for a client ID the template has no input for", async () => {
+    mcpServer({ registration: true, registrationStatus: 403 });
+    const template = mcpOAuthTemplate();
+    if (template.authKind !== "oauth")
+      throw new Error("expected OAuth template");
+
+    await expect(
+      buildConnection(
+        { ...template, id: "fixed-mcp", mcpUrl: MCP_URL },
+        { templateId: "fixed-mcp", authKind: "oauth", name: "fixed" },
+        mintRef,
+        CALLBACK,
+        "Test",
+      ),
+    ).rejects.toThrow(/HTTP 403$/);
   });
 
   // TEST_SCENARIO: a client ID the user entered wins over both, as a pre-registered client does in the spec.

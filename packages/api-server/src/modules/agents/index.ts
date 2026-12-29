@@ -8,11 +8,12 @@ export {
   composeAgentsModule,
   composePublicAgentPage,
   attachProviderToBareAgents,
-  turnOnRestrictedModelChecks,
+  composeWebSearchControlSweep,
   connectionGrantProvisioner,
   composeRestrictedBindingsSweep,
   storedParentOf,
 } from "./compose.js";
+export { webSearchControlOf } from "./services/web-search-control.js";
 export type {
   AgentCleanupHook,
   PresetSeeder,

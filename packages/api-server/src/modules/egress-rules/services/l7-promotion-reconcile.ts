@@ -51,7 +51,7 @@ export async function reconcileL7Promotions(deps: {
 
   let drifted = 0;
   let failed = 0;
-  // UNIT_BOUNDARY_DESCRIPTION: every Agent's gateway inspects the hosts its own path-scoped rules promote, an Environment's too: its requests are decided by its own rules alone.
+  // UNIT_BOUNDARY_DESCRIPTION: every Agent's gateway inspects the hosts its own path-scoped rules promote, an Environment's too. Its parent's rules promote nothing on it: the egress check holds it to them at each request, and refuses a request its gateway did not open where its parent's rules read one.
   for (const { agentId, current } of agents) {
     const desired = promotedHosts(desiredByAgent.get(agentId) ?? []);
     if (sameSet(current, desired)) continue;

@@ -19,6 +19,7 @@ import { useArtifactEditor } from "../hooks/use-artifact-editor.js";
 import { useArtifactSessionPrompt } from "../hooks/use-artifact-session-prompt.js";
 import { useConfirmDeleteArtifact } from "../hooks/use-confirm-delete-artifact.js";
 import { useFrameConversations } from "../hooks/use-frame-conversations.js";
+import { useInSharedAgent } from "../hooks/use-in-shared-agent.js";
 import { useStartArtifactSession } from "../hooks/use-start-artifact-session.js";
 import {
   canSendArtifactChatPrompt,
@@ -48,12 +49,12 @@ type ArtifactDialog = "share" | "rename" | "move" | "retention";
 
 /**
  * UNIT_BOUNDARY_DESCRIPTION: One artifact with its top bar: the title, the
- * version switcher, Share with the current visibility, Download, Open in new
- * tab and a ⋮ menu for the rest. The side panel docks it beside a page or a
- * chat, and the artifact page shows it alone in its own browser tab, so both
- * places offer the same actions. `close` is the side panel's X, the bar's last
- * control; the artifact page has none, and as it already fills its tab it
- * offers no Open in new tab.
+ * version switcher, Share with the current visibility, Copy link when it has a
+ * share link, Download, Open in new tab and a ⋮ menu for the rest. The side
+ * panel docks it beside a page or a chat, and the artifact page shows it alone
+ * in its own browser tab, so both places offer the same actions. `close` is the
+ * side panel's X, the bar's last control; the artifact page has none, and as it
+ * already fills its tab it offers no Open in new tab.
  */
 export function ArtifactPanel({
   artifactId,
@@ -117,6 +118,7 @@ export function ArtifactPanel({
     shownVersion,
   );
   const startSession = useStartArtifactSession(artifact);
+  const inSharedAgent = useInSharedAgent(artifact);
   const confirmDelete = useConfirmDeleteArtifact();
 
   const pageState = useArtifactPageState(
@@ -161,6 +163,7 @@ export function ArtifactPanel({
         onSendPrompt={chatPromptOpen ? onSendPrompt : undefined}
         onNewSessionPrompt={sessionPrompt}
         agentApiArtifactId={agentApiOpen ? artifact.id : undefined}
+        agentApiRole={inSharedAgent ? "viewer" : "owner"}
         pageDataArtifactId={artifact.interactive ? artifact.id : undefined}
         conversations={conversations.conversations}
         onBlocked={onBlocked}
@@ -220,7 +223,7 @@ export function ArtifactPanel({
               <ArtifactBarActions artifact={artifact} newTab={!standalone} />
               <ArtifactPanelMenu
                 onRename={() => setDialog("rename")}
-                onMove={() => setDialog("move")}
+                onMove={inSharedAgent ? undefined : () => setDialog("move")}
                 onEdit={
                   editor.editable
                     ? () => {

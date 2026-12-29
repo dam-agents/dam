@@ -54,7 +54,9 @@ function makeService(initial: CredentialProbeOutcome) {
     isOwnedAgent: async () => true,
     ownerId: "owner",
     grantCheck: ownerGrantCheck(),
-    templates: createConnectionTemplateRegistry(buildCatalog()),
+    templates: createConnectionTemplateRegistry(
+      buildCatalog({}, { githubPersonalAccessTokens: true }),
+    ),
     repo: unused<ConnectionsRepository>({
       insert: async (c) => void rows.set(c.id, c),
       get: async (id) => rows.get(id) ?? null,

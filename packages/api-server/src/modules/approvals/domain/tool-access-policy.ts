@@ -100,7 +100,16 @@ export type ToolAccessDecision =
       readonly spelled?: ToolAccessSpelling | undefined;
     };
 
+/* UNIT_BOUNDARY_DESCRIPTION: whose request a question is: the owner, and the Agent of that owner that sent it. An evaluator can then keep one owner's questions from holding up another's, and one Agent's from holding up its owner's other Agents. */
+export interface ToolAccessAsker {
+  readonly owner: string;
+  readonly agent: string;
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: the tool-access policy: a question in, a decision out. It rejects when it cannot decide, and the gate refuses the request, so the step fails closed. */
 export interface ToolAccessPolicy {
-  decide(question: ToolAccessQuestion): Promise<ToolAccessDecision>;
+  decide(
+    question: ToolAccessQuestion,
+    asker: ToolAccessAsker,
+  ): Promise<ToolAccessDecision>;
 }

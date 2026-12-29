@@ -11,6 +11,7 @@ import {
 import {
   accountOfUser,
   accountWideAgents,
+  authorize,
   ChannelType,
   signedInEmailOf,
   featureOnForUser,
@@ -20,6 +21,7 @@ import {
 } from "api-server-api";
 import {
   storedParentOf,
+  webSearchControlOf,
   composeAgentResources,
   composeSubAgentsOf,
   composeAgentsModule,
@@ -38,6 +40,7 @@ import { createEnforcement, refuseWithheld } from "../access/enforcement.js";
 import { createResourceResolver } from "../access/resources.js";
 import { contextBeforeDecision } from "./before-decision.js";
 import { ANN_STARTER_KIT_ONBOARDED } from "../../../modules/agents/infrastructure/labels.js";
+import { createAgentEditorsRepository } from "../../../modules/agents/infrastructure/agent-editors-repository.js";
 import { createKitUpdateMarks } from "../../../modules/agents/infrastructure/kit-update-marks.js";
 import {
   createKitClaim,
@@ -103,6 +106,7 @@ import { composeAttentionService } from "../../../modules/attention/compose.js";
 import { composeCostReviewsForOwner } from "../../../modules/cost-reviews/index.js";
 import { composeSecurityChecksForOwner } from "../../../modules/assistant-schedules/index.js";
 import { createApprovalsRepository } from "../../../modules/approvals/infrastructure/approvals-repository.js";
+import { agentsAnsweredFor } from "../../../modules/approvals/domain/types.js";
 import { composeUsageForOwner } from "../../../modules/usage/compose.js";
 import { ownsRegisteredAgent } from "../../../modules/usage/infrastructure/agents-postgres-repository.js";
 import {
@@ -240,9 +244,10 @@ export function createApiContextFactory(boot: ApiServerDeps) {
   const environmentsRepo = createEnvironmentsRepository(db);
   const approvalsRepo = createApprovalsRepository(db);
   const artifactOwners = createArtifactOwnerLookup(db);
+  const subAgentsOf = composeSubAgentsOf(db);
   const enforcement = createEnforcement({
     agentResource,
-    subAgentsOf: composeSubAgentsOf(db),
+    subAgentsOf,
     agentsOfAccount: async (account) =>
       (await agentsRepo.list(ownerOfAccount(account))).map((agent) => ({
         id: agent.id,
@@ -253,10 +258,32 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       schedule: (id) => schedulesBoot.repo.getById(id),
       egressRule: (id) => egressRulesRepo.getById(id),
       environment: (id) => environmentsRepo.get(id),
-      approval: (id) => approvalsRepo.getPending(id),
+      approval: async (id) => {
+        const row = await approvalsRepo.getPending(id);
+        return row && { agentIds: agentsAnsweredFor(row) };
+      },
       artifact: (id) => artifactOwners.getById(id),
     }),
   });
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the Agents of other accounts whose artifacts a person signed in reads as their editor, sub-agents included, each asked of the one access decision. */
+  const agentEditors = createAgentEditorsRepository(db);
+  const sharedArtifactAgents = async (caller: Authenticated, owner: string) => {
+    const email = signedInEmailOf(caller);
+    if (email === null) return [];
+    const edited = await agentEditors.agentIdsFor(email);
+    const below = (await Promise.all(edited.map(subAgentsOf))).flat();
+    const agents = await Promise.all(
+      [...new Set([...edited, ...below])].map(agentResource),
+    );
+    return agents.flatMap((agent) =>
+      agent !== null &&
+      agent.account.owner !== owner &&
+      authorize(caller, "artifacts:read", agent).allowed
+        ? [{ agentId: agent.id, owner: agent.account.owner }]
+        : [],
+    );
+  };
 
   /* UNIT_BOUNDARY_DESCRIPTION: the services of one decided request, made for what it was allowed: the account's data, budget and Connections, reaching the Agents the decision named, with every change attributed to the principal that acts. */
   const servicesFor = (
@@ -355,6 +382,8 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     const egressProposals = composeEgressProposalsForOwner({
       db,
       ruleMatcher: createEgressRuleMatchAdapter(db, restrictedEgress),
+      parentOf: storedParentOf(db),
+      reaches: composeBoundaryReach(db),
       ownerSub: owner,
       isRestricted: restrictedEgress.isRestricted,
     });
@@ -641,8 +670,10 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     const webSearch = composeWebSearchForOwner({
       db,
       refuseUndecidable: refuseUndecidableWrite,
-      controlOf: async (agentId) =>
-        (await agentsRepo.get(agentId))?.spec.webSearchControl === true,
+      controlOf: webSearchControlOf({
+        agentOf: (agentId) => agentsRepo.get(agentId),
+        parentOf: storedParentOf(db),
+      }),
       platformSearch: config.webSearchApiKey !== null,
       ownerSub: owner,
       actor: actor,
@@ -731,6 +762,12 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     const scope = artifactScopeOf(access.agents, access.withheld);
     const artifactLibrary = artifactLibraryFor(owner, surface, {
       ...(scope ? { scope } : {}),
+      ...(access.actor.kind === "user" && actor !== owner
+        ? { editor: { id: actor, email: signedInEmailOf(caller) } }
+        : {}),
+      ...(personRequest
+        ? { sharedAgents: () => sharedArtifactAgents(caller, owner) }
+        : {}),
       agentExists,
       validateChoice: (agentId, pair, references) =>
         harnessConfig.validateChoice(agentId, pair, references),

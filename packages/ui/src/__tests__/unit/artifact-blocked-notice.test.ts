@@ -43,6 +43,7 @@ vi.mock("../../modules/agents/api/queries.js", () => ({
     id: string,
   ) => [...data.list, ...data.shared].find((a) => a.id === id) ?? null,
   useAgentsList: () => fake.agents?.list ?? [],
+  useAgent: () => null,
   cachedAgent: () => undefined,
   useIsAgentOperable: () => true,
 }));

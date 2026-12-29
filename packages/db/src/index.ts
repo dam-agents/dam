@@ -1,5 +1,6 @@
 export { createDb, DEFAULT_DB_POOL_MAX, type Db, type DbTx } from "./client.js";
 export { runMigrations } from "./migrate.js";
+export { heldGrants } from "./held-grants.js";
 export {
   channels,
   identityLinks,

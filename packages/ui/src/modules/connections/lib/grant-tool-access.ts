@@ -29,13 +29,32 @@ export interface GroupTool {
 }
 
 export const TOOL_GROUP_TITLE: Record<ToolGroup, string> = {
-  read: "Tools that read",
-  write: "Tools that post or change",
+  read: "Reads",
+  write: "Posts or changes",
 };
 
 export const TOOL_RULES: readonly ToolRule[] = ["allow", "ask", "block"];
 
-function overrideOf(
+export const ACCESS_PRESETS = [
+  "read-only",
+  "ask-before-changes",
+  "allow-everything",
+] as const;
+
+export type AccessPreset = (typeof ACCESS_PRESETS)[number];
+
+const PRESET_WRITE_RULE: Record<AccessPreset, ToolRule> = {
+  "read-only": "block",
+  "ask-before-changes": "ask",
+  "allow-everything": "allow",
+};
+
+export function presetAccess(preset: AccessPreset): GrantToolAccess {
+  return { read: "allow", write: PRESET_WRITE_RULE[preset], overrides: {} };
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the tool's own rule, or undefined. It reads only the overrides' own keys, so a tool named like a built-in property of an object, such as `toString`, has no rule by accident.
+export function overrideOf(
   access: GrantToolAccess,
   name: string,
 ): ToolRule | undefined {
@@ -90,27 +109,6 @@ export function toolsOfGroup(
   return [...listed, ...unlisted];
 }
 
-export function exceptionsOf(
-  access: GrantToolAccess,
-  group: ToolGroup,
-  tools: ListedTools,
-): readonly { name: string; rule: ToolRule }[] {
-  return toolsOfGroup(access, tools, group).flatMap(({ name }) => {
-    const rule = overrideOf(access, name);
-    return rule && rule !== access[group] ? [{ name, rule }] : [];
-  });
-}
-
-// UNIT_BOUNDARY_DESCRIPTION: sets the rule of a whole group. A tool whose own rule now matches its group is no longer an exception, so its rule drops out of the overrides; its rules for some calls stay.
-export function withGroupRule(
-  access: GrantToolAccess,
-  group: ToolGroup,
-  rule: ToolRule,
-  tools: ListedTools,
-): GrantToolAccess {
-  return withoutGroupRules({ ...access, [group]: rule }, readToolsOf(tools));
-}
-
 // UNIT_BOUNDARY_DESCRIPTION: sets the rule of one tool. A rule that differs from the tool's group is kept as an exception; the group's own rule removes the exception. Either way its rules for some calls stay.
 export function withToolRule(
   access: GrantToolAccess,
@@ -122,14 +120,6 @@ export function withToolRule(
     withToolEntry(access, name, { ...toolEntryOf(access, name), rule }),
     readToolsOf(tools),
   );
-}
-
-export function withoutException(
-  access: GrantToolAccess,
-  name: string,
-): GrantToolAccess {
-  const { when } = toolEntryOf(access, name);
-  return withToolEntry(access, name, { when });
 }
 
 export function argumentRulesOf(
@@ -163,7 +153,19 @@ export function sameAccess(a: GrantToolAccess, b: GrantToolAccess): boolean {
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: whether a tool that does not read can run without asking, the same rule as the CLI's, for every call or for some.
+// UNIT_BOUNDARY_DESCRIPTION: the preset an access matches exactly, or null where a group or a single tool has another rule, or a tool has rules for some calls. A tool with its own rule counts also where the tool list does not name it, because the gateway applies that rule.
+export function presetOf(
+  access: GrantToolAccess,
+  tools: ListedTools,
+): AccessPreset | null {
+  const plain = withoutGroupRules(access, readToolsOf(tools));
+  return (
+    ACCESS_PRESETS.find((preset) => sameAccess(plain, presetAccess(preset))) ??
+    null
+  );
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: whether a tool that does not read can run without asking, the same rule as the CLI's, for every call or for some: the write group allows, so a tool the server adds later runs at once, or a tool that is not a listed read tool has its own allow.
 export function writesWithoutAsking(
   access: GrantToolAccess,
   tools: ListedTools,
