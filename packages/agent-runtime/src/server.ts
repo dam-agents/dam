@@ -45,6 +45,7 @@ import {
   createModelCallExporter,
   homeConnectionEnv,
 } from "./modules/model-router/index.js";
+import { appsRelayTarget, startAppsRelay } from "./modules/apps-relay.js";
 import { composeBrowser } from "./modules/browser-preview.js";
 import { config } from "./modules/config.js";
 import { composeAcp } from "./modules/acp/compose.js";
@@ -327,6 +328,14 @@ const modelRouter = composeModelRouter({
   log: modelRouterLog,
 });
 await modelRouter.listen();
+/* UNIT_BOUNDARY_DESCRIPTION: an App holds no Agent Key and reaches no App through the gate, and the software it runs may need the port itself, as an install of the platform inside it does. So only an Agent's machine runs the relay. */
+const appsRelay = environmentOf === "" ? appsRelayTarget(process.env) : null;
+if (appsRelay)
+  startAppsRelay(appsRelay, (error) =>
+    console.warn(
+      `[runtime] the Apps relay on port ${String(appsRelay.port)} is not running: ${error.message}`,
+    ),
+  );
 const grantedAliases = (): string[] => [
   ...new Set(
     envStore.state().providers.flatMap((l) => {

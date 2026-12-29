@@ -1012,24 +1012,26 @@ func agentKeyHCM(p bootstrapParams, c envoyHostChain, statPrefix string) ev {
 		"http_filters":    []any{agentKeyExtAuthz(p), injector, routerHTTPFilter()},
 		"route_config": ev{
 			"name": "forward_" + c.ChainID,
+			// UNIT_BOUNDARY_DESCRIPTION: one virtual host whose first route takes an authority under the domain, with or without a port, and whose second refuses every other. A host list cannot say this: Envoy reads `*.domain:*` as a suffix that ends in a literal `:*`, so an address with a port, as every local install's has, matched nothing and was refused.
 			"virtual_hosts": []any{
 				ev{
 					"name":    "environments",
-					"domains": []any{c.Host, c.Host + ":*"},
-					"routes": []any{withCredentialsContext(ev{
-						"match": ev{"prefix": "/"},
-						"route": ev{"cluster": c.UpstreamCluster, "timeout": "0s", "idle_timeout": "14400s"},
-					}, "")},
-					"request_headers_to_remove": append(chainHeadersToRemove(p), "x-forwarded-for", "x-real-ip"),
-				},
-				ev{
-					"name":    "elsewhere",
 					"domains": []any{"*"},
-					"routes": []any{ev{
-						"match":                   ev{"prefix": "/"},
-						"direct_response":         ev{"status": 421, "body": ev{"inline_string": "This gateway sends only addresses under " + suffix + " to the Environment gate.\n"}},
-						"typed_per_filter_config": extAuthzDisabledPerRoute(),
-					}},
+					"routes": []any{
+						withCredentialsContext(ev{
+							"match": ev{
+								"prefix":  "/",
+								"headers": []any{ev{"name": ":authority", "string_match": ev{"safe_regex": ev{"regex": agentKeyAuthorityRegex(c.Host)}}}},
+							},
+							"route": ev{"cluster": c.UpstreamCluster, "timeout": "0s", "idle_timeout": "14400s"},
+						}, ""),
+						ev{
+							"match":                   ev{"prefix": "/"},
+							"direct_response":         ev{"status": 421, "body": ev{"inline_string": "This gateway sends only addresses under " + suffix + " to the Environment gate.\n"}},
+							"typed_per_filter_config": extAuthzDisabledPerRoute(),
+						},
+					},
+					"request_headers_to_remove": append(chainHeadersToRemove(p), "x-forwarded-for", "x-real-ip"),
 				},
 			},
 		},

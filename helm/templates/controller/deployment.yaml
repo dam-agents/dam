@@ -134,6 +134,11 @@ spec:
             # Agent's key.
             - name: PLATFORM_APISERVER_PORT
               value: {{ .Values.apiServer.port | quote }}
+            # The address template of App endpoints, as the api-server has it.
+            # Where it is under `.localhost`, as on a local install and in an
+            # install inside an App, an agent's machine runs a relay for it.
+            - name: PLATFORM_ENVIRONMENTS_URL
+              value: {{ include "platform.url.environments" . | quote }}
             # SPIFFE trust domain — used to render the principal
             # string in the per-agent AuthorizationPolicies the
             # controller writes alongside each agent.
