@@ -1,4 +1,5 @@
 import { loadPolicy } from "@open-policy-agent/opa-wasm";
+import { argumentExpressionSchema } from "api-server-api";
 import { z } from "zod";
 import type {
   ToolAccessDecision,
@@ -18,6 +19,15 @@ export function jsonOf(question: ToolAccessQuestion): ArrayBuffer {
   return new TextEncoder().encode(json).buffer;
 }
 
+const by = z.array(argumentExpressionSchema).optional();
+
+const spelled = z
+  .discriminatedUnion("kind", [
+    z.object({ kind: z.literal("arguments") }),
+    z.object({ kind: z.literal("twice"), names: z.array(z.string()) }),
+  ])
+  .optional();
+
 /* UNIT_BOUNDARY_DESCRIPTION: the check that an answer of the compiled policy is a decision, since the compiler cannot see what the policy returns. It accepts nothing `ToolAccessDecision` does not allow, which the compiler holds. */
 const toolAccessDecision = z.discriminatedUnion("outcome", [
   z.object({ outcome: z.literal("pass"), connections: z.array(z.string()) }),
@@ -27,6 +37,7 @@ const toolAccessDecision = z.discriminatedUnion("outcome", [
     connection: z.string(),
     host: z.string(),
     call: z.number().int().nonnegative(),
+    by,
   }),
   z.object({
     outcome: z.literal("refuse"),
@@ -45,6 +56,8 @@ const toolAccessDecision = z.discriminatedUnion("outcome", [
     connection: z.string(),
     host: z.string(),
     refused: z.array(z.number().int().nonnegative()),
+    by,
+    spelled,
   }),
 ]) satisfies z.ZodType<ToolAccessDecision>;
 

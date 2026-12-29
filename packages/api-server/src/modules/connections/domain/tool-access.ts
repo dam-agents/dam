@@ -4,9 +4,11 @@ import type {
   ConnectionTool,
   Contribution,
   GrantToolAccess,
+  ToolArgument,
   ToolMode,
   ToolRule,
 } from "api-server-api";
+import { rulesOfEntry, toolEntryOf } from "api-server-api";
 import type { ConnectionTemplate } from "./connection-template.js";
 
 export type ToolAccessTemplate = Pick<
@@ -29,8 +31,12 @@ export interface McpServer {
   readonly valueFormat: string;
 }
 
+export interface ListedMcpTool extends ConnectionTool {
+  readonly arguments?: readonly ToolArgument[];
+}
+
 export type McpToolListOutcome =
-  | { readonly ok: true; readonly tools: readonly ConnectionTool[] }
+  | { readonly ok: true; readonly tools: readonly ListedMcpTool[] }
   | { readonly ok: false; readonly reason: string };
 
 /* UNIT_BOUNDARY_DESCRIPTION: reads the tools an MCP server lists, with the credential the caller passes as request headers. A failure is an outcome with a short reason the owner can read, not a throw. */
@@ -176,20 +182,7 @@ export function startingAccessOf(
 
 export const MAX_TOOL_ACCESS_OVERRIDES = 500;
 export const MAX_TOOL_NAME_LENGTH = 256;
-
-/* UNIT_BOUNDARY_DESCRIPTION: a tool access as it is stored: an override equal to the rule of its tool's group says nothing, so it is dropped. The group of a tool is the read tools for a read tool, else every other tool. */
-export function normalizedAccess(
-  access: GrantToolAccess,
-  readTools: readonly string[],
-): GrantToolAccess {
-  const overrides = Object.fromEntries(
-    Object.entries(access.overrides).filter(
-      ([tool, rule]) =>
-        rule !== (readTools.includes(tool) ? access.read : access.write),
-    ),
-  );
-  return { read: access.read, write: access.write, overrides };
-}
+export const MAX_TOOL_ACCESS_BYTES = 256 * 1024;
 
 /* UNIT_BOUNDARY_DESCRIPTION: the tool access of one grant: the one it stores, else the access of its Connection's tool mode. */
 export function grantAccessOf(
@@ -201,29 +194,12 @@ export function grantAccessOf(
   );
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: whether a tool access limits any tool call, that is whether any of its rules is other than allow. */
+/* UNIT_BOUNDARY_DESCRIPTION: whether a tool access limits any tool call, that is whether any of its rules, a rule for some calls of a tool included, is other than allow. */
 export function limitsToolCalls(access: GrantToolAccess): boolean {
-  return [access.read, access.write, ...Object.values(access.overrides)].some(
-    (rule) => rule !== "allow",
+  const own = Object.keys(access.overrides).flatMap((tool) =>
+    rulesOfEntry(toolEntryOf(access, tool)),
   );
-}
-
-/* UNIT_BOUNDARY_DESCRIPTION: the tool access a grant has on a Restricted Agent: every tool that is not a read tool asks where its rule would allow it, so no write through a tool goes without its owner's approval, whatever the grant stores. A read tool keeps its rule, and so does a block. */
-export function writesAsk(
-  access: GrantToolAccess,
-  readTools: readonly string[],
-): GrantToolAccess {
-  const ask = (rule: ToolRule): ToolRule => (rule === "allow" ? "ask" : rule);
-  return {
-    read: access.read,
-    write: ask(access.write),
-    overrides: Object.fromEntries(
-      Object.entries(access.overrides).map(([tool, rule]) => [
-        tool,
-        readTools.includes(tool) ? rule : ask(rule),
-      ]),
-    ),
-  };
+  return [access.read, access.write, ...own].some((rule) => rule !== "allow");
 }
 
 function mcpHostOf(contributions: readonly Contribution[]): string | null {

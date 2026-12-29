@@ -1,15 +1,21 @@
-// TEST_OVERVIEW: The tool access of one Agent on one MCP connection, as the web app reads and edits it. A tool follows its group, the tools that read or the tools that post or change, unless it has its own rule; a tool the stored list does not name is in the second group. The summary names a common setting ("Read only", "Asks before writing", "Allows everything", "Blocks everything") and counts the tools of any other, and its tone warns where a tool that does not read runs without asking. An access matches one of three presets, or none when a group or a tool has another rule. Setting a tool keeps only the tools that differ from their group as rules of their own.
-import type { ConnectionTool, GrantToolAccess } from "api-server-api";
+// TEST_OVERVIEW: The tool access of one Agent on one MCP connection, as the web app reads and edits it. A tool follows its group, the tools that read or the tools that post or change, unless it has its own rule; a tool the stored list does not name is in the second group. The summary names a common setting ("Read only", "Asks before writing", "Allows everything", "Blocks everything") and counts the tools of any other, and its tone warns where a tool that does not read runs without asking. An access matches one of three presets, or none when a group or a tool has another rule. Setting a tool keeps only the tools that differ from their group as rules of their own. The rules of a tool for some of its calls stay through these, and the summary names them; an access with such rules matches no preset.
+import type {
+  ArgumentRule,
+  ConnectionTool,
+  GrantToolAccess,
+} from "api-server-api";
 import { describe, expect, it } from "vitest";
 
 import {
   accessSummary,
+  argumentRulesOf,
   byRisk,
   presetAccess,
   presetOf,
   sameAccess,
   toolRuleOf,
   toolsOfGroup,
+  withArgumentRules,
   withToolRule,
   writesWithoutAsking,
 } from "../../modules/connections/lib/grant-tool-access.js";
@@ -279,5 +285,57 @@ describe("a tool named like a property every object has", () => {
     expect(sameAccess(plain, access("allow", "ask"))).toBe(true);
     const own = withToolRule(plain, "constructor", "block", tools);
     expect(toolRuleOf(own, "constructor", tools)).toBe("block");
+  });
+});
+
+describe("the rules of a tool for some calls", () => {
+  const send = "slack_send_message";
+  const when: ArgumentRule[] = [
+    {
+      matchExpressions: [{ key: "to", operator: "In", values: ["C1"] }],
+      rule: "allow",
+    },
+  ];
+  const some = access("allow", "ask", { [send]: { when } });
+  const blocked = access("allow", "ask", { [send]: { rule: "block", when } });
+
+  // TEST_SCENARIO: the owner changes the tool's rule and sets it back to its group's, with or without a tool list. None of these is about the rules for some calls, so they stay until the owner removes the last one, which leaves no trace of the tool.
+  it("stay when the rule of the tool or its group changes", () => {
+    expect(withToolRule(some, send, "block", SLACK_TOOLS)).toEqual(blocked);
+    for (const next of [
+      withToolRule(blocked, send, "ask", SLACK_TOOLS),
+      withToolRule(blocked, send, "ask", null),
+    ])
+      expect(next.overrides).toEqual({ [send]: { when } });
+    expect(argumentRulesOf(blocked, send)).toEqual(when);
+    expect(withArgumentRules(some, send, []).overrides).toEqual({});
+    expect(withArgumentRules(blocked, send, []).overrides).toEqual({
+      [send]: "block",
+    });
+  });
+
+  // TEST_SCENARIO: a grant asks before writing but lets some calls of one tool go. The summary says so, also where no tool list was read, and warns, as a write can now go without asking; a rule that only blocks some calls does not warn, and one equal to the tool's own rule is left out. The access matches no preset until the last such rule goes. The tool stays in the dialog when the server no longer lists it.
+  it("are in the summary and in what counts as a change", () => {
+    const text = "Asks before writing · some calls of 1 tool differ";
+    expect(accessSummary(some, SLACK_TOOLS)).toEqual({ text, tone: "writes" });
+    expect(accessSummary(some, null).text).toBe(text);
+    const tighter = withArgumentRules(some, send, [
+      { ...when[0]!, rule: "block" },
+    ]);
+    expect(accessSummary(tighter, SLACK_TOOLS).tone).toBe("asks");
+    expect(
+      accessSummary({ ...tighter, read: "block", write: "block" }, SLACK_TOOLS),
+    ).toEqual({ text: "Blocks everything", tone: "quiet" });
+    expect(writesWithoutAsking(some, SLACK_TOOLS)).toBe(true);
+    expect(presetOf(some, SLACK_TOOLS)).toBeNull();
+    expect(presetOf(withArgumentRules(some, send, []), SLACK_TOOLS)).toBe(
+      "ask-before-changes",
+    );
+    expect(toolsOfGroup(some, [], "write")).toEqual([
+      { name: send, listed: false },
+    ]);
+    expect(sameAccess(some, access("allow", "ask"))).toBe(false);
+    expect(sameAccess(some, tighter)).toBe(false);
+    expect(sameAccess(some, structuredClone(some))).toBe(true);
   });
 });

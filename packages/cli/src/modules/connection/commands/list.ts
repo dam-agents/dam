@@ -188,7 +188,8 @@ export function buildListCommand(
         "a connection on a GitHub Enterprise host the server retired carries retiredHost; " +
         "a checked credential carries its last check { status: passed|failed|unchecked, account?, expiresAt?, scopes?, installedOn?, repositories?, repositoriesTruncated?, reason?, at }; " +
         "listed for an agent, a connection that shares its host with another granted one carries default { kind, scope, active }, " +
-        "and an MCP connection the gateway reads carries that agent's grantToolAccess { read, write, overrides }, each rule allow, ask or block",
+        "and an MCP connection the gateway reads carries that agent's grantToolAccess { read, write, overrides }, each rule allow, ask or block, " +
+        "and an override { rule?, when } where some calls of the tool have rules of their own",
     )
     .addHelpText(
       "after",

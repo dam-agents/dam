@@ -1,3 +1,4 @@
+import type { ArgumentExpression } from "api-server-api";
 import { match } from "ts-pattern";
 import { securityLog } from "../../../core/security-log.js";
 import { readGatewayBody, type GatewayBody } from "../domain/check-body.js";
@@ -58,13 +59,14 @@ export interface ToolAccessGateInput {
   body: GatewayBody | undefined;
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: one `tools/call` of a tool whose rule for this Agent is ask, which the gate holds as a tool-call approval. `connection` is the Connection whose grant gave the rule. `host` is the host the refusals name, `id` the call's JSON-RPC id, and `arguments` the call's arguments as sent.
+// UNIT_BOUNDARY_DESCRIPTION: one `tools/call` of a tool whose rule for this Agent is ask, which the gate holds as a tool-call approval. `connection` is the Connection whose grant gave the rule. `host` is the host the refusals name, `id` the call's JSON-RPC id, `arguments` the call's arguments as sent, and `by` the expressions of the argument rule that made it ask, if one did.
 export interface HeldToolCall {
   readonly connection: ToolAccessConnection;
   readonly host: string;
   readonly tool: string;
   readonly arguments: unknown;
   readonly id: JsonRpcId | undefined;
+  readonly by?: readonly ArgumentExpression[] | undefined;
 }
 
 export type ToolAccessGateOutcome =
@@ -106,11 +108,24 @@ function readBody(gatewayBody: GatewayBody | undefined): ReadBody {
   return read.kind === "unreadable" ? read : readMcpRequestBody(read.text);
 }
 
-function stringArguments(args: unknown): ToolAccessCall["arguments"] {
+function withoutContent(value: unknown): unknown {
+  return typeof value === "object" && value !== null ? {} : value;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: a call's arguments as the policy is sent them. An object, also one in a list, and a list in a list go without their content, since no rule reads it and a call can nest it deeper than the policy can be sent. A number too large for JavaScript has no JSON form, so it goes as a list of one item that equals no value.
+function argumentsOf(args: unknown): ToolAccessCall["arguments"] {
   if (typeof args !== "object" || args === null || Array.isArray(args))
     return {};
   return Object.fromEntries(
-    Object.entries(args).filter(([, value]) => typeof value === "string"),
+    Object.entries(args).map(([name, value]) => {
+      if (value === Infinity || value === -Infinity) return [name, [null]];
+      return [
+        name,
+        Array.isArray(value)
+          ? value.map(withoutContent)
+          : withoutContent(value),
+      ];
+    }),
   );
 }
 
@@ -131,7 +146,10 @@ function policyBody(read: ReadBody): ToolAccessBody {
     batch: read.batch,
     calls: toolCallsOf(read.messages).map((call) => ({
       tool: call.name,
-      arguments: stringArguments(call.arguments),
+      arguments: argumentsOf(call.arguments),
+      ...(call.argumentsKey !== undefined && {
+        argumentsKey: call.argumentsKey,
+      }),
     })),
     methods: methodsOf(read.messages),
   };
@@ -149,7 +167,7 @@ function loggedName(name: string): string {
   return name.slice(0, MAX_LOGGED_NAME);
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the tool access step of the ext_authz gate, which holds an Agent to the tool access of its grants of MCP Connections. The tool-access policy decides it from the Agent's grants as one read of the database gave them and the request: which grants limit the request on its TLS server name or its Host, the rule of each tool call (allow, ask or block, the strictest of those grants), a grant's channel limit, a method other than POST, a body the gateway did not send or that is not one strict JSON document, a call that names no tool, a batch that holds a call that asks, and a TLS request with no server name from a gateway that has not restarted onto the body check. The gate reads the grants and refuses a request that names a Connection the Agent holds no grant of. It sends a small body with its first question, which saves a second one. A larger one it reads and sends only when the policy asks for it, so a large request no grant limits is not parsed. It turns the decision into a pass, a refusal the agent can read with its log line, or a hold, which the gate files as a tool-call approval. A pass names the Connections whose grants gave the rules, so the gate checks them again before it releases the request. A request the policy cannot decide is refused, and logged as an error of the platform.
+// UNIT_BOUNDARY_DESCRIPTION: the tool access step of the ext_authz gate, which holds an Agent to the tool access of its grants of MCP Connections. The tool-access policy decides it from the Agent's grants as one read of the database gave them and the request: which grants limit the request on its TLS server name or its Host, the rule of each tool call (allow, ask or block, the strictest of those grants), a grant's channel limit, a method other than POST, a body the gateway did not send or that is not one strict JSON document whose tool calls have an object as their arguments, a call that names no tool, a batch that holds a call that asks, and a TLS request with no server name from a gateway that has not restarted onto the body check. The gate reads the grants and refuses a request that names a Connection the Agent holds no grant of. It sends a small body with its first question, which saves a second one. A larger one it reads and sends only when the policy asks for it, so a large request no grant limits is not parsed. It turns the decision into a pass, a refusal the agent can read with its log line, or a hold, which the gate files as a tool-call approval. A pass names the Connections whose grants gave the rules, so the gate checks them again before it releases the request. A request the policy cannot decide is refused, and logged as an error of the platform.
 export function createToolAccessGate(deps: {
   connections: ToolAccessConnections;
   policy: ToolAccessPolicy;
@@ -209,7 +227,7 @@ export function createToolAccessGate(deps: {
         return { kind: "pass", connectionIds: connections };
       })
       .with({ outcome: "read-body" }, () => bad("asked twice for the body"))
-      .with({ outcome: "hold" }, ({ connection, host, call }) => ({
+      .with({ outcome: "hold" }, ({ connection, host, call, by }) => ({
         kind: "hold",
         toolCall: {
           connection: connectionOf(connection),
@@ -217,9 +235,11 @@ export function createToolAccessGate(deps: {
           tool: toolAt(call),
           arguments: calls[call]!.arguments,
           id: calls[call]!.id,
+          by,
         },
       }))
-      .with({ outcome: "refuse" }, ({ refusal, connection, host, refused }) => {
+      .with({ outcome: "refuse" }, (refusing) => {
+        const { refusal, connection, host, refused, by, spelled } = refusing;
         const limit = { ...connectionOf(connection), host };
         const ids = messages.flatMap((message) =>
           message.request && message.id !== undefined ? [message.id] : [],
@@ -266,9 +286,24 @@ export function createToolAccessGate(deps: {
           })
           .with("blocked", () => {
             const tools = refused.map(toolAt);
+            const read = by && [...new Set(by.map(({ key }) => key))];
             return deny(
-              refusedToolCalls(limit, { refused: tools, ids, batch }),
-              { tools: tools.map(loggedName) },
+              refusedToolCalls(limit, {
+                refused: tools,
+                ids,
+                batch,
+                ...(read && { by: read }),
+                ...(spelled && { spelled }),
+              }),
+              {
+                tools: tools.map(loggedName),
+                ...(spelled && { spelled: spelled.kind }),
+                ...(read && {
+                  ruleArguments: read
+                    .slice(0, MAX_LOGGED_TOOLS)
+                    .map(loggedName),
+                }),
+              },
             );
           })
           .with("unnamed", () =>

@@ -290,6 +290,30 @@ describe("the tool list of an MCP Connection", () => {
     });
   });
 
+  // TEST_SCENARIO: the owner writes a rule for some calls of a tool and picks from the tool's arguments. They are read from the server at that moment and stored nowhere; a tool the server does not list, a server that fails and a stranger's Connection are errors that say so.
+  it("reads one tool's arguments from the server and stores none", async () => {
+    const state = { name: "state", type: "text" as const, required: false };
+    const lister = fakeMcpToolLister({
+      ok: true,
+      tools: NOTES_TOOLS.map((tool) => ({ ...tool, arguments: [state] })),
+    });
+    const h = harness({ lister });
+    const { id } = await connectCustomMcp(h);
+    const tool = NOTES_TOOLS[0]!.name;
+    expect(await h.svc.listToolArguments({ id, tool })).toEqual([state]);
+    expect(h.rows.get(id)?.toolAccess?.tools).toEqual(NOTES_TOOLS);
+    await expect(
+      h.svc.listToolArguments({ id, tool: "gone" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    lister.answer = { ok: false, reason: "timed out after 15 s" };
+    await expect(h.svc.listToolArguments({ id, tool })).rejects.toThrow(
+      /timed out after 15 s/,
+    );
+    await expect(
+      h.svc.listToolArguments({ id: "conn-none", tool }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
   // TEST_SCENARIO: the credential that read the list at create no longer works, so the list failed, and the owner puts in a new one later. Read only refuses every tool the list does not name, so the api-server reads the list again with the new credential, without waiting for a refresh by hand. A list that fails then does not fail the update.
   it("reads the tools again when a new credential replaces the old one", async () => {
     const lister = fakeMcpToolLister({

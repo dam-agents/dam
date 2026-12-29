@@ -50,7 +50,7 @@ const slowOf = (calls: number) =>
 const grants = [grantOf("conn-a")];
 const one = questionOf(HOST, grants, [callOf("read_1")]);
 const write = questionOf(HOST, grants, [callOf("write")]);
-const slow = slowOf(600);
+const slow = slowOf(1800);
 
 type Bounds = Parameters<typeof startToolAccessPolicyInWorkers>[0];
 
@@ -175,9 +175,9 @@ describe("the tool-access policy in threads of its own", () => {
         .decide(question, as(label.split(":")[0]!))
         .then(() => answered.push(label));
     await Promise.all([
-      ask(slowOf(300), "owner-slow:1"),
-      ask(slowOf(600), "owner-slow:2"),
-      ask(slowOf(300), "owner-slow:3"),
+      ask(slowOf(900), "owner-slow:1"),
+      ask(slowOf(1800), "owner-slow:2"),
+      ask(slowOf(900), "owner-slow:3"),
       ask(one, "owner-other:1"),
     ]);
     expect(answered[1]).toBe("owner-other:1");

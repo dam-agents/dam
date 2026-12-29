@@ -13,6 +13,7 @@ import {
   connectionProbeGitHubUserTokenInputSchema,
   connectionSetGrantChannelsInputSchema,
   connectionSetGrantScopeInputSchema,
+  connectionListToolArgumentsInputSchema,
   connectionSetGrantToolAccessInputSchema,
   connectionSetToolModeInputSchema,
   connectionMoveToHostInputSchema,
@@ -170,6 +171,10 @@ export const connectionsRouter = t.router({
   refreshTools: onAccount({ permission: "credentials:manage" })
     .input(connectionIdInputSchema)
     .mutation(({ ctx, input }) => ctx.connections.refreshTools(input)),
+
+  listToolArguments: onAccount({ permission: "credentials:manage" })
+    .input(connectionListToolArgumentsInputSchema)
+    .query(({ ctx, input }) => ctx.connections.listToolArguments(input)),
 
   moveToHost: onAccount({ permission: "credentials:manage" })
     .input(connectionMoveToHostInputSchema)

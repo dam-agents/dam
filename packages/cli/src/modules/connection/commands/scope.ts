@@ -78,6 +78,8 @@ interface ScopeOpts extends ScopeFlags {
   write?: string;
   tool: string[];
   resetTool: string[];
+  when: string[];
+  clearWhen: string[];
   asItself?: boolean;
   asOwner?: boolean;
   switchOn: string[];
@@ -157,6 +159,18 @@ export function buildScopeCommand(
       [] as string[],
     )
     .option(
+      "--when <tool=json>",
+      "with --agent: add a rule for the calls of one tool whose arguments match it, as JSON, see below (repeatable)",
+      collect,
+      [] as string[],
+    )
+    .option(
+      "--clear-when <tool>",
+      "with --agent: drop every argument rule of a tool; with --when for the same tool, replace them (repeatable)",
+      collect,
+      [] as string[],
+    )
+    .option(
       "--as-itself",
       "with --agent, on the platform's own connection: the agent holds the connection as itself, with a key of its own",
     )
@@ -210,6 +224,9 @@ export function buildScopeCommand(
         "  dam connection scope slack --agent standup       # show one agent's tool access\n" +
         "  dam connection scope slack --agent standup --write ask \\\n" +
         "      --tool slack_add_reaction=allow              # writes wait, reactions pass\n" +
+        "  dam connection scope my-mcp --agent coder --tool issue_write=ask \\\n" +
+        '      --when \'issue_write={"matchExpressions":[{"key":"repo","operator":"In","values":["my-notes"]}],"rule":"allow"}\'\n' +
+        "      # it writes issues in one repository without asking\n" +
         "  dam connection scope dam --agent helper --as-itself # it calls the platform as itself\n" +
         "  dam connection scope dam --agent helper --switch-off sub-agent-schedules\n" +
         "      # it may no longer manage its sub-agents' schedules\n" +
@@ -238,6 +255,22 @@ export function buildScopeCommand(
         "until someone approves it) or block. --read sets the rule of the tools that\n" +
         "read, --write the rule of every other tool, and --tool gives one tool its own\n" +
         "rule. A flag you leave out keeps that part.\n" +
+        "\n--when gives some calls of a tool another rule, in the form of Kubernetes\n" +
+        'matchExpressions. All of them must hold: "In" (the value of "key" is one of\n' +
+        '"values"), "NotIn" (it is none of them, or the call has no such argument),\n' +
+        '"Exists" or "DoesNotExist". For a list: "AnyIn" (some item is one of "values"),\n' +
+        '"AnyNotIn" (some item is not), "AllIn" (every item is) or "AllNotIn" (none is).\n' +
+        "An empty list satisfies the last two, and a call without the argument none of\n" +
+        "these four. A rule says nothing about other arguments. When several rules\n" +
+        "match, the strictest holds.\n" +
+        'Values are compared exactly: "closed" is not " Closed ", and 42 is not "42".\n' +
+        "A block stops only the exact value it names, and another spelling gets the\n" +
+        "tool's own rule. If that matters, let the tool ask, and allow the values you\n" +
+        "expect. A list never equals a value: In and NotIn are not for lists. Of an\n" +
+        "object a rule reads only whether it is there. A rule names an argument in\n" +
+        "plain ASCII. Since a server may read names in any letter case, or also\n" +
+        "ignoring dashes and underscores, a call is read all three ways and the\n" +
+        "strictest rule holds: a block on state also stops State.\n" +
         "\nOn the platform's own connection, --agent shows whether that agent calls the\n" +
         "platform as you or as itself. Every agent holds it as itself unless you chose\n" +
         "otherwise, and `dam connection grant` gives it the same way. --as-itself\n" +
@@ -267,6 +300,8 @@ export function buildScopeCommand(
         write: opts.write,
         tool: opts.tool,
         resetTool: opts.resetTool,
+        when: opts.when,
+        clearWhen: opts.clearWhen,
       };
       const change = parseToolAccessFlags(accessFlags);
       if (!change.ok) {
@@ -275,7 +310,7 @@ export function buildScopeCommand(
       }
       if (opts.agent === undefined && hasToolAccessFlags(accessFlags)) {
         process.stderr.write(
-          "error: --read, --write, --tool and --reset-tool set the tool access of one agent; pass --agent <agent>\n",
+          "error: --read, --write, --tool, --reset-tool, --when and --clear-when set the tool access of one agent; pass --agent <agent>\n",
         );
         process.exit(EXIT_INVALID_INPUT);
       }
@@ -388,7 +423,7 @@ export function buildScopeCommand(
         if (hasScopeFlags(opts) || opts.fullAccess === true) {
           process.stderr.write(
             `error: ${match.name} is an MCP connection: it has tool access, not a scope; ` +
-              "pass only --read, --write, --tool and --reset-tool with --agent\n",
+              "pass only --read, --write, --tool, --reset-tool, --when and --clear-when with --agent\n",
           );
           process.exit(EXIT_INVALID_INPUT);
         }

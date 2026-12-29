@@ -4,6 +4,9 @@ import {
   toolRuleSchema,
   type Connection,
   type GrantToolAccess,
+  type ToolRule,
+  toolEntryOf,
+  writesAsk,
 } from "api-server-api";
 import { describe, expect, it } from "vitest";
 
@@ -16,7 +19,6 @@ import {
   limitsToolCalls,
   readToolsOf,
   toolAccessGrantOf,
-  writesAsk,
 } from "../../modules/connections/domain/tool-access.js";
 import {
   callOf,
@@ -98,6 +100,20 @@ describe("a Restricted Agent's Connections", () => {
       write: "ask",
       overrides: { search: "allow", delete: "ask", drop: "block" },
     });
+  });
+
+  // TEST_SCENARIO: a rule for some calls of a tool may allow them. On a Restricted Agent such a rule of a write tool asks, and one of a read tool stays.
+  it("makes the writes an argument rule allows ask", () => {
+    const some = (rule: ToolRule) => ({
+      when: [
+        { matchExpressions: [{ key: "a", operator: "Exists" as const }], rule },
+      ],
+    });
+    const overrides = { search: some("allow"), push: some("allow") };
+    expect(
+      writesAsk({ read: "allow", write: "block", overrides }, ["search"])
+        .overrides,
+    ).toEqual({ search: some("allow"), push: some("ask") });
   });
 
   // TEST_SCENARIO: a Connection to an MCP server without auth injects no credential, so only a Restricted Agent's gateway reads its requests. Its grant is still placed on the server's host, so a write tool asks on a Restricted Agent and passes on any other.
@@ -201,7 +217,7 @@ describe("a Restricted Agent's Connections", () => {
               for (const tool of ["search", "fetch", "delete", "write"])
                 expect(await decide(tool)).toMatchObject(
                   decisionOf[
-                    shown.overrides[tool] ??
+                    toolEntryOf(shown, tool).rule ??
                       (reads.includes(tool) ? shown.read : shown.write)
                   ],
                 );

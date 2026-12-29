@@ -1,6 +1,6 @@
 # Restricted Agent connections
 
-Last verified: 2026-12-17
+Last verified: 2026-12-23
 
 A [Restricted Agent](restricted-agents.md) holds only the Connections the install's operators allow for Restricted Agents.
 Such a Connection opens only the hosts the operators name for it.
@@ -50,6 +50,7 @@ So a request there can wait for the owner with all it carries.
 
 The egress check holds a Restricted Agent's MCP tool calls to its tool access ([connections](connections.md#tool-access)).
 A tool that is not a read tool asks where its rule would allow it, whatever the grant stores or the Connection's tool mode says.
+An [argument rule](tool-argument-rules.md) that would allow some calls of such a tool asks too.
 Nobody sets such a tool to allow: the call that stores a grant's tool access refuses it, and the tool access dialog offers only ask and block for it.
 A grant's tool access is answered as enforced, so its rows and summaries show that a write asks, also when the stored access or the tool mode says allow.
 A read tool keeps its rule, and so does a block.

@@ -1,6 +1,7 @@
-// TEST_OVERVIEW: the tool access of one grant: one Agent on one MCP Connection. Only the Connection's owner sets it, only for an Agent that holds the Connection, and only on a Connection whose requests the gateway reads. A change for one Agent leaves every other Agent's access as it was. An override equal to the rule of its tool's group is dropped, and the number of overrides and the length of a tool name are capped. A rule that limits tool calls writes the Connection's Secret again first, so an older Secret asks the gateway for request bodies. A new grant starts safe: read only on a Template whose default mode is read only, as the Slack Account, and reads allowed with every other tool asking elsewhere. Each grant's access comes with the Agent's Connections: the stored access, else the access of the Connection's mode, and none for a Connection the gateway does not read. A grant that is new when it is written starts safe, also when another request revoked it after the first read. A new grant never starts looser than its Connection's tool mode: each group takes the stricter rule of the safe start and the mode. A sub-agent is granted only what its parent holds, and its grant has no access of its own to change.
+// TEST_OVERVIEW: the tool access of one grant: one Agent on one MCP Connection. Only the Connection's owner sets it, only for an Agent that holds the Connection, and only on a Connection whose requests the gateway reads. A change for one Agent leaves every other Agent's access as it was. An override equal to the rule of its tool's group is dropped, and the number of overrides, the length of a tool name and the size of the whole access are capped. Rules for some calls of a tool are kept as they are, beside the tool's own rule or without one. A rule that limits tool calls writes the Connection's Secret again first, so an older Secret asks the gateway for request bodies. A new grant starts safe: read only on a Template whose default mode is read only, as the Slack Account, and reads allowed with every other tool asking elsewhere. Each grant's access comes with the Agent's Connections: the stored access, else the access of the Connection's mode, and none for a Connection the gateway does not read. A grant that is new when it is written starts safe, also when another request revoked it after the first read. A new grant never starts looser than its Connection's tool mode: each group takes the stricter rule of the safe start and the mode. A sub-agent is granted only what its parent holds, and its grant has no access of its own to change.
 import { describe, expect, it } from "vitest";
-import type { Connection, GrantToolAccess } from "api-server-api";
+import type { ArgumentRule, Connection, GrantToolAccess } from "api-server-api";
+import { grantToolAccessSchema } from "api-server-api";
 import { buildCatalog } from "../../modules/connections/domain/catalog.js";
 import { createConnectionTemplateRegistry } from "../../modules/connections/domain/connection-template.js";
 import {
@@ -39,6 +40,11 @@ const ALLOW_ALL: GrantToolAccess = {
   read: "allow",
   write: "allow",
   overrides: {},
+};
+
+const NO_CLOSING: ArgumentRule = {
+  matchExpressions: [{ key: "state", operator: "In", values: ["closed"] }],
+  rule: "block",
 };
 
 function harness(
@@ -317,6 +323,90 @@ describe("setting the tool access of one grant", () => {
     expect(h.grantAccess.get(`${notes.id}|agent-1`)?.overrides).toEqual({
       tool_0: "block",
     });
+  });
+
+  // TEST_SCENARIO: a client sends rules for some calls of three tools: one beside a rule equal to the tool's group, one beside a rule of its own, and one beside no rule. They are stored as sent and only the rule equal to the group's is dropped. A tool sent with neither is not stored. The access is read on every tool call, so one too large to read each time is refused.
+  it("keeps the argument rules of a tool, up to a size", async () => {
+    const h = harness();
+    const { id } = await connectNotes(h);
+    await h.svc.setAgentConnections("agent-1", [id]);
+    const when = [NO_CLOSING];
+    const set = (overrides: GrantToolAccess["overrides"]) =>
+      h.svc.setGrantToolAccess({
+        agentId: "agent-1",
+        connectionId: id,
+        access: { ...ASK_WRITES, overrides },
+      });
+    await set({
+      notes_write: { rule: "ask", when },
+      notes_new: { rule: "allow", when },
+      notes_other: { when },
+      notes_empty: { when: [] },
+      notes_word: { rule: "block" },
+    });
+    expect(h.grantAccess.get(`${id}|agent-1`)?.overrides).toEqual({
+      notes_write: { when },
+      notes_new: { rule: "allow", when },
+      notes_other: { when },
+      notes_word: "block",
+    });
+    await expect(
+      set({ notes_write: { when: Array(4000).fill(NO_CLOSING) } }),
+    ).rejects.toThrow(/at most 256 KiB/);
+  });
+
+  // TEST_SCENARIO: a rule compares an argument with a long text, a number and false, and names an argument with a long name: only the size of the whole access bounds them. A comparison without its values is not accepted, nor a whole number JavaScript does not hold exactly, nor half a character or a control character, nor a field the platform does not know.
+  it("accepts only well-formed argument rules", () => {
+    const accepts = (w: object) =>
+      grantToolAccessSchema.safeParse({ ...ASK_WRITES, overrides: { w } })
+        .success;
+    const values = ["x".repeat(10_000) + "😀", 2 ** 53 - 1, false];
+    const on = (expression: object, more: object = {}) => ({
+      when: [
+        {
+          matchExpressions: [
+            { key: "a", operator: "In", values, ...expression },
+          ],
+          rule: "block",
+          ...more,
+        },
+      ],
+    });
+    expect(accepts(on({}))).toBe(true);
+    expect(accepts(on({ key: "a".repeat(10_000) }))).toBe(true);
+    for (const entry of [
+      on({ values: undefined }),
+      on({ values: [] }),
+      on({ values: [2 ** 53] }),
+      on({ values: ["\ud800"] }),
+      on({ values: ["a\n"] }),
+      on({ key: ["a"] }),
+      on({ key: "a " }),
+      on({ operator: "Exists" }),
+      on({}, { matchExpressions: [] }),
+      on({}, { also: ["a"] }),
+      { ...on({}), unless: [] },
+    ])
+      expect([entry, accepts(entry)]).toEqual([entry, false]);
+  });
+
+  // TEST_SCENARIO: a grant allows every tool but some calls of one. The gate has to read the calls to tell them apart, so the Connection's Secret asks for request bodies as for any rule that limits. A Restricted Agent may not get a rule that lets some writes go without asking.
+  it("treats an argument rule as a limit, and refuses one that opens a Restricted Agent", async () => {
+    const h = harness({ restricted: ["vault"] });
+    const notes = await connectNotes(h);
+    dropBodyCheck(h, notes);
+    const set = async (agentId: string, base: object, rule: ArgumentRule) => {
+      await h.svc.setAgentConnections(agentId, [notes.id]);
+      const overrides = { notes_write: { when: [rule] } };
+      const access = { ...ASK_WRITES, ...base, overrides };
+      const connectionId = notes.id;
+      await h.svc.setGrantToolAccess({ agentId, connectionId, access });
+    };
+    await set("agent-1", ALLOW_ALL, NO_CLOSING);
+    expect(asksForBodies(h, notes)).toBe(true);
+    await expect(
+      set("vault", {}, { ...NO_CLOSING, rule: "allow" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   // TEST_SCENARIO: the Connection was made before every MCP Connection with a Secret asked the gateway for request bodies. A rule that limits tool calls writes its Secret again with the flag before it is stored, so the gate can read the calls instead of refusing every one.

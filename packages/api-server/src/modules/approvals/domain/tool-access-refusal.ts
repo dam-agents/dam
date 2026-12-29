@@ -1,5 +1,7 @@
 import { PLATFORM_REFUSAL_HEADER } from "api-server-api";
+import { match } from "ts-pattern";
 import type { JsonRpcId } from "./mcp-tool-calls.js";
+import type { ToolAccessSpelling } from "./tool-access-policy.js";
 
 export interface ToolAccessRefusal {
   readonly status: number;
@@ -69,21 +71,59 @@ function toolList(refused: readonly string[]): string {
   return refused.map((name) => `"${shown(name)}"`).join(", ");
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call of a tool that is blocked for this agent. It is a JSON-RPC error on a successful HTTP reply, one for each request of the body that has an id, and none for an answer the client sent to the server, so the MCP client hands the text to the agent as the tool's error and the session goes on. The text says that the platform's gateway refused the call, not the server, names the tool and the Connection, says the tool is blocked for this agent, and says who can allow it and where.
+function firstOf(names: readonly string[]): string {
+  const more = names.length - MAX_SHOWN_TOOLS;
+  return `${toolList(names.slice(0, MAX_SHOWN_TOOLS))}${more > 0 ? ` and ${more} more` : ""}`;
+}
+
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a tool call of a tool that is blocked for this agent. It is a JSON-RPC error on a successful HTTP reply, one for each request of the body that has an id, and none for an answer the client sent to the server, so the MCP client hands the text to the agent as the tool's error and the session goes on. The text says that the platform's gateway refused the call, not the server, names the tool and the Connection, says the tool is blocked for this agent, and says who can allow it and where. When the owner's rule for some calls of the first refused tool refused it (`by`), the text says so and names the arguments that rule reads, at most five and then how many more there are, never a value. When the first refused call was blocked for how it is spelled (`spelled`), the text says the call was not made, why, how to send it again, and that the call sent again is still decided by the owner's rules, and names no way to the owner, who cannot change the spelling.
 export function refusedToolCalls(
   limit: ToolAccessLimit,
   input: {
     refused: readonly string[];
     ids: readonly JsonRpcId[];
     batch: boolean;
+    by?: readonly string[];
+    spelled?: ToolAccessSpelling;
   },
 ): ToolAccessRefusal {
   const unsent = input.batch ? " No request of this batch was sent." : "";
+  if (input.spelled) {
+    const calls =
+      input.refused.length === 1
+        ? `the call of the tool ${toolList(input.refused)} was not made, because it`
+        : `calls of the tools ${toolList(input.refused)} were not made, because the first`;
+    const still =
+      "The call sent again is still decided by the owner's rules for this tool.";
+    const why = match(input.spelled)
+      .with(
+        { kind: "arguments" },
+        () =>
+          'sends its arguments under a key other than "arguments", which a server may not read. Send them under "arguments".',
+      )
+      .with(
+        { kind: "twice" },
+        ({ names }) =>
+          `names the ${names.length === 1 ? "argument" : "arguments"} ${firstOf(names)} more than once, in spellings a server may read as one. Send each argument once, as the tool names it.`,
+      )
+      .exhaustive();
+    return jsonRpcErrors(
+      `Refused by the platform's egress gateway, not by ${limit.host}: ${calls} ${why} ${still}${unsent}`,
+      input.ids,
+      input.batch,
+    );
+  }
   const tools =
     input.refused.length === 1
       ? `the tool ${toolList(input.refused)} is`
-      : `the tools ${toolList(input.refused)} are`;
-  const message = `Refused by the platform's egress gateway, not by ${limit.host}: ${tools} blocked for this agent on the Connection "${limit.connectionName}", so the call was not made.${unsent} ${wayOut()}`;
+      : `calls of the tools ${toolList(input.refused)} are`;
+  const because =
+    input.by === undefined
+      ? ""
+      : input.refused.length === 1
+        ? ` for a call with these arguments (its owner's rule reads ${firstOf(input.by)})`
+        : ` (the first by its owner's rule for some calls, which reads ${firstOf(input.by)})`;
+  const message = `Refused by the platform's egress gateway, not by ${limit.host}: ${tools} blocked for this agent on the Connection "${limit.connectionName}"${because}, so the call was not made.${unsent} ${wayOut()}`;
   return jsonRpcErrors(message, input.ids, input.batch);
 }
 
@@ -96,13 +136,10 @@ export function channelLimitRefusal(
     batch: boolean;
   },
 ): ToolAccessRefusal {
-  const atMost = input.refused.slice(0, MAX_SHOWN_TOOLS);
-  const more = input.refused.length - atMost.length;
-  const named = `${toolList(atMost)}${more > 0 ? ` and ${more} more` : ""}`;
   const refused =
     input.refused.length === 1
       ? `"${shown(input.refused[0]!)}" is`
-      : `${named} are`;
+      : `${firstOf(input.refused)} are`;
   const unsent = input.batch
     ? " No request of this batch was sent."
     : " So it was not sent.";
@@ -188,13 +225,13 @@ export function bodyNotCheckedRefusal(
   );
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: the answer to a request of a limited Connection whose body is not one strict JSON document: the gateway cannot tell which tool it calls, so it is refused rather than passed.
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a request of a limited Connection whose body is not one strict JSON document, or whose tool call has arguments that are no object: the gateway cannot tell which tool it calls or with what, so it is refused rather than passed.
 export function unreadableRequestRefusal(
   limit: ToolAccessLimit,
 ): ToolAccessRefusal {
   return plain(
     400,
-    `Refused by the platform's egress gateway, not by ${limit.host}: ${limits(limit)}, and the gateway reads its requests only as one plain JSON document in UTF-8, with no repeated key and no compression. ${wayOut()}`,
+    `Refused by the platform's egress gateway, not by ${limit.host}: ${limits(limit)}, and the gateway reads its requests only as one plain JSON document in UTF-8, with no repeated key and no compression, and a tool's arguments only as an object. ${wayOut()}`,
   );
 }
 

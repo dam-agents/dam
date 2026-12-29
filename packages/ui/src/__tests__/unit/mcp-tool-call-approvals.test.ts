@@ -1,11 +1,16 @@
 import {
   type ApprovalView,
+  type ArgumentExpression,
+  describeApprovalPayload,
   MCP_TOOL_CALL_ARGUMENTS_MAX_BYTES,
   type McpToolCallPayload,
   templateToolCallOf,
 } from "api-server-api";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { ToolCallDetails } from "../../modules/approvals/components/tool-call-details.js";
 import {
   approvalGroupKey,
   groupBy,
@@ -19,7 +24,7 @@ import {
   approvalToolCallSource,
 } from "../../modules/home/lib/approval-copy.js";
 
-// TEST_OVERVIEW: a held MCP tool call where the owner meets it: in the agent's chat beside its waiting network approvals, and on Home. It names the tool and the Connection and shows the call's arguments: whole as JSON, cut with a note that says how much is shown, or gone once the approval settled, with why. A Slack Account call that posts, saves a draft or schedules a message reads as what it does, with the Slack logo, and shows the message it sends; it still names the Connection and the exact tool, and falls back to the generic view when its arguments are not in the expected shape. Any other tool keeps the generic copy. Two requests for the same call are one approval with a count.
+// TEST_OVERVIEW: a held MCP tool call where the owner meets it: in the agent's chat beside its waiting network approvals, and on Home. It names the tool and the Connection and shows the call's arguments: whole as JSON, cut with a note that says how much is shown, or gone once the approval settled, with why. A Slack Account call that posts, saves a draft or schedules a message reads as what it does, with the Slack logo, and shows the message it sends; it still names the Connection and the exact tool, and falls back to the generic view when its arguments are not in the expected shape. Any other tool keeps the generic copy. Two requests for the same call are one approval with a count. A call held by a rule on its arguments says what that rule reads.
 
 const NOW = new Date("2026-11-20T12:00:00Z");
 
@@ -93,6 +98,55 @@ describe("a held tool call", () => {
       approvalGroupKey,
     );
     expect(groups.map((g) => g.map((a) => a.id))).toEqual([["a", "b"], ["c"]]);
+  });
+});
+
+describe("why a held tool call asks", () => {
+  // TEST_SCENARIO: a rule on the arguments asks. Its details and the one line other lists show say what it reads, each comparison in words of its own, with the number 42 told apart from the text. A long reason is cut, since it is read on a card, and a rule of the whole tool gives none.
+  it("names what the rule reads", () => {
+    const reason = (by?: ArgumentExpression[]) =>
+      describeApprovalPayload(payload(by && { by })).subtitle;
+    const details = (by?: ArgumentExpression[]) => {
+      const call = payload(by && { by });
+      const props = { approval: toolCall({}, call), payload: call };
+      return renderToStaticMarkup(createElement(ToolCallDetails, props));
+    };
+    const values = ["42", 42];
+    for (const [operator, words] of [
+      ["In", "is one of"],
+      ["NotIn", "is not one of"],
+      ["AnyIn", "has any of"],
+      ["AllIn", "has only"],
+      ["AnyNotIn", "does not have only"],
+      ["AllNotIn", "has none of"],
+    ] as const)
+      expect(reason([{ key: "a", operator, values }])).toBe(
+        `Asks when a ${words} "42", 42`,
+      );
+    const is42 = { key: "a", operator: "In" as const, values: [42] };
+    expect(details([is42, { key: "b", operator: "Exists" }])).toContain(
+      "Asks when a is 42 and b exists",
+    );
+    const long = Array(50).fill("x".repeat(256));
+    expect(reason([{ ...is42, values: long }])).toMatch(/^.{299}…$/);
+    expect(reason()).toBe("");
+    expect(details()).not.toContain("tool-call-rule");
+  });
+
+  // TEST_SCENARIO: the rule compares a path of several hundred letters without a space. The line that says why the call asks breaks inside it, so it stays inside the card.
+  it("wraps a long reason inside the card", () => {
+    const by = [
+      { key: "path", operator: "In" as const, values: ["folder/".repeat(50)] },
+    ];
+    const call = payload({ by });
+    const props = { approval: toolCall({}, call), payload: call };
+    const html = renderToStaticMarkup(createElement(ToolCallDetails, props));
+    expect(html).toMatch(
+      /data-testid="tool-call-rule" class="[^"]*wrap-anywhere/,
+    );
+    expect(html).not.toMatch(
+      /data-testid="tool-call-rule" class="[^"]*break-words/,
+    );
   });
 });
 

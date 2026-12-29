@@ -105,7 +105,7 @@ A read that fails keeps the old list and says why.
 **Tool access** is what one Agent may do with the tools of one MCP Connection, and lives on the grant.
 Each tool has a **tool rule**: allow sends the call, ask holds it for the owner, and block refuses it.
 A [Restricted Agent's](restricted-agent-connections.md#every-write-through-a-tool-asks) writes always ask.
-A grant holds one rule for the read tools, one for every other tool, and any tool with its own rule.
+A grant holds one rule for the read tools, one for every other tool, and any tool with its own [rules](tool-argument-rules.md).
 A tool the server adds later follows the rule for every other tool.
 
 A grant that sets no access follows the Connection's **tool mode**: read only, needs approval, or allow all.

@@ -1,4 +1,5 @@
 import type {
+  ArgumentExpression,
   ConnectionToolAccessRecord,
   GrantToolAccess,
   ToolMode,
@@ -34,13 +35,14 @@ export interface ToolAccessAgent {
   readonly grants: readonly ToolAccessGrant[];
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: one `tools/call` of a request body: the tool it names, or null when it names none, and its top-level arguments whose values are strings, the only ones a rule reads. */
+/* UNIT_BOUNDARY_DESCRIPTION: one `tools/call` of a request body: the tool it names, or null when it names none, and its arguments, an object among them, or in a list, without its content. A call that sends none, or null, has an empty object. `argumentsKey` is the key the call sent them under, as spelled, since a server may read only `arguments`. */
 export interface ToolAccessCall {
   readonly tool: string | null;
-  readonly arguments: Readonly<Record<string, string>>;
+  readonly arguments: Readonly<Record<string, unknown>>;
+  readonly argumentsKey?: string;
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: what the gate read of a request body. `mcp` is a body read as JSON-RPC messages, of which the policy is sent what its rules read: every tool call, and each method the messages name, once. `not-sent` is a body the gateway did not send with the check while the request declares one, or a check that carried no HTTP request; `missing` a body it did not send while the request declares none, since an HTTP/2 request can carry one without a length header; `unreadable` a body sent in part, or one that is not one strict JSON document. */
+/* UNIT_BOUNDARY_DESCRIPTION: what the gate read of a request body. `mcp` is a body read as JSON-RPC messages, of which the policy is sent what its rules read: every tool call, and each method the messages name, once. `not-sent` is a body the gateway did not send with the check while the request declares one, or a check that carried no HTTP request; `missing` a body it did not send while the request declares none, since an HTTP/2 request can carry one without a length header; `unreadable` a body sent in part, or one that is not one strict JSON document whose tool calls have an object as their arguments. */
 export type ToolAccessBody =
   | {
       readonly kind: "mcp";
@@ -63,7 +65,11 @@ export interface ToolAccessQuestion {
   };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the policy's decision on one request. A pass names the Connections its tool calls go to. `read-body` asks for the question again with the body, which only a POST that a grant limits needs. A hold names the call that asks and the Connection it is filed for. A refusal says which refusal, the Connection it names, the host it was found on, and what it refused: places in the body's `methods` for `channel-method`, else in its `calls`. */
+/* UNIT_BOUNDARY_DESCRIPTION: the policy's decision on one request. A pass names the Connections its tool calls go to. `read-body` asks for the question again with the body, which only a POST that a grant limits needs. A hold names the call that asks and the Connection it is filed for. A refusal says which refusal, the Connection it names, the host it was found on, and what it refused: places in the body's `methods` for `channel-method`, else in its `calls`. `by` is the expressions of the argument rule that gave the first refused or the held call its rule, when one did. `spelled` says that the first refused call was blocked for how it is spelled, before its rules are read: its arguments under a key other than `arguments`, or names that read as one, with the names of the rule they read as. */
+export type ToolAccessSpelling =
+  | { readonly kind: "arguments" }
+  | { readonly kind: "twice"; readonly names: readonly string[] };
+
 export type ToolAccessDecision =
   | { readonly outcome: "pass"; readonly connections: readonly string[] }
   | { readonly outcome: "read-body" }
@@ -72,6 +78,7 @@ export type ToolAccessDecision =
       readonly connection: string;
       readonly host: string;
       readonly call: number;
+      readonly by?: readonly ArgumentExpression[] | undefined;
     }
   | {
       readonly outcome: "refuse";
@@ -89,6 +96,8 @@ export type ToolAccessDecision =
       readonly connection: string;
       readonly host: string;
       readonly refused: readonly number[];
+      readonly by?: readonly ArgumentExpression[] | undefined;
+      readonly spelled?: ToolAccessSpelling | undefined;
     };
 
 /* UNIT_BOUNDARY_DESCRIPTION: whose request a question is: the owner, and the Agent of that owner that sent it. An evaluator can then keep one owner's questions from holding up another's, and one Agent's from holding up its owner's other Agents. */

@@ -130,6 +130,7 @@ export function GrantToolAccessDialog({
             : {})}
         >
           <ToolRuleList
+            connectionId={connection.id}
             access={shown}
             saved={access}
             tools={tools}

@@ -6,6 +6,7 @@ import { ToolRuleGroup } from "./tool-rule-group.js";
 const RESTRICTED_WRITE_RULES: readonly ToolRule[] = ["ask", "block"];
 
 interface Props {
+  connectionId: string;
   access: GrantToolAccess;
   saved: GrantToolAccess;
   tools: ListedTools;
@@ -15,6 +16,7 @@ interface Props {
 
 // UNIT_BOUNDARY_DESCRIPTION: the tools of an MCP connection under Custom in the tool access dialog, the ones that read first. A tool the tool list does not name keeps its row while the dialog is open, also after its rule is set back to the one of its group, so the row does not vanish under the pointer.
 export function ToolRuleList({
+  connectionId,
   access,
   saved,
   tools,
@@ -42,6 +44,7 @@ export function ToolRuleList({
   return (
     <div className="flex flex-col gap-4">
       <ToolRuleGroup
+        connectionId={connectionId}
         group="read"
         groupTools={reads}
         access={access}
@@ -49,6 +52,7 @@ export function ToolRuleList({
         onChange={onChange}
       />
       <ToolRuleGroup
+        connectionId={connectionId}
         group="write"
         groupTools={writes}
         access={access}

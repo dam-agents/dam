@@ -57,6 +57,19 @@ export function useGitHubAppInstallations(
   });
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the arguments one tool of an MCP connection takes, read from its server each time the owner opens a rule, and kept no longer. A server that cannot be read leaves the owner to type the names, so it is no error of the page. */
+export function useToolArguments(connectionId: string, tool: string) {
+  return useQuery({
+    ...trpc.connections.listToolArguments.queryOptions({
+      id: connectionId,
+      tool,
+    }),
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+}
+
 export function useConnectionTemplates(options?: { enabled?: boolean }) {
   return useQuery({
     ...trpc.connections.listTemplates.queryOptions(),
