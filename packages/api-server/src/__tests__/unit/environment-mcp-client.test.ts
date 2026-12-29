@@ -235,6 +235,8 @@ async function world() {
     port: gatePort,
     oauth: { issuer: as.issuer, keys: createLocalJWKSet(keys.jwks) },
     frontDoorUrl: () => "http://share.test/e",
+    panelUrl: (agent: string, address: string, next: string) =>
+      `https://app.test/chat/${agent}?open-app=${address}${next}`,
     signOutUrl: () => "http://share.test/out",
     repo: { getByHost: async (h) => records.find((r) => r.host === h) ?? null },
     environmentResource: environmentResourceFor(OWNER, {

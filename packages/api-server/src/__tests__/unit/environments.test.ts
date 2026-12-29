@@ -224,6 +224,7 @@ function setup(
     refusal?: EnvironmentAgentCreateError;
     agentMembers?: Record<string, string[]>;
     editors?: string[];
+    restricted?: boolean;
   } = {},
 ) {
   const repo = memoryRepo();
@@ -247,7 +248,7 @@ function setup(
               name: "dev",
               ownerName: "Alice",
               environment: false,
-              restricted: false,
+              restricted: opts.restricted ?? false,
             }
           : null),
       environmentState: async () => "running",
@@ -1066,6 +1067,62 @@ describe("agents on an App's lists", () => {
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(members.agentAgentLists.get(vmOwning.id!)).toBeUndefined();
+  });
+
+  // TEST_SCENARIO: a Restricted Agent's Apps are shown in its browser panel alone, to the people who share the Agent itself. A name on a list would promise a way in that the gate refuses, so no name is saved; an empty save still goes through, which clears a list.
+  it("names nobody on a Restricted Agent's lists", async () => {
+    const { service, members } = setup({ restricted: true });
+    await expect(
+      service.setAgentMembers(vmOwning.id!, { emails: ["a@example.com"] }),
+    ).rejects.toThrow(/editors of the agent/);
+    expect(members.agentLists.get(vmOwning.id!)).toBeUndefined();
+    await expect(
+      service.setAgentMembers(vmOwning.id!, { emails: [] }),
+    ).resolves.toBeDefined();
+  });
+
+  // TEST_SCENARIO: a link sends a person to an Agent's chat with an App page to open in the Agent's browser panel. The link comes from outside, and that browser holds the Agent's sign-ins, so the platform takes only a web address on one of that Agent's own Apps, writes it anew without a name and password, and takes nothing for an Agent whose Apps open in a person's own browser.
+  it("opens the panel only on a page of the Restricted Agent's own App", async () => {
+    const endpoints = [{ name: "app", port: 4444 }];
+    const { service } = setup({ restricted: true });
+    const made = await service.create(
+      vmOwning.id!,
+      { name: "a", endpoints },
+      BY,
+    );
+    const app = new URL(made.endpoints[0]!.url!);
+    const target = (address: string) =>
+      service.panelTarget(vmOwning.id!, address).then((t) => t.url);
+
+    expect(await target(`${app.origin}/board?tab=2#top`)).toBe(
+      `${app.origin}/board?tab=2#top`,
+    );
+    expect(await target(`${app.protocol}//u:p@${app.host}/x`)).toBe(
+      `${app.origin}/x`,
+    );
+    for (const address of [
+      "https://evil.test/",
+      `${app.origin}.evil.test/`,
+      `blob:${app.origin}/x`,
+      "javascript:alert(1)",
+      "/board",
+    ])
+      expect([address, await target(address)]).toEqual([address, null]);
+
+    const ordinary = setup();
+    const open = await ordinary.service.create(
+      vmOwning.id!,
+      { name: "a", endpoints },
+      BY,
+    );
+    expect(
+      (
+        await ordinary.service.panelTarget(
+          vmOwning.id!,
+          open.endpoints[0]!.url!,
+        )
+      ).url,
+    ).toBeNull();
   });
 
   // TEST_SCENARIO: an older client saves only people. The agents already on the list stay, since an omitted agent list is not an empty one.

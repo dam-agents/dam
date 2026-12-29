@@ -32,3 +32,11 @@ export const RESTRICTED_WHISPERS =
 
 export const RESTRICTED_CONNECTIONS_NOTE =
   "Restricted agent is offered only the connections your organization allows, and asks you before any tool sends or changes something.";
+
+/* UNIT_BOUNDARY_DESCRIPTION: where a Restricted Agent's App is seen and by whom, in the words every surface that lists, opens or would share one shows. Its pages run in the Agent's own browser, so the people who see them are the ones who share the Agent itself. */
+export const RESTRICTED_APP_OPENS = "Opens in the agent's browser panel";
+
+export const RESTRICTED_APP_AUDIENCE = "In the agent's browser";
+
+export const RESTRICTED_APP_SHARING =
+  "This agent is restricted, so its Apps open only in its browser panel, for you and the agent's editors. To let someone else see them, add that person as an editor of the agent.";

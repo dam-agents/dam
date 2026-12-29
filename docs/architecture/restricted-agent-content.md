@@ -1,6 +1,6 @@
 # What a Restricted Agent shows
 
-Last verified: 2026-12-24
+Last verified: 2026-12-27
 
 A reply, a chat form and a file preview are loaded by the viewer's browser, not by the Agent.
 No network rule and no approval sees what they load.
@@ -119,7 +119,7 @@ Their share links end with the Agent's record, and a periodic sweep finishes a c
 - The read-only PDF preview has no text selection, search, interactive forms or accessibility text layer.
   Dynamic forms, unsupported content and some colour profiles may not be reproduced fully.
   An encrypted or unrenderable document can require the Agent to produce a static version.
-- An Agent's Apps and its Slack messages are not covered here.
+- An Agent's Slack messages are not covered here; its Apps are in [restricted-agents](restricted-agents.md#its-apps).
 - A browser that prints a static artifact page prints the part in view.
 - A download that started just before the Agent was deleted can still finish.
 - A link to a host inside the organization opens without a question.

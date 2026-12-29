@@ -49,6 +49,9 @@ vi.mock("../../modules/agents/api/queries.js", () => ({
   useAgentsList: () => [{ id: "agent-a", name: "Jeeves" }],
   useSharedAgents: () => [],
 }));
+vi.mock("../../modules/environments/hooks/use-open-app-in-panel.js", () => ({
+  useOpenAppInPanel: () => () => {},
+}));
 vi.mock("../../modules/environments/api/queries.js", () => ({
   useEnvironmentsEnabled: () => true,
   useListedEnvironments: () => ({

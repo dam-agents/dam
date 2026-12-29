@@ -111,6 +111,8 @@ async function world(
     oauth: { issuer: ISSUER, keys: createLocalJWKSet(jwks) },
     frontDoorUrl: (address, next) =>
       `http://share.test/e/${address}?next=${encodeURIComponent(next)}`,
+    panelUrl: (agent: string, address: string, next: string) =>
+      `https://app.test/chat/${agent}?open-app=${address}${next}`,
     signOutUrl: () => "http://share.test/out",
     repo: { getByHost: async (h) => (h === record.host ? record : null) },
     environmentResource: environmentResourceFor(OWNER, {

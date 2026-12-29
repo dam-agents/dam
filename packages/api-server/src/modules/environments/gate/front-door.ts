@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { securityLog } from "../../../core/security-log.js";
 import {
   decideAccess,
+  isPanelOnly,
   endpointAddresses,
   isSignInToken,
   parseAddress,
@@ -28,6 +29,8 @@ export interface ShareSignIn extends ShareSessions {
 export interface FrontDoorDeps {
   domain: string;
   addressUrl: (address: string) => string;
+  // UNIT_BOUNDARY_DESCRIPTION: see EnvironmentGateDeps.panelUrl.
+  panelUrl: (owningAgentId: string, address: string, next: string) => string;
   repo: Pick<EnvironmentsRepository, "getByHost">;
   // UNIT_BOUNDARY_DESCRIPTION: an Environment as the one access decision reads it; see EnvironmentGateDeps.environmentResource.
   environmentResource: EnvironmentResourceOf;
@@ -116,6 +119,13 @@ export function createEnvironmentFrontDoor(deps: FrontDoorDeps): Hono {
         410,
         "This App is gone",
         "This App was deleted or expired. Ask the person who sent you the link for a new one.",
+      );
+
+    /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's App gives no person a session at its address, so its front door signs nobody in: it sends the visitor to the web app, where the Agent's browser panel shows the App. */
+    if (isPanelOnly(await deps.environmentResource(record)))
+      return c.redirect(
+        deps.panelUrl(record.owningAgentId, parsed.address, safeNext(next)),
+        302,
       );
 
     if (!isSignInToken(binding)) {

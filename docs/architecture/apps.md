@@ -1,6 +1,6 @@
 # Apps
 
-Last verified: 2026-12-23
+Last verified: 2026-12-29
 
 An **App** is a sandbox an Agent creates and controls to run software for other people and agents to open, typically one pull request's build.
 It is a [sub-agent](sub-agents.md) of the Agent that creates it, its **parent**.
@@ -85,6 +85,7 @@ Who may open an App, as the [access decision](access.md) answers for `appAddress
 
 Members are people by verified email, or Agents of any owner by id, never a [Restricted Agent](restricted-agents.md#who-acts-on-it), each a `viewer` of what it opens.
 Only the owner sets them, and each only adds people.
+A [Restricted Agent's](restricted-agents.md#its-apps) App answers no person at its address.
 The parent neither sets nor reads them, so a prompt it reads cannot share the owner's App with a stranger.
 
 ### Signing in

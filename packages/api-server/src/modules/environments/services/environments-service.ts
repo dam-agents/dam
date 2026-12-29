@@ -112,6 +112,10 @@ export interface EnvironmentsServiceImpl {
   ): Promise<AgentEnvironmentMembersView>;
   setMembers(id: string, update: MembersUpdate): Promise<EnvironmentView>;
   lookupAgent(agentId: string): Promise<EnvironmentAgentLookup>;
+  panelTarget(
+    owningAgentId: string,
+    address: string,
+  ): Promise<{ url: string | null }>;
   setAwake(id: string, awake: boolean): Promise<EnvironmentView>;
   delete(id: string, by: Principal): Promise<void>;
   // UNIT_BOUNDARY_DESCRIPTION: deletes an App and logs who did: a person, an Agent, or the owner's own sweep of an expired one.
@@ -205,6 +209,7 @@ export function createEnvironmentsService(
       idleTimeoutMin: idleTimeoutView(agent),
       createdAt: record.createdAt.toISOString(),
       state: agent?.state ?? "unknown",
+      panelOnly: agent?.restricted === true,
     };
   }
 
@@ -275,6 +280,22 @@ export function createEnvironmentsService(
     });
   }
 
+  /* UNIT_BOUNDARY_DESCRIPTION: the people a person saves on a list. A Restricted Agent's Apps are shown in its browser panel alone, which the people who share the Agent itself open, so its lists name nobody: a name there would promise a way in that does not exist. An empty list is always saved, which clears one written before. */
+  async function checkedEmails(
+    owningAgentId: string,
+    emails: string[],
+  ): Promise<string[]> {
+    const unique = [...new Set(emails)];
+    if (
+      unique.length > 0 &&
+      (await deps.directory.describe(owningAgentId))?.restricted === true
+    )
+      refuse(
+        "This agent is restricted, so its Apps open only in its browser panel, for the people who share the agent itself. Add them as editors of the agent.",
+      );
+    return unique;
+  }
+
   // UNIT_BOUNDARY_DESCRIPTION: the Agent ids a person saves on a list, each checked to name an Agent that exists and is neither an Environment nor a Restricted Agent, of any owner; the first that does not refuses the whole list, so nothing is saved that would open nothing, and no Restricted Agent opens an App it did not start. The lists of a Restricted Agent's Apps name no Agent at all: only people open them.
   async function checkedAgentIds(
     owningAgentId: string,
@@ -285,9 +306,7 @@ export function createEnvironmentsService(
       unique.length > 0 &&
       (await deps.directory.describe(owningAgentId))?.restricted === true
     )
-      refuse(
-        "This agent is restricted, so no other agent opens its Apps: only people do.",
-      );
+      refuse("This agent is restricted, so no other agent opens its Apps.");
     for (const id of unique) {
       const described = await deps.directory.describe(id);
       if (!described || described.environment)
@@ -317,6 +336,7 @@ export function createEnvironmentsService(
       idleTimeoutMin: env.idleTimeoutMin,
       createdAt: env.createdAt,
       state: env.state,
+      panelOnly: env.panelOnly,
     };
   }
 
@@ -589,7 +609,7 @@ export function createEnvironmentsService(
 
     async setAgentMembers(owningAgentId, update) {
       await ownedAgent(owningAgentId);
-      const unique = [...new Set(update.emails)];
+      const unique = await checkedEmails(owningAgentId, update.emails);
       const agentIds =
         update.agentIds === undefined
           ? undefined
@@ -613,7 +633,7 @@ export function createEnvironmentsService(
 
     async setMembers(id, update) {
       const record = await ownRecord(id);
-      const unique = [...new Set(update.emails)];
+      const unique = await checkedEmails(record.owningAgentId, update.emails);
       const agentIds =
         update.agentIds === undefined
           ? undefined
@@ -633,6 +653,33 @@ export function createEnvironmentsService(
         },
       });
       return viewOf(record, await deps.agents.get(id));
+    },
+
+    /* UNIT_BOUNDARY_DESCRIPTION: the page a link may open in an Agent's browser panel. That browser holds the Agent's sign-ins and reaches every inside host, and the link comes from outside the web app, so only a web address on an endpoint of one of that Agent's own Apps passes, and only where the Agent's Apps are shown in its panel alone. The address goes back written anew from its origin, path, query and fragment, so nothing else in the link survives, such as a name and password before the host. The router has already let the caller use the Agent's sessions; an editor's Apps list is empty, so the Apps are read here by their Agent and not by their owner. */
+    async panelTarget(owningAgentId, address) {
+      const none = { url: null };
+      if (!URL.canParse(address)) return none;
+      const asked = new URL(address);
+      if (asked.protocol !== "http:" && asked.protocol !== "https:")
+        return none;
+      if ((await deps.directory.describe(owningAgentId))?.restricted !== true)
+        return none;
+      const own = (await deps.repo.listByOwningAgent(owningAgentId)).some(
+        (record) =>
+          record.endpoints.some((endpoint) => {
+            const url = endpointUrl(
+              deps.config.urlTemplate,
+              endpoint.name,
+              record.host,
+            );
+            return url !== null && new URL(url).origin === asked.origin;
+          }),
+      );
+      return own
+        ? {
+            url: `${asked.origin}${asked.pathname}${asked.search}${asked.hash}`,
+          }
+        : none;
     },
 
     async lookupAgent(agentId) {

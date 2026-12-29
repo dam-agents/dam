@@ -82,6 +82,8 @@ export const environmentViewSchema = z.object({
   idleTimeoutMin: z.union([z.number().int(), z.literal("never")]).nullable(),
   createdAt: z.string(),
   state: z.string(),
+  // UNIT_BOUNDARY_DESCRIPTION: whether people see it in its Agent's browser panel alone, as a Restricted Agent's App: its addresses then answer no person's own browser or tool.
+  panelOnly: z.boolean(),
 });
 
 // UNIT_BOUNDARY_DESCRIPTION: an Environment as its owning agent reads it: how many people may open it besides its owner, never who, and its expiry as a date or "never".
@@ -129,6 +131,17 @@ export const environmentIdInputSchema = z.object({ id: z.string().min(1) });
 
 export const environmentListInputSchema = z.object({
   owningAgentId: z.string().min(1),
+});
+
+// UNIT_BOUNDARY_DESCRIPTION: a link a person arrived with: the Agent whose browser panel should open, and the address of an App page to show in it.
+export const environmentPanelTargetInputSchema = z.object({
+  owningAgentId: z.string().min(1),
+  address: z.string().min(1).max(4096),
+});
+
+// UNIT_BOUNDARY_DESCRIPTION: the address the panel may open for such a link, as the platform wrote it again, or null when the link names no page of an App that the Agent shows in its panel alone.
+export const environmentPanelTargetSchema = z.object({
+  url: z.string().nullable(),
 });
 
 export const environmentAgentMembersInputSchema = z.object({

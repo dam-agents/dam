@@ -57,6 +57,10 @@ export interface EnvironmentsService {
   ): Promise<AgentEnvironmentMembersView>;
   setMembers(id: string, update: MembersUpdate): Promise<EnvironmentView>;
   lookupAgent(agentId: string): Promise<EnvironmentAgentLookup>;
+  panelTarget(
+    owningAgentId: string,
+    address: string,
+  ): Promise<{ url: string | null }>;
   create(
     owningAgentId: string,
     input: EnvironmentCreateRequest,

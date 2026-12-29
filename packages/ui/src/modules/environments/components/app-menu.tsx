@@ -62,11 +62,15 @@ export function AppMenu({
       className={HOVER_ACTION}
       disabled={remove.isPending}
     >
-      <DropdownMenuItem onSelect={() => onShare(environment)}>
-        <UserMultiple size={14} />
-        Share
-      </DropdownMenuItem>
-      <DropdownMenuSeparator />
+      {!environment.panelOnly && (
+        <>
+          <DropdownMenuItem onSelect={() => onShare(environment)}>
+            <UserMultiple size={14} />
+            Share
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+        </>
+      )}
       {environment.expiresAt !== null && (
         <DropdownMenuItem
           disabled={publish.isPending}

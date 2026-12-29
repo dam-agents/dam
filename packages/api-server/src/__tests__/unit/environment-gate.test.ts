@@ -71,6 +71,7 @@ async function world(
     environmentMembers?: string[];
     endpoints?: { name: string; port: number }[];
     memberAgents?: string[];
+    restricted?: boolean;
   } = {},
 ) {
   const seen: { path: string; headers: http.IncomingHttpHeaders }[] = [];
@@ -138,6 +139,7 @@ async function world(
       ? (opts.environmentMembers ?? [])
       : [];
   const environmentResource = environmentResourceFor(OWNER, {
+    restricted: opts.restricted ?? false,
     editors: opts.editors ?? [],
     members: {
       ofAgent: agentMembers,
@@ -162,6 +164,8 @@ async function world(
     "/e",
     createEnvironmentFrontDoor({
       domain: DOMAIN,
+      panelUrl: (agent: string, address: string, next: string) =>
+        `https://app.test/chat/${agent}?open-app=${address}${next}`,
       addressUrl: (a) => `http://${a}.${DOMAIN}`,
       repo,
       environmentResource,
@@ -188,6 +192,8 @@ async function world(
     scheme: "http",
     frontDoorUrl: (address, next, binding, chain) =>
       `http://${SHARE}/e/${address}?next=${encodeURIComponent(next)}&b=${binding}${chain ? `&chain=${chain}` : ""}`,
+    panelUrl: (agent: string, address: string, next: string) =>
+      `https://app.test/chat/${agent}?open-app=${address}${next}`,
     signOutUrl: (address) => shareSignIn.logoutUrl(`/e/${address}`),
     repo,
     environmentResource,
@@ -1330,5 +1336,87 @@ describe("where a request to an address came from", () => {
     expect(from("null", "same-site")).toBe(false);
     expect(from("null", "cross-site")).toBe(false);
     expect(from("null")).toBe(false);
+  });
+});
+
+describe("the gate of a Restricted Agent's App", () => {
+  const host = `app-pr-1-abcdef.${DOMAIN}`;
+  const panel = "https://app.test/chat/agent-owning?open-app=app-pr-1-abcdef";
+
+  // TEST_SCENARIO: a Restricted Agent's App runs in the Agent's browser, never in a person's own, where its page could reach any server. So the address gives no person a byte of the App: a page load is sent to the web app, which opens the Agent's browser panel on the same page, and anything else is refused. The owner is no exception, and nothing reaches the App.
+  it("sends a person's page load to the web app and refuses the rest", async () => {
+    const w = await world({ restricted: true });
+
+    const load = await w.request(host, "/board?tab=2", { accept: "text/html" });
+    expect(load.status).toBe(302);
+    expect(load.location).toBe(`${panel}/board?tab=2`);
+    expect(load.cookies).toEqual([]);
+
+    const call = await w.request(host, "/api/data");
+    expect(call.status).toBe(403);
+    expect(call.body).toContain("browser panel");
+    expect(w.seen).toEqual([]);
+    expect(w.woken).toEqual([]);
+  });
+
+  // TEST_SCENARIO: every way a person had in is shut, not only the plain page: the sign-in that would hand the address a session, a code brought back from it, a token of the person's own client, and the description that tells such a client where to get one.
+  it("gives no person a session, by no way in", async () => {
+    const w = await world({ restricted: true });
+
+    const door = await w.request(
+      SHARE,
+      `/e/app-pr-1-abcdef?next=${encodeURIComponent("/board")}&b=${"b".repeat(43)}`,
+      { cookie: "share=share-1" },
+    );
+    expect(door.status).toBe(302);
+    expect(door.location).toBe(`${panel}/board`);
+
+    for (const path of [
+      "/.platform/session?code=abc",
+      "/.platform/signin",
+      "/.well-known/oauth-protected-resource",
+    ]) {
+      const res = await w.request(host, path);
+      expect([path, res.status]).toEqual([path, 403]);
+      expect(res.cookies).toEqual([]);
+    }
+    const token = await w.request(host, "/api/data", {
+      authorization: `Bearer ${jwt(PLATFORM.issuers[0]!)}`,
+    });
+    expect(token.status).toBe(403);
+
+    const ws = await new Promise<number>((resolve) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${w.port}/live`, {
+        headers: { host, cookie: "platform-env=anything" },
+      });
+      socket.on("unexpected-response", (_req, res) => resolve(res.statusCode!));
+      socket.on("open", () => resolve(101));
+      socket.on("error", () => resolve(0));
+    });
+    expect(ws).toBe(403);
+    expect(w.seen).toEqual([]);
+  });
+
+  // TEST_SCENARIO: the Agent itself is no person: its key, which only its gateway holds, opens its own App as before, for its tools and for the browser its panel shows.
+  it("still opens for the Agent that owns it", async () => {
+    const w = await world({ restricted: true });
+    const res = await w.request(host, "/page", {
+      "x-platform-agent-key": OWNING_KEY,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body).toBe("from the app");
+
+    const reply = await new Promise<string>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${w.port}/live`, {
+        headers: { host, ...{ "x-platform-agent-key": OWNING_KEY } },
+      });
+      ws.on("open", () => ws.send("hi"));
+      ws.on("message", (d) => {
+        ws.close();
+        resolve(String(d));
+      });
+      ws.on("error", reject);
+    });
+    expect(reply).toBe("echo:hi");
   });
 });

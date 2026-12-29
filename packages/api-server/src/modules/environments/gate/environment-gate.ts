@@ -11,6 +11,7 @@ import {
   appSetCookie,
   cookieValue,
   decideAccess,
+  isPanelOnly,
   decideAgentAccess,
   endpointAddresses,
   environmentOrigins,
@@ -80,6 +81,9 @@ const GATE_HEADERS: Record<string, string> = {
   "Referrer-Policy": "no-referrer",
 };
 
+const PANEL_ONLY =
+  "This App opens only in its agent's browser panel in the web app.";
+
 export interface EnvironmentGateDeps {
   domain: string;
   scheme: "http" | "https";
@@ -95,6 +99,8 @@ export interface EnvironmentGateDeps {
     chain?: string,
   ) => string;
   signOutUrl: (address: string) => string;
+  // UNIT_BOUNDARY_DESCRIPTION: where the web app opens the Owning Agent's browser panel on an address and a path of it. A person who asks for a Restricted Agent's App is sent there: the App's pages run in the Agent's browser, never in the person's own.
+  panelUrl: (owningAgentId: string, address: string, next: string) => string;
   repo: Pick<EnvironmentsRepository, "getByHost">;
   // UNIT_BOUNDARY_DESCRIPTION: an Environment as the one access decision reads it, with its Agent and the people and Agents its lists name, read at each request.
   environmentResource: EnvironmentResourceOf;
@@ -229,6 +235,11 @@ export function createEnvironmentGate(
     const raw = Array.isArray(value) ? value[0] : value;
     if (raw === undefined) return undefined;
     return isAgentKey(raw) ? raw : null;
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: whether an App is shown to people in its Agent's browser panel alone, which holds for a Restricted Agent's. A person's own browser or tool would run the App's page outside every network rule of the Agent, so no request of a person gets a byte of the App, whatever session or token it carries; an Agent's request, with its key, is no person's. */
+  async function panelOnly(record: EnvironmentRecord): Promise<boolean> {
+    return isPanelOnly(await deps.environmentResource(record));
   }
 
   async function agentAccess(record: EnvironmentRecord, key: string | null) {
@@ -696,6 +707,23 @@ export function createEnvironmentGate(
       );
     }
     const agentKey = agentKeyOf(c.req.header(AGENT_KEY_HEADER));
+    if (agentKey === undefined && (await panelOnly(record))) {
+      deny(record, null, address, "restricted-panel-only");
+      if (!isPageLoad(c)) {
+        gateHeaders(c);
+        return c.text(PANEL_ONLY, 403);
+      }
+      gateHeaders(c);
+      const url = new URL(c.req.url);
+      return c.redirect(
+        deps.panelUrl(
+          record.owningAgentId,
+          address,
+          `${url.pathname}${url.search}`,
+        ),
+        302,
+      );
+    }
     const startPath = c.req.path === STATUS_PATH || c.req.path === START_PATH;
     if (
       agentKey !== undefined &&
@@ -1038,6 +1066,10 @@ export function createEnvironmentGate(
         return refuseUpgrade(socket, "403 Forbidden");
       }
       const agentKey = agentKeyOf(req.headers[AGENT_KEY_HEADER]);
+      if (agentKey === undefined && (await panelOnly(resolved.record))) {
+        deny(resolved.record, null, resolved.address, "restricted-panel-only");
+        return refuseUpgrade(socket, "403 Forbidden");
+      }
       if (agentKey !== undefined) {
         const agent = await agentAccess(resolved.record, agentKey);
         if (!agent.access.allow) {

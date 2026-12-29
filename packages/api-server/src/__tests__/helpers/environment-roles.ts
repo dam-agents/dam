@@ -13,7 +13,11 @@ type Lists = Pick<
 /* UNIT_BOUNDARY_DESCRIPTION: an Environment as the gate reads it, over one owner's Agents, each with the given Editor List, and the given share lists, each empty unless named; read by the server's own reader, so the real access decision answers. */
 export function environmentResourceFor(
   owner: string,
-  opts: { editors?: readonly string[]; members?: Partial<Lists> } = {},
+  opts: {
+    editors?: readonly string[];
+    members?: Partial<Lists>;
+    restricted?: boolean;
+  } = {},
 ): EnvironmentResourceOf {
   const none = async () => [];
   return createEnvironmentResources({
@@ -24,7 +28,7 @@ export function environmentResourceFor(
       parent: null,
       editors: opts.editors ?? [],
       actsAsOwner: false,
-      restricted: false,
+      restricted: opts.restricted ?? false,
     }),
     members: {
       ofAgent: none,

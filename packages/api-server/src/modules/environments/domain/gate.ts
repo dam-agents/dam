@@ -290,6 +290,14 @@ export function decideAccess(
     : { allow: false, reason: "not-allowed" };
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: whether people see an App in its Agent's browser panel alone: a Restricted Agent's App, by the mark of the Agent it belongs to, which an App made before it inherited the mark carries too. */
+export function isPanelOnly(environment: EnvironmentResource | null): boolean {
+  return environment?.agent.restricted === true;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the name of the web app's query parameter that asks it to open an Agent's browser panel on one of that Agent's own App addresses. */
+export const OPEN_APP_PARAM = "open-app";
+
 const SAME_ORIGIN_BASE = "https://address.invalid";
 
 /**

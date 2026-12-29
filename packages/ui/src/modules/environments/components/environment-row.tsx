@@ -1,6 +1,6 @@
 import { Awake, Launch, Locked, UserMultiple } from "@carbon/icons-react";
 import type { EnvironmentView } from "api-server-api";
-import { useState } from "react";
+import { type MouseEvent, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { DisclosureChevron } from "@/components/ui/disclosure";
@@ -11,7 +11,13 @@ import { cn } from "@/lib/utils";
 import { useStore } from "../../../store.js";
 import { useAgentsList } from "../../agents/api/queries.js";
 import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
+import {
+  RESTRICTED_APP_AUDIENCE,
+  RESTRICTED_APP_OPENS,
+  RESTRICTED_APP_SHARING,
+} from "../../agents/lib/restricted-agent-copy.js";
 import { deletionTooltip } from "../../artifacts/lib/format.js";
+import { useOpenAppInPanel } from "../hooks/use-open-app-in-panel.js";
 import {
   appAudience,
   appLifetime,
@@ -121,6 +127,7 @@ function AppName({
   environment: EnvironmentView;
   link: EnvironmentView["endpoints"][number] | null | undefined;
 }) {
+  const panel = usePanelLink(environment);
   if (!link)
     return (
       <span
@@ -131,11 +138,12 @@ function AppName({
       </span>
     );
   return (
-    <Tooltip content={link.url}>
+    <Tooltip content={panel.hint ?? link.url}>
       <a
         href={link.url!}
         target="_blank"
         rel="noreferrer"
+        onClick={panel.onClick(link.url!)}
         aria-label={`Open ${environment.name}`}
         data-testid="environment-link"
         className="flex min-w-0 items-center gap-1 text-sm font-medium text-foreground transition-colors hover:text-accent"
@@ -149,6 +157,21 @@ function AppName({
       </a>
     </Tooltip>
   );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: how a link of an App opens. A Restricted Agent's App opens in its Agent's browser panel, here in the web app; the address stays on the link, and a person who opens it another way is sent back here by the App's gate. Every other App opens at its address in a new tab. */
+function usePanelLink(environment: EnvironmentView) {
+  const openInPanel = useOpenAppInPanel();
+  return {
+    hint: environment.panelOnly ? RESTRICTED_APP_OPENS : null,
+    onClick: (url: string) =>
+      environment.panelOnly
+        ? (event: MouseEvent) => {
+            event.preventDefault();
+            openInPanel(environment.owningAgentId, url);
+          }
+        : undefined,
+  };
 }
 
 function StateDot({ state }: { state: string }) {
@@ -190,18 +213,33 @@ function AppFacts({
     <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
       <span>App</span>
       <FactDot />
-      <Tooltip content={shareLabel}>
-        <button
-          type="button"
-          aria-haspopup="dialog"
-          aria-label={`Share ${environment.name} — ${shareLabel.toLowerCase()}`}
-          onClick={() => onShare(environment)}
-          className="inline-flex items-center gap-1 transition-colors hover:text-accent"
+      {environment.panelOnly ? (
+        <HintTooltip
+          label={RESTRICTED_APP_SHARING}
+          content={RESTRICTED_APP_SHARING}
         >
-          <AudienceIcon size={12} aria-hidden />
-          {audience.label}
-        </button>
-      </Tooltip>
+          <span
+            className="inline-flex items-center gap-1"
+            data-testid="environment-panel-only"
+          >
+            <Locked size={12} aria-hidden />
+            {RESTRICTED_APP_AUDIENCE}
+          </span>
+        </HintTooltip>
+      ) : (
+        <Tooltip content={shareLabel}>
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-label={`Share ${environment.name} — ${shareLabel.toLowerCase()}`}
+            onClick={() => onShare(environment)}
+            className="inline-flex items-center gap-1 transition-colors hover:text-accent"
+          >
+            <AudienceIcon size={12} aria-hidden />
+            {audience.label}
+          </button>
+        </Tooltip>
+      )}
       <FactDot />
       {lifetime.state === "Preview" ? (
         <span
@@ -251,12 +289,14 @@ function AddressLink({
   environment: EnvironmentView;
   endpoint: EnvironmentView["endpoints"][number];
 }) {
+  const panel = usePanelLink(environment);
   return (
-    <Tooltip content={endpoint.url}>
+    <Tooltip content={panel.hint ?? endpoint.url}>
       <a
         href={endpoint.url!}
         target="_blank"
         rel="noreferrer"
+        onClick={panel.onClick(endpoint.url!)}
         aria-label={`Open ${endpoint.name} of ${environment.name}`}
         data-testid="environment-link"
         className="flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs whitespace-nowrap text-muted-foreground transition-colors hover:bg-background hover:text-accent"

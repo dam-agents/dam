@@ -24,7 +24,8 @@ export function AgentManagementActions({
   const management = useAgentManagement();
   const environmentsEnabled = useEnvironmentsEnabled();
   const environments = useEnvironments(environmentsEnabled ? agent.id : null);
-  const accessListReach = environments.data?.length === 0;
+  const accessListReach =
+    environments.data?.length === 0 && agent.restricted !== true;
   const subAgents = useSubAgents(agent.id);
 
   const lifecycle: Action[] = [

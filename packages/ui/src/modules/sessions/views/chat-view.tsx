@@ -101,6 +101,7 @@ import { DockedChangesPanel } from "../../changes/components/docked-changes-pane
 import { SessionPullRequests } from "../../changes/components/session-pull-requests.js";
 import { useChangesAvailable } from "../../changes/hooks/use-changes-available.js";
 import { useToggleChanges } from "../../changes/hooks/use-toggle-changes.js";
+import { useOpenAppFromLink } from "../../environments/hooks/use-open-app-in-panel.js";
 import { useInstallCapabilities } from "../../features/api/queries.js";
 import { DockedFilePanel } from "../../files/components/docked-file-panel.js";
 import { HomeVolumeBar } from "../../files/components/home-volume-bar.js";
@@ -726,6 +727,7 @@ export function ChatView() {
     else openSession(chatRequest.sessionId);
   }, [chatRequest, requestChat, handleNewSession, openSession]);
 
+  useOpenAppFromLink(selectedAgent);
   const canOpenBrowser =
     agentView?.requireConnectionAddress === true && !agentDisabled;
   const browserInUse = useBrowserInUse(selectedAgent, canOpenBrowser);

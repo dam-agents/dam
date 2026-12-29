@@ -67,3 +67,16 @@ export function useLookupAgent() {
     [queryClient],
   );
 }
+
+// UNIT_BOUNDARY_DESCRIPTION: asks the platform whether a link names a page of an App that an Agent shows in its browser panel alone, and gets the address to open there, or null. The answer is never kept: every link is checked when it arrives.
+export function usePanelTarget() {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (owningAgentId: string, address: string) =>
+      queryClient.fetchQuery({
+        ...trpc.apps.panelTarget.queryOptions({ owningAgentId, address }),
+        staleTime: 0,
+      }),
+    [queryClient],
+  );
+}

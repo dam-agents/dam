@@ -3,6 +3,7 @@ import { useCallback } from "react";
 
 import { useStore } from "../../../store.js";
 import { useContentScope } from "../contexts/outside-content-context.js";
+import { useOwnAppLink } from "../contexts/own-app-link-context.js";
 import { asksBeforeOpening } from "../lib/outside-content.js";
 
 function openInNewTab(address: string) {
@@ -35,16 +36,18 @@ function LeavingMessage({ address }: { address: string }) {
   );
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: opens a link that an Agent wrote, from a reply, a chat form or a file preview. In held content a link that leaves the organization opens only after the person saw its whole address and agreed, so a click is their decision; the address is shown as the browser will request it, with nothing cut off. */
+/* UNIT_BOUNDARY_DESCRIPTION: opens a link that an Agent wrote, from a reply, a chat form or a file preview. In held content a link that leaves the organization opens only after the person saw its whole address and agreed, so a click is their decision; the address is shown as the browser will request it, with nothing cut off. A link to one of a Restricted Agent's own Apps leaves nothing: it opens in that Agent's browser panel, with no question. */
 export function useOpenAgentLink(): (address: string) => void {
   const { outside, insideHosts } = useContentScope();
   const showConfirm = useStore((s) => s.showConfirm);
+  const openOwnApp = useOwnAppLink();
   return useCallback(
     (address: string) => {
       const origin = window.location.origin;
       const full = URL.canParse(address, window.location.href)
         ? new URL(address, window.location.href).href
         : address;
+      if (openOwnApp(full)) return;
       if (!asksBeforeOpening(outside, full, origin, insideHosts)) {
         openInNewTab(full);
         return;
@@ -57,6 +60,6 @@ export function useOpenAgentLink(): (address: string) => void {
         if (ok) openInNewTab(full);
       });
     },
-    [outside, insideHosts, showConfirm],
+    [outside, insideHosts, showConfirm, openOwnApp],
   );
 }

@@ -312,6 +312,9 @@ The owner turns Apps on in the web app's Settings, and turns on the agent's `app
 - Inside a DAM agent the Apps are your own; elsewhere name the agent with `--agent <agent>`.
 - `dam app list` shows your Apps and the ones other agents' owners shared with you; you see how many people may open each, never who.
   Only people decide that, in the web app.
+- A restricted agent's App is seen by people only in that agent's browser panel in the web app: its addresses answer no person's own browser or tool.
+  Show it with a `platform://browser` link to its address (the `agent-browser` skill says how); a plain link to it lands in the panel too.
+  Its owner shares the agent itself, not the App.
 - `dam app update pr-42 --expires never` publishes it; `--idle-timeout`, and `--ready app=/healthz` or `app=` to drop the path, change the rest.
   The owner changes them too, and the last change wins.
 - `dam app wake pr-42` wakes it, and `dam app delete pr-42` deletes it with its disk.
