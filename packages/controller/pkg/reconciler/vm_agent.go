@@ -485,13 +485,14 @@ func (r *AgentReconciler) ReconcileOrphanMachines(ctx context.Context) {
 		slog.Warn("orphan machine GC: listing VM runners failed", "error", err)
 		return
 	}
+	refs := r.runnerOwnerRef(ctx)
 	slots := make(chan struct{}, sweepWorkers)
 	var wg sync.WaitGroup
 	for _, runner := range runners {
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			r.sweepRunner(ctx, runner)
+			r.sweepRunner(ctx, runner, refs)
 		})
 	}
 	wg.Wait()
@@ -503,11 +504,18 @@ func (r *AgentReconciler) ReconcileOrphanMachines(ctx context.Context) {
 const sweepWorkers = 4
 
 // UNIT_BOUNDARY_DESCRIPTION: the whole pass over one runner holds the owner's lock, which an agent's reconcile also holds while it builds the runner and ensures its machine. What the sweep reads — the owner's Agents in a fresh List and in the informer cache, and the runner's own machine list — therefore cannot change under it through this controller, and a runner is removed only when all of them still say it serves nobody. A machine is collected when no Agent of this owner has its name and no sweep has seen one with it for the grace: an Agent of the same name that belongs to someone else says nothing about this runner.
-func (r *AgentReconciler) sweepRunner(ctx context.Context, runner runnerRef) {
+// UNIT_BOUNDARY_DESCRIPTION: the usage Secret is written here too, from the token and the CA the sweep listed, since only a reconcile that builds the runner writes it otherwise: a runner whose agents all sleep, or that the idle rule took to zero, kept the Secret an older controller wrote, with no ticket key, and the api-server could neither sign its owner's link tickets nor list its links. What was last written is remembered, so a sweep over unchanged runners writes nothing.
+func (r *AgentReconciler) sweepRunner(ctx context.Context, runner runnerRef, refs []metav1.OwnerReference) {
 	owner := runner.owner
 	lock := r.ownerLock(owner)
 	lock.Lock()
 	defer lock.Unlock()
+
+	if runner.token != nil && runner.tls != nil {
+		if err := r.applyRunnerUsageSecret(ctx, owner, runner.token, runner.tls, refs); err != nil {
+			slog.Warn("orphan machine GC: writing the runner's usage Secret failed; will retry on the next sweep", "owner", owner, "error", err)
+		}
+	}
 
 	agents, err := r.backend.List(ctx, labels.SelectorFromSet(labels.Set{envoyOwnerLabel: owner}))
 	if err != nil {

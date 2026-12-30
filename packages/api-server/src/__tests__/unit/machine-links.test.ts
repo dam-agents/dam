@@ -18,6 +18,7 @@ import {
 import type { ApiKeyRow } from "../../modules/api-keys/domain/types.js";
 import type { ValidatedApiKey } from "../../modules/api-keys/index.js";
 import { createLiveApiKeyById } from "../../modules/api-keys/services/api-key-validator.js";
+import { configureLogger } from "../../core/logger.js";
 import {
   linksCapabilityOf,
   signLinkTicket,
@@ -479,6 +480,16 @@ describe("the watch over open links", () => {
     vi.useRealTimers();
   });
 
+  /* UNIT_BOUNDARY_DESCRIPTION: every line the logger writes from here on, debug included, until the test puts the logger back. */
+  function captureLogs() {
+    const lines: { level: string; msg: string; url?: string }[] = [];
+    configureLogger({
+      level: "debug",
+      write: (line) => lines.push(JSON.parse(line)),
+    });
+    return lines;
+  }
+
   function watch(options: {
     links: Record<string, OpenLink[] | Error>;
     allowed: (link: OpenLink) => Promise<boolean>;
@@ -556,6 +567,90 @@ describe("the watch over open links", () => {
     });
     await expect(links.sweep()).resolves.toBeUndefined();
     expect(close.mock.calls).toEqual([[runnerB, ["drop"]]]);
+  });
+
+  // TEST_SCENARIO: a runner that fails the same way on every sweep — its Service gone, or its Secret holding no ticket key — is tried on every sweep but warned about once; a new reason warns again, a runner that answers again is logged as recovered, and one that fails after that warns anew.
+  it("warns once for each reason a runner keeps failing for", async () => {
+    const lines = captureLogs();
+    try {
+      const links: Record<string, OpenLink[] | Error> = {
+        "https://a": new Error("getaddrinfo ENOTFOUND a"),
+        "https://b": [],
+      };
+      const { watch: sweeps, openLinks } = watch({
+        links,
+        allowed: async () => true,
+      });
+      const warned = () =>
+        lines
+          .filter(({ level }) => level === "warn")
+          .map(({ msg, url }) => [msg, url]);
+
+      await sweeps.sweep();
+      await sweeps.sweep();
+      await sweeps.sweep();
+      expect(openLinks.mock.calls.filter(([r]) => r === runnerA)).toHaveLength(
+        3,
+      );
+      expect(warned()).toEqual([["machine_links.sweep_failed", "https://a"]]);
+      expect(
+        lines.filter(
+          ({ level, msg }) =>
+            level === "debug" && msg === "machine_links.sweep_failed",
+        ),
+      ).toHaveLength(2);
+
+      links["https://a"] = new Error("runner GET /links timed out");
+      await sweeps.sweep();
+      expect(warned()).toHaveLength(2);
+
+      links["https://a"] = [];
+      await sweeps.sweep();
+      await sweeps.sweep();
+      expect(
+        lines
+          .filter(({ msg }) => msg === "machine_links.sweep_recovered")
+          .map(({ url }) => url),
+      ).toEqual(["https://a"]);
+
+      links["https://a"] = new Error("runner GET /links timed out");
+      await sweeps.sweep();
+      expect(warned()).toHaveLength(3);
+    } finally {
+      configureLogger({
+        level: "info",
+        write: (line) => process.stdout.write(line),
+      });
+    }
+  });
+
+  // TEST_SCENARIO: a runner that leaves the list and comes back failing the same way is warned about again: what is kept of a failing runner goes with it.
+  it("forgets a failing runner that is no longer listed", async () => {
+    const lines = captureLogs();
+    try {
+      let listed = [runnerA];
+      const { watch: sweeps } = watch({
+        links: { "https://a": new Error("no ticket key") },
+        allowed: async () => true,
+        runners: async () => listed,
+      });
+      await sweeps.sweep();
+      listed = [];
+      await sweeps.sweep();
+      listed = [runnerA];
+      await sweeps.sweep();
+      expect(
+        lines.filter(
+          ({ level, msg }) =>
+            level === "warn" && msg === "machine_links.sweep_failed",
+        ),
+      ).toHaveLength(2);
+    } finally {
+      configureLogger({
+        level: "info",
+        write: (line) => process.stdout.write(line),
+      });
+    }
   });
 
   // TEST_SCENARIO: a sweep asked for while one runs does not run beside it: one more sweep follows, so a change that arrived mid-sweep is still seen.

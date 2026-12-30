@@ -880,6 +880,8 @@ type runnerRef struct {
 	client *vmrunner.Client
 	// UNIT_BOUNDARY_DESCRIPTION: the runner has no pod, so a sweep that asks it anything would wait out a dial to nothing, and there is nothing to collect or to delete on it until its next start.
 	scaledDown bool
+	// UNIT_BOUNDARY_DESCRIPTION: the runner's token and TLS Secrets as the sweep's one List found them, or nil when it did not find both: what the usage Secret is written from.
+	token, tls *corev1.Secret
 }
 
 var (
@@ -921,17 +923,19 @@ func (r *AgentReconciler) knownRunners(ctx context.Context) ([]runnerRef, error)
 		if owner == "" || list.Items[i].Name != r.runnerName(owner) {
 			continue
 		}
+		ref := runnerRef{owner: owner, scaledDown: runnerScaledDown(&list.Items[i])}
 		var client *vmrunner.Client
 		token, tls := secrets[r.runnerName(owner)], secrets[r.runnerTLSName(owner)]
 		if len(token.Data["token"]) > 0 && len(tls.Data["ca.crt"]) > 0 {
+			ref.token, ref.tls = &token, &tls
 			client, err = r.runnerClient(owner, string(token.Data["token"]), string(tls.Data["ca.crt"]))
 		} else {
 			client, err = r.runnerFor(ctx, owner)
 		}
-		if err != nil {
-			client = nil
+		if err == nil {
+			ref.client = client
 		}
-		out = append(out, runnerRef{owner: owner, client: client, scaledDown: runnerScaledDown(&list.Items[i])})
+		out = append(out, ref)
 	}
 	return out, nil
 }

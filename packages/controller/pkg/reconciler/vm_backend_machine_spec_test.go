@@ -367,6 +367,46 @@ func TestARotatedTokenRewritesTheUsageCapability(t *testing.T) {
 	assert.NotContains(t, fmt.Sprintf("%+v", last), "rotated-token", "what is remembered holds no token")
 }
 
+// TEST_SCENARIO: a usage Secret an older controller wrote holds no ticket key, and a runner whose agents all sleep is never built again by a reconcile, the idle rule having taken it to zero. A controller started anew writes the ticket key from the sweep, so the api-server can sign the owner's link tickets and list the runner's links; a second sweep over the unchanged runner writes nothing.
+func TestTheSweepWritesTheTicketKeyAnOlderControllerLeftOut(t *testing.T) {
+	agent := vmAgentCR()
+	r, _, _ := setupVMReconciler(t, agent)
+	ctx := context.Background()
+	require.NoError(t, r.Reconcile(ctx, agent))
+	secrets := r.client.CoreV1().Secrets(r.config.Namespace)
+	usage, err := secrets.Get(ctx, r.runnerUsageName(testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
+	delete(usage.Data, "ticketKey")
+	_, err = secrets.Update(ctx, usage, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	// UNIT_BOUNDARY_DESCRIPTION: the runner's token and TLS Secrets carry its labels in a cluster, which the fixtures do not, and the sweep's one List finds them by those.
+	for _, name := range []string{r.runnerName(testOwner), r.runnerTLSName(testOwner)} {
+		sec := getSecret(t, r, name)
+		sec.Labels = vmRunnerLabels(testOwner, r.config.ReleaseName)
+		_, err = secrets.Update(ctx, sec, metav1.UpdateOptions{})
+		require.NoError(t, err)
+	}
+	r.usageSecrets.Delete(testOwner)
+	scaleRunnerToZero(t, r)
+
+	r.ReconcileOrphanMachines(ctx)
+
+	usage, err = secrets.Get(ctx, r.runnerUsageName(testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
+	token, err := secrets.Get(ctx, r.runnerName(testOwner), metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, vmrunner.MintTicketKey(string(token.Data["token"])), string(usage.Data["ticketKey"]))
+	assert.True(t, runnerDeploymentExists(t, r, testOwner), "the owner still has an agent, so the runner stays")
+
+	r.client.(*fake.Clientset).ClearActions()
+	r.ReconcileOrphanMachines(ctx)
+	for _, a := range r.client.(*fake.Clientset).Actions() {
+		if a.GetResource().Resource == "secrets" && a.GetVerb() != "list" {
+			t.Fatalf("a sweep over an unchanged runner touched a Secret: %v", a)
+		}
+	}
+}
+
 // TEST_SCENARIO: a usage Secret written before the runner's labels is still the runner's, by the label the api-server selects it by. A write that changes its data stamps the rest of the runner's labels with it, so the platform's capability never sits in a Secret a secretRef would accept.
 func TestTheUsageSecretTakesTheRunnersLabelsWithItsData(t *testing.T) {
 	r, _, _ := setupVMReconciler(t, vmAgentCR())
