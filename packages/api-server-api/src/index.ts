@@ -514,7 +514,18 @@ export {
   ARTIFACT_TITLE_MAX_LENGTH,
   INLINE_CONTENT_MAX_BYTES,
   VIEWER_ALLOWLIST_MAX,
+  ARTIFACT_DESCRIPTION_MAX_LENGTH,
 } from "./modules/artifact-library/schemas.js";
+export {
+  artifactAgentAccessSchema,
+  sharedArtifactPublishInputSchema,
+  type ArtifactAgentAccess,
+  type ArtifactAgentViewer,
+  type SharedArtifact,
+  type SharedArtifactApiInput,
+  type SharedArtifactPublishInput,
+  type SharedArtifactsService,
+} from "./modules/artifact-library/shared.js";
 export {
   ARTIFACT_INTERNAL_LINK_PREFIX,
   ARTIFACT_RESTORE_WINDOW_DAYS,

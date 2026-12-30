@@ -13,7 +13,7 @@ export function useAudience(
       agent !== null && isSharedAgent(agent)
         ? "Only the agent's owner and editors"
         : "Only you",
-    restricted: "Only invited people",
+    restricted: "Only invited people and agents",
     public: "Anyone with the link, no sign-in",
   };
 }

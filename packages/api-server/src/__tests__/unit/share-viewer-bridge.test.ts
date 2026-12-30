@@ -63,6 +63,7 @@ function artifactRow(overrides: Partial<ArtifactRow> = {}): ArtifactRow {
     folderId: null,
     sourcePath: null,
     icon: null,
+    description: null,
     title: "Team dashboard",
     slug: "slug-a",
     kind: "html",

@@ -10,6 +10,7 @@ const artifact = (id: string, folderId: string | null): LibraryArtifact => ({
   id,
   sourcePath: null,
   icon: null,
+  description: null,
   title: id,
   slug: id,
   kind: "markdown",

@@ -28,6 +28,7 @@ import {
 
 interface CreateOptions {
   title: string;
+  description?: string;
   icon?: string;
   type?: string;
   fileName?: string;
@@ -66,6 +67,10 @@ export function buildCreateCommand(deps: ArtifactCommandDeps): Command {
     )
     .argument("<file>", "the file to publish, one self-contained file")
     .requiredOption("--title <title>", "the artifact's title")
+    .option(
+      "--description <text>",
+      "what it is and what it is for, in a sentence or two, for the people and agents it is shared with",
+    )
     .option(
       "--icon <emoji>",
       "exactly one emoji that marks it in the library and on its browser tab; give each artifact its own",
@@ -142,6 +147,7 @@ export function buildCreateCommand(deps: ArtifactCommandDeps): Command {
           title: opts.title,
           ...body,
           fileName,
+          ...(opts.description ? { description: opts.description } : {}),
           ...(icon ? { icon } : {}),
           ...(kind ? { kind } : {}),
           ...(opts.folder ? { folderId: opts.folder } : {}),

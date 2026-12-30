@@ -93,7 +93,7 @@ function restrictedAgentOf(resource: Resource): boolean {
     .otherwise(() => false);
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: the roles a principal holds on a resource, from the relationships the resource carries. A role held on an account reaches everything in it; a role held on an Agent covers that Agent, and the Environments and artifacts under it. An Agent holds no role on any account, and roles on Agents only inside its own. The one role it may hold outside its account is `viewer`, on an Environment whose list names it, unless that Environment's Agent is a Restricted Agent, whose Apps no other Agent opens. Nobody is an editor of an Agent that acts as its owner, whatever its Editor List says, so a write that put a name there anyway gives that person nothing, on its Environments and artifacts neither. */
+/* UNIT_BOUNDARY_DESCRIPTION: the roles a principal holds on a resource, from the relationships the resource carries. A role held on an account reaches everything in it; a role held on an Agent covers that Agent, and the Environments and artifacts under it. An Agent holds no role on any account, and roles on Agents only inside its own. The roles it may hold outside its account come from share lists: `viewer` on an Environment or an artifact whose list names it, and `contributor` on an artifact whose list lets it edit, unless the Agent they belong to is a Restricted Agent, whose Apps and artifacts no other Agent opens. Nobody is an editor of an Agent that acts as its owner, whatever its Editor List says, so a write that put a name there anyway gives that person nothing, on its Environments and artifacts neither. */
 export function rolesOn(principal: Principal, resource: Resource): Role[] {
   return match(resource)
     .with({ kind: "install" }, () =>
@@ -139,6 +139,15 @@ export function rolesOn(principal: Principal, resource: Resource): Role[] {
         listsEmail(artifact.viewers, principal.verifiedEmail)
       )
         roles.push("viewer");
+      if (
+        artifact.visibility !== "private" &&
+        principal.kind === "agent" &&
+        !(artifact.holder.kind === "agent" && artifact.holder.restricted)
+      ) {
+        if (artifact.viewingAgents.includes(principal.id)) roles.push("viewer");
+        if (artifact.editingAgents.includes(principal.id))
+          roles.push("contributor");
+      }
       return roles;
     })
     .exhaustive();
@@ -149,7 +158,7 @@ function listsEmail(list: readonly string[], email: string | null): boolean {
   return email !== null && list.includes(email);
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: whether a credential's scopes name a permission a role includes. A session narrows nothing. A user's key answers with its one list. An Agent's key answers with its list for that role: `itself` for the roles it holds as itself, `agent` and `viewer`, `subAgents` for `parentAgent`, and nothing for any other role. */
+/* UNIT_BOUNDARY_DESCRIPTION: whether a credential's scopes name a permission a role includes. A session narrows nothing. A user's key answers with its one list. An Agent's key answers with its list for that role: `itself` for the roles it holds as itself, `agent`, `viewer` and `contributor`, `subAgents` for `parentAgent`, and nothing for any other role. */
 function scopesName(
   credential: Credential,
   role: Role,
@@ -159,7 +168,7 @@ function scopesName(
     .with({ kind: "session" }, () => true)
     .with({ kind: "userKey" }, (key) => grants(key.scopes, permission))
     .with({ kind: "agentKey" }, (key) =>
-      role === "agent" || role === "viewer"
+      role === "agent" || role === "viewer" || role === "contributor"
         ? grants(key.scopes.itself, permission)
         : role === "parentAgent"
           ? grants(key.scopes.subAgents, permission)

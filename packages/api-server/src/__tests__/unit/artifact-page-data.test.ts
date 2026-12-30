@@ -44,6 +44,7 @@ function page(overrides: Partial<ArtifactRow> = {}): ArtifactRow {
     folderId: null,
     title: "Handbook",
     icon: null,
+    description: null,
     slug: "slug-a",
     sourcePath: null,
     kind: "html",

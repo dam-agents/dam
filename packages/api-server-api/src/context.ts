@@ -8,6 +8,7 @@ import type { Call, RequestAccess, Target } from "./modules/access/targets.js";
 import type { ApiKeysService } from "./modules/api-keys/types.js";
 import type { LoginTestimonialsService } from "./modules/login-testimonials/types.js";
 import type { ArtifactLibraryService } from "./modules/artifact-library/types.js";
+import type { SharedArtifactsService } from "./modules/artifact-library/shared.js";
 import type {
   BudgetsService,
   UserBudgetsService,
@@ -90,6 +91,7 @@ export interface ApiContext {
   starterKits: StarterKitsService;
   kitReports: KitReportsService;
   artifactLibrary: ArtifactLibraryService;
+  sharedArtifacts: SharedArtifactsService;
   features: FeaturesService;
   chatFormPreferences: ChatFormPreferencesService;
   gettingStarted: GettingStartedService;

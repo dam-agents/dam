@@ -78,14 +78,21 @@ const artifactOf = (
   holder: AgentResource | AccountResource,
   visibility: ArtifactResource["visibility"],
   viewers: string[],
+  agents: { viewing?: string[]; editing?: string[] } = {},
 ): ArtifactResource => ({
   kind: "artifact",
   id: `artifact-${visibility}-${viewers.length}`,
   holder,
   visibility,
   viewers,
+  viewingAgents: agents.viewing ?? [],
+  editingAgents: agents.editing ?? [],
 });
 const report = artifactOf(builder, "restricted", ["jo@example.test"]);
+const sharedReport = artifactOf(builder, "restricted", [], {
+  viewing: ["kims-agent"],
+  editing: ["kims-agent"],
+});
 const draft = artifactOf(builder, "private", ["jo@example.test"]);
 const notes = artifactOf(builder, "restricted", []);
 const actingPrOne = environmentOf(actingBuilder, "pr-4", {
@@ -218,6 +225,8 @@ const SITUATIONS: Record<string, [Authenticated, Resource]> = {
     [kimsAgentKey, prOne],
   "an Agent of another account on the Environment's list, on another Environment of the Agent":
     [kimsAgentKey, prTwo],
+  "an Agent of another account an artifact's list lets edit, on that artifact":
+    [kimsAgentKey, sharedReport],
   "an Agent of another account on the Environment's list, on its Agent": [
     kimsAgentKey,
     builder,
@@ -505,6 +514,21 @@ describe("the share lists", () => {
     ).toEqual([]);
   });
 
+  // TEST_SCENARIO: an Agent an artifact's list lets edit reads and publishes that artifact; on a private one, or one of a Restricted Agent, the list gives nothing.
+  it("let an Agent an artifact's list names read and publish that artifact", () => {
+    const { principal } = kimsAgentKey;
+    expect(rolesOn(principal, sharedReport)).toEqual(["viewer", "contributor"]);
+    expect(
+      rolesOn(principal, { ...sharedReport, visibility: "private" }),
+    ).toEqual([]);
+    expect(
+      rolesOn(principal, {
+        ...sharedReport,
+        holder: { ...builder, restricted: true },
+      }),
+    ).toEqual([]);
+  });
+
   // TEST_SCENARIO: an Agent of another account named on an Environment's list opens that Environment and nothing more: no other permission there, no role on another Environment of the Agent or on the Agent itself.
   it("let an Agent of another account open what lists it and nothing more", () => {
     expect(rolesOn(kimsAgentKey.principal, prOne)).toEqual(["viewer"]);
@@ -512,7 +536,7 @@ describe("the share lists", () => {
       allowedIn(
         "an Agent of another account with all its roles allow, on the Environment's list",
       ),
-    ).toEqual(["appAddresses:read"]);
+    ).toEqual(["appAddresses:read", "sharedArtifacts:read"]);
     expect(
       allowedIn(
         "an Agent of another account on the Environment's list, on another Environment of the Agent",

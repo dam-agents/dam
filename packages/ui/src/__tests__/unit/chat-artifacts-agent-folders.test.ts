@@ -36,6 +36,7 @@ vi.mock("../../modules/artifacts/api/queries.js", () => ({
     isPending: false,
     refetch: async () => {},
   }),
+  useArtifactsSharedWith: () => ({ data: [] }),
   useArtifactFolders: () => ({
     data: fake.folders,
     isError: false,
@@ -127,6 +128,7 @@ const artifact = (
   id,
   sourcePath: null,
   icon: null,
+  description: null,
   title: id,
   slug: id,
   kind: "markdown",

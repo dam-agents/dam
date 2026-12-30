@@ -1,6 +1,10 @@
 import { z } from "zod";
 import type { Db } from "db";
-import type { AgentResource, SessionPair } from "api-server-api";
+import type {
+  AgentResource,
+  SessionPair,
+  SharedArtifactsService,
+} from "api-server-api";
 import type { Redis } from "ioredis";
 import { createRemoteJWKSet } from "jose";
 
@@ -79,6 +83,10 @@ import {
   type ShareAuthService,
 } from "./services/share-auth-service.js";
 import {
+  createSharedArtifactsService,
+  type SharedArtifactsDeps,
+} from "./services/shared-artifacts-service.js";
+import {
   createShareViewerService,
   type ShareViewerService,
 } from "./services/share-viewer-service.js";
@@ -100,6 +108,8 @@ export interface ComposeArtifactLibraryForOwnerOpts {
   agentState?: ArtifactLibraryDeps["agentState"];
   sessionHeld?: ArtifactLibraryDeps["sessionHeld"];
   sealed: ArtifactLibraryDeps["sealed"];
+  describeAgent: ArtifactLibraryDeps["describeAgent"];
+  agentResource: ArtifactLibraryDeps["agentResource"];
   isRestrictedAgent: ArtifactLibraryDeps["isRestrictedAgent"];
   staticPages: ArtifactLibraryDeps["staticPages"];
   conversations: ArtifactLibraryDeps["conversations"];
@@ -145,11 +155,24 @@ export function composeArtifactLibraryForOwner(
       ...(opts.validateChoice ? { validateChoice: opts.validateChoice } : {}),
       ...(opts.sessionHeld ? { sessionHeld: opts.sessionHeld } : {}),
       sealed: opts.sealed,
+      describeAgent: opts.describeAgent,
+      agentResource: opts.agentResource,
       isRestrictedAgent: opts.isRestrictedAgent,
       staticPages: opts.staticPages,
       conversations: opts.conversations,
     }),
   };
+}
+
+export function composeSharedArtifacts(
+  opts: Omit<SharedArtifactsDeps, "repo" | "pageData"> & { db: Db },
+): SharedArtifactsService {
+  const { db, ...deps } = opts;
+  return createSharedArtifactsService({
+    ...deps,
+    repo: createArtifactLibraryRepository(db),
+    pageData: composePageDataReader({ db, artifacts: deps.artifacts }),
+  });
 }
 
 export function composePageData(opts: {

@@ -187,6 +187,7 @@ function artifactRow(overrides: Partial<ArtifactRow>): ArtifactRow {
     folderId: null,
     sourcePath: null,
     icon: null,
+    description: null,
     title: "T",
     slug: "slug-a",
     kind: "html",
@@ -268,6 +269,10 @@ function fakeRepo(
     advanceVersion: notImplemented,
     listVersions: () => Promise.resolve([]),
     getVersion: () => Promise.resolve(null),
+    listAgentViewers: () => Promise.resolve([]),
+    getArtifactOfAnyOwner: notImplemented,
+    listSharedWithAgent: notImplemented,
+    recordAgentRead: notImplemented,
     listViewers: (id) => Promise.resolve(viewers.get(id) ?? []),
     listViewersForMany: (ids) =>
       Promise.resolve(
@@ -277,17 +282,21 @@ function fakeRepo(
             .map((id) => [id, viewers.get(id)!]),
         ),
       ),
-    updateSharing: (id, owner, patch, nextViewers) => {
+    updateSharing: (id, owner, patch, nextLists) => {
       const row = artifacts.find((a) => a.id === id && a.owner === owner);
       if (!row) return Promise.resolve(null);
       const before = { ...row };
-      const emails = nextViewers(before, [...(viewers.get(id) ?? [])]);
+      const { emails } = nextLists(before, {
+        emails: [...(viewers.get(id) ?? [])],
+        agents: [],
+      });
       Object.assign(row, patch, { updatedAt: new Date() });
       if (emails !== undefined) viewers.set(id, [...emails]);
       return Promise.resolve({
         before,
         after: row,
         viewers: viewers.get(id) ?? [],
+        agents: [],
       });
     },
     insertFolder: notImplemented,
@@ -488,6 +497,8 @@ describe("library service — getPreview", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      describeAgent: async () => null,
+      agentResource: async () => null,
       isRestrictedAgent: async () => false,
       surface: "ui",
       repo: fakeRepo([row]),
@@ -556,6 +567,8 @@ describe("library service — a sealed owner's preview", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed,
+      describeAgent: async () => null,
+      agentResource: async () => null,
       isRestrictedAgent: async () => false,
       surface: "ui",
       repo: fakeRepo([row]),
@@ -680,6 +693,8 @@ describe("library service — the kind cannot move", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      describeAgent: async () => null,
+      agentResource: async () => null,
       isRestrictedAgent: async () => false,
       surface: "ui",
       repo: {
@@ -750,6 +765,8 @@ describe("library service — createUploadUrl", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      describeAgent: async () => null,
+      agentResource: async () => null,
       isRestrictedAgent: async () => false,
       surface: "other",
       repo: fakeRepo([]),
@@ -783,6 +800,8 @@ describe("library service — a Restricted Agent's artifact", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      describeAgent: async () => null,
+      agentResource: async () => null,
       isRestrictedAgent: async (agentId) => agentId === "vault",
       surface: "other",
       repo: fakeRepo([]),
@@ -818,6 +837,8 @@ describe("library service — createAgentDownloadUrl", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      describeAgent: async () => null,
+      agentResource: async () => null,
       isRestrictedAgent: async () => false,
       surface: "ui",
       repo: {
@@ -871,6 +892,7 @@ describe("library service — createAgentDownloadUrl", () => {
                 sizeBytes: 3,
                 createdAt: new Date(),
                 author: null,
+                authorAgentId: null,
               }
             : null,
         ),
@@ -900,6 +922,8 @@ describe("library service — owner scoping", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      describeAgent: async () => null,
+      agentResource: async () => null,
       isRestrictedAgent: async () => false,
       surface: "ui",
       repo: fakeRepo(rows),
@@ -979,6 +1003,8 @@ describe("library service — an agent sees only what it published (#6181)", () 
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      describeAgent: async () => null,
+      agentResource: async () => null,
       isRestrictedAgent: async () => false,
       surface: scope ? "mcp" : "ui",
       repo: fakeRepo(rows, folders),
@@ -1114,6 +1140,8 @@ describe("library service — a request reaches only the artifacts of the Agents
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      describeAgent: async () => null,
+      agentResource: async () => null,
       isRestrictedAgent: async () => false,
       surface: "ui",
       repo: fakeRepo([
@@ -1187,6 +1215,7 @@ describe("expiry sweeper", () => {
             sizeBytes: 1,
             createdAt: new Date(),
             author: null,
+            authorAgentId: null,
           })),
           dataRefs: [],
         });
@@ -1248,6 +1277,8 @@ describe("restricted sharing permissions", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      describeAgent: async () => null,
+      agentResource: async () => null,
       isRestrictedAgent: async () => false,
       surface,
       repo,
@@ -1460,6 +1491,8 @@ describe("library service — interactive is settled at create", () => {
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      describeAgent: async () => null,
+      agentResource: async () => null,
       isRestrictedAgent: async () => false,
       surface: "ui",
       repo: {
@@ -1554,6 +1587,8 @@ describe("library service — only the owner makes an interactive artifact publi
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      describeAgent: async () => null,
+      agentResource: async () => null,
       isRestrictedAgent: async () => false,
       surface,
       repo,
@@ -1580,6 +1615,8 @@ describe("library service — only the owner makes an interactive artifact publi
         scanPage: scanPageScripts,
         ...idleAgentApiDeps(),
         sealed: notSealed,
+        describeAgent: async () => null,
+        agentResource: async () => null,
         isRestrictedAgent: async () => false,
         surface: "ui",
         repo: fakeRepo(rows),
@@ -1701,6 +1738,8 @@ describe("library service — a version records only a Session its own Agent hol
       scanPage: scanPageScripts,
       ...idleAgentApiDeps(),
       sealed: notSealed,
+      describeAgent: async () => null,
+      agentResource: async () => null,
       isRestrictedAgent: async () => false,
       surface: "cli",
       repo: {

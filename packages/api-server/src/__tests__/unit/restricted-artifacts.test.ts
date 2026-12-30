@@ -124,6 +124,8 @@ function world() {
       pageData: pageDataStub(),
       scanPage: () => Promise.reject(new Error("not expected")) as never,
       conversations: {} as never,
+      describeAgent: async () => null,
+      agentResource: async () => null,
       isRestrictedAgent: async (id) => (agents.has(id) ? id === VAULT : null),
       sealed: async () => false,
       staticPages,

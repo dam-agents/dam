@@ -1,7 +1,7 @@
 // TEST_OVERVIEW: `dam artifact share` lets a person, or their own agent, manage who can open an artifact from a terminal. `--public` opens the link to anyone, and `--expires-in-hours` sets the deletion date, 0 removing it. Without flags it only reads the artifact and prints its level, link and viewers. `--add` adds viewers and makes the artifact restricted, `--remove` takes viewers off and keeps the level, and `--private` closes the link; each change is one sharing write that names only the emails to add or remove, so the server keeps the rest of the list. An email the server would refuse, or `--private` with `--add`, fails before any call.
 import { TRPCClientError } from "@trpc/client";
 import { describe, expect, it, vi } from "vitest";
-import type { LibraryArtifact } from "api-server-api";
+import type { ArtifactAgentViewer, LibraryArtifact } from "api-server-api";
 import { buildShareCommand } from "../modules/artifact/commands/share.js";
 import type { TrpcClient } from "../modules/shared/trpc/trpc-client.js";
 import {
@@ -22,6 +22,7 @@ const run = (
   handlers: {
     get?: (input: unknown) => Promise<LibraryArtifact>;
     setSharing?: (input: unknown) => Promise<LibraryArtifact>;
+    agents?: ArtifactAgentViewer[];
   },
   args: string[],
   code = EXIT_SUCCESS,
@@ -34,6 +35,7 @@ const run = (
           artifactLibrary: {
             get: { query: handlers.get },
             setSharing: { mutate: handlers.setSharing },
+            agentViewers: { query: async () => handlers.agents ?? [] },
           },
         }) as unknown as TrpcClient,
     }),
@@ -46,6 +48,7 @@ function artifact(overrides: Partial<LibraryArtifact>): LibraryArtifact {
     id: "art-1",
     title: "Quarterly report",
     icon: null,
+    description: null,
     slug: "slug-1",
     kind: "markdown",
     contentType: "text/markdown",
@@ -96,6 +99,40 @@ describe("dam artifact share", () => {
       visibility: "restricted",
       addViewers: ["ada@example.com", "bob@example.com"],
     });
+  });
+
+  // TEST_SCENARIO: a person shares the artifact with two agents by id, one of them to edit, and takes a third off; the output names each agent and what it may do.
+  it("shares with agents by id, to view or to edit", async () => {
+    const setSharing = vi.fn(async () => artifact({}));
+    const agents: ArtifactAgentViewer[] = [
+      {
+        agentId: "agent-1",
+        canEdit: true,
+        name: "analyst",
+        ownerName: "Ben",
+        actsAsOwner: false,
+        lastReadAt: null,
+      },
+    ];
+    const out = await run({ setSharing, agents }, [
+      "art-1",
+      "--add-agent",
+      "agent-2",
+      "--add-agent-editor",
+      "agent-1",
+      "--remove-agent",
+      "agent-3",
+    ]);
+    expect(setSharing).toHaveBeenCalledWith({
+      id: "art-1",
+      visibility: "restricted",
+      addAgents: [
+        { agentId: "agent-2", canEdit: false },
+        { agentId: "agent-1", canEdit: true },
+      ],
+      removeAgents: ["agent-3"],
+    });
+    expect(out).toContain("agent-1  analyst (Ben): can edit");
   });
 
   // TEST_SCENARIO: removing a person keeps the artifact at its level, and --private closes the link; the JSON output carries the viewers.

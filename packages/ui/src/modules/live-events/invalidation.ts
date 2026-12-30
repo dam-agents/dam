@@ -26,7 +26,10 @@ const invalidations: Record<Topic, (agentId?: string) => readonly QueryKey[]> =
     ],
     schedules: () => [trpc.schedules.pathKey(), trpc.attention.pathKey()],
     harnessConfig: (agentId) => [harnessConfigOf(agentId)],
-    artifacts: () => [trpc.artifactLibrary.pathKey()],
+    artifacts: () => [
+      trpc.artifactLibrary.pathKey(),
+      trpc.sharedArtifacts.pathKey(),
+    ],
     attention: () => [trpc.attention.pathKey()],
     gettingStarted: () => [
       trpc.gettingStarted.pathKey(),

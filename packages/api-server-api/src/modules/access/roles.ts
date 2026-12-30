@@ -8,7 +8,8 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * a user on an Agent's Editor List, on that Agent; `agent`, an Agent on
  * itself; `parentAgent`, an Agent on each of its sub-agents; `viewer`, a
  * person or an Agent a share list names, on the one Environment or artifact
- * the list shares; `admin`, a platform operator, on the install. A role held
+ * the list shares; `contributor`, an Agent an artifact's list also lets edit,
+ * on that artifact; `admin`, a platform operator, on the install. A role held
  * on an account reaches everything in it; a role held on an Agent covers that
  * Agent and the Environments and artifacts under it. A permission no role
  * includes is denied to everyone.
@@ -97,10 +98,22 @@ import { ALL_PERMISSIONS } from "./permissions.js";
  * share host, each with its own sign-in, and by no API call. The owner, an
  * editor and the Agent itself open the Agent's Environments too, and its
  * parent does not. Only the owner reads an artifact at its share link without
- * being on its list.
+ * being on its list. An Agent a list names reads the artifact through the API
+ * with `sharedArtifacts:read`, which no other call asks.
+ *
+ * `contributor` publishes new versions of one artifact: an Agent whose entry
+ * on the artifact's share list lets it edit holds it beside `viewer`. Its
+ * permission is asked for nothing but that publish, so it never renames,
+ * shares or deletes the artifact.
  */
 export type Role =
-  "owner" | "editor" | "agent" | "parentAgent" | "viewer" | "admin";
+  | "owner"
+  | "editor"
+  | "agent"
+  | "parentAgent"
+  | "viewer"
+  | "contributor"
+  | "admin";
 
 export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
   owner: ALL_PERMISSIONS.filter((p) => p !== "install:manage"),
@@ -127,6 +140,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "schedules:manage",
     "sessionMessages:manage",
     "sessions:manage",
+    "sharedArtifacts:read",
     "skillPublish:manage",
     "skills:manage",
     "spend:read",
@@ -152,6 +166,7 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "schedules:manage",
     "sessionMessages:manage",
     "sessions:read",
+    "sharedArtifacts:read",
     "skillPublish:manage",
     "skills:manage",
     "spend:read",
@@ -184,7 +199,8 @@ export const ROLES: Readonly<Record<Role, readonly Permission[]>> = {
     "telemetry:read",
     "terminal:manage",
   ],
-  viewer: ["appAddresses:read", "shareLinks:read"],
+  viewer: ["appAddresses:read", "shareLinks:read", "sharedArtifacts:read"],
+  contributor: ["artifacts:manage"],
   admin: ["install:manage"],
 };
 

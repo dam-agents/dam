@@ -226,6 +226,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
     userDirectory,
     wakeAgent,
     artifactLibraryFor,
+    sharedArtifactsFor,
     sessionMessages,
   } = boot;
 
@@ -958,6 +959,7 @@ export function createApiContextFactory(boot: ApiServerDeps) {
       },
       kitReports,
       artifactLibrary,
+      sharedArtifacts: sharedArtifactsFor(caller),
       profiles,
       features,
       chatFormPreferences,

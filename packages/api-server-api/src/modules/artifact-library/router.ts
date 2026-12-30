@@ -186,6 +186,12 @@ export const artifactLibraryRouter = t.router({
     ctx.artifactLibrary.setSharing(id, rest),
   ),
 
+  agentViewers: onAgent({
+    permission: "artifacts:read",
+    input: artifactIdInputSchema,
+    agent: (input) => ({ kind: "artifact", artifactId: input.id }),
+  }).query(({ ctx, input }) => ctx.artifactLibrary.agentViewers(input.id)),
+
   refreshSnapshot: onAgent({
     permission: "artifacts:manage",
     input: artifactIdInputSchema,

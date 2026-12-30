@@ -5,6 +5,8 @@ import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
+import { printable } from "../../shared/printable.js";
+import { sharedBy } from "./shared-with-agent.js";
 import { agentIdOf, type ArtifactCommandDeps } from "./shared.js";
 
 interface ListOptions {
@@ -18,7 +20,7 @@ interface ListOptions {
 export function buildListCommand(deps: ArtifactCommandDeps): Command {
   return new Command("list")
     .description(
-      "List artifacts (metadata only): the agent's own, or a person's whole library",
+      "List artifacts (metadata only): the agent's own and the ones shared with it, or a person's whole library",
     )
     .option(
       "--agent <agent>",
@@ -33,7 +35,10 @@ export function buildListCommand(deps: ArtifactCommandDeps): Command {
       "--server <url>",
       "override the configured server URL for this call",
     )
-    .option("--json", "emit the artifacts as a JSON array")
+    .option(
+      "--json",
+      "emit the artifacts as a JSON array; one shared with the agent has `sharedWithYou`",
+    )
     .addHelpText(
       "after",
       "\nExamples:\n  dam artifact list\n  dam artifact list --search report --json\n",
@@ -51,12 +56,26 @@ export function buildListCommand(deps: ArtifactCommandDeps): Command {
       );
       exitOnServiceError(result, host);
       const artifacts = result.value;
+      const sharedResult =
+        agentId && !opts.folder
+          ? await trpcCall(() =>
+              trpc.sharedArtifacts.sharedWith.query({ agentId }),
+            )
+          : null;
+      if (sharedResult) exitOnServiceError(sharedResult, host);
+      const search = opts.search?.trim().toLowerCase();
+      const shared = (sharedResult?.value ?? []).filter(
+        (a) =>
+          !search ||
+          a.title.toLowerCase().includes(search) ||
+          a.fileName.toLowerCase().includes(search),
+      );
       if (opts.json)
         return writeStdoutAndExit(
-          `${JSON.stringify(artifacts)}\n`,
+          `${JSON.stringify([...artifacts, ...shared])}\n`,
           EXIT_SUCCESS,
         );
-      if (artifacts.length === 0) {
+      if (artifacts.length === 0 && shared.length === 0) {
         process.stderr.write(
           "No artifacts. Publish one with `dam artifact create <file> --title <title>`.\n",
         );
@@ -72,6 +91,14 @@ export function buildListCommand(deps: ArtifactCommandDeps): Command {
             String(a.version),
             a.updatedAt,
             `${a.icon ? `${a.icon} ` : ""}${a.title}`,
+          ]),
+          ...shared.map((a) => [
+            a.id,
+            a.kind,
+            `shared by ${sharedBy(a)}`,
+            String(a.version),
+            a.updatedAt,
+            `${a.icon ? `${a.icon} ` : ""}${printable(a.title)}${a.description ? ` — ${printable(a.description)}` : ""}`,
           ]),
         ]),
         EXIT_SUCCESS,

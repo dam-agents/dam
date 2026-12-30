@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import type { AgentService } from "../agent/index.js";
 import type { TrpcCommandDeps } from "../shared/preflight.js";
+import { buildApiCommand } from "./commands/api.js";
 import { buildCreateCommand } from "./commands/create.js";
 import { buildDataCommands } from "./commands/data.js";
 import { buildDeleteCommand } from "./commands/delete.js";
@@ -36,6 +37,7 @@ export function composeArtifactModule(
     buildUpdateCommand(deps),
     buildDeleteCommand(deps),
     buildShareCommand(deps),
+    buildApiCommand(deps),
     groupOf(
       "data",
       "Read and write the page data of an interactive page",

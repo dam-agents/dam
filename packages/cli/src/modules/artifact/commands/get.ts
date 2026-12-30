@@ -7,6 +7,7 @@ import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { positiveInt, type ArtifactCommandDeps } from "./shared.js";
 import { printable } from "../../shared/printable.js";
+import { describeShared, sharedWithThisAgent } from "./shared-with-agent.js";
 
 interface GetOptions {
   version?: number;
@@ -20,6 +21,7 @@ const OMITTED =
 function describe(artifact: LibraryArtifact): string {
   const lines = [
     `${artifact.icon ? `${artifact.icon} ` : ""}${artifact.title}`,
+    ...(artifact.description ? [`description: ${artifact.description}`] : []),
     `id: ${artifact.id}`,
     `link in the app's chat: ${artifactInternalLink(artifact.id)}`,
     `kind: ${artifact.kind}${artifact.interactive ? " (interactive)" : ""}`,
@@ -67,6 +69,26 @@ export function buildGetCommand(deps: ArtifactCommandDeps): Command {
     .action(async (id: string, opts: GetOptions) => {
       const host = await resolveActiveHost(deps, opts.server);
       const trpc = deps.buildTrpc(host);
+      const shared = await sharedWithThisAgent(trpc, host, id);
+      if (shared) {
+        if (!opts.json)
+          return writeStdoutAndExit(describeShared(shared), EXIT_SUCCESS);
+        const source = await trpcCall(() =>
+          trpc.sharedArtifacts.getContent.query({
+            id,
+            ...(opts.version ? { version: opts.version } : {}),
+          }),
+        );
+        exitOnServiceError(source, host);
+        const { content, binary, tooLarge } = source.value;
+        return writeStdoutAndExit(
+          `${JSON.stringify({
+            ...shared,
+            ...(binary || tooLarge ? { contentOmitted: OMITTED } : { content }),
+          })}\n`,
+          EXIT_SUCCESS,
+        );
+      }
       const got = await trpcCall(() => trpc.artifactLibrary.get.query({ id }));
       exitOnServiceError(got, host);
       if (!opts.json)

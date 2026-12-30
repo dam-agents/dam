@@ -15,6 +15,7 @@ const row = (id: string, over: Partial<ArtifactRow>): ArtifactRow => ({
   folderId: null,
   title: id,
   icon: null,
+  description: null,
   slug: id,
   sourcePath: null,
   kind: "html",

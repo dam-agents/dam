@@ -10,6 +10,9 @@ import {
 import { artifactApiCallerEmail } from "agent-runtime-api";
 import { TRPCError } from "@trpc/server";
 import type {
+  AgentResource,
+  ArtifactAgentAccess,
+  ArtifactAgentViewer,
   ArtifactCallAgentApiResult,
   ArtifactContent,
   ArtifactPreview,
@@ -83,6 +86,7 @@ import {
 } from "../domain/storage-key.js";
 import type {
   ArtifactLibraryRepository,
+  AgentViewerRow,
   ArtifactRow,
   FolderRow,
   FolderWrite,
@@ -108,6 +112,12 @@ import { emit, EventType } from "../../../events.js";
 import { staticPageRefusal } from "api-server-api/static-page";
 import type { StaticPages } from "../domain/static-pages.js";
 import { deleteArtifactForGood } from "./delete-artifact.js";
+import type { DescribeAgent } from "./shared-artifacts-service.js";
+import {
+  baseRefusalMessage,
+  refusedBase,
+  writerOf,
+} from "../domain/version-base.js";
 
 const LIST_LIMIT = 500;
 const PREVIEW_MAX_BYTES = 10 * 1024 * 1024;
@@ -169,6 +179,8 @@ export interface ArtifactLibraryDeps {
   scanPage: (html: string) => PageScriptFacts;
   agentState?: (agentId: string) => Promise<PageAgentState>;
   promptChoices?: ArtifactPromptChoices;
+  describeAgent: DescribeAgent;
+  agentResource: (agentId: string) => Promise<AgentResource | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an Agent carries the restricted mark, and null when the Agent is gone. Nothing is published for an Agent that is gone, since its mark cannot be read. A key never makes a Restricted Agent's artifact public: only a person signed in lets it leave the Agent. */
   isRestrictedAgent: (agentId: string) => Promise<boolean | null>;
   /* UNIT_BOUNDARY_DESCRIPTION: whether an owner's artifacts are shown as sealed pages, read for the artifact's owner and never for the caller. */
@@ -272,6 +284,7 @@ export function toLibraryArtifact(
   return {
     id: row.id,
     title: row.title,
+    description: row.description,
     icon: row.icon,
     slug: row.slug,
     kind: row.kind as ArtifactKind,
@@ -598,6 +611,124 @@ export function createArtifactLibraryService(
       code: "BAD_REQUEST",
       message: viewerAllowlistRefusalMessage(next.error),
     });
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: the names of the Agents that wrote versions through the artifact's share list, by id. */
+  async function sharedWriterNames(
+    row: ArtifactRow,
+    versions: readonly { authorAgentId: string | null }[],
+  ): Promise<Map<string, string>> {
+    const ids = new Set(
+      versions.flatMap((v) =>
+        v.authorAgentId === null || v.authorAgentId === row.agentId
+          ? []
+          : [v.authorAgentId],
+      ),
+    );
+    return new Map(
+      await Promise.all(
+        [...ids].map(
+          async (id) =>
+            [
+              id,
+              (await deps.describeAgent(id))?.name ?? "A deleted agent",
+            ] as const,
+        ),
+      ),
+    );
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: refuses an Agent's publish that would drop a version another Agent wrote, unless it starts from that version. A version a person wrote does not stop the artifact's own Agent when it names none, as before artifacts were shared with Agents; a base it names is always checked. */
+  async function refuseUnseenVersion(
+    row: ArtifactRow,
+    writerAgentId: string,
+    base: number | undefined,
+  ): Promise<void> {
+    const newest = await repo.getVersion(row.id, row.version);
+    if (!newest) return;
+    const refused = refusedBase({
+      newest,
+      artifactAgentId: row.agentId,
+      writerAgentId,
+      base,
+    });
+    const writer = writerOf(newest, row.agentId);
+    if (refused === null || (refused === "unnamed" && writer === null)) return;
+    const name =
+      writer === null
+        ? "a person"
+        : ((await deps.describeAgent(writer))?.name ?? "another agent");
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: baseRefusalMessage(row.id, newest, name),
+    });
+  }
+
+  function nextAgentAccess(
+    existing: readonly AgentViewerRow[],
+    change: ArtifactSharingInput,
+  ): ArtifactAgentAccess[] | undefined {
+    const { agents, addAgents, removeAgents } = change;
+    const edits = addAgents !== undefined || removeAgents !== undefined;
+    if (agents !== undefined && edits)
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "pass the whole list of agents, or agents to add and remove, not both",
+      });
+    if (agents !== undefined) return agents;
+    if (!edits) return undefined;
+    const added = addAgents ?? [];
+    const next = [
+      ...existing
+        .filter(
+          (a) =>
+            !removeAgents?.includes(a.agentId) &&
+            !added.some((b) => b.agentId === a.agentId),
+        )
+        .map(({ agentId, canEdit }) => ({ agentId, canEdit })),
+      ...added,
+    ];
+    if (next.length > VIEWER_ALLOWLIST_MAX)
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `an artifact is shared with at most ${VIEWER_ALLOWLIST_MAX} agents`,
+      });
+    return next;
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: refuses an Agent a person puts on the share list that the share would not serve: an id that names none, an App, a Restricted Agent, the artifact's own Agent, any Agent on a Restricted Agent's artifact, and one that may edit an interactive page, whose code runs with the page owner's access. An Agent already on the list is not asked again, so a list that holds one that is gone can still be saved. */
+  async function checkAgentAccess(
+    row: ArtifactRow,
+    named: readonly ArtifactAgentAccess[],
+  ): Promise<void> {
+    const refuse = (message: string): never => {
+      throw new TRPCError({ code: "BAD_REQUEST", message });
+    };
+    if (row.interactive && named.some((a) => a.canEdit))
+      refuse(
+        "This is an interactive page, so an agent it is shared with only reads it.",
+      );
+    const listed = await repo.listAgentViewers(row.id);
+    const added = named.filter(
+      (a) => !listed.some((b) => b.agentId === a.agentId),
+    );
+    if (added.length === 0) return;
+    if (row.agentRestricted)
+      refuse(
+        "This artifact belongs to a restricted agent, so it is shared with no other agent.",
+      );
+    for (const { agentId } of added) {
+      if (agentId === row.agentId)
+        refuse("This agent published the artifact, so it already has it.");
+      const agent = await deps.describeAgent(agentId);
+      if (!agent || agent.environment)
+        refuse(`${agentId} names no agent an artifact can be shared with`);
+      else if (agent.restricted)
+        refuse(
+          `${agent.name} is a restricted agent, so nothing is shared with it.`,
+        );
+    }
   }
 
   async function resolveRef(
@@ -1095,14 +1226,16 @@ export function createArtifactLibraryService(
     },
 
     async listVersions(id) {
-      await requireArtifact(id);
+      const row = await requireArtifact(id);
       const rows = await repo.listVersions(id);
+      const names = await sharedWriterNames(row, rows);
       return rows.map((v) => ({
         version: v.version,
         contentType: v.contentType,
         sizeBytes: v.sizeBytes,
         createdAt: v.createdAt.toISOString(),
         author: v.author as ArtifactVersionAuthor | null,
+        sharedAgentName: names.get(v.authorAgentId ?? "") ?? null,
       }));
     },
 
@@ -1195,6 +1328,7 @@ export function createArtifactLibraryService(
             agentId,
             folderId: input.folderId ?? null,
             title: input.title,
+            description: input.description || null,
             icon,
             slug: generateSlug(),
             kind,
@@ -1259,6 +1393,15 @@ export function createArtifactLibraryService(
       data?: PageDataWriteInput,
     ) {
       const row = await requireArtifact(id);
+      const writerAgentId =
+        attribution && "agentId" in attribution
+          ? attribution.agentId
+          : undefined;
+      if (
+        writerAgentId !== undefined &&
+        (input.content != null || input.uploadRef != null)
+      )
+        await refuseUnseenVersion(row, writerAgentId, input.expectedVersion);
       if (
         input.expectedVersion != null &&
         input.expectedVersion !== row.version
@@ -1281,6 +1424,8 @@ export function createArtifactLibraryService(
       const patch: Parameters<typeof repo.updateArtifact>[2] = {};
       if (input.sourcePath !== undefined) patch.sourcePath = input.sourcePath;
       if (input.title !== undefined) patch.title = input.title;
+      if (input.description !== undefined)
+        patch.description = input.description || null;
       if (input.icon !== undefined)
         patch.icon = input.icon === null ? null : storedIcon(input.icon);
       if (input.folderId !== undefined) patch.folderId = input.folderId;
@@ -1346,7 +1491,10 @@ export function createArtifactLibraryService(
           owner,
           row.version,
           patch,
-          author,
+          {
+            author,
+            ...(writerAgentId === undefined ? {} : { agentId: writerAgentId }),
+          },
         );
         if (!advanced) {
           await discardPrepared();
@@ -1425,6 +1573,9 @@ export function createArtifactLibraryService(
           parsed.visibility,
         );
       }
+      const namedAgents = parsed.agents ?? parsed.addAgents;
+      if (namedAgents !== undefined)
+        await checkAgentAccess(await requireArtifact(id), namedAgents);
       const change = await repo.updateSharing(
         id,
         owner,
@@ -1435,8 +1586,23 @@ export function createArtifactLibraryService(
               code: "NOT_FOUND",
               message: "artifact not found",
             });
-          const next = viewerAllowlistFor(existing, parsed);
-          requireSharingPermission(before, parsed.visibility, existing, next);
+          const emails = viewerAllowlistFor(existing.emails, parsed);
+          const agents = nextAgentAccess(existing.agents, parsed);
+          const everyone = [
+            ...existing.emails,
+            ...existing.agents.map((a) => a.agentId),
+          ];
+          requireSharingPermission(
+            before,
+            parsed.visibility,
+            everyone,
+            emails === undefined && agents === undefined
+              ? undefined
+              : [
+                  ...(emails ?? existing.emails),
+                  ...(agents ?? existing.agents).map((a) => a.agentId),
+                ],
+          );
           if (
             before.interactive &&
             parsed.visibility === "public" &&
@@ -1448,11 +1614,26 @@ export function createArtifactLibraryService(
                 "Only the owner makes an interactive page public, in the app's Share dialog. Anyone with the link then gets a snapshot of the page, never the live page.",
             });
           }
-          return next;
+          return { emails, agents };
         },
       );
       if (!change) throw new TRPCError({ code: "NOT_FOUND" });
       const { before, after, viewers } = change;
+      if (namedAgents !== undefined || parsed.removeAgents !== undefined)
+        securityLog("info", "artifact.agent_viewers", {
+          category: "authz-list",
+          actor: actorSub,
+          actorKind: "user",
+          surface: securitySurface(surface),
+          target: id,
+          result: "success",
+          detail: {
+            agents: change.agents.map(({ agentId, canEdit }) => ({
+              agentId,
+              canEdit,
+            })),
+          },
+        });
       if (after.interactive && after.visibility === "public")
         await deps.pageData.snapshotNow(after);
       emit({
@@ -1471,6 +1652,27 @@ export function createArtifactLibraryService(
         });
       }
       return shown(after, viewers);
+    },
+
+    async agentViewers(id) {
+      await requireArtifact(id);
+      const listed = await repo.listAgentViewers(id);
+      return Promise.all(
+        listed.map(async (a): Promise<ArtifactAgentViewer> => {
+          const [agent, resource] = await Promise.all([
+            deps.describeAgent(a.agentId),
+            deps.agentResource(a.agentId),
+          ]);
+          return {
+            agentId: a.agentId,
+            canEdit: a.canEdit,
+            name: agent?.name ?? a.agentId,
+            ownerName: agent?.ownerName ?? null,
+            actsAsOwner: resource?.actsAsOwner ?? false,
+            lastReadAt: a.lastReadAt?.toISOString() ?? null,
+          };
+        }),
+      );
     },
 
     async delete(id) {

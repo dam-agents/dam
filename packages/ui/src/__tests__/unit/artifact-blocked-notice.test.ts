@@ -70,6 +70,7 @@ function artifact(overrides: Partial<LibraryArtifact> = {}): LibraryArtifact {
     folderId: null,
     sourcePath: null,
     icon: null,
+    description: null,
     agentId: "agent-1",
     visibility: "private",
     interactive: false,

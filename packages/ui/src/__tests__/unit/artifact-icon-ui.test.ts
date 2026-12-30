@@ -41,6 +41,7 @@ function artifact(overrides: Partial<LibraryArtifact> = {}): LibraryArtifact {
     id: "art-1",
     title: "Cloud costs",
     icon: "📈",
+    description: null,
     slug: "cloud-costs",
     kind: "html",
     contentType: "text/html",

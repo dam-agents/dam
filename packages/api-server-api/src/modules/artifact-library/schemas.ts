@@ -12,6 +12,7 @@ import {
   artifactPromptConversationSchema,
 } from "./prompt.js";
 import { pageDataPiecesSchema } from "./page-data.js";
+import { artifactAgentAccessSchema, sharedAgentIdSchema } from "./shared.js";
 
 export const artifactKindSchema = z.enum([
   "html",
@@ -45,6 +46,14 @@ const titleSchema = z
   .trim()
   .min(1, "title is required")
   .max(ARTIFACT_TITLE_MAX_LENGTH);
+
+export const ARTIFACT_DESCRIPTION_MAX_LENGTH = 1000;
+
+const descriptionSchema = z
+  .string()
+  .trim()
+  .max(ARTIFACT_DESCRIPTION_MAX_LENGTH);
+
 const fileNameSchema = z.string().trim().min(1).max(255);
 const expiresInHoursSchema = z
   .number()
@@ -85,6 +94,7 @@ const publishingSessionSchema = z.string().trim().min(1).max(200);
 export const artifactCreateInputSchema = z
   .object({
     title: titleSchema,
+    description: descriptionSchema.optional(),
     icon: artifactIconSchema.optional(),
     ...contentOrUploadRef,
     fileName: fileNameSchema.optional(),
@@ -108,6 +118,7 @@ export const artifactUpdateInputSchema = z
   .object({
     id: z.string().min(1),
     title: titleSchema.optional(),
+    description: descriptionSchema.nullish(),
     icon: artifactIconSchema.nullish(),
     folderId: z.string().min(1).nullish(),
     ...contentOrUploadRef,
@@ -121,6 +132,13 @@ export const artifactUpdateInputSchema = z
   .refine((v) => !(v.content != null && v.uploadRef != null), {
     message: "provide at most one of content or uploadRef",
     path: ["content"],
+  });
+
+const agentAccessListSchema = z
+  .array(artifactAgentAccessSchema)
+  .max(VIEWER_ALLOWLIST_MAX)
+  .refine((list) => new Set(list.map((a) => a.agentId)).size === list.length, {
+    message: "name each agent once",
   });
 
 const viewerEmailListSchema = z
@@ -146,6 +164,23 @@ export const artifactSharingInputSchema = z.object({
     .optional()
     .describe(
       "Emails to take off the Viewer Allowlist, keeping the others. Not with viewers.",
+    ),
+  agents: agentAccessListSchema
+    .optional()
+    .describe(
+      "Every agent the artifact is shared with. Replaces the stored list; omit to leave it as is.",
+    ),
+  addAgents: agentAccessListSchema
+    .optional()
+    .describe(
+      "Agents to share it with, or whose access to change, keeping the others. Not with agents.",
+    ),
+  removeAgents: z
+    .array(sharedAgentIdSchema)
+    .max(VIEWER_ALLOWLIST_MAX)
+    .optional()
+    .describe(
+      "Ids of agents to stop sharing it with, keeping the others. Not with agents.",
     ),
 });
 
