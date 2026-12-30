@@ -63,9 +63,9 @@ describe("an App's endpoint", () => {
       ok: true,
       value: { name: "app", port: 3000 },
     });
-    expect(parseEndpoint("api:8080:/healthz")).toEqual({
+    expect(parseEndpoint("api:8000:/healthz")).toEqual({
       ok: true,
-      value: { name: "api", port: 8080, ready: "/healthz" },
+      value: { name: "api", port: 8000, ready: "/healthz" },
     });
   });
 
@@ -73,6 +73,15 @@ describe("an App's endpoint", () => {
   it("refuses what the server would refuse", () => {
     for (const value of ["app", "app:70000", "App:3000", "app:3000:/a b"])
       expect(parseEndpoint(value).ok).toBe(false);
+  });
+
+  // TEST_SCENARIO: a port the App's machine uses itself is refused before any call, with the reason
+  it("refuses a port the App's machine uses itself", () => {
+    for (const port of [8080, 5999, 24180])
+      expect(parseEndpoint(`web:${port}`)).toEqual({
+        ok: false,
+        message: expect.stringContaining(`port ${port} is taken`),
+      });
   });
 
   // TEST_SCENARIO: a changed ready path is endpoint=/path, and endpoint= with nothing after removes it

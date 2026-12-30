@@ -76,7 +76,7 @@ Given(
   async ({ setup, world }, persona: Persona, name: string, app: string) =>
     setup.runningAgent(persona, name, {
       shell: onThePlatform(
-        `app create ${world.unique(app)} --endpoint web:8080`,
+        `app create ${world.unique(app)} --endpoint web:8000`,
       ),
     }),
 );

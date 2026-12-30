@@ -1,6 +1,8 @@
 import {
   environmentEndpointNameSchema,
   environmentReadyPathSchema,
+  RESERVED_ENVIRONMENT_PORTS,
+  reservedPortMessage,
   type EnvironmentEndpoint,
 } from "api-server-api";
 
@@ -29,6 +31,8 @@ export function parseEndpoint(value: string): Parsed<EnvironmentEndpoint> {
   const port = Number(portText);
   if (port < 1 || port > 65535)
     return { ok: false, message: `--endpoint: ${portText} is not a port` };
+  if (RESERVED_ENVIRONMENT_PORTS.includes(port))
+    return { ok: false, message: `--endpoint: ${reservedPortMessage(port)}` };
   if (ready === undefined)
     return { ok: true, value: { name: named.data, port } };
   const path = environmentReadyPathSchema.safeParse(ready);

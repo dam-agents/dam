@@ -1337,6 +1337,8 @@ export {
   environmentSharedWithInputSchema,
   environmentEndpointNameSchema,
   environmentEndpointsSchema,
+  RESERVED_ENVIRONMENT_PORTS,
+  reservedPortMessage,
   environmentNameSchema,
   environmentReadyPathSchema,
 } from "./modules/environments/schemas.js";

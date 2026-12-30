@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 const securityLog = vi.hoisted(() => vi.fn());
 vi.mock("../../core/security-log.js", () => ({ securityLog }));
 import {
+  environmentEndpointsSchema,
   environmentExpirySchema,
   environmentUpdateInputSchema,
   listedAgents,
@@ -367,6 +368,17 @@ describe("creating an App", () => {
     );
     expect(env.peopleWhoMayOpen).toBe(0);
     expect(env.idleTimeoutMin).toBe(60);
+  });
+
+  // TEST_SCENARIO: the App's machine serves its own parts on three ports, so an endpoint on one would never answer: the call is refused with the reason, for the CLI and any other caller.
+  it("refuses an endpoint on a port the App's machine uses itself", () => {
+    const on = (port: number) =>
+      environmentEndpointsSchema.safeParse([{ name: "web", port }]);
+    for (const port of [8080, 5999, 24180])
+      expect(on(port).error?.issues[0]?.message).toContain(
+        `port ${port} is taken`,
+      );
+    expect(on(8000).success).toBe(true);
   });
 
   // TEST_SCENARIO: an App's services take far longer to come back than an agent's, so its parent may give it an idle timeout of its own; one past the install's maximum is cut down to it, and zero minutes is refused before any Agent is created, since only "never" turns sleep off.
