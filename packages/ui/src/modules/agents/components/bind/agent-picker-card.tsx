@@ -1,5 +1,3 @@
-import { Locked } from "@carbon/icons-react";
-
 import { Badge } from "@/components/ui/badge";
 import { CardButton } from "@/components/ui/card-button";
 
@@ -41,23 +39,6 @@ export function AgentPickerCard({
         display={display}
         usage={usage}
         inButton
-        title={
-          agent.restricted ? (
-            <span className="flex min-w-0 items-center gap-1.5 md:w-auto">
-              <span className="min-w-0 truncate text-base font-medium text-foreground">
-                {agent.name}
-              </span>
-              <Badge
-                variant="muted"
-                className="shrink-0 gap-1"
-                data-testid="agent-picker-restricted"
-              >
-                <Locked size={12} aria-hidden />
-                Restricted
-              </Badge>
-            </span>
-          ) : undefined
-        }
         chips={
           activeSchedules > 0 && (
             <Badge variant="muted">
