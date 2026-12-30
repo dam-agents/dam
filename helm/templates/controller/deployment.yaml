@@ -85,11 +85,11 @@ spec:
             - name: PLATFORM_RELEASE_NAME
               value: {{ include "platform.fullname" . }}
             # Value of `app.kubernetes.io/instance` on chart-rendered apiserver
-            # pods — i.e. the literal Helm `.Release.Name`. (`instance` here is
-            # the standard K8s release label, unrelated to the retired Instance
-            # domain concept.) Used by the controller to populate the selector
-            # on per-agent ext-authz Services so they actually resolve to
-            # apiserver pods even when release name and `platform.fullname`
+            # and controller pods — i.e. the literal Helm `.Release.Name`.
+            # (`instance` here is the standard K8s release label, unrelated to
+            # the retired Instance domain concept.) The controller names it in
+            # the pod selectors of the policies it renders against those pods,
+            # so they resolve even when release name and `platform.fullname`
             # diverge.
             - name: PLATFORM_INSTANCE_LABEL
               value: {{ .Release.Name | quote }}

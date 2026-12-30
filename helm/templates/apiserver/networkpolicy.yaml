@@ -65,7 +65,7 @@ spec:
           port: 15008  # HBONE — required for any mesh-to-mesh hop
 
     # ext-authz — only from the agent namespace (where gateway pods dial
-    # the ext-authz Services). The api-server trusts the agent the
+    # the release's ext-authz Service). The api-server trusts the agent the
     # gateway names in the authority.
     - from:
         - namespaceSelector:
