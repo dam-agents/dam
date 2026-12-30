@@ -1,7 +1,13 @@
-import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import {
+  skipToken,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
 
 import { trpc } from "../../../trpc.js";
+import { useSharedAgents } from "../../agents/api/queries.js";
 import { useFeatures } from "../../features/api/queries.js";
 
 export function useEnvironmentsEnabled(): boolean {
@@ -30,6 +36,27 @@ export function useAllEnvironments(enabled: boolean) {
 }
 
 /**
+ * UNIT_BOUNDARY_DESCRIPTION: the Apps of the Restricted Agents shared with the
+ * signed-in person. Such an App shows only in its Agent's browser panel, which
+ * an editor may open, so the editor's lists hold it too, to open there. A list
+ * that fails or is still loading adds nothing, so it never hides the person's
+ * own Apps. It does not wait for the person's own Apps feature: the Apps are
+ * the Agent's, made by its owner's choice, and the editor only views them.
+ */
+function useSharedPanelApps(enabled: boolean) {
+  const agents = useSharedAgents().filter((agent) => agent.restricted === true);
+  return useQueries({
+    queries: agents.map((agent) => ({
+      ...trpc.apps.list.queryOptions({ owningAgentId: agent.id }),
+      enabled,
+      staleTime: 5000,
+      refetchInterval: 15_000,
+    })),
+    combine: (results) => results.flatMap((result) => result.data ?? []),
+  });
+}
+
+/**
  * UNIT_BOUNDARY_DESCRIPTION: The owner's Environments as a list that shows
  * them reads them: loading while the feature flags or an enabled query are
  * pending, failed only when a failure left no list to show, and empty with
@@ -41,8 +68,13 @@ export function useListedEnvironments(open: boolean) {
   const features = useFeatures();
   const enabled = features.data?.apps ?? false;
   const query = useAllEnvironments(open && enabled);
+  const shared = useSharedPanelApps(open);
+  const data = useMemo(
+    () => [...(enabled ? (query.data ?? []) : []), ...shared],
+    [enabled, query.data, shared],
+  );
   return {
-    data: enabled ? (query.data ?? []) : [],
+    data,
     loading: open && (features.isPending || (enabled && query.isPending)),
     failed: enabled && query.isError && query.data === undefined,
     refetch: () => void query.refetch(),

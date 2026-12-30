@@ -154,6 +154,7 @@ export function composeEnvironmentsOver(
       agentResource: deps.agentResource,
       directory,
       agents: deps.agentsFor(owner),
+      appAgent: (record) => deps.agentsFor(record.owner).get(record.agentId),
       config: deps.config,
       startCommand: async (agentId, command) => {
         await deps.runtimeMutator.bump(agentId, [

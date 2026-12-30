@@ -82,6 +82,8 @@ export interface EnvironmentsDeps {
   agentResource: (agentId: string) => Promise<AgentResource | null>;
   directory: AgentDirectory;
   agents: AgentsService;
+  // UNIT_BOUNDARY_DESCRIPTION: an App's own Agent as its owner reads it, for a caller who is not that owner: null when it is gone.
+  appAgent: (record: EnvironmentRecord) => Promise<Agent | null>;
   config: EnvironmentsConfig;
   startCommand: (agentId: string, command: string) => Promise<void>;
   now?: () => Date;
@@ -593,9 +595,28 @@ export function createEnvironmentsService(
       refuse("no such App", "NOT_FOUND");
     },
 
+    /* UNIT_BOUNDARY_DESCRIPTION: an Agent's Apps as the caller may list them. Their owner gets them whole. An editor of a Restricted Agent gets them to look at: such an App shows only in the Agent's browser panel, which the editor may open, so the editor has to see that it exists; the lists of who else opens it, and every change to it, stay with the owner. An editor of any other Agent gets none, as before. The call's own permission admits only who may read the Agent's Apps, so a caller here who is not the owner is one of its editors. */
     async list(owningAgentId) {
       const records = await deps.repo.listByOwningAgent(owningAgentId);
-      return views(records.filter((r) => r.owner === deps.owner));
+      const own = records.filter((r) => r.owner === deps.owner);
+      if (own.length > 0 || records.length === 0) return views(own);
+      if ((await deps.directory.describe(owningAgentId))?.restricted !== true)
+        return [];
+      const shown: EnvironmentView[] = [];
+      for (const record of records) {
+        const agent = await deps.appAgent(record);
+        if (agent === null) continue;
+        shown.push({
+          ...view(record, agent, {
+            members: [],
+            memberAgents: [],
+            agentMemberCount: 0,
+          }),
+          panelOnly: true,
+          viewOnly: true,
+        });
+      }
+      return shown;
     },
 
     async listAll() {

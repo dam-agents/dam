@@ -225,9 +225,14 @@ function setup(
     agentMembers?: Record<string, string[]>;
     editors?: string[];
     restricted?: boolean;
+    as?: {
+      owner: string;
+      repo: ReturnType<typeof memoryRepo>;
+      agents: ReturnType<typeof fakeAgents>;
+    };
   } = {},
 ) {
-  const repo = memoryRepo();
+  const repo = opts.as?.repo ?? memoryRepo();
   const agents = fakeAgents(opts.agents ?? [vmOwning], {
     ...(opts.max !== undefined ? { max: opts.max } : {}),
     ...(opts.refusal ? { refusal: opts.refusal } : {}),
@@ -235,7 +240,7 @@ function setup(
   const starts: [string, string][] = [];
   const members = memoryMembers(opts.agentMembers);
   const service = createEnvironmentsService({
-    owner: OWNER,
+    owner: opts.as?.owner ?? OWNER,
     repo,
     members: members.repo,
     editorsOf: async () => opts.editors ?? [],
@@ -254,6 +259,8 @@ function setup(
       environmentState: async () => "running",
     },
     agents: agents.service,
+    appAgent: async (record) =>
+      (await (opts.as?.agents ?? agents).service.get(record.agentId)) ?? null,
     config: {
       urlTemplate: "https://{host}.env.example.com",
       expiryMaxDays: 30,
@@ -1079,6 +1086,28 @@ describe("agents on an App's lists", () => {
     await expect(
       service.setAgentMembers(vmOwning.id!, { emails: [] }),
     ).resolves.toBeDefined();
+  });
+
+  // TEST_SCENARIO: a Restricted Agent's App shows only in the Agent's browser panel, which its editors open too, so an editor sees the App in the Agent's list, to look at and with nobody's names on it; an editor of an Agent without the mark sees none, as before.
+  it("lists a Restricted Agent's Apps for its editor, to look at", async () => {
+    const endpoints = [{ name: "app", port: 4444 }];
+    for (const restricted of [true, false]) {
+      const owner = setup({ restricted });
+      await owner.service.create(vmOwning.id!, { name: "a", endpoints }, BY);
+      const editor = setup({
+        restricted,
+        as: { owner: "editor-sub", repo: owner.repo, agents: owner.agents },
+      });
+
+      const listed = await editor.service.list(vmOwning.id!);
+
+      expect(
+        listed.map((app) => [app.name, app.panelOnly, app.viewOnly]),
+      ).toEqual(restricted ? [["a", true, true]] : []);
+      expect((await owner.service.list(vmOwning.id!))[0]?.viewOnly).toBe(
+        undefined,
+      );
+    }
   });
 
   // TEST_SCENARIO: a link sends a person to an Agent's chat with an App page to open in the Agent's browser panel. The link comes from outside, and that browser holds the Agent's sign-ins, so the platform takes only a web address on one of that Agent's own Apps, writes it anew without a name and password, and takes nothing for an Agent whose Apps open in a person's own browser.

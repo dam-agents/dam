@@ -87,12 +87,14 @@ export function EnvironmentRow({
                 </Button>
               </Tooltip>
             )}
-            <AppMenu
-              environment={environment}
-              onShare={onShare}
-              onSetExpiry={onSetExpiry}
-              onRename={onRename}
-            />
+            {!environment.viewOnly && (
+              <AppMenu
+                environment={environment}
+                onShare={onShare}
+                onSetExpiry={onSetExpiry}
+                onRename={onRename}
+              />
+            )}
           </div>
         </div>
         <AppFacts environment={environment} onShare={onShare} />
