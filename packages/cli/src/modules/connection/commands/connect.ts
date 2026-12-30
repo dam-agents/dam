@@ -266,6 +266,10 @@ export function buildConnectCommand(
         "signs in on the one --host names, and asks which at a terminal without it;\n" +
         "`dam connection templates` lists them. Another host takes your own app:\n" +
         "pass --client-id and --client-secret with it.\n" +
+        "\nAn MCP server URL takes only these input flags: --client-id and\n" +
+        "--client-secret, your own OAuth client, with OAuth (--auth oauth), and\n" +
+        "--header-name and --value, a header sent as it is, with no auth\n" +
+        "(--auth none). Any other input flag fails, --value-format too.\n" +
         "\nAn MCP connection has a tool mode: allow all, read only or needs approval.\n" +
         "--mode picks it, else the template's default.\n" +
         LATER_GRANT_HELP +
@@ -297,12 +301,16 @@ export function buildConnectCommand(
         "      --bucket my-bucket   # both keys, on the page\n" +
         "  dam connection connect https://mcp.example.com\n" +
         "  dam connection connect https://mcp.example.com --auth none\n" +
+        "  dam connection connect https://mcp.example.com --auth oauth \\\n" +
+        "      --client-id https://example.com/client.json   # your own OAuth client\n" +
         "\nThe secret flags are for scripts with nobody at a browser, which read the\n" +
         "secret from their environment; an agent leaves them out:\n" +
         '  dam connection connect github-pat --value "$GITHUB_TOKEN" --json\n' +
         "The client secret of your own OAuth app has no page: the user passes it\n" +
         "in a terminal of their own:\n" +
-        "  dam connection connect github --client-id Iv1.… --client-secret …\n",
+        "  dam connection connect github --client-id Iv1.… --client-secret …\n" +
+        "A header on an MCP server with no auth, the same way:\n" +
+        '  dam connection connect https://mcp.example.com --auth none --header-name X-API-Key --value "$MCP_KEY"\n',
     )
     .action(async (providerOrUrl: string | undefined, opts: ConnectOpts) => {
       const json = opts.json ?? false;
@@ -655,15 +663,104 @@ async function resolveMcpTemplate(args: {
     process.exit(EXIT_RUNTIME_FAILURE);
   }
 
+  const values = mcpInputValues(template, url, opts);
   const name = await resolveMcpName(mcpUrl, opts, json);
   validateName(name);
   return {
     template,
     name,
-    values: { url },
+    values,
     presetsApplied: [],
     secretOnPage: false,
   };
+}
+
+/** The flags that set a template input, by the input's name (`--client-id` sets `clientId`). */
+const INPUT_FLAGS = [
+  "url",
+  "host",
+  "clientId",
+  "clientSecret",
+  "issuerUrl",
+  "scopes",
+  "audience",
+  "appSlug",
+  "appId",
+  "installationId",
+  "privateKey",
+  "repositories",
+  "repositoryIds",
+  "permissions",
+  "headerName",
+  "valueFormat",
+  "envName",
+  "value",
+  "caData",
+  "endpoint",
+  "region",
+  "bucket",
+  "accessKeyId",
+  "secretAccessKey",
+] as const satisfies readonly (keyof ConnectOpts)[];
+
+/**
+ * The inputs of an MCP server connection, from the flags the picked template
+ * takes. The URL is the argument, so `--url` is not one of them. A flag the
+ * template does not take, or a header name without its value, exits instead
+ * of being dropped.
+ */
+function mcpInputValues(
+  template: ConnectionTemplateView,
+  url: string,
+  opts: ConnectOpts,
+): Record<string, string> {
+  const takes = template.inputs
+    .map((i) => i.name)
+    .filter((n) => n !== "url");
+  const refused = INPUT_FLAGS.filter(
+    (f) => opts[f] !== undefined && !takes.includes(f),
+  );
+  const auth = template.authKind === "oauth" ? "OAuth" : "no auth";
+  if (refused.length > 0) {
+    const flags = refused.map((f) => `--${camelToKebab(f)}`).join(", ");
+    const takenList =
+      takes.length > 0
+        ? `it takes ${takes.map((f) => `--${camelToKebab(f)}`).join(", ")}`
+        : "it takes no input flags";
+    const hint = refused.includes("url")
+      ? "hint: the MCP server URL is the argument; drop --url\n"
+      : template.authKind === "none" &&
+          refused.some((f) => f === "clientId" || f === "clientSecret")
+        ? "hint: pass --auth oauth to sign in with your own OAuth client\n"
+        : template.authKind === "oauth" &&
+            refused.some((f) => f === "headerName" || f === "value")
+          ? "hint: pass --auth none to send a header instead of signing in\n"
+          : "";
+    process.stderr.write(
+      `error: ${flags} ${refused.length > 1 ? "do" : "does"} not apply to an MCP server with ${auth}; ${takenList}\n` +
+        hint,
+    );
+    process.exit(EXIT_INVALID_INPUT);
+  }
+
+  const values: Record<string, string> = { url };
+  for (const name of takes) {
+    const flagVal = opts[name as keyof ConnectOpts];
+    if (typeof flagVal === "string" && flagVal.trim().length > 0) {
+      values[name] = flagVal.trim();
+    }
+  }
+  if (values.clientSecret && !values.clientId) {
+    process.stderr.write("error: --client-secret needs --client-id\n");
+    process.exit(EXIT_INVALID_INPUT);
+  }
+  if (template.authKind === "none" && !values.headerName !== !values.value) {
+    process.stderr.write(
+      "error: pass both --header-name and --value, or neither\n",
+    );
+    process.exit(EXIT_INVALID_INPUT);
+  }
+  return values;
 }
 
 async function resolveMcpName(
@@ -964,6 +1061,8 @@ function buildPayload(
         ...common,
         authKind: "none",
         ...(v("url") ? { url: v("url")! } : {}),
+        ...(v("headerName") ? { headerName: v("headerName")! } : {}),
+        ...(v("value") ? { value: v("value")! } : {}),
       };
   }
 }

@@ -177,7 +177,7 @@ If the page warns that the secret will go to a host the template does not use, t
 A command can't open the page for some secrets; then print the command for the user to run **in a terminal of their own** — not through you, and not with an in-chat shell such as a `!` prefix, which shows the output to you and has no hidden prompt — wait for them to say it is done, and check the result yourself, for example with `dam connection list --json`:
 
 - **The user prefers a terminal**: the command with `--prompt` asks at a hidden prompt.
-- **An optional secret** (the client secret of the user's own OAuth app) is not asked for: tell the user which flag to add, and let them type it.
+- **An optional secret** (the client secret of the user's own OAuth app, or the header value of an MCP server with no auth) is not asked for: tell the user which flag to add, and let them type it.
 - **A new DAM API key** (`dam auth token create`) is printed once on stderr to whoever runs the command, so the user runs it.
 
 If a command stops with `error: missing required input(s): --value` or similar, the CLI could not open the page there: switch to the terminal steps above.
@@ -604,6 +604,9 @@ When you are an agent and ask for a GitHub App installation for yourself, name w
 An install may still list a connection that an earlier release made from a sign-in or installation, under it and with a `parentId`.
 The platform turns each one into a grant with the same scope, and nothing changes one any more.
 While one is there, a name it shares with its sign-in means that connection: name the sign-in or installation by its id.
+
+`dam connection connect <mcp-url>` takes `--client-id` and `--client-secret` for the user's own OAuth client with `--auth oauth`, and `--header-name` with `--value` for a header with `--auth none`.
+Any other input flag fails, `--value-format` too, and so does a header name without its value.
 
 Each agent that holds an MCP connection has its own tool access to it, which the platform enforces for every harness, and a change for one agent never reaches another.
 Each tool has a rule: `allow` lets the call through, `ask` holds it until someone approves it, and `block` refuses it.
