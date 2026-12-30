@@ -675,7 +675,6 @@ async function resolveMcpTemplate(args: {
   };
 }
 
-/** The flags that set a template input, by the input's name (`--client-id` sets `clientId`). */
 const INPUT_FLAGS = [
   "url",
   "host",
@@ -703,12 +702,6 @@ const INPUT_FLAGS = [
   "secretAccessKey",
 ] as const satisfies readonly (keyof ConnectOpts)[];
 
-/**
- * The inputs of an MCP server connection, from the flags the picked template
- * takes. The URL is the argument, so `--url` is not one of them. A flag the
- * template does not take, or a header name without its value, exits instead
- * of being dropped.
- */
 function mcpInputValues(
   template: ConnectionTemplateView,
   url: string,
