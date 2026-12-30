@@ -84,6 +84,7 @@ function row(overrides: Partial<ArtifactRow> = {}): ArtifactRow {
     folderId: null,
     sourcePath: null,
     icon: null,
+    description: null,
     title: "Costs",
     slug: "slug-a",
     kind: "html",
@@ -132,6 +133,7 @@ function serviceOver(rows: ArtifactRow[]) {
           patch: Partial<ArtifactRow>,
         ) => apply(id, patch);
       if (method === "listViewers") return () => Promise.resolve([]);
+      if (method === "getVersion") return () => Promise.resolve(null);
       throw new Error(`${method} is not expected`);
     },
   });
@@ -155,6 +157,8 @@ function serviceOver(rows: ArtifactRow[]) {
     agentApi: { request: () => Promise.reject(new Error("unused")) },
     prompts: { deliver: () => Promise.reject(new Error("unused")) },
     sealed: () => Promise.resolve(false),
+    describeAgent: async () => null,
+    agentResource: async () => null,
     isRestrictedAgent: async () => false,
     conversations: {
       spendHeld: () => Promise.reject(new Error("unused")),

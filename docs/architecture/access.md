@@ -5,7 +5,7 @@ Last verified: 2026-12-11
 Access decides who may do what on the platform, in the words of Google Cloud IAM.
 A **principal** proves itself with a **credential** and asks for one **permission** on one **resource**.
 The **roles** it has there give permissions, and the credential's scopes may narrow them.
-One pure function answers every request, and one enforcement point in the api-server asks it before any service runs.
+One pure function answers every request, and one enforcement point asks it before any service runs.
 
 ## How it works
 
@@ -27,7 +27,7 @@ A credential proves a principal:
 ### Resources
 
 Resources form one tree: the install, then each account, then the account's Agents, then each Agent's sub-agents.
-An account is its owner's, and its id is never the owner's user id.
+An account's id is never its owner's user id.
 What **holds** an Agent is the next resource up: its parent for a sub-agent, its account for any other Agent.
 Every other record, such as a Schedule, an Egress Rule, an App, an artifact or an Approval, belongs to one Agent or to the account.
 The server reads which from the record, never from the request.
@@ -38,29 +38,30 @@ A permission reads or manages one thing, written `thing:read` or `thing:manage`.
 Managing a thing includes reading it.
 Making and deleting a thing is managing what contains it.
 So `agents:manage` on an account makes, renames and deletes its Agents, and on an Agent its sub-agents.
-A few permissions, such as making keys or naming editors, are used only by a person signed in; no key holds them.
+A few permissions, such as making keys, are used only by a person signed in; no key holds them.
 
 A role is a fixed set of permissions a principal has on a resource, from a relationship the platform stores:
 
-| Role          | Who                                  | On                            | Gives                                                                                                                      |
-| ------------- | ------------------------------------ | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `owner`       | the account's user                   | the account and all it holds  | every permission but managing the install                                                                                  |
-| `editor`      | a person on an Agent's Editor List   | that Agent and its sub-agents | working with it as its owner does, its sub-agents included, leaving the list                                               |
-| `agent`       | an Agent                             | itself                        | reading itself, managing its own work and its sub-agents                                                                   |
-| `parentAgent` | an Agent                             | its sub-agents                | reading them, driving their work, and granting them Connections, network rules and a spend limit ([granting](granting.md)) |
-| `viewer`      | a person or Agent a share list names | that App or artifact          | opening it, or reading it at its share link                                                                                |
-| `admin`       | a Platform Operator, signed in       | the install                   | managing the install                                                                                                       |
+| Role          | Who                                   | On                            | Gives                                                                                                                      |
+| ------------- | ------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `owner`       | the account's user                    | the account and all it holds  | every permission but managing the install                                                                                  |
+| `editor`      | a person on an Agent's Editor List    | that Agent and its sub-agents | working with it as its owner does, its sub-agents included, leaving the list                                               |
+| `agent`       | an Agent                              | itself                        | reading itself, managing its own work and its sub-agents                                                                   |
+| `parentAgent` | an Agent                              | its sub-agents                | reading them, driving their work, and granting them Connections, network rules and a spend limit ([granting](granting.md)) |
+| `viewer`      | a person or Agent a share list names  | that App or artifact          | opening it, or reading it at its share link                                                                                |
+| `contributor` | an Agent an artifact's list lets edit | that artifact                 | publishing a new version of it                                                                                             |
+| `admin`       | a Platform Operator, signed in        | the install                   | managing the install                                                                                                       |
 
 Nobody holds the `editor` role on an Agent that acts as its owner on this install, whatever its Editor List says ([agent-editors](agent-editors.md#an-agent-that-acts-as-its-owner)).
 Only `owner` reaches down the tree, and a role on an Agent covers its Apps and artifacts.
-An Agent has a role only on Agents of its own account, and elsewhere only `viewer`.
+An Agent has a role only on Agents of its own account, and elsewhere only what a share list gives.
 No role an Agent can have gives it more to reach: no host, secret, Connection, money, or person who can make it act.
 The one thing an Agent makes is a sub-agent, and the service that makes it bounds it ([sub-agents](sub-agents.md)).
 
 ### Share lists
 
 A name on a share list is `viewer` on what it shares: an App, all of an Agent's, or a restricted artifact.
-No API call asks `viewer`, so the gate's and share host's sign-ins open nothing there.
+In the API, only calls for [artifacts shared with an Agent](shared-artifacts.md) ask it.
 A live interactive page lets its viewer make the Agent act.
 
 ### Sub-agents
@@ -74,8 +75,8 @@ Disabling and enabling an Agent is `availability:manage`, which only the owner a
 
 A key never adds to its principal; its scopes only narrow what the roles allow.
 A key stores its scopes as permission names.
-A person's key holds one list, over everything its person's roles reach.
-An Agent's key holds two lists: one on its Agent, and one on that Agent's sub-agents.
+A person's key holds one list.
+An Agent's key holds two: one on its Agent, and one on that Agent's sub-agents.
 A key is made with only what it can ever use, or it is refused, naming the first permission out of place:
 
 - no key names a permission only a sign-in may use;
@@ -112,7 +113,7 @@ Listing an Agent's Sessions needs `sessions:read`; renaming or messaging one, `s
 Asking its owner for a secret or a network rule needs `ownerRequests:manage`.
 A runtime procedure the server does not list needs `terminal:manage`, full control of its machine.
 A socket to an Agent (chat, runtime, browser) is decided when it opens, and its every runtime call is screened.
-It is decided again every minute; a refusal or a failed decision closes it.
+It is decided again every minute; a refusal or failure closes it.
 A link between two machines opens on a ticket this decision gives an Agent for `terminal:manage`, and is decided again the same way ([sub-agents](sub-agents.md#entering-a-sub-agents-machine)).
 The [App gate](apps.md) and the [share host](artifact-library.md) ask the same decision.
 
@@ -121,7 +122,7 @@ The [App gate](apps.md) and the [share host](artifact-library.md) ask the same d
 A record that does not exist, one the caller has no role on, and records of two accounts in one call are all answered **not found**.
 The [Public Agent Page](public-agent-page.md) is outside these rules: it shows an Agent its owner put in a channel, and nothing else.
 A role that lacks the permission, or a key whose scopes do not name it, is answered **forbidden**, with a sentence naming the permission.
-So is a rename or delete by a caller that sees the Agent but has no role on its holder.
+So is a rename or delete by a caller with no role on the Agent's holder.
 
 ### The audit trail
 
@@ -136,7 +137,7 @@ So is every allowed change made through a role other than `owner`, naming the ro
 - No service runs for a request before its access is decided.
 - A credential never adds to what its principal's roles give.
 - No key ever holds a permission only a sign-in may use.
-- An Agent never has a role on an Agent of another account, and elsewhere only `viewer`.
+- An Agent never has a role on an Agent of another account, and elsewhere only `viewer` or `contributor`.
 - An Agent never renames or deletes itself, its parent or a sibling.
 - A refusal for no role reads exactly like a record that does not exist.
 

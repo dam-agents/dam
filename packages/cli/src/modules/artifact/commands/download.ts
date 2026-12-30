@@ -7,6 +7,7 @@ import { writeWhole } from "../../shared/part-file.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
+import { sharedWithThisAgent } from "./shared-with-agent.js";
 import { positiveInt, type ArtifactCommandDeps } from "./shared.js";
 
 interface DownloadOptions {
@@ -41,11 +42,15 @@ export function buildDownloadCommand(deps: ArtifactCommandDeps): Command {
     .action(async (id: string, opts: DownloadOptions) => {
       const host = await resolveActiveHost(deps, opts.server);
       const trpc = deps.buildTrpc(host);
+      const wanted = {
+        id,
+        ...(opts.version ? { version: opts.version } : {}),
+      };
+      const shared = await sharedWithThisAgent(trpc, host, id);
       const ticket = await trpcCall(() =>
-        trpc.artifactLibrary.downloadUrl.query({
-          id,
-          ...(opts.version ? { version: opts.version } : {}),
-        }),
+        shared
+          ? trpc.sharedArtifacts.downloadUrl.query(wanted)
+          : trpc.artifactLibrary.downloadUrl.query(wanted),
       );
       exitOnServiceError(ticket, host);
       let bytes: Readable;

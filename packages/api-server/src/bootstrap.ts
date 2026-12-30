@@ -24,10 +24,12 @@ import {
   slackOwnedThreads as slackOwnedThreadsTable,
   spendLimits,
   telegramConversations,
+  libraryArtifactAgentViewers,
   webSearchRules,
 } from "db";
 import { type TriggerEventPayload } from "agent-runtime-api";
 import {
+  type Authenticated,
   authorize,
   canonicalEgressHost,
   ChannelType,
@@ -329,6 +331,7 @@ import {
   composeArtifactPromptDelivery,
   composeShareBridge,
   composeShareViewer,
+  composeSharedArtifacts,
   createAgentApiClient,
   createByLinkHostGate,
   createContentApp,
@@ -2236,6 +2239,32 @@ export async function bootstrap() {
 
   const webSearchProvider = composeWebSearchProvider(config.webSearchApiKey);
 
+  const ownerDisplayName = (ownerSub: string) =>
+    userDirectory.resolveDisplayNameBySub(ownerSub).catch(() => null);
+  /* UNIT_BOUNDARY_DESCRIPTION: an Agent of any owner, by its id, as the share lists of Apps and artifacts show it. */
+  const describeSharedAgent = async (agentId: string) => {
+    const agent = await agentsRepo.get(agentId).catch(() => null);
+    if (!agent?.owner) return null;
+    return {
+      name: agent.name,
+      ownerName: await ownerDisplayName(agent.owner),
+      environment: Boolean(agent.spec.environmentOf),
+      restricted: agent.restricted === true,
+    };
+  };
+  const sharedArtifactsFor = (caller: Authenticated) =>
+    composeSharedArtifacts({
+      db,
+      caller,
+      artifacts,
+      agentResource,
+      describeAgent: describeSharedAgent,
+      ownerName: ownerDisplayName,
+      agentState: pageAgentState,
+      agentApi: agentApiClient,
+      ensureReady: (agentId) => agentsRepo.ensureReady(agentId),
+      spendHeld: async (agentId) => (await channelSpendHold(agentId)) !== null,
+    });
   const artifactLibraryFor: ArtifactLibraryFor = (owner, surface, opts) =>
     composeArtifactLibraryForOwner({
       db,
@@ -2255,6 +2284,8 @@ export async function bootstrap() {
       sessionHeld: (agentId, sessionId) =>
         sessionDirectory.has(agentId, sessionId),
       sealed: sealedArtifactsOnFor,
+      describeAgent: describeSharedAgent,
+      agentResource,
       isRestrictedAgent: async (agentId) => {
         const agent = await agentsRepo.get(agentId);
         return agent ? agent.restricted === true : null;
@@ -2971,18 +3002,7 @@ export async function bootstrap() {
     runtimeMutator: runtimeDelivery.runtimeMutator,
     editorsOf: composeAgentEditors(db).editorsOf,
     agentResource,
-    describeAgent: async (agentId) => {
-      const agent = await agentsRepo.get(agentId).catch(() => null);
-      if (!agent?.owner) return null;
-      return {
-        name: agent.name,
-        ownerName: await userDirectory
-          .resolveDisplayNameBySub(agent.owner)
-          .catch(() => null),
-        environment: Boolean(agent.spec.environmentOf),
-        restricted: agent.restricted === true,
-      };
-    },
+    describeAgent: describeSharedAgent,
     config: {
       urlTemplate: config.environmentsUrl,
       expiryMaxDays: config.environmentExpiryMaxDays,
@@ -3155,6 +3175,12 @@ export async function bootstrap() {
       listAgentIds: publicAgentPage.listLiveAgentIds,
       cleanup: publicAgentPage.retireProfile,
     },
+    tableAgentCleanup(
+      db,
+      "artifact-agent-viewers",
+      libraryArtifactAgentViewers,
+      libraryArtifactAgentViewers.agentId,
+    ),
     {
       name: "restricted-artifacts",
       ...composeRestrictedArtifactsCleanup({ db, artifacts }),
@@ -3440,6 +3466,7 @@ export async function bootstrap() {
     sessionPresence,
     wakeAgent: wakeAgentFor,
     artifactLibraryFor,
+    sharedArtifactsFor,
     sessionMessages: runtimeDelivery.sessionMessages,
   };
   const harnessDeps = {

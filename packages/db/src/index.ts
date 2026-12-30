@@ -65,6 +65,7 @@ export {
   libraryArtifacts,
   libraryArtifactVersions,
   libraryArtifactViewers,
+  libraryArtifactAgentViewers,
   libraryArtifactPieces,
   libraryArtifactSnapshots,
   libraryArtifactSnapshotsDue,

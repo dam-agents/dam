@@ -3,6 +3,7 @@ import { agentsRouter } from "./modules/agents/router.js";
 import { assistantsRouter } from "./modules/assistants/router.js";
 import { apiKeysRouter } from "./modules/api-keys/router.js";
 import { artifactLibraryRouter } from "./modules/artifact-library/router.js";
+import { sharedArtifactsRouter } from "./modules/artifact-library/shared-router.js";
 import { budgetsRouter } from "./modules/budgets/router.js";
 import { loginTestimonialsRouter } from "./modules/login-testimonials/router.js";
 import { attentionRouter } from "./modules/attention/router.js";
@@ -57,6 +58,7 @@ export const appRouter = t.router({
   apps: environmentsRouter,
   starterKits: starterKitsRouter,
   artifactLibrary: artifactLibraryRouter,
+  sharedArtifacts: sharedArtifactsRouter,
   features: featuresRouter,
   chatForms: chatFormsRouter,
   files: filesRouter,

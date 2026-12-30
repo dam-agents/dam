@@ -8,6 +8,7 @@ import type {
   PageDataWrite,
 } from "./page-data.js";
 import type { Principal } from "../access/principals.js";
+import type { ArtifactAgentAccess, ArtifactAgentViewer } from "./shared.js";
 import type {
   ArtifactListConversationsInput,
   ArtifactListConversationsResult,
@@ -49,6 +50,7 @@ export interface ArtifactFolder {
 export interface LibraryArtifact {
   id: string;
   title: string;
+  description: string | null;
   icon: string | null;
   slug: string;
   kind: ArtifactKind;
@@ -79,6 +81,8 @@ export interface ArtifactVersionInfo {
   sizeBytes: number;
   createdAt: string;
   author: ArtifactVersionAuthor | null;
+  /* UNIT_BOUNDARY_DESCRIPTION: the name of the Agent that wrote the version, when it is one the artifact is shared with and not the artifact's own. */
+  sharedAgentName: string | null;
 }
 
 export interface ArtifactContent {
@@ -98,6 +102,7 @@ export interface ArtifactListFilter {
 
 export interface ArtifactCreateInput {
   title: string;
+  description?: string;
   icon?: string;
   content?: string;
   uploadRef?: string;
@@ -115,6 +120,7 @@ export interface ArtifactCreateInput {
 
 export interface ArtifactUpdateInput {
   title?: string;
+  description?: string | null;
   icon?: string | null;
   folderId?: string | null;
   content?: string;
@@ -132,6 +138,9 @@ export interface ArtifactSharingInput {
   viewers?: string[];
   addViewers?: string[];
   removeViewers?: string[];
+  agents?: ArtifactAgentAccess[];
+  addAgents?: ArtifactAgentAccess[];
+  removeAgents?: string[];
 }
 
 export interface FolderUpdateInput {
@@ -199,6 +208,7 @@ export interface ArtifactLibraryService {
   ): Promise<LibraryArtifact>;
   writePageData(id: string, input: PageDataWrite): Promise<PageDataPiece[]>;
   setSharing(id: string, input: ArtifactSharingInput): Promise<LibraryArtifact>;
+  agentViewers(id: string): Promise<ArtifactAgentViewer[]>;
   delete(id: string): Promise<void>;
   createUploadUrl(fileName: string): Promise<ArtifactUploadTicket>;
   createAgentDownloadUrl(

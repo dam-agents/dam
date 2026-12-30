@@ -20,6 +20,7 @@ import {
   libraryArtifacts as artifactsTable,
   libraryArtifactVersions as versionsTable,
   libraryArtifactViewers as viewersTable,
+  libraryArtifactAgentViewers as agentViewersTable,
   libraryArtifactPieces as piecesTable,
   libraryArtifactSnapshots as snapshotsTable,
 } from "db";
@@ -30,6 +31,7 @@ export interface ArtifactRow {
   agentId: string | null;
   folderId: string | null;
   title: string;
+  description: string | null;
   icon: string | null;
   slug: string;
   sourcePath: string | null;
@@ -77,6 +79,33 @@ export interface VersionRow {
   sizeBytes: number;
   createdAt: Date;
   author: string | null;
+  authorAgentId: string | null;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: an Agent an artifact is shared with: whether it may publish versions, and the oldest version it reads. */
+export interface AgentViewerRow {
+  agentId: string;
+  canEdit: boolean;
+  fromVersion: number;
+  lastReadAt: Date | null;
+}
+
+export interface ShareLists {
+  emails: string[];
+  agents: AgentViewerRow[];
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the lists a sharing change sets; one left out stays as it is. */
+export interface ShareListsChange {
+  emails?: string[] | undefined;
+  agents?: { agentId: string; canEdit: boolean }[] | undefined;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: who writes a version: a person or an Agent, with the Agent's id. `contributor` marks an Agent that writes through the artifact's share list, whose place there is checked in the same transaction, so an Agent taken off the list never publishes after that. */
+export interface VersionWriter {
+  author: string | null;
+  agentId?: string;
+  contributor?: true;
 }
 
 export interface ArtifactListQuery {
@@ -93,6 +122,7 @@ export type ArtifactPatch = Partial<
   Pick<
     ArtifactRow,
     | "title"
+    | "description"
     | "icon"
     | "folderId"
     | "kind"
@@ -118,6 +148,7 @@ export interface SharingChange {
   before: ArtifactRow;
   after: ArtifactRow;
   viewers: string[];
+  agents: AgentViewerRow[];
 }
 
 export interface ArtifactLibraryRepository {
@@ -156,7 +187,7 @@ export interface ArtifactLibraryRepository {
     owner: string,
     expectedVersion: number,
     patch: ArtifactPatch,
-    author: string | null,
+    writer: VersionWriter,
   ): Promise<ArtifactRow | null>;
   listVersions(artifactId: string): Promise<VersionRow[]>;
   getVersion(artifactId: string, version: number): Promise<VersionRow | null>;
@@ -167,11 +198,13 @@ export interface ArtifactLibraryRepository {
     id: string,
     owner: string,
     patch: SharingPatch,
-    nextViewers: (
-      before: ArtifactRow,
-      viewers: string[],
-    ) => string[] | undefined,
+    nextLists: (before: ArtifactRow, existing: ShareLists) => ShareListsChange,
   ): Promise<SharingChange | null>;
+
+  listAgentViewers(artifactId: string): Promise<AgentViewerRow[]>;
+  getArtifactOfAnyOwner(id: string): Promise<ArtifactRow | null>;
+  listSharedWithAgent(agentId: string, limit: number): Promise<ArtifactRow[]>;
+  recordAgentRead(artifactId: string, agentId: string, at: Date): Promise<void>;
 
   insertFolder(
     row: Omit<FolderRow, "createdAt" | "updatedAt">,
@@ -260,6 +293,7 @@ export function createArtifactLibraryRepository(
     agentId: artifactsTable.agentId,
     folderId: artifactsTable.folderId,
     title: artifactsTable.title,
+    description: artifactsTable.description,
     icon: artifactsTable.icon,
     slug: artifactsTable.slug,
     sourcePath: artifactsTable.sourcePath,
@@ -290,6 +324,58 @@ export function createArtifactLibraryRepository(
       .where(eq(viewersTable.artifactId, artifactId))
       .orderBy(asc(viewersTable.addedAt), asc(viewersTable.email));
     return rows.map((r) => r.email);
+  }
+
+  async function selectAgentViewers(
+    runner: Db | DbTx,
+    artifactId: string,
+  ): Promise<AgentViewerRow[]> {
+    return runner
+      .select({
+        agentId: agentViewersTable.agentId,
+        canEdit: agentViewersTable.canEdit,
+        fromVersion: agentViewersTable.fromVersion,
+        lastReadAt: agentViewersTable.lastReadAt,
+      })
+      .from(agentViewersTable)
+      .where(eq(agentViewersTable.artifactId, artifactId))
+      .orderBy(asc(agentViewersTable.addedAt), asc(agentViewersTable.agentId));
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: sets the Agents an artifact is shared with. One already on the list keeps its oldest version; a new one starts at the current version. */
+  async function writeAgentViewers(
+    tx: DbTx,
+    artifact: ArtifactRow,
+    existing: readonly AgentViewerRow[],
+    next: readonly { agentId: string; canEdit: boolean }[],
+  ): Promise<void> {
+    const removed = existing
+      .filter((e) => !next.some((n) => n.agentId === e.agentId))
+      .map((e) => e.agentId);
+    if (removed.length > 0)
+      await tx
+        .delete(agentViewersTable)
+        .where(
+          and(
+            eq(agentViewersTable.artifactId, artifact.id),
+            inArray(agentViewersTable.agentId, removed),
+          ),
+        );
+    if (next.length === 0) return;
+    await tx
+      .insert(agentViewersTable)
+      .values(
+        next.map(({ agentId, canEdit }) => ({
+          artifactId: artifact.id,
+          agentId,
+          canEdit,
+          fromVersion: artifact.version,
+        })),
+      )
+      .onConflictDoUpdate({
+        target: [agentViewersTable.artifactId, agentViewersTable.agentId],
+        set: { canEdit: sql`excluded.can_edit` },
+      });
   }
 
   return {
@@ -484,11 +570,11 @@ export function createArtifactLibraryRepository(
       return updated.length > 0;
     },
 
-    async advanceVersion(id, owner, expectedVersion, patch, author) {
+    async advanceVersion(id, owner, expectedVersion, patch, writer) {
       return db.transaction(async (tx) => {
-        const [row] = await tx
-          .update(artifactsTable)
-          .set({ ...patch, updatedAt: new Date() })
+        const [current] = await tx
+          .select({ visibility: artifactsTable.visibility })
+          .from(artifactsTable)
           .where(
             and(
               eq(artifactsTable.id, id),
@@ -496,6 +582,18 @@ export function createArtifactLibraryRepository(
               eq(artifactsTable.version, expectedVersion),
             ),
           )
+          .for("update");
+        if (!current) return null;
+        if (writer.contributor) {
+          const listed = (await selectAgentViewers(tx, id)).find(
+            (a) => a.agentId === writer.agentId,
+          );
+          if (current.visibility === "private" || !listed?.canEdit) return null;
+        }
+        const [row] = await tx
+          .update(artifactsTable)
+          .set({ ...patch, updatedAt: new Date() })
+          .where(eq(artifactsTable.id, id))
           .returning(artifactColumns);
         if (!row) return null;
         await tx.insert(versionsTable).values({
@@ -504,7 +602,8 @@ export function createArtifactLibraryRepository(
           storageRef: row.storageRef,
           contentType: row.contentType,
           sizeBytes: row.sizeBytes,
-          author,
+          author: writer.author,
+          authorAgentId: writer.agentId ?? null,
         });
         return row;
       });
@@ -553,7 +652,48 @@ export function createArtifactLibraryRepository(
       return byArtifact;
     },
 
-    async updateSharing(id, owner, patch, nextViewers) {
+    listAgentViewers: (artifactId) => selectAgentViewers(db, artifactId),
+
+    async getArtifactOfAnyOwner(id) {
+      const [row] = await db
+        .select(artifactColumns)
+        .from(artifactsTable)
+        .where(eq(artifactsTable.id, id))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async listSharedWithAgent(agentId, limit) {
+      return db
+        .select(artifactColumns)
+        .from(agentViewersTable)
+        .innerJoin(
+          artifactsTable,
+          eq(artifactsTable.id, agentViewersTable.artifactId),
+        )
+        .where(
+          and(
+            eq(agentViewersTable.agentId, agentId),
+            ne(artifactsTable.visibility, "private"),
+          ),
+        )
+        .orderBy(desc(artifactsTable.updatedAt))
+        .limit(limit);
+    },
+
+    async recordAgentRead(artifactId, agentId, at) {
+      await db
+        .update(agentViewersTable)
+        .set({ lastReadAt: at })
+        .where(
+          and(
+            eq(agentViewersTable.artifactId, artifactId),
+            eq(agentViewersTable.agentId, agentId),
+          ),
+        );
+    },
+
+    async updateSharing(id, owner, patch, nextLists) {
       return db.transaction(async (tx) => {
         const [before] = await tx
           .select(artifactColumns)
@@ -564,7 +704,11 @@ export function createArtifactLibraryRepository(
           .for("update");
         if (!before) return null;
         const existing = await selectViewers(tx, id);
-        const viewers = nextViewers(before, existing);
+        const existingAgents = await selectAgentViewers(tx, id);
+        const { emails: viewers, agents } = nextLists(before, {
+          emails: existing,
+          agents: existingAgents,
+        });
         const [after] = await tx
           .update(artifactsTable)
           .set({ ...patch, updatedAt: new Date() })
@@ -589,10 +733,18 @@ export function createArtifactLibraryRepository(
               .values(added.map((email) => ({ artifactId: id, email })));
           }
         }
+        if (agents !== undefined)
+          await writeAgentViewers(tx, before, existingAgents, agents);
+        if (before.visibility === "private" && after!.visibility !== "private")
+          await tx
+            .update(agentViewersTable)
+            .set({ fromVersion: before.version })
+            .where(eq(agentViewersTable.artifactId, id));
         return {
           before,
           after: after!,
           viewers: await selectViewers(tx, id),
+          agents: await selectAgentViewers(tx, id),
         };
       });
     },

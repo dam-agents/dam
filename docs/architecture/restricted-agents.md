@@ -50,6 +50,7 @@ It refuses every request to the web app or the sign-in service too, also when th
 So a person's sign-in, typed in its browser or approved for its CLI, never works from its machine.
 
 No other Agent opens its Apps, and it opens no App it did not start ([apps](apps.md)).
+Its artifacts are shared with no Agent, and no artifact is shared with it ([shared-artifacts](shared-artifacts.md)).
 A list of any App refuses a Restricted Agent's id.
 
 ### Its Apps

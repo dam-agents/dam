@@ -11,6 +11,8 @@ const invalidatesLibrary = [
 const invalidatesLibraryAndArtifact = [
   ...invalidatesLibrary,
   trpc.artifactLibrary.get.queryKey(),
+  trpc.artifactLibrary.agentViewers.queryKey(),
+  trpc.sharedArtifacts.sharedWith.queryKey(),
 ];
 const invalidatesLibraryAndContent = [
   ...invalidatesLibraryAndArtifact,

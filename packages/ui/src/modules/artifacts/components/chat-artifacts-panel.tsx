@@ -1,5 +1,9 @@
 import { FolderAdd, Upload } from "@carbon/icons-react";
-import type { ArtifactFolder, LibraryArtifact } from "api-server-api";
+import type {
+  ArtifactFolder,
+  LibraryArtifact,
+  SharedArtifact,
+} from "api-server-api";
 import {
   type CSSProperties,
   Fragment,
@@ -24,7 +28,11 @@ import { EnvironmentsGroup } from "../../environments/components/environments-gr
 import { visibleEnvironments } from "../../environments/lib/environment-list.js";
 import { SidebarSection } from "../../sessions/components/sidebar-section.js";
 import { useDeleteFolder } from "../api/mutations.js";
-import { useArtifactFolders, useArtifacts } from "../api/queries.js";
+import {
+  useArtifactFolders,
+  useArtifacts,
+  useArtifactsSharedWith,
+} from "../api/queries.js";
 import {
   type FolderDropCallbacks,
   useFolderDropTarget,
@@ -44,12 +52,15 @@ import { PromptModelDialog } from "./prompt-model-dialog.js";
 import { RenameArtifactDialog } from "./rename-artifact-dialog.js";
 import { RetentionDialog } from "./retention-dialog.js";
 import { ShareDialog } from "./share-dialog.js";
+import { SharedWithAgentGroup } from "./shared-with-agent-group.js";
 import { SidebarFolderGroup } from "./sidebar-folder-group.js";
 import { UploadArtifactDialog } from "./upload-artifact-dialog.js";
 
 const EMPTY_ARTIFACTS: readonly LibraryArtifact[] = Object.freeze([]);
+const NONE_SHARED: readonly SharedArtifact[] = Object.freeze([]);
 const ALL_SCOPE = "__all__";
 const ENVIRONMENTS_KEY = "__environments__";
+const SHARED_KEY = "__shared__";
 const UPLOAD_HIGHLIGHT_MS = 3000;
 
 export function ChatArtifactsPanel({
@@ -73,6 +84,9 @@ export function ChatArtifactsPanel({
     open ? (agentId ? { agentId } : {}) : null,
   );
   const foldersQuery = useArtifactFolders(open);
+  const { data: sharedWithAgent = NONE_SHARED } = useArtifactsSharedWith(
+    open ? agentId : null,
+  );
   const listedEnvironments = useListedEnvironments(open);
   const { data: listed = EMPTY_ARTIFACTS } = artifactsQuery;
   const { data: folders = [] } = foldersQuery;
@@ -119,6 +133,12 @@ export function ChatArtifactsPanel({
           )
         : artifacts,
     [artifacts, term],
+  );
+  const shownShared = sharedWithAgent.filter(
+    (a) =>
+      !term ||
+      a.title.toLowerCase().includes(term) ||
+      a.fileName.toLowerCase().includes(term),
   );
   const inSharedAgent = useInSharedAgent({ agentId });
   const shownBytes = shown.reduce((sum, a) => sum + a.sizeBytes, 0);
@@ -301,7 +321,10 @@ export function ChatArtifactsPanel({
             listedEnvironments.refetch();
           }}
         />
-      ) : loading || (groups.length === 0 && environments.length === 0) ? (
+      ) : loading ||
+        (groups.length === 0 &&
+          environments.length === 0 &&
+          shownShared.length === 0) ? (
         <EmptyState bordered={false}>
           {loading
             ? "Loading…"
@@ -329,6 +352,21 @@ export function ChatArtifactsPanel({
                   collapseScope,
                   ENVIRONMENTS_KEY,
                   !(folderCollapse?.[ENVIRONMENTS_KEY] ?? false),
+                )
+              }
+            />
+          )}
+          {shownShared.length > 0 && (
+            <SharedWithAgentGroup
+              artifacts={shownShared}
+              openArtifactId={openArtifactId}
+              onOpen={openRow}
+              collapsed={folderCollapse?.[SHARED_KEY] ?? false}
+              onToggle={() =>
+                setFolderCollapsed(
+                  collapseScope,
+                  SHARED_KEY,
+                  !(folderCollapse?.[SHARED_KEY] ?? false),
                 )
               }
             />

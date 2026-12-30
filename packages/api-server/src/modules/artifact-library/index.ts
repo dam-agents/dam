@@ -1,6 +1,7 @@
 export {
   composeArtifactLibraryForOwner,
   composeShareViewer,
+  composeSharedArtifacts,
   composeArtifactExpirySweeper,
   composeRestrictedArtifactsCleanup,
   composeArtifactSnapshotSweeper,

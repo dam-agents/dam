@@ -1,7 +1,7 @@
 import { Add } from "@carbon/icons-react";
 import type { EnvironmentMemberAgent } from "api-server-api";
 import { VIEWER_ALLOWLIST_MAX } from "api-server-api";
-import { useCallback, useId, useState } from "react";
+import { type ReactNode, useCallback, useId, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { RemoveButton } from "@/components/ui/remove-button";
 import { timeAgo } from "@/lib/format-time";
 
+import { useAgentsList } from "../../agents/api/queries.js";
 import { useLookupAgent } from "../api/queries.js";
 
 // UNIT_BOUNDARY_DESCRIPTION: an Agent on a list as the editor holds it: what the server said of it, or, for one just added, what its lookup said.
@@ -17,10 +18,13 @@ export type ListedAgent = Pick<
   "agentId" | "name" | "ownerName"
 > & { lastOpenedAt?: string | null };
 
+const SUGGESTIONS_MAX = 5;
+
 /**
- * UNIT_BOUNDARY_DESCRIPTION: The Agents on an Environment list, of any
- * owner, beside its people. An Agent is added by its id, which the server
- * looks up first, so the list shows whose Agent it is before it is saved and
+ * UNIT_BOUNDARY_DESCRIPTION: The Agents on the share list of an Environment
+ * or an artifact, of any owner, beside its people. As the owner types, their
+ * own Agents of that name are suggested. Any other Agent is added by its id,
+ * which the server looks up first, so the list shows whose Agent it is before it is saved and
  * an id that names no Agent is never added. Each row says the Agent's name,
  * its owner and when it last opened what the list covers. It reports one
  * addition or removal at a time, never a whole list, so a lookup that
@@ -33,6 +37,11 @@ export function AgentMembersEditor({
   disabled,
   draft,
   onDraftChange,
+  excludeAgentId,
+  unknownMessage = "That id names no agent that can open an App",
+  emptyMessage = "No agents. Add one of yours by name, or any other by the id on its page, to let that agent open this from its sandbox.",
+  statusOf = lastOpened,
+  renderAccess,
 }: {
   agents: ListedAgent[];
   onAdd: (agent: ListedAgent) => void;
@@ -40,12 +49,37 @@ export function AgentMembersEditor({
   disabled: boolean;
   draft: string;
   onDraftChange: (draft: string) => void;
+  excludeAgentId?: string | null;
+  unknownMessage?: string;
+  emptyMessage?: string;
+  statusOf?: (agent: ListedAgent) => string;
+  renderAccess?: (agent: ListedAgent) => ReactNode;
 }) {
   const errorId = useId();
   const [error, setError] = useState<string | null>(null);
   const [looking, setLooking] = useState(false);
   const lookupAgent = useLookupAgent();
   const full = agents.length >= VIEWER_ALLOWLIST_MAX;
+  const ownAgents = useAgentsList();
+  const typed = draft.trim().toLowerCase();
+  const suggestions =
+    typed === "" || disabled || full
+      ? []
+      : ownAgents
+          .filter(
+            (a) =>
+              a.name.toLowerCase().includes(typed) &&
+              a.restricted !== true &&
+              a.id !== excludeAgentId &&
+              !agents.some((listed) => listed.agentId === a.id),
+          )
+          .slice(0, SUGGESTIONS_MAX);
+
+  function add(agent: ListedAgent) {
+    onAdd(agent);
+    onDraftChange("");
+    setError(null);
+  }
 
   async function handleAdd() {
     const id = draft.trim();
@@ -54,20 +88,27 @@ export function AgentMembersEditor({
       setError("This agent is already on the list");
       return;
     }
+    const [only, ...others] = suggestions;
+    if (only && others.length === 0) {
+      add({ agentId: only.id, name: only.name, ownerName: null });
+      return;
+    }
+    if (others.length > 0) {
+      setError("Pick one of your agents below, or type an agent's id");
+      return;
+    }
     setLooking(true);
     try {
       const found = await lookupAgent(id);
       if (!found.found) {
-        setError("That id names no agent that can open an App");
+        setError(unknownMessage);
         return;
       }
-      onAdd({
+      add({
         agentId: found.agentId,
         name: found.name,
         ownerName: found.ownerName,
       });
-      onDraftChange("");
-      setError(null);
     } catch {
       setError("Couldn't look the agent up. Try again.");
     } finally {
@@ -80,8 +121,8 @@ export function AgentMembersEditor({
       <div className="flex items-center gap-2">
         <Input
           size="sm"
-          placeholder="agent-…"
-          aria-label="Agent id"
+          placeholder="Your agent's name, or agent-…"
+          aria-label="Agent name or id"
           value={draft}
           variant={error ? "invalid" : "standard"}
           aria-invalid={error !== null}
@@ -109,16 +150,35 @@ export function AgentMembersEditor({
           <Add size={16} /> Add
         </Button>
       </div>
+      {suggestions.length > 0 && (
+        <ul
+          aria-label="Your agents"
+          className="-mt-1 rounded-md border border-border bg-popover p-1"
+          data-testid="agent-suggestions"
+        >
+          {suggestions.map((a) => (
+            <li key={a.id}>
+              <button
+                type="button"
+                className="flex h-8 w-full items-center rounded-md px-2 text-left text-sm text-foreground hover:bg-muted"
+                onClick={() =>
+                  add({ agentId: a.id, name: a.name, ownerName: null })
+                }
+              >
+                <span className="truncate">{a.name}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {error && (
         <p id={errorId} role="alert" className="text-xs text-danger">
           {error}
         </p>
       )}
-      {agents.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          No agents. An agent&apos;s id is on its page; add it to let that agent
-          open this from its sandbox.
-        </p>
+      {agents.length === 0 && suggestions.length > 0 ? null : agents.length ===
+        0 ? (
+        <p className="text-xs text-muted-foreground">{emptyMessage}</p>
       ) : (
         <ul
           className="-ml-1 max-h-32 overflow-y-auto pr-1"
@@ -140,9 +200,10 @@ export function AgentMembersEditor({
                   </span>
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  {lastOpened(a)}
+                  {statusOf(a)}
                 </span>
               </span>
+              {renderAccess?.(a)}
               <RemoveButton
                 label={`Remove ${a.name}`}
                 tooltip="Remove"

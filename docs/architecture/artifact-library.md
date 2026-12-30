@@ -19,9 +19,9 @@ Bytes live in the object store ([persistence](persistence.md)) and metadata in P
 ### Artifacts and versions
 
 An artifact is attributed to the Agent that published it, or to the sandbox's Agent when a person promotes a workspace file, or to the user for an upload.
-An Agent's own key changes only the artifacts that Agent published, and reads only those and its sub-agents' ones.
-So a person who talks to a shared Agent cannot reach the owner's other work through it.
-Folders are the owner's: an Agent's key is refused them, and files an artifact into a folder only by the id it is given.
+An Agent's own key changes only the artifacts that Agent published, and reads only those, its sub-agents' and those [shared with it](shared-artifacts.md).
+So a person who talks to a shared Agent cannot reach the owner's other work.
+Folders are the owner's: an Agent's key is refused them, and files an artifact only by a folder id it is given.
 The owner sees the whole library on the **Artifacts** page, and an Agent's chat lists that Agent's artifacts alone.
 An [Agent Editor](agent-editors.md) finds a Shared Agent's artifacts on their own Artifacts page and works with them as its owner does.
 The owner's folders stay hidden from them.
@@ -30,12 +30,12 @@ Every publish appends a version; the owner reads the whole history in the app, o
 A version records who wrote it and, when known, the Session that produced it.
 The CLI sends the calling Session's id with a publish, and the version records it only when the artifact's Agent holds that Session in its [Session directory](metrics.md).
 The id never authorizes the publish.
-Of two concurrent publishes, one wins and the other is refused.
+Of two concurrent publishes, one is refused.
 An owner's edit in the app names the version it changed and is refused when a newer one exists, so it never silently replaces an Agent's revision.
 
 An artifact's kind is fixed at creation, and no revision can change it, so a link vetted as plain text never starts serving HTML.
 
-From any surface that shows an artifact, the user can **continue** it: a new session opens on the publishing Agent with the artifact's reference in the composer and nothing sent.
+The user can **continue** an artifact: a new session opens on the publishing Agent with the artifact's reference in the composer and nothing sent.
 
 ### Interactive pages
 
@@ -56,6 +56,7 @@ The two that have a link share one URL on the share host, keyed by an unguessabl
   The page's chat is the exception: it is the owner's alone ([page-conversations](page-conversations.md)).
   A visitor signs in on the share host, and the artifact renders when the verified email matches a listed one.
   Anyone else sees a no-access page that shows neither the title nor the owner.
+  Its list can also name [Agents](shared-artifacts.md).
 - **Public** opens the link to anyone, and the slug is the whole access control.
   An interactive page's public link serves its snapshot ([interactive-pages](interactive-pages.md#live-page-or-snapshot)).
 
@@ -109,7 +110,7 @@ A **Sealed Page** is an artifact shown under a policy that keeps it from reachin
 ### Lifecycle
 
 Deleting an artifact removes its row, all its versions, its page data and its snapshot together, then deletes the bytes.
-A periodic sweep permanently removes artifacts whose retention date passed a grace window ago.
+A periodic sweep removes artifacts whose retention date passed a grace window ago.
 Deleting an Agent keeps its artifacts, but a Restricted Agent's go with it ([restricted-agent-content](restricted-agent-content.md#artifacts)).
 
 Every change raises a domain event, for live updates in open browsers.
@@ -118,7 +119,7 @@ Sharing counts only when an artifact leaves private.
 
 ## Guarantees
 
-- An Agent's key changes only the artifacts that Agent published, and reads only those and its sub-agents'.
+- An Agent's key changes the artifacts that Agent published, reads its sub-agents', and gets from another only what its share list gives.
 - An artifact's kind never changes after creation.
 - A share link only ever serves the current version, or an interactive page's latest snapshot.
 - Only the owner or an editor of its Agent, in the Share dialog, lifts a restriction or widens an interactive page's audience.
@@ -128,6 +129,7 @@ Sharing counts only when an artifact leaves private.
 
 ## Related
 
+- [shared-artifacts](shared-artifacts.md): artifacts shared with Agents.
 - [Apps](apps.md): the share host also fronts Apps.
 - [interactive-pages](interactive-pages.md): pages that talk to their Agent, page data and snapshots.
 - [sealed-pages](sealed-pages.md): what a Sealed Page may load, and why the policy comes from outside the page.

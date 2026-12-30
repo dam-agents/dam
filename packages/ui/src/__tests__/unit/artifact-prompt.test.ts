@@ -26,6 +26,7 @@ const artifact: LibraryArtifact = {
   agentId: "agent",
   sourcePath: null,
   icon: null,
+  description: null,
   visibility: "private",
   interactive: true,
   expiresAt: null,

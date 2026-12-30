@@ -13,11 +13,13 @@ import {
 import { Callout } from "@/components/ui/callout";
 
 import { trpc } from "../../../trpc.js";
+import { useAgent } from "../../agents/api/queries.js";
 import { useRefreshSnapshot } from "../api/mutations.js";
 import { useAudience } from "../hooks/use-audience.js";
 import { useInSharedAgent } from "../hooks/use-in-shared-agent.js";
 import { useShareForm } from "../hooks/use-share-form.js";
 import { PUBLIC_SHARE_TITLE, publicShareMessage } from "../lib/public-share.js";
+import { AgentAccessEditor } from "./agent-access-editor.js";
 import { ShareLinkField } from "./share-link-field.js";
 import { ShareVisibilityChoice } from "./share-visibility-choice.js";
 import { SnapshotCheck } from "./snapshot-check.js";
@@ -31,17 +33,27 @@ interface Props {
 const SNAPSHOT_SHARE_TITLE = "Share a snapshot with anyone who has the link?";
 
 export function ShareDialog({ artifact, onClose }: Props) {
-  const { form, shareUrl, needsPublicConfirm, submit, isPending } =
-    useShareForm(artifact, onClose);
+  const {
+    form,
+    agentAccess,
+    dirty,
+    shareUrl,
+    needsPublicConfirm,
+    submit,
+    isPending,
+  } = useShareForm(artifact, onClose);
+  const publisher = useAgent(artifact.agentId);
   const audience = useAudience(artifact);
   const inSharedAgent = useInSharedAgent(artifact);
   const [draftEmail, setDraftEmail] = useState("");
+  const [draftAgent, setDraftAgent] = useState("");
   const [confirmingPublic, setConfirmingPublic] = useState(false);
   const confirmShown = confirmingPublic && needsPublicConfirm;
   const visibility = form.watch("visibility");
   const hasLink = visibility !== "private" && shareUrl !== null;
   const hasPendingViewer =
-    visibility === "restricted" && draftEmail.trim().length > 0;
+    visibility === "restricted" &&
+    (draftEmail.trim().length > 0 || draftAgent.trim().length > 0);
   const snapshotShare = artifact.interactive;
   const [checked, setChecked] = useState(false);
   const onChecked = useCallback(() => setChecked(true), []);
@@ -76,12 +88,14 @@ export function ShareDialog({ artifact, onClose }: Props) {
           disabled={isPending}
           draft={draftEmail}
           onDraftChange={setDraftEmail}
-          {...(inSharedAgent && field.value.length === 0
-            ? {
-                caption:
-                  "Only the agent's owner can open the link. Add people to share it.",
-              }
-            : {})}
+          {...(agentAccess.agents.length > 0 && field.value.length === 0
+            ? { caption: "No people yet. Add people to share it with them." }
+            : inSharedAgent && field.value.length === 0
+              ? {
+                  caption:
+                    "Only the agent's owner can open the link. Add people to share it.",
+                }
+              : {})}
         />
       )}
     />
@@ -156,6 +170,16 @@ export function ShareDialog({ artifact, onClose }: Props) {
                 )}
               />
               {visibility === "restricted" && viewerEditor}
+              {visibility === "restricted" &&
+                publisher?.restricted !== true && (
+                  <AgentAccessEditor
+                    artifact={artifact}
+                    access={agentAccess}
+                    disabled={isPending}
+                    draft={draftAgent}
+                    onDraftChange={setDraftAgent}
+                  />
+                )}
               {artifact.interactive && visibility === "restricted" && (
                 <Callout
                   tone="warning"
@@ -182,15 +206,10 @@ export function ShareDialog({ artifact, onClose }: Props) {
               )}
               {hasPendingViewer && (
                 <p role="status" className="text-xs text-muted-foreground">
-                  Add the email address to the list or clear it before saving.
+                  Add what you typed to its list or clear it before saving.
                 </p>
               )}
-              {hasLink && (
-                <ShareLinkField
-                  url={shareUrl}
-                  primary={!form.formState.isDirty}
-                />
-              )}
+              {hasLink && <ShareLinkField url={shareUrl} primary={!dirty} />}
             </div>
           </DialogBody>
           <DialogActions
@@ -200,7 +219,7 @@ export function ShareDialog({ artifact, onClose }: Props) {
             pendingLabel="Saving…"
             pending={isPending}
             cancelDisabled={isPending}
-            disabled={!form.formState.isDirty || hasPendingViewer}
+            disabled={!dirty || hasPendingViewer}
             onSubmit={onSave}
           />
         </>

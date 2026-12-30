@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { Readable } from "node:stream";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LibraryArtifact } from "api-server-api";
+import type { LibraryArtifact, SharedArtifact } from "api-server-api";
 import { buildCreateCommand } from "../modules/artifact/commands/create.js";
 import { buildDataCommands } from "../modules/artifact/commands/data.js";
 import { buildDownloadCommand } from "../modules/artifact/commands/download.js";
@@ -33,6 +33,7 @@ function artifact(overrides: Partial<LibraryArtifact> = {}): LibraryArtifact {
     id: "art-1",
     title: "Weekly report",
     icon: "📈",
+    description: null,
     slug: "slug-1",
     kind: "markdown",
     contentType: "text/markdown",
@@ -49,6 +50,31 @@ function artifact(overrides: Partial<LibraryArtifact> = {}): LibraryArtifact {
     shareUrl: null,
     viewers: [],
     createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function sharedArtifact(
+  overrides: Partial<SharedArtifact> = {},
+): SharedArtifact {
+  return {
+    id: "art-9",
+    sharedWithYou: true,
+    title: "Launch numbers",
+    description: "Signups of the launch",
+    icon: null,
+    kind: "markdown",
+    contentType: "text/markdown",
+    fileName: "numbers.md",
+    sizeBytes: 6,
+    version: 4,
+    fromVersion: 2,
+    interactive: false,
+    canEdit: true,
+    agentName: "analyst",
+    ownerName: "Ben",
+    opensInApp: false,
     updatedAt: "2026-12-01T00:00:00.000Z",
     ...overrides,
   };
@@ -85,6 +111,11 @@ function world() {
       tooLarge: false,
     })),
   };
+  const sharing = {
+    get: vi.fn(async (_input: object): Promise<SharedArtifact | null> => null),
+    sharedWith: vi.fn(async (_input: object): Promise<SharedArtifact[]> => []),
+    publish: vi.fn(async (_input: object) => sharedArtifact({ version: 5 })),
+  };
   const transfer = {
     put: vi.fn(async (_url: string, _file: Blob, _type: string) => {}),
     get: vi.fn(async () => Readable.from([Buffer.from("bytes")])),
@@ -107,9 +138,14 @@ function world() {
           get: { query: library.get },
           getContent: { query: library.getContent },
         },
+        sharedArtifacts: {
+          get: { query: sharing.get },
+          sharedWith: { query: sharing.sharedWith },
+          publish: { mutate: sharing.publish },
+        },
       }) as unknown as TrpcClient,
   };
-  return { deps, library, transfer };
+  return { deps, library, sharing, transfer };
 }
 
 let dir: string;
@@ -387,5 +423,48 @@ describe("dam artifact list and get", () => {
       "dam artifact download",
     );
     expect(commandOutput.stderr).toBe("");
+  });
+});
+
+describe("an artifact shared with the agent", () => {
+  // TEST_SCENARIO: nothing announces a share, so the list is where the agent finds it: marked, with whom it comes from and what it is for.
+  it("is listed beside its own", async () => {
+    const { deps, sharing } = world();
+    sharing.sharedWith.mockResolvedValue([sharedArtifact()]);
+    const out = await runCommand(buildListCommand(deps), []);
+    expect(sharing.sharedWith).toHaveBeenCalledWith({ agentId: AGENT });
+    expect(out).toContain("Weekly report");
+    expect(out).toContain("shared by analyst, Ben");
+    expect(out).toContain("Launch numbers — Signups of the launch");
+    const json = await runCommand(buildListCommand(deps), ["--json"]);
+    expect(JSON.parse(json)).toMatchObject([
+      { id: "art-1" },
+      { id: "art-9", sharedWithYou: true },
+    ]);
+  });
+
+  // TEST_SCENARIO: the agent publishes a new version with the version it changed, through the share and never as its own artifact; anything but the content is refused before a call.
+  it("takes a new version and nothing else", async () => {
+    const { deps, library, sharing } = world();
+    sharing.get.mockResolvedValue(sharedArtifact());
+    const path = await file("numbers.md", "54\n");
+    await runCommand(buildUpdateCommand(deps), [
+      "art-9",
+      path,
+      "--base-version",
+      "4",
+    ]);
+    expect(sharing.publish).toHaveBeenCalledWith({
+      id: "art-9",
+      content: "54\n",
+      expectedVersion: 4,
+    });
+    await runCommand(
+      buildUpdateCommand(deps),
+      ["art-9", "--title", "Mine"],
+      EXIT_INVALID_INPUT,
+    );
+    expect(library.update).not.toHaveBeenCalled();
+    expect(sharing.publish).toHaveBeenCalledTimes(1);
   });
 });

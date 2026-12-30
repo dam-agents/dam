@@ -505,6 +505,7 @@ dam artifact folder list
 dam artifact share <artifact-id>
 dam artifact share <artifact-id> --add ada@example.com --add bob@example.com
 dam artifact share <artifact-id> --remove bob@example.com
+dam artifact share <artifact-id> --add-agent agent-1a2b3c
 dam artifact share <artifact-id> --public
 dam artifact share <artifact-id> --private
 ```
@@ -514,7 +515,8 @@ dam artifact share <artifact-id> --private
 Inside an agent, a new version records the session it was published from; `--session <id>` names another of the agent's sessions.
 `data` reads and writes the page data of an interactive page, and `folder` manages the user's folders.
 `dam artifact delete` removes every version, the page data and the share link for good.
-Without flags, `dam artifact share` only shows who can open the artifact: its level, its link and its viewers.
+Without flags, `dam artifact share` only shows who can open the artifact: its level, its link, its viewers and its agents.
+`--add-agent` lets another agent, of any owner, read it, and `--add-agent-editor` lets it publish new versions too; only a person signed in uses them.
 `--add` gives people access by email and makes the artifact restricted, so only the user and its viewers can open the link once they sign in with that address.
 `--remove` takes people off the list and keeps the level, `--public` opens the link to anyone with no sign-in, and `--private` closes the link of a public artifact.
 A restricted artifact stays restricted: only the user makes it private or public, in the web app's Share dialog.

@@ -225,6 +225,13 @@
       "when": 1798447870218,
       "tag": "0031_grant_held_as_parent",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798623814209,
+      "tag": "0032_artifact_agent_viewers",
+      "breakpoints": true
     }
   ]
 }

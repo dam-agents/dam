@@ -34,7 +34,7 @@ export function VersionList({
           version.author === "user"
             ? "You"
             : version.author === "agent"
-              ? agentLabel
+              ? (version.sharedAgentName ?? agentLabel)
               : null;
         return (
           <li key={version.version}>

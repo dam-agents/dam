@@ -1530,6 +1530,8 @@ export const libraryArtifacts = pgTable(
       onDelete: "set null",
     }),
     title: text("title").notNull(),
+    // UNIT_BOUNDARY_DESCRIPTION: what the artifact is for, in a sentence or two, for a person or an Agent that did not make it; null when nobody wrote one.
+    description: text("description"),
     icon: text("icon"),
     slug: text("slug").notNull(),
     sourcePath: text("source_path"),
@@ -1590,6 +1592,8 @@ export const libraryArtifactVersions = pgTable(
     version: integer("version").notNull(),
     sessionId: text("session_id"),
     author: text("author"),
+    // UNIT_BOUNDARY_DESCRIPTION: the Agent that wrote the version, when an Agent did; null for a person's version and for one stored before Agents were told apart, which the artifact's own Agent wrote.
+    authorAgentId: text("author_agent_id"),
     storageRef: text("storage_ref").notNull(),
     contentType: text("content_type").notNull(),
     sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
@@ -1617,6 +1621,27 @@ export const libraryArtifactViewers = pgTable(
       .notNull(),
   },
   (table) => [primaryKey({ columns: [table.artifactId, table.email] })],
+);
+
+// UNIT_BOUNDARY_DESCRIPTION: the Agents, of any owner, an artifact is shared with, beside its people: what each may do, and the first version it reads, which is the one that was current when the artifact was shared with it. An Agent's rows go when it is deleted, so a later Agent never inherits one.
+export const libraryArtifactAgentViewers = pgTable(
+  "library_artifact_agent_viewers",
+  {
+    artifactId: text("artifact_id")
+      .notNull()
+      .references(() => libraryArtifacts.id, { onDelete: "cascade" }),
+    agentId: text("agent_id").notNull(),
+    canEdit: boolean("can_edit").notNull().default(false),
+    fromVersion: integer("from_version").notNull(),
+    addedAt: timestamp("added_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    lastReadAt: timestamp("last_read_at", { withTimezone: true }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.artifactId, table.agentId] }),
+    index("library_artifact_agent_viewers_agent_idx").on(table.agentId),
+  ],
 );
 
 export const libraryArtifactPieces = pgTable(

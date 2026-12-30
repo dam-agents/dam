@@ -55,13 +55,15 @@ export interface EnvironmentResource {
   members: { emails: readonly string[]; agents: readonly string[] };
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: an artifact, under the Agent that made it, or under the account for one of the owner's own, with its visibility and the verified emails on its Viewer Allowlist. */
+/* UNIT_BOUNDARY_DESCRIPTION: an artifact, under the Agent that made it, or under the account for one of the owner's own, with its visibility and who it is shared with: the verified emails on its Viewer Allowlist, and the ids of the Agents on its share list, those who may also publish versions named again in `editingAgents`. */
 export interface ArtifactResource {
   kind: "artifact";
   id: string;
   holder: AgentResource | AccountResource;
   visibility: ArtifactVisibility;
   viewers: readonly string[];
+  viewingAgents: readonly string[];
+  editingAgents: readonly string[];
 }
 
 export type Resource =

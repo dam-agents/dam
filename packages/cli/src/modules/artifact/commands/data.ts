@@ -6,6 +6,7 @@ import { renderTable } from "../../shared/render-table.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
+import { sharedWithThisAgent } from "./shared-with-agent.js";
 import {
   collect,
   createSender,
@@ -13,6 +14,12 @@ import {
   piecesOf,
   type ArtifactCommandDeps,
 } from "./shared.js";
+
+const PIECE_REFUSAL = {
+  "not-found": "the page has no piece of that name",
+  "not-allowed": "only an interactive page has page data",
+  unavailable: "the page has no data to show yet",
+} as const;
 
 function render(pieces: readonly PageDataPiece[]): string {
   if (pieces.length === 0) return "No page data.\n";
@@ -136,6 +143,25 @@ function buildListCommand(deps: ArtifactCommandDeps): Command {
       ) => {
         const host = await resolveActiveHost(deps, opts.server);
         const trpc = deps.buildTrpc(host);
+        if (await sharedWithThisAgent(trpc, host, id)) {
+          const listed = await trpcCall(() =>
+            trpc.sharedArtifacts.listPieceNames.query({
+              id,
+              ...(opts.prefix ? { prefix: opts.prefix } : {}),
+            }),
+          );
+          exitOnServiceError(listed, host);
+          if (!listed.value.ok) fail(PIECE_REFUSAL[listed.value.reason]);
+          const { names } = listed.value;
+          return writeStdoutAndExit(
+            opts.json
+              ? `${JSON.stringify(names.map((name) => ({ name })))}\n`
+              : names.length === 0
+                ? "No page data.\n"
+                : renderTable([["NAME"], ...names.map((name) => [name])]),
+            EXIT_SUCCESS,
+          );
+        }
         const result = await trpcCall(() =>
           trpc.artifactLibrary.pageData.query({
             id,
@@ -148,9 +174,45 @@ function buildListCommand(deps: ArtifactCommandDeps): Command {
     );
 }
 
+function buildGetCommand(deps: ArtifactCommandDeps): Command {
+  return new Command("get")
+    .description(
+      "Print one page data piece of an interactive page, your own or one shared with you",
+    )
+    .argument("<artifact-id>", "the interactive page's id")
+    .argument("<name>", "the piece's name, as `data list` shows it")
+    .option(
+      "--server <url>",
+      "override the configured server URL for this call",
+    )
+    .addHelpText(
+      "after",
+      "\nThe piece's bytes go to standard output as they are, so send a binary one to a file.\n" +
+        "\nExample:\n  dam artifact data get 3f2a9c data/costs.json > costs.json\n",
+    )
+    .action(async (id: string, name: string, opts: { server?: string }) => {
+      const host = await resolveActiveHost(deps, opts.server);
+      const trpc = deps.buildTrpc(host);
+      const shared = await sharedWithThisAgent(trpc, host, id);
+      const piece = await trpcCall(() =>
+        shared
+          ? trpc.sharedArtifacts.readPiece.query({ id, name })
+          : trpc.artifactLibrary.readPiece.query({ id, name }),
+      );
+      exitOnServiceError(piece, host);
+      if (!piece.value.ok) fail(PIECE_REFUSAL[piece.value.reason]);
+      const { body, encoding } = piece.value;
+      return writeStdoutAndExit(
+        encoding === "base64" ? Buffer.from(body, "base64") : body,
+        EXIT_SUCCESS,
+      );
+    });
+}
+
 export function buildDataCommands(deps: ArtifactCommandDeps): Command[] {
   return [
     buildListCommand(deps),
+    buildGetCommand(deps),
     buildSetCommand(deps),
     buildDeleteCommand(deps),
   ];

@@ -12,10 +12,12 @@ import type { XactTxLock } from "../../core/xact-lock.js";
 import type { SubPseudonymizer } from "../../core/sub-pseudonymizer.js";
 import type { SatellitesComposition } from "../../modules/satellites/index.js";
 import type {
+  Authenticated,
   E2eService,
   HarnessCatalog,
   LiveEventsService,
   ProviderStatusService,
+  SharedArtifactsService,
   TermsService,
 } from "api-server-api";
 import type {
@@ -208,5 +210,6 @@ export interface ApiServerDeps {
   sessionPresence: SessionPresence;
   wakeAgent: (agentId: string) => Promise<void>;
   artifactLibraryFor: ArtifactLibraryFor;
+  sharedArtifactsFor: (caller: Authenticated) => SharedArtifactsService;
   sessionMessages: SessionMessages;
 }

@@ -26,6 +26,28 @@ export function useArtifact(id: string | null) {
   });
 }
 
+export function useArtifactAgentViewers(id: string | null) {
+  return useQuery({
+    ...trpc.artifactLibrary.agentViewers.queryOptions(id ? { id } : skipToken),
+    refetchOnMount: "always",
+    meta: { errorToast: "Couldn't load the agents it is shared with" },
+  });
+}
+
+const SHARED_REFRESH_MS = 30_000;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the artifacts shared with an Agent. Another owner's share raises no hint for this person, so an open list asks again now and then. */
+export function useArtifactsSharedWith(agentId: string | null) {
+  return useQuery({
+    ...trpc.sharedArtifacts.sharedWith.queryOptions(
+      agentId ? { agentId } : skipToken,
+    ),
+    refetchOnMount: "always",
+    refetchInterval: SHARED_REFRESH_MS,
+    meta: { errorToast: "Couldn't load the artifacts shared with this agent" },
+  });
+}
+
 export function useArtifactFolders(enabled = true) {
   return useQuery({
     ...trpc.artifactLibrary.listFolders.queryOptions(
