@@ -1,0 +1,128 @@
+{
+  "SchemaVersion": 2,
+  "ArtifactName": "mirror.gcr.io/coredns/coredns:1.15.0",
+  "ArtifactType": "container_image",
+  "Metadata": {
+    "OS": {
+      "Family": "debian",
+      "Name": "12.15"
+    }
+  },
+  "Results": [
+    {
+      "Target": "mirror.gcr.io/coredns/coredns:1.15.0 (debian 12.15)",
+      "Class": "os-pkgs",
+      "Type": "debian",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "DLA-4845-1",
+          "PkgName": "ca-certificates",
+          "InstalledVersion": "20250419~deb12u1",
+          "FixedVersion": "20250419~deb12u2",
+          "Status": "fixed",
+          "PrimaryURL": null,
+          "Severity": "UNKNOWN",
+          "CVSS": null,
+          "PublishedDate": null
+        }
+      ]
+    },
+    {
+      "Target": "coredns",
+      "Class": "lang-pkgs",
+      "Type": "gobinary",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2026-26017",
+          "PkgName": "github.com/coredns/coredns",
+          "InstalledVersion": "v0.0.0-20261021021732-a6fde3fe339c",
+          "FixedVersion": "1.14.2",
+          "Status": "fixed",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-26017",
+          "Severity": "HIGH",
+          "CVSS": {
+            "ghsa": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N",
+              "V3Score": 7.7
+            },
+            "nvd": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:N/A:N",
+              "V3Score": 6.3
+            },
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N",
+              "V3Score": 7.7
+            }
+          },
+          "PublishedDate": "2026-03-06T16:16:10.397Z"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-35579",
+          "PkgName": "github.com/coredns/coredns",
+          "InstalledVersion": "v0.0.0-20261021021732-a6fde3fe339c",
+          "FixedVersion": "1.14.3",
+          "Status": "fixed",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-35579",
+          "Severity": "HIGH",
+          "CVSS": {
+            "ghsa": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+              "V40Vector": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
+              "V3Score": 7.5,
+              "V40Score": 8.2
+            },
+            "nvd": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+              "V3Score": 9.8
+            },
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+              "V3Score": 7.5
+            }
+          },
+          "PublishedDate": "2026-05-05T21:16:22.247Z"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-97044",
+          "PkgName": "golang.org/x/net",
+          "InstalledVersion": "v0.60.0",
+          "FixedVersion": "0.64.0",
+          "Status": "fixed",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-97044",
+          "Severity": "HIGH",
+          "CVSS": {
+            "bitnami": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+              "V3Score": 7.5
+            },
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+              "V3Score": 7.5
+            }
+          },
+          "PublishedDate": "2026-12-10T22:21:08.41Z"
+        },
+        {
+          "VulnerabilityID": "CVE-2026-97044",
+          "PkgName": "stdlib",
+          "InstalledVersion": "v1.27.3",
+          "FixedVersion": "1.26.12, 1.27.5",
+          "Status": "fixed",
+          "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-97044",
+          "Severity": "HIGH",
+          "CVSS": {
+            "bitnami": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+              "V3Score": 7.5
+            },
+            "redhat": {
+              "V3Vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+              "V3Score": 7.5
+            }
+          },
+          "PublishedDate": "2026-12-10T22:21:08.41Z"
+        }
+      ]
+    }
+  ]
+}
