@@ -131,12 +131,14 @@ describe("agent card on Home and in the picker", () => {
     expect(picker(0)).not.toContain("active schedule");
   });
 
-  it("TEST_SCENARIO: a Restricted Agent shows its Restricted badge on Home and in the picker", () => {
+  it("TEST_SCENARIO: a Restricted Agent shows its Restricted badge once on Home and in the picker", () => {
     const onHome = home(restricted);
     expect(onHome).toMatch(
       /<button[^>]*data-testid="restricted-agent-badge"[^>]*>.*Restricted<\/button>/,
     );
     const inPicker = picker(0, restricted);
+    for (const html of [onHome, inPicker])
+      expect(html.match(/Restricted</g)).toHaveLength(1);
     expect(inPicker).toMatch(
       /<span[^>]*data-testid="restricted-agent-badge"[^>]*>.*Restricted<\/span>/,
     );
