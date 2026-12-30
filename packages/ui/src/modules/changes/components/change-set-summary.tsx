@@ -1,6 +1,7 @@
 import { Launch } from "@carbon/icons-react";
 import type { ChangeSet, ChangeSetDiff } from "agent-runtime-api";
 
+import { AgentLink } from "../../agents/components/agent-link.js";
 import { DiffStatText } from "./diff-stat-text.js";
 
 function plural(count: number, word: string): string {
@@ -34,15 +35,13 @@ export function ChangeSetSummary({
         </span>
       )}
       {changeSet.pullRequest && (
-        <a
+        <AgentLink
           href={changeSet.pullRequest.url}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1 text-accent hover:underline"
+          className="inline-flex cursor-pointer items-center gap-1 text-accent hover:underline"
         >
           Pull request #{changeSet.pullRequest.number}
           <Launch size={12} />
-        </a>
+        </AgentLink>
       )}
     </div>
   );

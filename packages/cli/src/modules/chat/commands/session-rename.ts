@@ -12,6 +12,7 @@ import {
 } from "../../shared/preflight.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
+import { printable } from "../../shared/printable.js";
 
 /* UNIT_BOUNDARY_DESCRIPTION: `dam session rename` sets or clears the title a person sees for one of an Agent's sessions. Without a session id it renames the Session the command runs in, read from the variables its harness sets; the id only says which session, and the server decides whether the caller may rename it. */
 export function buildSessionRenameCommand(
@@ -85,7 +86,7 @@ export function buildSessionRenameCommand(
             ? `${JSON.stringify(result.value)}\n`
             : result.value.title === null
               ? `✓ Cleared the title of session ${sessionId}.\n`
-              : `✓ Renamed session ${sessionId} to "${result.value.title}".\n`,
+              : `✓ Renamed session ${sessionId} to "${printable(result.value.title)}".\n`,
         );
         process.exit(EXIT_SUCCESS);
       },

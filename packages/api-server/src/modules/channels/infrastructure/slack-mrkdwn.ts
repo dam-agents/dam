@@ -171,3 +171,31 @@ export function markdownToSections(markdown: string): SlackBlock[] {
     text: { type: "mrkdwn", text },
   }));
 }
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's text as Slack blocks that
+ * show it exactly as written. A `plain_text` section reads no markup, so a
+ * link cannot carry a label that hides its address, and nothing in the text
+ * names an image or a card for Slack to load. A section holds at most 3000
+ * characters, so long text is cut at a line break where one is near, and
+ * never inside a surrogate pair.
+ */
+export function plainTextSections(text: string): SlackBlock[] {
+  const pieces: string[] = [];
+  let rest = text;
+  while (rest.length > SECTION_CHARS) {
+    const br = rest.lastIndexOf("\n", SECTION_CHARS);
+    let at = br > SECTION_CHARS / 2 ? br : SECTION_CHARS;
+    const before = rest.charCodeAt(at - 1);
+    if (br !== at && before >= 0xd800 && before <= 0xdbff) at -= 1;
+    pieces.push(rest.slice(0, at));
+    rest = rest.slice(at).replace(/^\n/, "");
+  }
+  pieces.push(rest);
+  return pieces
+    .filter((piece) => piece.trim() !== "")
+    .map((piece) => ({
+      type: "section",
+      text: { type: "plain_text", text: piece, emoji: true },
+    }));
+}

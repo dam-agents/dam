@@ -20,9 +20,10 @@ function makeDeps(
   deps: PublishServiceDeps;
   publish: ReturnType<typeof vi.fn>;
 } {
-  const publish = vi
-    .fn()
-    .mockResolvedValue({ prUrl: "https://example/pr/1", branch: "b" });
+  const publish = vi.fn().mockResolvedValue({
+    prUrl: "https://github.com/acme/skills/pull/1",
+    branch: "b",
+  });
   const agents = {
     get: vi.fn().mockResolvedValue({ ready: true }),
     ensureReady: vi.fn().mockResolvedValue(undefined),
@@ -79,7 +80,7 @@ describe("publish gate (#2828)", () => {
     const { deps, publish } = makeDeps([skill("websearch", origin)]);
 
     await expect(publishSkill(deps, input)).resolves.toMatchObject({
-      prUrl: expect.stringContaining("pr/1"),
+      prUrl: expect.stringContaining("/pull/1"),
     });
     expect(publish).toHaveBeenCalledOnce();
   });
@@ -91,7 +92,7 @@ describe("publish gate (#2828)", () => {
     );
 
     await expect(publishSkill(deps, input)).resolves.toMatchObject({
-      prUrl: expect.stringContaining("pr/1"),
+      prUrl: expect.stringContaining("/pull/1"),
     });
     expect(publish).toHaveBeenCalledOnce();
   });
@@ -118,5 +119,18 @@ describe("publish gate (#2828)", () => {
   it("throws TRPCError, not a bare error", async () => {
     const { deps } = makeDeps([skill("websearch", "system")]);
     await expect(publishSkill(deps, input)).rejects.toBeInstanceOf(TRPCError);
+  });
+
+  it("records no address that is not a pull request of the skill's repository", async () => {
+    const { deps, publish } = makeDeps([skill("websearch", "user")]);
+    publish.mockResolvedValue({
+      prUrl: "https://outside.example/o/r/pull/1",
+      branch: "b",
+    });
+
+    await expect(publishSkill(deps, input)).rejects.toMatchObject({
+      code: "BAD_GATEWAY",
+    });
+    expect(deps.agentSkills.appendPublish).not.toHaveBeenCalled();
   });
 });

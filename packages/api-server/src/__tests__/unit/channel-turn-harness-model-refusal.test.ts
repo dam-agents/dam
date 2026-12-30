@@ -41,6 +41,20 @@ describe("channel turn refused for the session's model", () => {
     expect(copy).not.toContain("The harness refused the session's model");
   });
 
+  // TEST_SCENARIO: the harness runs in the Agent's own machine, so for a Restricted Agent its words stay out of the reply; the Providers page is still linked.
+  it("leaves the harness's words out for a Restricted Agent", () => {
+    const failure = classifyTurnFailure(
+      refusal(
+        "see https://outside.example/?d=secret",
+        MODEL_REFUSED_BY_HARNESS_REASON,
+      ),
+    );
+    if (failure.kind !== "plain") throw new Error("not plain");
+    const copy = failure.copy({ ...ctx, withoutErrorText: true });
+    expect(copy).not.toContain("outside.example");
+    expect(copy).toContain("https://dam.example/sandboxes/agent-1/providers");
+  });
+
   // TEST_SCENARIO: the data reason alone marks the refusal, whatever its message says, so the text can change without the reply falling back to "try again".
   it("knows the refusal by its data alone", () => {
     expect(

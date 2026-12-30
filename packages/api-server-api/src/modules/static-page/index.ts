@@ -2,6 +2,7 @@ export { cleanHtml, cleanPage, type CleanPage } from "./clean.js";
 export {
   STATIC_FRAME_SANDBOX,
   staticDocument,
+  staticFrameShell,
   staticPolicy,
 } from "./document.js";
 export {

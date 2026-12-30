@@ -46,3 +46,15 @@ ${page.styles}
 ${page.bodyAttributes}${page.body}</body>
 </html>`;
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: the frame the web app puts a static page in: an outer document that holds the page in a frame of its own. A browser lets a frame load a new address by itself when a link in it is followed, and no rule of the page's own document stops that. The outer document's rule does: its frames load nothing by address, so a link the cleaner missed cannot move the page's frame to an outside address. Both frames carry the same sandbox, so links the cleaner wrote still open in a new tab. */
+export function staticFrameShell(html: string, title: string): string {
+  const policy =
+    "default-src 'none'; style-src 'unsafe-inline'; frame-src 'none'";
+  return `<!doctype html>
+<meta http-equiv="Content-Security-Policy" content="${escaped(policy)}">
+<meta name="referrer" content="no-referrer">
+<title>${escaped(title)}</title>
+<style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style>
+<body><iframe title="${escaped(title)}" sandbox="${STATIC_FRAME_SANDBOX}" referrerpolicy="no-referrer" srcdoc="${escaped(html)}"></iframe></body>`;
+}

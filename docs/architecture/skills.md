@@ -68,6 +68,7 @@ An owner, an editor of the Agent, or the Agent itself can **publish** a Local Sk
 For a [Restricted Agent](restricted-agents.md#what-only-a-person-publishes), only a person signed in can.
 The Agent's own machine opens it, through its gateway with the GitHub access the Agent holds.
 A **Skill Publish Record** logs each publish, and its skill shows a badge with the pull request's state.
+The Agent's machine reports the pull request, so the record keeps its address only as one of that source's repository.
 A background job reads that state, and a merged or closed state is final.
 The job asks GitHub anonymously first, then a running agent of the owner, and never wakes a sleeping agent for a badge.
 A merged standalone skill can be handed to its source, which turns it into an Installed Skill Ref.

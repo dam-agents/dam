@@ -3,6 +3,7 @@ import { exitOnAgentCallError } from "../../agent/commands/errors.js";
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { EXIT_RUNTIME_FAILURE, EXIT_SUCCESS } from "../../shared/exit-codes.js";
 import { openAgentFilesClient, type FileCommandDeps } from "./shared.js";
+import { printable } from "../../shared/printable.js";
 
 interface TreeEntry {
   path: string;
@@ -112,7 +113,9 @@ export function buildFileListCommand(deps: FileCommandDeps): Command {
 
         const out = opts.json
           ? `${JSON.stringify(entries)}\n`
-          : entries.map((e) => `${e.path}${entrySuffix[e.type]}\n`).join("");
+          : entries
+              .map((e) => `${printable(e.path)}${entrySuffix[e.type]}\n`)
+              .join("");
         return writeStdoutAndExit(out, EXIT_SUCCESS);
       },
     );

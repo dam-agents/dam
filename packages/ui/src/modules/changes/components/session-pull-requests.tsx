@@ -1,6 +1,7 @@
 import { LogoGithub } from "@carbon/icons-react";
 import type { SessionRepository } from "agent-runtime-api";
 
+import { AgentLink } from "../../agents/components/agent-link.js";
 import { pullRequestLinks } from "../lib/pull-request-links.js";
 
 export function SessionPullRequests({
@@ -17,17 +18,15 @@ export function SessionPullRequests({
       aria-label="Pull requests of this session"
     >
       {links.map((link) => (
-        <a
+        <AgentLink
           key={link.url}
           href={link.url}
-          target="_blank"
-          rel="noreferrer"
           title={link.title}
-          className="flex min-w-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground hover:underline"
+          className="flex cursor-pointer min-w-0 items-center gap-1 text-sm text-muted-foreground hover:text-foreground hover:underline"
         >
           <LogoGithub size={14} className="shrink-0" />
           <span className="truncate">{link.label}</span>
-        </a>
+        </AgentLink>
       ))}
     </span>
   );

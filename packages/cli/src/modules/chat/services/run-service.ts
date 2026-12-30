@@ -28,6 +28,7 @@ import {
 import { acpUrl } from "../infrastructure/acp-session-client.js";
 import { RECONNECT_BACKOFF_MS } from "../domain/reconnect-backoff.js";
 import type { BootstrapContext, BootstrapError } from "./chat-service.js";
+import { printable } from "../../shared/printable.js";
 
 export const DEFAULT_RUN_TIMEOUT_SECONDS = 3600;
 
@@ -209,7 +210,7 @@ export function stallLine(
     sessionId?: unknown;
     toolCall?: { title?: unknown; rawInput?: { approvalId?: unknown } };
   };
-  const title =
+  const shown =
     typeof params.toolCall?.title === "string"
       ? params.toolCall.title
       : "tool call";
@@ -220,6 +221,7 @@ export function stallLine(
       : typeof params.sessionId === "string"
         ? acpNativeRowId(agentId, params.sessionId, request.rpcId)
         : null;
+  const title = printable(shown);
   return approvalId === null
     ? `run stalled on a permission request (${title}) — see: dam approval list`
     : `run stalled on a permission request (${title}) — resolve with: dam approval approve ${approvalId}`;

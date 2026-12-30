@@ -3,11 +3,18 @@ import type { SessionRepository } from "agent-runtime-api";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
+import { AgentLink } from "../../agents/components/agent-link.js";
 import { repositoryShortName } from "../lib/pull-request-links.js";
 import { pullRequestStatus } from "../lib/pull-request-state.js";
 
 const SHOWN_REPOSITORIES = 3;
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the repositories of a session in its sidebar
+ * row. The address of a pull request comes from the Agent's own machine, so
+ * its link follows the mark of the Agent whose content scope it is shown
+ * in, as a link in a chat does; with no scope it asks before it opens.
+ */
 export function SessionRepositoryBadges({
   repositories,
 }: {
@@ -45,19 +52,21 @@ export function SessionRepositoryBadges({
               {repositoryShortName(repository.name)}
             </span>
             {repository.pullRequest && (
-              <a
-                href={repository.pullRequest.url}
-                target="_blank"
-                rel="noreferrer"
-                className={cn(
-                  "hover:underline",
-                  !status?.label && "text-accent",
-                  status?.struck && "line-through",
-                )}
+              <span
                 onClick={(event) => event.stopPropagation()}
+                onKeyDown={(event) => event.stopPropagation()}
               >
-                #{repository.pullRequest.number}
-              </a>
+                <AgentLink
+                  href={repository.pullRequest.url}
+                  className={cn(
+                    "cursor-pointer hover:underline",
+                    !status?.label && "text-accent",
+                    status?.struck && "line-through",
+                  )}
+                >
+                  #{repository.pullRequest.number}
+                </AgentLink>
+              </span>
             )}
           </Badge>
         );

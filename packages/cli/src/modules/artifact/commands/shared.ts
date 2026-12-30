@@ -22,6 +22,7 @@ import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
 import type { ArtifactTransfer } from "../infrastructure/transfer.js";
+import { printable } from "../../shared/printable.js";
 
 export type ArtifactCommandDeps = TrpcCommandDeps & {
   createAgentService: (host: string) => AgentService;
@@ -206,7 +207,7 @@ export function publishedText(
   artifact: LibraryArtifact & { pageWarnings?: string[] },
 ): string {
   const lines = [
-    `${verb} "${artifact.title}" (${artifact.visibility}, version ${String(artifact.version)}): ${artifactInternalLink(artifact.id)}`,
+    `${verb} "${printable(artifact.title)}" (${artifact.visibility}, version ${String(artifact.version)}): ${artifactInternalLink(artifact.id)}`,
     ...(artifact.shareUrl ? [`Link: ${artifact.shareUrl}`] : []),
     ...(artifact.folderId ? [`Folder: ${artifact.folderId}`] : []),
     ...(artifact.pageWarnings ?? []).map((w) => `warning: ${w}`),

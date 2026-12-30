@@ -10,16 +10,18 @@ export function AgentLink({
   href,
   children,
   className,
+  title,
 }: {
   href: string | undefined;
   children: ReactNode;
   className?: string;
+  title?: string;
 }) {
   const outside = useOutsideContent();
   const open = useOpenAgentLink();
   if (outside === "allowed" || !href)
     return (
-      <a href={href} className={className} {...externalLinkProps}>
+      <a href={href} className={className} title={title} {...externalLinkProps}>
         {children}
       </a>
     );
@@ -28,6 +30,7 @@ export function AgentLink({
       role="link"
       tabIndex={0}
       className={className ?? "cursor-pointer"}
+      title={title}
       onClick={() => open(href)}
       onKeyDown={(event: KeyboardEvent) => {
         if (event.key === "Enter") open(href);

@@ -461,7 +461,7 @@ export function createMcpSession(
     text: z
       .string()
       .describe(
-        "On Slack, use standard Markdown, not mrkdwn. Put code fences on separate lines, with an optional language after the opening fence.",
+        "On Slack, use standard Markdown, not mrkdwn. Put code fences on separate lines, with an optional language after the opening fence. If you are a restricted agent, Slack shows your text exactly as you write it: no formatting, no link labels, no blocks.",
       ),
     chatId: z
       .string()
@@ -914,7 +914,7 @@ export function createMcpSession(
       text: z
         .string()
         .describe(
-          "Use standard Markdown, not Slack mrkdwn. Put code fences on separate lines, with an optional language after the opening fence.",
+          "Use standard Markdown, not Slack mrkdwn. Put code fences on separate lines, with an optional language after the opening fence. If you are a restricted agent, Slack shows your text exactly as you write it: no formatting, no link labels, no blocks.",
         ),
       attachment: attachmentInput,
       blocks: blocksInput,
@@ -1079,7 +1079,7 @@ export function createMcpSession(
       text: z
         .string()
         .describe(
-          "The whole new text of the post. On Slack, use standard Markdown, not mrkdwn. Leave it empty to show the blocks alone, or the file alone.",
+          "The whole new text of the post. On Slack, use standard Markdown, not mrkdwn. Leave it empty to show the blocks alone, or the file alone. If you are a restricted agent, Slack shows your text exactly as you write it: no formatting, no link labels, no blocks.",
         ),
       blocks: blocksInput,
       attachment: attachmentInput.describe(

@@ -1,13 +1,18 @@
 import type { SessionRepository } from "agent-runtime-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { SessionRepositoryBadges } from "../../modules/changes/components/session-repository-badges.js";
 import {
   badgeRepositories,
   pullRequestLinks,
 } from "../../modules/changes/lib/pull-request-links.js";
+
+vi.mock("../../modules/agents/components/agent-link.js", () => ({
+  AgentLink: (props: { children: unknown; className?: string }) =>
+    createElement("a", { className: props.className }, props.children as never),
+}));
 
 // TEST_OVERVIEW: the pull request links the chat shows under the message box — one per pull request the session's repositories link, named by repository and number — and the repository badges in the sessions list: one per pull request.
 

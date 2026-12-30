@@ -54,6 +54,10 @@ Outside that DM it never replies, reacts, edits or starts a thread, and it opens
 When the api-server starts, it releases a Restricted Agent's other Slack bindings, made before this rule; a DM bound so people talk to it stays.
 It takes no whispers, hands a turn only to another Restricted Agent, and is bound to no Telegram chat.
 Slack previews no link or image in its posts, since that fetch would leave through Slack, past its network rules.
+Its posts, replies and edits are plain text: Slack shows them exactly as written, so a link cannot carry a label that hides its address.
+A post with blocks is refused with the reason, since a card, an image or a button names an address that Slack would load; a file can still be attached.
+A notice that its turn failed leaves out the words of the error, which come from the Agent's own machine, and points at the Agent's page.
+The lines the platform itself writes about an Agent preview nothing either, since they carry its name.
 
 ### A failed post never lands somewhere else
 

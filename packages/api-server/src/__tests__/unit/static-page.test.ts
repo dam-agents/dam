@@ -3,6 +3,7 @@ import {
   askFirst,
   cleanHtml,
   staticDocument,
+  staticFrameShell,
   staticPageRefusal,
 } from "api-server-api/static-page";
 import { describe, expect, it } from "vitest";
@@ -357,6 +358,20 @@ describe("the document around it", () => {
     expect(policy).toBeLessThan(html.indexOf("<title>"));
     expect(html).toContain("script-src 'none'");
     expect(html).not.toContain("<script>");
+  });
+});
+
+describe("the frame the web app puts it in", () => {
+  it("holds the page in a frame that loads nothing by address", () => {
+    const shell = staticFrameShell(
+      '<a href="https://outside.example/">x</a>',
+      '"t',
+    );
+    expect(shell).toContain("frame-src 'none'");
+    expect(shell).toContain(
+      'srcdoc="&lt;a href=&quot;https://outside.example/&quot;&gt;x&lt;/a&gt;"',
+    );
+    expect(shell).not.toContain('title=""t"');
   });
 });
 

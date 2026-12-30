@@ -21,6 +21,7 @@ import { describeChatError } from "./chat.js";
 import { errorMessage } from "../../shared/error-message.js";
 import { parseSettingFlags } from "../../shared/setting-flags.js";
 import { agentLinkLine } from "../../agent/domain/agent-link.js";
+import { printable } from "../../shared/printable.js";
 
 const END_TURN = "end_turn";
 
@@ -70,7 +71,7 @@ export function choicesOrInvalid(opts: {
 
 function fail(e: RunError, serverOverride: boolean): void {
   if (e.kind === "run-failed") {
-    process.stderr.write(`error: ${e.reason}\n`);
+    process.stderr.write(`error: ${printable(e.reason, { lines: true })}\n`);
     if (e.sessionId !== undefined)
       process.stderr.write(`session: ${e.sessionId}\n`);
     process.exitCode = EXIT_RUNTIME_FAILURE;
@@ -300,7 +301,9 @@ export function buildRunCommand(deps: { runService: RunService }): Command {
           return;
         }
         if (outcome.result.finalText.length > 0) {
-          process.stdout.write(outcome.result.finalText);
+          process.stdout.write(
+            printable(outcome.result.finalText, { lines: true }),
+          );
           if (!outcome.result.finalText.endsWith("\n"))
             process.stdout.write("\n");
         }
@@ -350,7 +353,12 @@ export function buildRunCommand(deps: { runService: RunService }): Command {
 
 let stdoutEndedWithNewline = true;
 
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: the agent's answer on the terminal, as it
+ * arrives. The agent wrote it, so it is printed without control characters,
+ * as `dam chat` prints it: no hidden link, clipboard write or rewritten line.
+ */
 export function trackStdout(text: string): void {
-  process.stdout.write(text);
+  process.stdout.write(printable(text, { lines: true }));
   if (text.length > 0) stdoutEndedWithNewline = text.endsWith("\n");
 }

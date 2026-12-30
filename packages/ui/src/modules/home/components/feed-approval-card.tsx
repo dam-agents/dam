@@ -4,6 +4,7 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 
 import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
+import { AgentContentScope } from "../../agents/contexts/outside-content-context.js";
 import { AllowedForParentNote } from "../../approvals/components/allowed-for-parent-note.js";
 import { ApprovalActionsMenu } from "../../approvals/components/approval-actions-menu.js";
 import { ApprovalDetailText } from "../../approvals/components/approval-detail-text.js";
@@ -101,7 +102,9 @@ function FeedRequestCard({
 
       {approval.payload.kind === "slack_post" ? (
         <div className="mt-3">
-          <SlackPostPreview payload={approval.payload} sender={agentName} />
+          <AgentContentScope agentId={approval.agentId}>
+            <SlackPostPreview payload={approval.payload} sender={agentName} />
+          </AgentContentScope>
         </div>
       ) : (
         <div className="mt-3 flex min-w-0 items-center gap-2 overflow-hidden rounded-md border border-border/50 bg-muted/40 px-2.5 py-1.5">

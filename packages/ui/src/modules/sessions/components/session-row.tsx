@@ -38,6 +38,7 @@ import {
   AgentAvatar,
   avatarMood,
 } from "../../agents/components/avatar/agent-avatar.js";
+import { AgentContentScope } from "../../agents/contexts/outside-content-context.js";
 import { onboardingBadge } from "../../agents/utils/agent-kind.js";
 import { SessionRepositoryBadges } from "../../changes/components/session-repository-badges.js";
 import { badgeRepositories } from "../../changes/lib/pull-request-links.js";
@@ -313,7 +314,9 @@ export function SessionRow({
               )}
             </span>
             {badges.length > 0 && (
-              <SessionRepositoryBadges repositories={badges} />
+              <AgentContentScope agentId={s.agentId}>
+                <SessionRepositoryBadges repositories={badges} />
+              </AgentContentScope>
             )}
           </div>
         </div>

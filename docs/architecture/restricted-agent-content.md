@@ -42,7 +42,7 @@ The install's list is read as the Agent's own network reads it ([restricted-agen
 Any other link first shows the person its whole address, as the browser will request it, with the host named apart.
 It opens only when the person agrees.
 An address that is no web address, such as `mailto:`, asks as well, and so does every outside link while the list of inside hosts is not known.
-A chat form's button that opens an address goes through the same question.
+A chat form's button that opens an address goes through the same question, as does a pull request link the Agent's machine reports.
 
 Allowed content keeps the links and images of an ordinary Agent.
 
@@ -100,6 +100,7 @@ The artifact keeps the mark from its creation, so it holds when the Agent's reco
 
 A static page has no script that could ask before a link opens.
 So its outside links point to a page of the platform, which shows the whole address and opens it only when the person agrees.
+The web app nests the page's frame in one that loads nothing by address, so no link moves it.
 
 The artifacts are deleted with the Agent, and the question before the delete counts them.
 Their share links end with the Agent's record, and a periodic sweep finishes a cleanup that was interrupted.
@@ -119,7 +120,7 @@ Their share links end with the Agent's record, and a periodic sweep finishes a c
 - The read-only PDF preview has no text selection, search, interactive forms or accessibility text layer.
   Dynamic forms, unsupported content and some colour profiles may not be reproduced fully.
   An encrypted or unrenderable document can require the Agent to produce a static version.
-- An Agent's Slack messages are not covered here; its Apps are in [restricted-agents](restricted-agents.md#its-apps).
+- Its Slack messages are in [slack-outbound-reach](slack-outbound-reach.md#a-restricted-agent); its Apps are in [restricted-agents](restricted-agents.md#its-apps).
 - A browser that prints a static artifact page prints the part in view.
 - A download that started just before the Agent was deleted can still finish.
 - A link to a host inside the organization opens without a question.
