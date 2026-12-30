@@ -86,6 +86,39 @@ describe("the agents in the Share dialog", () => {
   });
 });
 
+describe("adding an agent by hand", () => {
+  // TEST_SCENARIO: the owner types the publishing agent's id or name, or the name of one already listed, and presses Add. Each is refused with its reason, and nothing is added.
+  it("refuses the publishing agent and one already listed", () => {
+    const setAgent = vi.fn();
+    const listed = { agentId: "agent-r", name: "report reader" };
+    const refusalOf = (draft: string) => {
+      const host = render(
+        createElement(AgentAccessEditor, {
+          artifact: { agentId: "agent-w", interactive: false },
+          access: {
+            agents: [{ ...listed, ownerName: null, canEdit: false }],
+            setAgent,
+          } as unknown as ReturnType<typeof useAgentAccess>,
+          disabled: false,
+          draft,
+          onDraftChange: () => {},
+        }),
+      );
+      const add = [...host.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Add"),
+      )!;
+      act(() => add.click());
+      const text = host.querySelector('[role="alert"]')?.textContent;
+      unmount();
+      return text;
+    };
+    expect(refusalOf("agent-w")).toContain("published it");
+    expect(refusalOf("report writer")).toContain("published it");
+    expect(refusalOf("Report reader")).toContain("already on the list");
+    expect(setAgent).not.toHaveBeenCalled();
+  });
+});
+
 describe("what is shared with an agent, in its chat", () => {
   const artifact = (over: Partial<SharedArtifact>): SharedArtifact => ({
     id: "a1",

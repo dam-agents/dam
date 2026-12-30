@@ -282,7 +282,7 @@ export function createSharedArtifactsService(
   return {
     async sharedWith(agentId) {
       const agent = await deps.agentResource(agentId);
-      if (!agent) return [];
+      if (!agent || agent.actsAsOwner || agent.restricted) return [];
       const reader: Reader = {
         kind: "agent",
         id: agent.id,

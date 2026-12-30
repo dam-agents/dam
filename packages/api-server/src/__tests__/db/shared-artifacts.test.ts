@@ -22,7 +22,10 @@ import { freshDatabase, type FreshDatabase } from "./fresh-database.js";
 
 const ADA = "ada";
 const BEN = "ben";
-const AGENTS: Record<string, { owner: string; restricted?: boolean }> = {
+const AGENTS: Record<
+  string,
+  { owner: string; restricted?: boolean; actsAsOwner?: boolean }
+> = {
   writer: { owner: ADA },
   sibling: { owner: ADA },
   guest: { owner: BEN },
@@ -105,7 +108,7 @@ const agentResource = async (id: string): Promise<AgentResource | null> => {
         },
         parent: null,
         editors: [],
-        actsAsOwner: false,
+        actsAsOwner: agent.actsAsOwner === true,
         restricted: agent.restricted === true,
       }
     : null;
@@ -234,6 +237,18 @@ describe("an artifact shared with an Agent", () => {
     await expect(guest.getContent(id, 4)).rejects.toMatchObject({
       code: "NOT_FOUND",
     });
+  });
+
+  // TEST_SCENARIO: an Agent set to act as its owner is no Agent to the platform and reads nothing it is listed for, so its list shows nothing either. The entry stays, and works again once it acts as itself.
+  it("is not listed for an Agent while it acts as its owner", async () => {
+    const id = await report();
+    await share(id, "guest");
+    const listed = async () =>
+      (await shared("guest").sharedWith("guest")).map((a) => a.id);
+    AGENTS.guest!.actsAsOwner = true;
+    expect(await listed()).toEqual([]);
+    AGENTS.guest!.actsAsOwner = false;
+    expect(await listed()).toContain(id);
   });
 
   // TEST_SCENARIO: an artifact past its retention date is gone for the Agent at once, before the sweep deletes it.

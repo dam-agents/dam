@@ -75,6 +75,10 @@ export function AgentMembersEditor({
           )
           .slice(0, SUGGESTIONS_MAX);
 
+  const ownAgentNamed = (agentId: string | null | undefined) =>
+    suggestions.length === 0 &&
+    ownAgents.some((a) => a.id === agentId && a.name.toLowerCase() === typed);
+
   function add(agent: ListedAgent) {
     onAdd(agent);
     onDraftChange("");
@@ -85,6 +89,14 @@ export function AgentMembersEditor({
     const id = draft.trim();
     if (disabled || full || id === "" || looking) return;
     if (agents.some((a) => a.agentId === id)) {
+      setError("This agent is already on the list");
+      return;
+    }
+    if (id === excludeAgentId || ownAgentNamed(excludeAgentId)) {
+      setError("This agent published it, so it already has it");
+      return;
+    }
+    if (agents.some((a) => ownAgentNamed(a.agentId))) {
       setError("This agent is already on the list");
       return;
     }
