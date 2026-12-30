@@ -24,7 +24,10 @@ export function buildFileGetCommand(deps: FileCommandDeps): Command {
   return new Command("get")
     .description("Fetch a single file from an Agent's workspace")
     .argument("<ref>", "Agent Ref — name or 'agent-…' ID")
-    .argument("<remote-path>", "path inside the workspace, workspace-relative")
+    .argument(
+      "<remote-path>",
+      "path relative to the agent's home folder; its work folder is work/",
+    )
     .option(
       "-o, --output <local-path>",
       "write to this local path instead of `basename(remote-path)` in cwd; if the path is an existing directory, the file lands inside it as `basename(remote-path)`",

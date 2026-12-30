@@ -483,12 +483,12 @@ dam agent update my-agent --avatar-default
 
 ```sh
 dam file list my-agent -R
-dam file get my-agent reports/summary.md --stdout
-dam file put my-agent ./data.csv inputs/data.csv
+dam file get my-agent work/reports/summary.md --stdout
+dam file put my-agent ./data.csv work/inputs/data.csv
 dam import my-agent ./project --yes
 ```
 
-Paths are relative to the agent's workspace.
+Paths are relative to the agent's home folder; an agent, and an App's start command, run in its `work/` folder.
 `dam import` merges local files and folders into the agent's `work/` folder.
 
 ### Artifacts

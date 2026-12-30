@@ -25,10 +25,16 @@ export function buildFilePutCommand(deps: FileCommandDeps): Command {
     .argument("<local-path>", "path to a local file to upload")
     .argument(
       "<remote-path>",
-      "destination path inside the workspace, workspace-relative",
+      "destination path, relative to the agent's home folder; its work folder is work/",
     )
     .option("--overwrite", "allow overwriting an existing remote file")
     .option("--server <url>", "override the configured server URL")
+    .addHelpText(
+      "after",
+      "\nAn agent and an App's start command run in work/, so put a file they should find there under work/.\n" +
+        "\nExamples:\n" +
+        "  dam file put my-app ./index.html work/index.html\n",
+    )
     .action(
       async (
         ref: string,

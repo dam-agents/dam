@@ -52,7 +52,7 @@ export function buildFileListCommand(deps: FileCommandDeps): Command {
     .argument("<ref>", "Agent Ref — name or 'agent-…' ID")
     .argument(
       "[remote-path]",
-      "directory to list (workspace-relative; defaults to root)",
+      "directory to list, relative to the agent's home folder; the home folder itself by default",
     )
     .option("--server <url>", "override the configured server URL")
     .option("-R, --recursive", "list all nested files and directories")
