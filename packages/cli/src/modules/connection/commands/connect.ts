@@ -714,9 +714,7 @@ function mcpInputValues(
   url: string,
   opts: ConnectOpts,
 ): Record<string, string> {
-  const takes = template.inputs
-    .map((i) => i.name)
-    .filter((n) => n !== "url");
+  const takes = template.inputs.map((i) => i.name).filter((n) => n !== "url");
   const refused = INPUT_FLAGS.filter(
     (f) => opts[f] !== undefined && !takes.includes(f),
   );
