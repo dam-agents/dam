@@ -79,6 +79,7 @@ The CLI follows a few conventions across groups:
 
 - Every read gives the contract's own types as JSON on request.
 - Destructive commands confirm on a terminal, and refuse without one unless told to go ahead.
+- Text an Agent wrote prints without its control characters.
 - Where the CLI and the UI must show or compute the same thing, both use one helper in the contract package.
 
 ### Chat from the terminal

@@ -225,7 +225,11 @@ import {
   createTurnPresenter,
   renderAssistantBlocks,
 } from "./slack-turn-presenter.js";
-import { escapeMrkdwn, markdownToSections } from "./slack-mrkdwn.js";
+import {
+  escapeMrkdwn,
+  markdownToSections,
+  plainTextSections,
+} from "./slack-mrkdwn.js";
 import { slackBlocksRefusal } from "./slack-refused-blocks.js";
 import {
   agentActionOf,
@@ -1416,9 +1420,9 @@ async function resolveOutboundTarget(
 }
 
 const APPROVED_OUTSIDE_LINE =
-  "_This agent is not connected here. Its owner approved this one post._";
+  "This agent is not connected here. Its owner approved this one post.";
 
-const APPROVED_BOUND_LINE = "_Its owner approved this post._";
+const APPROVED_BOUND_LINE = "Its owner approved this post.";
 
 /* UNIT_BOUNDARY_DESCRIPTION: Slack fetches a link or image of a post from its
  * own servers to preview it, a request no network rule or approval sees, so a
@@ -1438,6 +1442,20 @@ const RESTRICTED_PLAIN_TEXT_ERROR =
   "you are a restricted agent: outside your owner's DM you may post only " +
   "plain text, which your owner approves before it is sent — no blocks, " +
   "cards or files";
+
+const RESTRICTED_BLOCKS_ERROR =
+  "you are a restricted agent: your Slack messages are plain text, shown " +
+  "exactly as you write them, so blocks are refused. A card, an image or a " +
+  "button names an address that Slack would load. Send the content as text, " +
+  "or attach a file";
+
+/* UNIT_BOUNDARY_DESCRIPTION: the name of a file as the text of a Restricted
+ * Agent's post that holds the file alone. The Agent chooses the name, and
+ * Slack reads a post's text for addresses, so the name keeps only letters,
+ * digits and a few marks: it can no longer be read as an address. */
+function restrictedFileLabel(filename: string): string {
+  return filename.replace(/[^\p{L}\p{N} ._-]/gu, "_");
+}
 
 function restrictedRefusal(tool: string): { error: string } {
   return {
@@ -1713,7 +1731,7 @@ const AGENT_SIGNATURE_RE = /^\S+\s+\*[^*\n]*\*\s+/;
 
 type AgentPersona = {
   persona: Pick<SlackPostMessage, "username" | "iconUrl">;
-  sign: (text: string, bold: "*" | "**") => string;
+  sign: (text: string, bold: "*" | "**" | "") => string;
   emoji: string;
 };
 
@@ -3473,8 +3491,18 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     text: string,
     card: ChannelCard | undefined,
     footer: AgentFooter,
-    sign: (text: string, bold: "*" | "**") => string,
+    sign: (text: string, bold: "*" | "**" | "") => string,
+    restricted: boolean,
   ): AgentPost {
+    if (restricted) {
+      const written = sign(text, "");
+      return {
+        text: escapeMrkdwn(written),
+        cardBlocks: undefined,
+        blocks: [...plainTextSections(written), agentContextBlock(footer)],
+        replyText: text,
+      };
+    }
     const beside = (cardText: string) =>
       [text, cardText].filter((part) => part.trim()).join("\n\n");
     const withCard = beside(card?.text ?? "");
@@ -4633,12 +4661,13 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         })
       : null;
     presenter?.setThinking();
-    const postNotice = (body: string) =>
+    const postNotice = async (body: string) =>
       gw.postMessage({
         channel: args.channel,
         teamId: args.teamId,
         threadTs: replyThreadTs,
         text: body,
+        ...((await restrictedAgent(instanceName)) ? RESTRICTED_UNFURL : {}),
       });
 
     const isDirectMessage = isDirectMessageId(args.channel);
@@ -4977,9 +5006,15 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         if (
           !turnRefs.some((ref) => ref.posted || ref.declined || ref.handedOff)
         ) {
+          const restrictedTurn = await restrictedAgent(instanceName);
           const copy = match(failure)
             .with({ kind: "plain" }, ({ copy }) =>
-              copy({ uiBaseUrl, agentId: instanceName, threads: true }),
+              copy({
+                uiBaseUrl,
+                agentId: instanceName,
+                threads: true,
+                withoutErrorText: restrictedTurn,
+              }),
             )
             .with({ kind: "spend" }, ({ block }) =>
               spendHoldUserCopy(
@@ -10733,6 +10768,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         };
       }
       const restricted = await restrictedAgent(instanceName);
+      if (restricted && card && options?.byAgent)
+        return { error: RESTRICTED_BLOCKS_ERROR };
       const { unfurlLinks, unfurlMedia } = restricted
         ? RESTRICTED_UNFURL
         : (options ?? {});
@@ -10780,7 +10817,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           : APPROVED_OUTSIDE_LINE
         : null;
       const linked = await linkForTarget(gw, instanceName, target, {
-        text: approvedLine ? `${text}\n\n${approvedLine}` : text,
+        text: approvedLine
+          ? `${text}\n\n${restricted ? approvedLine : `_${approvedLine}_`}`
+          : text,
         ...(card ? { card } : {}),
       });
       if ("error" in linked) return linked;
@@ -10796,7 +10835,13 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         (ref) => ref.channel === target.id,
       );
 
-      const post = agentPost(linked.text, linked.card, footer, sign);
+      const post = agentPost(
+        linked.text,
+        linked.card,
+        footer,
+        sign,
+        restricted,
+      );
       const refused = postRefusal(post);
       if (refused) return refused;
 
@@ -10844,7 +10889,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
             persona,
             {
               blocks: [contextBlock],
-              text: attachment.filename,
+              text: restricted
+                ? restrictedFileLabel(attachment.filename)
+                : attachment.filename,
               byAgent: options?.byAgent === true,
             },
           );
@@ -11158,6 +11205,7 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       const restricted = await restrictedAgent(instanceName);
       if (restricted && (await restrictedOutside(gw, instanceName, target)))
         return restrictedRefusal("reply");
+      if (restricted && args.card) return { error: RESTRICTED_BLOCKS_ERROR };
       const { unfurlLinks, unfurlMedia } = restricted
         ? RESTRICTED_UNFURL
         : args;
@@ -11195,7 +11243,9 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           persona,
           {
             blocks: [agentContextBlock(footer)],
-            text: attachmentOnly.filename,
+            text: restricted
+              ? restrictedFileLabel(attachmentOnly.filename)
+              : attachmentOnly.filename,
             byAgent: true,
           },
         );
@@ -11210,7 +11260,13 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           ...(shared.ts !== undefined ? { ts: shared.ts } : {}),
         };
       }
-      const post = agentPost(linked.text, linked.card, footer, sign);
+      const post = agentPost(
+        linked.text,
+        linked.card,
+        footer,
+        sign,
+        restricted,
+      );
       const refused = postRefusal(post);
       if (refused) return refused;
       try {
@@ -11293,6 +11349,8 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
       if (bridged) return bridged;
       if (await restrictedOutside(gw, instanceName, target))
         return restrictedRefusal("edit_post");
+      const restricted = await restrictedAgent(instanceName);
+      if (restricted && edit.card) return { error: RESTRICTED_BLOCKS_ERROR };
       const waiting = postEdits.check(target.teamId, instanceName);
       if (!waiting.admitted)
         return { error: tooManyPostEdits(waiting.retryAfterMs) };
@@ -11322,7 +11380,13 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         agentPersona(gw, instanceName, target),
       ]);
       const footer = { ...base, emoji };
-      const post = agentPost(linked.text, linked.card, footer, sign);
+      const post = agentPost(
+        linked.text,
+        linked.card,
+        footer,
+        sign,
+        restricted,
+      );
       const refused = postRefusal(post);
       if (refused) return refused;
       const admission = postEdits.admit(target.teamId, instanceName);
@@ -11351,9 +11415,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         await (fileOnly
           ? update(
               [agentContextBlock(footer)],
-              edit.attachment?.filename ??
-                found.post.attachments?.[0]?.name ??
-                "file",
+              ((name) => (restricted ? restrictedFileLabel(name) : name))(
+                edit.attachment?.filename ??
+                  found.post.attachments?.[0]?.name ??
+                  "file",
+              ),
             )
           : sendAgentPost(target.id, post, (blocks) =>
               update(blocks, post.text),
@@ -12120,7 +12186,19 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
             link.externalUserId,
             teamId,
           );
-          if (await gw.postMessage({ channel, text, teamId })) sent++;
+          /* UNIT_BOUNDARY_DESCRIPTION: a notice names Agents, and a name is
+           * text an Agent can choose for its sub-agents, so the notice never
+           * previews: Slack fetches nothing for it. */
+          if (
+            await gw.postMessage({
+              channel,
+              text,
+              teamId,
+              unfurlLinks: false,
+              unfurlMedia: false,
+            })
+          )
+            sent++;
         } catch (err) {
           const code = slackErrorCode(err);
           process.stderr.write(

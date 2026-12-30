@@ -6,6 +6,7 @@ import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
 import { positiveInt, type ArtifactCommandDeps } from "./shared.js";
+import { printable } from "../../shared/printable.js";
 
 interface GetOptions {
   version?: number;
@@ -33,7 +34,7 @@ function describe(artifact: LibraryArtifact): string {
     ...(artifact.agentId ? [`agent: ${artifact.agentId}`] : []),
     ...(artifact.expiresAt ? [`deleted on: ${artifact.expiresAt}`] : []),
   ];
-  return `${lines.join("\n")}\n`;
+  return `${lines.map((line) => printable(line)).join("\n")}\n`;
 }
 
 export function buildGetCommand(deps: ArtifactCommandDeps): Command {

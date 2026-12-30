@@ -1,4 +1,7 @@
-import { STATIC_FRAME_SANDBOX } from "api-server-api/static-page";
+import {
+  STATIC_FRAME_SANDBOX,
+  staticFrameShell,
+} from "api-server-api/static-page";
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
@@ -81,7 +84,7 @@ export function DeferredFrame({
               : "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
           }
           name={frameName}
-          srcDoc={html}
+          srcDoc={staticPage ? staticFrameShell(html, title) : html}
           title={title}
           onLoad={() => setLoaded(true)}
           className={cn(

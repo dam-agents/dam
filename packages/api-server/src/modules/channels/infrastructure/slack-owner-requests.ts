@@ -776,6 +776,8 @@ export function createSlackOwnerRequests(deps: {
           ...line,
           metadata: cardMetadata(card.id),
           teamId: turn.teamId,
+          unfurlLinks: false,
+          unfurlMedia: false,
         });
         if (posted) {
           thread.lineTs = posted.ts;
@@ -949,6 +951,8 @@ export function createSlackOwnerRequests(deps: {
         ...reply,
         metadata: cardMetadata(card.id),
         teamId: thread.teamId,
+        unfurlLinks: false,
+        unfurlMedia: false,
       })
       .catch((err: unknown) =>
         getLogger().warn(

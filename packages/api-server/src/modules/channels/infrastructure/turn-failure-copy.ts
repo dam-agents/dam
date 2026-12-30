@@ -31,6 +31,11 @@ export type TurnFailure =
         uiBaseUrl: string;
         agentId: string;
         threads: boolean;
+        /* UNIT_BOUNDARY_DESCRIPTION: set for a Restricted Agent. The words of
+         * an error come from the Agent's own machine, so the notice leaves
+         * them out and points at the session, which shows them inside the
+         * platform. */
+        withoutErrorText?: boolean;
       }) => string;
     }
   | {
@@ -101,9 +106,9 @@ export function classifyTurnFailure(err: unknown): TurnFailure {
     return {
       kind: "plain",
       reason: "model-refused-by-harness",
-      copy: ({ uiBaseUrl, agentId }) =>
+      copy: ({ uiBaseUrl, agentId, withoutErrorText }) =>
         harnessRefusedModelUserCopy(
-          harnessRefusal,
+          withoutErrorText ? "" : harnessRefusal,
           agentPageUrl(uiBaseUrl, agentId, "providers"),
         ),
     };
@@ -112,7 +117,10 @@ export function classifyTurnFailure(err: unknown): TurnFailure {
     return {
       kind: "plain",
       reason: "provider-listing-failed",
-      copy: () => listingRefusal,
+      copy: ({ uiBaseUrl, agentId, withoutErrorText }) =>
+        withoutErrorText
+          ? `The agent's model provider did not list its models, so the agent couldn't answer this message. The error is on the agent's page: ${agentPageUrl(uiBaseUrl, agentId, "providers")}`
+          : listingRefusal,
     };
   if (err instanceof AcpModelCallFailedError)
     return {
@@ -121,8 +129,9 @@ export function classifyTurnFailure(err: unknown): TurnFailure {
         err.failure === "rejected"
           ? "model-call-rejected"
           : "model-call-failed",
-      copy: ({ uiBaseUrl, agentId }) =>
+      copy: ({ uiBaseUrl, agentId, withoutErrorText }) =>
         modelCallFailedUserCopy(err, {
+          withoutErrorText: withoutErrorText === true,
           providersUrl: agentPageUrl(uiBaseUrl, agentId, "providers"),
           sessionUrl: agentSessionUrl(uiBaseUrl, agentId, err.sessionId),
         }),
@@ -202,14 +211,18 @@ const quoted = (text: string): string =>
 
 function modelCallFailedUserCopy(
   err: AcpModelCallFailedError,
-  links: { providersUrl: string; sessionUrl: string },
+  links: {
+    providersUrl: string;
+    sessionUrl: string;
+    withoutErrorText: boolean;
+  },
 ): string {
   const failed =
     err.failure === "rejected"
       ? "The agent's model call was refused, so it couldn't answer this message."
       : "The agent's model call failed, so it couldn't answer this message.";
   const said =
-    err.providerText === null
+    err.providerText === null || links.withoutErrorText
       ? ""
       : ` The error was: “${quoted(err.providerText)}”.`;
   const next =

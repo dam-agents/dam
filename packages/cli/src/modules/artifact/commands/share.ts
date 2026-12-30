@@ -13,6 +13,7 @@ import {
 import { writeStdoutAndExit } from "../../shared/stdout.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
 import { exitOnServiceError } from "../../shared/trpc/print.js";
+import { printable } from "../../shared/printable.js";
 
 interface ShareOptions {
   add: string[];
@@ -89,7 +90,7 @@ function renderSharing(artifact: LibraryArtifact): string {
     artifact.viewers.length === 0
       ? "No viewers.\n"
       : `Viewers:\n${artifact.viewers.map((email) => `  ${email}\n`).join("")}`;
-  return `${artifact.title} is ${level}.\n${viewers}`;
+  return `${printable(artifact.title)} is ${level}.\n${viewers}`;
 }
 
 export function buildShareCommand(deps: TrpcCommandDeps): Command {

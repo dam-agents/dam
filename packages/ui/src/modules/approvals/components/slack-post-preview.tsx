@@ -1,9 +1,10 @@
 import type { SlackPostPayload } from "api-server-api";
 
+import { useOutsideContent } from "../../agents/contexts/outside-content-context.js";
 import { SlackMarkup } from "./slack-markup.js";
 
 /**
- * UNIT_BOUNDARY_DESCRIPTION: the message of a post an agent wants to make into a Slack conversation it is not connected to, as Slack will show it, under the name of the conversation it goes to. The text is gone once the approval is answered or ends, so the card then shows only where the post was meant to go.
+ * UNIT_BOUNDARY_DESCRIPTION: the message of a post an agent wants to make into a Slack conversation it is not connected to, as Slack will show it (a Restricted Agent's post is plain text, shown exactly as written, so it has no link to follow from here), under the name of the conversation it goes to. The text is gone once the approval is answered or ends, so the card then shows only where the post was meant to go.
  */
 export function SlackPostPreview({
   payload,
@@ -13,6 +14,7 @@ export function SlackPostPreview({
   sender: string;
 }) {
   const target = payload.targetLabel ?? payload.conversationId;
+  const asWritten = useOutsideContent() !== "allowed";
   return (
     <div
       data-testid="slack-post-preview"
@@ -28,7 +30,16 @@ export function SlackPostPreview({
       </div>
       {payload.text !== undefined && (
         <div className="mt-0.5 max-h-80 overflow-y-auto text-sm leading-relaxed text-foreground">
-          <SlackMarkup text={payload.text} />
+          {asWritten ? (
+            <p
+              data-testid="slack-post-as-written"
+              className="break-words whitespace-pre-wrap"
+            >
+              {payload.text}
+            </p>
+          ) : (
+            <SlackMarkup text={payload.text} />
+          )}
         </div>
       )}
     </div>

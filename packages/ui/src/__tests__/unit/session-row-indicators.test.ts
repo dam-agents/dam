@@ -13,6 +13,11 @@ vi.mock("../../modules/agents/api/queries.js", () => ({
   useAgent: () => null,
   useAgentsList: () => [],
 }));
+vi.mock("../../modules/agents/contexts/outside-content-context.js", () => ({
+  AgentContentScope: ({ children }: { children: unknown }) => children,
+  useContentScope: () => ({ outside: "allowed", insideHosts: undefined }),
+  useOutsideContent: () => "allowed",
+}));
 
 const { SessionRow } =
   await import("../../modules/sessions/components/session-row.js");

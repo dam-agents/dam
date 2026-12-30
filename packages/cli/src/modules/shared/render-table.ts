@@ -1,4 +1,15 @@
-export function renderTable(rows: string[][]): string {
+import { printable } from "./printable.js";
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: a table of the CLI. Its cells often hold names
+ * an agent chose (titles, App names, paths), so every cell loses its control
+ * characters before it is printed: a cell cannot hide a link behind other
+ * text, write to the clipboard or rewrite a line above it.
+ */
+export function renderTable(cells: string[][]): string {
+  const rows = cells.map((row) =>
+    row.map((cell) => printable(cell, { lines: true })),
+  );
   const widths = rows[0]!.map((_, col) =>
     Math.max(...rows.map((r) => r[col]!.length)),
   );

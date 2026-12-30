@@ -13,6 +13,15 @@ vi.mock("../../modules/agents/api/queries.js", () => ({
   useAgent: () => null,
   useAgentsList: () => [],
 }));
+vi.mock(
+  "../../modules/changes/components/session-repository-badges.js",
+  () => ({
+    SessionRepositoryBadges: () => null,
+  }),
+);
+vi.mock("../../modules/agents/contexts/outside-content-context.js", () => ({
+  AgentContentScope: ({ children }: { children: unknown }) => children,
+}));
 vi.mock("../../modules/agents/hooks/use-auto-wake-on-sidebar-open.js", () => ({
   useAutoWakeOnSidebarOpen: () => {},
 }));

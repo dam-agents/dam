@@ -1,10 +1,15 @@
 import type { PullRequestLink, SessionRepository } from "agent-runtime-api";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { SessionRepositoryBadges } from "../../modules/changes/components/session-repository-badges.js";
 import { pullRequestStatus } from "../../modules/changes/lib/pull-request-state.js";
+
+vi.mock("../../modules/agents/components/agent-link.js", () => ({
+  AgentLink: (props: { children: unknown; className?: string }) =>
+    createElement("a", { className: props.className }, props.children as never),
+}));
 
 // TEST_OVERVIEW: a repository badge in the sessions list shows where its pull request stands: its color follows the pull request's state, the way Claude Code colors its pull request indicator, and its tooltip names the state, so the color is not the only signal.
 
