@@ -102,7 +102,7 @@ describe("dam app create", () => {
       "--endpoint",
       "app:3000:/healthz",
       "--endpoint",
-      "api:8080",
+      "api:8000",
       "--start",
       "docker compose up -d",
       "--expires",
@@ -115,7 +115,7 @@ describe("dam app create", () => {
       name: "pr-42",
       endpoints: [
         { name: "app", port: 3000, ready: "/healthz" },
-        { name: "api", port: 8080 },
+        { name: "api", port: 8000 },
       ],
       start: "docker compose up -d",
       expiresAt: "never",

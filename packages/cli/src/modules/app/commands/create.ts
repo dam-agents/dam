@@ -74,7 +74,7 @@ export function buildCreateCommand(deps: AppCommandDeps): Command {
         "\nEnter it with `ssh app-<name>`. Only people decide who may open it, in the web app.\n" +
         "\nExamples:\n" +
         "  dam app create pr-42 --endpoint app:3000:/healthz --start 'docker compose up -d'\n" +
-        "  dam app create docs --endpoint web:8080 --expires never --idle-timeout never\n",
+        "  dam app create docs --endpoint web:8000 --expires never --idle-timeout never\n",
     )
     .action(
       async (

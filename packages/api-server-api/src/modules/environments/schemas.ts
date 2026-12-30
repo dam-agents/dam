@@ -36,6 +36,15 @@ export const environmentEndpointSchema = z.object({
   ready: environmentReadyPathSchema.optional(),
 });
 
+/* UNIT_BOUNDARY_DESCRIPTION: the ports an App's machine serves its own parts on: the runtime, the browser display and the model router. An endpoint on one of them would never answer, because the runtime refuses to forward to it and the App's own server cannot listen there. Only a new App is checked, so one made on such a port before still lists. */
+export const RESERVED_ENVIRONMENT_PORTS: readonly number[] = [
+  8080, 5999, 24180,
+];
+
+export function reservedPortMessage(port: number): string {
+  return `port ${port} is taken by the App's own machine, so pick another; ${RESERVED_ENVIRONMENT_PORTS.join(", ")} are reserved`;
+}
+
 export const environmentEndpointsSchema = z
   .array(environmentEndpointSchema)
   .min(1)
@@ -44,7 +53,16 @@ export const environmentEndpointsSchema = z
     (endpoints) =>
       new Set(endpoints.map((e) => e.name)).size === endpoints.length,
     "endpoint names must be unique",
-  );
+  )
+  .superRefine((endpoints, ctx) => {
+    for (const [index, { port }] of endpoints.entries())
+      if (RESERVED_ENVIRONMENT_PORTS.includes(port))
+        ctx.addIssue({
+          code: "custom",
+          path: [index, "port"],
+          message: reservedPortMessage(port),
+        });
+  });
 
 // UNIT_BOUNDARY_DESCRIPTION: a list of people by email, at most as many as an artifact's viewers, whose editor the app reuses for it.
 export const environmentMembersSchema = z
