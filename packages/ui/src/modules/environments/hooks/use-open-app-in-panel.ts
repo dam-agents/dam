@@ -96,7 +96,12 @@ export function useOpenAppFromLink(agentId: string | null) {
 export function useOwnAppLinkOpener(agentId: string | null) {
   const open = useOpenAppInPanel();
   const enabled = useEnvironmentsEnabled();
-  const { data: apps } = useEnvironments(enabled ? agentId : null);
+  const { data: agents } = useAgents();
+  const restricted =
+    agentId !== null && findAgent(agents, agentId)?.restricted === true;
+  const { data: apps } = useEnvironments(
+    enabled || restricted ? agentId : null,
+  );
   return useCallback(
     (address: string) => {
       if (!agentId || !apps) return false;

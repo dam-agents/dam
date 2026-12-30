@@ -9,7 +9,7 @@ import { treeIndent } from "@/components/ui/tree-guide";
 import { cn } from "@/lib/utils";
 
 import { useStore } from "../../../store.js";
-import { useAgentsList } from "../../agents/api/queries.js";
+import { useAgent } from "../../agents/api/queries.js";
 import { AgentAvatar } from "../../agents/components/avatar/agent-avatar.js";
 import {
   RESTRICTED_APP_AUDIENCE,
@@ -87,12 +87,14 @@ export function EnvironmentRow({
                 </Button>
               </Tooltip>
             )}
-            <AppMenu
-              environment={environment}
-              onShare={onShare}
-              onSetExpiry={onSetExpiry}
-              onRename={onRename}
-            />
+            {!environment.viewOnly && (
+              <AppMenu
+                environment={environment}
+                onShare={onShare}
+                onSetExpiry={onSetExpiry}
+                onRename={onRename}
+              />
+            )}
           </div>
         </div>
         <AppFacts environment={environment} onShare={onShare} />
@@ -310,7 +312,7 @@ function AddressLink({
 
 function AgentByline({ agentId }: { agentId: string }) {
   const selectAgent = useStore((s) => s.selectAgent);
-  const agent = useAgentsList().find((a) => a.id === agentId);
+  const agent = useAgent(agentId);
   if (!agent) return null;
   return (
     <Tooltip content={`Open ${agent.name}`}>

@@ -1,6 +1,6 @@
 # Restricted Agents
 
-Last verified: 2026-12-27
+Last verified: 2026-12-30
 
 A **Restricted Agent** is an Agent that carries the restricted mark.
 The mark stands for a constraint on where the Agent's data can go.
@@ -61,6 +61,7 @@ There the page runs in the Agent's own browser, under the Agent's network rules,
 
 - The people who see its Apps are the ones who open its panel: its owner and its Agent Editors.
   Its member lists name nobody, and the web app says to share the Agent in place of an App.
+- An Agent Editor sees those Apps in the web app's lists, to open in the panel and not to change, whether or not the editor's own Apps feature is on.
 - The Agent reaches its Apps as before, with its Agent Key, for its tools and for the browser the panel shows.
 - The web app opens the panel only on an address of one of that Agent's own Apps, whatever a link asks for.
 - A link to such an App in a reply opens the panel too, with no question, since nothing leaves the organization.

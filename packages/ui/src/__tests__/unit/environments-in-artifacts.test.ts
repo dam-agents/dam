@@ -73,7 +73,10 @@ vi.mock("../../modules/agents/api/queries.js", () => {
   ];
   return {
     useAgentsList: () => agents,
-    useAgent: (id: string) => agents.find((a) => a.id === id) ?? null,
+    useAgent: (id: string) =>
+      id === "agent-shared"
+        ? { id, name: "shared-vault" }
+        : (agents.find((a) => a.id === id) ?? null),
   };
 });
 vi.mock("../../modules/agents/components/avatar/agent-avatar.js", () => ({
@@ -193,6 +196,19 @@ describe("a Restricted Agent's App in the Artifacts list", () => {
     expect(state.openedInPanel).toEqual([
       ["agent-dev", "https://app-vault-1.env.example.com"],
     ]);
+  });
+
+  // TEST_SCENARIO: an editor sees the App of an Agent shared with them to look at: the row names that Agent, which is not among the person's own, and has no menu of changes.
+  it("names a shared agent on its editor's row, with no menu", () => {
+    const doc = renderGroup([
+      environment("vault-2", "agent-shared", {
+        panelOnly: true,
+        viewOnly: true,
+      }),
+    ]);
+    const row = doc.querySelector('[data-testid="environment-row"]')!;
+    expect(row.textContent).toContain("shared-vault");
+    expect(row.querySelector('[data-testid="environment-actions"]')).toBeNull();
   });
 });
 

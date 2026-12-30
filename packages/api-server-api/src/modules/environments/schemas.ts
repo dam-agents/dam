@@ -102,6 +102,7 @@ export const environmentViewSchema = z.object({
   state: z.string(),
   // UNIT_BOUNDARY_DESCRIPTION: whether people see it in its Agent's browser panel alone, as a Restricted Agent's App: its addresses then answer no person's own browser or tool.
   panelOnly: z.boolean(),
+  viewOnly: z.boolean().optional(),
 });
 
 // UNIT_BOUNDARY_DESCRIPTION: an Environment as its owning agent reads it: how many people may open it besides its owner, never who, and its expiry as a date or "never".
