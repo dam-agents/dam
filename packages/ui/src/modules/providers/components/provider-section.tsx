@@ -2,6 +2,7 @@ import {
   BALANCE_PROVIDER_TYPES,
   CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
   hasKeyCheck,
+  inHouseModels,
 } from "api-server-api";
 import { useState } from "react";
 
@@ -32,8 +33,10 @@ import { ProviderRow } from "./provider-row.js";
 
 export function ProviderSection({
   onConnected,
+  inHouseOnly = false,
 }: {
   onConnected?: (connectionId: string) => void;
+  inHouseOnly?: boolean;
 } = {}) {
   const { itemsByType, itemsByTemplateId, isPending } = useProviderItems();
   const { data: templates, isPending: templatesPending } =
@@ -45,6 +48,8 @@ export function ProviderSection({
   const configured = (templateId: string) =>
     !!templates?.some((t) => t.id === templateId);
   const rows = PROVIDER_ROWS.filter((row) => {
+    if (inHouseOnly && !inHouseModels.servedBy(row.templateId ?? row.type))
+      return false;
     if (row.templateId === CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID)
       return (
         configured(row.templateId) && (!onConnected || itemsOf(row).length > 0)

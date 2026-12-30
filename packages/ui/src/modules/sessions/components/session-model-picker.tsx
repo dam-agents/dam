@@ -267,7 +267,7 @@ export function SessionModelPicker({
             defaultPair?.harness === harness &&
             p.id === defaultPair.provider &&
             runsHarness(harness, p.id),
-        ) ?? owned.find((p) => runsHarness(harness, p.id)))
+        ) ?? granted.find((p) => runsHarness(harness, p.id)))
       : undefined);
   const subOption =
     subEntry?.options.find((o) => o.group.connectionId === subProvider) ??

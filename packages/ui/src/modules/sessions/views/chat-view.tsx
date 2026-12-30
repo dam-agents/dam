@@ -383,7 +383,9 @@ export function ChatView() {
     status: harnessStatus,
     statusPending: harnessStatusQuery.isPending,
     operable: agentOperable,
-    hasRun,
+    // UNIT_BOUNDARY_DESCRIPTION: the first start refreshes this status and hasRun apart, so an empty status still being read again says nothing about the image.
+    hasRun:
+      hasRun && !(harnessStatusQuery.isFetching && !harnessStatus?.harnesses),
     session: currentSession,
   });
   const providers = useProviderConnections(selectedAgent);
@@ -1171,7 +1173,10 @@ export function ChatView() {
               block?.kind === "connect"
                 ? () => setProvidersModal(true)
                 : block?.kind === "attach"
-                  ? () => setPairPickerOpen(true)
+                  ? () =>
+                      agentView?.restricted
+                        ? setProvidersModal(true)
+                        : setPairPickerOpen(true)
                   : undefined
             }
           />

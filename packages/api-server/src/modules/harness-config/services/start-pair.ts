@@ -8,11 +8,11 @@ import {
 import {
   formatQualifiedModel,
   parseQualifiedModel,
-  preferredModelOf,
   type OwnerModelCatalogView,
   type SessionPair,
 } from "api-server-api";
 import { runSubagentSettings } from "../domain/session-pair.js";
+import { startModelOn } from "../domain/start-model.js";
 
 export interface StartPair {
   pick(
@@ -62,18 +62,7 @@ export function createStartPair(deps: {
         (p) => p.connectionId === connectionId,
       );
       if (provider?.status !== "listed") return null;
-      const ids = provider.models
-        .filter((m) => m.harnesses.includes(harness))
-        .map((m) => m.upstreamId);
-      const preferred = preferredModelOf(
-        "work",
-        [{ alias: provider.alias, listed: ids }],
-        harness,
-      );
-      const upstreamId = preferred?.upstreamId ?? ids[0];
-      return upstreamId === undefined
-        ? null
-        : formatQualifiedModel(provider.alias, upstreamId);
+      return startModelOn(provider, harness);
     },
 
     async check(

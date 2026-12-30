@@ -1,5 +1,8 @@
 import { TRPCError } from "@trpc/server";
-import { lentSubagentOfProfile } from "agent-runtime-api";
+import {
+  lentSubagentOfProfile,
+  platformSubagentChoice,
+} from "agent-runtime-api";
 import {
   aliasForProviderType,
   aliasForTemplateId,
@@ -7,11 +10,13 @@ import {
   CURVE_BENDER_WORK_MODEL,
   displayNameForTemplate,
   harnessFits,
+  inHouseModels,
   parseQualifiedModel,
   PROVIDER_TEMPLATE_IDS,
   providerAliasConflict,
   providerTypeForTemplateId,
   type HarnessCatalog,
+  type OwnerModelCatalogView,
   type ProfileCreateInput,
   type ProfilesService,
   type ProfileWithUsage,
@@ -19,6 +24,7 @@ import {
 } from "api-server-api";
 import { isUniqueViolation } from "../../../core/db-errors.js";
 import { getLogger } from "../../../core/logger.js";
+import { startModelOn } from "../../harness-config/index.js";
 import {
   type ProfileReferences,
   type ProfileRow,
@@ -156,6 +162,11 @@ export interface NewAgentDefault {
   connectionId: string;
 }
 
+/** UNIT_BOUNDARY_DESCRIPTION: what a new Restricted Agent starts on; its model is null while the provider it is granted could not be read, and its Connection too when its owner holds none for it, which leaves its harness alone. */
+export type RestrictedAgentDefault =
+  | NewAgentDefault
+  | { profile: null; pair: SessionPair; connectionId: string | null };
+
 /**
  * UNIT_BOUNDARY_DESCRIPTION: what a new Agent starts on: the default for new
  * agents the owner chose, a profile or their own values, else the base
@@ -172,6 +183,19 @@ export interface NewAgentDefault {
 export async function newAgentDefault(
   deps: OwnerDeps & { reconcileConnections?: () => Promise<void> },
 ): Promise<NewAgentDefault | null> {
+  const { chosen, base } = await ownerDefaults(deps);
+  return chosen ?? (await base());
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: the default for new agents the owner chose, where they still hold its provider, and the base default, read only when asked. */
+async function ownerDefaults(
+  deps: OwnerDeps & { reconcileConnections?: () => Promise<void> },
+): Promise<{
+  chosen: NewAgentDefault | null;
+  base: () => Promise<NewAgentDefault | null>;
+  ofTemplate: (templateId: string) => Promise<OwnedProvider | undefined>;
+  owned: () => readonly OwnedProvider[];
+}> {
   let owned = await deps.repo.ownerConnections(deps.owner);
   const ofTemplate = async (templateId: string) => {
     let connection = owned.find((c) => c.templateId === templateId);
@@ -186,41 +210,173 @@ export async function newAgentDefault(
     }
     return connection;
   };
-  const chosen = await deps.repo.newAgentDefaultOf(deps.owner);
-  if (chosen?.profile) {
-    const { profile } = chosen;
-    const connection = await ofTemplate(profile.providerTemplate);
-    if (connection)
-      return {
-        profile,
-        pair: {
-          harness: profile.harness,
-          provider: connection.id,
-          model: profile.model,
-        },
-        connectionId: connection.id,
-      };
+  const chosenDefault = async (): Promise<NewAgentDefault | null> => {
+    const chosen = await deps.repo.newAgentDefaultOf(deps.owner);
+    if (chosen?.profile) {
+      const { profile } = chosen;
+      const connection = await ofTemplate(profile.providerTemplate);
+      if (connection)
+        return {
+          profile,
+          pair: {
+            harness: profile.harness,
+            provider: connection.id,
+            model: profile.model,
+          },
+          connectionId: connection.id,
+        };
+    }
+    const own = chosen?.pair;
+    return own?.provider &&
+      own.model &&
+      owned.some((c) => c.id === own.provider)
+      ? {
+          profile: null,
+          pair: { ...own, model: own.model },
+          connectionId: own.provider,
+        }
+      : null;
+  };
+  return {
+    chosen: await chosenDefault(),
+    base: async () => {
+      const base = baseDefault(deps);
+      const connection = base && (await ofTemplate(base.providerTemplate));
+      return base && connection
+        ? {
+            profile: null,
+            pair: {
+              harness: base.harness,
+              provider: connection.id,
+              model: base.model,
+            },
+            connectionId: connection.id,
+          }
+        : null;
+    },
+    ofTemplate,
+    owned: () => owned,
+  };
+}
+
+type OwnedProvider = Awaited<
+  ReturnType<ProfilesRepository["ownerConnections"]>
+>[number];
+
+/* UNIT_BOUNDARY_DESCRIPTION: the user-keyed providers that can serve an In-house Model, in the order a new Restricted Agent takes them, after the shared CurveBender. */
+const IN_HOUSE_ORDER = ["curve-bender", "ibm-litellm"] as const;
+
+/**
+ * UNIT_BOUNDARY_DESCRIPTION: what a new Restricted Agent starts on. The
+ * owner's own default for new agents counts when it is one the Agent can run:
+ * an offered harness and In-house Models alone. Else the first of the shared
+ * CurveBender on its work model, the owner's own CurveBender and their IBM
+ * LiteLLM that lists an In-house Model for the harness, on the model the
+ * platform prefers there. A provider that lists none is passed over. When
+ * none of them answers, the first that could not be read is granted with no
+ * model, and the automatic model takes over once it lists. `harness` is the
+ * one the create settled already, or null for the base default's. With no
+ * provider to grant it is the harness alone, so one attached later runs on it.
+ */
+export async function restrictedAgentDefault(
+  deps: OwnerDeps & {
+    reconcileConnections?: () => Promise<void>;
+    inHouseCatalog: () => Promise<OwnerModelCatalogView>;
+  },
+  harness: string | null,
+): Promise<RestrictedAgentDefault> {
+  const { chosen, ofTemplate, owned } = await ownerDefaults(deps);
+  if (
+    chosen &&
+    (harness === null || harness === chosen.pair.harness) &&
+    owned().some(
+      (c) =>
+        c.id === chosen.connectionId && inHouseModels.servedBy(c.templateId),
+    ) &&
+    runsInHouse(await deps.inHouseCatalog(), chosen)
+  )
+    return chosen;
+  const startHarness =
+    harness ??
+    (deps.catalog.harnesses.some((h) => h.name === BASE_DEFAULT.harness)
+      ? BASE_DEFAULT.harness
+      : deps.catalog.default);
+  const start = (
+    connectionId: string | null,
+    model: string | null,
+  ): RestrictedAgentDefault => ({
+    profile: null,
+    pair: { harness: startHarness, provider: connectionId, model },
+    connectionId,
+  });
+  const shared = deps.sharedCurveBender
+    ? await ofTemplate(CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID)
+    : undefined;
+  if (
+    shared &&
+    harnessFits(
+      deps.catalog,
+      startHarness,
+      "curve-bender",
+      CURVE_BENDER_DEPLOYMENT_TEMPLATE_ID,
+    )
+  )
+    return start(shared.id, BASE_DEFAULT.model);
+  const { providers } = await deps.inHouseCatalog();
+  const candidates = IN_HOUSE_ORDER.flatMap((templateId) =>
+    owned()
+      .filter((c) => c.templateId === templateId)
+      .flatMap((c) => providers.find((p) => p.connectionId === c.id) ?? []),
+  ).filter((p) => p.harnesses.includes(startHarness));
+  for (const provider of candidates) {
+    if (provider.status !== "listed") continue;
+    const model = startModelOn(provider, startHarness);
+    if (model !== null) return start(provider.connectionId, model);
   }
-  const own = chosen?.pair;
-  if (own?.provider && own.model && owned.some((c) => c.id === own.provider))
-    return {
-      profile: null,
-      pair: { ...own, model: own.model },
-      connectionId: own.provider,
-    };
-  const base = baseDefault(deps);
-  const connection = base && (await ofTemplate(base.providerTemplate));
-  return base && connection
-    ? {
-        profile: null,
-        pair: {
-          harness: base.harness,
-          provider: connection.id,
-          model: base.model,
-        },
-        connectionId: connection.id,
-      }
-    : null;
+  const unread = candidates.find((p) => p.status === "unavailable");
+  return start(unread?.connectionId ?? null, null);
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether an owner's default for new agents runs on offered harnesses and In-house Models alone, its sub-agent included. */
+function runsInHouse(
+  catalog: OwnerModelCatalogView,
+  { profile, pair }: NewAgentDefault,
+): boolean {
+  if (profile) return inHouseProfileFit(catalog)(profile);
+  const offered = (harness: string) =>
+    catalog.harnesses.some((h) => h.name === harness);
+  const listed = (model: string, connectionId?: string | null) =>
+    catalog.providers.some(
+      (p) =>
+        (connectionId === undefined || p.connectionId === connectionId) &&
+        p.models.some((m) => m.name === model),
+    );
+  const subagent = platformSubagentChoice(pair.settings ?? {});
+  return (
+    offered(pair.harness) &&
+    listed(pair.model, pair.provider) &&
+    (!subagent?.harness || offered(subagent.harness)) &&
+    (!subagent?.model || listed(subagent.model))
+  );
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: which profiles a Restricted Agent can run, from the catalog of its owner's In-house Models. */
+export function inHouseProfileFit(
+  catalog: OwnerModelCatalogView,
+): RestrictedProfileFit {
+  const offered = new Set(catalog.harnesses.map((h) => h.name));
+  const models = new Set(
+    catalog.providers.flatMap((p) =>
+      p.models.map((m) => `${p.template} ${m.name}`),
+    ),
+  );
+  return (profile) =>
+    offered.has(profile.harness) &&
+    models.has(`${profile.providerTemplate} ${profile.model}`) &&
+    (profile.subagentModel === null ||
+      models.has(
+        `${profile.subagentProviderTemplate} ${profile.subagentModel}`,
+      ));
 }
 
 const baseDefault = (deps: Pick<OwnerDeps, "catalog" | "sharedCurveBender">) =>
@@ -229,12 +385,13 @@ const baseDefault = (deps: Pick<OwnerDeps, "catalog" | "sharedCurveBender">) =>
     ? BASE_DEFAULT
     : null;
 
-/** UNIT_BOUNDARY_DESCRIPTION: a new Agent's chat default is initialised from its default once it holds that default's Connection: the profile, else the values; a create that named another provider keeps its first hello's conversion. Answers why it did not bind, null when it did. */
+/** UNIT_BOUNDARY_DESCRIPTION: a new Agent's chat default is initialised from its default once it holds that default's Connection: the profile, else the values; a create that named another provider keeps its first hello's conversion. One with no model yet saves nothing, so the automatic model decides. Answers why it did not bind, null when it did. */
 export async function bindNewAgentDefault(
   deps: Pick<OwnerDeps, "repo" | "owner">,
   agentId: string,
-  start: NewAgentDefault,
+  start: RestrictedAgentDefault,
 ): Promise<string | null> {
+  if (start.pair.model === null) return null;
   const granted = await deps.repo.agentConnections(deps.owner, agentId);
   if (!granted.some((c) => c.id === start.connectionId))
     return `the agent does not hold Connection ${start.connectionId}`;

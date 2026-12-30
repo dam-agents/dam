@@ -1,6 +1,6 @@
 # Restricted Agent models
 
-Last verified: 2026-12-16
+Last verified: 2026-12-29
 
 A [Restricted Agent](restricted-agents.md) runs only In-house Models, on harnesses offered to it.
 Its lists show nothing else, a grant of another provider is refused, and the egress gate checks each model call it makes.
@@ -20,7 +20,13 @@ A listing that could not read model info keeps what the last one said.
 
 Its [web search control](web-search-control.md), always on, is what makes the gateway send the body of every model call to the egress check.
 An hourly job turns the control on for a Restricted Agent made before it was, restarting its gateway once.
-Its create picks no provider and no model: the Agent starts on the shared CurveBender, which its first hello grants ([connection-presets](connection-presets.md#deployment-preset-curvebender)).
+Its create grants the provider it starts on and saves its model, so the chat names both before the Agent first starts.
+The owner's default for new agents counts when it runs an offered harness and In-house Models alone.
+Otherwise the Agent starts on Pi, on the first of these that lists an In-house Model for it: the shared CurveBender, the owner's own CurveBender, their IBM LiteLLM.
+When none of those lists can be read, the create grants the first with no model, and the [automatic model](harness-config.md) takes over once it lists.
+With none of them the Agent holds no provider, still on Pi for the one attached later, and the chat says "No internal provider attached".
+Connecting one later grants it to no Restricted Agent: its owner attaches it.
+An Agent left with no usable provider still gets the shared CurveBender at its next hello ([connection-presets](connection-presets.md#deployment-preset-curvebender)).
 A restricted sub-agent or App keeps the provider its parent gives it, and starts on an In-house Model of it.
 A model its create names is refused unless that provider has listed it as in-house, so a provider that cannot be read refuses it.
 A grant of a provider that serves no In-house Model is refused, at create and later.

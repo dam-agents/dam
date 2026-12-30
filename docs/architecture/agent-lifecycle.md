@@ -32,6 +32,7 @@ It grants one provider Connection of the caller's that this harness runs on, not
 A create may instead name the provider, the harness and the model, checked against the granted Connections before anything is written.
 Only a Template create gets a default provider: a bare image holds only what it names, a [sub-agent](sub-agents.md) only what its parent holds.
 Connecting a provider grants it to each of the owner's Agents that holds none, when it is the first of the owner's providers that Agent's harness runs on.
+A [Restricted Agent](restricted-agent-models.md) gets none that way.
 
 The definition carries the image, the harness, limits, the disk, secret references and grants, but no desired state.
 The controller creates the Agent's gateway, its Services and the network policies around them.

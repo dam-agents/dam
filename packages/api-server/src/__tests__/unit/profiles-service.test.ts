@@ -4,6 +4,7 @@ import {
   CURVE_BENDER_WORK_MODEL,
   type AliasedConnection,
   type HarnessCatalog,
+  type OwnerModelCatalogView,
   type SessionPair,
 } from "api-server-api";
 import { createDb, type Db } from "db";
@@ -19,6 +20,7 @@ import {
   createProfilesService,
   newAgentDefault,
   profileResolver,
+  restrictedAgentDefault,
 } from "../../modules/profiles/services/profiles-service.js";
 
 const catalog: Pick<HarnessCatalog, "default" | "harnesses"> = {
@@ -699,5 +701,130 @@ describe("a new agent's default", () => {
       connectionId: SHARED.id,
     });
     expect(reconciled).toBe(1);
+  });
+});
+
+describe("what a new restricted agent starts on", () => {
+  const LITELLM: AliasedConnection = {
+    id: "conn-ibm",
+    name: "IBM LiteLLM",
+    templateId: "ibm-litellm",
+  };
+  const DEEPSEEK = "rits/deepseek-ai/DeepSeek-V4.1-Flash-1017";
+  const GRANITE = "hosted/granite-5";
+  const piCatalog: typeof catalog = {
+    default: "claude-code",
+    harnesses: (["claude-code", "pi"] as const).map((name) => ({
+      name,
+      displayName: name,
+      providers: ["curve-bender", "ibm-litellm", "anthropic"],
+      tags: [],
+      experimental: false,
+    })),
+  };
+  const listing = (
+    connection: AliasedConnection,
+    alias: string,
+    models: string[] | "unavailable",
+  ) => ({
+    connectionId: connection.id,
+    alias,
+    template: connection.templateId,
+    status: models === "unavailable" ? "unavailable" : "listed",
+    harnesses: ["claude-code", "pi"],
+    models: (models === "unavailable" ? [] : models).map((upstreamId) => ({
+      name: `${alias}/${upstreamId}`,
+      upstreamId,
+      harnesses: ["claude-code", "pi"],
+    })),
+  });
+  const start = async (
+    owned: AliasedConnection[],
+    providers: ReturnType<typeof listing>[],
+    chosen?: SessionPair,
+  ) => {
+    const { repo, state } = fakeRepo({ owned });
+    if (chosen) state.chosen = { sessionPair: chosen };
+    const found = await restrictedAgentDefault(
+      {
+        repo,
+        owner: "owner-1",
+        catalog: piCatalog,
+        sharedCurveBender: owned.includes(SHARED),
+        inHouseCatalog: async () =>
+          ({
+            harnesses: [{ name: "claude-code" }, { name: "pi" }],
+            providers,
+          }) as unknown as OwnerModelCatalogView,
+      },
+      null,
+    );
+    return [found.pair.harness, found.connectionId, found.pair.model];
+  };
+
+  /** TEST_SCENARIO: the owner's providers are tried in one order, a provider with no in-house model is passed over, one that cannot be read gives way to the next, and is granted without a model only when none answers. */
+  it.each([
+    [
+      "the shared CurveBender first",
+      [OWN_KEY, SHARED],
+      [listing(OWN_KEY, "cb", [DEEPSEEK])],
+      ["pi", SHARED.id, `cb/${CURVE_BENDER_WORK_MODEL}`],
+    ],
+    [
+      "the owner's own CurveBender before IBM LiteLLM, on any in-house model",
+      [LITELLM, OWN_KEY],
+      [listing(LITELLM, "ibm", [GRANITE]), listing(OWN_KEY, "cb", [DEEPSEEK])],
+      ["pi", OWN_KEY.id, `cb/${DEEPSEEK}`],
+    ],
+    [
+      "IBM LiteLLM when CurveBender lists none in-house",
+      [OWN_KEY, LITELLM],
+      [listing(OWN_KEY, "cb", []), listing(LITELLM, "ibm", [GRANITE])],
+      ["pi", LITELLM.id, `ibm/${GRANITE}`],
+    ],
+    [
+      "the next one when the first cannot be read",
+      [OWN_KEY, LITELLM],
+      [
+        listing(OWN_KEY, "cb", "unavailable"),
+        listing(LITELLM, "ibm", [GRANITE]),
+      ],
+      ["pi", LITELLM.id, `ibm/${GRANITE}`],
+    ],
+    [
+      "the first with no model when none can be read",
+      [OWN_KEY, LITELLM],
+      [
+        listing(OWN_KEY, "cb", "unavailable"),
+        listing(LITELLM, "ibm", "unavailable"),
+      ],
+      ["pi", OWN_KEY.id, null],
+    ],
+    ["Pi alone with no in-house provider", [ANTHROPIC], [], ["pi", null, null]],
+  ])("takes %s", async (_label, owned, providers, expected) => {
+    expect(await start(owned, providers)).toEqual(expected);
+  });
+
+  /** TEST_SCENARIO: the owner's own default counts when its model is in-house, and is left aside when it is Anthropic's. */
+  it("takes the owner's default only when it is in-house", async () => {
+    const owned = [SHARED, OWN_KEY, ANTHROPIC];
+    const providers = [listing(OWN_KEY, "cb", [DEEPSEEK])];
+    const own = {
+      harness: "claude-code",
+      provider: OWN_KEY.id,
+      model: `cb/${DEEPSEEK}`,
+    };
+    expect(await start(owned, providers, own)).toEqual([
+      "claude-code",
+      OWN_KEY.id,
+      `cb/${DEEPSEEK}`,
+    ]);
+    expect(
+      await start(owned, providers, {
+        harness: "claude-code",
+        provider: ANTHROPIC.id,
+        model: HAIKU,
+      }),
+    ).toEqual(["pi", SHARED.id, `cb/${CURVE_BENDER_WORK_MODEL}`]);
   });
 });

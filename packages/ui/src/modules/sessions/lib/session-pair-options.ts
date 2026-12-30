@@ -40,22 +40,6 @@ export function harnessDisplayName(
   return catalog && (catalog.find((h) => h.name === name)?.displayName ?? name);
 }
 
-export function pairLabel(
-  pair: SessionPair,
-  catalog: readonly HarnessView[] | undefined,
-  granted: readonly ProviderConnectionRef[],
-): string | undefined {
-  const harness = harnessDisplayName(pair.harness, catalog);
-  return (
-    harness &&
-    modelProviderLabel(
-      pair.model,
-      granted.find((p) => p.id === pair.provider)?.name,
-      harness,
-    )
-  );
-}
-
 /** UNIT_BOUNDARY_DESCRIPTION: the Connection a qualified model name's alias names among `providers`. */
 export function providerOfModel(
   model: string | null | undefined,
@@ -142,13 +126,4 @@ export function fittingProviders(
 ): (harness: string) => string[] {
   return (harness) =>
     providerOptions(harness, catalog, granted, []).granted.map((p) => p.id);
-}
-
-export function modelProviderLabel(
-  model: string | null | undefined,
-  provider: string | null | undefined,
-  fallback: string,
-): string {
-  if (model && provider) return `${model} (${provider})`;
-  return model || provider || fallback;
 }

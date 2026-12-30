@@ -174,11 +174,13 @@ function setup(
   );
   const bind = vi.fn(async (_agentId: string): Promise<string | null> => null);
   const newAgentDefault = vi.fn(
-    async (): Promise<{
+    async (_restricted?: {
+      harness: string | null;
+    }): Promise<{
       name: string | null;
-      model: string;
+      model: string | null;
       harness: string;
-      connectionId: string;
+      connectionId: string | null;
       bind: typeof bind;
     } | null> => null,
   );
@@ -423,6 +425,40 @@ describe("the default profile a new agent starts on", () => {
       source: "profile",
       profile: { name: "Default", model: "cb/some-model", harness: "pi" },
     });
+  });
+
+  /** TEST_SCENARIO: A restricted create asks for the default a Restricted Agent can run and starts on it, never on the first provider in harness order, which may be an outside one. With no in-house provider it is granted none and keeps that default's harness, for the one attached later. */
+  it("starts a restricted agent on the in-house default alone", async () => {
+    const { caller, newAgentDefault, defaultProviders, bind, persist } = setup(
+      [provider],
+      templates,
+    );
+    defaultProviders.mockResolvedValue({
+      ids: ["conn-outside"],
+      source: "harness",
+    });
+    newAgentDefault.mockResolvedValue({ ...onPi(bind), name: null });
+    const created = await caller.agents.create({
+      ...byTemplate,
+      restricted: true,
+    });
+    expect(newAgentDefault).toHaveBeenCalledExactlyOnceWith({ harness: null });
+    expect(created.grantedConnectionIds).toEqual(["conn-profile"]);
+    expect(bind).toHaveBeenCalledWith(created.id);
+
+    newAgentDefault.mockResolvedValue({
+      ...onPi(bind),
+      name: null,
+      model: null,
+      connectionId: null,
+    });
+    const bare = await caller.agents.create({
+      ...byTemplate,
+      name: "bare",
+      restricted: true,
+    });
+    expect(bare.grantedConnectionIds ?? []).toEqual([]);
+    expect(persist.mock.calls[1]![0]).toMatchObject({ harness: "pi" });
   });
 
   /** TEST_SCENARIO: An owner who chose no profile as their default for new
@@ -1004,6 +1040,7 @@ describe("attachProviderToBareAgents", () => {
       { id: "held", spec: {} },
       { id: "environment", spec: { environmentOf: "bare" } },
       { id: "sub-agent", spec: {} },
+      { id: "restricted", spec: {}, restricted: true },
     ];
     await attachProviderToBareAgents(
       deps,
@@ -1021,7 +1058,8 @@ describe("attachProviderToBareAgents", () => {
    * first message has a model key; an agent that already holds a provider is
    * left as it is, and an Environment or a sub-agent, which holds none
    * either, never gets the owner's provider: a sub-agent holds only what its
-   * parent held when it was made, or what its owner grants it by name. */
+   * parent held when it was made, or what its owner grants it by name. A
+   * Restricted Agent gets none either: its owner attaches it. */
   it("gives the owner's first provider to agents that hold none", async () => {
     expect(await attach([old], "old")).toEqual(["bare"]);
   });

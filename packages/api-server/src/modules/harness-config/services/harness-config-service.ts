@@ -577,11 +577,50 @@ export async function resolveFirePair(
     preferred.harness ?? runPair?.harness ?? agentHarness;
   const savedForHarness =
     runPair?.harness === requestedHarness ? runPair : null;
+  const routedPair = async (): Promise<SessionPair | null> => {
+    const remembered: SessionPair = {
+      harness: requestedHarness,
+      provider: preferred.provider ?? savedForHarness?.provider ?? null,
+      model: preferred.model ?? savedForHarness?.model ?? null,
+      ...(savedForHarness?.settings && {
+        settings: savedForHarness.settings,
+      }),
+    };
+    const pair = resolveSessionPair({
+      remembered,
+      agentHarness,
+      defaultHarness: deps.catalog.default,
+      granted,
+      fits: (harness, type, templateId) =>
+        harnessFits(deps.catalog, harness, type, templateId),
+    });
+    if (pair?.model === null) {
+      const automatic = automaticModel(
+        (await deps.ownerCatalog(agentId)).providers,
+        pair,
+      );
+      if (automatic) return { ...pair, ...automatic };
+      /* UNIT_BOUNDARY_DESCRIPTION: a fitting provider that has listed nothing yet still runs the pair once its listing lands, so the runtime resolves the model; an agent holding no provider at all is refused as still setting up where a shared CurveBender is being granted to it, and asked for that grant here, since it may have said hello before the deployment offered its key. */
+      if (requireLeases && granted.length === 0) {
+        if (!deps.onNoProvider) throw new NoDefaultModelError();
+        deps.onNoProvider(agentId);
+        throw new NoDefaultModelError({ pending: true });
+      }
+    }
+    return pair;
+  };
   if (!routed) {
     const fits = (harness: string, p: (typeof granted)[number]) =>
       harnessFits(deps.catalog, harness, p.type, p.templateId);
     const bare = (model: string | null | undefined): string | null =>
       model && qualifiedPairModel(model) === null ? model : null;
+    /* UNIT_BOUNDARY_DESCRIPTION: an Agent that has not said hello yet will boot the current image, so its chat names the model its create saved, or the automatic one, while it starts; a run waits for what its runtime reports. */
+    const starting =
+      !requireLeases &&
+      (capabilities === null || capabilities === undefined) &&
+      bare(savedForHarness?.model) === null;
+    const expected = starting ? await routedPair() : null;
+    if (expected?.model) return expected;
     const savedProvider =
       preferred.provider ?? savedForHarness?.provider ?? null;
     const provider =
@@ -626,34 +665,5 @@ export async function resolveFirePair(
       ? { harness: deps.catalog.default, provider: fallback.id, model: null }
       : null;
   }
-  const remembered: SessionPair = {
-    harness: requestedHarness,
-    provider: preferred.provider ?? savedForHarness?.provider ?? null,
-    model: preferred.model ?? savedForHarness?.model ?? null,
-    ...(savedForHarness?.settings && {
-      settings: savedForHarness.settings,
-    }),
-  };
-  const pair = resolveSessionPair({
-    remembered,
-    agentHarness,
-    defaultHarness: deps.catalog.default,
-    granted,
-    fits: (harness, type, templateId) =>
-      harnessFits(deps.catalog, harness, type, templateId),
-  });
-  if (pair?.model === null) {
-    const automatic = automaticModel(
-      (await deps.ownerCatalog(agentId)).providers,
-      pair,
-    );
-    if (automatic) return { ...pair, ...automatic };
-    /* UNIT_BOUNDARY_DESCRIPTION: a fitting provider that has listed nothing yet still runs the pair once its listing lands, so the runtime resolves the model; an agent holding no provider at all is refused as still setting up where a shared CurveBender is being granted to it, and asked for that grant here, since it may have said hello before the deployment offered its key. */
-    if (requireLeases && granted.length === 0) {
-      if (!deps.onNoProvider) throw new NoDefaultModelError();
-      deps.onNoProvider(agentId);
-      throw new NoDefaultModelError({ pending: true });
-    }
-  }
-  return pair;
+  return routedPair();
 }

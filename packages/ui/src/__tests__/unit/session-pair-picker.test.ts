@@ -194,6 +194,7 @@ const state = vi.hoisted(() => ({
   oneProvider: false,
   noProviders: false,
   ungranted: false,
+  restricted: false,
   chosen: null as SessionPair | null,
   configured: undefined as
     { mode: string | null; configOptions: Record<string, string> } | undefined,
@@ -288,6 +289,7 @@ vi.mock("../../modules/agents/api/harness-config.js", () => ({
 
 vi.mock("../../modules/agents/api/queries.js", () => ({
   useAgent: () => ({
+    restricted: state.restricted,
     access: { role: "owner", editors: [], permissions: [] },
   }),
 }));
@@ -484,6 +486,7 @@ afterEach(() => {
   state.oneProvider = false;
   state.noProviders = false;
   state.ungranted = false;
+  state.restricted = false;
   state.chosen = null;
   state.catalog = routedCatalog;
   state.catalogLoaded = true;
@@ -1110,7 +1113,36 @@ describe("the new session panel", () => {
     expect(html).not.toContain('data-testid="session-pair-picker"');
   });
 
-  it("shows the expected pair and a loader before the agent answers", () => {
+  /** TEST_SCENARIO: a restricted agent that holds no provider says so in place of the panel, also when its owner has an internal one to attach. */
+  it("warns when a restricted agent holds no internal provider", () => {
+    state.restricted = true;
+    state.ungranted = true;
+    const html = renderToStaticMarkup(picker());
+    expect(html).toContain("No internal provider attached");
+    expect(html).not.toContain('data-testid="session-pair-picker"');
+  });
+
+  /** TEST_SCENARIO: the agent is starting and holds a saved model: the label already reads as it will once it runs. With no model known it is a loader, never the harness alone. */
+  it("names the saved model, or loads, before the agent answers", () => {
+    const starting = () =>
+      renderToStaticMarkup(
+        createElement(SessionPairPicker, {
+          agentId: "agent",
+          agentHarness: "pi",
+          pending: true,
+          onConnectProviders: state.connectProviders,
+        }),
+      );
+    expect(starting()).toContain('aria-label="Loading harness and model"');
+    state.chosen = {
+      harness: "pi",
+      provider: "curve",
+      model: "cb/rits/thinkingmachines/Inkling-2-Small",
+    };
+    expect(starting()).toContain('title="Inkling Small 2 · CurveBender"');
+  });
+
+  it("shows a loader in the panel before the agent answers", () => {
     const html = renderToStaticMarkup(
       createElement(SessionPairPicker, {
         agentId: "agent",

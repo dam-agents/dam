@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 import {
   grantedProviderRefs,
   harnessOptions,
-  modelProviderLabel,
   nextPair,
   providerOptions,
 } from "../../modules/sessions/lib/session-pair-options.js";
@@ -183,13 +182,5 @@ describe("provider labels", () => {
       [{ id: "c1", name: "bob", templateId: "bob" }],
     );
     expect(owned[0]?.name).toBe("Bob Shell");
-  });
-
-  // TEST_SCENARIO: the trigger shows model (provider), and drops what is missing instead of inventing a model.
-  it("reads model (provider), else whichever is known", () => {
-    expect(modelProviderLabel("glm", "Curve", "Pi")).toBe("glm (Curve)");
-    expect(modelProviderLabel(null, "Curve", "Pi")).toBe("Curve");
-    expect(modelProviderLabel("glm", undefined, "Pi")).toBe("glm");
-    expect(modelProviderLabel(null, undefined, "Pi")).toBe("Pi");
   });
 });

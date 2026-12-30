@@ -443,9 +443,9 @@ export function connectionGrantProvisioner(
  * providers created together all exist before this runs: the default is read
  * as of this connection, and the ones created after it are cut off. An agent
  * whose default holds an older provider was detached on purpose and is left
- * without one, and an Environment or a sub-agent never gets one: only its
- * owner grants it a connection, by name. One agent failing does not keep the provider from
- * the rest.
+ * without one, and an Environment, a sub-agent or a Restricted Agent never
+ * gets one: only its owner grants it a connection, by name. One agent failing
+ * does not keep the provider from the rest.
  */
 export async function attachProviderToBareAgents(
   connections: ProvisionerConnections &
@@ -454,6 +454,7 @@ export async function attachProviderToBareAgents(
   agents: readonly {
     id: string;
     spec: Pick<InfraAgent["spec"], "harness" | "environmentOf">;
+    restricted?: boolean;
   }[],
   connectionId: string,
   withParent: (agentIds: readonly string[]) => Promise<ReadonlySet<string>>,
@@ -461,7 +462,12 @@ export async function attachProviderToBareAgents(
   const failed: unknown[] = [];
   const subAgents = await withParent(agents.map((a) => a.id));
   for (const agent of agents) {
-    if (agent.spec.environmentOf || subAgents.has(agent.id)) continue;
+    if (
+      agent.spec.environmentOf ||
+      agent.restricted === true ||
+      subAgents.has(agent.id)
+    )
+      continue;
     try {
       const { connections: grants } = await connections.getAgentConnections(
         agent.id,
