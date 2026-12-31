@@ -66,6 +66,12 @@ import {
   EGRESS_PRESET_LABEL,
   kitEgressPreset,
 } from "../lib/catalog-cards.js";
+import {
+  agreeToReadKit,
+  kitLinkSlug,
+  kitLinkUrl,
+  mayReadKit,
+} from "../lib/kit-link.js";
 import { kitRunsOn } from "../lib/runs-on.js";
 import {
   buildStarterKitApplyInput,
@@ -197,6 +203,71 @@ function Section({
 export function StarterKitDetailView() {
   const catalog = useStore((s) => s.starterKitCatalog);
   const kitId = useStore((s) => s.starterKitId);
+  const [, setAgreed] = useState(0);
+  if (catalog === LINKED_KIT_CATALOG && kitId !== null && !mayReadKit(kitId))
+    return (
+      <LinkedKitQuestion
+        slug={kitId}
+        onAgree={() => {
+          agreeToReadKit(kitId);
+          setAgreed((n) => n + 1);
+        }}
+      />
+    );
+  return <KitPage catalog={catalog} kitId={kitId} />;
+}
+
+/* UNIT_BOUNDARY_DESCRIPTION: shown before the kit of a link is read, with the whole name that would be asked for. */
+function LinkedKitQuestion({
+  slug,
+  onAgree,
+}: {
+  slug: string;
+  onAgree: () => void;
+}) {
+  const setView = useStore((s) => s.setView);
+  const close = () => setView("home");
+  const known = kitLinkSlug(kitLinkUrl(slug)) !== null;
+  return (
+    <Modal size="md" onClose={close}>
+      <DialogHeader
+        title={known ? "Open this starter kit?" : "Starter kit unavailable"}
+        onClose={close}
+      />
+      <DialogBody>
+        <p className="text-sm text-muted-foreground">
+          {known
+            ? "This link names a kit in a GitHub repository. Opening it looks the repository up on GitHub."
+            : "This link names no GitHub repository."}
+        </p>
+        <code
+          data-testid="linked-kit-name"
+          className="mt-2 block rounded border border-border bg-muted px-2 py-1.5 font-mono text-xs break-all whitespace-pre-wrap text-foreground"
+        >
+          {known ? kitLinkUrl(slug) : slug}
+        </code>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="outline" size="sm" onClick={close}>
+            {known ? "Cancel" : "Close"}
+          </Button>
+          {known && (
+            <Button size="sm" onClick={onAgree}>
+              Open kit
+            </Button>
+          )}
+        </div>
+      </DialogBody>
+    </Modal>
+  );
+}
+
+function KitPage({
+  catalog,
+  kitId,
+}: {
+  catalog: string | null;
+  kitId: string | null;
+}) {
   const kit = useStarterKit(catalog, kitId);
   const held = useRef<{ page: string; kit: StarterKitView } | null>(null);
   held.current = heldReview(held.current, `${catalog}/${kitId}`, kit);

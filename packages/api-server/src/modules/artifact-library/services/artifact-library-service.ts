@@ -582,22 +582,16 @@ export function createArtifactLibraryService(
       .exhaustive();
   }
 
-  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's artifact is made public only from the web app or the signed-in CLI, the two surfaces a person signed in uses; every other surface, a key's and the Agent's own tools included, is refused. */
-  function refusePublicByKey(
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's artifact is never public, whoever asks and from wherever. A public link opens to anyone outside the organization, serves every later version the Agent writes, and a page can hold text its reader does not see, so no look at it before sharing would make it safe. It is shared with named people, who sign in. */
+  function refusePublicOfRestricted(
     agentRestricted: boolean,
     visibility: ArtifactVisibility | undefined,
   ): void {
-    if (
-      visibility !== "public" ||
-      surface === "ui" ||
-      surface === "cli" ||
-      !agentRestricted
-    )
-      return;
+    if (visibility !== "public" || !agentRestricted) return;
     throw new TRPCError({
       code: "FORBIDDEN",
       message:
-        "This artifact belongs to a restricted agent: only a person signed in makes it public, in the app's Share dialog or with `dam artifact share` after `dam login`.",
+        "This artifact belongs to a restricted agent, so it can't be public. Its owner or an editor can share it with named people, in the app's Share dialog or with `dam artifact share` after `dam login`.",
     });
   }
 
@@ -1280,7 +1274,7 @@ export function createArtifactLibraryService(
             "This agent no longer exists, so nothing is published for it.",
         });
       const agentRestricted = mark;
-      refusePublicByKey(agentRestricted, input.visibility);
+      refusePublicOfRestricted(agentRestricted, input.visibility);
       if (agentRestricted) refuseRunningKind(kind, interactive);
       const id = randomUUID();
       const key = versionKey(owner, id, 1, fileName);
@@ -1565,7 +1559,7 @@ export function createArtifactLibraryService(
         patch.expiresAt = expiresAtFrom(parsed.expiresInHours);
       if (parsed.visibility === "public") {
         const before = await findArtifact(id);
-        refusePublicByKey(
+        refusePublicOfRestricted(
           before !== null &&
             (before.agentRestricted ||
               (before.agentId !== null &&

@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 import { useStore } from "../../../store.js";
-import { kitLinkSlug } from "../lib/kit-link.js";
+import { agreeToReadKit, kitLinkSlug } from "../lib/kit-link.js";
 
 export function KitLinkButton({ onClick }: { onClick: () => void }) {
   return (
@@ -55,6 +55,7 @@ export function KitLinkDialog({
           setTouched(true);
           if (!slug) return;
           onOpenKit();
+          agreeToReadKit(slug);
           navigateToStarterKit(LINKED_KIT_CATALOG, slug);
         }}
         data-testid="kit-link-form"

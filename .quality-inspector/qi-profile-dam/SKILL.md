@@ -86,6 +86,7 @@ Builds published before these accounts were added have only `qa-owner`; there an
   Its Network settings list the hosts inside the organization under *Hosts inside your organization, always trusted*, offer no preset and only *Deny* rules, and its web search control reads *Always on for a restricted agent.*
   Its **Channels** settings show a *Slack DM* card with no *Add Slack channel*, under a box *<name> talks only with you*; the *Whispers* switch is off and disabled, and the Telegram card offers nothing.
   On a bind page outside a DM, restricted agents sit greyed out under *Restricted agents*.
+  Its Share dialog offers no *Public*, with a line that says why; it shares with named people only.
   In Slack its messages are plain text, shown exactly as written with no formatting, link labels or previews; a held post on Home shows the same way.
   A pull request number in the sessions list, under the message box and in the Changes panel asks *Open this link?* first when it leaves the organization.
   A request to an inside host passes without asking; one to any other host waits as a network approval that shows the request's headers and body, with *Allow once* and, in the card's menu, *Deny* only.

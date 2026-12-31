@@ -148,11 +148,26 @@ function world() {
     staticPages,
   });
 
-  const publish = (agentId: string, source: string, more: object = {}) =>
-    library.create(
-      { title: "Report", content: source, visibility: "public", ...more },
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's artifact is never public, and what its page shows is the same for every viewer, so its row is opened by hand to look at the page without a sign-in. */
+  const publish = async (
+    agentId: string,
+    source: string,
+    more: object = {},
+  ) => {
+    const made = await library.create(
+      {
+        title: "Report",
+        content: source,
+        visibility: agentId === VAULT ? "private" : "public",
+        ...more,
+      },
       { author: "agent", agentId },
     );
+    const row = rows.get(made.id);
+    if (agentId === VAULT && row)
+      rows.set(made.id, { ...row, visibility: "public" });
+    return made;
+  };
 
   return {
     rows,
@@ -308,6 +323,24 @@ describe("publishing for a Restricted Agent", () => {
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
     await byKey.setSharing(id, { visibility: "public" }).catch(() => {});
     expect(sharing.reached).toBe(true);
+  });
+
+  // TEST_SCENARIO: a public link reaches anyone and serves what the Agent writes later, so a Restricted Agent's artifact has none: not when the Agent asks, not when its owner does in the app, at the first publish or afterwards.
+  it("makes none of its artifacts public, whoever asks", async () => {
+    const { library, byKey, publish, sharing } = world();
+    for (const from of [library, byKey])
+      await expect(
+        from.create(
+          { title: "Report", content: STATIC, visibility: "public" },
+          { author: "agent", agentId: VAULT },
+        ),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const { id } = await publish(VAULT, STATIC, { kind: "html" });
+    for (const from of [library, byKey])
+      await expect(
+        from.setSharing(id, { visibility: "public" }),
+      ).rejects.toThrow(/named people/);
+    expect(sharing.reached).toBe(false);
   });
 
   // TEST_SCENARIO: code that mentions a script is text on a page, never markup.

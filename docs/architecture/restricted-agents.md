@@ -1,6 +1,6 @@
 # Restricted Agents
 
-Last verified: 2026-12-30
+Last verified: 2026-12-31
 
 A **Restricted Agent** is an Agent that carries the restricted mark.
 The mark stands for a constraint on where the Agent's data can go.
@@ -72,7 +72,8 @@ There the page runs in the Agent's own browser, under the Agent's network rules,
 
 A permission marked `publishes` lets what an Agent holds leave it: publishing a skill and naming who opens its Apps.
 On a Restricted Agent no key holds one, so only a person signed in uses it.
-Its own key never makes one of its artifacts public; the Share dialog, or `dam artifact share` after `dam login`, does.
+Nobody makes one of its artifacts public: a public link reaches anyone, and serves what the Agent writes later.
+A person shares one with named people, who sign in, and no key changes who is named.
 
 It is given no [Satellite](satellites.md): what it sent there would reach a machine outside the platform's network control.
 Editors are people signed in, so they still work with it as the owner does, publishing included.
@@ -95,7 +96,7 @@ A person's choice of a Restricted Agent in the create menu is recorded as the sa
 - No API key acts on a Restricted Agent but its own and its parent's, and no Agent acts as its owner.
 - A Restricted Agent's machine reaches the platform with its own key only: no sign-in works from it.
 - A Restricted Agent's parent is a Restricted Agent.
-- Only a person signed in publishes what a Restricted Agent holds or makes its artifacts public.
+- Only a person signed in publishes what a Restricted Agent holds or shares its artifacts, and none of them is ever public.
 - A Restricted Agent holds no Satellite, and no other Agent opens its Apps.
 - No byte of a Restricted Agent's App reaches a person's own browser or tool.
 - In Slack, a Restricted Agent talks only with its owner, in the owner's DM, and posts elsewhere only what its owner approved ([slack-outbound-reach](slack-outbound-reach.md#a-restricted-agent)).

@@ -46,6 +46,7 @@ A conversation the bot is not in is refused outright.
 
 A [Restricted Agent](restricted-agents.md) talks with people only in its owner's own Slack DM: a 1:1 DM with one of the owner's linked Slack accounts.
 That DM is the only conversation it is bound to.
+Other Agents bound to the DM read what it writes there, whether or not they are restricted; the web app and the DM say so.
 A bind anywhere else is refused, post-only too, in the API, the CLI, the bind page and starter kits; the bind page shows such agents apart, with the reason.
 A post-only binding would add nothing: outside that DM every post is a `slack_post` Approval, and only plain text can wait.
 It can ask for such a post while it is bound to nothing: its owner's DM is for talking with it, and the approval is what a post needs.

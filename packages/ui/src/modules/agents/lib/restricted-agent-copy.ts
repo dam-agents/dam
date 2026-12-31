@@ -16,10 +16,15 @@ export function restrictedSlackSummary(agentName: string) {
     title: `${agentName} talks only with you`,
     talk: "Talk to it in your own Slack DM with the app.",
     post: "Ask it, there or in the web app, to post in a channel the app is in: each post waits for your approval before it is sent. Posting needs no connected DM.",
+    others:
+      "Any other agent connected to that DM can read what it writes there, and may be less restricted. Keep it the only agent in the DM if that matters.",
     never:
       "It joins no channel or group DM, so nobody else can talk to it or let it read along.",
   };
 }
+
+export const RESTRICTED_ARTIFACT_NOT_PUBLIC =
+  "This agent is restricted, so its artifacts can't be public. Share it with the people who need it: they sign in to open it.";
 
 export const RESTRICTED_SLACK_ELSEWHERE =
   "Restricted agents talk only with you: in the web app, the CLI or your own Slack DM with the app. To have one post here, ask it in any of those: you approve each post.";

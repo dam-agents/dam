@@ -446,7 +446,7 @@ function slackConnectNotice(notice: {
   if (notice.slackChannelId.startsWith("D"))
     return conversationDefault.isDefault
       ? `This DM is now connected to ${name}. Message it here, no mention needed.`
-      : `This DM is now connected to ${name}. Start your message with ${agentName} to reach it.`;
+      : `This DM is now connected to ${name}. Start your message with ${agentName} to reach it. Every agent connected to this DM can read what the others write here.`;
   const connected = `This channel is now connected to ${name}, owned by <@${notice.connectedBy}>. Everyone here can use it.`;
   if (conversationDefault.isDefault)
     return [connected, `Send \`@${brand.name}\` to talk to it.`].join("\n\n");
