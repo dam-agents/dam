@@ -150,7 +150,6 @@ it("refreshes the named families on tab return and API reconnect", async () => {
     "agent access": trpc.agents.get.queryKey({ id: "a" }),
     sources: trpc.skills.sources.list.queryKey(),
     scan: trpc.skills.listWithScan.queryKey({ agentId: "a" } as never),
-    sets: trpc.skills.sets.list.queryKey(),
     "local skill": trpc.skills.readLocal.queryKey({} as never),
     "skill content": trpc.skills.getSkillContent.queryKey({} as never),
     "skill state": trpc.skills.state.queryKey({ agentId: "a" } as never),

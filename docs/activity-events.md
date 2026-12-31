@@ -64,8 +64,6 @@ They will not appear in `activity_events`, so they answer nothing about usage.
 | `ArtifactViewed` | `artifact_viewed` | artifact-library |
 | `AgentSkillChanged` | `skill_installed`, `skill_uninstalled` | skills |
 | `SkillPublished` | `skill_published` | skills |
-| `SkillSetSaved` | `skill_set_saved` | skills |
-| `SkillSetDeleted` | `skill_set_deleted` | skills |
 | `SkillSourceChanged` | `skill_source_<action>` | skills |
 | `StarterKitApplied` | `starter_kit_applied` | starter-kits |
 | `FeatureFlagChanged` | `feature_flag_changed` | features |

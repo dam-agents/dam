@@ -118,8 +118,6 @@ export function hintFor(event: DomainEvent): {
     case EventType.ArtifactViewed:
     case EventType.AgentSkillChanged:
     case EventType.SkillPublished:
-    case EventType.SkillSetSaved:
-    case EventType.SkillSetDeleted:
     case EventType.SkillSourceChanged:
     case EventType.StarterKitApplied:
     case EventType.FeatureFlagChanged:

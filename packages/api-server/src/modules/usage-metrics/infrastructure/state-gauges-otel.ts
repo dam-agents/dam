@@ -12,9 +12,6 @@ export function registerOtelStateGauges(
     "platform.slack.workspaces",
     { description: "Slack workspaces the platform is installed in" },
   );
-  const skillSets = meter.createObservableGauge("platform.skill_sets", {
-    description: "Saved skill sets",
-  });
 
   meter.addBatchObservableCallback(
     (result) => {
@@ -29,8 +26,7 @@ export function registerOtelStateGauges(
         result.observe(slackWorkspaces, count, {
           "platform.slack.credential_state": state,
         });
-      result.observe(skillSets, snapshot.skillSets);
     },
-    [agents, slackWorkspaces, skillSets],
+    [agents, slackWorkspaces],
   );
 }

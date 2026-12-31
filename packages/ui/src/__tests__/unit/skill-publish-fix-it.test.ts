@@ -44,7 +44,6 @@ vi.mock("../../trpc.js", () => {
     trpc: {
       skills: {
         listWithScan: { queryOptions: options },
-        sets: { list: { queryOptions: options } },
       },
     },
   };

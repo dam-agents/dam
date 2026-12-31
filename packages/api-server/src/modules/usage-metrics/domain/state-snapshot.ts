@@ -19,7 +19,6 @@ export interface StateCountsReader {
   slackWorkspacesByState(): Promise<
     { state: SlackCredentialState; count: number }[]
   >;
-  skillSets(): Promise<number>;
 }
 
 export interface AgentCount {
@@ -31,7 +30,6 @@ export interface AgentCount {
 export interface StateSnapshot {
   agents: AgentCount[];
   slackWorkspaces: { state: SlackCredentialState; count: number }[];
-  skillSets: number;
 }
 
 export function agentOrigin(row: LiveAgentRow): AgentOrigin {

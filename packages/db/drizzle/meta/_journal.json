@@ -232,6 +232,13 @@
       "when": 1798623814209,
       "tag": "0032_artifact_agent_viewers",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798702864000,
+      "tag": "0033_remove_skill_sets",
+      "breakpoints": true
     }
   ]
 }

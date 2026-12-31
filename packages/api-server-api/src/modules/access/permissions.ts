@@ -188,7 +188,7 @@ export const PERMISSIONS = permissionTable({
     about: "publish a skill an Agent made",
     publishes: true,
   },
-  "skills:manage": { about: "skills, skill sets and skill sources" },
+  "skills:manage": { about: "skills and skill sources" },
   "skills:read": { about: "skills" },
   "spend:read": { about: "spend and its limits" },
   "spendLimits:manage": { about: "how much an Agent may spend" },

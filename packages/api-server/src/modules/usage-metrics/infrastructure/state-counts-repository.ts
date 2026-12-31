@@ -1,4 +1,4 @@
-import { agents, isNull, skillSets, slackInstalls, sql, type Db } from "db";
+import { agents, isNull, slackInstalls, sql, type Db } from "db";
 import type {
   LiveAgentRow,
   StateCountsReader,
@@ -25,13 +25,6 @@ export function createStateCountsRepository(db: Db): StateCountsReader {
         })
         .from(slackInstalls)
         .groupBy(slackInstalls.credentialState);
-    },
-
-    async skillSets() {
-      const [row] = await db
-        .select({ count: sql<number>`count(*)::int` })
-        .from(skillSets);
-      return row?.count ?? 0;
     },
   };
 }

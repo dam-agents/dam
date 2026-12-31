@@ -33,7 +33,6 @@ interface CheckboxItemProps extends Omit<
   labelSuffix?: React.ReactNode;
   labelClassName?: string;
   description?: string;
-  descriptionClassName?: string;
   testId?: string;
 }
 
@@ -42,7 +41,6 @@ function CheckboxItem({
   labelSuffix,
   labelClassName,
   description,
-  descriptionClassName,
   testId,
   className,
   id,
@@ -80,13 +78,7 @@ function CheckboxItem({
           {labelSuffix}
         </span>
         {description && (
-          <span
-            id={descriptionId}
-            className={cn(
-              "text-sm text-muted-foreground",
-              descriptionClassName,
-            )}
-          >
+          <span id={descriptionId} className="text-sm text-muted-foreground">
             {description}
           </span>
         )}

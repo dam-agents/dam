@@ -1,8 +1,7 @@
-import { Document, Save } from "@carbon/icons-react";
+import { Document } from "@carbon/icons-react";
 import type { DragEvent } from "react";
 import { useState } from "react";
 
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import { useStore } from "../../../../store.js";
@@ -41,7 +40,7 @@ export function SkillsSurface({
   comingUp?: boolean;
   managesLibrary: boolean;
   canPublish: boolean;
-  /** UNIT_BOUNDARY_DESCRIPTION: the composer + menu's Skills panel, as the design draws it: the same search, counts, groups and switches, with no skill-set or row actions and no add rows, which its footer holds; an Agent with no skill of its own shows the design's drop zone. */
+  /** UNIT_BOUNDARY_DESCRIPTION: the composer + menu's Skills panel, as the design draws it: the same search, counts, groups and switches, with no row actions and no add rows, which its footer holds; an Agent with no skill of its own shows the design's drop zone. */
   compact?: boolean;
   /** UNIT_BOUNDARY_DESCRIPTION: the + menu's read-only state for a viewer who may not change skills: the same groups, with no switches. */
   hideSwitches?: boolean;
@@ -77,8 +76,6 @@ export function SkillsSurface({
     shownPlatform,
     shownBuiltIn,
     publishableSources,
-    previewReady,
-    anyInstalled,
     drifted,
     trackTargets,
   } = derived;
@@ -160,26 +157,6 @@ export function SkillsSurface({
                   />
                 ) : undefined
               }
-              actions={
-                !compact &&
-                managesLibrary && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!anyInstalled || !previewReady}
-                    tooltip={
-                      !previewReady
-                        ? "Still reading your sources…"
-                        : anyInstalled
-                          ? undefined
-                          : "Turn on at least one skill from a source to save a set"
-                    }
-                    onClick={() => showModal({ kind: "save-set" })}
-                  >
-                    <Save size={16} /> Save as skill set…
-                  </Button>
-                )
-              }
             />
           </div>
 
@@ -226,7 +203,6 @@ export function SkillsSurface({
             )}
 
             <SkillSourcesSection
-              readOnly={false}
               surface={surface}
               derived={derived}
               onAddSource={
@@ -242,7 +218,6 @@ export function SkillsSurface({
               onOpenSkill={(source, skill) =>
                 showModal({ kind: "render", source, skill })
               }
-              onAddSets={() => showModal({ kind: "add-sets" })}
               onToggleAll={(src, on, scope) =>
                 void toggleAllWithConfirm(src, on, scope)
               }

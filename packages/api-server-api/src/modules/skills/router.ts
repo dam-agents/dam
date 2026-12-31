@@ -23,12 +23,6 @@ import {
   skillRefSchema,
   skillRefreshSourceInputSchema,
   skillSchema,
-  skillSetApplyInputSchema,
-  skillSetApplyResultSchema,
-  skillSetCreateInputSchema,
-  skillSetDeleteInputSchema,
-  skillSetListInputSchema,
-  skillSetSchema,
   skillSetSourceHiddenInputSchema,
   skillSourceSchema,
   skillStateInputSchema,
@@ -133,33 +127,6 @@ export const skillsRouter = t.router({
   })
     .output(z.array(skillRefSchema))
     .mutation(({ ctx, input }) => ctx.skills.applyBatch(input)),
-
-  sets: t.router({
-    list: onAgent({
-      permission: "skills:read",
-      input: skillSetListInputSchema,
-      agent: (input) => agentRef(input?.agentId),
-    })
-      .output(z.array(skillSetSchema))
-      .query(({ ctx }) => ctx.skills.listSets()),
-
-    create: onAccount({ permission: "skills:manage" })
-      .input(skillSetCreateInputSchema)
-      .output(skillSetSchema)
-      .mutation(({ ctx, input }) => ctx.skills.createSet(input)),
-
-    delete: onAccount({ permission: "skills:manage" })
-      .input(skillSetDeleteInputSchema)
-      .mutation(({ ctx, input }) => ctx.skills.deleteSet(input)),
-
-    applyToAgent: onAgent({
-      permission: "skills:manage",
-      input: skillSetApplyInputSchema,
-      agent: (input) => agentRef(input.agentId),
-    })
-      .output(skillSetApplyResultSchema)
-      .mutation(({ ctx, input }) => ctx.skills.applySets(input)),
-  }),
 
   createLocal: onAgent({
     permission: "skills:manage",

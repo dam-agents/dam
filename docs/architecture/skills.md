@@ -1,6 +1,6 @@
 # Skills
 
-Last verified: 2026-12-21
+Last verified: 2026-12-31
 
 A **skill** is a directory with a `SKILL.md` manifest, which names and describes it, and the files beside it.
 DAM does not interpret skills: it carries them from external git repositories to the agent's disk, where the harness reads them.
@@ -80,13 +80,11 @@ It must match the image, by [Skill Origin](agent-skills.md#skill-origin), and it
 Both are needed: a user's skill with a listed name does not match the image, and the image also ships skills of its own.
 The Skills page shows platform skills as a group with their feature, and offers no edit or delete for them.
 
-### Skill Set
+### Skills from a starter kit
 
-A **Skill Set** is an owner's named selection of skills, so a new agent does not need its skills picked again from memory.
-Each entry is a repository and a skill name, with no version: applying a set installs what the source serves today.
-Applying a set only adds: it installs what is missing, never uninstalls, and leaves a skill already installed at its revision.
+A [starter kit](starter-kits.md) names external skills by repository and skill name, with no version: applying the kit installs what the source serves today.
+The apply only adds: it installs what is missing, never uninstalls, and leaves a skill already installed at its revision.
 An entry it cannot apply comes back with a reason, and the rest still apply.
-A [starter kit](starter-kits.md) installs its external skills through the same apply.
 
 ### Scanning
 
@@ -122,11 +120,11 @@ On a harness that runs skills as commands, it lists the agent's skills too.
 - The api-server never touches an agent's files; every change on the disk goes through the `agent-runtime`.
 - Only the gateway adds a GitHub credential; the agent and the api-server send placeholders or ask anonymously.
 - The disk is the truth for installed skills, but a ref is dropped only after the agent has applied its current state.
-- Applying a Skill Set or a kit's skills never uninstalls anything.
+- Applying a kit's skills never uninstalls anything.
 - An image-shipped skill is never published, edited or not.
 - A skill call is allowed by the role its caller holds on the Agent it names; an Agent's own key changes only its own skills.
 - Every install, uninstall, upload, delete and publish is written to the security log, one line per skill.
-- Sources and Skill Sets belong to the owner and outlive any agent; an agent's refs and records go with it.
+- Sources belong to the owner and outlive any agent; an agent's refs and records go with it.
 
 ## Related
 

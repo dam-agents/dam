@@ -1,8 +1,6 @@
 import { canonicalSourceLocation } from "agent-runtime-api";
 import { z } from "zod";
 
-import { resourceNameSchema } from "../shared.js";
-
 export const skillSourcePathSchema = z
   .string()
   .transform((p) => p.trim().replace(/^\/+|\/+$/g, ""))
@@ -168,7 +166,7 @@ export const skillUninstallInputSchema = z.object({
   name: z.string().min(1),
 });
 
-export const skillSetEntrySchema = z.object({
+export const skillEntrySchema = z.object({
   source: z.string().url(),
   name: z.string().min(1),
   path: skillSourcePathSchema.optional(),
@@ -177,42 +175,17 @@ export const skillSetEntrySchema = z.object({
 export const skillKey = (e: { source: string; name: string }) =>
   `${e.source}::${e.name}`;
 
-export const skillSetNameSchema = resourceNameSchema("my-skill-set");
-
-export const skillSetSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  skills: z.array(skillSetEntrySchema),
-  createdAt: z.string(),
-});
-
-export const skillSetCreateInputSchema = z.object({
-  name: skillSetNameSchema,
-  skills: z.array(skillSetEntrySchema).min(1).max(500),
-});
-
-export const skillSetListInputSchema = z
-  .object({ agentId: z.string().min(1).optional() })
-  .optional();
-
-export const skillSetDeleteInputSchema = z.object({ id: z.string().min(1) });
-
-export const skillSetApplyInputSchema = z.object({
-  agentId: z.string().min(1),
-  setIds: z.array(z.string().min(1)).min(1).max(50),
-});
-
-export const skillSetSkipReasonSchema = z.enum([
+export const skillEntrySkipReasonSchema = z.enum([
   "source-not-connected",
   "source-unreadable",
   "not-in-source",
 ]);
 
-export const skillSetApplyResultSchema = z.object({
+export const skillEntriesApplyResultSchema = z.object({
   installed: z.array(skillRefSchema),
   added: z.number().int().nonnegative(),
   skipped: z.array(
-    skillSetEntrySchema.extend({ reason: skillSetSkipReasonSchema }),
+    skillEntrySchema.extend({ reason: skillEntrySkipReasonSchema }),
   ),
 });
 

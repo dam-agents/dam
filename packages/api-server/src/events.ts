@@ -66,8 +66,6 @@ export enum EventType {
   ArtifactViewed = "ArtifactViewed",
   AgentSkillChanged = "AgentSkillChanged",
   SkillPublished = "SkillPublished",
-  SkillSetSaved = "SkillSetSaved",
-  SkillSetDeleted = "SkillSetDeleted",
   SkillSourceChanged = "SkillSourceChanged",
   StarterKitApplied = "StarterKitApplied",
   FeatureFlagChanged = "FeatureFlagChanged",
@@ -485,19 +483,6 @@ export type SkillPublished = {
   name: string;
 };
 
-export type SkillSetSaved = {
-  type: EventType.SkillSetSaved;
-  actorSub: string;
-  surface: string;
-  skillCount: number;
-};
-
-export type SkillSetDeleted = {
-  type: EventType.SkillSetDeleted;
-  actorSub: string;
-  surface: string;
-};
-
 export type SkillSourceChanged = {
   type: EventType.SkillSourceChanged;
   action: "added" | "removed";
@@ -666,8 +651,6 @@ export type DomainEvent =
   | ArtifactViewed
   | AgentSkillChanged
   | SkillPublished
-  | SkillSetSaved
-  | SkillSetDeleted
   | SkillSourceChanged
   | StarterKitApplied
   | FeatureFlagChanged

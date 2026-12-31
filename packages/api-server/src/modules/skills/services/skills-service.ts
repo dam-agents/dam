@@ -7,6 +7,9 @@ import type {
   SkillCreateLocalInput,
   SkillCreateSourceInput,
   SkillDeleteLocalInput,
+  SkillEntriesApplyResult,
+  SkillEntry,
+  SkillEntrySkipReason,
   SkillInstallInput,
   SkillLocalFiles,
   SkillPublishInput,
@@ -18,9 +21,6 @@ import type {
   SkillsState,
   SkillUninstallInput,
   SkillApplyBatchInput,
-  SkillSetApplyResult,
-  SkillSetEntry,
-  SkillSetSkipReason,
   SkillSetSourceHiddenInput,
 } from "api-server-api";
 import {
@@ -50,7 +50,6 @@ import type {
   AgentSkillsRepository,
   SkillKey,
 } from "../infrastructure/agent-skills-repository.js";
-import type { SkillSetsRepository } from "../infrastructure/skill-sets-repository.js";
 import type { SkillSourceSeed } from "../infrastructure/seed-sources.js";
 import { seedToSkillSource } from "../infrastructure/seed-sources.js";
 import { securityLog } from "../../../core/security-log.js";
@@ -100,7 +99,6 @@ const TEMPLATE_SOURCE_ID_PREFIX = "template:";
 
 export interface SkillsServiceDeps {
   repo: SkillsRepository;
-  skillSetsRepo: SkillSetsRepository;
   agentSkillsRepo: AgentSkillsRepository;
   agentsRepo: AgentsRepository;
   templatesRepo: TemplatesRepository;
@@ -639,23 +637,22 @@ export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
 
   async function applyEntries(
     agentId: string,
-    requested: SkillSetEntry[],
-    coverage: string,
-  ): Promise<SkillSetApplyResult> {
-    const wanted = new Map<string, SkillSetEntry>();
+    requested: SkillEntry[],
+  ): Promise<SkillEntriesApplyResult> {
+    const wanted = new Map<string, SkillEntry>();
     for (const entry of requested) wanted.set(skillKey(entry), entry);
 
     if (wanted.size > MAX_SKILL_BATCH_ENTRIES) {
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: `${coverage} ${wanted.size} skills; one apply carries at most ${MAX_SKILL_BATCH_ENTRIES}`,
+        message: `this selection covers ${wanted.size} skills; one apply carries at most ${MAX_SKILL_BATCH_ENTRIES}`,
       });
     }
 
     const sources = await service.listSources(agentId);
 
-    const skipped: (SkillSetEntry & { reason: SkillSetSkipReason })[] = [];
-    const bySource = new Map<string, SkillSetEntry[]>();
+    const skipped: (SkillEntry & { reason: SkillEntrySkipReason })[] = [];
+    const bySource = new Map<string, SkillEntry[]>();
     const connected = new Map<string, SkillSource>();
     for (const entry of wanted.values()) {
       const source = pickSource(sources, entry.source, entry.path);
@@ -683,7 +680,7 @@ export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
       } catch (err) {
         getLogger().warn(
           { err, source: gitUrl, agentId },
-          "skills set apply: source unreadable, skipping its entries",
+          "skill entries apply: source unreadable, skipping its entries",
         );
         for (const entry of entries) {
           skipped.push({ ...entry, reason: "source-unreadable" });
@@ -1000,108 +997,8 @@ export function createSkillsService(deps: SkillsServiceDeps): SkillsService {
       return applyBatchWith(input);
     },
 
-    async listSets() {
-      return deps.skillSetsRepo.list(deps.owner);
-    },
-
-    async createSet(input) {
-      const seen = new Set<string>();
-      for (const entry of input.skills) {
-        const key = skillKey(entry);
-        if (seen.has(key)) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: `skill listed twice: ${entry.name}`,
-          });
-        }
-        seen.add(key);
-      }
-      let set;
-      try {
-        set = await deps.skillSetsRepo.create(input, deps.owner);
-      } catch (err) {
-        if (isUniqueViolation(err)) {
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: `A skill set named "${input.name}" already exists.`,
-          });
-        }
-        throw err;
-      }
-      emit({
-        type: EventType.SkillSetSaved,
-        actorSub: deps.owner,
-        surface: deps.surface,
-        skillCount: set.skills.length,
-      });
-      securityLog("info", "skill.set.create", {
-        category: "privileged",
-        actor: deps.owner,
-        actorKind: "user",
-        target: set.id,
-        result: "success",
-        detail: {
-          name: set.name,
-          skills: set.skills.length,
-          sources: [...new Set(set.skills.map((e) => e.source))],
-        },
-      });
-      return set;
-    },
-
-    async deleteSet({ id }) {
-      const existing = await deps.skillSetsRepo.get(id, deps.owner);
-      if (!existing) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "skill set not found",
-        });
-      }
-      await deps.skillSetsRepo.delete(id, deps.owner);
-      emit({
-        type: EventType.SkillSetDeleted,
-        actorSub: deps.owner,
-        surface: deps.surface,
-      });
-      securityLog("info", "skill.set.delete", {
-        category: "privileged",
-        actor: deps.owner,
-        actorKind: "user",
-        target: id,
-        result: "success",
-        detail: { name: existing.name },
-      });
-    },
-
-    async applySets({ agentId, setIds }) {
-      const sets = await Promise.all(
-        setIds.map((id) => deps.skillSetsRepo.get(id, deps.owner)),
-      );
-      const missing = setIds.filter((_, i) => sets[i] === null);
-      if (missing.length > 0) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: `skill set not found: ${missing.join(", ")}`,
-        });
-      }
-
-      const unreadable = sets.filter((s) => s?.entriesUnreadable);
-      if (unreadable.length > 0) {
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message: `skill set can't be read: ${unreadable
-            .map((s) => s!.name)
-            .join(", ")} — delete it and save it again`,
-        });
-      }
-
-      const entries: SkillSetEntry[] = [];
-      for (const set of sets) entries.push(...set!.skills);
-      return applyEntries(agentId, entries, "these sets cover");
-    },
-
     async applyEntries({ agentId, skills }) {
-      return applyEntries(agentId, skills, "this selection covers");
+      return applyEntries(agentId, skills);
     },
 
     async createLocal(input: SkillCreateLocalInput): Promise<LocalSkill[]> {
