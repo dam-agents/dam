@@ -86,26 +86,27 @@ const TOOL_CALLS: ReadonlySet<string> = new Set([
   "mcp_tool_use",
 ]);
 
-/* UNIT_BOUNDARY_DESCRIPTION: the first key that hands the provider an address to load, or null. The providers' APIs take a picture, a sound, a video or a file either as its bytes, in a `data:` address, or by where it is (`image_url`, `video_url`, `source.url`, `file_id`), and a remote tool server by its `server_url`. The whole body is walked, since a provider merges parts such as `extra_body` into the call. */
-function addressedKey(value: unknown): string | null {
+/* UNIT_BOUNDARY_DESCRIPTION: the first key that hands the provider an address to load, or null. The providers' APIs take a picture, a sound, a video or a file either as its bytes, in a `data:` address, or by where it is (`image_url`, `video_url`, `source.url`, `file_id`), and a remote tool server by its `server_url`. The whole body is walked, since a provider merges parts such as `extra_body` into the call. What a tool was called with is passed over only as an object under `messages`: elsewhere `input` is the Responses API's conversation, whatever `type` stands beside it. */
+function addressedKey(value: unknown, inMessages = false): string | null {
   if (Array.isArray(value)) {
     for (const item of value) {
-      const found = addressedKey(item);
+      const found = addressedKey(item, inMessages);
       if (found !== null) return found;
     }
     return null;
   }
   if (!isRecord(value)) return null;
   const calledTool =
-    typeof value.type === "string" && TOOL_CALLS.has(value.type);
+    inMessages && typeof value.type === "string" && TOOL_CALLS.has(value.type);
   for (const [key, held] of Object.entries(value)) {
-    if (NOT_LOADED.has(key) || (calledTool && key === "input")) continue;
+    if (NOT_LOADED.has(key)) continue;
+    if (calledTool && key === "input" && isRecord(held)) continue;
     if (typeof held === "string") {
       if (key.endsWith("_url") ? !INLINE.test(held) : namesAddress(key, held))
         return key;
       continue;
     }
-    const found = addressedKey(held);
+    const found = addressedKey(held, inMessages || key === "messages");
     if (found !== null) return found;
   }
   return null;

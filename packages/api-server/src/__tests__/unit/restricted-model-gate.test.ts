@@ -112,6 +112,14 @@ describe("an address in a model call", () => {
       { model: INSIDE, input: [{ content: [{ image_url: LEAK }] }] },
     ],
     [
+      "a picture in the Responses API beside a tool call's type",
+      {
+        model: INSIDE,
+        type: "tool_use",
+        input: [{ content: [{ image_url: LEAK }] }],
+      },
+    ],
+    [
       "a remote tool server",
       { model: INSIDE, tools: [{ type: "mcp", server_url: LEAK }] },
     ],

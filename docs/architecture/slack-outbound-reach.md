@@ -1,6 +1,6 @@
 # Slack outbound reach
 
-Last verified: 2026-12-30
+Last verified: 2026-12-31
 
 This page says where an Agent may start a post in Slack, beyond answering the turn it is in.
 An Agent posts into its bound conversations ([channels](channels.md)).
