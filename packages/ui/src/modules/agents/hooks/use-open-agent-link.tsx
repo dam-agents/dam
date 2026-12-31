@@ -2,7 +2,10 @@ import { Launch } from "@carbon/icons-react";
 import { useCallback } from "react";
 
 import { useStore } from "../../../store.js";
-import { useContentScope } from "../contexts/outside-content-context.js";
+import {
+  type ContentScope,
+  useContentScope,
+} from "../contexts/outside-content-context.js";
 import { useOwnAppLink } from "../contexts/own-app-link-context.js";
 import { asksBeforeOpening } from "../lib/outside-content.js";
 
@@ -36,9 +39,12 @@ function LeavingMessage({ address }: { address: string }) {
   );
 }
 
-/* UNIT_BOUNDARY_DESCRIPTION: opens a link that an Agent wrote, from a reply, a chat form or a file preview. In held content a link that leaves the organization opens only after the person saw its whole address and agreed, so a click is their decision; the address is shown as the browser will request it, with nothing cut off. A link to one of a Restricted Agent's own Apps leaves nothing: it opens in that Agent's browser panel, with no question. */
-export function useOpenAgentLink(): (address: string) => void {
-  const { outside, insideHosts } = useContentScope();
+/* UNIT_BOUNDARY_DESCRIPTION: opens a link that an Agent wrote, from a reply, a chat form or a file preview. In held content a link that leaves the organization opens only after the person saw its whole address and agreed, so a click is their decision; the address is shown as the browser will request it, with nothing cut off. A link to one of a Restricted Agent's own Apps leaves nothing: it opens in that Agent's browser panel, with no question. The scope is the one the link is shown in, or the one given, for a link shown outside the Agent's content. */
+export function useOpenAgentLink(
+  scope?: ContentScope,
+): (address: string) => void {
+  const around = useContentScope();
+  const { outside, insideHosts } = scope ?? around;
   const showConfirm = useStore((s) => s.showConfirm);
   const openOwnApp = useOwnAppLink();
   return useCallback(

@@ -1,6 +1,7 @@
 import { Fragment, useMemo } from "react";
 import { match } from "ts-pattern";
 
+import { AgentLink } from "../../agents/components/agent-link.js";
 import {
   parseSlackMarkup,
   type SlackBlock,
@@ -33,14 +34,12 @@ function Inline({ node }: { node: SlackInline }) {
     ))
     .with({ kind: "link" }, ({ url, label, destination }) => (
       <>
-        <a
+        <AgentLink
           href={url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-accent hover:underline"
+          className="cursor-pointer text-accent hover:underline"
         >
           {label}
-        </a>
+        </AgentLink>
         {destination !== null && (
           <span
             data-testid="slack-link-destination"

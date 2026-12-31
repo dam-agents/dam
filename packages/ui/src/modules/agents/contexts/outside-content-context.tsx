@@ -7,7 +7,7 @@ import {
   outsideContentOf,
 } from "../lib/outside-content.js";
 
-interface ContentScope {
+export interface ContentScope {
   outside: OutsideContent;
   insideHosts: readonly string[] | undefined;
 }
@@ -35,6 +35,17 @@ export function PlatformContentScope({ children }: { children: ReactNode }) {
   );
 }
 
+/* UNIT_BOUNDARY_DESCRIPTION: the scope of what one Agent wrote, for code outside the tree that shows it, such as the action of a toast. */
+export function useAgentContentScope(agentId: string | null): ContentScope {
+  const { data: agents } = useAgents();
+  const outside = outsideContentOf(agents, agentId);
+  const { data: insideHosts } = useInsideHosts(outside === "held");
+  return useMemo(
+    () => (outside === "allowed" ? ALLOWED : { outside, insideHosts }),
+    [outside, insideHosts],
+  );
+}
+
 /* UNIT_BOUNDARY_DESCRIPTION: wraps everything one Agent wrote, a chat, a file preview or a skill page, so each image, media file and link inside follows that Agent's mark. */
 export function AgentContentScope({
   agentId,
@@ -43,13 +54,7 @@ export function AgentContentScope({
   agentId: string | null;
   children: ReactNode;
 }) {
-  const { data: agents } = useAgents();
-  const outside = outsideContentOf(agents, agentId);
-  const { data: insideHosts } = useInsideHosts(outside === "held");
-  const scope = useMemo(
-    () => (outside === "allowed" ? ALLOWED : { outside, insideHosts }),
-    [outside, insideHosts],
-  );
+  const scope = useAgentContentScope(agentId);
   return (
     <ContentScopeContext.Provider value={scope}>
       {children}

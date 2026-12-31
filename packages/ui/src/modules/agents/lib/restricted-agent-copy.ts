@@ -15,7 +15,7 @@ export function restrictedSlackSummary(agentName: string) {
   return {
     title: `${agentName} talks only with you`,
     talk: "Talk to it in your own Slack DM with the app.",
-    post: "Ask it there to post in a channel the app is in: each post waits for your approval before it is sent.",
+    post: "Ask it, there or in the web app, to post in a channel the app is in: each post waits for your approval before it is sent. Posting needs no connected DM.",
     never:
       "It joins no channel or group DM, so nobody else can talk to it or let it read along.",
   };

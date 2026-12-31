@@ -17,6 +17,14 @@ vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: ReactElement }) => children,
 }));
 
+vi.mock("../../modules/agents/contexts/outside-content-context.js", () => ({
+  AgentContentScope: ({ children }: { children: ReactElement }) => children,
+  useOutsideContent: () => "allowed",
+}));
+vi.mock("../../modules/agents/hooks/use-open-agent-link.js", () => ({
+  useOpenAgentLink: () => () => {},
+}));
+
 vi.mock("../../modules/connections/components/connection-icon.js", () => ({
   ConnectionIcon: () => null,
 }));

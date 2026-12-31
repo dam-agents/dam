@@ -29,6 +29,7 @@ import {
   type InSessionMode,
 } from "../domain/once-flags.js";
 import { parseSettingFlags } from "../../shared/setting-flags.js";
+import { printable } from "../../shared/printable.js";
 
 interface CreateOpts {
   name: string;
@@ -245,7 +246,7 @@ export function buildCreateCommand(
         } else {
           const fireAt = created.value.at ?? "";
           process.stdout.write(
-            `✓ Created one-time schedule ${created.value.id} (${created.value.name}) on ${ref}, running at ${localTimeIn(fireAt, timezone)} ${timezone} (${fireAt}).\n`,
+            `✓ Created one-time schedule ${created.value.id} (${printable(created.value.name)}) on ${ref}, running at ${localTimeIn(fireAt, timezone)} ${timezone} (${fireAt}).\n`,
           );
         }
         process.exit(EXIT_SUCCESS);
@@ -267,7 +268,7 @@ export function buildCreateCommand(
           process.stdout.write(`${JSON.stringify(made.value)}\n`);
         } else {
           process.stdout.write(
-            `✓ Created schedule ${made.value.id} (${made.value.name}) on ${ref}.\n`,
+            `✓ Created schedule ${made.value.id} (${printable(made.value.name)}) on ${ref}.\n`,
           );
         }
         return process.exit(EXIT_SUCCESS);

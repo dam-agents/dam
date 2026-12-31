@@ -1433,6 +1433,18 @@ const RESTRICTED_POST_HELD =
   "you are a restricted agent: outside your owner's DM, every post waits " +
   "for your owner's approval";
 
+const RESTRICTED_UNBOUND_DM_ERROR =
+  "you are not connected to your owner's Slack DM yet, so there is no DM to " +
+  "post into. Your owner connects it in Slack, in their own DM with the app; " +
+  "your Channels settings show the command. A post into a channel needs no " +
+  "connection: pass the channel's id as chatId, and it waits for your " +
+  "owner's approval";
+
+const RESTRICTED_NO_SLACK_ACCOUNT_ERROR =
+  "your owner has not linked a Slack account, so it is not known which Slack " +
+  "workspace you may post in. Ask them to link it in the web app, then post " +
+  "again";
+
 const RESTRICTED_GROUP_DM_ERROR =
   "you are a restricted agent, and a restricted agent posts into no group " +
   "DM, even with your owner's approval: everyone in it would read the post. " +
@@ -2319,6 +2331,63 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
         ...(restricted ? { restricted: true as const } : {}),
       },
     };
+  }
+
+  /* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent's post into a channel while
+   * it is bound to nothing. Its owner approves each such post, so it needs no
+   * binding first: the owner's DM is for talking with the Agent, not for
+   * posting elsewhere. With no binding to tell the workspace, the channel is
+   * looked for only in the workspaces its owner has a linked account in, so
+   * the Agent learns of no channel elsewhere. Nothing is posted here. */
+  async function unboundRestrictedPost(
+    gw: SlackGateway,
+    instanceName: string,
+    text: string,
+    conversationId: string | undefined,
+    plainText: boolean,
+  ): Promise<ChannelSendResult> {
+    if (
+      !conversationId ||
+      isDirectMessageId(conversationId) ||
+      /^[UW][A-Z0-9]+$/.test(conversationId)
+    )
+      return { error: RESTRICTED_UNBOUND_DM_ERROR };
+    const owner = await getInstanceOwner(instanceName).catch(() => null);
+    const active = await listWorkspaces();
+    const only = active.length <= 1 ? (active[0] ?? "") : undefined;
+    const links =
+      owner === null ? [] : await identityLinks.externalLinksOf("slack", owner);
+    const workspaces = new Set(
+      links
+        .map((link) => link.teamId ?? only)
+        .filter(
+          (teamId): teamId is SlackWorkspace =>
+            teamId !== undefined && (teamId === "" || active.includes(teamId)),
+        ),
+    );
+    if (workspaces.size === 0)
+      return { error: RESTRICTED_NO_SLACK_ACCOUNT_ERROR };
+    let refused: { error: string } | null = null;
+    for (const teamId of workspaces) {
+      const target = { id: conversationId, teamId };
+      const member = await memberConversation(gw, target);
+      if ("error" in member) {
+        refused ??= member;
+        continue;
+      }
+      if (await isGroupDirectMessageTarget(gw, target))
+        return { error: RESTRICTED_GROUP_DM_ERROR };
+      if (!plainText) return { error: RESTRICTED_PLAIN_TEXT_ERROR };
+      return (
+        sentElsewhere(instanceName, text, conversationId) ??
+        outsidePostRequest(
+          gw,
+          { error: RESTRICTED_POST_HELD, unbound: target },
+          true,
+        )
+      );
+    }
+    return refused!;
   }
 
   function sentElsewhere(
@@ -10752,7 +10821,11 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
     ) {
       const boundChannelIds =
         await channelRegistry.resolveSlackChannelsByInstance(instanceName);
-      if (boundChannelIds.length === 0 && !options?.approvedOutside) {
+      const unbound = boundChannelIds.length === 0 && !options?.approvedOutside;
+      if (
+        unbound &&
+        !(options?.byAgent && (await restrictedAgent(instanceName)))
+      ) {
         return { error: "no channel connected" };
       }
 
@@ -10767,6 +10840,14 @@ export function createSlackWorker(deps: SlackWorkerDeps): SlackWorker {
           error: "nothing to send — pass text, blocks or an attachment",
         };
       }
+      if (unbound)
+        return unboundRestrictedPost(
+          gw,
+          instanceName,
+          text,
+          conversationId,
+          !card && !attachment,
+        );
       const restricted = await restrictedAgent(instanceName);
       if (restricted && card && options?.byAgent)
         return { error: RESTRICTED_BLOCKS_ERROR };

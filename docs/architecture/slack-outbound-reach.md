@@ -1,6 +1,6 @@
 # Slack outbound reach
 
-Last verified: 2026-12-16
+Last verified: 2026-12-30
 
 This page says where an Agent may start a post in Slack, beyond answering the turn it is in.
 An Agent posts into its bound conversations ([channels](channels.md)).
@@ -48,6 +48,8 @@ A [Restricted Agent](restricted-agents.md) talks with people only in its owner's
 That DM is the only conversation it is bound to.
 A bind anywhere else is refused, post-only too, in the API, the CLI, the bind page and starter kits; the bind page shows such agents apart, with the reason.
 A post-only binding would add nothing: outside that DM every post is a `slack_post` Approval, and only plain text can wait.
+It can ask for such a post while it is bound to nothing: its owner's DM is for talking with it, and the approval is what a post needs.
+The channel is then looked for in the workspaces its owner has a linked Slack account in.
 It posts into no group DM, approved or not, since every member would read it.
 Outside that DM it never replies, reacts, edits or starts a thread, and it opens a DM with nobody but its owner.
 
