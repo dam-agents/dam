@@ -7,6 +7,8 @@ import {
 import { RefusedTarget } from "../../modules/connections/infrastructure/refused-target.js";
 
 const NOW_MS = 1_800_000_000_000;
+const GHE_UNREACHABLE =
+  "Couldn't connect to the GitHub server at ghe.example.com. The problem is the connection to that server, not your setup. To fix it, try again later, and check the server's status page.";
 const NOW_SEC = Math.floor(NOW_MS / 1000);
 
 const { privateKey: PRIVATE_KEY_PEM, publicKey: PUBLIC_KEY_PEM } =
@@ -633,7 +635,52 @@ describe("github app engine names the wrong input", () => {
       throw new TypeError("fetch failed");
     });
     await expect(mint(engine)).rejects.toThrow(
-      "Could not reach GitHub at https://api.github.com. Check the host name.",
+      "Couldn't connect to the GitHub server at api.github.com. The problem is the connection to that server, not your setup. To fix it, try again later, and check https://www.githubstatus.com.",
+    );
+  });
+
+  // TEST_SCENARIO: a GitHub Enterprise server that is down makes the installation read fail with a connect timeout. The person reads which server could not be reached, that their setup is not the cause, and what to do next, never the transport's "fetch failed".
+  it("says which GitHub Enterprise server is down when reading the installation", async () => {
+    const { engine } = makeEngine(() => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("Connect Timeout Error"), {
+          code: "UND_ERR_CONNECT_TIMEOUT",
+        }),
+      });
+    });
+    const err = await engine
+      .readInstallation({
+        id: "connection:conn-1:github-enterprise-app",
+        appId: "123456",
+        installationId: "987654",
+        privateKeyPem: PRIVATE_KEY_PEM,
+        apiBaseUrl: "https://github.ibm.com/api/v3",
+      })
+      .catch((e: Error) => e);
+    expect((err as Error).message).toBe(
+      "Couldn't connect to the GitHub server at github.ibm.com. The problem is the connection to that server, not your setup. To fix it, try again later, and check the server's status page.",
+    );
+  });
+
+  // TEST_SCENARIO: a host name that does not resolve may be a typo in a host the person typed, or a server whose name is gone, so the message asks to check the name first and then gives the outage advice.
+  it("asks to check the host name when it does not resolve", async () => {
+    const { engine } = makeEngine(() => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(
+          new Error("getaddrinfo ENOTFOUND ghe.exmaple.com"),
+          { code: "ENOTFOUND" },
+        ),
+      });
+    });
+    const err = await engine
+      .listUserInstallationAccounts({
+        id: "conn-1",
+        apiBaseUrl: "https://ghe.exmaple.com/api/v3",
+        accessToken: "ghu_tok",
+      })
+      .catch((e: Error) => e);
+    expect((err as Error).message).toBe(
+      "Couldn't find the GitHub server at ghe.exmaple.com: the host name doesn't resolve. Check the host name. If it is right, the server may be down: try again later, and check the server's status page.",
     );
   });
 
@@ -816,7 +863,7 @@ describe("github app engine names the wrong input", () => {
     );
   });
 
-  // TEST_SCENARIO: a GitHub Enterprise base URL carrying embedded credentials and a path or query is reported only as its sanitized origin when unreachable, keeping the host-name guidance.
+  // TEST_SCENARIO: a GitHub Enterprise base URL carrying embedded credentials and a path or query is reported only as its host when unreachable.
   it("redacts credentials, path, query and raw error text from an unreachable GitHub Enterprise base URL", async () => {
     const { engine } = makeEngine(() => {
       throw new TypeError(
@@ -834,9 +881,7 @@ describe("github app engine names the wrong input", () => {
       .catch((e: Error) => e);
 
     expect(err).toBeInstanceOf(Error);
-    expect((err as Error).message).toBe(
-      "Could not reach GitHub at https://ghe.example.com. Check the host name.",
-    );
+    expect((err as Error).message).toBe(GHE_UNREACHABLE);
     expect((err as Error).message).not.toContain("ghe-user");
     expect((err as Error).message).not.toContain("ghe-secret-pw");
     expect((err as Error).message).not.toContain("/api/v3");
@@ -853,9 +898,7 @@ describe("github app engine names the wrong input", () => {
         targetId: 42,
       })
       .catch((e: Error) => e);
-    expect((scopedErr as Error).message).toBe(
-      "Could not reach GitHub at https://ghe.example.com. Check the host name.",
-    );
+    expect((scopedErr as Error).message).toBe(GHE_UNREACHABLE);
 
     const listAccountsErr = await engine
       .listUserInstallationAccounts({
@@ -864,9 +907,7 @@ describe("github app engine names the wrong input", () => {
         accessToken: "ghu_tok",
       })
       .catch((e: Error) => e);
-    expect((listAccountsErr as Error).message).toBe(
-      "Could not reach GitHub at https://ghe.example.com. Check the host name.",
-    );
+    expect((listAccountsErr as Error).message).toBe(GHE_UNREACHABLE);
 
     const { engine: repoFetchReject } = makeEngine((call) => {
       if (call.url.includes("/repositories")) {
@@ -888,8 +929,6 @@ describe("github app engine names the wrong input", () => {
         accessToken: "ghu_tok",
       })
       .catch((e: Error) => e);
-    expect((repoErr as Error).message).toBe(
-      "Could not reach GitHub at https://ghe.example.com. Check the host name.",
-    );
+    expect((repoErr as Error).message).toBe(GHE_UNREACHABLE);
   });
 });

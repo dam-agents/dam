@@ -5,6 +5,7 @@ import type {
   GitHubUserTokenInstallation,
   GitHubUserTokenProbe,
 } from "api-server-api";
+import { hasErrorCode } from "../../../core/retry-unreachable.js";
 import { OAuthTokenEndpointError } from "./oauth-engine.js";
 import { outboundFetch } from "./outbound-fetch.js";
 import { RefusedTarget } from "./refused-target.js";
@@ -181,13 +182,29 @@ function httpsUrlOf(value: string | undefined): string | undefined {
   }
 }
 
-function sanitizedOrigin(raw: string): string {
+const NAME_NOT_FOUND = new Set(["ENOTFOUND"]);
+
+function sanitizedHost(raw: string): string {
   try {
     const url = new URL(raw);
-    return url.origin !== "null" ? url.origin : "the configured host";
+    return url.host !== "" ? url.host : "the configured host";
   } catch {
     return "the configured host";
   }
+}
+
+function statusPageAdvice(host: string): string {
+  return host === "api.github.com"
+    ? "check https://www.githubstatus.com"
+    : "check the server's status page";
+}
+
+function unreachableGitHubMessage(apiBaseUrl: string, err: unknown): string {
+  const host = sanitizedHost(apiBaseUrl);
+  const advice = `try again later, and ${statusPageAdvice(host)}`;
+  return hasErrorCode(err, NAME_NOT_FOUND)
+    ? `Couldn't find the GitHub server at ${host}: the host name doesn't resolve. Check the host name. If it is right, the server may be down: ${advice}.`
+    : `Couldn't connect to the GitHub server at ${host}. The problem is the connection to that server, not your setup. To fix it, ${advice}.`;
 }
 
 async function reachGitHub(
@@ -198,9 +215,7 @@ async function reachGitHub(
     return await request();
   } catch (err) {
     if (err instanceof RefusedTarget) throw err;
-    throw new Error(
-      `Could not reach GitHub at ${sanitizedOrigin(apiBaseUrl)}. Check the host name.`,
-    );
+    throw new Error(unreachableGitHubMessage(apiBaseUrl, err));
   }
 }
 
