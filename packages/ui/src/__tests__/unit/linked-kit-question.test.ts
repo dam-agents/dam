@@ -5,6 +5,8 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
 
+import type * as Trpc from "../../trpc.js";
+
 const state = vi.hoisted(() => ({
   starterKitCatalog: "link",
   starterKitId: "acme/shared-kit",
@@ -16,7 +18,7 @@ vi.mock("../../store.js", () => ({
   useStore: (select: (value: typeof state) => unknown) => select(state),
 }));
 vi.mock("../../trpc.js", async (original) => {
-  const real = await original<typeof import("../../trpc.js")>();
+  const real = await original<typeof Trpc>();
   const inspect = {
     queryOptions: (input: unknown) => ({
       queryKey: ["inspect", input],
