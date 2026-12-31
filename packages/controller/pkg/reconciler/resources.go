@@ -372,6 +372,7 @@ const (
 	requireConnectionAddressEnv = "PLATFORM_REQUIRE_CONNECTION_ADDRESS"
 	environmentOfEnv            = "PLATFORM_ENVIRONMENT_OF"
 	linkFromEnv                 = "PLATFORM_LINK_FROM"
+	restrictedEnv               = "PLATFORM_RESTRICTED"
 )
 
 // UNIT_BOUNDARY_DESCRIPTION: the Agent that launched this one, as its machine's env carries it: the one its spec names, or, for an Environment created before linkFrom existed, its owning Agent. It is kept as it was written so no machine's env changes; nothing admits a link by it.

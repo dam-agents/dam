@@ -441,6 +441,9 @@ describe("the model catalog a boot starts from", () => {
       new URL("../../server.ts", import.meta.url),
       "utf8",
     );
-    expect(server).toMatch(/cachePath:\s*modelCatalogCachePath\(homeDir\)/);
+    expect(server).toMatch(
+      /cachePath:\s*modelCatalogCachePath\(homeDir, config\.PLATFORM_RESTRICTED\)/,
+    );
+    expect(server).toMatch(/inHouseOnly:\s*config\.PLATFORM_RESTRICTED/);
   });
 });

@@ -2,6 +2,7 @@ import {
   aliasForTemplateId,
   displayNameForTemplate,
   forHarness,
+  inHouseModels,
   layerMetadata,
   listingForTemplate,
   modelDialect,
@@ -154,6 +155,8 @@ export interface ModelCatalogDeps {
   harnesses: Readonly<Record<string, ModelRouterBinding | undefined>>;
   table: PriceTable;
   log: (msg: string) => void;
+  /* UNIT_BOUNDARY_DESCRIPTION: set on a Restricted Agent, whose egress gate refuses every other model. The catalog then holds In-house Models alone, by the same verdict on the same listing as the pickers, so no automatic pick, harness default or router route names a model that is refused. */
+  inHouseOnly?: boolean;
   cachePath?: string;
   refreshMs?: number;
   retryMs?: { initial: number; max: number };
@@ -161,8 +164,16 @@ export interface ModelCatalogDeps {
   now?: () => Date;
 }
 
-export function modelCatalogCachePath(agentHome: string): string {
-  return join(agentHome, ".platform", "model-catalog.json");
+/* UNIT_BOUNDARY_DESCRIPTION: a Restricted Agent keeps its list in a file of its own, so a list kept before it held In-house Models alone is never restored. */
+export function modelCatalogCachePath(
+  agentHome: string,
+  inHouseOnly = false,
+): string {
+  return join(
+    agentHome,
+    ".platform",
+    inHouseOnly ? "model-catalog-in-house.json" : "model-catalog.json",
+  );
 }
 
 /**
@@ -331,7 +342,22 @@ export function createModelCatalog(deps: ModelCatalogDeps): ModelCatalog {
     const discovered: DiscoveredModel[] =
       outcome.entries ??
       outcome.models.map((m) => ({ id: m.value, name: m.value }));
+    /* UNIT_BOUNDARY_DESCRIPTION: a listing that carries no model info judges nothing, so what the last one said stands. With nothing to go by, the provider counts as not listed yet and is asked again, rather than as one that serves no In-house Model. */
+    const judged =
+      !deps.inHouseOnly ||
+      inHouseModels.wholeProvider(base.template) ||
+      discovered.some((m) => m.vllmUpstream !== undefined);
+    const knownInHouse = new Set(previous?.entries.map((e) => e.upstreamId));
+    if (!judged && knownInHouse.size === 0) return unlisted(layer);
     const entries: CatalogEntry[] = discovered
+      .filter(
+        (m) =>
+          !deps.inHouseOnly ||
+          inHouseModels.includes(
+            base.template,
+            judged ? m.vllmUpstream : knownInHouse.has(m.id),
+          ),
+      )
       .filter((m) => listing.keep?.(m.id) ?? true)
       .map((m) => ({
         name: renderName({ alias, upstreamId: m.id }, undefined),

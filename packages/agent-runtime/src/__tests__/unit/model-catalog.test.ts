@@ -12,6 +12,7 @@
  * natively sees that Connection's models as its own names, or as the models
  * the Connection lists, which the router never routes.
  */
+import { automaticModelOf } from "../../modules/acp/domain/catalog-model.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   createModelCatalog,
@@ -97,7 +98,9 @@ const bedrockLayer = {
 
 type Listing = Record<
   string,
-  { ids: string[]; info?: Record<string, object> } | "down" | { fail: number }
+  | { ids: string[]; info?: Record<string, object>; vllm?: string[] }
+  | "down"
+  | { fail: number }
 >;
 
 function discoveryFor(listing: Listing): ModelDiscovery & { calls: string[] } {
@@ -118,6 +121,7 @@ function discoveryFor(listing: Listing): ModelDiscovery & { calls: string[] } {
       id,
       name: id,
       ...(answer.info?.[id] && { info: answer.info[id] }),
+      ...(answer.vllm && { vllmUpstream: answer.vllm.includes(id) }),
     }));
     return {
       status: "observed" as const,
@@ -139,6 +143,7 @@ function catalogWith(
   providers: RuntimeEnvState["providers"],
   ready = true,
   spawnWaitMs = 10_000,
+  inHouseOnly = false,
 ) {
   let state: RuntimeEnvState = { env: {}, providers, harnesses: [] };
   const discover = discoveryFor(listing);
@@ -150,6 +155,7 @@ function catalogWith(
     table: VENDORED_PRICE_TABLE,
     log: () => {},
     spawnWaitMs,
+    inHouseOnly,
   });
   return {
     catalog,
@@ -168,6 +174,64 @@ const BOTH: Listing = {
     ids: ["rits/zai-org/glm-5-3", "rits/nvidia/NVIDIA-Nemotron-3-Ultra"],
   },
 };
+
+describe("the model catalog of a Restricted Agent", () => {
+  const OUTSIDE = "azure/DeepSeek-V4.1-Flash";
+  const INSIDE = "rits/moonshotai/Kimi-K2.5";
+  const ids = [OUTSIDE, INSIDE];
+  const restricted = (listing: Listing) =>
+    catalogWith(listing, [ibmLayer], true, 10_000, true);
+  const models = (c: { entries(): { upstreamId: string }[] }) =>
+    c.entries().map((e) => e.upstreamId);
+
+  /** TEST_SCENARIO: The agent's own pick took the platform's preferred work
+   * model, which this provider serves from outside, and every message was
+   * refused. Only the In-house Model is left to pick. */
+  it("never picks a model the egress gate refuses", async () => {
+    const { catalog } = restricted({
+      "https://ibm.example": { ids, vllm: [INSIDE] },
+    });
+    await catalog.refresh();
+    expect(models(catalog)).toEqual([INSIDE]);
+    expect(automaticModelOf(catalog, "claude-code", ["ibm"], ["ibm"])).toBe(
+      `ibm/${INSIDE}`,
+    );
+  });
+
+  /** TEST_SCENARIO: A listing with no model info judges nothing. After a good
+   * one, what that said stands; as the first one, the provider is not listed
+   * yet, so a saved model is not taken for one the provider does not serve. */
+  it("keeps the last verdict when a listing carries none", async () => {
+    const listing: Listing = {
+      "https://ibm.example": { ids, vllm: [INSIDE] },
+    };
+    const { catalog } = restricted(listing);
+    await catalog.refresh();
+    listing["https://ibm.example"] = { ids };
+    await catalog.refresh();
+    expect(models(catalog)).toEqual([INSIDE]);
+
+    const first = restricted({ "https://ibm.example": { ids } }).catalog;
+    await first.refresh();
+    expect(first.providers()).toMatchObject([
+      { status: "unavailable", entries: [] },
+    ]);
+  });
+
+  /** TEST_SCENARIO: The shared CurveBender is in-house as a whole and its key
+   * reads no model info. */
+  it("keeps every model of the shared CurveBender", async () => {
+    const { catalog } = catalogWith(
+      { "https://cb.example": { ids: [INSIDE] } },
+      [cbDeploymentLayer],
+      true,
+      10_000,
+      true,
+    );
+    await catalog.refresh();
+    expect(models(catalog)).toEqual([INSIDE]);
+  });
+});
 
 describe("the model catalog", () => {
   /** TEST_SCENARIO: An agent with IBM and Curve Bender gets both providers'

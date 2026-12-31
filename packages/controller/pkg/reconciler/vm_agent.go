@@ -206,6 +206,12 @@ func (r *AgentReconciler) reconcileVMAgent(ctx context.Context, agent *apiv1.Age
 	} else {
 		delete(env, environmentOfEnv)
 	}
+	// UNIT_BOUNDARY_DESCRIPTION: told only to a Restricted Agent, so no other machine's env changes. It decides what the machine offers itself, never what it may do: the egress gate holds that.
+	if agentRestricted(agent) {
+		env[restrictedEnv] = "true"
+	} else {
+		delete(env, restrictedEnv)
+	}
 	if from := linkFrom(spec); from != "" {
 		env[linkFromEnv] = from
 	} else {

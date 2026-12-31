@@ -8,6 +8,10 @@ const schema = z.object({
     .string()
     .default("false")
     .transform((v) => v === "true"),
+  PLATFORM_RESTRICTED: z
+    .string()
+    .default("false")
+    .transform((v) => v === "true"),
   IMAGE_WORKSPACE_DIR: z.string().default("/app/working-dir"),
   SKILL_MANIFEST_FILE: z
     .string()
