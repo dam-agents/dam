@@ -110,6 +110,11 @@ Set `apiServer.objectStorage.publicEndpoint` to a browser-reachable address (for
 An artifact is at most 1 GiB; `apiServer.maxArtifactBytes` changes that, up to 5 GiB.
 Every version is kept, so size the store's volume to match.
 
+**Restricted agents and an external store.**
+An agent's gateway lets every request to the store's host through, so that uploads work.
+On a store many customers share, such as `s3.eu-central-1.amazonaws.com`, that host also holds everyone else's buckets, and a [restricted agent](architecture/restricted-agents.md) could write to one of them with keys of its own, with no approval.
+Where restricted agents are used, keep the bundled store, or an external one whose host serves your buckets alone.
+
 ## Agent storage (operator)
 
 Agents and user budgets live in the install's Postgres database, in the `control` schema, not in the Kubernetes API.

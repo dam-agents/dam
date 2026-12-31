@@ -37,10 +37,11 @@ function ownerAndRepo(
   host: string,
 ): { owner: string; repo: string } | null {
   const escaped = host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`^https://${escaped}/([^/]+)/([^/]+)$`).exec(
-    trimmed,
-  );
-  return match ? { owner: match[1]!, repo: match[2]! } : null;
+  const match = new RegExp(
+    `^https://${escaped}/([A-Za-z0-9_-]+)/([A-Za-z0-9._-]+)$`,
+  ).exec(trimmed);
+  if (!match || match[2] === "." || match[2] === "..") return null;
+  return { owner: match[1]!, repo: match[2]! };
 }
 
 function encodeSegments(segments: readonly string[]): string {

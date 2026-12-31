@@ -14,6 +14,7 @@ import { Callout } from "@/components/ui/callout";
 
 import { trpc } from "../../../trpc.js";
 import { useAgent } from "../../agents/api/queries.js";
+import { RESTRICTED_ARTIFACT_NOT_PUBLIC } from "../../agents/lib/restricted-agent-copy.js";
 import { useRefreshSnapshot } from "../api/mutations.js";
 import { useAudience } from "../hooks/use-audience.js";
 import { useInSharedAgent } from "../hooks/use-in-shared-agent.js";
@@ -166,6 +167,9 @@ export function ShareDialog({ artifact, onClose }: Props) {
                     onChange={field.onChange}
                     disabled={isPending}
                     audience={audience}
+                    {...(publisher?.restricted === true && {
+                      unavailable: { public: RESTRICTED_ARTIFACT_NOT_PUBLIC },
+                    })}
                   />
                 )}
               />

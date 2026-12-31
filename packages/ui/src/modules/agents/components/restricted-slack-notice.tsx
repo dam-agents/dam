@@ -40,6 +40,7 @@ export function RestrictedSlackNotice({
             )}
         </li>
         <li>{copy.post}</li>
+        <li>{copy.others}</li>
         <li>{copy.never}</li>
       </ul>
     </Callout>

@@ -4,7 +4,7 @@ import { useMemo } from "react";
 
 import { trpc } from "../../../trpc.js";
 import { resolveFeaturedKits } from "../lib/catalog-cards.js";
-import { kitLinkUrl } from "../lib/kit-link.js";
+import { kitLinkUrl, mayReadKit } from "../lib/kit-link.js";
 
 export function useStarterKits(enabled = true) {
   return useQuery({
@@ -39,7 +39,7 @@ export function useStarterKit(catalog: string | null, id: string | null) {
   });
   const linkedKit = useQuery({
     ...trpc.starterKits.inspect.queryOptions({ url: kitLinkUrl(id ?? "") }),
-    enabled: linked && id !== null,
+    enabled: linked && id !== null && mayReadKit(id),
     staleTime: Infinity,
     refetchOnMount: "always",
     retry: (failures, error) =>

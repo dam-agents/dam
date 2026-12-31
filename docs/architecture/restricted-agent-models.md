@@ -43,6 +43,9 @@ The egress check is what holds the Agent there, since the agent can call a provi
   A request to one is checked whichever Connection adds its key.
 - On those hosts, only model calls and model lists pass, so LiteLLM's pass-through routes, files and batches are refused.
 - A model call passes only when its `model` and each model of its `fallbacks` and `context_window_fallback_dict` are in-house.
+- A model call that names a picture, a sound, a video, a file or a remote tool server by its address is refused.
+  The provider's own servers would load it, and the address could carry anything.
+  The bytes themselves, as `data:` or base64, pass.
 - A body the check cannot read whole is refused, and so is one that sets `custom_llm_provider`, `api_base`, `base_url`, `user_config` or `api_key`, which could send the call to another upstream.
 - The step runs before the spend check, so a refused call is never booked.
 
@@ -60,6 +63,7 @@ A create that names no harness and would start on one that is not offered starts
 ## Guarantees
 
 - A Restricted Agent's model call reaches only an In-house Model, and fails closed when the check cannot tell.
+- No model call of a Restricted Agent makes a provider load an address the Agent wrote.
 - A Restricted Agent holds no provider that serves no In-house Model.
 - A Restricted Agent runs only a harness offered to it.
 

@@ -28,6 +28,11 @@ export type RestrictedModelRefusalReason =
       readonly key: string;
       readonly provider: string;
     }
+  | {
+      readonly kind: "fetches";
+      readonly key: string;
+      readonly provider: string;
+    }
   | { readonly kind: "claude-code-host" };
 
 const REFUSAL = "restricted-model";
@@ -51,6 +56,8 @@ function reasonText(reason: RestrictedModelRefusalReason): string {
       return "The model call could not be read whole, so the models it names could not be checked. It was not sent.";
     case "rerouted":
       return `The call sets ${shown(reason.key)}, which could send it from ${reason.provider} to another model provider. It was not sent.`;
+    case "fetches":
+      return `The call names a file by its address (${shown(reason.key)}), and ${reason.provider} would load it from there. It was not sent. Send the file itself in the message, as base64 data.`;
     case "claude-code-host":
       return "api.anthropic.com is a model provider outside the organization. It was not sent.";
   }

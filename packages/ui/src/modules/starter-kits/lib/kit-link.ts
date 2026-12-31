@@ -19,3 +19,14 @@ export function kitLinkSlug(pasted: string): string | null {
 export function kitLinkUrl(slug: string): string {
   return `https://github.com/${slug}`;
 }
+
+/* UNIT_BOUNDARY_DESCRIPTION: whether a kit page may read the repository it names. Reading asks GitHub for that name, and the address of a kit page can be a link anyone wrote, an Agent included, so the name could carry data. The repositories a person named themselves in the import dialog, or agreed to on the page, are read; the choice lasts until the app is loaded again. */
+const agreed = new Set<string>();
+
+export function agreeToReadKit(slug: string): void {
+  agreed.add(slug);
+}
+
+export function mayReadKit(slug: string): boolean {
+  return agreed.has(slug);
+}

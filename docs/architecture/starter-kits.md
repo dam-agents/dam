@@ -1,6 +1,6 @@
 # Starter Kits
 
-Last verified: 2026-12-11
+Last verified: 2026-12-31
 
 A **Starter Kit** is a proven way of working applied to a new Agent.
 It brings the connections, channels and schedules a job needs, optionally its own agent image, and an onboarding step that asks only for what the user alone can supply.
@@ -105,8 +105,9 @@ An Agent with no briefing to read, from `false` or a command, is stamped onboard
 
 ### Linked Kit
 
-A **Linked Kit** is one kit read straight from a link to its public GitHub repository, as a teammate might share it.
-The owner pastes the link, and the kit modal opens at a URL that can itself be shared.
+A **Linked Kit** is one kit read straight from a link to its public GitHub repository.
+The owner pastes the link, and the kit modal opens at a shareable URL.
+Opened from that URL, it asks before reading the repository.
 The same reader resolves the kit at the default branch's head, and nothing is stored.
 The modal adds a notice that nobody on the platform reviewed the kit, with its repository, commit, install command and environment.
 A Linked Kit can set up nothing the user could not set up by hand on a new Agent.

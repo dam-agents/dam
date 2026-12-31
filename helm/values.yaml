@@ -1994,7 +1994,11 @@ apiServer:
     # for a slot. Lower it only to roll back that guarantee.
     concurrency: 256
 
-  # -- Object-store connection (empty endpoint = use shared local seaweedfs)
+  # -- Object-store connection (empty endpoint = use shared local seaweedfs).
+  # An agent's gateway lets every request to this host through, for uploads. On
+  # a host shared with other customers (public S3) a Restricted Agent could
+  # write to someone else's bucket there with no approval: see
+  # docs/configuration.md.
   objectStorage:
     endpoint: ""
     # -- Endpoint as agents dial it (upload links are signed against it;

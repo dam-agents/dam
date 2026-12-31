@@ -57,7 +57,8 @@ const PASS: RestrictedModelOutcome = { pass: true };
  * api.anthropic.com, which the agent's providers open past any rule. A
  * request to a provider that serves In-house Models passes only as a model
  * listing, or as a model call whose every model, fallbacks included, is
- * in-house and whose body asks for no other upstream; a model the provider's
+ * in-house and whose body asks for no other upstream and hands the provider no
+ * address to load; a model the provider's
  * listing has not judged yet is refused, so the step fails closed. It runs
  * before the spend check, so a refused call is never booked. Every other
  * request of the agent, and every request of an agent that is not
@@ -120,6 +121,12 @@ export function createRestrictedModelGate(
         case "rerouted":
           return refuse(input, {
             kind: "rerouted",
+            key: request.key,
+            provider: provider.name,
+          });
+        case "fetches":
+          return refuse(input, {
+            kind: "fetches",
             key: request.key,
             provider: provider.name,
           });
