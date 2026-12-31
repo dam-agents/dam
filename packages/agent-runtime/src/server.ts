@@ -259,7 +259,8 @@ const modelCatalog = createModelCatalog({
     Object.entries(harnessManifests).map(([name, m]) => [name, m.modelRouter]),
   ),
   table: VENDORED_PRICE_TABLE,
-  cachePath: modelCatalogCachePath(homeDir),
+  inHouseOnly: config.PLATFORM_RESTRICTED,
+  cachePath: modelCatalogCachePath(homeDir, config.PLATFORM_RESTRICTED),
   spawnWaitMs: SPAWN_WAIT_MS,
   log: (msg) => process.stderr.write(`${msg}\n`),
 });

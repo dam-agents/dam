@@ -203,6 +203,29 @@ func TestAVMAgentIsToldWhetherItIsAnEnvironment(t *testing.T) {
 	assert.Equal(t, "agent-0123456789abcdef", node.spec("my-agent").Env["PLATFORM_ENVIRONMENT_OF"])
 }
 
+// TEST_SCENARIO: a Restricted Agent's machine lists only the models it may use, so it is told that it is restricted. The value comes from the mark, never from the owner's secret, and an Agent without the mark is told nothing.
+func TestAVMAgentIsToldWhetherItIsRestricted(t *testing.T) {
+	agent := vmAgentCR()
+	agent.Spec.SecretRef = "mine"
+	r, node, _ := setupVMReconciler(t, agent)
+	_, err := r.client.CoreV1().Secrets("test-agents").Create(context.Background(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "mine", Namespace: "test-agents", Labels: map[string]string{envoyOwnerLabel: testOwner}},
+		Data:       map[string][]byte{"PLATFORM_RESTRICTED": []byte("true")},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, r.Reconcile(context.Background(), agent))
+	assert.NotContains(t, node.spec("my-agent").Env, "PLATFORM_RESTRICTED")
+
+	marked := vmAgentCR()
+	if marked.Annotations == nil {
+		marked.Annotations = map[string]string{}
+	}
+	marked.Annotations[apiv1.AnnRestricted] = "true"
+	r, node, _ = setupVMReconciler(t, marked)
+	require.NoError(t, r.Reconcile(context.Background(), marked))
+	assert.Equal(t, "true", node.spec("my-agent").Env["PLATFORM_RESTRICTED"])
+}
+
 // TEST_SCENARIO: on a laptop the runner runs on the host, outside the cluster, and serves every owner. The guest reaches its gateway through a NodePort the cluster's VM forwards to the host's loopback, at the address smolvm gives the host, and at nothing else — so the machine carries that port instead of an allowlist, since allowing the host address would open every loopback port. The agent's Service has no runner pod to select and names the host and the machine's published port in its own EndpointSlice, and a delete reaches the host runner with no runner Deployment to look for.
 func TestAHostRunnerReachesTheGatewayOnItsOwnLoopback(t *testing.T) {
 	agent := vmAgentCR()

@@ -1,6 +1,6 @@
 # Restricted Agent models
 
-Last verified: 2026-12-29
+Last verified: 2026-12-31
 
 A [Restricted Agent](restricted-agents.md) runs only In-house Models, on harnesses offered to it.
 Its lists show nothing else, a grant of another provider is refused, and the egress gate checks each model call it makes.
@@ -31,6 +31,7 @@ A restricted sub-agent or App keeps the provider its parent gives it, and starts
 A model its create names is refused unless that provider has listed it as in-house, so a provider that cannot be read refuses it.
 A grant of a provider that serves no In-house Model is refused, at create and later.
 The Agent's model catalog holds only In-house Models and the providers that serve them.
+The list its own machine keeps is cut by the same rule, so the [automatic model](harness-config.md) and its harness's models are In-house Models too.
 Its pickers and Providers page show only those, with the line "Restricted agent runs internal models only".
 It lists only the profiles it can run: their harness is offered to it and every model they name is in-house.
 
