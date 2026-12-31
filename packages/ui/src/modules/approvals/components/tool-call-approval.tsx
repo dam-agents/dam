@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Collapse } from "@/components/ui/collapse";
 import { DisclosureToggle } from "@/components/ui/disclosure";
 
+import { AgentContentScope } from "../../agents/contexts/outside-content-context.js";
 import {
   type ApprovalAction,
   useApprovalActions,
@@ -85,11 +86,13 @@ export function ToolCallApproval({
         expiresAt={approval.status === "pending" ? approval.expiresAt : null}
       />
       <Stamps stamps={copy.stamps} />
-      <ToolCallView
-        payload={payload}
-        status={approval.status}
-        sender={accountLabel ?? (actor === "you" ? "You" : actor)}
-      />
+      <AgentContentScope agentId={approval.agentId}>
+        <ToolCallView
+          payload={payload}
+          status={approval.status}
+          sender={accountLabel ?? (actor === "you" ? "You" : actor)}
+        />
+      </AgentContentScope>
       {expiredNote && (
         <p className="text-sm text-muted-foreground">{expiredNote}</p>
       )}

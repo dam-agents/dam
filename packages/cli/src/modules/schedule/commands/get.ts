@@ -12,6 +12,7 @@ import {
 } from "../../shared/preflight.js";
 import { trpcCall } from "../../shared/trpc/classify.js";
 import type { TrpcClient } from "../../shared/trpc/trpc-client.js";
+import { printable } from "../../shared/printable.js";
 
 export type ScheduleView = inferRouterOutputs<AppRouter>["schedules"]["get"];
 
@@ -82,7 +83,7 @@ function renderSchedule(view: ScheduleView): string {
       `Precheck:    failed${inARow} — ${view.status.lastPrecheckError}`,
     );
   }
-  return `${lines.join("\n")}\n`;
+  return `${printable(lines.join("\n"), { lines: true })}\n`;
 }
 
 export function buildGetCommand(deps: TrpcCommandDeps): Command {

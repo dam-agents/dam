@@ -8,6 +8,7 @@ import {
   type TrpcCommandDeps,
 } from "../../shared/preflight.js";
 import { getSchedule } from "./get.js";
+import { printable } from "../../shared/printable.js";
 
 export function buildResetSessionCommand(deps: TrpcCommandDeps): Command {
   return new Command("reset-session")
@@ -39,7 +40,7 @@ export function buildResetSessionCommand(deps: TrpcCommandDeps): Command {
           );
         } else {
           process.stdout.write(
-            `Nothing to reset — "${current.value.name}" is a fresh-session schedule.\n`,
+            `Nothing to reset — "${printable(current.value.name)}" is a fresh-session schedule.\n`,
           );
         }
         process.exit(EXIT_SUCCESS);
@@ -56,7 +57,7 @@ export function buildResetSessionCommand(deps: TrpcCommandDeps): Command {
         );
       } else {
         process.stdout.write(
-          `✓ Reset session for "${current.value.name}". The next tick starts fresh.\n`,
+          `✓ Reset session for "${printable(current.value.name)}". The next tick starts fresh.\n`,
         );
       }
       process.exit(EXIT_SUCCESS);

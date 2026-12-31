@@ -21,6 +21,8 @@ import { emitToast } from "../../../lib/toast.js";
 import { queryClient } from "../../../query-client.js";
 import { trpc } from "../../../trpc.js";
 import { useSkillSources, useSkillsState } from "../../agents/api/skills.js";
+import { useAgentContentScope } from "../../agents/contexts/outside-content-context.js";
+import { useOpenAgentLink } from "../../agents/hooks/use-open-agent-link.js";
 import { saveSkillFiles } from "../lib/skill-download.js";
 import {
   sameSourcePath,
@@ -132,6 +134,7 @@ export function useSkillsSurface(
   },
 ): SkillsSurface {
   const { readOnly, isError } = opts;
+  const openAgentLink = useOpenAgentLink(useAgentContentScope(agentId));
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [busySourceId, setBusySourceId] = useState<string | null>(null);
@@ -620,14 +623,14 @@ export function useSkillsSurface(
           kind: "error",
           message,
           action: cta
-            ? { label: "Fix it", onClick: () => window.open(cta, "_blank") }
+            ? { label: "Fix it", onClick: () => openAgentLink(cta) }
             : undefined,
           ttl: 15_000,
         });
         return false;
       }
     },
-    [agentId, sources, refreshSource, patchState],
+    [agentId, sources, refreshSource, patchState, openAgentLink],
   );
 
   return {

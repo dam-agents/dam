@@ -32,6 +32,7 @@ import {
   recurringFlagsGiven,
 } from "../domain/once-flags.js";
 import { parseSettingFlags } from "../../shared/setting-flags.js";
+import { printable } from "../../shared/printable.js";
 
 interface UpdateOpts {
   at?: string;
@@ -262,7 +263,7 @@ export function buildUpdateCommand(deps: TrpcCommandDeps): Command {
         process.stdout.write(`${JSON.stringify(result.value)}\n`);
       } else {
         process.stdout.write(
-          `✓ Updated schedule ${result.value.id} (${result.value.name}).\n`,
+          `✓ Updated schedule ${result.value.id} (${printable(result.value.name)}).\n`,
         );
       }
       process.exit(EXIT_SUCCESS);
@@ -318,7 +319,7 @@ async function updateOnce(
     process.stdout.write(`${JSON.stringify(result.value)}\n`);
   } else {
     process.stdout.write(
-      `✓ Updated one-time schedule ${result.value.id} (${result.value.name}).\n`,
+      `✓ Updated one-time schedule ${result.value.id} (${printable(result.value.name)}).\n`,
     );
   }
   process.exit(EXIT_SUCCESS);

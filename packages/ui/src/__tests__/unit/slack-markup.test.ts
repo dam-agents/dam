@@ -1,6 +1,14 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const scope = vi.hoisted(() => ({ outside: "allowed" }));
+vi.mock("../../modules/agents/contexts/outside-content-context.js", () => ({
+  useOutsideContent: () => scope.outside,
+}));
+vi.mock("../../modules/agents/hooks/use-open-agent-link.js", () => ({
+  useOpenAgentLink: () => () => {},
+}));
 
 import { SlackMarkup } from "../../modules/approvals/components/slack-markup.js";
 import { parseSlackMarkup } from "../../modules/approvals/lib/slack-markup.js";
@@ -11,6 +19,21 @@ const text = (value: string) => ({ kind: "text", text: value });
 const paragraph = (...lines: unknown[][]) => ({ kind: "paragraph", lines });
 const html = (value: string) =>
   renderToStaticMarkup(createElement(SlackMarkup, { text: value }));
+
+describe("a link in the message of a Restricted Agent", () => {
+  afterEach(() => void (scope.outside = "allowed"));
+
+  // TEST_SCENARIO: the card is shown before the owner answers, so a link in it must not leave with one click: it carries no address of its own and goes through the question that shows the whole address.
+  it("carries no address the browser could follow", () => {
+    expect(html("[bank](https://outside.example/?d=1)")).toContain(
+      'href="https://outside.example/?d=1"',
+    );
+    scope.outside = "held";
+    const held = html("[bank](https://outside.example/?d=1)");
+    expect(held).toContain("bank");
+    expect(held).not.toContain("href=");
+  });
+});
 
 describe("a Slack message as blocks", () => {
   // TEST_SCENARIO: the standup post from the design: a bold first line, a list with a user mention, and a closing line after a blank line.
@@ -233,9 +256,7 @@ describe("the message on the card", () => {
     expect(markup).toContain('<ul class="list-disc pl-5">');
     expect(markup).toContain(">@U1</span>");
     expect(markup).not.toContain("petra");
-    expect(markup).toContain(
-      '<a href="https://x.dev" target="_blank" rel="noopener noreferrer"',
-    );
+    expect(markup).toContain('<a href="https://x.dev"');
     expect(markup).toContain(
       'notes</a><span data-testid="slack-link-destination" class="text-muted-foreground"> (https://x.dev)</span>',
     );
