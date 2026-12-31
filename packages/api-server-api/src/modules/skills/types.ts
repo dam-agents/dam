@@ -4,6 +4,9 @@ import type {
   skillCreateLocalInputSchema,
   skillApplyBatchInputSchema,
   skillCreateSourceInputSchema,
+  skillEntriesApplyResultSchema,
+  skillEntrySchema,
+  skillEntrySkipReasonSchema,
   skillDeleteLocalInputSchema,
   skillInstallInputSchema,
   skillListResultSchema,
@@ -15,13 +18,6 @@ import type {
   skillReadLocalInputSchema,
   skillRefSchema,
   skillSchema,
-  skillSetApplyInputSchema,
-  skillSetApplyResultSchema,
-  skillSetCreateInputSchema,
-  skillSetDeleteInputSchema,
-  skillSetEntrySchema,
-  skillSetSchema,
-  skillSetSkipReasonSchema,
   skillSetSourceHiddenInputSchema,
   skillSourceSchema,
   skillStateOutputSchema,
@@ -58,23 +54,18 @@ export type SkillUninstallInput = z.infer<typeof skillUninstallInputSchema>;
 
 export type SkillApplyBatchInput = z.infer<typeof skillApplyBatchInputSchema>;
 
-export type SkillSetEntry = z.infer<typeof skillSetEntrySchema>;
+export type SkillEntry = z.infer<typeof skillEntrySchema>;
 
-export type SkillSet = z.infer<typeof skillSetSchema>;
-
-type SkillSetCreateInput = z.infer<typeof skillSetCreateInputSchema>;
-
-type SkillSetDeleteInput = z.infer<typeof skillSetDeleteInputSchema>;
-
-type SkillSetApplyInput = z.infer<typeof skillSetApplyInputSchema>;
 interface SkillEntriesApplyInput {
   agentId: string;
-  skills: SkillSetEntry[];
+  skills: SkillEntry[];
 }
 
-export type SkillSetApplyResult = z.infer<typeof skillSetApplyResultSchema>;
+export type SkillEntriesApplyResult = z.infer<
+  typeof skillEntriesApplyResultSchema
+>;
 
-export type SkillSetSkipReason = z.infer<typeof skillSetSkipReasonSchema>;
+export type SkillEntrySkipReason = z.infer<typeof skillEntrySkipReasonSchema>;
 
 export type SkillPublishInput = z.infer<typeof skillPublishInputSchema>;
 
@@ -100,11 +91,9 @@ export interface SkillsService {
   install: (input: SkillInstallInput) => Promise<SkillRef[]>;
   uninstall: (input: SkillUninstallInput) => Promise<SkillRef[]>;
   applyBatch: (input: SkillApplyBatchInput) => Promise<SkillRef[]>;
-  listSets: () => Promise<SkillSet[]>;
-  createSet: (input: SkillSetCreateInput) => Promise<SkillSet>;
-  deleteSet: (input: SkillSetDeleteInput) => Promise<void>;
-  applySets: (input: SkillSetApplyInput) => Promise<SkillSetApplyResult>;
-  applyEntries: (input: SkillEntriesApplyInput) => Promise<SkillSetApplyResult>;
+  applyEntries: (
+    input: SkillEntriesApplyInput,
+  ) => Promise<SkillEntriesApplyResult>;
   createLocal: (input: SkillCreateLocalInput) => Promise<LocalSkill[]>;
   deleteLocal: (input: SkillDeleteLocalInput) => Promise<LocalSkill[]>;
   readLocal: (input: SkillReadLocalInput) => Promise<SkillLocalFiles>;

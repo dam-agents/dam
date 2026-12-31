@@ -107,7 +107,7 @@ export class AgentRuntimeClientError extends Error {
   }
 }
 
-// UNIT_BOUNDARY_DESCRIPTION: publish, scan and readPullRequest run a GitHub call inside the Agent's pod — a clone, a branch push, a pull request — so the whole skills client keeps the transport's own five-minute ceiling rather than a round-trip budget. The local reads and writes ride along on it: they had no budget before, and a tight one would fail a pod busy writing a skill set.
+// UNIT_BOUNDARY_DESCRIPTION: publish, scan and readPullRequest run a GitHub call inside the Agent's pod — a clone, a branch push, a pull request — so the whole skills client keeps the transport's own five-minute ceiling rather than a round-trip budget. The local reads and writes ride along on it: they had no budget before, and a tight one would fail a pod busy writing skills.
 const UPSTREAM_TIMEOUT_MS = 300_000;
 
 function makeClient(agentId: string, namespace: string) {

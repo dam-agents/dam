@@ -10,7 +10,6 @@ import type {
 import type {
   ConnectionChangeAction,
   RelayKind,
-  SkillSetChangeAction,
   UsageOutcome,
   UsageSurface,
 } from "../domain/vocabulary.js";
@@ -39,7 +38,6 @@ export interface UsageRecorder {
   relayAttach(input: { relay: RelayKind; surface: UsageSurface }): void;
   entryPointChoice(input: { choice: EntryPointChoice }): void;
   approvalResolution(input: { resolution: ApprovalResolution }): void;
-  skillSetChange(input: { action: SkillSetChangeAction }): void;
 }
 
 export function createOtelUsageRecorder(meter: Meter): UsageRecorder {
@@ -79,10 +77,6 @@ export function createOtelUsageRecorder(meter: Meter): UsageRecorder {
   const approvalResolutions = meter.createCounter(
     "platform.approval.resolution.total",
     { description: "Approval requests closed, by how they were closed" },
-  );
-  const skillSetChanges = meter.createCounter(
-    "platform.skill_set.change.total",
-    { description: "Skill sets saved and deleted" },
   );
 
   return {
@@ -136,9 +130,6 @@ export function createOtelUsageRecorder(meter: Meter): UsageRecorder {
       approvalResolutions.add(1, {
         "platform.approval.resolution": resolution,
       });
-    },
-    skillSetChange({ action }) {
-      skillSetChanges.add(1, { "platform.skill_set.action": action });
     },
   };
 }

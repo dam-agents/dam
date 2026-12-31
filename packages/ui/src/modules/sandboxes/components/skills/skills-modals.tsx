@@ -9,11 +9,9 @@ import { Button } from "@/components/ui/button";
 
 import type { SkillsDerivations } from "../../hooks/use-skills-derivations.js";
 import type { SkillsSurface } from "../../hooks/use-skills-surface.js";
-import { AddSkillSetsModal } from "./add-skill-sets-modal.js";
 import { AddSkillSourceModal } from "./add-skill-source-modal.js";
 import { LocalSkillRenderModal } from "./local-skill-render-modal.js";
 import { PublishSkillModal } from "./publish-skill-modal.js";
-import { SaveSkillSetModal } from "./save-skill-set-modal.js";
 import { isDrifted } from "./skill-drift.js";
 import { SkillRenderModal } from "./skill-render-modal.js";
 
@@ -33,9 +31,7 @@ export type SkillsModal =
   | { kind: "add-source"; mode: "github" | "upload"; files: File[] }
   | { kind: "publish"; skill: LocalSkill }
   | { kind: "render"; source: SkillSource; skill: Skill }
-  | { kind: "render-local"; skill: LocalSkill }
-  | { kind: "save-set" }
-  | { kind: "add-sets" };
+  | { kind: "render-local"; skill: LocalSkill };
 
 export function SkillsModals({
   open,
@@ -69,34 +65,6 @@ export function SkillsModals({
           onCreateSkills={surface.createLocalSkills}
           mode={open.mode}
           initialFiles={open.files}
-        />
-      );
-
-    case "add-sets":
-      return (
-        <AddSkillSetsModal
-          sets={surface.sets}
-          loadFailed={surface.setsFailed}
-          available={derived.availableKeys}
-          installedKeys={derived.installedKeys}
-          resolveSetEntry={derived.resolveSetEntry}
-          ready={derived.previewReady}
-          applying={surface.applyingSets}
-          onApply={surface.applySets}
-          onDelete={surface.deleteSet}
-          onClose={onClose}
-        />
-      );
-
-    case "save-set":
-      return (
-        <SaveSkillSetModal
-          groups={derived.setGroups}
-          omitted={derived.saveOmitted}
-          isOn={(skill) => surface.installedRef(skill) !== undefined}
-          existingNames={derived.existingSetNames}
-          onCreate={surface.createSet}
-          onClose={onClose}
         />
       );
 

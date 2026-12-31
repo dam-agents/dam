@@ -17,7 +17,6 @@ export {
   slackUntaggedReplyNotes,
   telegramConversations,
   skillSources,
-  skillSets,
   agentSkills,
   agentSkillPublishes,
   agentHiddenSkillSources,

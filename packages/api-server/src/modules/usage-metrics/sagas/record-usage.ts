@@ -14,8 +14,6 @@ import {
   type FilesImported,
   type ScheduleFired,
   type SessionTurnRelayed,
-  type SkillSetDeleted,
-  type SkillSetSaved,
   type UserAuthenticated,
 } from "../../../events.js";
 import { getLogger } from "../../../core/logger.js";
@@ -132,14 +130,6 @@ export function startUsageMetricsSaga(
 
   on<ApprovalResolved>(EventType.ApprovalResolved, (e) =>
     deps.recorder.approvalResolution({ resolution: e.resolution }),
-  );
-
-  on<SkillSetSaved>(EventType.SkillSetSaved, () =>
-    deps.recorder.skillSetChange({ action: "saved" }),
-  );
-
-  on<SkillSetDeleted>(EventType.SkillSetDeleted, () =>
-    deps.recorder.skillSetChange({ action: "deleted" }),
   );
 
   return sub;

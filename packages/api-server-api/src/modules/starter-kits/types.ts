@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import type { avatarSchema } from "../agents/schemas.js";
 import type { Agent } from "../agents/types.js";
-import type { SkillSetApplyResult } from "../skills/types.js";
+import type { SkillEntriesApplyResult } from "../skills/types.js";
 import type {
   starterKitApplyInputSchema,
   starterKitApplyToAgentInputSchema,
@@ -65,7 +65,7 @@ export interface StarterKitView extends ResolvedStarterKit {
 
 export interface StarterKitApplyResult {
   agent: Agent;
-  skills: SkillSetApplyResult | null;
+  skills: SkillEntriesApplyResult | null;
   skillsError: string | null;
 }
 

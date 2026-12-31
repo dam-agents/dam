@@ -26,7 +26,6 @@ export function SkillsSearchHeader({
   totals,
   matchCount,
   notice,
-  actions,
   onWord = "enabled",
 }: {
   query: string;
@@ -34,7 +33,6 @@ export function SkillsSearchHeader({
   totals: SkillTotals;
   matchCount: number | null;
   notice?: ReactNode;
-  actions?: ReactNode;
   /** UNIT_BOUNDARY_DESCRIPTION: the word for installed skills in the counts line: "enabled" in the Agent's settings, "on" in the + menu, as the design writes it there. */
   onWord?: string;
 }) {
@@ -59,16 +57,10 @@ export function SkillsSearchHeader({
         />
       </div>
       {notice}
-      <div className="flex items-center justify-between gap-3">
-        {}
-        <p className="text-sm text-muted-foreground">{countsText}</p>
-        <p role="status" aria-live="polite" className="sr-only">
-          {announced}
-        </p>
-        {actions && (
-          <div className="flex shrink-0 items-center gap-2">{actions}</div>
-        )}
-      </div>
+      <p className="text-sm text-muted-foreground">{countsText}</p>
+      <p role="status" aria-live="polite" className="sr-only">
+        {announced}
+      </p>
     </div>
   );
 }

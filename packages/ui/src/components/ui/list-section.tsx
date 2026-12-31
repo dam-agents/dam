@@ -25,7 +25,6 @@ export function ListSection({
   newLabel = "New",
   newTestId,
   newDisabled,
-  headerExtra,
   empty,
   addRow,
   isEmpty,
@@ -43,7 +42,6 @@ export function ListSection({
   newLabel?: string;
   newTestId?: string;
   newDisabled?: boolean;
-  headerExtra?: ReactNode;
   empty: ReactNode;
   addRow?: ReactNode;
   isEmpty: boolean;
@@ -83,10 +81,9 @@ export function ListSection({
     ));
   return (
     <section className={cn("mb-8", className)}>
-      {(label || headerExtra || (addInHeader && onNew)) && (
+      {(label || (addInHeader && onNew)) && (
         <SectionHeader label={label}>
           {addInHeader && newButton(newTestId, "icon")}
-          {headerExtra}
         </SectionHeader>
       )}
       {description && (

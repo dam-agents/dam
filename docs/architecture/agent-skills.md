@@ -93,7 +93,7 @@ An agent can read whether a GitHub token is available, so a script can skip a re
 
 ## Related
 
-- [skills](skills.md): sources, installed refs, Skill Sets, publish records and fetch mode.
+- [skills](skills.md): sources, installed refs, publish records and fetch mode.
 - [runtime-delivery](runtime-delivery.md): how skill-refs and credentials reach the agent.
 - [github-connections](github-connections.md#several-github-accounts): several GitHub accounts on one agent.
 - [credential-gateway](credential-gateway.md): how the gateway adds the GitHub token.

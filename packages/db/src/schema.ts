@@ -501,23 +501,6 @@ export const skillSources = pgTable(
   ],
 );
 
-export const skillSets = pgTable(
-  "skill_sets",
-  {
-    id: text("id").primaryKey(),
-    owner: text("owner").notNull(),
-    name: text("name").notNull(),
-    skills: jsonb("skills").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .defaultNow()
-      .notNull(),
-  },
-  (table) => [
-    uniqueIndex("skill_sets_owner_name_idx").on(table.owner, table.name),
-    index("skill_sets_owner_idx").on(table.owner),
-  ],
-);
-
 export const agentSkills = pgTable(
   "agent_skills",
   {

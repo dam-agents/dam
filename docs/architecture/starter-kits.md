@@ -54,7 +54,7 @@ A kit may declare:
 - **Startup Items**, programs the agent runs at every boot ([agent-processes](agent-processes.md#startup-items)).
 - **Schedules**, with an optional precheck; a suggested one is created disabled.
 - **Channels**, as suggestions only: a channel never blocks apply.
-- **External Skills** from other repositories, installed through the Skill Set apply ([skills](skills.md#skill-set)).
+- **External Skills** from other repositories, installed as ordinary skills from their sources ([skills](skills.md#skills-from-a-starter-kit)).
 - **Bundled Skills** inside the definition, listed for display only; the harness finds them in the checkout.
 - A **knowledge-base** mark, when what the kit creates is a [knowledge base](knowledge-bases.md).
 - An **onboarding** choice for the first session.
@@ -142,7 +142,7 @@ The platform reminds the agent once if the update session's turn ends with the u
 
 - [agent-lifecycle](agent-lifecycle.md#create): the plain create that apply builds on.
 - [connections](connections.md): Connection Templates and families.
-- [skills](skills.md): Skill Sets and external skills.
+- [skills](skills.md): how a kit's external skills are installed.
 - [schedules](schedules.md): schedules, prechecks and the onboarding hold.
 - [runtime-delivery](runtime-delivery.md): the events that seed, install and open the first session.
 - [cli](cli.md): kits from the command line.

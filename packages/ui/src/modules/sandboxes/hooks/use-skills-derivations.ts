@@ -1,6 +1,6 @@
 import type { LocalSkill, Skill, SkillSource } from "api-server-api";
 import { platformSkillFeature } from "api-server-api";
-import { useCallback, useMemo } from "react";
+import { useMemo } from "react";
 
 import { repoSlug } from "@/lib/git-source";
 
@@ -10,14 +10,8 @@ import {
   type TrackTarget,
 } from "../components/skills/publish-target.js";
 import { publishedDuplicatesBySource } from "../components/skills/published-duplicates.js";
-import type { SaveSetGroup } from "../components/skills/save-skill-set-modal.js";
 import { isDrifted } from "../components/skills/skill-drift.js";
-import {
-  pickSetSource,
-  sameSourcePath,
-  selectionKey,
-  type SkillIdentity,
-} from "../lib/skill-identity.js";
+import { sameSourcePath } from "../lib/skill-identity.js";
 import type { SkillsSurface } from "./use-skills-surface.js";
 
 function filterByQuery<T extends { name: string; description: string }>(
@@ -44,16 +38,6 @@ export interface SkillsDerivations {
   filteredBySource: ReadonlyMap<string, ReadonlySet<string>> | null;
   shownSources: SkillSource[];
   matchCount: number | null;
-  setGroups: SaveSetGroup[];
-  existingSetNames: ReadonlySet<string>;
-  availableKeys: ReadonlySet<string>;
-  installedKeys: ReadonlySet<string>;
-  resolveSetEntry: (
-    entry: SkillIdentity,
-  ) => { key: string; unreadable: boolean } | null;
-  saveOmitted: { source: SkillSource; count: number }[];
-  previewReady: boolean;
-  anyInstalled: boolean;
   drifted: Skill[];
   trackTargets: ReadonlyMap<string, TrackTarget>;
   snapshotRows: { label: string; names: string[]; capturedAt?: string }[];
@@ -66,7 +50,6 @@ export function useSkillsDerivations(
 ): SkillsDerivations {
   const {
     sources,
-    sourcesLoaded,
     skillsBySource,
     errorBySource,
     standalone,
@@ -74,7 +57,6 @@ export function useSkillsDerivations(
     publishes,
     installed,
     installedRef,
-    sets,
   } = surface;
   const { readOnly, query } = opts;
 
@@ -181,56 +163,6 @@ export function useSkillsDerivations(
       [...filteredBySource.values()].reduce((n, names) => n + names.size, 0)
     : null;
 
-  const setGroups = useMemo(
-    () =>
-      sources
-        .map((source) => ({
-          source,
-          skills: listBySource.get(source.id) ?? [],
-        }))
-        .filter((g) => g.skills.length > 0),
-    [sources, listBySource],
-  );
-  const existingSetNames = useMemo(
-    () => new Set(sets.map((s) => s.name)),
-    [sets],
-  );
-  const availableKeys = useMemo(() => {
-    const out = new Set<string>();
-    for (const list of listBySource.values()) {
-      for (const skill of list) out.add(selectionKey(skill));
-    }
-    return out;
-  }, [listBySource]);
-  const installedKeys = useMemo(
-    () => new Set(installed.map((r) => selectionKey(r))),
-    [installed],
-  );
-  const resolveSetEntry = useCallback(
-    (entry: SkillIdentity) => {
-      const source = pickSetSource(sources, entry);
-      if (!source) return null;
-      return {
-        key: selectionKey({ ...entry, path: source.path }),
-        unreadable: !!errorBySource[source.id],
-      };
-    },
-    [sources, errorBySource],
-  );
-  const saveOmitted = useMemo(() => {
-    const out: { source: SkillSource; count: number }[] = [];
-    for (const src of sources) {
-      if (!errorBySource[src.id]) continue;
-      const count = installed.filter(
-        (r) => r.source === src.gitUrl && sameSourcePath(r.path, src.path),
-      ).length;
-      if (count > 0) out.push({ source: src, count });
-    }
-    return out;
-  }, [sources, errorBySource, installed]);
-  const previewReady =
-    sourcesLoaded && sources.every((s) => listBySource.has(s.id));
-
   const drifted = useMemo(() => {
     const out: Skill[] = [];
     for (const list of listBySource.values()) {
@@ -309,14 +241,6 @@ export function useSkillsDerivations(
     filteredBySource,
     shownSources,
     matchCount,
-    setGroups,
-    existingSetNames,
-    availableKeys,
-    installedKeys,
-    resolveSetEntry,
-    saveOmitted,
-    previewReady,
-    anyInstalled: totals.on > 0,
     drifted,
     trackTargets,
     snapshotRows,

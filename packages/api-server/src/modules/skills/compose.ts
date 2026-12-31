@@ -24,7 +24,6 @@ import {
 } from "./infrastructure/public-archive-scanner.js";
 import { createScanCache } from "./infrastructure/scan-cache.js";
 import { createSkillsRepository } from "./infrastructure/skills-repository.js";
-import { createSkillSetsRepository } from "./infrastructure/skill-sets-repository.js";
 import { createAgentSkillsRepository } from "./infrastructure/agent-skills-repository.js";
 import { createAgentPrStateReader } from "./infrastructure/agent-pr-state-reader.js";
 import { createGitHubPrStateReader } from "./infrastructure/pr-state-reader.js";
@@ -86,7 +85,6 @@ export function composeSkillsModule(deps: {
   return createSkillsService({
     surface: deps.surface,
     repo: createSkillsRepository(db, seedSources),
-    skillSetsRepo: createSkillSetsRepository(db),
     agentSkillsRepo: createAgentSkillsRepository(db),
     agentsRepo: readsRows(deps.agentStore.authority)
       ? createControlAgentsRepository(

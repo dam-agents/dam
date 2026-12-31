@@ -80,7 +80,6 @@ describe("usage metrics", () => {
         { id: "agent-3", starterKit: null, spawnedByAgentId: "agent-1" },
       ],
       slackWorkspacesByState: async () => [{ state: "active", count: 2 }],
-      skillSets: async () => 4,
     };
     reader = new PeriodicExportingMetricReader({
       exporter: withGaugeDeltaTemporality(
@@ -498,56 +497,27 @@ describe("usage metrics", () => {
     );
   });
 
-  /** TEST_SCENARIO: skill sets had no counter, so their use was only
-   *  guessable from request volume. */
-  it("counts skill set changes", async () => {
-    start();
-
-    emit({
-      type: EventType.SkillSetSaved,
-      actorSub: "user-1",
-      surface: "ui",
-      skillCount: 2,
-    });
-    emit({
-      type: EventType.SkillSetDeleted,
-      actorSub: "user-1",
-      surface: "ui",
-    });
-
-    expect(
-      await seriesOf(
-        "platform.skill_set.change.total",
-        "platform.skill_set.action",
-      ),
-    ).toEqual(
-      new Map([
-        ["saved", 1],
-        ["deleted", 1],
-      ]),
-    );
-  });
-
   /** TEST_SCENARIO: state gauges describe the whole install, so only the
    *  replica holding the role reports them, and it stops when the role goes. */
   it("reports state gauges only while holding the role", async () => {
     start();
 
-    expect(await points("platform.skill_sets")).toEqual([]);
+    expect(await points("platform.slack.workspaces")).toEqual([]);
 
     await usageMetrics.stateGaugesRole.onAcquired();
 
-    expect(await points("platform.skill_sets")).toEqual([
-      { attributes: {}, value: 4 },
-    ]);
+    expect(await points("platform.slack.workspaces")).toContainEqual({
+      attributes: { "platform.slack.credential_state": "active" },
+      value: 2,
+    });
 
     await usageMetrics.stateGaugesRole.onLost();
 
     const { resourceMetrics } = await reader.collect();
-    const skillSets = resourceMetrics.scopeMetrics
+    const workspaces = resourceMetrics.scopeMetrics
       .flatMap((scope) => scope.metrics)
-      .find((m) => m.descriptor.name === "platform.skill_sets");
-    expect(skillSets?.dataPoints ?? []).toEqual([]);
+      .find((m) => m.descriptor.name === "platform.slack.workspaces");
+    expect(workspaces?.dataPoints ?? []).toEqual([]);
   });
 
   /** TEST_SCENARIO: every label set is closed, so every series is reported
@@ -655,12 +625,6 @@ describe("usage metrics", () => {
       ownerSub: "user-1",
       resolution: "allow",
     });
-    emit({
-      type: EventType.SkillSetSaved,
-      actorSub: "user-1",
-      surface: "ui",
-      skillCount: 1,
-    });
 
     const declared: Record<string, string[]> = {
       "platform.turn.total": ["platform.turn.harness", "platform.turn.surface"],
@@ -690,10 +654,8 @@ describe("usage metrics", () => {
       ],
       "platform.entry_point.choice.total": ["platform.entry_point.choice"],
       "platform.approval.resolution.total": ["platform.approval.resolution"],
-      "platform.skill_set.change.total": ["platform.skill_set.action"],
       "platform.agents": ["platform.agent.harness", "platform.agent.origin"],
       "platform.slack.workspaces": ["platform.slack.credential_state"],
-      "platform.skill_sets": [],
     };
 
     expect(await exportedNames()).toEqual(Object.keys(declared).sort());

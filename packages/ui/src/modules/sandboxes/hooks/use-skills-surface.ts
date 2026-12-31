@@ -1,12 +1,10 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries } from "@tanstack/react-query";
 import type {
   LocalSkill,
   ScanFailure,
   Skill,
   SkillPublishRecord,
   SkillRef,
-  SkillSet,
-  SkillSetApplyResult,
   SkillSource,
   SkillsState,
 } from "api-server-api";
@@ -36,34 +34,12 @@ const SCAN_GC_MS = 24 * 60 * 60_000;
 const STATE_POLL_MS = 5_000;
 
 const NO_SOURCES: SkillSource[] = [];
-const NO_SETS: SkillSet[] = [];
 const NO_REFS: SkillRef[] = [];
 const NO_LOCAL: LocalSkill[] = [];
 const NO_PUBLISHES: SkillPublishRecord[] = [];
 
-function setsInput(agentId: string | null) {
-  return agentId ? { agentId } : undefined;
-}
-
 function scanInput(sourceId: string, agentId: string | null) {
   return agentId ? { sourceId, agentId } : { sourceId };
-}
-
-function skippedSummary(skipped: SkillSetApplyResult["skipped"]): string {
-  const count = (reason: SkillSetApplyResult["skipped"][number]["reason"]) =>
-    skipped.filter((s) => s.reason === reason).length;
-  const clauses: [number, string][] = [
-    [
-      count("source-not-connected"),
-      "from a source this agent isn't connected to",
-    ],
-    [count("source-unreadable"), "from a source that couldn't be read"],
-    [count("not-in-source"), "no longer in its source"],
-  ];
-  return clauses
-    .filter(([n]) => n > 0)
-    .map(([n, text]) => `${n} ${text}`)
-    .join(", ");
 }
 
 export interface SkillsSurface {
@@ -94,15 +70,6 @@ export interface SkillsSurface {
     on: boolean,
   ) => Promise<void>;
   updateAll: (drifted: Skill[]) => Promise<void>;
-  sets: SkillSet[];
-  setsFailed: boolean;
-  createSet: (input: {
-    name: string;
-    skills: { source: string; name: string }[];
-  }) => Promise<boolean>;
-  deleteSet: (id: string) => Promise<boolean>;
-  applySets: (setIds: string[]) => Promise<boolean>;
-  applyingSets: boolean;
   publish: (input: {
     sourceId: string;
     name: string;
@@ -139,7 +106,6 @@ export function useSkillsSurface(
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [busySourceId, setBusySourceId] = useState<string | null>(null);
   const [updatingAll, setUpdatingAll] = useState(false);
-  const [applyingSets, setApplyingSets] = useState(false);
 
   const sourcesQuery = useSkillSources(agentId);
   const allSources = sourcesQuery.data ?? NO_SOURCES;
@@ -197,14 +163,6 @@ export function useSkillsSurface(
   const standalone = stateQuery.data?.standalone ?? NO_LOCAL;
   const publishes = stateQuery.data?.instancePublishes ?? NO_PUBLISHES;
   const standaloneSnapshot = stateQuery.data?.standaloneSnapshot;
-
-  const setsQuery = useQuery({
-    ...trpc.skills.sets.list.queryOptions(setsInput(agentId)),
-    retry: false,
-    staleTime: SCAN_STALE_MS,
-    gcTime: SCAN_GC_MS,
-  });
-  const sets = setsQuery.data ?? NO_SETS;
 
   const patchState = useCallback(
     async (patch: (prev: SkillsState) => SkillsState) => {
@@ -343,78 +301,6 @@ export function useSkillsSurface(
       );
       if (result !== ACTION_FAILED) await commitInstalled(result);
       setUpdatingAll(false);
-    },
-    [agentId, isError, readOnly, commitInstalled],
-  );
-
-  const createSet = useCallback(
-    async (input: { name: string; skills: SkillIdentity[] }) => {
-      const result = await runAction(
-        () => api.skills.sets.create.mutate(input),
-        `Failed to save ${input.name}`,
-      );
-      if (result === ACTION_FAILED) return false;
-      queryClient.setQueryData(
-        trpc.skills.sets.list.queryKey(setsInput(agentId)),
-        (prev) =>
-          [...(prev ?? []), result].sort((a, b) =>
-            a.name.localeCompare(b.name),
-          ),
-      );
-      emitToast({ kind: "success", message: `Saved skill set ${result.name}` });
-      return true;
-    },
-    [agentId],
-  );
-
-  const deleteSet = useCallback(
-    async (id: string) => {
-      const result = await runAction(
-        () => api.skills.sets.delete.mutate({ id }),
-        "Failed to delete skill set",
-      );
-      if (result === ACTION_FAILED) return false;
-      queryClient.setQueryData(
-        trpc.skills.sets.list.queryKey(setsInput(agentId)),
-        (prev) => (prev ?? []).filter((s) => s.id !== id),
-      );
-      return true;
-    },
-    [agentId],
-  );
-
-  const applySets = useCallback(
-    async (setIds: string[]) => {
-      if (!agentId || isError || readOnly || setIds.length === 0) return false;
-      setApplyingSets(true);
-      const result = await runAction(
-        () => api.skills.sets.applyToAgent.mutate({ agentId, setIds }),
-        "Failed to add skill sets",
-      );
-      setApplyingSets(false);
-      if (result === ACTION_FAILED) return false;
-      await commitInstalled(result.installed);
-
-      const { added } = result;
-      const skipped = result.skipped.length;
-      if (added === 0 && skipped > 0) {
-        emitToast({
-          kind: "error",
-          message: `Nothing to add — ${skippedSummary(result.skipped)}.`,
-        });
-        return false;
-      }
-      emitToast({
-        kind: added === 0 ? "info" : "success",
-        message:
-          added === 0
-            ? "Those skills are already on."
-            : `Turned on ${added} skill${added === 1 ? "" : "s"}` +
-              (skipped > 0
-                ? `. Skipped ${skippedSummary(result.skipped)}.`
-                : ""),
-      });
-      return true;
     },
     [agentId, isError, readOnly, commitInstalled],
   );
@@ -657,12 +543,6 @@ export function useSkillsSurface(
     update,
     toggleSource,
     updateAll,
-    sets,
-    setsFailed: setsQuery.isError,
-    createSet,
-    deleteSet,
-    applySets,
-    applyingSets,
     createSource,
     createLocalSkills,
     deleteStandalone,

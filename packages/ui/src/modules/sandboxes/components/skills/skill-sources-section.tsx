@@ -1,7 +1,6 @@
 import { Add } from "@carbon/icons-react";
 import type { Skill, SkillSource } from "api-server-api";
 
-import { Button } from "@/components/ui/button";
 import { AddRow, ListSection } from "@/components/ui/list-section";
 
 import type { SkillsDerivations } from "../../hooks/use-skills-derivations.js";
@@ -10,24 +9,20 @@ import { SkillSourceCard } from "./skill-source-card.js";
 import { SkillRowsSkeleton } from "./skills-skeleton.js";
 
 export function SkillSourcesSection({
-  readOnly,
   surface,
   derived,
   onAddSource,
   onOpenSkill,
-  onAddSets,
   onToggleAll,
   onRemove,
   onManageConnections,
   compact = false,
   hideSwitches = false,
 }: {
-  readOnly: boolean;
   surface: SkillsSurface;
   derived: SkillsDerivations;
   onAddSource?: () => void;
   onOpenSkill: (source: SkillSource, skill: Skill) => void;
-  onAddSets: () => void;
   onToggleAll: (source: SkillSource, on: boolean, scope?: Skill[]) => void;
   onRemove?: (source: SkillSource) => void;
   onManageConnections: (() => void) | undefined;
@@ -35,7 +30,7 @@ export function SkillSourcesSection({
   compact?: boolean;
   hideSwitches?: boolean;
 }) {
-  const { sources, sourcesLoaded, hiddenSources, sets } = surface;
+  const { sources, sourcesLoaded, hiddenSources } = surface;
   const { searching, shownSources } = derived;
 
   if (searching && shownSources.length === 0) return null;
@@ -46,15 +41,6 @@ export function SkillSourcesSection({
       className="mb-0"
       onNew={onAddSource}
       newLabel="Add source"
-      headerExtra={
-        !readOnly &&
-        !compact &&
-        sets.length > 0 && (
-          <Button variant="outline" size="sm" onClick={onAddSets}>
-            <Add size={16} /> Add skill sets…
-          </Button>
-        )
-      }
       addRow={onAddSource && !compact && <AddSourceRow onClick={onAddSource} />}
       isEmpty={sourcesLoaded && sources.length === 0}
       empty={

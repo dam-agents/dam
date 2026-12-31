@@ -24,8 +24,6 @@ import {
   type ArtifactViewed,
   type AgentSkillChanged,
   type SkillPublished,
-  type SkillSetSaved,
-  type SkillSetDeleted,
   type SkillSourceChanged,
   type StarterKitApplied,
   type FeatureFlagChanged,
@@ -287,24 +285,6 @@ export function startPersistActivitySaga(
     surface: event.surface,
     outcome: "success",
     payload: { name: event.name },
-  }));
-
-  persist<SkillSetSaved>(EventType.SkillSetSaved, (event) => ({
-    type: "skill_set_saved",
-    actorSub: event.actorSub,
-    agentId: null,
-    surface: event.surface,
-    outcome: "success",
-    payload: { skillCount: event.skillCount },
-  }));
-
-  persist<SkillSetDeleted>(EventType.SkillSetDeleted, (event) => ({
-    type: "skill_set_deleted",
-    actorSub: event.actorSub,
-    agentId: null,
-    surface: event.surface,
-    outcome: "success",
-    payload: {},
   }));
 
   persist<SkillSourceChanged>(EventType.SkillSourceChanged, (event) => ({

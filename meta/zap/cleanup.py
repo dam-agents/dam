@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Delete what a scan run created under the zap user on dam-dev, in the three
-collections a run is known to fill: artifact folders, skill sets, skill sources.
+"""Delete what a scan run created under the zap user on dam-dev, in the two
+collections a run is known to fill: artifact folders, skill sources.
 
 An item is deleted when it carries a marker of the scan: a field equal to one
 of the enumerator's sample literals (the active scanner mutates one field per
@@ -57,7 +57,6 @@ def from_scan(item):
     return bool(created) and datetime.fromisoformat(created.replace("Z", "+00:00")).astimezone(timezone.utc) >= since
 
 for lst, dele in (("artifactLibrary.listFolders", "artifactLibrary.deleteFolder"),
-                  ("skills.sets.list", "skills.sets.delete"),
                   ("skills.sources.list", "skills.sources.delete")):
     items = call(lst)["result"]["data"]
     mine = [it for it in items if from_scan(it)]

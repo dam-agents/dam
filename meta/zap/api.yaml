@@ -275,24 +275,6 @@ jobs:
         name: skills.applyBatch
         headers: ["Content-Type: application/json"]
         data: "{\"agentId\": \"zap\", \"install\": [{\"source\": \"https://example.com/zap\", \"name\": \"zap\", \"version\": \"zap\", \"contentHash\": \"zap\"}], \"uninstall\": [{\"source\": \"https://example.com/zap\", \"name\": \"zap\"}]}"
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/skills.sets.list"
-        method: GET
-        name: skills.sets.list
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/skills.sets.create"
-        method: POST
-        name: skills.sets.create
-        headers: ["Content-Type: application/json"]
-        data: "{\"name\": \"zap-1\", \"skills\": [{\"source\": \"https://example.com/zap\", \"name\": \"zap\"}]}"
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/skills.sets.delete"
-        method: POST
-        name: skills.sets.delete
-        headers: ["Content-Type: application/json"]
-        data: "{\"id\": \"zap\"}"
-      - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/skills.sets.applyToAgent"
-        method: POST
-        name: skills.sets.applyToAgent
-        headers: ["Content-Type: application/json"]
-        data: "{\"agentId\": \"zap\", \"setIds\": [\"zap\"]}"
       - url: "https://dam-dev.apps.dam-cl.fmaas.res.ibm.com/api/trpc/skills.createLocal"
         method: POST
         name: skills.createLocal
