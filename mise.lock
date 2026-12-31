@@ -666,6 +666,28 @@ aube = { path = ".mise/locks/npm-json-schema-to-typescript/16.0.0", digest = "sh
 backend = "npm:json-schema-to-typescript"
 specifiers = ["latest"]
 
+[[tools.opa]]
+version = "1.20.2"
+backend = "aqua:open-policy-agent/opa"
+specifiers = ["1.20.2"]
+
+[tools.opa."platforms.linux-arm64"]
+checksum = "sha256:431bed5a365578241ab06c7cc1c7d0cdff8c11dcbc6f12c3488590deb8b8d66d"
+checksum_source = "mise-versions"
+url = "https://github.com/open-policy-agent/opa/releases/download/v1.20.2/opa_linux_arm64_static"
+url_api = "https://api.github.com/repos/open-policy-agent/opa/releases/assets/543330992"
+
+[tools.opa."platforms.linux-x64"]
+checksum = "sha256:69da5179ee403d10fa11bab6cfb4ffb0d23dba5f9b682fa977db772a1da5670f"
+checksum_source = "mise-versions"
+url = "https://github.com/open-policy-agent/opa/releases/download/v1.20.2/opa_linux_amd64_static"
+url_api = "https://api.github.com/repos/open-policy-agent/opa/releases/assets/543330976"
+
+[tools.opa."platforms.macos-arm64"]
+checksum = "sha256:54e7008e696d39e8e4f96594e2b71bcbe45fd9a4f838102bcf1240638bf3fbe1"
+url = "https://github.com/open-policy-agent/opa/releases/download/v1.20.2/opa_darwin_arm64_static"
+url_api = "https://api.github.com/repos/open-policy-agent/opa/releases/assets/543330934"
+
 [[tools.pinact]]
 version = "5.0.2"
 backend = "aqua:suzuki-shunsuke/pinact"

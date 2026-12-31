@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
 #MISE description="Run the api-server in watch mode (tsx, loads .env)"
 set -euo pipefail
+mise run //packages/api-server:build:policy
 pnpm exec tsx watch --env-file=.env src/index.ts "$@"

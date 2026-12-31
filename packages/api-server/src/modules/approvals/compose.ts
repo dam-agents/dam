@@ -49,6 +49,7 @@ import {
   type ToolAccessConnections,
 } from "./services/tool-access-gate.js";
 import type { ToolCallLabels } from "./services/tool-call-hold.js";
+import type { ToolAccessPolicy } from "./domain/tool-access-policy.js";
 import {
   createSpendLimitQuestions,
   type SpendLimitQuestions,
@@ -139,6 +140,7 @@ interface ComposeApprovalsSystemDeps {
   ruleMatcher: EgressRuleMatcher;
   providerScopes: ProviderScopes;
   toolAccessConnections: ToolAccessConnections;
+  toolAccessPolicy: ToolAccessPolicy;
   toolCallLabels: ToolCallLabels;
   attendance: EgressAttendance;
   cardReach: OwnerCardReach;
@@ -255,6 +257,7 @@ export function composeApprovalsSystem(deps: ComposeApprovalsSystemDeps): {
     restrictedModels: createRestrictedModelGate(deps.restrictedModels),
     toolAccess: createToolAccessGate({
       connections: deps.toolAccessConnections,
+      policy: deps.toolAccessPolicy,
     }),
     toolCallLabels: deps.toolCallLabels,
     holdSeconds: deps.holdSeconds,

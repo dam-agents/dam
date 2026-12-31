@@ -398,6 +398,7 @@ import {
   composeApprovalsService,
 } from "./modules/approvals/compose.js";
 import { createWrapperFrameSender } from "./modules/approvals/infrastructure/wrapper-frame-sender.js";
+import { startToolAccessPolicyInWorkers } from "./modules/approvals/infrastructure/tool-access-policy-in-worker.js";
 import {
   composeSpendSystem,
   type SpendHoldGate,
@@ -2811,6 +2812,12 @@ export async function bootstrap() {
       connectionsBoot.templates,
       restrictedEgress.isRestricted,
     ),
+    toolAccessPolicy: await startToolAccessPolicyInWorkers({
+      entry: new URL("./tool-access-policy-worker.js", import.meta.url),
+      execArgv: import.meta.url.endsWith(".ts") ? ["--import", "tsx"] : [],
+      module: await WebAssembly.compile(compiledToolAccessPolicy()),
+      ...TOOL_ACCESS_POLICY_BOUNDS,
+    }),
     toolCallLabels: createToolCallLabels({ db, secretStore }),
     attendance: turnAttendance,
     cardReach: ownerCardReach,
@@ -3586,6 +3593,25 @@ export async function bootstrap() {
 
 /* UNIT_BOUNDARY_DESCRIPTION: how many different host names one Restricted Agent's gateway gets certificates for between two starts of the server. A gateway keeps one stream open per name, and Envoy allows a cluster 1024 concurrent requests by default, so the cap stays well under that. */
 const GATEWAY_CERTIFICATE_NAMES_PER_AGENT = 500;
+
+/* UNIT_BOUNDARY_DESCRIPTION: the bounds of the tool-access policy's threads. The largest ordinary request the gateway sends, 4 MiB of tool calls against 5 grants with short tool lists, takes the policy about 0.2 s and 110 MiB, so the bounds leave it five times the time and twice the memory; against long stored tool lists it needs more and is refused. Two threads, so one owner's slow requests leave the other thread to everyone else. A thread whose policy kept more than 64 MiB is replaced when no question waits, since that memory never shrinks. In development the server runs from its TypeScript, and so do the threads. */
+const TOOL_ACCESS_POLICY_BOUNDS = {
+  threads: 2,
+  limitMs: 1_000,
+  waitMs: 5_000,
+  memoryBytes: 256 * 2 ** 20,
+  keepBytes: 64 * 2 ** 20,
+};
+
+/* UNIT_BOUNDARY_DESCRIPTION: the tool-access policy compiled to WebAssembly, a build product beside the server's JavaScript. A start without it stops and names the task that builds it. */
+function compiledToolAccessPolicy() {
+  const path = "dist/policy/tool_access.wasm";
+  if (!existsSync(path))
+    throw new Error(
+      `${path} is missing: build it with \`mise run //packages/api-server:build:policy\``,
+    );
+  return readFileSync(path);
+}
 
 /* UNIT_BOUNDARY_DESCRIPTION: the Connections the install's operator allows for Restricted Agents, from the JSON file the chart mounts. No file means none; a file that is not such a list stops the start, so a typo never leaves the operator believing a list holds that does not. */
 function loadRestrictedConnections(

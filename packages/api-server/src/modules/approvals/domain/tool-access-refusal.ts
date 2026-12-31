@@ -167,6 +167,16 @@ export function unheldConnectionRefusal(input: {
   );
 }
 
+// UNIT_BOUNDARY_DESCRIPTION: the answer to a request the tool access of this agent's Connections could not be decided for. The cause is in the platform, not in the request, so it tells the agent nothing to change.
+export function undecidedRequestRefusal(input: {
+  host: string;
+}): ToolAccessRefusal {
+  return plain(
+    403,
+    `Refused by the platform's egress gateway, not by ${input.host}: the gateway could not decide this request against the tool access of this agent's Connections, so it did not send it.`,
+  );
+}
+
 // UNIT_BOUNDARY_DESCRIPTION: the answer to a request of a limited Connection whose body the gateway did not send with the check. That happens only while the gateway restarts onto a Secret that asks for the body, so the answer asks for a retry.
 export function bodyNotCheckedRefusal(
   limit: ToolAccessLimit,

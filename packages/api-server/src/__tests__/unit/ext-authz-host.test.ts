@@ -1,4 +1,4 @@
-// TEST_OVERVIEW: the gateway picks the chain and its credential by the TLS server name, and the agent writes the Host header. A Check that carries both must name one host: when they disagree, the api-server refuses it before any rule speaks, so no rule is evaluated for a host the request's chain does not carry. A Check with only one of the two, as the plain-HTTP listener and the tunnel chain send, goes on as before.
+// TEST_OVERVIEW: the gateway picks the chain and its credential by the TLS server name, and the agent writes the Host header. A Check that carries both must name one host: when they disagree, the api-server refuses it before any rule speaks, so no rule is evaluated for a host the request's chain does not carry. A Check with only one of the two, as the plain-HTTP listener and the tunnel chain send, goes on as before. A Check whose judgement throws, as when the Agent's grants cannot be read, is refused.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as grpc from "@grpc/grpc-js";
 import { startExtAuthzGrpcApp } from "../../apps/ext-authz/grpc.js";
@@ -30,6 +30,8 @@ describe("ext-authz gRPC Check: the host it judges", () => {
       gate: {
         gateRequest: async ({ host, port, tlsHost }) => {
           seen.push({ host, port, tlsHost: tlsHost ?? null });
+          if (host === "unreadable.example.com")
+            throw new Error("the grants could not be read");
           return "allow";
         },
       },
@@ -119,5 +121,20 @@ describe("ext-authz gRPC Check: the host it judges", () => {
       code: 0,
       gate: { host: "api.example.com", tlsHost: "api.example.com" },
     });
+  });
+
+  // TEST_SCENARIO: judging the request throws, as the tool-access step does when the Agent's grants cannot be read. The check refuses the request rather than let it through unjudged.
+  it("refuses a Check whose judgement throws", async () => {
+    expect(
+      await check({
+        request: {
+          http: {
+            host: "unreadable.example.com",
+            scheme: "https",
+            method: "POST",
+          },
+        },
+      }),
+    ).toMatchObject({ code: 7, gate: { host: "unreadable.example.com" } });
   });
 });
