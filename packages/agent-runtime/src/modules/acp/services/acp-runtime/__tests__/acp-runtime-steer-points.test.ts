@@ -16,6 +16,10 @@ import {
  * over. The runtime therefore steers only at a steer point: right after the
  * agent's tool calls finish, before it writes again. A prompt sent while the
  * agent writes waits; if the turn ends first, it starts as the next turn.
+ *
+ * The text of a message that waits for a steer point is redacted when it
+ * arrives, so the steer the harness gets holds placeholders and not the
+ * personal data.
  */
 
 const SESSION = "s-steer";
@@ -268,6 +272,82 @@ describe("acp-runtime: steer points", () => {
     expect(steers).toHaveLength(1);
     expect(promptTexts(steers[0])).toEqual(["the spec changed"]);
     expect(world.harness().received("session/prompt")).toHaveLength(1);
+  });
+});
+
+const SSN = "123-45-6789";
+const PHONE = "415-555-0132";
+const SENSITIVE = `ssn ${SSN}, call ${PHONE}`;
+const REDACTED = "ssn [a social security number], call [a phone number]";
+
+async function toolRunning(): Promise<{ world: World; bob: Client }> {
+  const running = await turnRunning();
+  running.world.harness().emit(
+    update({
+      sessionUpdate: "tool_call",
+      toolCallId: "t1",
+      status: "in_progress",
+    }),
+  );
+  return running;
+}
+
+async function toolFinished(world: World): Promise<void> {
+  world.harness().emit(
+    update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "t1",
+      status: "completed",
+    }),
+  );
+  await settle();
+}
+
+describe("acp-runtime: steer points and personal data", () => {
+  /**
+   * TEST_SCENARIO: A typed message with a social security number and a phone
+   * number waits for the tool to finish. The steer the harness gets holds the
+   * placeholders, and the transcript holds neither number.
+   */
+  it("steers a waiting message with its personal data redacted", async () => {
+    const { world, bob } = await toolRunning();
+
+    bob.send(uiPrompt(4, SENSITIVE));
+    await settle();
+    await toolFinished(world);
+
+    const steers = world.harness().received(STEER_METHOD);
+    expect(steers).toHaveLength(1);
+    expect(promptTexts(steers[0])).toEqual([REDACTED]);
+    const logged = JSON.stringify(world.runtime.sessionFrames(SESSION).frames);
+    expect(logged).not.toContain(SSN);
+    expect(logged).not.toContain(PHONE);
+  });
+
+  /**
+   * TEST_SCENARIO: A channel sends its own `_session/steering` request with
+   * the numbers in its text. The request is redacted before it waits, so the
+   * steer the harness gets holds the placeholders.
+   */
+  it("redacts the text of a steer a channel sends", async () => {
+    const { world, bob } = await toolRunning();
+
+    bob.send({
+      jsonrpc: "2.0",
+      id: 5,
+      method: STEER_METHOD,
+      params: {
+        sessionId: SESSION,
+        prompt: [{ type: "text", text: SENSITIVE }],
+        _meta: { platform: { promptId: "steer-1", targetPromptId: "p3" } },
+      },
+    });
+    await settle();
+    await toolFinished(world);
+
+    const steers = world.harness().received(STEER_METHOD);
+    expect(steers).toHaveLength(1);
+    expect(promptTexts(steers[0])).toEqual([REDACTED]);
   });
 });
 

@@ -43,6 +43,7 @@ import {
   type PromptBlock,
   type SessionSteering,
   type PlatformTurnEndedParams,
+  type JsonRpcFrame,
   type JsonRpcResponse,
   type PlatformRewriteFromParams,
   type PlatformUpdateQueuedParams,
@@ -106,6 +107,7 @@ import type { RunResultStore } from "../../infrastructure/run-result-store.js";
 import type { UndeliveredPromptStore } from "../../infrastructure/undelivered-prompt-store.js";
 import type { ReplayLogs } from "../../infrastructure/replay-log-store.js";
 import { withReplayLog } from "./replay-history.js";
+import { redactClientFrame } from "./client-frame-redaction.js";
 import type { ActiveTurnStore } from "../../infrastructure/active-turn-store.js";
 import type {
   BackgroundWorkRegistry,
@@ -3039,6 +3041,29 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     return state === "waiting" || state === "started";
   }
 
+  function refuseUnredactable(
+    channel: ClientChannel,
+    frame: JsonRpcFrame,
+  ): void {
+    const method = (frame as { method?: unknown }).method;
+    deps.log?.(
+      `dropped a client frame whose text could not be checked for sensitive data: ${typeof method === "string" ? method : "a response"}`,
+    );
+    if (!isRequest(frame)) return;
+    sendToChannel(
+      channel,
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: frame.id,
+        error: {
+          code: -32000,
+          message: REDACTION_FAILED_MESSAGE,
+          data: { code: REDACTION_FAILED_CODE },
+        },
+      }),
+    );
+  }
+
   function holdPromptUntilReady(
     channel: ClientChannel,
     id: JsonRpcId,
@@ -3071,10 +3096,21 @@ export function createAcpRuntime(deps: AcpRuntimeDeps): AcpRuntime {
     bootstrap.fill(sessionId, () => {});
   }
 
-  function handleClientMessage(channel: ClientChannel, data: string): void {
-    const frame = parseFrame(data);
-    if (!frame) {
-      deps.log?.(`dropping non-JSON client message: ${data}`);
+  function handleClientMessage(channel: ClientChannel, rawData: string): void {
+    const parsed = parseFrame(rawData);
+    if (!parsed) {
+      deps.log?.(
+        `dropping a non-JSON client message of ${String(rawData.length)} characters`,
+      );
+      return;
+    }
+    let frame: JsonRpcFrame;
+    let data = rawData;
+    try {
+      frame = redactClientFrame(parsed);
+      if (frame !== parsed) data = JSON.stringify(frame);
+    } catch {
+      refuseUnredactable(channel, parsed);
       return;
     }
     if (!engagedSessions.has(channel)) {
@@ -3778,6 +3814,11 @@ function extractUndeliveredId(frame: unknown): string | null {
   const id = stringAt(paramsOf(frame), "id");
   return id === "" ? null : id;
 }
+
+const REDACTION_FAILED_CODE = "REDACTION_FAILED";
+
+const REDACTION_FAILED_MESSAGE =
+  "the message could not be checked for sensitive data and was not sent";
 
 const HANDOVER_PROMPT_CAP = 32;
 

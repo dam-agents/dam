@@ -412,8 +412,17 @@ export function createModelRouter(deps: ModelRouterDeps): ModelRouter {
     const asked = subagentEffort
       ? withSubagentEffort(body, dialect, subagentEffort)
       : body;
-    const prepared =
-      deps.prepareBody?.(asked, { entry, dialect, stream }) ?? asked;
+    let prepared: Record<string, unknown>;
+    try {
+      prepared = deps.prepareBody?.(asked, { entry, dialect, stream }) ?? asked;
+    } catch {
+      return reply(
+        res,
+        500,
+        dialect,
+        "request could not be checked for sensitive data",
+      );
+    }
     const modelKey = `${entry.connectionId}/${entry.upstreamId}`;
     const imageless = (): Record<string, unknown> | null =>
       withoutImages(prepared, dialect, imageNote(entry.upstreamId));

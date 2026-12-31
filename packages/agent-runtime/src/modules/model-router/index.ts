@@ -16,6 +16,12 @@ export {
   fitOutputBudget,
   floorOutputBudget,
 } from "./domain/replay.js";
+export {
+  clearMemo,
+  memoRedact,
+  memoSize,
+  redactModelBody,
+} from "./domain/redact-model-body.js";
 export { CODEX_CATALOG_PATH } from "./services/catalog-endpoints.js";
 export {
   BOB_TEMPLATE,

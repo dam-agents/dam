@@ -21,6 +21,7 @@ import type { KubeObject } from "../../modules/agents/infrastructure/k8s.js";
 import { agentServiceClient } from "../../core/agent-service-client.js";
 import { resolveAgent } from "./agent-auth.js";
 import { rejectOversizedArrays } from "../../core/mcp-input-bounds.js";
+import { redactToolResults } from "../../core/mcp-result-redaction.js";
 import {
   refuseRemovedArguments,
   type RemovedArguments,
@@ -1397,6 +1398,7 @@ export function mountMcpRoutes(app: Hono, deps: MountMcpDeps) {
     await session.server.connect(session.transport);
     rejectOversizedArrays(session.transport);
     refuseRemovedArguments(session.transport, REMOVED_ARGUMENTS);
+    redactToolResults(session.transport);
 
     return session.transport.handleRequest(c.req.raw);
   });

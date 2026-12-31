@@ -7,6 +7,7 @@ export const SENSITIVE_DATA_KINDS = [
   "token",
   "private_key",
   "password",
+  "ssn",
 ] as const;
 
 export type SensitiveDataKind = (typeof SENSITIVE_DATA_KINDS)[number];
@@ -32,6 +33,7 @@ const KIND_NAMES: Record<SensitiveDataKind, string> = {
   token: "an access token",
   private_key: "a private key",
   password: "a password",
+  ssn: "a social security number",
 };
 
 export function sensitiveKindName(kind: SensitiveDataKind): string {

@@ -11,6 +11,7 @@ import {
   fitOutputBudget,
   floorOutputBudget,
 } from "./domain/replay.js";
+import { redactModelBody } from "./domain/redact-model-body.js";
 import {
   openingCallSessionOf,
   sessionOf,
@@ -181,7 +182,7 @@ export function composeModelRouter(opts: ComposeModelRouterOpts): ModelRouter {
         dropUnsupportedReasoning(
           fitOutputBudget(
             floorOutputBudget(
-              applyReplayRules(body, {
+              applyReplayRules(redactModelBody(body, dialect), {
                 dialect,
                 alias: entry.alias,
                 upstreamId: entry.upstreamId,

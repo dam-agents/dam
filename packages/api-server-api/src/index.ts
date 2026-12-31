@@ -980,6 +980,17 @@ export type {
   SensitiveDataKind,
   SensitiveSpan,
 } from "./modules/approvals/sensitive-data.js";
+export {
+  findSensitiveSpans,
+  flaggedQueryOf,
+  MAX_CHECKED_QUERY_LENGTH,
+  maskedQuery,
+} from "./modules/approvals/sensitive-query.js";
+export type { SensitiveScanOptions } from "./modules/approvals/sensitive-query.js";
+export {
+  REDACTION_SCAN,
+  redactSensitive,
+} from "./modules/approvals/sensitive-redaction.js";
 export type {
   SlackMessageCall,
   TemplateToolCall,
